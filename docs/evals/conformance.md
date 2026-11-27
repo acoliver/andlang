@@ -90,7 +90,7 @@ error codes tested.
 - Tests under `tests/run/unsafe/` and all `std` tests also run with
   `--check-ub`.
 - Core-language tests (`tests/core/`) run through the interpreter and the
-  executable Lean model ([sem.model]); results must match.
+  executable Rocq model ([sem.model]); results must match.
 - Nightly: randomly generated programs through stage-current compiler (C
   and LLVM backends) and interpreter (from v0.3).
 

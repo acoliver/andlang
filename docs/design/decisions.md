@@ -14,7 +14,7 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 - **Revisit if:** emitting C blocks a core-profile feature (it should not;
   everything in the core profile lowers to C11).
 
-## D002. Backends: C until v0.1, LLVM-C afterward, dev backend decided by measurement
+## D002. Backends: C until v0.1, LLVM-C afterward, dev backend decided by measurement (dev backend part superseded by D018)
 
 - **Decision:** both stage0 and the self-hosted compiler emit C through v0.1.
   After v0.1, add an LLVM backend through LLVM's stable C API for release
@@ -194,9 +194,9 @@ compiler are correct.
 | 1 | **Contracts** in the language: `requires`, `ensures`, `invariant`, `pure fn`, and `requires(safety)` on every `unsafe fn` | users | v0.08 (run-time checks in stage0) |
 | 2 | **Cheap automatic checking**: contracts checked at run time in debug/test; bounded model checking with CBMC on the generated C; fuzzing and property tests generated from contracts | users | v0.5 |
 | 3 | **Optional static proofs** of contracts (SMT-based, Verus/SPARK style) | users with critical code | after 0.9; `ghost` and `proof` reserved now |
-| 4a | **Lean 4 model of the ownership core** with a mechanized type-safety proof: well-typed safe programs never reach undefined behavior | language design | before v0.2 (gates the exclusivity checker) |
+| 4a | **Rocq model of the ownership core** (Lean originally; changed by D019) with a mechanized type-safety proof: well-typed safe programs never reach undefined behavior | language design | before v0.2 (gates the exclusivity checker) |
 | 4b | Extend the model (origins, closures, threads); semantic proofs that `std`'s `unsafe` code is encapsulated safely (RustBelt-style) | language, std | after 0.9 |
-| 4c | **Compiler assurance**: differential testing against the interpreter, random program generation, diverse double-compiling of the bootstrap, translation validation; a CompCert-compatible C output profile; a verified compiler (CakeML-style) as a research goal | compiler | staged; see [`../spec/full/20-semantics.md`](../spec/full/20-semantics.md) |
+| 4c | **Compiler assurance**: differential testing against the interpreter, random program generation, diverse double-compiling of the bootstrap, translation validation; a **certified pipeline** (verified checker + verified core-to-Clight + CompCert) by 0.9 (D019) | compiler | staged; see [`../spec/full/20-semantics.md`](../spec/full/20-semantics.md) |
 
 - **Why now:** Rust is adding contracts (nightly since 2025), a formal
   semantics (MiniRust, a-mir-formality, the 2026 executable-spec goal) and
@@ -213,3 +213,77 @@ compiler are correct.
   soundness bug in `std`); Osvald et al. 2016 and Hylo (second-class
   references / mutable value semantics with soundness proofs); CompCert and
   CakeML (verified compilers).
+
+## D018. Backends: when Andlang stops going through C
+
+- **Decision:**
+
+  | Backend | Generates | Used for | Milestone |
+  |---|---|---|---|
+  | C11 | C source, compiled by cc/clang/gcc | stage0, v0.1 self-hosting, bootstrap (`bootstrap/andlang.c`), unusual targets, and the certified pipeline (CompCert Clight, D019) | v0.01, kept permanently |
+  | LLVM | LLVM IR directly, through LLVM's C API | release builds, LTO, PGO, WASM, cross-language LTO with C | v0.3 |
+  | Native (in-house) | x86_64 and aarch64 machine code and object files (ELF, Mach-O; COFF with Windows) directly from the core IR | dev and CI builds | v0.4 |
+
+  Direct code generation therefore starts at **v0.3** (LLVM, release) and
+  **v0.4** (native, dev). From v0.4, generating C is no longer on the normal
+  build path; it stays for bootstrap, portability and certification.
+- **Why an in-house native backend rather than Cranelift or QBE:** the
+  compiler is self-hosted in Andlang. Cranelift is a Rust library with no C
+  API, so using it would bring Rust back into every build of the compiler
+  (contradicting v0.1 criterion 4). QBE emits assembly text and is not
+  maintained as a library. Go and Zig get their fast debug builds from
+  in-house backends that skip heavyweight optimization; a backend that
+  does instruction selection, a linear-scan register allocator and direct
+  object emission is what the dev path needs, and it lets us control debug
+  info and incremental relinking.
+- **Why C stays:** it is the bootstrap format, works on any target with a C
+  compiler, and is the route to a verified back end through CompCert.
+- **Until v0.3**, both dev and release builds go through C; build speed is
+  bounded by the C compiler, which the v0.1 compile-speed targets already
+  account for (per-module C caching).
+- **Revisit if:** the native backend's measured dev build speed is not
+  clearly better than C output compiled by the system C compiler at `-O0`.
+
+## D019. A verified compiler path by 0.9
+
+- **Decision:** 0.9 ships a **certified build mode**,
+  `andlang build --certified`, with a machine-checked proof that the
+  produced machine code behaves as the core-language semantics says, for
+  programs that pass the checker. The proved chain is:
+
+  1. The untrusted front end (parser, name resolution, type, move and borrow
+     checking, monomorphization, desugaring) produces a core-language
+     program.
+  2. A **verified core checker** re-checks that program's types, moves and
+     borrows. Its soundness is proved against the formal model: a core
+     program it accepts, with no `unsafe`, has no undefined behavior
+     (tier 4a extended to the whole core language).
+  3. A **verified translation** from core to CompCert's Clight, proved to
+     preserve behavior.
+  4. **CompCert** compiles Clight to assembly with its own proof.
+
+  The front end is outside the proof, as CompCert's own C front end is;
+  it is covered by differential testing against the reference interpreter
+  and by step 2 re-checking its output. Programs with `unsafe` code are
+  accepted; for them the theorem holds provided the program has no
+  undefined behavior (CompCert's own condition).
+- **Proof assistant: Rocq (formerly Coq), not Lean.** Step 3 composes with
+  CompCert's correctness theorem only if our semantics is stated in the
+  same prover, and CompCert is written in Rocq. Iris, the separation-logic
+  framework used by RustBelt for tier 4b, is also Rocq. This changes D017
+  tier 4a from Lean to Rocq; nothing had been written yet.
+- **Delivery:** the verified checker and translation are extracted from
+  Rocq to OCaml (as CompCert is) and shipped as `andlang-certify`, which the
+  driver calls in certified mode. Certified mode therefore requires OCaml-
+  built tools and a CompCert installation.
+- **Limits:**
+  - CompCert is free for research and evaluation; **commercial use needs a
+    license from AbsInt.** Certified mode is opt-in, and the normal
+    toolchain does not depend on CompCert.
+  - CompCert supports x86_64, aarch64, RISC-V, ARM and PowerPC (not WASM).
+  - Certified builds are optimized only by CompCert, so they run slower than
+    LLVM release builds. They are for safety-critical use, not the
+    performance targets.
+  - The trusted base (spec section [sem.tcb]) still includes the Rocq
+    kernel, OCaml extraction, the assembler and linker, and the OS.
+

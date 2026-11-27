@@ -20,15 +20,15 @@ gets a detailed plan when it starts.
     semantics oracle and with `--check-ub` ([sem.interp]);
   - differential testing: every run test compiled and interpreted, results
     must match ([sem.diff]);
-  - Lean 4 model of the ownership core in `formal/` with a mechanized
+  - Rocq model of the ownership core in `formal/` with a mechanized
     type-safety proof ([sem.model]). **The exclusivity checker is
     implemented only after the model's rules are stated and proved.**
 
 ## v0.3: performance backend
 
-- LLVM backend through the LLVM C API for `--release`.
+- LLVM backend for `--release`: LLVM IR generated directly through the LLVM C
+  API (D018); C output is no longer used for release builds.
 - DWARF debug info, frame pointers, lldb/gdb pretty-printers.
-- Choose the fast dev backend by measurement (D002).
 - Target: geomean ≤ 1.25× Rust on performance groups A+B.
 - Random program generator (Csmith-style) run through both backends and
   the interpreter in nightly CI ([sem.compiler]).
@@ -42,6 +42,10 @@ gets a detailed plan when it starts.
 - Content-addressed cache with remote sharing.
 - **Tier-1 shared libraries** ([abi.dylib]): dev/CI builds link `std` and
   dependencies dynamically.
+- **In-house native dev backend** (D018): core IR to x86_64 and aarch64
+  object files (ELF, Mach-O) with linear-scan register allocation and DWARF;
+  default for dev and CI builds. C output is no longer on the normal build
+  path.
 - Compile-speed targets enforced in CI.
 
 ## v0.5: C interop and SIMD
@@ -70,6 +74,8 @@ gets a detailed plan when it starts.
   runtime package and reference bindings for wgpu-native, Vulkan and
   Metal; hot reload through tier-1 shared libraries.
 - Graphics benchmark group and a demo renderer.
+- Rocq model extended to the full core language (drops, enums, `match`, raw
+  pointers, explicit checks) ([sem.certified]).
 
 ## v0.7: beachheads
 
@@ -86,13 +92,18 @@ gets a detailed plan when it starts.
 - Build integrations: Cargo helper crate, CMake, Bazel, npm.
 - Git dependencies with content hashes.
 - Structured async and an I/O runtime library.
-- Windows support.
+- Windows support (COFF in the native backend).
+- Verified core-to-Clight translation and its proof in Rocq; verified core
+  checker ([sem.certified]).
 
 ## 0.9: first public release
 
 - Register domains (`andlang.dev`), the GitHub org (`andlang-lang`) and
   package names shortly before release.
-- Formal status published: the Lean model covers every ownership rule in
+- **Certified build mode** `--certified` (D019): end-to-end theorem proved,
+  `andlang-certify` released, the compiler's own test suite and maturity
+  programs pass in certified mode on x86_64 and aarch64.
+- Formal status published: the Rocq model covers every ownership rule in
   the core profile; `std` packages pass `--check-ub` and BMC runs; release
   notes list the state of each D017 tier ([sem.tcb]).
 - Spec complete for everything shipped; every `[core]` and shipped `[full]`
@@ -112,12 +123,12 @@ gets a detailed plan when it starts.
 - Collect public feedback; make remaining breaking changes.
 - Formal methods, further tiers (D017):
   - optional static proofs of contracts (tier 3; `ghost`, `proof`);
-  - Lean model extended to origins, closures, threads; RustBelt-style
+  - Rocq model extended to origins, closures, threads; RustBelt-style
     proofs that `std`'s `unsafe` types are safely encapsulated (tier 4b);
   - translation validation of drop elaboration and borrow-related
-    lowering; `--c-profile=compcert` output (tier 4c);
-  - a verified compiler for the core language in the CakeML style remains a
-    research goal.
+    lowering in the non-certified pipeline (tier 4c);
+  - verifying the front end (parser through desugaring) remains a research
+    goal.
 - Objective-C header import; Andlang compute kernels (SPIR-V/MSL/PTX,
   [hw.kernels]); shader binding generator.
 - C++ import if demand is proven.

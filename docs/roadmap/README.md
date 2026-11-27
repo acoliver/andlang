@@ -11,14 +11,14 @@ v0.07  Generics                  generics, traits, derives, List/Map/Set, closur
 v0.08  Programs                  modules, packages, extern "C", fs/env/process
 v0.09  Ready to self-host        diagnostics, JSON output, tests, Andlang lexer in Andlang
 v0.1   MVP: self-hosting          the compiler is written in Andlang (fixed point)
-v0.2   Safety complete           Lean ownership model + proof, interpreter, exclusivity checker, fmt, LSP
-v0.3   Performance backend       LLVM release builds, debug info
-v0.4   Build model               interfaces, caching, tier-1 shared libraries
+v0.2   Safety complete           Rocq ownership model + proof, interpreter, exclusivity checker, fmt, LSP
+v0.3   Performance backend       LLVM IR directly (release), debug info
+v0.4   Build model, native       interfaces, caching, tier-1 dylibs, in-house native dev backend
 v0.5   C interop and SIMD        import c, C export, toolchain, Simd/std.arch, CBMC + fuzz
 v0.6   Full language, graphics   closures, dyn, Rc/Arc, comptime, threads, GPU/Metal/hardware
 v0.7   Beachheads                Python, JS/TS (Node-API, WASM, bun:ffi)
 v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async, Windows
-0.9    FIRST PUBLIC RELEASE      targets met and published (D016)
+0.9    FIRST PUBLIC RELEASE      targets met; certified (verified) build mode (D016, D019)
 1.0    Stable                    language frozen after public feedback
 ```
 

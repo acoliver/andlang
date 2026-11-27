@@ -83,7 +83,7 @@ wins unless the decision record says otherwise.
 - Contracts are part of the language; every `unsafe fn` states its safety
   condition (D017).
 - The meaning of programs is defined by an executable reference
-  interpreter, and the ownership rules are proved sound in Lean before they
+  interpreter, and the ownership rules are proved sound in Rocq before they
   are enforced.
 - Users can check contracts at run time, by model checking and by fuzzing;
   static proofs are optional.

@@ -104,10 +104,13 @@ of seconds. The compile-speed suite tracks both
 
 | Backend | Use | Status |
 |---|---|---|
-| C11 | Bootstrap and v0.1; portable fallback for exotic targets afterward | v0.01 |
-| LLVM (C API) | Release builds, cross-language LTO with clang-compiled C | after v0.1 |
-| Fast dev backend | Dev and CI builds; candidate: Cranelift via shim, QBE, or in-house | chosen after v0.1 by measurement |
-| WASM | Through LLVM, plus Component Model glue | after LLVM |
+| C11 | Bootstrap and v0.1; unusual targets; certified pipeline (Clight for CompCert) | v0.01, permanent |
+| LLVM (IR via C API) | Release builds, LTO, PGO, cross-language LTO with clang-compiled C | v0.3 |
+| Native, in-house | Dev and CI builds: core IR → x86_64/aarch64 object files directly, linear-scan register allocation, DWARF | v0.4 |
+| WASM | Through LLVM, plus Component Model glue | v0.7 |
+| Certified | Verified core checker → verified core-to-Clight → CompCert (`--certified`) | 0.9 (D019) |
+
+Decisions D018 and D019.
 
 ## Debugging and profiling
 

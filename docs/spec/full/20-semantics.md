@@ -51,7 +51,10 @@ rule by rule and preferring clarity to speed.
 
 ## 20.3 Mechanized soundness model [sem.model]
 
-A Lean 4 formalization lives in `formal/` and is kept in CI.
+A Rocq (formerly Coq) formalization lives in `formal/` and is kept in CI.
+Rocq is used because the certified pipeline ([sem.certified]) composes with
+CompCert's Rocq proofs, and Iris (used for tier 4b) is a Rocq framework
+(decision D019).
 
 **Tier 4a (before v0.2).** The model covers the **ownership core**:
 functions, structs, moves, copy types, second-class borrows (shared and
@@ -67,7 +70,8 @@ exclusivity ([own.excl]). The theorem to prove:
 Proved in the usual way, as progress and preservation over a small-step
 operational semantics whose memory model matches the interpreter's.
 
-- The model's semantics is executable (Lean definitions can be evaluated),
+- The model's semantics is executable (Rocq definitions can be evaluated
+  and extracted),
   and a CI job runs the core-language conformance tests through it and
   through the interpreter, comparing results. This keeps the paper model,
   the interpreter and the compiler tied together.
@@ -75,7 +79,7 @@ operational semantics whose memory model matches the interpreter's.
   rules are stated and the proof is complete for the core. If the proof
   fails, the spec changes first.
 - The model's rules are written so the spec text can cite them: each
-  inference rule in Lean carries the spec label it formalizes.
+  inference rule in Rocq carries the spec label it formalizes.
 
 **Tier 4b (after 0.9).** Extend the model to origins, closures, `dyn`,
 threads and `Send`/`Sync`. Then prove, in the style of RustBelt (Iris
@@ -94,9 +98,9 @@ The soundness model shows the *rules* are right. Separate measures show the
 | **Differential testing** [sem.diff]: compiled vs interpreted results on all run tests; stage0 vs self-hosted output | catches miscompilation where the two disagree | v0.2 |
 | **Random program generation**: a Csmith-style generator of well-typed, UB-free Andlang programs run through compiler, interpreter and both backends | finds optimizer and lowering bugs at scale | v0.3 |
 | **Diverse double-compiling** of the bootstrap (D. A. Wheeler): build the compiler with stage0 and with the self-hosted compiler, rebuild each with itself, and require identical output | evidence against a compromised or miscompiling bootstrap ("trusting trust") | v0.1 (part of the fixed-point check) |
-| **Translation validation** of selected passes: for each compilation, a checker verifies that the pass's output refines its input (as CompCert does for register allocation) | per-compilation proof for the riskiest passes (drop elaboration, borrow-related lowering) | after 0.9 |
-| **CompCert-compatible C profile** (`--c-profile=compcert`): generated C restricted to what CompCert accepts | a formally verified path from Andlang's C output to machine code for safety-critical users | after 0.9 |
-| **Verified compiler** (CakeML-style): compiler written and proved in a prover, extracted to an executable | proof that compiled code behaves as the semantics says | research goal; not scheduled |
+| **Translation validation** of selected passes in the normal (LLVM and native) pipelines: for each compilation, a checker verifies that the pass's output refines its input (as CompCert does for register allocation) | per-compilation evidence for optimized builds, which the certified pipeline does not cover | after 0.9 |
+| **Certified pipeline** ([sem.certified]): verified core checker and core-to-Clight translation, composed with CompCert | proof that compiled code behaves as the core semantics says | 0.9 (D019) |
+| Fully verified front end (parser through desugaring) | removes the front end from the trusted base | research goal; not scheduled |
 
 ### Background: CompCert and CakeML
 
@@ -115,20 +119,61 @@ The soundness model shows the *rules* are right. Separate measures show the
   the actual executable compiler binary carries the proof, down to machine
   code for several architectures. It also comes with verified I/O and a
   verified garbage collector.
-- **What they mean for Andlang.** Proving the full Andlang compiler is far
-  beyond the current plan and is listed as a research goal. Because Andlang
-  emits C, a CompCert-compatible output profile gives safety-critical users
-  a verified back half (C to machine code) without proving our optimizer;
-  the front half (Andlang to C) is then covered by differential testing,
-  translation validation of chosen passes, and the soundness model. CakeML
+- **What they mean for Andlang.** Because Andlang already lowers to a
+  small core language and emits C, the cheapest route to a verified
+  compiler is CompCert's: prove our own translation from the core language
+  into CompCert's Clight and reuse CompCert's proof from Clight to
+  assembly ([sem.certified]). The front end above the core language stays
+  outside the proof and is covered by re-checking and differential testing. CakeML
   is the model if a fully verified Andlang compiler is ever attempted: a
-  compiler for the core language written in Lean, proved against the
-  [sem.model] semantics, and bootstrapped in the logic.
+  compiler for the core language written in Rocq, proved against the
+  [sem.model] semantics. Andlang's planned route to a verified compiler is
+  [sem.certified].
 
-## 20.5 What is trusted [sem.tcb]
+## 20.5 Certified pipeline [sem.certified]
+
+Decision D019. `andlang build --certified` (0.9) produces a binary with a
+machine-checked correctness argument:
+
+```
+surface Andlang
+   │  untrusted front end: parse, resolve, type/move/borrow check,
+   │  monomorphize, desugar  (tested: conformance + differential)
+   ▼
+core program ──► verified core checker (Rocq, extracted)
+                    │  proved: accepted + no unsafe ⇒ no UB   [sem.model]
+                    ▼
+                 verified core → Clight (Rocq, extracted)
+                    │  proved: Clight program behaves as the core program
+                    ▼
+                 CompCert: Clight → assembly
+                    │  proved: assembly behaves as the Clight program
+                    ▼
+                 assembler, linker (trusted)
+```
+
+- **Theorem (end to end):** for a core program accepted by the verified
+  checker, every observable behavior (I/O trace, exit status, panic) of the
+  produced assembly is a behavior of the core program under [sem.core]. For
+  programs without `unsafe`, the core program has no undefined behavior, so
+  this covers all executions.
+- Contract checks, overflow checks and bounds checks are explicit core
+  operations, so the theorem covers them: a certified binary checks exactly
+  what the semantics says it checks.
+- FFI calls are modeled as external events, as CompCert models external
+  calls; correctness of the C code called is outside the theorem.
+- Certified mode supports the targets CompCert supports (x86_64, aarch64,
+  RISC-V, ARM, PowerPC). It requires a CompCert installation; commercial
+  use of CompCert requires a license from AbsInt.
+- The model in `formal/` grows in stages: ownership core (v0.2), full core
+  language including drops, enums, `match`, raw pointers and checks (v0.6),
+  core-to-Clight translation and its proof (v0.8), end-to-end theorem and
+  `andlang-certify` release (0.9).
+
+## 20.6 What is trusted [sem.tcb]
 
 The assurance argument depends on, and does not check: the C compiler (or
-LLVM) used for code generation, unless the CompCert profile is used; the
-Lean kernel; the operating system and hardware; and the correctness of
+LLVM) used for code generation, unless certified mode ([sem.certified]) is used; the
+Rocq kernel, OCaml extraction; the operating system and hardware; and the correctness of
 `unsafe` code not yet covered by tier 4b proofs or `--check-ub` runs. Each
 release's notes list the current state of every tier.
