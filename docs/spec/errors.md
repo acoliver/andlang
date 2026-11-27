@@ -1,0 +1,77 @@
+# Diagnostic code index
+
+Every diagnostic the specification requires, with the rule it enforces.
+Codes are stable: once assigned, a code is never reused for a different
+error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
+
+| Code | Meaning | Rule |
+|---|---|---|
+| E0101 | Source is not valid UTF-8 | [lex.source] |
+| E0102 | Lone carriage return | [lex.source] |
+| E0103 | Unterminated block comment | [lex.comment] |
+| E0104 | Reserved keyword used as identifier | [lex.keyword] |
+| E0105 | Integer literal out of range for its type | [lex.literal.int] |
+| E0106 | Invalid escape sequence | [lex.literal.string] |
+| E0201 | Assignment used as an expression | [stmt.assign] |
+| E0202 | Chained comparison | [gram.expr] |
+| E0301 | Duplicate item name | [items.scope] |
+| E0302 | Public item exposes a less-visible type | [items.vis] |
+| E0303 | Conflicting imported name | [mod.import] |
+| E0304 | Cyclic package dependency | [mod.cycles] |
+| E0310 | Pattern binding used where it may not be bound | [expr.is] |
+| E0311 | Label name also names a variable in scope | [expr.loop] |
+| E0410 | String indexed by integer | [types.string] |
+| E0411 | Recursive type has infinite size | [items.enum] |
+| E0420 | Lossy `as` conversion | [types.conv] |
+| E0430 | Argument label does not match parameter | [items.fn] |
+| E0440 | Condition is not `bool` | [expr.if] |
+| E0450 | `?` used in a function with an incompatible return type | [expr.try] |
+| E0460 | `return`/`break`/`continue` out of a `defer` block | [stmt.defer] |
+| E0501 | `copy` type has a non-copy field | [items.struct] |
+| E0502 | `copy` type implements `Drop` | [items.struct] |
+| E0503 | Assignment to or mutable use of an immutable binding | [stmt.let] |
+| E0504 | Missing or extra `mut` marker on an argument | [expr.call] |
+| E0505 | Use of a moved value | [own.move] |
+| E0506 | Use of a partially moved value | [own.move] |
+| E0510 | Use of a possibly uninitialized binding | [own.init] |
+| E0511 | Missing field in struct literal | [own.init] |
+| E0520 | `let ... else` block does not diverge | [stmt.let] |
+| E0530 | Move out of a borrowed place or index | [own.move], [expr.index] |
+| E0531 | `var` binding of a non-copy value from a borrowed place | [pat.bind] |
+| E0532 | Partial move out of a type that implements `Drop` | [own.move] |
+| E0601 | Exclusive borrow while other borrows are live | [own.excl] |
+| E0602 | Shared borrow while an exclusive borrow is live | [own.excl] |
+| E0603 | Move or assignment of a borrowed place | [own.excl] |
+| E0604 | `mut ref` binding from a shared place | [pat.bind] |
+| E0610 | Borrowed parameter stored beyond the call | [own.param] |
+| E0611 | Borrow stored in a non-scoped type, collection, box or static | [own.ref.where] |
+| E0612 | `mut ref` return derived from non-`mut` parameters | [own.ref.return] |
+| E0613 | Returned borrow not derived from allowed parameters | [own.ref.return] |
+| E0701 | Unused generic parameter | [gen.decl] |
+| E0702 | Operation not provided by generic bounds | [gen.decl] |
+| E0710 | Inherent impl outside the type's package | [items.impl] |
+| E0711 | Missing trait item in impl | [trait.impl] |
+| E0712 | Item not in trait | [trait.impl] |
+| E0713 | Orphan impl | [trait.impl] |
+| E0714 | Overlapping impls | [trait.impl] |
+| E0720 | Ambiguous method from multiple traits | [expr.method] |
+| E0801 | Non-exhaustive match | [expr.match] |
+| E0802 | Refutable pattern where irrefutable is required | [pat.refute] |
+| E0810 | Or-pattern alternatives bind different names | [pat.forms] |
+| E0811 | Float literal pattern | [pat.forms] |
+| E0901 | Unsafe operation outside `unsafe` | [unsafe.ops] |
+| E0910 | Non-FFI-safe type in `extern` signature | [ffi.extern] |
+| E0920 | Unknown attribute | [attr] |
+| E1001 | Compile-time evaluation exceeded its step budget | [ct.limits] |
+
+| Warning | Meaning | Rule |
+|---|---|---|
+| W0101 | Misplaced doc comment | [lex.comment] |
+| W0102 | Confusable identifier characters | [lex.ident] |
+| W0110 | Naming convention | [lex.ident] |
+| W0201 | Bitwise operator mixed with comparison without parentheses | [gram.expr] |
+| W0301 | Unused import | [mod.import] |
+| W0801 | Unreachable match arm | [expr.match] |
+| W0901 | `unsafe` block without `// SAFETY:` comment | [unsafe.ops] |
+| W0920 | Use of deprecated item | [attr] |
+| W1001 | Ignored `Result` | [err.result] |

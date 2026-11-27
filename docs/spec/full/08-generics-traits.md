@@ -1,0 +1,183 @@
+# 8. Generics and traits
+
+## 8.1 Generic declarations [gen.decl] [core]
+
+Functions, structs, enums, traits, impls and type aliases may have generic
+parameters in square brackets:
+
+```andlang
+pub fn max[T: Ord](a: T, b: T) -> ref T {     // result borrows from a and b
+    if a >= b { a } else { b }
+}
+
+pub struct Pair[A, B] {
+    pub first: A,
+    pub second: B,
+}
+
+impl[K: Hash + Eq, V] Map[K, V] {
+    pub fn get(self, key: K) -> ref V? { ... }
+}
+```
+
+- Bounds are written inline (`T: Ord + Clone`) or in a `where` clause.
+- Generic parameters must be used (E0701).
+- Generic code is type-checked **once**, against its bounds, not per
+  instantiation. Using an operation not provided by the bounds is an error at
+  the definition (E0702), never at instantiation. This is what makes
+  per-function checking and separate compilation possible.
+
+## 8.2 Explicit instantiation [gen.explicit] [core]
+
+When arguments cannot be inferred, generic arguments are written after the
+name: `parse[u16](s)`, `List[String].new()`, `size_of[T]()`.
+
+The parser does not decide between indexing and instantiation; `a[b]` is
+resolved by name resolution: if `a` names a generic item, `[b]` is a generic
+argument list; otherwise it is an index ([gram.constraints]).
+
+## 8.3 Const generics [gen.const] [full]
+
+`comptime` parameters take compile-time values:
+
+```andlang
+struct Matrix[comptime R: usize, comptime C: usize] { data: [f64; R * C] }
+fn zeros[comptime N: usize]() -> [f64; N] { [0.0; N] }
+```
+
+**[core]** permits array lengths that are literal constants only; generic
+`comptime` parameters are [full].
+
+## 8.4 Compilation of generics [gen.compile] [core]
+
+The language semantics do not depend on how generics are compiled.
+Implementations may specialize per type, per layout, or use run-time
+dictionaries ([`../../design/architecture.md`](../../design/architecture.md)).
+Observable behavior (other than performance and code size) must be the same.
+Stage0 specializes per concrete type.
+
+## 8.5 Traits [trait.decl] [core]
+
+```andlang
+pub trait Shape {
+    fn area(self) -> f64
+    fn name(self) -> str { "shape" }          // default method
+}
+
+pub trait Iterator {
+    type Item                                  // associated type
+    fn next(mut self) -> Self.Item?
+}
+
+pub trait Ord: Eq + PartialOrd {               // supertraits
+    fn cmp(self, other: Self) -> Ordering
+}
+```
+
+- A trait declares methods (with optional default bodies), associated types
+  and associated constants.
+- `Self` is the implementing type.
+- Associated types are referenced as `Self.Item` or `T.Item`.
+
+## 8.6 Implementations [trait.impl] [core]
+
+```andlang
+impl Shape for Circle {
+    fn area(self) -> f64 { 3.141592653589793 * self.r * self.r }
+}
+
+impl[T: Display] Display for List[T] { ... }
+```
+
+- Every method without a default must be implemented (E0711); extra items
+  are errors (E0712).
+- **Coherence (orphan rule)**: an `impl Trait for Type` must be in the
+  package that defines `Trait` or the package that defines `Type` (E0713).
+- **No overlap**: two impls that could apply to the same type are an error
+  (E0714). There is no specialization.
+- Impls are global within a program: if an impl exists, it applies
+  everywhere (no scoped instances).
+
+## 8.7 Using trait methods [trait.scope] [core]
+
+A trait's methods are callable with method syntax only where the trait is in
+scope (imported, defined in the module, or in the prelude). They can always
+be called with path syntax: `Display.fmt(x, mut f)`.
+
+## 8.8 Trait objects [trait.dyn] [full]
+
+`dyn Trait` is a dynamically sized type for dynamic dispatch. It is used
+behind a pointer: `Box[dyn Trait]`, `Rc[dyn Trait]`, `ref dyn Trait`.
+
+- A trait is **object-safe** if its methods have a `self` receiver and do
+  not mention `Self` except as the receiver, and have no generic parameters.
+- Dynamic dispatch is always written (`dyn`); it is never implicit.
+
+## 8.9 `impl Trait` [trait.impl_trait] [full]
+
+- In parameter position, `x: impl Display` is shorthand for an anonymous
+  generic parameter.
+- In return position, `-> impl Iterator[Item = u8]` is an opaque type: the
+  caller sees only the bound. The concrete type is part of the interface hash
+  but not visible to the caller.
+
+## 8.10 Derives [trait.derive] [core]
+
+`@derive(Eq, PartialEq, Ord, PartialOrd, Hash, Clone, Debug, Default)` on a
+struct or enum generates the standard implementations field-by-field in
+declaration order. In the core profile, the derivable traits are exactly
+this built-in list. **[full]** User-defined derives are `comptime`
+functions ([ct.derive]).
+
+## 8.11 Auto traits [trait.auto] [full]
+
+`Send` and `Sync` ([conc.send]) are implemented automatically for types whose
+fields all implement them. `unsafe impl Send for T` asserts it manually.
+
+## 8.12 Built-in traits [trait.builtin] [core]
+
+These traits have language meaning:
+
+| Trait | Meaning |
+|---|---|
+| `Drop` | destructor ([own.drop]) |
+| `Clone` | explicit deep copy, `.clone()` |
+| `PartialEq`, `Eq` | `==`, `!=` |
+| `PartialOrd`, `Ord` | `<`, `>`, `<=`, `>=` |
+| `Hash` | hashing for `Map`, `Set` |
+| `Display`, `Debug` | interpolation `{x}`, `{x:?}` |
+| `Default` | `T.default()` |
+| `From`, `Into` | conversions used by `?` ([expr.try]) |
+| `Iterable`, `Iterator` | `for` loops ([trait.iter]) |
+| `Fn`, `FnMut`, `FnOnce` | callables ([full]) |
+| `Send`, `Sync` | thread safety ([full]) |
+| `Add`, `Sub`, ... `Index` | operators ([full]) |
+
+## 8.13 Iteration protocol [trait.iter] [core]
+
+```andlang
+pub trait Iterator {
+    type Item
+    fn next(mut self) -> Self.Item?
+}
+
+pub trait Iterable {
+    type Item
+    type Iter: Iterator[Item = Self.Item]
+    fn iter(self) -> Self.Iter          // usually a scoped type borrowing self
+}
+```
+
+`for x in coll { body }` desugars to:
+
+```andlang
+{
+    var it = coll.iter()
+    while it.next() is Some(x) { body }
+}
+```
+
+`for x in mut coll` uses `IterableMut.iter_mut(mut self)`, and
+`for x in take coll` uses `IntoIterator.into_iter(take self)`.
+
+**[full]** Generators (`gen fn`) produce iterators without writing a struct.

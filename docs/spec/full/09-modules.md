@@ -1,0 +1,89 @@
+# 9. Modules and packages
+
+## 9.1 Modules [mod.file] [core]
+
+- Each `.and` file is a module. Its name is its path relative to the
+  package's `src/` directory, with `/` replaced by `.` and the extension
+  removed: `src/json/parser.and` is module `json.parser`.
+- `src/main.and` is the root module of an executable package;
+  `src/lib.and` is the root module of a library package. A package may have
+  both.
+- There is no module declaration inside the file. Directories are not
+  modules by themselves.
+
+## 9.2 Imports [mod.import] [core]
+
+```andlang
+import std.io                         // use as io.read_file(...)
+import std.collections.{List, Map}    // import specific items
+import json.parser as p               // alias
+import json.parser.{parse, Value as JsonValue}
+```
+
+- Imports are file-scoped and must appear before items.
+- An import path starts with a package name (`std`, a dependency name) or
+  with `self` for the current package: `import self.ast.{Expr}`.
+- Importing a module binds its last path segment (or the alias). Importing
+  items binds those names.
+- Unused imports are warnings (W0301). Glob imports (`*`) do not exist.
+- Name conflicts between imports, or between an import and a local item, are
+  errors (E0303).
+
+## 9.3 Name resolution [mod.resolve] [core]
+
+Name resolution uses only parsed source of the package plus the interfaces
+of dependency packages. Lookup order for an unqualified name: local
+bindings and generic parameters (innermost first), items of the current
+module, imported names, the prelude ([std.prelude]). Shadowing a prelude
+name with an import or item is allowed; shadowing an import with an item is
+an error (E0303).
+
+## 9.4 Cycles [mod.cycles] [core]
+
+Modules within one package may import each other cyclically. Packages must
+form a directed acyclic graph (E0304) (decision D009).
+
+## 9.5 Packages [pkg.manifest] [core]
+
+A package is a directory containing `andlang.toml`:
+
+```toml
+[package]
+name = "jsonfast"
+version = "0.1.0"
+edition = "2027"
+kind = ["lib", "bin"]      # optional; inferred from src/lib.and, src/main.and
+
+[dependencies]
+utf8tools = { git = "https://github.com/someone/utf8tools", rev = "4b7d1c2", hash = "sha256-..." }
+local_helper = { path = "../helper" }
+
+[c]                        # full
+headers = ["vendor/sqlite3.h"]
+libraries = ["sqlite3"]
+```
+
+- **[core]** supports `[package]` and `path` dependencies only, plus the
+  implicit `std` dependency.
+- **[full]** git dependencies are pinned by revision and content hash.
+  There is no version solving across a registry until a registry exists.
+- **No features or conditional dependencies that change how a dependency is
+  compiled.** Platform-specific code uses `@cfg(target_os = "linux")` on
+  items ([attr.cfg]), evaluated identically for every dependent.
+
+## 9.6 Package interfaces [pkg.interface] [full]
+
+Compiling a package produces an interface containing its `pub` items'
+signatures, `pub` type definitions (private fields included as opaque size
+and layout information, not names), trait impls, and bodies of `@inline`,
+`@inlinable` and cross-package `comptime` functions. Downstream packages
+depend only on the interface ([`../../design/architecture.md`](../../design/architecture.md)).
+
+A change that does not alter the interface must not cause dependent packages
+to be recompiled or to change their behavior.
+
+## 9.7 Editions [pkg.edition] [full]
+
+Each package declares an edition. Editions may change syntax and defaults;
+packages of different editions interoperate through interfaces. After 1.0,
+breaking language changes happen only in new editions.

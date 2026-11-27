@@ -1,0 +1,49 @@
+# 15. Attributes
+
+Attributes are written `@name` or `@name(args)` before an item, field,
+variant, parameter, statement or block. Unknown attributes are errors
+(E0920); there are no user-defined attributes except `comptime` derives
+([ct.derive]).
+
+| Attribute | Applies to | Meaning | Profile |
+|---|---|---|---|
+| `@test`, `@test(should_panic)` | fn | test function [items.test] | core |
+| `@derive(...)` | struct, enum | derive traits [trait.derive] | core |
+| `@cfg(pred)` | item, field, variant, stmt | conditional compilation [ct.cfg] | core |
+| `@repr(C)`, `@repr(transparent)` | struct, enum | layout [abi.layout] | core |
+| `@export("name")` | `extern "C"` fn, static | export symbol with C linkage | core |
+| `@link("lib")` | extern block | link a native library | core |
+| `@safe` | foreign fn | callable without `unsafe` [ffi.extern] | core |
+| `@inline`, `@inline(never)` | fn | inlining hint; `@inline` also exposes the body in the package interface | core |
+| `@cold` | fn | unlikely to be called | core |
+| `@deprecated("msg")` | item | warn on use (W0920) | core |
+| `@allow(W0301)`, `@deny(W0301)` | item, block | lint levels | core |
+| `@unchecked` | fn, block | arithmetic does not check overflow; wraps [attr.unchecked] | core |
+| `@must_use` | fn, type | warn if the result is ignored | core |
+| `@non_exhaustive` | enum, struct | downstream matches need `_` [attr.non_exhaustive] | full |
+| `@inlinable` | fn | expose body for cross-package specialization without forcing inlining | full |
+| `@specialize` | fn | always fully specialize generics, even in dev builds | full |
+| `@fast_math` | fn | allow float reassociation [attr.fast_math] | full |
+| `@repr(packed)`, `@repr(align(N))` | struct | layout | full |
+| `@global_allocator` | static | replace the global allocator | full |
+| `@stable`, `@frozen` | package, type | opt-in stable ABI [abi.stable] | experimental |
+| `@comptime_budget(n)` | fn, block | compile-time step budget [ct.limits] | full |
+| `@no_alloc` | fn | error if the function (transitively, within the package) allocates | full |
+| `@no_rc` | fn | error if the function changes a reference count | full |
+
+### `@unchecked` [attr.unchecked] [core]
+
+Inside an `@unchecked` function or block, `+ - *` and shifts on integers do
+not panic on overflow; they wrap (shift counts are masked). This is defined
+behavior. It does not disable bounds checks.
+
+### `@fast_math` [attr.fast_math] [full]
+
+Allows reassociation, contraction (FMA) and assuming no NaN/infinity for
+floating-point operations in the function. Results may differ between
+builds.
+
+### `@non_exhaustive` [attr.non_exhaustive] [full]
+
+Other packages must include a wildcard arm when matching the enum and cannot
+construct the struct with a literal.

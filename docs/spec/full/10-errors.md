@@ -1,0 +1,71 @@
+# 10. Errors and panics
+
+Andlang has two failure mechanisms: **recoverable errors** are values
+(`Result`, `Option`), and **bugs** are panics, which abort the process.
+There are no exceptions and no stack unwinding (decision D010).
+
+## 10.1 Result [err.result] [core]
+
+```andlang
+pub enum ParseError {
+    Empty,
+    BadDigit(at: usize, found: char),
+    Overflow,
+}
+
+pub fn parse_u32(s: str) -> Result[u32, ParseError] {
+    if s.is_empty() { return Err(.Empty) }
+    var n: u32 = 0
+    for (i, c) in s.chars().enumerate() {
+        let Some(d) = c.to_digit(10) else { return Err(.BadDigit(at: i, found: c)) }
+        n = n.checked_mul(10).and_then(m => m.checked_add(d)).ok_or(.Overflow)?
+    }
+    Ok(n)
+}
+```
+
+- Functions that can fail return `Result[T, E]` or `T?`.
+- Ignoring a `Result` value is a warning (W1001); write `let _ = f()` to
+  discard it deliberately.
+- `?` propagates errors, converting with `From` ([expr.try]).
+- Error types should implement `Display`. `std.error.Error` is the trait for
+  error types with an optional source chain ([full]).
+
+## 10.2 Panics [err.panic] [core]
+
+A panic signals a bug. It is raised by:
+
+- `panic("message {x}")`, `assert(cond)`, `assert_eq(a, b)`, `unreachable()`,
+  `todo()`;
+- integer overflow, division by zero and invalid shifts ([types.int.overflow]);
+- out-of-bounds indexing or slicing;
+- `Option.unwrap()` on `None`, `Result.unwrap()` on `Err`, `expect(...)`;
+- failed lossless/checked conversions written with `.unwrap()`;
+- memory allocation failure (default allocator);
+- stack overflow (detected through guard pages where the platform allows).
+
+On panic the runtime:
+
+1. writes `panic: <message>` and the source location to stderr;
+2. writes a backtrace if `ANDLANG_BACKTRACE=1` and the build has symbols;
+3. calls the panic hook if one is installed ([full], `std.panic.set_hook`);
+   the hook cannot resume execution;
+4. terminates the process with exit status **101**.
+
+Destructors and `defer` blocks do **not** run. Panics cannot be caught.
+
+## 10.3 Process exit [err.exit] [core]
+
+- Returning from `main` normally exits with status 0 after destroying
+  `main`'s locals.
+- `main` returning `Err(e)` prints `error: {e}` to stderr and exits with 1.
+- `std.process.exit(code)` exits immediately with `code` without running
+  destructors of live values.
+
+## 10.4 Panics in libraries [err.lib] [full]
+
+Because panics abort, a library loaded into another runtime (Python, Node)
+takes the host process down on panic. Exported entry points of host
+integrations ([`../../design/interop.md`](../../design/interop.md)) are
+expected to validate inputs and return errors. Tests run panicking cases in
+subprocesses ([items.test]).

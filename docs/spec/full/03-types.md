@@ -1,0 +1,205 @@
+# 3. Types
+
+## 3.1 Overview [types.overview] [core]
+
+Andlang is statically typed. Every expression has exactly one type, known at
+compile time. Types are either **copy** (duplicated implicitly on use) or
+**move** (transferred on use) ([own.copy], [own.move]).
+
+Type categories:
+
+| Category | Examples | Copy? |
+|---|---|---|
+| Primitive | `i32`, `u8`, `f64`, `bool`, `char` | yes |
+| Unit | `()` | yes |
+| Never | `Never` | n/a |
+| Tuple | `(i32, String)` | if all elements are copy |
+| Array | `[u8; 16]` | if the element is copy |
+| Slice view | `[T]` | borrow only ([types.slice]) |
+| String slice | `str` | borrow only |
+| Struct, enum | `Point`, `Shape` | only if declared `copy` |
+| Option | `T?` = `Option[T]` | if `T` is copy |
+| Function type | `fn(i32) -> i32` | borrow only (non-escaping) |
+| Raw pointer | `*T`, `*mut T` | yes |
+| Trait object | `dyn Display` | never by value; behind `Box`, `Rc`, `ref` |
+
+## 3.2 Integer types [types.int] [core]
+
+| Type | Size | Range |
+|---|---|---|
+| `i8` `i16` `i32` `i64` `i128` | 1, 2, 4, 8, 16 bytes | two's complement |
+| `u8` `u16` `u32` `u64` `u128` | 1, 2, 4, 8, 16 bytes | 0 to 2ⁿ−1 |
+| `isize` `usize` | pointer width | |
+
+- `usize` is the type of lengths, indices and sizes.
+- `i128`/`u128` are **[full]**.
+
+### 3.2.1 Arithmetic and overflow [types.int.overflow] [core]
+
+- `+ - *` on integers **panic** on overflow, in every build mode (D008).
+- `/` and `%` panic on division by zero, and on `MIN / -1` for signed types.
+- `%` result has the sign of the dividend (truncated division, like C and
+  Rust).
+- Shifts: `a << n` and `a >> n` panic if `n >= bit width` of `a`. `>>` on
+  signed integers is arithmetic, on unsigned is logical.
+- Explicit alternatives (methods on every integer type):
+  `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_shl`, ...,
+  `checked_add` (returns `T?`), `saturating_add`, `overflowing_add`
+  (returns `(T, bool)`).
+- In an `@unchecked` function or block ([attr.unchecked]) the operators do
+  not check; overflow then has wrapping semantics (not undefined behavior).
+
+### 3.2.2 Bitwise operators [types.int.bits] [core]
+
+`& | ^ ~ << >>` are defined on integer types only. `~` is bitwise NOT.
+Logical NOT on `bool` is `!`.
+
+## 3.3 Floating-point types [types.float] [core]
+
+`f32` and `f64` are IEEE 754 binary32 and binary64. Arithmetic follows IEEE
+754 with round-to-nearest-even; no fast-math reassociation is permitted
+unless requested with `@fast_math` ([attr.fast_math], full). Division by zero
+yields infinity or NaN; it does not panic. `==` on floats is IEEE equality
+(`NaN != NaN`); floats implement `PartialEq` and `PartialOrd` but not `Eq`,
+`Ord` or `Hash`.
+
+## 3.4 `bool` [types.bool] [core]
+
+`true` and `false`, one byte, values 0 and 1. `&&` and `||` short-circuit.
+
+## 3.5 `char` [types.char] [core]
+
+A Unicode scalar value (U+0000 to U+D7FF and U+E000 to U+10FFFF), stored as
+4 bytes.
+
+## 3.6 Unit and Never [types.unit] [core]
+
+- `()` has one value, `()`. Functions without `->` return `()`.
+- `Never` has no values. `return`, `break`, `continue`, `panic(...)` and
+  `loop {}` without `break` have type `Never`, which coerces to every type.
+
+## 3.7 Tuples [types.tuple] [core]
+
+`(A, B, ...)` with two or more elements. Fields are `t.0`, `t.1`, ...
+Layout is unspecified ([abi.layout]).
+
+## 3.8 Arrays [types.array] [core]
+
+`[T; N]` holds exactly `N` values of type `T` inline. `N` is a constant
+expression of type `usize`. Indexing `a[i]` panics if `i >= N`. Arrays of
+copy types are copy.
+
+## 3.9 Slice views [types.slice] [core]
+
+`[T]` is a view of a contiguous sequence of `T` owned by something else
+(an array, a `List`, a buffer). `str` is a view of valid UTF-8 bytes.
+
+- A slice view is a **borrow** (a pointer plus a length). It obeys the
+  borrow rules in [own.ref]: it can be a parameter, a local `ref` binding, a
+  borrowed return value, or a field of a `scoped` type. It cannot be stored
+  in an ordinary struct, enum, collection or global.
+- A slice view is read-only unless it is reached through a `mut` parameter
+  or a `mut ref` binding: `fn fill(mut xs: [u8], v: u8)`, called as
+  `fill(mut buf[..], 0)`. A mutable view allows writing elements, not
+  changing the length.
+- Slicing: `xs[a..b]`, `xs[a..]`, `xs[..b]`, `xs[..]`. Out-of-range bounds or
+  `a > b` panic. For `str`, a bound that is not on a UTF-8 character
+  boundary panics.
+- `xs.len()` returns `usize`. Indexing `xs[i]` panics if out of bounds.
+
+## 3.10 Strings [types.string] [core]
+
+- `str`: borrowed UTF-8 view (string literals have type `str` and live for
+  the whole program).
+- `String`: owned, growable, heap-allocated UTF-8 buffer. Move type.
+  `s[..]` or `s.as_str()` gives a `str` view.
+- Indexing a string by integer is not allowed (E0410). Use `.bytes()`,
+  `.chars()` or byte-range slicing.
+
+## 3.11 Structs [types.struct] [core]
+
+Named product types. See [items.struct]. A struct is a move type unless
+declared `copy`.
+
+## 3.12 Enums [types.enum] [core]
+
+Sum types (tagged unions). Each value is exactly one variant. See
+[items.enum].
+
+## 3.13 Option [types.option] [core]
+
+`Option[T]` is the prelude enum `enum Option[T] { None, Some(T) }`.
+
+- `T?` is shorthand for `Option[T]`.
+- `Option[ref T]`, `Option[Box[T]]` and `Option` of any type with a
+  forbidden bit pattern (a "niche") have the same size as `T`
+  ([abi.niche]).
+
+## 3.14 Result [types.result] [core]
+
+`Result[T, E]` is the prelude enum `enum Result[T, E] { Ok(T), Err(E) }`.
+See [err.result].
+
+## 3.15 Function types [types.fn] [core]
+
+- A function item has a unique zero-sized type that coerces to a function
+  type.
+- `fn(A, mut B, take C) -> R` is the type of a callable that borrows its
+  environment. It is non-escaping: the same rules as a `ref` apply
+  ([own.ref.where]). Parameter modes are part of the type.
+- To store a callable, use an owned trait object: `Box[dyn Fn(A) -> R]`
+  ([full]), constructed from a `take` closure ([expr.closure]).
+- Plain function pointers without environment, for FFI and tables, are
+  `extern "C" fn(A) -> R` ([ffi.fnptr]).
+
+## 3.16 Raw pointers [types.ptr] [core]
+
+`*T` (read-only) and `*mut T`. Copy, nullable, no lifetime tracking.
+Dereferencing (`*p`) and pointer arithmetic require `unsafe`
+([unsafe.ptr]).
+
+## 3.17 Type inference [types.infer] [core]
+
+- Inference is **local to a function body**. Function signatures, struct
+  fields, constants and statics must be fully annotated.
+- Local `let`/`var` types are inferred from the initializer and from later
+  uses within the same function.
+- Integer literals with no other constraint are `i64`; float literals are
+  `f64`.
+- Closure parameter types are inferred from the expected function type when
+  the closure is passed directly as an argument.
+- Generic arguments of calls are inferred from argument types and the
+  expected return type. When they cannot be inferred, they are given
+  explicitly: `parse[i32](s)`, `List[String].new()`.
+
+## 3.18 Conversions [types.conv] [core]
+
+There are no implicit conversions between types, with these exceptions:
+
+1. `Never` coerces to any type.
+2. A function item coerces to a compatible `fn(...)` type.
+3. A value of type `T` coerces to `T?` (wrapped in `Some`) when the expected
+   type is `T?`.
+4. **[full]** `Box[T]` coerces to `Box[dyn Trait]` when `T: Trait`
+   (similarly `Rc`, `Arc`, `ref`).
+
+Explicit numeric conversions:
+
+| Form | Meaning | Errors |
+|---|---|---|
+| `x as T` | lossless conversion only (widening, `u8 as char`, int to float when exact for all values) | lossy conversion is a compile error (E0420) |
+| `x as? T` | checked conversion, returns `T?` | none |
+| `x as! T` | truncating/wrapping integer conversion, saturating float-to-int, rounding int-to-float | none |
+
+Other conversions use the `From`/`Into` traits ([std.convert]).
+
+## 3.19 Type equivalence [types.equiv] [core]
+
+Nominal for structs, enums and traits. Structural for tuples, arrays,
+slices, options, function types and pointers. Type aliases are transparent.
+
+## 3.20 Layout [types.layout] [core]
+
+Size, alignment and field order of non-`@repr` types are unspecified and may
+change between compiler versions. See [abi.layout] for `@repr(C)` and
+guaranteed layouts.

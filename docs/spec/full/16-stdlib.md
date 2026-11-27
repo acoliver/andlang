@@ -1,0 +1,59 @@
+# 16. Standard library surface
+
+This chapter lists the standard library items the language depends on and
+the minimum API each must provide. Full API documentation is generated from
+the library source.
+
+## 16.1 Prelude [std.prelude] [core]
+
+Every module implicitly imports:
+
+- types: `Option` (`Some`, `None`), `Result` (`Ok`, `Err`), `String`,
+  `List`, `Map`, `Set`, `Box`, `Ordering` (`Less`, `Equal`, `Greater`);
+- traits: `Clone`, `Drop`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`,
+  `Display`, `Debug`, `Default`, `From`, `Into`, `Iterator`, `Iterable`;
+- functions: `print`, `println`, `eprint`, `eprintln`, `panic`, `assert`,
+  `assert_eq`, `assert_ne`, `unreachable`, `todo`.
+
+`print` and `println` write to stdout; `eprint`, `eprintln` to stderr.
+Stdout is line-buffered when attached to a terminal, block-buffered
+otherwise, and flushed at normal exit.
+
+## 16.2 Modules [std.modules]
+
+| Module | Contents | Profile |
+|---|---|---|
+| `std.string` | `String`, `str` methods, `chars`, `bytes`, `split`, `trim`, `find`, `starts_with`, `parse` | core |
+| `std.collections` | `List`, `Map` (hash map, insertion-order iteration), `Set`, `Deque`, `SortedMap` | core: `List`, `Map`, `Set`; full: rest |
+| `std.fmt` | `Display`, `Debug`, `Formatter`, format specs | core |
+| `std.io` | `Reader`, `Writer`, `stdin`, `stdout`, `stderr`, buffered I/O, `io.Error` | core |
+| `std.fs` | `read_file`, `read_to_string`, `write_file`, `open`, `create`, `metadata`, `read_dir`, `create_dir_all`, `remove_file` | core |
+| `std.path` | `Path`, `PathBuf`, `join`, `extension`, `parent` | core |
+| `std.env` | `args`, `var`, `current_dir` | core |
+| `std.process` | `exit`, `Command` (spawn, args, wait, output) | core |
+| `std.mem` | `size_of`, `align_of`, `swap`, `replace`, `take`, `forget` | core |
+| `std.ptr` | raw pointer helpers | core |
+| `std.arena` | `Arena[T]`, `Id[T]` | core |
+| `std.hash` | `Hasher`, default hasher (SipHash-1-3 or equivalent, randomized per process; `FxHasher` for deterministic, fast maps) | core |
+| `std.math` | float functions, constants | core |
+| `std.char` | `char` methods | core |
+| `std.convert` | `From`, `Into`, `TryFrom` | core |
+| `std.time` | `Instant`, `Duration`, `SystemTime` | full |
+| `std.rc` | `Rc`, `Weak`, `Arc`, `ArcWeak` | full |
+| `std.cell` | `Cell`, `RefCell` | full |
+| `std.sync` | `Mutex`, `RwLock`, atomics, `Shared`, `Lazy`, channels | full |
+| `std.thread` | `scope`, `spawn`, `sleep` | full |
+| `std.ffi` | `CStr`, `CString`, C type aliases (`c_int`, ...) | core |
+| `std.test` | assertion helpers, test harness | core |
+
+## 16.3 Format specs [std.fmt.spec] [core]
+
+`{expr:spec}` where `spec` is `[[fill]align][sign][#][0][width][.precision][type]`:
+`align` is `<`, `>` or `^`; `type` is empty (Display), `?` (Debug), `x`/`X`
+(hex), `o`, `b`, `e` (exponent). Same meaning as Rust's format specs.
+
+## 16.4 Determinism [std.determinism] [core]
+
+- `Map` and `Set` iterate in insertion order, so program output does not
+  depend on hashing. (This costs some memory; `HashMapUnordered` is [full].)
+- The self-hosted compiler relies on this for reproducible output.
