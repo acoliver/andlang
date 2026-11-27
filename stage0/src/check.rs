@@ -13,7 +13,7 @@ use crate::ast::{self, BinOp, CastKind, ExprKind as A, ItemKind, ParamMode, StrP
 use crate::consteval::{self, EvalError, Value};
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::ir::{
-    self, Builtin, CallArg, Conversion, FloatTy, FmtPart, IntTy, Loc, LocalId, LocalKind, LoopId, Ty,
+    self, Builtin, CallArg, Conversion, FloatFn, FloatTy, FmtPart, IntTy, Loc, LocalId, LocalKind, LoopId, Ty,
 };
 use crate::source::{SourceFile, Span};
 use std::collections::HashMap;
@@ -32,6 +32,11 @@ pub fn check(
         sigs: Vec::new(),
         consts: Vec::new(),
         const_state: Vec::new(),
+        structs: Vec::new(),
+        statics: Vec::new(),
+        static_state: Vec::new(),
+        tuples: Vec::new(),
+        tuple_ids: HashMap::new(),
         diags: Diagnostics::default(),
     };
 
@@ -39,6 +44,9 @@ pub fn check(
         let name = match &item.kind {
             ItemKind::Fn(f) => &f.name,
             ItemKind::Const(c) => &c.name,
+            ItemKind::Struct(s) => &s.name,
+            ItemKind::Static(s) => &s.name,
+            ItemKind::Impl(_) => continue,
         };
         if g.items.contains_key(&name.name) {
             g.diags.push(Diagnostic::error(
@@ -50,7 +58,13 @@ pub fn check(
         }
         let entry = match &item.kind {
             ItemKind::Fn(f) => {
-                g.fns.push(f);
+                if let Some((_, span)) = f.self_param {
+                    g.diags.push(
+                        Diagnostic::error("E0203", span, "a `self` parameter is only allowed in a method")
+                            .with_help("methods are functions inside an `impl Type { ... }` block"),
+                    );
+                }
+                g.fns.push(FnInfo { decl: f, owner: None });
                 Item::Fn(g.fns.len() - 1)
             }
             ItemKind::Const(c) => {
@@ -58,14 +72,152 @@ pub fn check(
                 g.const_state.push(ConstState::Pending);
                 Item::Const(g.consts.len() - 1)
             }
+            ItemKind::Struct(s) => {
+                g.structs.push(StructInfo {
+                    decl: s,
+                    fields: Vec::new(),
+                    methods: HashMap::new(),
+                    defaults: Vec::new(),
+                });
+                Item::Struct(g.structs.len() as u32 - 1)
+            }
+            ItemKind::Static(s) => {
+                g.statics.push(s);
+                g.static_state.push(ConstState::Pending);
+                Item::Static(g.statics.len() - 1)
+            }
+            ItemKind::Impl(_) => unreachable!(),
         };
         g.items.insert(name.name.clone(), entry);
     }
 
+    // Field types, then the rules that need all of them.
+    for sid in 0..g.structs.len() {
+        let decl = g.structs[sid].decl;
+        let self_ty = Some(Ty::Struct(sid as u32));
+        let mut fields: Vec<FieldInfo> = Vec::new();
+        match &decl.kind {
+            ast::StructKind::Named(fs) => {
+                for f in fs {
+                    if fields.iter().any(|x| x.name == f.name.name) {
+                        g.diags.push(Diagnostic::error(
+                            "E0412",
+                            f.name.span,
+                            format!("the field `{}` is declared more than once", f.name.name),
+                        ));
+                        continue;
+                    }
+                    let ty = g.resolve_type(&f.ty, self_ty);
+                    fields.push(FieldInfo {
+                        name: f.name.name.clone(),
+                        ty,
+                        span: f.name.span,
+                        default: f.default.as_ref(),
+                    });
+                }
+            }
+            ast::StructKind::Tuple(ts) => {
+                for (i, t) in ts.iter().enumerate() {
+                    let ty = g.resolve_type(t, self_ty);
+                    fields.push(FieldInfo { name: i.to_string(), ty, span: t.span(), default: None });
+                }
+            }
+            ast::StructKind::Unit => {}
+        }
+        g.structs[sid].defaults = fields.iter().map(|_| ConstState::Pending).collect();
+        g.structs[sid].fields = fields;
+    }
+    for sid in 0..g.structs.len() {
+        let decl = g.structs[sid].decl;
+        if decl.copy {
+            for i in 0..g.structs[sid].fields.len() {
+                let f = &g.structs[sid].fields[i];
+                if !g.is_copy(f.ty) {
+                    let (span, fname, tname) = (f.span, f.name.clone(), g.ty_name(f.ty));
+                    g.diags.push(
+                        Diagnostic::error(
+                            "E0501",
+                            span,
+                            format!(
+                                "`{}` is a `copy struct`, but its field `{}` has the non-copy type `{}`",
+                                decl.name.name, fname, tname
+                            ),
+                        )
+                        .with_help(format!("declare `{}` as `copy struct`, or remove `copy` here", tname)),
+                    );
+                }
+            }
+        }
+        if g.contains(Ty::Struct(sid as u32), sid as u32, &mut Vec::new()) {
+            g.diags.push(
+                Diagnostic::error(
+                    "E0411",
+                    decl.name.span,
+                    format!(
+                        "the struct `{}` contains itself, so it would have infinite size",
+                        decl.name.name
+                    ),
+                )
+                .with_help(
+                    "store the inner value behind a pointer such as `Box` (from v0.06), or use an index",
+                ),
+            );
+            // Break the cycle so later passes terminate.
+            for f in &mut g.structs[sid].fields {
+                f.ty = Ty::Error;
+            }
+        }
+    }
+
+    // Inherent impl blocks: methods and associated functions.
+    for item in &file.items {
+        let ItemKind::Impl(imp) = &item.kind else { continue };
+        let owner = match g.items.get(&imp.ty.name) {
+            Some(Item::Struct(s)) => *s,
+            _ => {
+                let builtin = IntTy::from_name(&imp.ty.name).is_some()
+                    || matches!(imp.ty.name.as_str(), "f32" | "f64" | "bool" | "str");
+                let d = if builtin {
+                    Diagnostic::error(
+                        "E0710",
+                        imp.ty.span,
+                        format!(
+                            "cannot define methods on `{}`, which belongs to the standard library",
+                            imp.ty.name
+                        ),
+                    )
+                    .with_help("define a function, or wrap the value in a struct of this package")
+                } else {
+                    Diagnostic::error("E0305", imp.ty.span, format!("unknown type `{}`", imp.ty.name))
+                };
+                g.diags.push(d);
+                continue;
+            }
+        };
+        for f in &imp.fns {
+            let sinfo = &g.structs[owner as usize];
+            if sinfo.methods.contains_key(&f.name.name) {
+                let msg = format!(
+                    "`{}` already has a method or function named `{}`",
+                    sinfo.decl.name.name, f.name.name
+                );
+                g.diags.push(Diagnostic::error("E0301", f.name.span, msg));
+                continue;
+            }
+            g.fns.push(FnInfo { decl: f, owner: Some(owner) });
+            let idx = g.fns.len() - 1;
+            g.structs[owner as usize].methods.insert(f.name.name.clone(), idx);
+        }
+    }
+
     // Signatures first: calls may refer to functions declared later.
     for i in 0..g.fns.len() {
-        let f = g.fns[i];
+        let FnInfo { decl: f, owner } = g.fns[i];
+        let self_ty = owner.map(Ty::Struct);
         let mut params: Vec<SigParam> = Vec::new();
+        if let (Some((mode, span)), Some(t)) = (f.self_param, self_ty) {
+            params.push(SigParam { name: "self".into(), mode, ty: t, span });
+        }
         for p in &f.params {
             if params.iter().any(|q| q.name == p.name.name) {
                 g.diags.push(Diagnostic::error(
@@ -74,16 +226,17 @@ pub fn check(
                     format!("the parameter `{}` is declared more than once", p.name.name),
                 ));
             }
-            let ty = resolve_type(&mut g.diags, &p.ty);
+            let ty = g.resolve_type(&p.ty, self_ty);
             params.push(SigParam { name: p.name.name.clone(), mode: p.mode, ty, span: p.name.span });
         }
-        let ret = f.ret.as_ref().map(|t| resolve_type(&mut g.diags, t)).unwrap_or(Ty::Unit);
-        g.sigs.push(Sig { params, ret });
+        let ret = f.ret.as_ref().map(|t| g.resolve_type(t, self_ty)).unwrap_or(Ty::Unit);
+        let has_self = f.self_param.is_some() && owner.is_some();
+        g.sigs.push(Sig { params, ret, has_self });
     }
 
     let main = match g.items.get("main") {
         Some(&Item::Fn(i)) => {
-            let m = g.fns[i];
+            let m = g.fns[i].decl;
             if !m.params.is_empty() || !matches!(g.sigs[i].ret, Ty::Unit | Ty::Error) {
                 g.diags.push(Diagnostic::error(
                     "E0004",
@@ -105,13 +258,22 @@ pub fn check(
     for i in 0..g.consts.len() {
         g.eval_const(i);
     }
+    for i in 0..g.statics.len() {
+        g.eval_static(i);
+    }
+    for sid in 0..g.structs.len() {
+        for f in 0..g.structs[sid].fields.len() {
+            g.field_default(sid as u32, f);
+        }
+    }
 
     let mut fns = Vec::new();
     for i in 0..g.fns.len() {
-        let f = g.fns[i];
+        let FnInfo { decl: f, owner } = g.fns[i];
         let ret = g.sigs[i].ret;
         let params = g.sigs[i].params.clone();
         let mut c = FnChecker::new(&mut g, ret, false);
+        c.self_ty = owner.map(Ty::Struct);
         c.scopes.push(Vec::new());
         let mut param_ids = Vec::new();
         for p in &params {
@@ -129,14 +291,11 @@ pub fn check(
                 ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit }
             }
         };
-        let mut func = ir::Function {
-            name: f.name.name.clone(),
-            params: param_ids,
-            ret,
-            locals: Vec::new(),
-            body,
-            loops: 0,
+        let name = match owner {
+            Some(o) => format!("{}.{}", c.g.structs[o as usize].decl.name.name, f.name.name),
+            None => f.name.name.clone(),
         };
+        let mut func = ir::Function { name, params: param_ids, ret, locals: Vec::new(), body, loops: 0 };
         c.finish(&mut func);
         fns.push(func);
     }
@@ -144,12 +303,31 @@ pub fn check(
     if g.diags.has_errors() {
         return (None, g.diags);
     }
+    let structs = g
+        .structs
+        .iter()
+        .map(|s| ir::StructDef {
+            name: s.decl.name.name.clone(),
+            copy: s.decl.copy,
+            tuple: matches!(s.decl.kind, ast::StructKind::Tuple(_)),
+            fields: s.fields.iter().map(|f| ir::FieldDef { name: f.name.clone(), ty: f.ty }).collect(),
+        })
+        .collect();
+    let statics = (0..g.statics.len())
+        .map(|i| {
+            let ConstState::Done(ty, v) = &g.static_state[i] else { unreachable!("static not evaluated") };
+            ir::StaticDef { name: g.statics[i].name.name.clone(), ty: *ty, value: v.clone() }
+        })
+        .collect();
     let program = ir::Program {
         package: package.to_string(),
         module: module.to_string(),
         file_name: file_name.to_string(),
         fns,
         main: main.unwrap(),
+        structs,
+        tuples: g.tuples,
+        statics,
     };
     (Some(program), g.diags)
 }
@@ -158,6 +336,8 @@ pub fn check(
 enum Item {
     Fn(usize),
     Const(usize),
+    Struct(u32),
+    Static(usize),
 }
 
 #[derive(Clone)]
@@ -169,8 +349,33 @@ struct SigParam {
 }
 
 struct Sig {
+    /// Includes `self` (first) for methods.
     params: Vec<SigParam>,
     ret: Ty,
+    has_self: bool,
+}
+
+#[derive(Clone, Copy)]
+struct FnInfo<'a> {
+    decl: &'a ast::FnDecl,
+    /// The struct of an `impl` block.
+    owner: Option<u32>,
+}
+
+struct FieldInfo<'a> {
+    name: String,
+    ty: Ty,
+    span: Span,
+    default: Option<&'a ast::Expr>,
+}
+
+struct StructInfo<'a> {
+    decl: &'a ast::StructDecl,
+    fields: Vec<FieldInfo<'a>>,
+    /// Methods and associated functions: name to index in `fns`.
+    methods: HashMap<String, usize>,
+    /// Evaluation state of each field default.
+    defaults: Vec<ConstState>,
 }
 
 enum ConstState {
@@ -183,85 +388,203 @@ enum ConstState {
 struct Globals<'a> {
     src: &'a SourceFile,
     items: HashMap<String, Item>,
-    fns: Vec<&'a ast::FnDecl>,
+    fns: Vec<FnInfo<'a>>,
     sigs: Vec<Sig>,
     consts: Vec<&'a ast::ConstDecl>,
     const_state: Vec<ConstState>,
+    structs: Vec<StructInfo<'a>>,
+    statics: Vec<&'a ast::StaticDecl>,
+    static_state: Vec<ConstState>,
+    /// Interned tuple types ([types.tuple]); entries created during
+    /// inference may contain inference variables and are re-interned once
+    /// resolved.
+    tuples: Vec<Vec<Ty>>,
+    tuple_ids: HashMap<Vec<Ty>, u32>,
     diags: Diagnostics,
 }
 
-fn resolve_type(diags: &mut Diagnostics, t: &ast::TypeExpr) -> Ty {
-    match t {
-        ast::TypeExpr::Unit(_) => Ty::Unit,
-        ast::TypeExpr::Path(path, span) => {
-            if path.len() == 1 {
-                let name = path[0].name.as_str();
-                if let Some(it) = IntTy::from_name(name) {
-                    return Ty::Int(it);
-                }
-                match name {
-                    "f32" => return Ty::Float(FloatTy::F32),
-                    "f64" => return Ty::Float(FloatTy::F64),
-                    "bool" => return Ty::Bool,
-                    "str" => return Ty::Str,
-                    "Never" => return Ty::Never,
-                    "i128" | "u128" => {
-                        diags.push(Diagnostic::error(
-                            "E0200",
-                            *span,
-                            "128-bit integers are not yet supported by stage0",
-                        ));
-                        return Ty::Error;
-                    }
-                    "String" | "char" => {
-                        diags.push(Diagnostic::error(
-                            "E0200",
-                            *span,
-                            format!("the type `{}` is not yet supported by stage0", name),
-                        ));
-                        return Ty::Error;
-                    }
-                    _ => {}
-                }
-            }
-            let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
-            diags.push(Diagnostic::error("E0305", *span, format!("unknown type `{}`", name.join("."))));
-            Ty::Error
-        }
-    }
+/// Whether evaluation of a compile-time value is for a constant, a static
+/// or a field default (for messages).
+#[derive(Clone, Copy)]
+enum ConstKind {
+    Const,
+    Static,
+    Default,
 }
 
-impl Globals<'_> {
+impl<'a> Globals<'a> {
+    fn intern_tuple(&mut self, elems: Vec<Ty>) -> Ty {
+        if let Some(&id) = self.tuple_ids.get(&elems) {
+            return Ty::Tuple(id);
+        }
+        let id = self.tuples.len() as u32;
+        self.tuples.push(elems.clone());
+        self.tuple_ids.insert(elems, id);
+        Ty::Tuple(id)
+    }
+
+    fn is_copy(&self, t: Ty) -> bool {
+        match t {
+            Ty::Struct(s) => self.structs[s as usize].decl.copy,
+            Ty::Tuple(t) => self.tuples[t as usize].iter().all(|&e| self.is_copy(e)),
+            _ => true,
+        }
+    }
+
+    fn ty_name(&self, t: Ty) -> String {
+        match t {
+            Ty::Struct(s) => self.structs[s as usize].decl.name.name.clone(),
+            Ty::Tuple(t) => {
+                let elems: Vec<String> = self.tuples[t as usize].iter().map(|&e| self.ty_name(e)).collect();
+                format!("({})", elems.join(", "))
+            }
+            t => t.name().to_string(),
+        }
+    }
+
+    /// Whether a value of type `t` contains (by value) the struct `target`.
+    fn contains(&self, t: Ty, target: u32, seen: &mut Vec<u32>) -> bool {
+        match t {
+            Ty::Struct(s) => {
+                if seen.contains(&s) {
+                    return s == target;
+                }
+                seen.push(s);
+                self.structs[s as usize].fields.iter().any(|f| {
+                    matches!(f.ty, Ty::Struct(x) if x == target) || self.contains(f.ty, target, seen)
+                })
+            }
+            Ty::Tuple(id) => self.tuples[id as usize]
+                .clone()
+                .into_iter()
+                .any(|e| matches!(e, Ty::Struct(x) if x == target) || self.contains(e, target, seen)),
+            _ => false,
+        }
+    }
+
+    fn resolve_type(&mut self, t: &ast::TypeExpr, self_ty: Option<Ty>) -> Ty {
+        match t {
+            ast::TypeExpr::Unit(_) => Ty::Unit,
+            ast::TypeExpr::Tuple(elems, _) => {
+                let tys = elems.iter().map(|e| self.resolve_type(e, self_ty)).collect();
+                self.intern_tuple(tys)
+            }
+            ast::TypeExpr::Path(path, span) => {
+                if path.len() == 1 {
+                    let name = path[0].name.as_str();
+                    if let Some(it) = IntTy::from_name(name) {
+                        return Ty::Int(it);
+                    }
+                    match name {
+                        "f32" => return Ty::Float(FloatTy::F32),
+                        "f64" => return Ty::Float(FloatTy::F64),
+                        "bool" => return Ty::Bool,
+                        "str" => return Ty::Str,
+                        "Never" => return Ty::Never,
+                        "Self" => {
+                            if let Some(t) = self_ty {
+                                return t;
+                            }
+                            self.diags.push(
+                                Diagnostic::error("E0305", *span, "unknown type `Self`")
+                                    .with_help("`Self` names the type of an `impl` block"),
+                            );
+                            return Ty::Error;
+                        }
+                        "i128" | "u128" => {
+                            self.diags.push(Diagnostic::error(
+                                "E0200",
+                                *span,
+                                "128-bit integers are not yet supported by stage0",
+                            ));
+                            return Ty::Error;
+                        }
+                        "String" | "char" => {
+                            self.diags.push(Diagnostic::error(
+                                "E0200",
+                                *span,
+                                format!("the type `{}` is not yet supported by stage0", name),
+                            ));
+                            return Ty::Error;
+                        }
+                        _ => {}
+                    }
+                    if let Some(Item::Struct(s)) = self.items.get(name) {
+                        return Ty::Struct(*s);
+                    }
+                }
+                let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
+                self.diags.push(Diagnostic::error(
+                    "E0305",
+                    *span,
+                    format!("unknown type `{}`", name.join(".")),
+                ));
+                Ty::Error
+            }
+        }
+    }
+
     /// Evaluates constant `i` (once), detecting cycles. Returns its type and
     /// value, or None if it is erroneous (already reported).
     fn eval_const(&mut self, i: usize) -> Option<(Ty, Value)> {
-        match &self.const_state[i] {
+        let decl = self.consts[i];
+        self.eval_item(ConstKind::Const, i, &decl.name, decl.ty.as_ref(), &decl.value, None)
+    }
+
+    fn eval_static(&mut self, i: usize) -> Option<(Ty, Value)> {
+        let decl = self.statics[i];
+        self.eval_item(ConstKind::Static, i, &decl.name, Some(&decl.ty), &decl.value, None)
+    }
+
+    /// The default of field `f` of struct `sid`, if it has one.
+    fn field_default(&mut self, sid: u32, f: usize) -> Option<(Ty, Value)> {
+        let info = &self.structs[sid as usize].fields[f];
+        let expr = info.default?;
+        let (name, ty) = (ast::Ident { name: info.name.clone(), span: info.span }, info.ty);
+        self.eval_item(ConstKind::Default, (sid as usize) << 16 | f, &name, None, expr, Some(ty))
+    }
+
+    fn state(&mut self, kind: ConstKind, i: usize) -> &mut ConstState {
+        match kind {
+            ConstKind::Const => &mut self.const_state[i],
+            ConstKind::Static => &mut self.static_state[i],
+            ConstKind::Default => &mut self.structs[i >> 16].defaults[i & 0xffff],
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn eval_item(
+        &mut self,
+        kind: ConstKind,
+        i: usize,
+        name: &ast::Ident,
+        ty_expr: Option<&ast::TypeExpr>,
+        value: &ast::Expr,
+        known_ty: Option<Ty>,
+    ) -> Option<(Ty, Value)> {
+        let what = match kind {
+            ConstKind::Const => format!("the constant `{}`", name.name),
+            ConstKind::Static => format!("the static `{}`", name.name),
+            ConstKind::Default => format!("the default of the field `{}`", name.name),
+        };
+        match self.state(kind, i) {
             ConstState::Done(t, v) => return Some((*t, v.clone())),
             ConstState::Failed => return None,
             ConstState::Running => {
-                let name = &self.consts[i].name;
-                self.diags.push(Diagnostic::error(
-                    "E1003",
-                    name.span,
-                    format!("the constant `{}` depends on itself", name.name),
-                ));
-                self.const_state[i] = ConstState::Failed;
+                self.diags.push(Diagnostic::error("E1003", name.span, format!("{} depends on itself", what)));
+                *self.state(kind, i) = ConstState::Failed;
                 return None;
             }
             ConstState::Pending => {}
         }
-        self.const_state[i] = ConstState::Running;
-        let decl = self.consts[i];
-        let ty = match &decl.ty {
-            Some(t) => resolve_type(&mut self.diags, t),
-            None => {
+        *self.state(kind, i) = ConstState::Running;
+        let ty = match (known_ty, ty_expr) {
+            (Some(t), _) => t,
+            (None, Some(t)) => self.resolve_type(t, None),
+            (None, None) => {
                 self.diags.push(
-                    Diagnostic::error(
-                        "E0404",
-                        decl.name.span,
-                        format!("the constant `{}` needs a type annotation", decl.name.name),
-                    )
-                    .with_help(format!("write `const {}: i64 = ...`", decl.name.name)),
+                    Diagnostic::error("E0404", name.span, format!("{} needs a type annotation", what))
+                        .with_help(format!("write `const {}: i64 = ...`", name.name)),
                 );
                 Ty::Error
             }
@@ -269,38 +592,43 @@ impl Globals<'_> {
         let errors_before = self.diags.error_count();
         let mut c = FnChecker::new(self, Ty::Unit, true);
         c.scopes.push(Vec::new());
-        let mut e = c.expr(&decl.value);
-        c.coerce(e.ty, ty, decl.value.span, "expected");
+        let mut e = c.expr(value);
+        c.coerce(e.ty, ty, value.span, "expected");
         c.zonk(&mut e);
         let ok = self.diags.error_count() == errors_before && ty != Ty::Error;
-        if matches!(self.const_state[i], ConstState::Failed) || !ok {
-            self.const_state[i] = ConstState::Failed;
+        if matches!(self.state(kind, i), ConstState::Failed) || !ok {
+            *self.state(kind, i) = ConstState::Failed;
             return None;
         }
         match consteval::eval(&e) {
             Ok(v) => {
-                self.const_state[i] = ConstState::Done(ty, v.clone());
+                *self.state(kind, i) = ConstState::Done(ty, v.clone());
                 Some((ty, v))
             }
             Err(err) => {
                 let d = match err {
-                    EvalError::Panic(msg, span) => Diagnostic::error(
-                        "E1002",
-                        span,
-                        format!("evaluating the constant `{}` would panic: {}", decl.name.name, msg),
-                    ),
+                    EvalError::Panic(msg, span) => {
+                        Diagnostic::error("E1002", span, format!("evaluating {} would panic: {}", what, msg))
+                    }
                     EvalError::NotConstant(span) => Diagnostic::error(
                         "E1004",
                         span,
-                        "not a constant expression: constants may use literals, other constants, operators and `as`",
+                        "not a constant expression: constants may use literals, other constants, operators, `as` and struct and tuple values",
                     ),
                 };
                 self.diags.push(d);
-                self.const_state[i] = ConstState::Failed;
+                *self.state(kind, i) = ConstState::Failed;
                 None
             }
         }
     }
+}
+
+/// The receiver of a method call: a place (borrowed, mutably borrowed or
+/// moved according to the method's `self` mode) or a temporary value.
+enum Recv {
+    Place(ir::Place, Ty),
+    Value(ir::Expr),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -343,6 +671,8 @@ struct FnChecker<'g, 'a> {
     ret: Ty,
     /// Checking a constant initializer: no locals, no calls.
     const_ctx: bool,
+    /// The type of the enclosing `impl` block (`Self`).
+    self_ty: Option<Ty>,
 }
 
 fn error_expr(loc: Loc) -> ir::Expr {
@@ -380,6 +710,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             n_loops: 0,
             ret,
             const_ctx,
+            self_ty: None,
         }
     }
 
@@ -462,6 +793,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.vars[v as usize].binding = Some(t);
                 true
             }
+            (Ty::Tuple(x), Ty::Tuple(y)) => {
+                let (xs, ys) = (self.g.tuples[x as usize].clone(), self.g.tuples[y as usize].clone());
+                xs.len() == ys.len() && xs.iter().zip(&ys).all(|(&a, &b)| self.unify(a, b))
+            }
             _ => false,
         }
     }
@@ -489,7 +824,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 Class::Num => "number".into(),
                 Class::Any => "_".into(),
             },
-            t => t.name().into(),
+            Ty::Tuple(t) => {
+                let elems: Vec<String> =
+                    self.g.tuples[t as usize].clone().into_iter().map(|e| self.show(e)).collect();
+                format!("({})", elems.join(", "))
+            }
+            t => self.g.ty_name(t),
         }
     }
 
@@ -545,7 +885,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         candidates.extend(["print", "println", "eprint", "eprintln"].iter().map(|s| s.to_string()));
         for s in &self.scopes {
             for &id in s {
-                candidates.push(self.locals[id].name.clone());
+                if !self.locals[id].name.starts_with('(') {
+                    candidates.push(self.locals[id].name.clone());
+                }
             }
         }
         candidates.sort();
@@ -569,8 +911,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     continue;
                 }
             }
-            if let Some(stmt) = self.stmt(s) {
-                let ty = match &stmt {
+            let first = stmts.len();
+            self.stmt(s, &mut stmts);
+            for stmt in &stmts[first..] {
+                let ty = match stmt {
                     ir::Stmt::Let(_, Some(e)) | ir::Stmt::Assign(_, e) | ir::Stmt::Expr(e) => e.ty,
                     ir::Stmt::CompoundAssign(_, _, e, _) => e.ty,
                     ir::Stmt::Let(_, None) => Ty::Unit,
@@ -578,7 +922,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 if self.resolve(ty) == Ty::Never {
                     diverges = true;
                 }
-                stmts.push(stmt);
             }
         }
         self.scopes.pop();
@@ -625,12 +968,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
-    fn stmt(&mut self, s: &ast::Stmt) -> Option<ir::Stmt> {
+    fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<ir::Stmt>) {
         match s {
             // The value of an expression statement is discarded.
-            ast::Stmt::Expr { expr, .. } => Some(ir::Stmt::Expr(self.expr(expr))),
-            ast::Stmt::Bind { mutable, name, ty, init, span } => {
-                let annotated = ty.as_ref().map(|t| resolve_type(&mut self.g.diags, t));
+            ast::Stmt::Expr { expr, .. } => out.push(ir::Stmt::Expr(self.expr(expr))),
+            ast::Stmt::Bind { mutable, pat, ty, init, span } => {
+                let self_ty = self.self_ty;
+                let annotated = ty.as_ref().map(|t| self.g.resolve_type(t, self_ty));
                 let init = init.as_ref().map(|e| {
                     let v = self.expr(e);
                     if let Some(t) = annotated {
@@ -638,79 +982,212 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     }
                     v
                 });
-                if !mutable && init.is_none() {
-                    self.push(
-                        Diagnostic::error(
-                            "E0503",
-                            *span,
-                            format!("`const` binding `{}` needs an initializer", name.name),
-                        )
-                        .with_help("declare it with `var` to assign it later"),
-                    );
-                }
-                let local_ty = match (annotated, &init) {
-                    (Some(t), _) => t,
-                    (None, Some(e)) => e.ty,
-                    (None, None) => self.fresh(Class::Any),
-                };
                 let kind = if *mutable { LocalKind::Var } else { LocalKind::Const };
-                let id = self.declare(&name.name, name.span, local_ty, kind);
-                Some(ir::Stmt::Let(id, init))
+                match pat {
+                    ast::Pat::Name(name) => {
+                        if !mutable && init.is_none() {
+                            self.push(
+                                Diagnostic::error(
+                                    "E0503",
+                                    *span,
+                                    format!("`const` binding `{}` needs an initializer", name.name),
+                                )
+                                .with_help("declare it with `var` to assign it later"),
+                            );
+                        }
+                        let local_ty = match (annotated, &init) {
+                            (Some(t), _) => t,
+                            (None, Some(e)) => e.ty,
+                            (None, None) => self.fresh(Class::Any),
+                        };
+                        let id = self.declare(&name.name, name.span, local_ty, kind);
+                        out.push(ir::Stmt::Let(id, init));
+                    }
+                    ast::Pat::Wild(_) => match init {
+                        Some(e) => out.push(ir::Stmt::Expr(e)),
+                        None => self.err("E0503", *span, "a `_` binding needs an initializer"),
+                    },
+                    ast::Pat::Tuple(..) => {
+                        let Some(init) = init else {
+                            self.err("E0503", *span, "a destructuring binding needs an initializer");
+                            return;
+                        };
+                        let ty = annotated.unwrap_or(init.ty);
+                        // Destructure directly from a place, so `(a, _)`
+                        // moves only what it binds; otherwise through a
+                        // hidden local.
+                        let src = match ir::place_of(&init) {
+                            Some(_) => init,
+                            None => {
+                                let loc = init.loc;
+                                let tmp = self.declare("(tuple)", loc.span, ty, LocalKind::Const);
+                                out.push(ir::Stmt::Let(tmp, Some(init)));
+                                ir::Expr { kind: ir::ExprKind::Local(tmp), ty, loc }
+                            }
+                        };
+                        self.destructure(pat, src, kind, out);
+                    }
+                }
             }
             ast::Stmt::Assign { place, op, op_span, value } => {
                 let value_ir = self.expr(value);
-                let ast::ExprKind::Name(id) = &place.kind else {
-                    self.err(
-                        "E0200",
-                        place.span,
-                        "assignment to this kind of place is not yet supported by stage0",
-                    );
-                    return None;
-                };
-                let local = self.assignable_local(id, place.span, "assign to")?;
-                let local_ty = self.locals[local].ty;
+                let Some((p, pty)) = self.mutable_place(place, "assign to") else { return };
                 match op {
                     None => {
-                        self.coerce(value_ir.ty, local_ty, value.span, "expected");
-                        Some(ir::Stmt::Assign(local, value_ir))
+                        self.coerce(value_ir.ty, pty, value.span, "expected");
+                        out.push(ir::Stmt::Assign(p, value_ir));
                     }
                     Some(op) => {
                         let loc = self.loc(place.span.to(value.span));
-                        self.binary_types(*op, local_ty, value_ir.ty, *op_span);
-                        Some(ir::Stmt::CompoundAssign(local, *op, value_ir, loc))
+                        self.binary_types(*op, pty, value_ir.ty, *op_span);
+                        out.push(ir::Stmt::CompoundAssign(p, *op, value_ir, loc));
                     }
                 }
             }
         }
     }
 
-    /// Resolves a place that is assigned or passed as `mut`: a `var` binding
-    /// or a `mut` parameter ([stmt.assign]).
-    fn assignable_local(&mut self, id: &ast::Ident, span: Span, verb: &str) -> Option<LocalId> {
-        let Some(local) = self.lookup(&id.name) else {
-            if self.g.items.contains_key(&id.name) {
-                self.err("E0503", span, format!("cannot {} `{}`, which is not a variable", verb, id.name));
-            } else {
-                self.unknown_name(id);
+    /// Binds the names of a tuple pattern to the fields of `src` (a place
+    /// expression).
+    fn destructure(&mut self, pat: &ast::Pat, src: ir::Expr, kind: LocalKind, out: &mut Vec<ir::Stmt>) {
+        match pat {
+            ast::Pat::Name(name) => {
+                let id = self.declare(&name.name, name.span, src.ty, kind);
+                out.push(ir::Stmt::Let(id, Some(src)));
             }
-            return None;
+            ast::Pat::Wild(_) => {}
+            ast::Pat::Tuple(elems, span) => {
+                let t = self.resolve(src.ty);
+                let tys = match t {
+                    Ty::Tuple(id) => self.g.tuples[id as usize].clone(),
+                    Ty::Error => vec![Ty::Error; elems.len()],
+                    _ => {
+                        let msg =
+                            format!("this pattern needs a tuple, but the value has type `{}`", self.show(t));
+                        self.err("E0401", *span, msg);
+                        vec![Ty::Error; elems.len()]
+                    }
+                };
+                if tys.len() != elems.len() {
+                    let msg = format!(
+                        "this pattern has {} elements, but the tuple `{}` has {}",
+                        elems.len(),
+                        self.show(t),
+                        tys.len()
+                    );
+                    self.err("E0401", *span, msg);
+                    return;
+                }
+                for (i, (p, ty)) in elems.iter().zip(tys).enumerate() {
+                    let loc = src.loc;
+                    let field = ir::Expr {
+                        kind: ir::ExprKind::Field(Box::new(clone_place_expr(&src)), i as u32),
+                        ty,
+                        loc,
+                    };
+                    self.destructure(p, field, kind, out);
+                }
+            }
+        }
+    }
+
+    /// Resolves a place expression: a name with a path of fields. Returns
+    /// the IR place and its type, or None (reported) if it is not a place.
+    fn place(&mut self, e: &ast::Expr) -> Option<(ir::Place, Ty)> {
+        match &e.kind {
+            A::Paren(inner) => self.place(inner),
+            A::Name(id) => {
+                if let Some(local) = self.lookup(&id.name) {
+                    return Some((
+                        ir::Place { root: ir::Root::Local(local), path: Vec::new() },
+                        self.locals[local].ty,
+                    ));
+                }
+                match self.g.items.get(&id.name).copied() {
+                    Some(Item::Static(i)) => {
+                        let ty = self.g.eval_static(i).map(|(t, _)| t).unwrap_or(Ty::Error);
+                        Some((ir::Place { root: ir::Root::Static(i), path: Vec::new() }, ty))
+                    }
+                    Some(_) => {
+                        self.err("E0503", e.span, format!("`{}` is not a variable", id.name));
+                        None
+                    }
+                    None => {
+                        self.unknown_name(id);
+                        None
+                    }
+                }
+            }
+            A::Field { base, name } => {
+                let (mut p, t) = self.place(base)?;
+                let (i, ft) = self.field_index(t, name)?;
+                p.path.push(i);
+                Some((p, ft))
+            }
+            A::TupleField { base, index, index_span } => {
+                let (mut p, t) = self.place(base)?;
+                let ft = self.tuple_field(t, *index, *index_span)?;
+                p.path.push(*index);
+                Some((p, ft))
+            }
+            _ => {
+                self.err(
+                    "E0503",
+                    e.span,
+                    "this expression is not a place that can be assigned or passed as `mut`",
+                );
+                None
+            }
+        }
+    }
+
+    /// A place that may be assigned or passed as `mut`: rooted at a `var`
+    /// binding or a `mut` parameter ([stmt.assign]).
+    fn mutable_place(&mut self, e: &ast::Expr, verb: &str) -> Option<(ir::Place, Ty)> {
+        let (p, ty) = self.place(e)?;
+        let local = match p.root {
+            ir::Root::Local(l) => l,
+            ir::Root::Static(i) => {
+                let name = self.g.statics[i].name.name.clone();
+                self.push(
+                    Diagnostic::error(
+                        "E0503",
+                        e.span,
+                        format!("cannot {} the static `{}`; statics are immutable", verb, name),
+                    )
+                    .with_help("keep the state in a `var` and pass it as `mut`"),
+                );
+                return None;
+            }
+        };
+        let name = self.locals[local].name.clone();
+        let what = format!("`{}`", self.place_name(&p));
+        // `x`, or `x.f` with the binding named separately.
+        let (of, the) = if p.path.is_empty() {
+            (what.clone(), String::new())
+        } else {
+            (what.clone(), format!(" `{}`", name))
         };
         let (msg, help) = match self.locals[local].kind {
-            LocalKind::Var | LocalKind::Param(ParamMode::Mut) => return Some(local),
+            LocalKind::Var | LocalKind::Param(ParamMode::Mut) => return Some((p, ty)),
             LocalKind::Const => (
-                format!("cannot {} `{}`, which is a `const` binding", verb, id.name),
-                format!("declare `{}` with `var` to make it mutable", id.name),
+                format!("cannot {} {}: the binding{} is `const`", verb, of, the),
+                format!("declare `{}` with `var` to make it mutable", name),
+            ),
+            LocalKind::Param(ParamMode::Borrow) if name == "self" => (
+                format!("cannot {} {}: the method borrows `self` immutably", verb, of),
+                "declare the method with `mut self`".to_string(),
             ),
             LocalKind::Param(ParamMode::Borrow) => (
-                format!("cannot {} `{}`, which is a borrowed parameter", verb, id.name),
-                format!("declare the parameter as `mut {}` to modify the caller's value", id.name),
+                format!("cannot {} {}: the parameter{} is borrowed immutably", verb, of, the),
+                format!("declare the parameter as `mut {}` to modify the caller's value", name),
             ),
             LocalKind::Param(ParamMode::Take) => (
-                format!("cannot {} `{}`: `take` parameters are immutable bindings", verb, id.name),
-                format!("rebind it as mutable: `var {} = {}`", id.name, id.name),
+                format!("cannot {} {}: `take` parameters are immutable bindings", verb, of),
+                format!("rebind it as mutable: `var {} = {}`", name, name),
             ),
         };
-        self.push(Diagnostic::error("E0503", span, msg).with_help(help));
+        self.push(Diagnostic::error("E0503", e.span, msg).with_help(help));
         None
     }
 
@@ -736,14 +1213,40 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             },
             A::Paren(inner) => self.expr(inner),
             A::Name(id) => self.name(id, loc),
-            A::Field { .. } => {
+            A::Field { base, name } => {
                 if path_of(e).is_some_and(|p| p.first().is_some_and(|s| s == "std")) {
                     self.err("E0200", e.span, "this standard library item is not yet supported by stage0");
-                } else {
-                    self.err("E0200", e.span, "field access is not yet supported by stage0");
+                    return error_expr(loc);
                 }
-                error_expr(loc)
+                if let Some(sid) = self.type_name(base) {
+                    let tname = self.g.structs[sid as usize].decl.name.name.clone();
+                    let msg = if self.g.structs[sid as usize].methods.contains_key(&name.name) {
+                        format!(
+                            "using `{}.{}` as a value is not yet supported by stage0; call it",
+                            tname, name.name
+                        )
+                    } else {
+                        format!("`{}` has no associated function `{}`", tname, name.name)
+                    };
+                    let code = if msg.contains("stage0") { "E0200" } else { "E0403" };
+                    self.err(code, name.span, msg);
+                    return error_expr(loc);
+                }
+                let b = self.expr(base);
+                let Some((i, ty)) = self.field_index(b.ty, name) else { return error_expr(loc) };
+                ir::Expr { kind: ir::ExprKind::Field(Box::new(b), i), ty, loc }
             }
+            A::TupleField { base, index, index_span } => {
+                let b = self.expr(base);
+                let Some(ty) = self.tuple_field(b.ty, *index, *index_span) else { return error_expr(loc) };
+                ir::Expr { kind: ir::ExprKind::Field(Box::new(b), *index), ty, loc }
+            }
+            A::Tuple(elems) => {
+                let vals: Vec<ir::Expr> = elems.iter().map(|x| self.expr(x)).collect();
+                let ty = self.g.intern_tuple(vals.iter().map(|v| v.ty).collect());
+                ir::Expr { kind: ir::ExprKind::Tuple(vals), ty, loc }
+            }
+            A::StructLit { path, fields, base } => self.struct_lit(path, fields, base.as_deref(), e.span),
             A::Call { callee, args } => self.call(callee, args, e.span),
             A::Unary { op, operand } => self.unary(*op, operand, e.span),
             A::Binary { op, op_span, lhs, rhs } => {
@@ -844,20 +1347,23 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             let ty = self.locals[local].ty;
             return ir::Expr { kind: ir::ExprKind::Local(local), ty, loc };
         }
+        if id.name == "Self" {
+            if let Some(Ty::Struct(sid)) = self.self_ty {
+                return self.struct_name_value(sid, id.span, loc);
+            }
+        }
         match self.g.items.get(&id.name).copied() {
             Some(Item::Const(i)) => match self.g.eval_const(i) {
-                Some((ty, v)) => {
-                    let kind = match v {
-                        Value::Int(i) => ir::ExprKind::Int(i),
-                        Value::Float(f) => ir::ExprKind::Float(f),
-                        Value::Bool(b) => ir::ExprKind::Bool(b),
-                        Value::Str(s) => ir::ExprKind::Str(s),
-                        Value::Unit => ir::ExprKind::Unit,
-                    };
-                    ir::Expr { kind, ty, loc }
-                }
+                Some((ty, v)) => self.value_expr(ty, v, loc),
                 None => error_expr(loc),
             },
+            Some(Item::Static(i)) => match self.g.eval_static(i) {
+                // A constant initializer may read a static's value.
+                Some((ty, v)) if self.const_ctx => self.value_expr(ty, v, loc),
+                Some((ty, _)) => ir::Expr { kind: ir::ExprKind::Static(i), ty, loc },
+                None => error_expr(loc),
+            },
+            Some(Item::Struct(sid)) => self.struct_name_value(sid, id.span, loc),
             Some(Item::Fn(_)) => {
                 self.err(
                     "E0200",
@@ -882,40 +1388,328 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     fn take(&mut self, inner: &ast::Expr, loc: Loc) -> ir::Expr {
-        let A::Name(id) = &inner.kind else {
-            self.err("E0200", inner.span, "`take` of this kind of place is not yet supported by stage0");
-            return error_expr(loc);
-        };
-        let Some(local) = self.lookup(&id.name) else {
-            if self.g.items.contains_key(&id.name) {
-                self.err(
-                    "E0503",
-                    inner.span,
-                    format!("`take` needs a `var` binding, and `{}` is not a variable", id.name),
-                );
-            } else {
-                self.unknown_name(id);
+        let Some((p, ty)) = self.place(inner) else { return error_expr(loc) };
+        let local = match p.root {
+            ir::Root::Local(l) => l,
+            ir::Root::Static(i) => {
+                let name = self.g.statics[i].name.name.clone();
+                self.err("E0530", inner.span, format!("cannot move out of the static `{}`", name));
+                return error_expr(loc);
             }
-            return error_expr(loc);
         };
+        let name = self.locals[local].name.clone();
         let (code, msg, help) = match self.locals[local].kind {
-            LocalKind::Var => {
-                let ty = self.locals[local].ty;
-                return ir::Expr { kind: ir::ExprKind::Take(local), ty, loc };
-            }
+            LocalKind::Var => return ir::Expr { kind: ir::ExprKind::Take(p), ty, loc },
             LocalKind::Const | LocalKind::Param(ParamMode::Take) => (
                 "E0503",
-                format!("`take` needs a `var` binding, and `{}` is immutable", id.name),
-                format!("use `{}` directly to move or copy it; `take` is for `var` bindings", id.name),
+                format!("`take` needs a `var` binding, and `{}` is immutable", name),
+                format!("use `{}` directly to move or copy it; `take` is for `var` bindings", name),
             ),
             LocalKind::Param(_) => (
                 "E0530",
-                format!("cannot move out of `{}`, which is borrowed from the caller", id.name),
+                format!("cannot move out of `{}`, which is borrowed from the caller", name),
                 "copy the value instead, or declare the parameter `take`".to_string(),
             ),
         };
         self.push(Diagnostic::error(code, inner.span, msg).with_help(help));
         error_expr(loc)
+    }
+
+    /// If `e` names a struct type (not a value), returns it: the base of an
+    /// associated function call such as `Point.new(...)`.
+    fn type_name(&self, e: &ast::Expr) -> Option<u32> {
+        let A::Name(id) = &e.kind else { return None };
+        if self.lookup(&id.name).is_some() {
+            return None;
+        }
+        if id.name == "Self" {
+            if let Some(Ty::Struct(s)) = self.self_ty {
+                return Some(s);
+            }
+        }
+        match self.g.items.get(&id.name) {
+            Some(Item::Struct(s)) => Some(*s),
+            _ => None,
+        }
+    }
+
+    /// A struct name used as a value: the value of a unit struct.
+    fn struct_name_value(&mut self, sid: u32, span: Span, loc: Loc) -> ir::Expr {
+        let info = &self.g.structs[sid as usize];
+        let name = info.decl.name.name.clone();
+        match info.decl.kind {
+            ast::StructKind::Unit => {
+                ir::Expr { kind: ir::ExprKind::Struct(sid, Vec::new()), ty: Ty::Struct(sid), loc }
+            }
+            ast::StructKind::Tuple(_) => {
+                self.err(
+                    "E0200",
+                    span,
+                    format!("using the constructor `{}` as a value is not yet supported by stage0", name),
+                );
+                error_expr(loc)
+            }
+            ast::StructKind::Named(_) => {
+                self.push(
+                    Diagnostic::error("E0401", span, format!("`{}` is a struct type, not a value", name))
+                        .with_help(format!("construct a value with `{} {{ ... }}`", name)),
+                );
+                error_expr(loc)
+            }
+        }
+    }
+
+    /// The IR expression for a compile-time value of type `ty` (constants
+    /// are inlined where they are used).
+    fn value_expr(&mut self, ty: Ty, v: Value, loc: Loc) -> ir::Expr {
+        let kind = match v {
+            Value::Int(i) => ir::ExprKind::Int(i),
+            Value::Float(f) => ir::ExprKind::Float(f),
+            Value::Bool(b) => ir::ExprKind::Bool(b),
+            Value::Str(s) => ir::ExprKind::Str(s),
+            Value::Unit => ir::ExprKind::Unit,
+            Value::Agg(vals) => match ty {
+                Ty::Struct(sid) => {
+                    let tys: Vec<Ty> = self.g.structs[sid as usize].fields.iter().map(|f| f.ty).collect();
+                    let fields = vals
+                        .into_iter()
+                        .zip(tys)
+                        .enumerate()
+                        .map(|(i, (v, t))| (i as u32, self.value_expr(t, v, loc)))
+                        .collect();
+                    ir::ExprKind::Struct(sid, fields)
+                }
+                Ty::Tuple(id) => {
+                    let tys = self.g.tuples[id as usize].clone();
+                    ir::ExprKind::Tuple(
+                        vals.into_iter().zip(tys).map(|(v, t)| self.value_expr(t, v, loc)).collect(),
+                    )
+                }
+                other => unreachable!("aggregate constant of type {:?}", other),
+            },
+        };
+        ir::Expr { kind, ty, loc }
+    }
+
+    /// Looks up a named field of a struct type; E0403 if there is none.
+    fn field_index(&mut self, t: Ty, name: &ast::Ident) -> Option<(u32, Ty)> {
+        match self.resolve(t) {
+            Ty::Error => None,
+            Ty::Struct(sid) => {
+                let info = &self.g.structs[sid as usize];
+                if let Some(i) = info.fields.iter().position(|f| f.name == name.name) {
+                    if matches!(info.decl.kind, ast::StructKind::Named(_)) {
+                        return Some((i as u32, info.fields[i].ty));
+                    }
+                }
+                let tname = info.decl.name.name.clone();
+                let mut d = Diagnostic::error(
+                    "E0403",
+                    name.span,
+                    format!("`{}` has no field `{}`", tname, name.name),
+                );
+                if info.methods.contains_key(&name.name) {
+                    d = d.with_help(format!("`{}` is a method; call it: `.{}(...)`", name.name, name.name));
+                } else if let Some(s) = info
+                    .fields
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .filter(|f| edit_distance(f, &name.name) <= 2)
+                    .min_by_key(|f| edit_distance(f, &name.name))
+                {
+                    d = d.with_help(format!("a similar field exists: `{}`", s));
+                }
+                self.push(d);
+                None
+            }
+            Ty::Infer(_) if self.class_of(t) == Some(Class::Any) => {
+                self.err("E0404", name.span, "the type of this value must be known to access a field");
+                None
+            }
+            other => {
+                let msg = format!("the type `{}` has no field `{}`", self.show(other), name.name);
+                self.err("E0403", name.span, msg);
+                None
+            }
+        }
+    }
+
+    /// `t.0`: a tuple element or a tuple struct field.
+    fn tuple_field(&mut self, t: Ty, index: u32, span: Span) -> Option<Ty> {
+        let (elems, what) = match self.resolve(t) {
+            Ty::Error => return None,
+            Ty::Tuple(id) => (self.g.tuples[id as usize].clone(), self.show(t)),
+            Ty::Struct(sid)
+                if matches!(self.g.structs[sid as usize].decl.kind, ast::StructKind::Tuple(_)) =>
+            {
+                let info = &self.g.structs[sid as usize];
+                (info.fields.iter().map(|f| f.ty).collect(), info.decl.name.name.clone())
+            }
+            other => {
+                let msg = format!("the type `{}` has no field `{}`", self.show(other), index);
+                self.err("E0403", span, msg);
+                return None;
+            }
+        };
+        match elems.get(index as usize) {
+            Some(&ty) => Some(ty),
+            None => {
+                let s = if elems.len() == 1 { "" } else { "s" };
+                let msg = format!("`{}` has {} field{}; there is no field `{}`", what, elems.len(), s, index);
+                self.err("E0403", span, msg);
+                None
+            }
+        }
+    }
+
+    /// `Name { field: value, shorthand, ..base }` ([items.struct]).
+    fn struct_lit(
+        &mut self,
+        path: &[ast::Ident],
+        fields: &[ast::FieldInit],
+        base: Option<&ast::Expr>,
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        let sid = match path {
+            [id] if id.name == "Self" && matches!(self.self_ty, Some(Ty::Struct(_))) => {
+                let Some(Ty::Struct(s)) = self.self_ty else { unreachable!() };
+                Some(s)
+            }
+            [id] => match self.g.items.get(&id.name) {
+                Some(Item::Struct(s)) => Some(*s),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(sid) = sid else {
+            let names: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
+            let pspan = path[0].span.to(path.last().unwrap().span);
+            self.err("E0305", pspan, format!("unknown struct `{}`", names.join(".")));
+            for f in fields {
+                if let Some(v) = &f.value {
+                    self.expr(v);
+                }
+            }
+            return error_expr(loc);
+        };
+        let (tname, is_named) = {
+            let info = &self.g.structs[sid as usize];
+            (info.decl.name.name.clone(), !matches!(info.decl.kind, ast::StructKind::Tuple(_)))
+        };
+        if !is_named {
+            self.push(
+                Diagnostic::error("E0403", path[0].span, format!("`{}` is a tuple struct", tname))
+                    .with_help(format!("construct it by calling it: `{}(...)`", tname)),
+            );
+            return error_expr(loc);
+        }
+        let decl_fields: Vec<(String, Ty)> =
+            self.g.structs[sid as usize].fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
+        let mut out: Vec<(u32, ir::Expr)> = Vec::new();
+        let mut ok = true;
+        for f in fields {
+            let value = match &f.value {
+                Some(v) => self.expr(v),
+                None => {
+                    let floc = self.loc(f.name.span);
+                    self.name(&f.name, floc)
+                }
+            };
+            let Some(i) = decl_fields.iter().position(|(n, _)| *n == f.name.name) else {
+                self.err("E0403", f.name.span, format!("`{}` has no field `{}`", tname, f.name.name));
+                ok = false;
+                continue;
+            };
+            if out.iter().any(|(j, _)| *j == i as u32) {
+                self.err(
+                    "E0412",
+                    f.name.span,
+                    format!("the field `{}` is given more than once", f.name.name),
+                );
+                ok = false;
+                continue;
+            }
+            let vspan = f.value.as_ref().map(|v| v.span).unwrap_or(f.name.span);
+            if !self.coerce(value.ty, decl_fields[i].1, vspan, "expected") {
+                ok = false;
+            }
+            out.push((i as u32, value));
+        }
+        let mut stmts = Vec::new();
+        let base_expr = base.map(|b| {
+            let v = self.expr(b);
+            self.coerce(v.ty, Ty::Struct(sid), b.span, "the base of the struct literal must be");
+            v
+        });
+        let base_src = match base_expr {
+            Some(b) if ir::place_of(&b).is_some() => Some(b),
+            Some(b) => {
+                // A temporary base: evaluate the explicit fields first
+                // (source order), then the base, into hidden locals.
+                let mut named = Vec::new();
+                for (i, v) in out.drain(..) {
+                    let (vty, vloc) = (v.ty, v.loc);
+                    let tmp = self.declare("(field)", vloc.span, vty, LocalKind::Const);
+                    stmts.push(ir::Stmt::Let(tmp, Some(v)));
+                    named.push((i, ir::Expr { kind: ir::ExprKind::Local(tmp), ty: vty, loc: vloc }));
+                }
+                out = named;
+                let (bty, bloc) = (b.ty, b.loc);
+                let tmp = self.declare("(base)", bloc.span, bty, LocalKind::Const);
+                stmts.push(ir::Stmt::Let(tmp, Some(b)));
+                Some(ir::Expr { kind: ir::ExprKind::Local(tmp), ty: bty, loc: bloc })
+            }
+            None => None,
+        };
+        let mut missing = Vec::new();
+        for (i, (fname, fty)) in decl_fields.iter().enumerate() {
+            if out.iter().any(|(j, _)| *j == i as u32) {
+                continue;
+            }
+            if let Some(b) = &base_src {
+                let field = ir::Expr {
+                    kind: ir::ExprKind::Field(Box::new(clone_place_expr(b)), i as u32),
+                    ty: *fty,
+                    loc: b.loc,
+                };
+                out.push((i as u32, field));
+            } else if let Some((t, v)) = self.g.field_default(sid, i) {
+                let d = self.value_expr(t, v, loc);
+                out.push((i as u32, d));
+            } else if self.g.structs[sid as usize].fields[i].default.is_none() {
+                missing.push(format!("`{}`", fname));
+            } else {
+                ok = false; // erroneous default, already reported
+            }
+        }
+        if !missing.is_empty() {
+            let s = if missing.len() == 1 { "" } else { "s" };
+            let pspan = path[0].span;
+            self.push(
+                Diagnostic::error(
+                    "E0511",
+                    pspan,
+                    format!("missing field{} {} in the struct literal of `{}`", s, missing.join(", "), tname),
+                )
+                .with_help("give every field a value, or use `..base` to take the rest from another value"),
+            );
+            ok = false;
+        }
+        if !ok {
+            return error_expr(loc);
+        }
+        let ty = Ty::Struct(sid);
+        let lit = ir::Expr { kind: ir::ExprKind::Struct(sid, out), ty, loc };
+        if stmts.is_empty() {
+            lit
+        } else {
+            ir::Expr {
+                kind: ir::ExprKind::Block(ir::Block { stmts, tail: Some(Box::new(lit)), ty }),
+                ty,
+                loc,
+            }
+        }
     }
 
     fn enter_loop(&mut self, label: &Option<ast::Ident>, is_loop: bool) -> LoopId {
@@ -1220,7 +2014,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     fn cast(&mut self, kind: CastKind, inner: &ast::Expr, target: &ast::TypeExpr, span: Span) -> ir::Expr {
         let loc = self.loc(span);
         let mut v = self.expr(inner);
-        let target_ty = resolve_type(&mut self.g.diags, target);
+        let target_ty = self.g.resolve_type(target, self.self_ty);
         if kind == CastKind::Checked {
             self.err("E0200", span, "`as?` is not yet supported by stage0 (it needs optional types)");
             return error_expr(loc);
@@ -1352,6 +2146,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     fn call(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
         let loc = self.loc(span);
         if self.const_ctx {
+            if let A::Name(id) = &callee.kind {
+                if let Some(Item::Struct(sid)) = self.g.items.get(&id.name).copied() {
+                    return self.tuple_struct(sid, args, span);
+                }
+            }
             self.err(
                 "E1004",
                 span,
@@ -1361,12 +2160,22 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         let path = path_of(callee);
         let path_refs: Option<Vec<&str>> = path.as_ref().map(|p| p.iter().map(|s| s.as_str()).collect());
+        if let A::Field { base, name } = &callee.kind {
+            if !matches!(path_refs.as_deref(), Some(["std", ..])) {
+                return self.method_call(base, name, args, span);
+            }
+        }
         let item = match path_refs.as_deref() {
             Some([name]) if self.lookup(name).is_none() => self.g.items.get(*name).copied(),
             _ => None,
         };
-        if let Some(Item::Fn(i)) = item {
-            return self.user_call(i, args, span);
+        match item {
+            Some(Item::Fn(i)) => return self.user_call(i, None, args, span),
+            Some(Item::Struct(sid)) => return self.tuple_struct(sid, args, span),
+            _ => {}
+        }
+        if let (Some(["Self"]), Some(Ty::Struct(sid))) = (path_refs.as_deref(), self.self_ty) {
+            return self.tuple_struct(sid, args, span);
         }
         // Built-ins: plain positional arguments.
         for a in args {
@@ -1384,8 +2193,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.err("E0200", callee.span, "calling a local value is not yet supported by stage0");
                 error_expr(loc)
             }
-            Some([name]) if matches!(item, Some(Item::Const(_))) => {
-                self.err("E0401", callee.span, format!("`{}` is a constant, not a function", name));
+            Some([name]) if matches!(item, Some(Item::Const(_) | Item::Static(_))) => {
+                self.err("E0401", callee.span, format!("`{}` is a value, not a function", name));
                 error_expr(loc)
             }
             Some([name]) if Builtin::from_name(name).is_some() => {
@@ -1440,27 +2249,354 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
-    /// A call to a function of this module ([expr.call], [own.param]).
-    fn user_call(&mut self, idx: usize, args: &[ast::Arg], span: Span) -> ir::Expr {
+    /// `Meters(3.0)`: construction of a tuple struct ([expr.construct]).
+    fn tuple_struct(&mut self, sid: u32, args: &[ast::Arg], span: Span) -> ir::Expr {
         let loc = self.loc(span);
-        let name = self.g.fns[idx].name.name.clone();
-        let params = self.g.sigs[idx].params.clone();
-        let ret = self.g.sigs[idx].ret;
-        if args.len() != params.len() {
+        let info = &self.g.structs[sid as usize];
+        let name = info.decl.name.name.clone();
+        if !matches!(info.decl.kind, ast::StructKind::Tuple(_)) {
+            let help = match info.decl.kind {
+                ast::StructKind::Unit => {
+                    format!("`{}` is a unit struct; write `{}` without parentheses", name, name)
+                }
+                _ => format!("construct it with braces: `{} {{ ... }}`", name),
+            };
+            self.push(
+                Diagnostic::error("E0401", span, format!("`{}` is a struct type, not a function", name))
+                    .with_help(help),
+            );
             for a in args {
                 self.expr(&a.value);
             }
-            let s = if params.len() == 1 { "" } else { "s" };
+            return error_expr(loc);
+        }
+        let tys: Vec<Ty> = info.fields.iter().map(|f| f.ty).collect();
+        if args.len() != tys.len() {
+            for a in args {
+                self.expr(&a.value);
+            }
+            let s = if tys.len() == 1 { "" } else { "s" };
             self.err(
                 "E0402",
                 span,
-                format!("`{}` takes {} argument{} but {} were given", name, params.len(), s, args.len()),
+                format!(
+                    "`{}` has {} field{} but {} {} given",
+                    name,
+                    tys.len(),
+                    s,
+                    args.len(),
+                    if args.len() == 1 { "was" } else { "were" }
+                ),
             );
             return error_expr(loc);
         }
-        let mut out = Vec::new();
+        let mut fields = Vec::new();
         let mut ok = true;
-        for (a, p) in args.iter().zip(&params) {
+        for (i, (a, t)) in args.iter().zip(tys).enumerate() {
+            if let Some(l) = &a.label {
+                self.err("E0430", l.span, "the fields of a tuple struct have no names; remove the label");
+                ok = false;
+            }
+            if a.mode == ParamMode::Mut {
+                self.err(
+                    "E0504",
+                    a.value.span,
+                    "unexpected `mut` marker: constructors take their fields by value",
+                );
+                ok = false;
+            }
+            let v = self.expr(&a.value);
+            ok &= self.coerce(v.ty, t, a.value.span, "expected");
+            fields.push((i as u32, v));
+        }
+        if !ok {
+            return error_expr(loc);
+        }
+        ir::Expr { kind: ir::ExprKind::Struct(sid, fields), ty: Ty::Struct(sid), loc }
+    }
+
+    /// Whether `e` is a place expression rooted at a local or a static.
+    fn is_place_expr(&self, e: &ast::Expr) -> bool {
+        match &e.kind {
+            A::Paren(x) => self.is_place_expr(x),
+            A::Name(id) => {
+                self.lookup(&id.name).is_some() || matches!(self.g.items.get(&id.name), Some(Item::Static(_)))
+            }
+            A::Field { base, .. } | A::TupleField { base, .. } => self.is_place_expr(base),
+            _ => false,
+        }
+    }
+
+    /// `x.m(args)` and `Type.f(args)` ([expr.method]).
+    fn method_call(
+        &mut self,
+        base: &ast::Expr,
+        name: &ast::Ident,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        // `Point.new(...)`: an associated function (or a method called with
+        // an explicit `self` argument).
+        if let Some(sid) = self.type_name(base) {
+            let Some(&idx) = self.g.structs[sid as usize].methods.get(&name.name) else {
+                let tname = self.g.structs[sid as usize].decl.name.name.clone();
+                self.err(
+                    "E0403",
+                    name.span,
+                    format!("`{}` has no associated function `{}`", tname, name.name),
+                );
+                for a in args {
+                    self.expr(&a.value);
+                }
+                return error_expr(loc);
+            };
+            return self.user_call(idx, None, args, span);
+        }
+        let recv = if self.is_place_expr(base) {
+            match self.place(base) {
+                Some((p, t)) => Recv::Place(p, t),
+                None => {
+                    for a in args {
+                        self.expr(&a.value);
+                    }
+                    return error_expr(loc);
+                }
+            }
+        } else {
+            Recv::Value(self.expr(base))
+        };
+        let rt = match &recv {
+            Recv::Place(_, t) => *t,
+            Recv::Value(v) => v.ty,
+        };
+        if matches!(self.resolve(rt), Ty::Float(_)) || self.class_of(rt) == Some(Class::Float) {
+            let v = match recv {
+                Recv::Place(p, _) => {
+                    let rloc = self.loc(base.span);
+                    self.place_expr(&p, rloc)
+                }
+                Recv::Value(v) => v,
+            };
+            return self.float_call(v, name, args, span);
+        }
+        let method = match self.resolve(rt) {
+            Ty::Error => None,
+            Ty::Struct(sid) => {
+                let info = &self.g.structs[sid as usize];
+                let tname = info.decl.name.name.clone();
+                match info.methods.get(&name.name) {
+                    Some(&idx) if self.g.sigs[idx].has_self => Some(idx),
+                    Some(_) => {
+                        self.push(
+                            Diagnostic::error(
+                                "E0403",
+                                name.span,
+                                format!(
+                                    "`{}` is an associated function of `{}`, not a method",
+                                    name.name, tname
+                                ),
+                            )
+                            .with_help(format!("call it as `{}.{}(...)`", tname, name.name)),
+                        );
+                        None
+                    }
+                    None => {
+                        let mut d = Diagnostic::error(
+                            "E0403",
+                            name.span,
+                            format!("`{}` has no method `{}`", tname, name.name),
+                        );
+                        if info.fields.iter().any(|f| f.name == name.name) {
+                            d = d.with_help(format!(
+                                "`{}` is a field; read it without parentheses",
+                                name.name
+                            ));
+                        }
+                        self.push(d);
+                        None
+                    }
+                }
+            }
+            other => {
+                let msg = format!("the type `{}` has no method `{}`", self.show(other), name.name);
+                self.err("E0403", name.span, msg);
+                None
+            }
+        };
+        let Some(idx) = method else {
+            for a in args {
+                self.expr(&a.value);
+            }
+            return error_expr(loc);
+        };
+        // A `mut self` receiver must be a mutable place.
+        let recv = if self.g.sigs[idx].params[0].mode == ParamMode::Mut {
+            match recv {
+                Recv::Place(..) => {
+                    let verb = format!("call `{}` (which takes `mut self`) on", name.name);
+                    match self.mutable_place(base, &verb) {
+                        Some((p, t)) => Recv::Place(p, t),
+                        None => {
+                            for a in args {
+                                self.expr(&a.value);
+                            }
+                            return error_expr(loc);
+                        }
+                    }
+                }
+                Recv::Value(_) => {
+                    self.push(
+                        Diagnostic::error(
+                            "E0503",
+                            base.span,
+                            format!(
+                                "`{}` takes `mut self`, but this receiver is a temporary value",
+                                name.name
+                            ),
+                        )
+                        .with_help("store the value in a `var` first"),
+                    );
+                    for a in args {
+                        self.expr(&a.value);
+                    }
+                    return error_expr(loc);
+                }
+            }
+        } else {
+            recv
+        };
+        self.user_call(idx, Some((recv, base.span)), args, span)
+    }
+
+    /// `x.sqrt()`, `a.min(b)`, ...: the built-in float methods.
+    fn float_call(&mut self, recv: ir::Expr, name: &ast::Ident, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let Some(f) = FloatFn::from_name(&name.name) else {
+            let msg = format!("the type `{}` has no method `{}`", self.show(recv.ty), name.name);
+            let mut d = Diagnostic::error("E0403", name.span, msg);
+            if matches!(name.name.as_str(), "powi" | "powf" | "to_string" | "parse") {
+                d = d.with_help(format!("`{}` is not yet supported by stage0", name.name));
+            }
+            self.push(d);
+            for a in args {
+                self.expr(&a.value);
+            }
+            return error_expr(loc);
+        };
+        if !matches!(self.resolve(recv.ty), Ty::Float(_)) {
+            // An unsuffixed literal: the method needs to know its type.
+            self.push(
+                Diagnostic::error(
+                    "E0404",
+                    recv.loc.span,
+                    "the float type of this value must be known to call a method",
+                )
+                .with_help("add a suffix such as `2.0f64`, or give the value a type"),
+            );
+            return error_expr(loc);
+        }
+        if args.len() != f.arity() {
+            for a in args {
+                self.expr(&a.value);
+            }
+            let s = if f.arity() == 1 { "" } else { "s" };
+            let n = if args.len() == 1 { "was" } else { "were" };
+            self.err(
+                "E0402",
+                span,
+                format!("`{}` takes {} argument{} but {} {} given", name.name, f.arity(), s, args.len(), n),
+            );
+            return error_expr(loc);
+        }
+        let mut vals = vec![recv];
+        for a in args {
+            if let Some(l) = &a.label {
+                self.err("E0430", l.span, format!("argument label `{}` does not match a parameter", l.name));
+            }
+            let v = self.expr(&a.value);
+            let rt = vals[0].ty;
+            self.coerce(v.ty, rt, a.value.span, "expected");
+            vals.push(v);
+        }
+        let ty = if f.returns_bool() { Ty::Bool } else { vals[0].ty };
+        ir::Expr { kind: ir::ExprKind::FloatCall(f, vals), ty, loc }
+    }
+
+    /// The IR expression reading a place.
+    fn place_expr(&mut self, p: &ir::Place, loc: Loc) -> ir::Expr {
+        let (mut e, mut t) = match p.root {
+            ir::Root::Local(id) => (ir::ExprKind::Local(id), self.locals[id].ty),
+            ir::Root::Static(i) => {
+                let t = self.g.eval_static(i).map(|(t, _)| t).unwrap_or(Ty::Error);
+                (ir::ExprKind::Static(i), t)
+            }
+        };
+        for &i in &p.path {
+            let ft = match self.resolve(t) {
+                Ty::Struct(s) => self.g.structs[s as usize].fields[i as usize].ty,
+                Ty::Tuple(id) => self.g.tuples[id as usize][i as usize],
+                _ => Ty::Error,
+            };
+            e = ir::ExprKind::Field(Box::new(ir::Expr { kind: e, ty: t, loc }), i);
+            t = ft;
+        }
+        ir::Expr { kind: e, ty: t, loc }
+    }
+
+    /// A call to a function or method of this module ([expr.call],
+    /// [own.param]). `recv` is the receiver of a method call, which is the
+    /// `self` argument.
+    fn user_call(
+        &mut self,
+        idx: usize,
+        recv: Option<(Recv, Span)>,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        let name = self.g.fns[idx].decl.name.name.clone();
+        let params = self.g.sigs[idx].params.clone();
+        let ret = self.g.sigs[idx].ret;
+        let mut out = Vec::new();
+        let two_phase = recv.as_ref().is_some_and(|_| params[0].mode == ParamMode::Mut);
+        let explicit = if recv.is_some() { &params[1..] } else { &params[..] };
+        if let Some((r, rspan)) = recv {
+            let p = &params[0];
+            let rloc = self.loc(rspan);
+            match (p.mode, r) {
+                (ParamMode::Mut, Recv::Place(pl, _)) => out.push(CallArg::Mut(pl, rloc)),
+                (ParamMode::Mut, Recv::Value(_)) => unreachable!("checked by method_call"),
+                (mode, r) => {
+                    let v = match r {
+                        Recv::Place(pl, _) => self.place_expr(&pl, rloc),
+                        Recv::Value(v) => v,
+                    };
+                    out.push(if mode == ParamMode::Take { CallArg::Take(v) } else { CallArg::Borrow(v) });
+                }
+            }
+        }
+        if args.len() != explicit.len() {
+            for a in args {
+                self.expr(&a.value);
+            }
+            let s = if explicit.len() == 1 { "" } else { "s" };
+            self.err(
+                "E0402",
+                span,
+                format!(
+                    "`{}` takes {} argument{} but {} {} given",
+                    name,
+                    explicit.len(),
+                    s,
+                    args.len(),
+                    if args.len() == 1 { "was" } else { "were" }
+                ),
+            );
+            return error_expr(loc);
+        }
+        let mut ok = true;
+        for (a, p) in args.iter().zip(explicit) {
             if let Some(l) = &a.label {
                 if l.name != p.name {
                     self.push(
@@ -1476,32 +2612,21 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             match (p.mode, a.mode) {
                 (ParamMode::Mut, ParamMode::Mut) => {
-                    let A::Name(id) = &a.value.kind else {
-                        self.err(
-                            "E0503",
-                            a.value.span,
-                            "a `mut` argument must be a `var` binding or a `mut` parameter",
-                        );
+                    let Some((place, lt)) = self.mutable_place(&a.value, "pass as `mut`") else {
                         ok = false;
                         continue;
                     };
-                    let Some(local) = self.assignable_local(id, a.value.span, "pass as `mut`") else {
-                        ok = false;
-                        continue;
-                    };
-                    let lt = self.locals[local].ty;
                     if !self.unify(lt, p.ty) {
                         let msg = format!(
-                            "mismatched types: the parameter `{}` is `mut {}`, but `{}` is `{}`",
+                            "mismatched types: the parameter `{}` is `mut {}`, but the argument is `{}`",
                             p.name,
                             self.show(p.ty),
-                            id.name,
                             self.show(lt)
                         );
                         self.err("E0401", a.value.span, msg);
                         ok = false;
                     }
-                    out.push(CallArg::Mut(local, self.loc(a.value.span)));
+                    out.push(CallArg::Mut(place, self.loc(a.value.span)));
                 }
                 (ParamMode::Mut, _) => {
                     self.expr(&a.value);
@@ -1530,31 +2655,41 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     );
                     ok = false;
                 }
-                _ => {
+                (mode, _) => {
                     let v = self.expr(&a.value);
                     if !self.coerce(v.ty, p.ty, a.value.span, "expected") {
                         ok = false;
                     }
-                    out.push(CallArg::Value(v));
+                    out.push(if mode == ParamMode::Take { CallArg::Take(v) } else { CallArg::Borrow(v) });
                 }
             }
         }
         if !ok {
             return error_expr(loc);
         }
-        // Exclusivity within one call ([own.excl]): a local passed as `mut`
-        // cannot be used by any other argument.
+        // Exclusivity within one call ([own.excl]): a place passed as `mut`
+        // cannot be used by any other argument; disjoint fields are
+        // different places.
         for (i, a) in out.iter().enumerate() {
-            let CallArg::Mut(local, mloc) = a else { continue };
+            let CallArg::Mut(place, mloc) = a else { continue };
             let conflict = out.iter().enumerate().any(|(j, b)| {
                 j != i
                     && match b {
-                        CallArg::Mut(other, _) => other == local,
-                        CallArg::Value(v) => mentions(v, *local),
+                        CallArg::Mut(other, _) => other.overlaps(place),
+                        // Two-phase borrows: a `mut self` receiver's borrow
+                        // begins after the arguments are evaluated, so
+                        // values computed from it (`v.push(v.len())`) do
+                        // not conflict; a borrowed non-copy place stays
+                        // live during the call and does.
+                        CallArg::Borrow(v) if i == 0 && two_phase => {
+                            ir::place_of(v).is_some_and(|p| p.overlaps(place))
+                                && !self.g.is_copy(self.resolve(v.ty))
+                        }
+                        CallArg::Borrow(v) | CallArg::Take(v) => mentions(v, place),
                     }
             });
             if conflict {
-                let n = self.locals[*local].name.clone();
+                let n = self.place_name(place);
                 self.push(
                     Diagnostic::error(
                         "E0601",
@@ -1570,6 +2705,29 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
         }
         ir::Expr { kind: ir::ExprKind::Call(idx, out), ty: ret, loc }
+    }
+
+    /// `x.field.0` for diagnostics.
+    fn place_name(&self, p: &ir::Place) -> String {
+        let (mut s, mut t) = match p.root {
+            ir::Root::Local(id) => (self.locals[id].name.clone(), self.locals[id].ty),
+            ir::Root::Static(i) => (self.g.statics[i].name.name.clone(), Ty::Error),
+        };
+        for &i in &p.path {
+            match self.resolve(t) {
+                Ty::Struct(sid) => {
+                    let f = &self.g.structs[sid as usize].fields[i as usize];
+                    s = format!("{}.{}", s, f.name);
+                    t = f.ty;
+                }
+                Ty::Tuple(id) => {
+                    s = format!("{}.{}", s, i);
+                    t = self.g.tuples[id as usize][i as usize];
+                }
+                _ => s = format!("{}.{}", s, i),
+            }
+        }
+        s
     }
 
     /// The argument of a print built-in: a `str`, or an interpolated string
@@ -1597,8 +2755,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                                 Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Never | Ty::Error
                             ) || matches!(self.class_of(v.ty), Some(Class::Int | Class::Float | Class::Num));
                         if !printable {
-                            let msg = format!("a value of type `{}` cannot be formatted", self.show(v.ty));
-                            self.err("E0401", expr.span, msg);
+                            let msg = format!(
+                                "`{}` does not implement `Display`, so it cannot be formatted with `{{}}`",
+                                self.show(v.ty)
+                            );
+                            self.push(Diagnostic::error("E0703", expr.span, msg).with_help(
+                                "format the fields instead, for example `{p.x}`; implementing `Display` arrives with traits (v0.07)",
+                            ));
                             return None;
                         }
                         parts.push(FmtPart::Value(v));
@@ -1644,6 +2807,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     fn final_ty(&mut self, t: Ty) -> Ty {
         let r = self.resolve(t);
+        if let Ty::Tuple(id) = r {
+            let elems: Vec<Ty> =
+                self.g.tuples[id as usize].clone().into_iter().map(|e| self.final_ty(e)).collect();
+            return self.g.intern_tuple(elems);
+        }
         if let Ty::Infer(v) = r {
             let d = match self.vars[v as usize].class {
                 Class::Int | Class::Num => Ty::Int(IntTy::I64),
@@ -1748,9 +2916,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ir::ExprKind::Break(_, Some(v)) | ir::ExprKind::Return(Some(v)) => self.zonk(v),
             ir::ExprKind::Call(_, args) => {
                 for a in args {
-                    if let CallArg::Value(v) = a {
+                    if let CallArg::Borrow(v) | CallArg::Take(v) = a {
                         self.zonk(v);
                     }
+                }
+            }
+            ir::ExprKind::Field(b, _) => self.zonk(b),
+            ir::ExprKind::Struct(_, fs) => {
+                for (_, v) in fs {
+                    self.zonk(v);
+                }
+            }
+            ir::ExprKind::Tuple(xs) | ir::ExprKind::FloatCall(_, xs) => {
+                for v in xs {
+                    self.zonk(v);
                 }
             }
             ir::ExprKind::Print(_, parts) => {
@@ -1765,6 +2944,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             | ir::ExprKind::Str(_)
             | ir::ExprKind::Unit
             | ir::ExprKind::Local(_)
+            | ir::ExprKind::Static(_)
             | ir::ExprKind::Take(_)
             | ir::ExprKind::Break(_, None)
             | ir::ExprKind::Return(None)
@@ -1773,34 +2953,50 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 }
 
-/// Whether `e` reads or moves `local` anywhere.
-fn mentions(e: &ir::Expr, local: LocalId) -> bool {
+/// Whether `e` reads, moves or assigns a place overlapping `place`.
+fn mentions(e: &ir::Expr, place: &ir::Place) -> bool {
     use ir::ExprKind as K;
+    if let Some(p) = ir::place_of(e) {
+        return p.overlaps(place);
+    }
     let block = |b: &ir::Block| {
         b.stmts.iter().any(|s| match s {
-            ir::Stmt::Let(_, Some(e)) | ir::Stmt::Expr(e) => mentions(e, local),
-            ir::Stmt::Assign(id, e) | ir::Stmt::CompoundAssign(id, _, e, _) => {
-                *id == local || mentions(e, local)
+            ir::Stmt::Let(_, Some(e)) | ir::Stmt::Expr(e) => mentions(e, place),
+            ir::Stmt::Assign(p, e) | ir::Stmt::CompoundAssign(p, _, e, _) => {
+                p.overlaps(place) || mentions(e, place)
             }
             ir::Stmt::Let(_, None) => false,
-        }) || b.tail.as_ref().is_some_and(|t| mentions(t, local))
+        }) || b.tail.as_ref().is_some_and(|t| mentions(t, place))
     };
     match &e.kind {
-        K::Local(id) | K::Take(id) => *id == local,
-        K::Unary(_, x) | K::Convert(_, x) | K::Exit(x) => mentions(x, local),
-        K::Binary(_, l, r) => mentions(l, local) || mentions(r, local),
-        K::If(c, t, el) => mentions(c, local) || block(t) || el.as_ref().is_some_and(block),
+        K::Take(p) => p.overlaps(place),
+        K::Unary(_, x) | K::Convert(_, x) | K::Exit(x) | K::Field(x, _) => mentions(x, place),
+        K::Binary(_, l, r) => mentions(l, place) || mentions(r, place),
+        K::If(c, t, el) => mentions(c, place) || block(t) || el.as_ref().is_some_and(block),
         K::Block(b) | K::Loop(_, b) => block(b),
-        K::While(_, c, b) => mentions(c, local) || block(b),
-        K::For { start, end, body, .. } => mentions(start, local) || mentions(end, local) || block(body),
-        K::Break(_, Some(v)) | K::Return(Some(v)) => mentions(v, local),
+        K::While(_, c, b) => mentions(c, place) || block(b),
+        K::For { start, end, body, .. } => mentions(start, place) || mentions(end, place) || block(body),
+        K::Break(_, Some(v)) | K::Return(Some(v)) => mentions(v, place),
+        K::Struct(_, fs) => fs.iter().any(|(_, v)| mentions(v, place)),
+        K::Tuple(xs) | K::FloatCall(_, xs) => xs.iter().any(|v| mentions(v, place)),
         K::Call(_, args) => args.iter().any(|a| match a {
-            CallArg::Value(v) => mentions(v, local),
-            CallArg::Mut(id, _) => *id == local,
+            CallArg::Borrow(v) | CallArg::Take(v) => mentions(v, place),
+            CallArg::Mut(p, _) => p.overlaps(place),
         }),
-        K::Print(_, parts) => parts.iter().any(|p| matches!(p, FmtPart::Value(v) if mentions(v, local))),
+        K::Print(_, parts) => parts.iter().any(|p| matches!(p, FmtPart::Value(v) if mentions(v, place))),
         _ => false,
     }
+}
+
+/// Copies a place expression (a local or static with fields).
+fn clone_place_expr(e: &ir::Expr) -> ir::Expr {
+    let kind = match &e.kind {
+        ir::ExprKind::Local(id) => ir::ExprKind::Local(*id),
+        ir::ExprKind::Static(s) => ir::ExprKind::Static(*s),
+        ir::ExprKind::Field(b, i) => ir::ExprKind::Field(Box::new(clone_place_expr(b)), *i),
+        _ => unreachable!("not a place expression"),
+    };
+    ir::Expr { kind, ty: e.ty, loc: e.loc }
 }
 
 /// `a.b.c` as a list of names, if the expression is a plain path.

@@ -7,7 +7,8 @@ and times them with hyperfine. Writes a Markdown report.
 
 Builds:
   andlang  `andlang build --release` (stage0: C at -O2, overflow checks on)
-  c        `cc -O2`
+  c        `cc -O2 -ffp-contract=off` (no fused multiply-add: the same IEEE
+           results as Andlang and Rust; clang fuses by default)
   rust     `rustc -C opt-level=3 -C codegen-units=1 -C panic=abort`
            (the suite's settings; release Rust does not check overflow)
   rust-oc  the same with `-C overflow-checks=on`, which matches Andlang's
@@ -50,7 +51,7 @@ def build(name, andlang, outdir):
     src = os.path.join(MATURITY, name)
     exes = {v: os.path.join(outdir, f"{name}-{v}") for v in VARIANTS}
     run([andlang, "build", "--release", os.path.join(src, "main.and"), "-o", exes["andlang"]])
-    run(["cc", "-O2", os.path.join(src, "main.c"), "-o", exes["c"]])
+    run(["cc", "-O2", "-ffp-contract=off", os.path.join(src, "main.c"), "-o", exes["c"], "-lm"])
     rust = ["rustc", "--edition=2021", "-C", "opt-level=3", "-C", "codegen-units=1", "-C", "panic=abort"]
     run(rust + [os.path.join(src, "main.rs"), "-o", exes["rust"]])
     run(rust + ["-C", "overflow-checks=on", os.path.join(src, "main.rs"), "-o", exes["rust-oc"]])

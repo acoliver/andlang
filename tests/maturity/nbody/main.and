@@ -1,0 +1,183 @@
+// spec: items.struct, items.impl, types.float, own.param, own.excl
+// since: v0.04
+// stdout-file: expected.out
+// Maturity program `nbody` (bench): the Benchmarks Game n-body simulation
+// of the Jovian planets, with the five bodies as separate struct fields
+// (arrays arrive in v0.06). Time is dominated by float arithmetic and field
+// access. The energy is printed in units of 1e-9, truncated, because format
+// specifications arrive later; the classic output after 1000 steps is
+// -0.169075164 / -0.169087605.
+const PI: f64 = 3.141592653589793
+const SOLAR_MASS: f64 = 4.0 * PI * PI
+const DAYS_PER_YEAR: f64 = 365.24
+const STEPS: i64 = 50000000
+
+copy struct Vec3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+copy struct Body {
+    pos: Vec3,
+    vel: Vec3,
+    mass: f64,
+}
+
+impl Body {
+    fn new(pos: Vec3, vel: Vec3, mass: f64) -> Body {
+        Body {
+            pos,
+            vel: Vec3 { x: vel.x * DAYS_PER_YEAR, y: vel.y * DAYS_PER_YEAR, z: vel.z * DAYS_PER_YEAR },
+            mass: mass * SOLAR_MASS,
+        }
+    }
+
+    fn kinetic(self) -> f64 {
+        0.5 * self.mass * (self.vel.x * self.vel.x + self.vel.y * self.vel.y + self.vel.z * self.vel.z)
+    }
+
+    fn potential(self, o: Body) -> f64 {
+        const dx = self.pos.x - o.pos.x
+        const dy = self.pos.y - o.pos.y
+        const dz = self.pos.z - o.pos.z
+        self.mass * o.mass / (dx * dx + dy * dy + dz * dz).sqrt()
+    }
+
+    fn drift(mut self, dt: f64) {
+        self.pos.x += dt * self.vel.x
+        self.pos.y += dt * self.vel.y
+        self.pos.z += dt * self.vel.z
+    }
+}
+
+struct System {
+    sun: Body,
+    jupiter: Body,
+    saturn: Body,
+    uranus: Body,
+    neptune: Body,
+}
+
+fn initial() -> System {
+    System {
+        sun: Body.new(Vec3 { x: 0.0, y: 0.0, z: 0.0 }, Vec3 { x: 0.0, y: 0.0, z: 0.0 }, 1.0),
+        jupiter: Body.new(
+            Vec3 { x: 4.84143144246472090e+00, y: -1.16032004402742839e+00, z: -1.03622044471123109e-01 },
+            Vec3 { x: 1.66007664274403694e-03, y: 7.69901118419740425e-03, z: -6.90460016972063023e-05 },
+            9.54791938424326609e-04,
+        ),
+        saturn: Body.new(
+            Vec3 { x: 8.34336671824457987e+00, y: 4.12479856412430479e+00, z: -4.03523417114321381e-01 },
+            Vec3 { x: -2.76742510726862411e-03, y: 4.99852801234917238e-03, z: 2.30417297573763929e-05 },
+            2.85885980666130812e-04,
+        ),
+        uranus: Body.new(
+            Vec3 { x: 1.28943695621391310e+01, y: -1.51111514016986312e+01, z: -2.23307578892655734e-01 },
+            Vec3 { x: 2.96460137564761618e-03, y: 2.37847173959480950e-03, z: -2.96589568540237556e-05 },
+            4.36624404335156298e-05,
+        ),
+        neptune: Body.new(
+            Vec3 { x: 1.53796971148509165e+01, y: -2.59193146099879641e+01, z: 1.79258772950371181e-01 },
+            Vec3 { x: 2.68067772490389322e-03, y: 1.62824170038242295e-03, z: -9.51592254519715870e-05 },
+            5.15138902046611451e-05,
+        ),
+    }
+}
+
+/// Gravitational pull between two bodies over one step. The two bodies are
+/// disjoint fields of the system, so both can be passed as `mut`.
+fn interact(mut a: Body, mut b: Body, dt: f64) {
+    const dx = a.pos.x - b.pos.x
+    const dy = a.pos.y - b.pos.y
+    const dz = a.pos.z - b.pos.z
+    const distance = (dx * dx + dy * dy + dz * dz).sqrt()
+    const mag = dt / (distance * distance * distance)
+    a.vel.x -= dx * b.mass * mag
+    a.vel.y -= dy * b.mass * mag
+    a.vel.z -= dz * b.mass * mag
+    b.vel.x += dx * a.mass * mag
+    b.vel.y += dy * a.mass * mag
+    b.vel.z += dz * a.mass * mag
+}
+
+impl System {
+    fn advance(mut self, dt: f64) {
+        interact(mut self.sun, mut self.jupiter, dt)
+        interact(mut self.sun, mut self.saturn, dt)
+        interact(mut self.sun, mut self.uranus, dt)
+        interact(mut self.sun, mut self.neptune, dt)
+        interact(mut self.jupiter, mut self.saturn, dt)
+        interact(mut self.jupiter, mut self.uranus, dt)
+        interact(mut self.jupiter, mut self.neptune, dt)
+        interact(mut self.saturn, mut self.uranus, dt)
+        interact(mut self.saturn, mut self.neptune, dt)
+        interact(mut self.uranus, mut self.neptune, dt)
+        self.sun.drift(dt)
+        self.jupiter.drift(dt)
+        self.saturn.drift(dt)
+        self.uranus.drift(dt)
+        self.neptune.drift(dt)
+    }
+
+    fn energy(self) -> f64 {
+        var e: f64 = 0.0
+        e += self.sun.kinetic()
+        e -= self.sun.potential(self.jupiter)
+        e -= self.sun.potential(self.saturn)
+        e -= self.sun.potential(self.uranus)
+        e -= self.sun.potential(self.neptune)
+        e += self.jupiter.kinetic()
+        e -= self.jupiter.potential(self.saturn)
+        e -= self.jupiter.potential(self.uranus)
+        e -= self.jupiter.potential(self.neptune)
+        e += self.saturn.kinetic()
+        e -= self.saturn.potential(self.uranus)
+        e -= self.saturn.potential(self.neptune)
+        e += self.uranus.kinetic()
+        e -= self.uranus.potential(self.neptune)
+        e += self.neptune.kinetic()
+        e
+    }
+
+    /// Gives the sun the momentum that makes the system's total zero.
+    fn offset_momentum(mut self) {
+        var px: f64 = 0.0
+        var py: f64 = 0.0
+        var pz: f64 = 0.0
+        px += self.sun.vel.x * self.sun.mass
+        py += self.sun.vel.y * self.sun.mass
+        pz += self.sun.vel.z * self.sun.mass
+        px += self.jupiter.vel.x * self.jupiter.mass
+        py += self.jupiter.vel.y * self.jupiter.mass
+        pz += self.jupiter.vel.z * self.jupiter.mass
+        px += self.saturn.vel.x * self.saturn.mass
+        py += self.saturn.vel.y * self.saturn.mass
+        pz += self.saturn.vel.z * self.saturn.mass
+        px += self.uranus.vel.x * self.uranus.mass
+        py += self.uranus.vel.y * self.uranus.mass
+        pz += self.uranus.vel.z * self.uranus.mass
+        px += self.neptune.vel.x * self.neptune.mass
+        py += self.neptune.vel.y * self.neptune.mass
+        pz += self.neptune.vel.z * self.neptune.mass
+        self.sun.vel = Vec3 { x: -px / SOLAR_MASS, y: -py / SOLAR_MASS, z: -pz / SOLAR_MASS }
+    }
+}
+
+fn nano(e: f64) -> i64 {
+    (e * 1e9) as! i64
+}
+
+fn main() {
+    var s = initial()
+    s.offset_momentum()
+    println("{nano(s.energy())}")
+    for i in 0..1000 {
+        s.advance(0.01)
+    }
+    println("{nano(s.energy())}")
+    for i in 1000..STEPS {
+        s.advance(0.01)
+    }
+    println("{nano(s.energy())}")
+}

@@ -154,6 +154,11 @@ pub enum Ty {
     Str,
     Unit,
     Never,
+    /// A struct type: index into `Program::structs`.
+    Struct(u32),
+    /// A tuple type: index into the tuple table (`Program::tuples`), which
+    /// interns each distinct list of element types.
+    Tuple(u32),
     /// Inference variable; only present while a function is being checked.
     Infer(u32),
     /// Type of an expression that already produced an error; unifies with
@@ -170,9 +175,94 @@ impl Ty {
             Ty::Str => "str",
             Ty::Unit => "()",
             Ty::Never => "Never",
+            Ty::Struct(_) => "struct",
+            Ty::Tuple(_) => "tuple",
             Ty::Infer(_) => "_",
             Ty::Error => "{error}",
         }
+    }
+}
+
+/// A struct declaration ([items.struct]). Field types are resolved.
+#[derive(Debug)]
+pub struct StructDef {
+    pub name: String,
+    pub copy: bool,
+    /// Tuple structs have fields named `0`, `1`, ...
+    pub tuple: bool,
+    pub fields: Vec<FieldDef>,
+}
+
+#[derive(Debug)]
+pub struct FieldDef {
+    pub name: String,
+    pub ty: Ty,
+}
+
+/// A `static` item ([items.static]): a single immutable object.
+#[derive(Debug)]
+pub struct StaticDef {
+    pub name: String,
+    pub ty: Ty,
+    pub value: crate::consteval::Value,
+}
+
+/// A place: a local or static and a path of field indices into it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub root: Root,
+    pub path: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Root {
+    Local(LocalId),
+    Static(usize),
+}
+
+/// Built-in methods of `f32`/`f64` ([types.float], `std.math`). All are
+/// exact or correctly rounded, so results are identical on every target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatFn {
+    Sqrt,
+    Abs,
+    Floor,
+    Ceil,
+    Round,
+    Trunc,
+    Min,
+    Max,
+    IsNan,
+    IsFinite,
+}
+
+impl FloatFn {
+    pub fn from_name(name: &str) -> Option<FloatFn> {
+        Some(match name {
+            "sqrt" => FloatFn::Sqrt,
+            "abs" => FloatFn::Abs,
+            "floor" => FloatFn::Floor,
+            "ceil" => FloatFn::Ceil,
+            "round" => FloatFn::Round,
+            "trunc" => FloatFn::Trunc,
+            "min" => FloatFn::Min,
+            "max" => FloatFn::Max,
+            "is_nan" => FloatFn::IsNan,
+            "is_finite" => FloatFn::IsFinite,
+            _ => return None,
+        })
+    }
+
+    /// Number of arguments besides the receiver.
+    pub fn arity(self) -> usize {
+        match self {
+            FloatFn::Min | FloatFn::Max => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn returns_bool(self) -> bool {
+        matches!(self, FloatFn::IsNan | FloatFn::IsFinite)
     }
 }
 
@@ -256,10 +346,13 @@ pub enum Conversion {
 
 #[derive(Debug)]
 pub enum CallArg {
-    /// Passed by value (borrow and `take` parameters of copy types).
-    Value(Expr),
-    /// `mut x`: exclusive borrow of a local.
-    Mut(LocalId, Loc),
+    /// To a borrow parameter: read-only, not moved. Passed by value in C
+    /// (the callee cannot modify it and nothing is destroyed yet).
+    Borrow(Expr),
+    /// To a `take` parameter: moved if not copy.
+    Take(Expr),
+    /// `mut place`: exclusive borrow, passed by pointer.
+    Mut(Place, Loc),
 }
 
 /// Identifies a loop within its function, for `break`/`continue` targets.
@@ -278,8 +371,16 @@ pub enum ExprKind {
     Str(String),
     Unit,
     Local(LocalId),
-    /// `take x`: read the local and leave it uninitialized.
-    Take(LocalId),
+    /// Read of a static.
+    Static(usize),
+    /// `take place`: read the place and leave it uninitialized.
+    Take(Place),
+    /// Field `i` of a struct or tuple value (declaration order).
+    Field(Box<Expr>, u32),
+    /// Struct construction: the field values in evaluation (source) order,
+    /// each with its field index. Every field appears exactly once.
+    Struct(u32, Vec<(u32, Expr)>),
+    Tuple(Vec<Expr>),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Convert(Conversion, Box<Expr>),
@@ -291,6 +392,8 @@ pub enum ExprKind {
     Print(Builtin, Vec<FmtPart>),
     /// `std.process.exit(code)`.
     Exit(Box<Expr>),
+    /// A float method: the receiver, then the arguments.
+    FloatCall(FloatFn, Vec<Expr>),
     Loop(LoopId, Block),
     While(LoopId, Box<Expr>, Block),
     /// `for var in start..end` (or `..=` if inclusive).
@@ -310,10 +413,12 @@ pub enum ExprKind {
 #[derive(Debug)]
 pub enum Stmt {
     Let(LocalId, Option<Expr>),
-    Assign(LocalId, Expr),
+    Assign(Place, Expr),
     /// `x op= value`: `value` is evaluated first, then `x op value` is
     /// stored ([expr.order]).
-    CompoundAssign(LocalId, BinOp, Expr, Loc),
+    CompoundAssign(Place, BinOp, Expr, Loc),
+    /// An expression statement; its value is discarded (and, being a
+    /// discarded value, not moved).
     Expr(Expr),
 }
 
@@ -346,6 +451,78 @@ pub struct Program {
     pub file_name: String,
     pub fns: Vec<Function>,
     pub main: usize,
+    pub structs: Vec<StructDef>,
+    pub tuples: Vec<Vec<Ty>>,
+    pub statics: Vec<StaticDef>,
+}
+
+impl Program {
+    /// [own.copy]: primitives, `copy struct`s, and tuples of copy types.
+    pub fn is_copy(&self, t: Ty) -> bool {
+        match t {
+            Ty::Struct(s) => self.structs[s as usize].copy,
+            Ty::Tuple(t) => self.tuples[t as usize].iter().all(|&e| self.is_copy(e)),
+            _ => true,
+        }
+    }
+
+    /// Type of field `i` of a struct or tuple type.
+    pub fn field_ty(&self, t: Ty, i: u32) -> Ty {
+        match t {
+            Ty::Struct(s) => self.structs[s as usize].fields[i as usize].ty,
+            Ty::Tuple(t) => self.tuples[t as usize][i as usize],
+            other => unreachable!("field of non-aggregate type {:?}", other),
+        }
+    }
+
+    /// The type of a place.
+    pub fn place_ty(&self, f: &Function, p: &Place) -> Ty {
+        let mut t = match p.root {
+            Root::Local(id) => f.locals[id].ty,
+            Root::Static(s) => self.statics[s].ty,
+        };
+        for &i in &p.path {
+            t = self.field_ty(t, i);
+        }
+        t
+    }
+
+    /// Human-readable name of a type.
+    pub fn ty_name(&self, t: Ty) -> String {
+        match t {
+            Ty::Struct(s) => self.structs[s as usize].name.clone(),
+            Ty::Tuple(t) => {
+                let elems: Vec<String> = self.tuples[t as usize].iter().map(|&e| self.ty_name(e)).collect();
+                format!("({})", elems.join(", "))
+            }
+            t => t.name().to_string(),
+        }
+    }
+}
+
+/// If `e` is a place expression (a local or static, or a field path into
+/// one), returns the place.
+pub fn place_of(e: &Expr) -> Option<Place> {
+    match &e.kind {
+        ExprKind::Local(id) => Some(Place { root: Root::Local(*id), path: Vec::new() }),
+        ExprKind::Static(s) => Some(Place { root: Root::Static(*s), path: Vec::new() }),
+        ExprKind::Field(base, i) => {
+            let mut p = place_of(base)?;
+            p.path.push(*i);
+            Some(p)
+        }
+        _ => None,
+    }
+}
+
+impl Place {
+    /// Whether two places overlap (one is a prefix of the other).
+    pub fn overlaps(&self, other: &Place) -> bool {
+        self.root == other.root && {
+            let n = self.path.len().min(other.path.len());
+            self.path[..n] == other.path[..n]
+        }
+    }
 }
 
 #[cfg(test)]

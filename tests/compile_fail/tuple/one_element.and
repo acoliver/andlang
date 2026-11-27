@@ -1,0 +1,7 @@
+// spec: types.tuple
+// since: v0.04
+// expect-error: E0203 at 6:15
+// no-other-diagnostics
+fn main() {
+    const a = (1,)
+}

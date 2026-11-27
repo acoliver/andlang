@@ -22,9 +22,9 @@ suite.
 | `collatz` ✓ | v0.03 | while loops | |
 | `gcd_lcm` ✓ | v0.03 | functions | |
 | `ackermann` ✓ | v0.03 | deep recursion | yes |
-| `vectors` | v0.04 | copy structs, methods | |
-| `bank_account` | v0.04 | move structs, `mut self` | |
-| `nbody` | v0.04 | floats, structs | yes |
+| `vectors` ✓ | v0.04 | copy structs, methods | |
+| `bank_account` ✓ | v0.04 | move structs, `mut self` | |
+| `nbody` ✓ | v0.04 | floats, structs | yes |
 | `calculator` | v0.05 | enums, match, tokenizing | |
 | `traffic_light` | v0.05 | state machines | |
 | `safe_divide` | v0.05 | Option, Result, `?` | |

@@ -1,0 +1,6 @@
+a: retries=3 verbose=false soft=10 hard=20
+b: retries=5 verbose=false soft=10 hard=20
+c: retries=5 verbose=true soft=10 hard=20
+d: retries=9 verbose=false soft=7 hard=42
+2.5 3 7
+20

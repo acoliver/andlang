@@ -1,0 +1,39 @@
+// spec: types.tuple, stmt.bind, pat.bind
+// since: v0.04
+// stdout-file: tuples.out
+// Tuple values, fields, destructuring (nested and with `_`), tuples as
+// parameters and results, and tuples of structs.
+copy struct P {
+    x: i32,
+}
+
+fn divmod(a: i64, b: i64) -> (i64, i64) {
+    (a / b, a % b)
+}
+
+fn swap(t: (str, bool)) -> (bool, str) {
+    (t.1, t.0)
+}
+
+fn main() {
+    const t = (1, 2.5, "three", true)
+    println("{t.0} {t.1} {t.2} {t.3}")
+    const (q, r) = divmod(17, 5)
+    println("{q} {r}")
+    const (flag, word) = swap(("hi", false))
+    println("{flag} {word}")
+    const nested = ((1, 2), (3, (4, 5)))
+    const ((a, _), (c, (_, e))) = nested
+    println("{a} {c} {e} {nested.1.1.0}")
+    var pt = (P { x: 1 }, P { x: 2 })
+    pt.0.x += 10
+    pt.1 = P { x: pt.0.x * 2 }
+    println("{pt.0.x} {pt.1.x}")
+    var (lo, hi) = (3, 9)
+    lo += 1
+    hi -= 1
+    println("{lo} {hi}")
+    var u: (u8, i8) = (255, -128)
+    u = (u.0 - 5, u.1 + 1)
+    println("{u.0} {u.1}")
+}

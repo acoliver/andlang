@@ -1,0 +1,27 @@
+// spec: items.static, items.const
+// since: v0.04
+// stdout: 3 0.5 origin\n1 2 true\n8 5\n
+// Statics are single immutable objects initialized at compile time;
+// constants may use their values.
+copy struct Point {
+    x: i32,
+    y: i32,
+}
+
+struct Named {
+    name: str,
+    at: Point,
+}
+
+static COUNT: u32 = 3
+static HALF: f64 = 0.5
+static ORIGIN: Named = Named { name: "origin", at: Point { x: 1, y: 2 } }
+static PAIR: (bool, Point) = (true, Point { x: 3, y: 5 })
+const SUM: i32 = ORIGIN.at.x + ORIGIN.at.y + PAIR.1.y
+
+fn main() {
+    println("{COUNT} {HALF} {ORIGIN.name}")
+    println("{ORIGIN.at.x} {ORIGIN.at.y} {PAIR.0}")
+    const p = PAIR.1
+    println("{SUM} {p.y}")
+}

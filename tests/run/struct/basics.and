@@ -1,0 +1,53 @@
+// spec: items.struct, expr.construct, expr.method
+// since: v0.04
+// stdout-file: basics.out
+// Named, tuple and unit structs; field defaults; shorthand; update syntax;
+// nested field reads and assignment.
+struct Config {
+    name: str,
+    retries: u8 = 3,
+    verbose: bool = false,
+    limits: Limits = Limits { soft: 10, hard: 20 },
+}
+
+copy struct Limits {
+    soft: i32,
+    hard: i32,
+}
+
+struct Meters(f64)
+copy struct Pair(i32, i32)
+struct Marker
+
+fn describe(c: Config) {
+    println("{c.name}: retries={c.retries} verbose={c.verbose} soft={c.limits.soft} hard={c.limits.hard}")
+}
+
+fn main() {
+    // Defaults fill the omitted fields.
+    const a = Config { name: "a" }
+    describe(a)
+    // Shorthand: `name` means `name: name`.
+    const name = "b"
+    const retries: u8 = 5
+    const b = Config { name, retries }
+    describe(b)
+    // Update syntax takes the remaining fields from another value.
+    const c = Config { name: "c", verbose: true, ..b }
+    describe(c)
+    // Field assignment, including nested fields.
+    var d = Config { name: "d", limits: Limits { soft: 1, hard: 2 } }
+    d.retries = 9
+    d.limits.hard += 40
+    d.limits = Limits { soft: d.limits.soft * 7, hard: d.limits.hard }
+    describe(d)
+    // Tuple and unit structs.
+    const m = Meters(2.5)
+    var p = Pair(3, 4)
+    p.1 = p.0 + p.1
+    println("{m.0} {p.0} {p.1}")
+    const _ = Marker
+    // Fields of a temporary.
+    const tmp = "tmp"
+    println("{Config { name: tmp }.limits.hard}")
+}

@@ -1,0 +1,19 @@
+// spec: types.tuple, pat.bind
+// since: v0.04
+// expect-error: E0403 at 13:17
+// expect-error: E0401 at 14:11
+// expect-error: E0401 at 15:11
+// expect-error: E0401 at 16:27
+// expect-error: E0503 at 18:5
+// no-other-diagnostics
+fn pair() -> (i32, str) { (1, "a") }
+
+fn main() {
+    const t = pair()
+    const x = t.2                             // E0403 no field 2
+    const (a, b, c) = t                       // E0401 arity
+    const (d, e) = 5                          // E0401 not a tuple
+    const f: (i32, i32) = (1, "two")          // E0401 element type
+    const g = (1, 2)
+    g.0 = 3                                   // E0503 const
+}

@@ -1,0 +1,47 @@
+// spec: items.struct, own.init, expr.method
+// since: v0.04
+// expect-error: E0412 at 19:5
+// expect-error: E0501 at 25:5
+// expect-error: E0411 at 28:8
+// expect-error: E0305 at 34:12
+// expect-error: E0511 at 38:15
+// expect-error: E0403 at 39:41
+// expect-error: E0412 at 40:41
+// expect-error: E0401 at 41:38
+// expect-error: E0403 at 43:17
+// expect-error: E0703 at 44:15
+// expect-error: E0305 at 45:15
+// expect-error: E0401 at 46:15
+// no-other-diagnostics
+struct User {
+    name: str,
+    age: i32,
+    age: i64,                         // E0412 duplicate field
+    admin: bool = false,
+}
+
+copy struct Point {
+    x: f64,
+    owner: User,                      // E0501 non-copy field in copy struct
+}
+
+struct Node {
+    value: i32,
+    next: Node,                       // E0411 contains itself
+}
+
+struct Holder {
+    thing: Missing,                   // E0305 unknown type
+}
+
+fn main() {
+    const a = User { name: "a" }                    // E0511 missing `age`
+    const b = User { name: "b", age: 1, nmae: "x" } // E0403 unknown field
+    const c = User { name: "c", age: 1, age: 2 }    // E0412 given twice
+    const d = User { name: "d", age: "old" }        // E0401 field type
+    const e = User { name: "e", age: 3 }
+    println("{e.agee}")                             // E0403 with suggestion
+    println("{e}")                                  // E0703 no Display
+    const f = Ghost { x: 1 }                        // E0305 unknown struct
+    const g = User                                  // E0401 type, not value
+}

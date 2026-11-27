@@ -75,6 +75,29 @@ initialization.
 - Programs: `vectors` (2D/3D vector math), `bank_account`, `nbody` (bench,
   fixed 5 bodies as separate struct fields).
 
+**Status: done** (stage0). 113 conformance tests including the ten
+programs, all passing, also under AddressSanitizer and
+UndefinedBehaviorSanitizer; the generated C is warning-free under strict
+flags and cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
+[`../evals/results/v0.04.md`](../evals/results/v0.04.md): `nbody` is at
+parity with C and 0.98× Rust; the suite geomean is 0.99× against Rust with
+overflow checks. Notes:
+- Moves are tracked per field path: a partial move leaves the other fields
+  usable (E0506 for the whole), assigning the field makes the value whole
+  again, and moving out of a borrowed parameter, `self` or a static is
+  E0530.
+- Exclusivity within one call now works on places, so disjoint fields can
+  both be passed as `mut` (`interact(mut s.a, mut s.b)`), and a `mut self`
+  receiver uses two-phase borrows (`c.add(c.n)` is accepted).
+- Float methods `sqrt`, `abs`, `floor`, `ceil`, `round`, `trunc`, `min`,
+  `max`, `is_nan` and `is_finite` were added for `nbody`; all are exact or
+  correctly rounded, so results match on every target.
+- The benchmark C twins are built with `-ffp-contract=off`, the same IEEE
+  semantics as Andlang and Rust. Clang's default fusion computed different
+  nbody results.
+- Not in stage0 yet (E0200): generics on structs, trait impls, struct
+  patterns (`const P { x, y } = p`), `static mut`, `scoped struct`.
+
 ## v0.05: enums and pattern matching
 
 **Features:** enums with payloads, named payload fields, C-like enums with

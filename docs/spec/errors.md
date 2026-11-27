@@ -36,7 +36,8 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0404 | Type annotation needed | [types.infer] |
 | E0405 | Operator not defined for the operand type (for example `-` on an unsigned integer, `+` on `str`) | [expr.op] |
 | E0410 | String indexed by integer | [types.string] |
-| E0411 | Recursive type has infinite size | [items.enum] |
+| E0411 | Recursive type has infinite size | [items.enum], [items.struct] |
+| E0412 | Field declared or given more than once | [items.struct] |
 | E0420 | Lossy `as` conversion | [types.conv] |
 | E0430 | Argument label does not match parameter | [items.fn] |
 | E0440 | Condition is not `bool` | [expr.if] |
@@ -66,6 +67,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0613 | Returned borrow not derived from allowed parameters | [own.ref.return] |
 | E0701 | Unused generic parameter | [gen.decl] |
 | E0702 | Operation not provided by generic bounds | [gen.decl] |
+| E0703 | Type does not implement a required trait (for example `Display` for `{x}` in a string) | [trait.impl] |
 | E0710 | Inherent impl outside the type's package | [items.impl] |
 | E0711 | Missing trait item in impl | [trait.impl] |
 | E0712 | Item not in trait | [trait.impl] |

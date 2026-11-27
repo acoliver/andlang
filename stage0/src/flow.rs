@@ -1,30 +1,54 @@
-//! Definite assignment ([own.init]) and use-after-move ([own.move]) checking
-//! on checked IR.
+//! Definite initialization ([own.init]) and move checking ([own.move]) on
+//! checked IR.
 //!
 //! A forward dataflow analysis over the structured IR. The state maps each
-//! local to `Init`, `Uninit` (never assigned on some path) or `Moved` (moved
-//! out by `take` on some path); `None` means "unreachable". Loops are
-//! iterated to a fixpoint with diagnostics suppressed, then analyzed once
-//! more with diagnostics on.
+//! local to `Init`, `Uninit` (not assigned on some path) or `Moved` with the
+//! list of moved paths (`[]` for the whole value, `[1]` for field 1, ...);
+//! `None` means "unreachable". Loops are iterated to a fixpoint with
+//! diagnostics suppressed, then analyzed once more with diagnostics on.
+//!
+//! Each place expression is either *consumed* (used by value: a binding's
+//! initializer, an assigned value, a returned or `break` value, a field of a
+//! struct or tuple being built, a `take` argument, the value of a block) or
+//! only *read* (operands, borrowed arguments, printed values, discarded
+//! expression statements). Consuming a non-copy place moves it.
 
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::ir::{
-    BinOp, Block, CallArg, Expr, ExprKind, FmtPart, Function, LocalId, LoopId, Program, Stmt, Ty,
+    place_of, BinOp, Block, CallArg, Expr, ExprKind, FmtPart, Function, LocalKind, LoopId, ParamMode, Place,
+    Program, Root, Stmt, Ty,
 };
 use crate::source::{SourceFile, Span};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+type Path = Vec<u32>;
+
+#[derive(Clone, Debug, PartialEq)]
 enum St {
     Init,
     Uninit,
-    Moved(Span),
+    /// Moved paths, sorted, none a prefix of another, each with the span of
+    /// (one of) the moves.
+    Moved(Vec<(Path, Span)>),
 }
 
-fn join_st(a: St, b: St) -> St {
+fn is_prefix(a: &[u32], b: &[u32]) -> bool {
+    a.len() <= b.len() && a == &b[..a.len()]
+}
+
+fn normalize(mut m: Vec<(Path, Span)>) -> Vec<(Path, Span)> {
+    m.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.start.cmp(&b.1.start)));
+    m.dedup_by(|b, a| a.0 == b.0);
+    let paths: Vec<Path> = m.iter().map(|(p, _)| p.clone()).collect();
+    m.retain(|(p, _)| !paths.iter().any(|q| q.len() < p.len() && is_prefix(q, p)));
+    m
+}
+
+fn join_st(a: &St, b: &St) -> St {
     match (a, b) {
         (St::Init, St::Init) => St::Init,
-        (St::Moved(s), _) | (_, St::Moved(s)) => St::Moved(s),
-        _ => St::Uninit,
+        (St::Uninit, _) | (_, St::Uninit) => St::Uninit,
+        (St::Moved(m), St::Init) | (St::Init, St::Moved(m)) => St::Moved(m.clone()),
+        (St::Moved(x), St::Moved(y)) => St::Moved(normalize(x.iter().chain(y).cloned().collect())),
     }
 }
 
@@ -33,7 +57,7 @@ type State = Option<Vec<St>>;
 fn join(a: &State, b: &State) -> State {
     match (a, b) {
         (None, x) | (x, None) => x.clone(),
-        (Some(a), Some(b)) => Some(a.iter().zip(b).map(|(x, y)| join_st(*x, *y)).collect()),
+        (Some(a), Some(b)) => Some(a.iter().zip(b).map(|(x, y)| join_st(x, y)).collect()),
     }
 }
 
@@ -41,11 +65,13 @@ pub fn check(p: &Program, src: &SourceFile) -> Diagnostics {
     let mut diags = Diagnostics::default();
     for f in &p.fns {
         let mut a = Analyzer {
+            p,
             f,
             src,
             diags: &mut diags,
             quiet: 0,
             reported: vec![false; f.locals.len()],
+            reported_static: vec![false; p.statics.len()],
             loops: vec![LoopAcc::default(); f.loops],
         };
         let mut st = vec![St::Uninit; f.locals.len()];
@@ -53,7 +79,7 @@ pub fn check(p: &Program, src: &SourceFile) -> Diagnostics {
             st[p] = St::Init;
         }
         let mut s = Some(st);
-        a.block(&f.body, &mut s);
+        a.block(&f.body, &mut s, true);
     }
     diags
 }
@@ -65,89 +91,240 @@ struct LoopAcc {
 }
 
 struct Analyzer<'a> {
+    p: &'a Program,
     f: &'a Function,
     src: &'a SourceFile,
     diags: &'a mut Diagnostics,
     /// Nonzero while iterating a loop to its fixpoint.
     quiet: u32,
     reported: Vec<bool>,
+    reported_static: Vec<bool>,
     loops: Vec<LoopAcc>,
 }
 
 impl Analyzer<'_> {
-    fn read(&mut self, id: LocalId, span: Span, s: &State) {
-        let Some(st) = s else { return };
-        let problem = st[id];
-        if problem == St::Init || self.quiet > 0 || self.reported[id] {
+    /// `x`, `x.name`, `self.pos.0` for diagnostics.
+    fn show(&self, root: Root, path: &[u32]) -> String {
+        let (mut s, mut t) = match root {
+            Root::Local(id) => (self.f.locals[id].name.clone(), self.f.locals[id].ty),
+            Root::Static(i) => (self.p.statics[i].name.clone(), self.p.statics[i].ty),
+        };
+        for &i in path {
+            match t {
+                Ty::Struct(sid) => {
+                    s = format!("{}.{}", s, self.p.structs[sid as usize].fields[i as usize].name)
+                }
+                _ => s = format!("{}.{}", s, i),
+            }
+            t = self.p.field_ty(t, i);
+        }
+        s
+    }
+
+    fn line_of(&self, span: Span) -> u32 {
+        self.src.line_col(span.start).0
+    }
+
+    /// Reports `d` once per root (later errors on the same variable are
+    /// usually consequences of the first).
+    fn report(&mut self, root: Root, d: Diagnostic) {
+        if self.quiet > 0 {
             return;
         }
-        self.reported[id] = true;
-        let local = &self.f.locals[id];
-        let d = match problem {
-            St::Moved(at) => {
-                let (line, _) = self.src.line_col(at.start);
-                Diagnostic::error("E0505", span, format!("use of moved value `{}`", local.name)).with_help(
-                    format!(
-                        "`{}` was moved out by `take` on line {}; assign it a new value first",
-                        local.name, line
-                    ),
-                )
-            }
-            _ => {
-                let (line, _) = self.src.line_col(local.decl.start);
-                Diagnostic::error(
-                    "E0510",
-                    span,
-                    format!("`{}` is used before it is definitely assigned", local.name),
-                )
-                .with_help(format!("`{}` is declared on line {} without a value", local.name, line))
-            }
+        let seen = match root {
+            Root::Local(id) => &mut self.reported[id],
+            Root::Static(i) => &mut self.reported_static[i],
         };
-        self.diags.push(d);
-    }
-
-    fn set(s: &mut State, id: LocalId, v: St) {
-        if let Some(st) = s {
-            st[id] = v;
+        if !*seen {
+            *seen = true;
+            self.diags.push(d);
         }
     }
 
-    fn block(&mut self, b: &Block, s: &mut State) {
+    /// A use of `place`: consumed (moved if not copy) or only read.
+    /// `explicit` is `take place`, which moves even copy values.
+    fn use_place(&mut self, place: &Place, span: Span, consume: bool, explicit: bool, s: &mut State) {
+        let Some(st) = s else { return };
+        let ty = self.p.place_ty(self.f, place);
+        let moves = explicit || (consume && !self.p.is_copy(ty));
+        let id = match place.root {
+            Root::Local(id) => id,
+            Root::Static(i) => {
+                if moves {
+                    let name = self.show(place.root, &place.path);
+                    let d = Diagnostic::error(
+                        "E0530",
+                        span,
+                        format!("cannot move out of `{}`, which is a static", name),
+                    )
+                    .with_help("statics are shared by the whole program; copy the copy fields you need");
+                    self.report(Root::Static(i), d);
+                }
+                return;
+            }
+        };
+        match &st[id] {
+            St::Init => {}
+            St::Uninit => {
+                let local = &self.f.locals[id];
+                let msg = format!("`{}` is used before it is definitely assigned", local.name);
+                let help = format!(
+                    "`{}` is declared on line {} without a value",
+                    local.name,
+                    self.line_of(local.decl)
+                );
+                self.report(place.root, Diagnostic::error("E0510", span, msg).with_help(help));
+                return;
+            }
+            St::Moved(m) => {
+                let path = &place.path;
+                if let Some((p, at)) = m.iter().find(|(p, _)| is_prefix(p, path)) {
+                    let (what, at) = (self.show(place.root, p), *at);
+                    let msg = format!("use of moved value `{}`", self.show(place.root, path));
+                    let help = format!(
+                        "`{}` was moved on line {}; assign it a new value first, or copy the value before moving it",
+                        what,
+                        self.line_of(at)
+                    );
+                    self.report(place.root, Diagnostic::error("E0505", span, msg).with_help(help));
+                    return;
+                }
+                if let Some((p, at)) = m.iter().find(|(p, _)| is_prefix(path, p)) {
+                    let (part, at) = (self.show(place.root, p), *at);
+                    let msg = format!("use of partially moved value `{}`", self.show(place.root, path));
+                    let help = format!("`{}` was moved on line {}", part, self.line_of(at));
+                    self.report(place.root, Diagnostic::error("E0506", span, msg).with_help(help));
+                    return;
+                }
+            }
+        }
+        if !moves {
+            return;
+        }
+        let kind = self.f.locals[id].kind;
+        if !explicit {
+            if let LocalKind::Param(mode @ (ParamMode::Borrow | ParamMode::Mut)) = kind {
+                let name = self.show(place.root, &place.path);
+                let local = &self.f.locals[id].name;
+                let (msg, help) = if local == "self" {
+                    (
+                        format!("cannot move out of `{}`: `self` is borrowed", name),
+                        "declare the method with `take self` to consume the value".to_string(),
+                    )
+                } else {
+                    let how = if mode == ParamMode::Mut { "mutably borrowed" } else { "borrowed" };
+                    (
+                        format!("cannot move out of `{}`, which is {} from the caller", name, how),
+                        format!("declare the parameter `take {}` to receive ownership", local),
+                    )
+                };
+                self.report(place.root, Diagnostic::error("E0530", span, msg).with_help(help));
+                return;
+            }
+        }
+        let moved = match &st[id] {
+            St::Moved(m) => m.clone(),
+            _ => Vec::new(),
+        };
+        let mut moved: Vec<(Path, Span)> =
+            moved.into_iter().filter(|(p, _)| !is_prefix(&place.path, p)).collect();
+        moved.push((place.path.clone(), span));
+        st[id] = St::Moved(normalize(moved));
+    }
+
+    /// An assignment to `place` (after its value has been evaluated).
+    fn assign(&mut self, place: &Place, span: Span, s: &mut State) {
+        let Some(st) = s else { return };
+        let Root::Local(id) = place.root else { return };
+        if place.path.is_empty() {
+            st[id] = St::Init;
+            return;
+        }
+        match &st[id] {
+            St::Init => {}
+            St::Uninit => {
+                let name = self.f.locals[id].name.clone();
+                let d = Diagnostic::error(
+                    "E0510",
+                    span,
+                    format!("cannot assign to a field of `{}` before `{}` is initialized", name, name),
+                )
+                .with_help(format!("assign the whole value first: `{} = ...`", name));
+                self.report(place.root, d);
+            }
+            St::Moved(m) => {
+                if let Some((p, at)) =
+                    m.iter().find(|(p, _)| p.len() < place.path.len() && is_prefix(p, &place.path))
+                {
+                    let (what, at) = (self.show(place.root, p), *at);
+                    let d = Diagnostic::error(
+                        "E0505",
+                        span,
+                        format!(
+                            "cannot assign to `{}`: `{}` was moved",
+                            self.show(place.root, &place.path),
+                            what
+                        ),
+                    )
+                    .with_help(format!(
+                        "`{}` was moved on line {}; assign the whole value first",
+                        what,
+                        self.line_of(at)
+                    ));
+                    self.report(place.root, d);
+                    return;
+                }
+                let rest: Vec<(Path, Span)> =
+                    m.iter().filter(|(p, _)| !is_prefix(&place.path, p)).cloned().collect();
+                st[id] = if rest.is_empty() { St::Init } else { St::Moved(rest) };
+            }
+        }
+    }
+
+    fn block(&mut self, b: &Block, s: &mut State, consume_tail: bool) {
         for stmt in &b.stmts {
             self.stmt(stmt, s);
         }
         if let Some(t) = &b.tail {
-            self.expr(t, s);
+            self.expr(t, s, consume_tail);
         }
     }
 
     fn stmt(&mut self, stmt: &Stmt, s: &mut State) {
         match stmt {
-            Stmt::Let(id, init) => {
-                match init {
-                    Some(e) => {
-                        self.expr(e, s);
-                        Self::set(s, *id, St::Init);
+            Stmt::Let(id, init) => match init {
+                Some(e) => {
+                    self.expr(e, s, true);
+                    if let Some(st) = s {
+                        st[*id] = St::Init;
                     }
-                    // A shadowing declaration in a loop starts uninitialized
-                    // on every iteration.
-                    None => Self::set(s, *id, St::Uninit),
                 }
+                // A declaration in a loop starts uninitialized on every
+                // iteration.
+                None => {
+                    if let Some(st) = s {
+                        st[*id] = St::Uninit;
+                    }
+                }
+            },
+            Stmt::Assign(place, e) => {
+                self.expr(e, s, true);
+                self.assign(place, e.loc.span, s);
             }
-            Stmt::Assign(id, e) => {
-                self.expr(e, s);
-                Self::set(s, *id, St::Init);
+            Stmt::CompoundAssign(place, _, e, loc) => {
+                self.expr(e, s, false);
+                self.use_place(place, loc.span, false, false, s);
+                self.assign(place, loc.span, s);
             }
-            Stmt::CompoundAssign(id, _, e, loc) => {
-                self.expr(e, s);
-                self.read(*id, loc.span, s);
-                Self::set(s, *id, St::Init);
-            }
-            Stmt::Expr(e) => self.expr(e, s),
+            Stmt::Expr(e) => self.expr(e, s, false),
         }
     }
 
-    fn expr(&mut self, e: &Expr, s: &mut State) {
+    fn expr(&mut self, e: &Expr, s: &mut State, consume: bool) {
+        if let Some(place) = place_of(e) {
+            self.use_place(&place, e.loc.span, consume, false, s);
+            return;
+        }
         match &e.kind {
             ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -155,58 +332,72 @@ impl Analyzer<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Str(_)
             | ExprKind::Unit => {}
-            ExprKind::Local(id) => self.read(*id, e.loc.span, s),
-            ExprKind::Take(id) => {
-                self.read(*id, e.loc.span, s);
-                Self::set(s, *id, St::Moved(e.loc.span));
+            ExprKind::Local(_) | ExprKind::Static(_) => unreachable!("handled as places"),
+            ExprKind::Take(place) => self.use_place(place, e.loc.span, true, true, s),
+            // The base of a field of a temporary is itself a temporary.
+            ExprKind::Field(base, _) => self.expr(base, s, true),
+            ExprKind::Struct(_, fields) => {
+                for (_, f) in fields {
+                    self.expr(f, s, true);
+                }
             }
-            ExprKind::Unary(_, x) | ExprKind::Convert(_, x) => self.expr(x, s),
-            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), l, r) => {
-                let _ = op;
-                self.expr(l, s);
+            ExprKind::Tuple(elems) => {
+                for x in elems {
+                    self.expr(x, s, true);
+                }
+            }
+            ExprKind::FloatCall(_, xs) => {
+                for x in xs {
+                    self.expr(x, s, false);
+                }
+            }
+            ExprKind::Unary(_, x) | ExprKind::Convert(_, x) => self.expr(x, s, false),
+            ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => {
+                self.expr(l, s, false);
                 let mut rs = s.clone();
-                self.expr(r, &mut rs);
+                self.expr(r, &mut rs, false);
                 *s = join(s, &rs);
             }
             ExprKind::Binary(_, l, r) => {
-                self.expr(l, s);
-                self.expr(r, s);
+                self.expr(l, s, false);
+                self.expr(r, s, false);
             }
             ExprKind::If(c, t, el) => {
-                self.expr(c, s);
+                self.expr(c, s, false);
                 let mut ts = s.clone();
-                self.block(t, &mut ts);
+                self.block(t, &mut ts, true);
                 if let Some(el) = el {
-                    self.block(el, s);
+                    self.block(el, s, true);
                 }
                 *s = join(&ts, s);
             }
-            ExprKind::Block(b) => self.block(b, s),
+            ExprKind::Block(b) => self.block(b, s, true),
             ExprKind::Call(_, args) => {
                 for a in args {
                     match a {
-                        CallArg::Value(v) => self.expr(v, s),
-                        CallArg::Mut(id, loc) => self.read(*id, loc.span, s),
+                        CallArg::Borrow(v) => self.expr(v, s, false),
+                        CallArg::Take(v) => self.expr(v, s, true),
+                        CallArg::Mut(place, loc) => self.use_place(place, loc.span, false, false, s),
                     }
                 }
             }
             ExprKind::Print(_, parts) => {
                 for p in parts {
                     if let FmtPart::Value(v) = p {
-                        self.expr(v, s);
+                        self.expr(v, s, false);
                     }
                 }
             }
-            ExprKind::Exit(x) => self.expr(x, s),
+            ExprKind::Exit(x) => self.expr(x, s, false),
             ExprKind::Return(v) => {
                 if let Some(v) = v {
-                    self.expr(v, s);
+                    self.expr(v, s, true);
                 }
                 *s = None;
             }
             ExprKind::Break(id, v) => {
                 if let Some(v) = v {
-                    self.expr(v, s);
+                    self.expr(v, s, true);
                 }
                 self.loops[*id].breaks = join(&self.loops[*id].breaks, s);
                 *s = None;
@@ -218,7 +409,7 @@ impl Analyzer<'_> {
             ExprKind::Loop(id, body) => {
                 let exit = self.iterate(*id, s, |a, head| {
                     let mut st = head.clone();
-                    a.block(body, &mut st);
+                    a.block(body, &mut st, false);
                     (st, None)
                 });
                 *s = exit;
@@ -226,21 +417,23 @@ impl Analyzer<'_> {
             ExprKind::While(id, cond, body) => {
                 let exit = self.iterate(*id, s, |a, head| {
                     let mut st = head.clone();
-                    a.expr(cond, &mut st);
+                    a.expr(cond, &mut st, false);
                     let after_cond = st.clone();
-                    a.block(body, &mut st);
+                    a.block(body, &mut st, false);
                     (st, after_cond)
                 });
                 *s = exit;
             }
             ExprKind::For { id, var, start, end, body, .. } => {
-                self.expr(start, s);
-                self.expr(end, s);
+                self.expr(start, s, false);
+                self.expr(end, s, false);
                 let var = *var;
                 let exit = self.iterate(*id, s, |a, head| {
                     let mut st = head.clone();
-                    Self::set(&mut st, var, St::Init);
-                    a.block(body, &mut st);
+                    if let Some(v) = &mut st {
+                        v[var] = St::Init;
+                    }
+                    a.block(body, &mut st, false);
                     // Zero iterations are possible: the head state exits too.
                     (st, head.clone())
                 });

@@ -17,6 +17,8 @@ pub enum Value {
     Bool(bool),
     Str(String),
     Unit,
+    /// A struct (fields in declaration order) or tuple value.
+    Agg(Vec<Value>),
 }
 
 /// Why evaluation failed.
@@ -58,6 +60,20 @@ pub fn eval(e: &Expr) -> R {
             let v = eval(x)?;
             Ok(convert(*conv, v, e.ty))
         }
+        ExprKind::Tuple(elems) => Ok(Value::Agg(elems.iter().map(eval).collect::<Result<_, _>>()?)),
+        ExprKind::Struct(_, fields) => {
+            // Evaluated in source order, stored in declaration order.
+            let mut vals = vec![Value::Unit; fields.len()];
+            for (i, f) in fields {
+                vals[*i as usize] = eval(f)?;
+            }
+            Ok(Value::Agg(vals))
+        }
+        ExprKind::Field(base, i) => match eval(base)? {
+            Value::Agg(mut v) => Ok(v.swap_remove(*i as usize)),
+            _ => unreachable!("field of a non-aggregate constant"),
+        },
+        ExprKind::Block(b) if b.stmts.is_empty() && b.tail.is_some() => eval(b.tail.as_ref().unwrap()),
         _ => Err(EvalError::NotConstant(e.loc.span)),
     }
 }

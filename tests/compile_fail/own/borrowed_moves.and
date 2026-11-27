@@ -1,0 +1,32 @@
+// spec: own.move, own.param, items.static
+// since: v0.04
+// expect-error: E0530 at 21:32
+// expect-error: E0530 at 22:44
+// expect-error: E0530 at 26:29
+// expect-error: E0530 at 27:37
+// expect-error: E0530 at 30:15
+// no-other-diagnostics
+struct Name {
+    first: str,
+}
+
+struct User {
+    name: Name,
+    age: i32,
+}
+
+static ADMIN: User = User { name: Name { first: "root" }, age: 0 }
+
+impl User {
+    fn name_of(self) -> Name { self.name }                  // E0530 from self
+    fn rename(mut self, n: Name) -> Name { self.name }      // E0530 from mut self
+    fn into_name(take self) -> Name { self.name }           // fine
+}
+
+fn steal(u: User) -> Name { u.name }                        // E0530 borrowed param
+fn steal_mut(mut u: User) -> User { u }                     // E0530 mut param
+
+fn main() {
+    const n = ADMIN.name                                    // E0530 from static
+    println("{ADMIN.age}")                                  // fine: a copy read
+}

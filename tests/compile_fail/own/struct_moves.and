@@ -1,0 +1,52 @@
+// spec: own.move, own.init
+// since: v0.04
+// expect-error: E0505 at 27:10
+// expect-error: E0506 at 32:10
+// expect-error: E0505 at 38:10
+// expect-error: E0505 at 42:13
+// expect-error: E0505 at 47:13
+// expect-error: E0505 at 51:15
+// no-other-diagnostics
+struct Name {
+    first: str,
+}
+
+struct User {
+    name: Name,
+    age: i32,
+}
+
+fn make() -> User { User { name: Name { first: "x" }, age: 1 } }
+fn eat(take u: User) {}
+fn look(u: User) {}
+
+fn main() {
+    // Whole move, then any use.
+    const a = make()
+    const a2 = a
+    look(a)                                   // E0505
+    // Partial move, then use of the whole.
+    const b = make()
+    const b_name = b.name
+    println("{b.age}")                        // fine: age was not moved
+    look(b)                                   // E0506
+    // Maybe moved on one branch.
+    const c = make()
+    if c.age > 0 {
+        eat(c)
+    }
+    look(c)                                   // E0505
+    // Moved in a loop body: the second iteration uses a moved value.
+    const d = make()
+    for i in 0..2 {
+        eat(d)                                // E0505
+    }
+    // Assigning a field of a moved value.
+    var e = make()
+    eat(e)
+    e.age = 3                                 // E0505
+    // Field use after its parent was moved.
+    var f = make()
+    const f2 = f
+    println("{f.name.first}")                 // E0505
+}

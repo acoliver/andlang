@@ -291,6 +291,27 @@ AND_F2I(u64, uint64_t, 0, 64)
 AND_F2I(usize, size_t, 0, (int)(sizeof(size_t) * 8))
 #undef AND_F2I
 
+/* ---- Float methods ([types.float], std.math) ------------------------
+ * sqrt, floor, ceil, trunc, round and fabs come from <math.h> and are exact
+ * (or correctly rounded) on every IEEE 754 platform. min/max are defined
+ * here because C leaves fmin(-0.0, 0.0) unspecified: Andlang's min prefers
+ * -0.0 and max prefers +0.0, and a NaN operand yields the other operand. */
+#define AND_MINMAX(S, T)                                                       \
+    static AND_UNUSED T and_min_##S(T a, T b) {                                \
+        if (a != a) return b;                                                  \
+        if (b != b) return a;                                                  \
+        if (a == b) return signbit(a) ? a : b;                                 \
+        return a < b ? a : b;                                                  \
+    }                                                                          \
+    static AND_UNUSED T and_max_##S(T a, T b) {                                \
+        if (a != a) return b;                                                  \
+        if (b != b) return a;                                                  \
+        if (a == b) return signbit(a) ? b : a;                                 \
+        return a > b ? a : b;                                                  \
+    }
+AND_MINMAX(f32, float)
+AND_MINMAX(f64, double)
+
 /* ---- Stack overflow ([err.panic]) -------------------------------------
  * Overflowing the stack is a panic: "panic: stack overflow", exit 101. The
  * guard-page fault is caught on an alternate signal stack. A fault outside

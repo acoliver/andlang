@@ -1,0 +1,50 @@
+// spec: items.impl, expr.method, own.param
+// since: v0.04
+// expect-error: E0503 at 25:20
+// expect-error: E0301 at 26:8
+// expect-error: E0710 at 29:6
+// expect-error: E0305 at 33:6
+// expect-error: E0203 at 37:9
+// expect-error: E0503 at 41:5
+// expect-error: E0503 at 42:5
+// expect-error: E0403 at 44:7
+// expect-error: E0403 at 45:7
+// expect-error: E0403 at 46:13
+// expect-error: E0403 at 47:17
+// expect-error: E0403 at 48:17
+// expect-error: E0402 at 49:5
+// no-other-diagnostics
+struct Counter {
+    n: i32,
+}
+
+impl Counter {
+    fn new() -> Counter { Counter { n: 0 } }
+    fn get(self) -> i32 { self.n }
+    fn bump(mut self) { self.n += 1 }
+    fn bad(self) { self.n = 5 }              // E0503 self is borrowed
+    fn get(self) -> i32 { 0 }                // E0301 duplicate
+}
+
+impl i32 {                                   // E0710 not this package's type
+    fn double(self) -> i32 { self * 2 }
+}
+
+impl Missing {                               // E0305 unknown type
+    fn f() {}
+}
+
+fn free(self) {}                             // E0203 self outside impl
+
+fn main() {
+    const c = Counter.new()
+    c.bump()                                 // E0503 const receiver
+    Counter.new().bump()                     // E0503 temporary receiver
+    var v = Counter.new()
+    v.frob()                                 // E0403 no method
+    v.new()                                  // E0403 associated fn as method
+    Counter.nothing()                        // E0403 no associated fn
+    println("{v.n()}")                       // E0403 field called
+    println("{v.get}")                       // E0403 method read as field
+    v.get(1)                                 // E0402 argument count
+}

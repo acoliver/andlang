@@ -1,0 +1,24 @@
+// spec: types.float
+// since: v0.04
+// stdout-file: methods.out
+// The built-in float methods are exact or correctly rounded, so these
+// results are the same on every target.
+fn main() {
+    const two: f64 = 2.0
+    println("{two.sqrt()} {(1e-4f64).sqrt()} {(2.0f32).sqrt()}")
+    const neg: f64 = -2.5
+    println("{neg.abs()} {neg.floor()} {neg.ceil()} {neg.round()} {neg.trunc()}")
+    const half: f64 = 0.5
+    println("{half.round()} {(-0.5f64).round()} {(1.5f64).round()} {(2.5f64).round()}")
+    const nan: f64 = 0.0 / 0.0
+    const inf: f64 = 1.0 / 0.0
+    println("{nan.is_nan()} {inf.is_nan()} {inf.is_finite()} {two.is_finite()} {nan.is_finite()}")
+    println("{two.min(3.0)} {two.max(3.0)} {nan.min(1.0)} {two.max(nan)} {nan.max(nan)}")
+    // Signed zeros: min prefers -0.0 and max prefers +0.0, in either order.
+    const pz: f64 = 0.0
+    const nz: f64 = -0.0
+    println("{pz.min(nz)} {nz.min(pz)} {pz.max(nz)} {nz.max(pz)}")
+    println("{(-1.0f64).sqrt()} {nz.sqrt()} {inf.sqrt()}")
+    const hyp: f64 = (3.0f64 * 3.0 + 4.0 * 4.0).sqrt()
+    println("{hyp}")
+}

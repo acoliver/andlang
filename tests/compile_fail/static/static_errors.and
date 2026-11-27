@@ -1,0 +1,23 @@
+// spec: items.static, ct.const
+// since: v0.04
+// expect-error: E1004 at 16:17
+// expect-error: E0105 at 17:16
+// expect-error: E1003 at 18:8
+// expect-error: E0503 at 21:5
+// expect-error: E0503 at 22:5
+// no-other-diagnostics
+copy struct P {
+    x: i32,
+}
+
+fn f() -> i32 { 1 }
+
+static A: P = P { x: 1 }
+static B: i32 = f()                           // E1004 not constant
+static C: u8 = 300                            // E0105 out of range
+static D: i32 = D + 1                         // E1003 depends on itself
+
+fn main() {
+    A = P { x: 2 }                            // E0503 static is immutable
+    A.x += 1                                  // E0503
+}

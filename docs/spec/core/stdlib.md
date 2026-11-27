@@ -49,6 +49,12 @@ fn parse(s: str) -> Result[I, ParseIntError]   // called as i64.parse(s) or s.pa
 `powf`, `is_nan`, `is_finite`, `to_string`, `parse`. Constants `PI`, `E`,
 `INFINITY`, `NAN` in `std.math`.
 
+`sqrt` is correctly rounded and `abs`, `floor`, `ceil`, `round` (half away
+from zero) and `trunc` are exact, so their results are identical on every
+target. `a.min(b)` and `a.max(b)` return the other operand when one is NaN
+(NaN only if both are), and order `-0.0` below `+0.0`: `0.0.min(-0.0)` is
+`-0.0` and `(-0.0).max(0.0)` is `0.0`, whichever operand comes first.
+
 ## `char`
 
 `is_alphabetic`, `is_numeric`, `is_alphanumeric`, `is_whitespace`,

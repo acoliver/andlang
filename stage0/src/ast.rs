@@ -32,6 +32,74 @@ pub struct Item {
 pub enum ItemKind {
     Fn(FnDecl),
     Const(ConstDecl),
+    Struct(StructDecl),
+    Impl(ImplDecl),
+    Static(StaticDecl),
+}
+
+/// `[copy] struct Name { ... }`, `struct Name(T, U)` or `struct Name`
+/// ([items.struct]).
+#[derive(Debug)]
+pub struct StructDecl {
+    pub copy: bool,
+    pub name: Ident,
+    pub kind: StructKind,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub enum StructKind {
+    Named(Vec<FieldDecl>),
+    Tuple(Vec<TypeExpr>),
+    Unit,
+}
+
+#[derive(Debug)]
+pub struct FieldDecl {
+    pub name: Ident,
+    pub ty: TypeExpr,
+    /// Field default ([items.struct]); a constant expression.
+    pub default: Option<Expr>,
+}
+
+/// An inherent `impl Type { ... }` block ([items.impl]).
+#[derive(Debug)]
+pub struct ImplDecl {
+    pub ty: Ident,
+    pub fns: Vec<FnDecl>,
+}
+
+/// `static NAME: T = expr` ([items.static]).
+#[derive(Debug)]
+pub struct StaticDecl {
+    pub name: Ident,
+    pub ty: TypeExpr,
+    pub value: Expr,
+}
+
+/// Binding patterns of `const`/`var` ([pat]): stage0 supports names, `_`
+/// and tuples of these.
+#[derive(Debug)]
+pub enum Pat {
+    Name(Ident),
+    Wild(Span),
+    Tuple(Vec<Pat>, Span),
+}
+
+impl Pat {
+    pub fn span(&self) -> Span {
+        match self {
+            Pat::Name(i) => i.span,
+            Pat::Wild(s) | Pat::Tuple(_, s) => *s,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct FieldInit {
+    pub name: Ident,
+    /// None for the shorthand `Point { x, y }`.
+    pub value: Option<Expr>,
 }
 
 /// Module-level `const NAME: T = expr` ([items.const]).
@@ -62,12 +130,14 @@ pub enum TypeExpr {
     Path(Vec<Ident>, Span),
     /// `()`
     Unit(Span),
+    /// `(A, B, ...)`, two or more elements.
+    Tuple(Vec<TypeExpr>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Path(_, s) | TypeExpr::Unit(s) => *s,
+            TypeExpr::Path(_, s) | TypeExpr::Unit(s) | TypeExpr::Tuple(_, s) => *s,
         }
     }
 }
@@ -77,6 +147,8 @@ pub struct FnDecl {
     pub name: Ident,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
+    /// `self`, `mut self` or `take self` as the first parameter.
+    pub self_param: Option<(ParamMode, Span)>,
     pub body: Option<Block>,
     /// Span of the signature, from `fn` to the end of the return type.
     pub sig_span: Span,
@@ -91,7 +163,7 @@ pub struct Block {
 #[derive(Debug)]
 pub enum Stmt {
     /// `const x: T = e` / `var x: T = e` (type and initializer optional).
-    Bind { mutable: bool, name: Ident, ty: Option<TypeExpr>, init: Option<Expr>, span: Span },
+    Bind { mutable: bool, pat: Pat, ty: Option<TypeExpr>, init: Option<Expr>, span: Span },
     /// `place = value` or `place op= value`.
     Assign { place: Expr, op: Option<BinOp>, op_span: Span, value: Expr },
     /// An expression statement. `semi` is true when it ended with `;`; the
@@ -270,4 +342,18 @@ pub enum ExprKind {
     Return(Option<Box<Expr>>),
     /// `take place`: explicit move ([own.move.explicit]).
     Take(Box<Expr>),
+    /// `Path { field: value, shorthand, ..base }`
+    StructLit {
+        path: Vec<Ident>,
+        fields: Vec<FieldInit>,
+        base: Option<Box<Expr>>,
+    },
+    /// `(a, b, ...)`, two or more elements.
+    Tuple(Vec<Expr>),
+    /// `t.0`
+    TupleField {
+        base: Box<Expr>,
+        index: u32,
+        index_span: Span,
+    },
 }

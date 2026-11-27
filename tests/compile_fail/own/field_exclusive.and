@@ -1,0 +1,32 @@
+// spec: own.excl, own.param
+// since: v0.04
+// expect-error: E0601 at 29:14
+// expect-error: E0601 at 30:13
+// expect-error: E0601 at 31:5
+// no-other-diagnostics
+copy struct In {
+    v: i64,
+}
+
+struct S {
+    a: In,
+    b: In,
+}
+
+impl S {
+    fn absorb(mut self, other: S) {}
+    fn add(mut self, k: i64) {}
+}
+
+fn both(mut x: In, y: In) {}
+fn two(mut x: In, mut y: In) {}
+
+fn main() {
+    var s = S { a: In { v: 1 }, b: In { v: 2 } }
+    both(mut s.a, s.b)                        // fine: disjoint fields
+    two(mut s.a, mut s.b)                     // fine: disjoint fields
+    s.add(s.a.v)                              // fine: two-phase borrow
+    both(mut s.a, s.a)                        // E0601
+    two(mut s.a, mut s.a)                     // E0601
+    s.absorb(s)                               // E0601: `s` stays borrowed
+}

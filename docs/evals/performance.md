@@ -95,9 +95,15 @@ Targeted tests for costs specific to Andlang's design decisions:
   `perf stat` cycles and instructions on Linux.
 - Machines: Linux x86_64 CI runner (pinned instance type) and an Apple
   Silicon machine. Report each separately.
-- Compilers: C with `clang -O2` (and `gcc -O2`, informational); Rust stable
+- Compilers: C with `clang -O2 -ffp-contract=off` (and `gcc -O2
+  -ffp-contract=off`, informational); Rust stable
   with `--release`, `codegen-units=1`, `lto="thin"`, `panic="abort"`;
   Andlang `--release`.
+- `-ffp-contract=off` makes the C twins compute the same IEEE results as
+  Andlang ([types.float]: every operation rounds once) and Rust, which never
+  fuse `a * b + c`. Clang fuses by default at `-O2`. That changes the
+  results (nbody's energy differs from the 12th significant digit after 5M
+  steps) and measures a different program.
 - Report: per-benchmark ratios to Rust and to C, geometric means per group,
   max ratio, and changes since the previous release.
 

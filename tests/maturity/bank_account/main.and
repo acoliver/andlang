@@ -1,0 +1,182 @@
+// spec: items.struct, items.impl, own.move, own.param, own.init, types.tuple
+// since: v0.04
+// stdout-file: expected.out
+// Maturity program `bank_account`: accounts are non-copy structs that are
+// moved, updated through `mut self`, and closed with `take self`. Amounts
+// are integer cents; overdrafts are rejected and reported through a result
+// tuple (enums and `Result` arrive in v0.05).
+copy struct Money {
+    cents: i64,
+}
+
+impl Money {
+    fn of(dollars: i64, cents: i64) -> Money {
+        Money { cents: dollars * 100 + cents }
+    }
+    fn plus(self, o: Money) -> Money {
+        Money { cents: self.cents + o.cents }
+    }
+    fn minus(self, o: Money) -> Money {
+        Money { cents: self.cents - o.cents }
+    }
+    fn show(self) {
+        var c = self.cents
+        if c < 0 {
+            print("-")
+            c = -c
+        }
+        const rest = c % 100
+        if rest < 10 {
+            print("${c / 100}.0{rest}")
+        } else {
+            print("${c / 100}.{rest}")
+        }
+    }
+}
+
+struct Owner {
+    name: str,
+    id: u32,
+}
+
+struct Account {
+    owner: Owner,
+    balance: Money,
+    overdraft_limit: Money = Money { cents: 0 },
+    deposits: u32 = 0,
+    withdrawals: u32 = 0,
+    rejected: u32 = 0,
+    open: bool = true,
+}
+
+/// Interest rates in basis points (hundredths of a percent).
+static SAVINGS_RATE_BP: i64 = 250
+static CHECKING_RATE_BP: i64 = 10
+
+impl Account {
+    fn open(name: str, id: u32, initial: Money) -> Account {
+        Account { owner: Owner { name, id }, balance: initial }
+    }
+
+    fn deposit(mut self, amount: Money) {
+        self.balance = self.balance.plus(amount)
+        self.deposits += 1
+    }
+
+    /// Returns whether the withdrawal happened, and the balance after it.
+    fn withdraw(mut self, amount: Money) -> (bool, Money) {
+        const after = self.balance.minus(amount)
+        if after.cents < -self.overdraft_limit.cents {
+            self.rejected += 1
+            return (false, self.balance)
+        }
+        self.balance = after
+        self.withdrawals += 1
+        (true, after)
+    }
+
+    /// Monthly interest, rounded down to whole cents; none on a negative
+    /// balance.
+    fn add_interest(mut self, rate_bp: i64) -> Money {
+        if self.balance.cents <= 0 {
+            return Money { cents: 0 }
+        }
+        const interest = Money { cents: self.balance.cents * rate_bp / 10000 / 12 }
+        self.balance = self.balance.plus(interest)
+        interest
+    }
+
+    fn report(self) {
+        print("#{self.owner.id} {self.owner.name}: ")
+        self.balance.show()
+        println(" ({self.deposits} deposits, {self.withdrawals} withdrawals, {self.rejected} rejected)")
+    }
+
+    /// Closes the account, consuming it, and returns the final payout.
+    fn close(take self) -> Money {
+        self.balance
+    }
+}
+
+/// Moves money between two accounts; both are borrowed exclusively for the
+/// call, which the caller's `mut` markers make visible.
+fn transfer(mut from: Account, mut to: Account, amount: Money) -> bool {
+    const (ok, _) = from.withdraw(amount)
+    if ok {
+        to.deposit(amount)
+    }
+    ok
+}
+
+fn report_withdrawal(name: str, result: (bool, Money)) {
+    const (ok, balance) = result
+    if ok {
+        print("{name}: withdrawal ok, balance ")
+    } else {
+        print("{name}: withdrawal rejected, balance ")
+    }
+    balance.show()
+    println("")
+}
+
+fn main() {
+    var alice = Account.open("Alice", 1, Money.of(100, 0))
+    var bob = Account {
+        overdraft_limit: Money.of(50, 0),
+        ..Account.open("Bob", 2, Money.of(20, 5))
+    }
+
+    alice.deposit(Money.of(25, 50))
+    report_withdrawal("Alice", alice.withdraw(Money.of(30, 0)))
+    report_withdrawal("Alice", alice.withdraw(Money.of(500, 0)))
+    report_withdrawal("Bob", bob.withdraw(Money.of(60, 0)))
+    report_withdrawal("Bob", bob.withdraw(Money.of(20, 0)))
+
+    if transfer(mut alice, mut bob, Money.of(45, 99)) {
+        println("transfer 1 ok")
+    }
+    if !transfer(mut bob, mut alice, Money.of(200, 0)) {
+        println("transfer 2 rejected")
+    }
+    alice.report()
+    bob.report()
+
+    // A year of interest: savings rate for Alice, checking rate for Bob.
+    var earned = Money { cents: 0 }
+    for month in 1..=12 {
+        earned = earned.plus(alice.add_interest(SAVINGS_RATE_BP))
+        bob.add_interest(CHECKING_RATE_BP)
+        if month % 4 == 0 {
+            print("after month {month}: Alice ")
+            alice.balance.show()
+            print(", Bob ")
+            bob.balance.show()
+            println("")
+        }
+    }
+    print("Alice earned ")
+    earned.show()
+    println("")
+
+    // An account moves: the old binding cannot be used afterwards, and the
+    // new owner closes it.
+    const moved = alice
+    moved.report()
+    const payout = moved.close()
+    print("closed #1, paid out ")
+    payout.show()
+    println("")
+
+    // Reusing a `var` after its value was moved out: assign a new account.
+    var carol = Account.open("Carol", 3, Money.of(0, 1))
+    const carol_payout = carol.close()
+    carol = Account.open("Carol", 4, carol_payout.plus(Money.of(9, 99)))
+    carol.report()
+
+    // Accounts are values: a struct update copies the copy fields and moves
+    // the owner out of `bob`, so `bob` is replaced, not reused.
+    const frozen = Account { open: false, ..bob }
+    print("frozen #{frozen.owner.id}: open={frozen.open}, balance ")
+    frozen.balance.show()
+    println("")
+}

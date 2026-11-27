@@ -1,0 +1,186 @@
+// spec: items.struct, items.impl, own.copy, types.float
+// since: v0.04
+// stdout-file: expected.out
+// Maturity program `vectors`: 2D and 3D vector math with copy structs and
+// methods: arithmetic, dot and cross products, length and normalization,
+// projection, reflection, rotation, and a polygon area by the shoelace
+// formula.
+copy struct Vec2 {
+    x: f64,
+    y: f64,
+}
+
+copy struct Vec3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+impl Vec2 {
+    fn new(x: f64, y: f64) -> Vec2 {
+        Vec2 { x, y }
+    }
+    fn add(self, o: Vec2) -> Vec2 {
+        Vec2 { x: self.x + o.x, y: self.y + o.y }
+    }
+    fn sub(self, o: Vec2) -> Vec2 {
+        Vec2 { x: self.x - o.x, y: self.y - o.y }
+    }
+    fn scale(self, k: f64) -> Vec2 {
+        Vec2 { x: self.x * k, y: self.y * k }
+    }
+    fn dot(self, o: Vec2) -> f64 {
+        self.x * o.x + self.y * o.y
+    }
+    /// The z component of the 3D cross product.
+    fn cross(self, o: Vec2) -> f64 {
+        self.x * o.y - self.y * o.x
+    }
+    fn length(self) -> f64 {
+        self.dot(self).sqrt()
+    }
+    fn normalized(self) -> Vec2 {
+        self.scale(1.0 / self.length())
+    }
+    /// Rotation by a quarter turn counterclockwise.
+    fn perp(self) -> Vec2 {
+        Vec2 { x: -self.y, y: self.x }
+    }
+    /// Rotation by the angle with this cosine and sine.
+    fn rotate(self, c: f64, s: f64) -> Vec2 {
+        Vec2 { x: self.x * c - self.y * s, y: self.x * s + self.y * c }
+    }
+    fn show(self) {
+        print("({self.x}, {self.y})")
+    }
+}
+
+impl Vec3 {
+    fn new(x: f64, y: f64, z: f64) -> Vec3 {
+        Vec3 { x, y, z }
+    }
+    fn add(self, o: Vec3) -> Vec3 {
+        Vec3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z }
+    }
+    fn sub(self, o: Vec3) -> Vec3 {
+        Vec3 { x: self.x - o.x, y: self.y - o.y, z: self.z - o.z }
+    }
+    fn scale(self, k: f64) -> Vec3 {
+        Vec3 { x: self.x * k, y: self.y * k, z: self.z * k }
+    }
+    fn dot(self, o: Vec3) -> f64 {
+        self.x * o.x + self.y * o.y + self.z * o.z
+    }
+    fn cross(self, o: Vec3) -> Vec3 {
+        Vec3 {
+            x: self.y * o.z - self.z * o.y,
+            y: self.z * o.x - self.x * o.z,
+            z: self.x * o.y - self.y * o.x,
+        }
+    }
+    fn length(self) -> f64 {
+        self.dot(self).sqrt()
+    }
+    fn normalized(self) -> Vec3 {
+        self.scale(1.0 / self.length())
+    }
+    /// The component of `self` along `onto`.
+    fn project(self, onto: Vec3) -> Vec3 {
+        onto.scale(self.dot(onto) / onto.dot(onto))
+    }
+    /// Reflection in the plane with unit normal `n`.
+    fn reflect(self, n: Vec3) -> Vec3 {
+        self.sub(n.scale(2.0 * self.dot(n)))
+    }
+    fn show(self) {
+        print("({self.x}, {self.y}, {self.z})")
+    }
+}
+
+/// A point that moves: `mut self` on a struct containing copy structs.
+struct Particle {
+    pos: Vec2,
+    vel: Vec2,
+}
+
+impl Particle {
+    fn step(mut self, dt: f64, gravity: Vec2) {
+        self.vel = self.vel.add(gravity.scale(dt))
+        self.pos = self.pos.add(self.vel.scale(dt))
+    }
+}
+
+/// Twice the signed area of the triangle (a, b, c).
+fn area2(a: Vec2, b: Vec2, c: Vec2) -> f64 {
+    b.sub(a).cross(c.sub(a))
+}
+
+fn main() {
+    const a = Vec2.new(3.0, 4.0)
+    const b = Vec2.new(-1.0, 2.0)
+    print("a + b = ")
+    a.add(b).show()
+    print(", a - b = ")
+    a.sub(b).show()
+    println("")
+    println("|a| = {a.length()}, a.b = {a.dot(b)}, a x b = {a.cross(b)}")
+    print("unit a = ")
+    a.normalized().show()
+    print(", perp a = ")
+    a.perp().show()
+    println("")
+
+    // Rotating by 30 degrees twelve times returns close to the start.
+    const c: f64 = 0.8660254037844387
+    const s: f64 = 0.5
+    var r = a
+    for i in 0..12 {
+        r = r.rotate(c, s)
+    }
+    print("rotated 360 degrees: ")
+    r.show()
+    println("")
+    println("drift: {r.sub(a).length()}")
+
+    const x = Vec3.new(1.0, 0.0, 0.0)
+    const y = Vec3.new(0.0, 1.0, 0.0)
+    const z = x.cross(y)
+    print("x cross y = ")
+    z.show()
+    println("")
+    const u = Vec3.new(1.0, 2.0, 3.0)
+    const v = Vec3.new(-2.0, 0.5, 4.0)
+    print("u cross v = ")
+    u.cross(v).show()
+    println(", u.v = {u.dot(v)}")
+    print("proj u on v = ")
+    u.project(v).show()
+    println("")
+    print("u reflected in the xy plane = ")
+    u.reflect(z).show()
+    println("")
+    const n = u.normalized()
+    println("|unit u| = {n.length()}")
+    // The cross product is perpendicular to both factors.
+    const w = u.cross(v)
+    println("w.u = {w.dot(u)}, w.v = {w.dot(v)}")
+
+    // Shoelace formula for a pentagon, as a fan of triangles.
+    const p0 = Vec2.new(0.0, 0.0)
+    const p1 = Vec2.new(4.0, 0.0)
+    const p2 = Vec2.new(5.0, 3.0)
+    const p3 = Vec2.new(2.0, 5.0)
+    const p4 = Vec2.new(-1.0, 3.0)
+    const area = (area2(p0, p1, p2) + area2(p0, p2, p3) + area2(p0, p3, p4)) / 2.0
+    println("pentagon area = {area}")
+
+    // A projectile under gravity, stepped until it falls below the ground.
+    var pt = Particle { pos: Vec2.new(0.0, 0.0), vel: Vec2.new(10.0, 20.0) }
+    const g = Vec2.new(0.0, -9.81)
+    var steps = 0
+    while pt.pos.y >= 0.0 {
+        pt.step(0.01, g)
+        steps += 1
+    }
+    println("landed after {steps} steps at x = {pt.pos.x}")
+}

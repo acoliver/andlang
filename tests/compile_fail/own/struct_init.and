@@ -1,0 +1,18 @@
+// spec: own.init
+// since: v0.04
+// expect-error: E0510 at 12:11
+// expect-error: E0510 at 17:15
+// no-other-diagnostics
+copy struct P {
+    x: i32,
+}
+
+fn main() {
+    var p: P
+    p.x = 1                                   // E0510 field of uninitialized
+    var q: P
+    if true {
+        q = P { x: 1 }
+    }
+    println("{q.x}")                          // E0510 maybe uninitialized
+}

@@ -1,0 +1,20 @@
+// spec: items.impl, types.int.overflow, err.panic
+// since: v0.04
+// stderr: panic: attempt to add with overflow\n  at method_overflow.and:12:9\n
+// exit: 101
+// A panic in a method reports its location like any other.
+struct Acc {
+    total: u8,
+}
+
+impl Acc {
+    fn add(mut self, n: u8) {
+        self.total += n
+    }
+}
+
+fn main() {
+    var a = Acc { total: 200 }
+    a.add(50)
+    a.add(10)
+}

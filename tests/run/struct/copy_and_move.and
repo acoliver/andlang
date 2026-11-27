@@ -1,0 +1,68 @@
+// spec: own.copy, own.move, own.init
+// since: v0.04
+// stdout-file: copy_and_move.out
+// Copy structs are duplicated; other structs move, and moved places can be
+// reinitialized, as a whole or field by field.
+copy struct P {
+    x: i32,
+    y: i32,
+}
+
+struct Box2 {
+    a: P,
+    b: P,
+    label: str,
+}
+
+fn total(take b: Box2) -> i32 {
+    b.a.x + b.a.y + b.b.x + b.b.y
+}
+
+fn show(b: Box2) {
+    println("{b.label}: ({b.a.x},{b.a.y}) ({b.b.x},{b.b.y})")
+}
+
+fn make(label: str, n: i32) -> Box2 {
+    Box2 { a: P { x: n, y: n + 1 }, b: P { x: n + 2, y: n + 3 }, label }
+}
+
+fn main() {
+    // Copy: the original is unaffected by changes to the copy.
+    const p = P { x: 1, y: 2 }
+    var q = p
+    q.x = 10
+    println("{p.x} {p.y} {q.x} {q.y}")
+
+    // Move into a `take` parameter, then reinitialize.
+    var b = make("b", 1)
+    show(b)
+    println("total {total(b)}")
+    b = make("b2", 10)
+    show(b)
+
+    // Moving with `const` and then reading the new owner.
+    const c = b
+    show(c)
+
+    // `take` moves out of a var even when the value is copy.
+    var n = 5
+    const m = take n
+    n = m + 1
+    println("{n} {m}")
+
+    // A move on one branch, reinitialized on that branch.
+    var d = make("d", 0)
+    if d.a.x == 0 {
+        const gone = d
+        show(gone)
+        d = make("d again", 100)
+    }
+    show(d)
+
+    // Moves out of a struct inside a loop, refilled every iteration.
+    var e = make("e", 0)
+    for i in 0..3 {
+        println("iteration {i}: {total(e)}")
+        e = make("e", i + 1)
+    }
+}

@@ -1,0 +1,16 @@
+Alice: withdrawal ok, balance $95.50
+Alice: withdrawal rejected, balance $95.50
+Bob: withdrawal ok, balance -$39.95
+Bob: withdrawal rejected, balance -$39.95
+transfer 1 ok
+transfer 2 rejected
+#1 Alice: $49.51 (1 deposits, 2 withdrawals, 1 rejected)
+#2 Bob: $6.04 (1 deposits, 1 withdrawals, 2 rejected)
+after month 4: Alice $49.91, Bob $6.04
+after month 8: Alice $50.31, Bob $6.04
+after month 12: Alice $50.71, Bob $6.04
+Alice earned $1.20
+#1 Alice: $50.71 (1 deposits, 2 withdrawals, 1 rejected)
+closed #1, paid out $50.71
+#4 Carol: $10.00 (0 deposits, 0 withdrawals, 0 rejected)
+frozen #2: open=false, balance $6.04
