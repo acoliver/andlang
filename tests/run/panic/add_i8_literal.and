@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to add with overflow\n  at add_i8_literal.and:9:15\n
+fn main() {
+    println("before")
+    const a: i8 = 100
+    const r = a + 100
+    println("not reached")
+}

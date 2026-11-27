@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to subtract with overflow\n  at sub_u32.and:9:15\n
+fn main() {
+    println("before")
+    const zero: u32 = 0
+    const r = zero - 1
+    println("not reached")
+}

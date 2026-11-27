@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to calculate the remainder with overflow\n  at rem_overflow.and:9:15\n
+fn main() {
+    println("before")
+    const m: i64 = -9223372036854775808
+    const r = m % -1
+    println("not reached")
+}

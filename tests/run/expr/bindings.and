@@ -1,0 +1,43 @@
+// spec: stmt.bind, stmt.assign, own.init
+// since: v0.02
+// stdout-file: bindings.out
+fn main() {
+    // Shadowing introduces a new binding; the old one is unchanged.
+    const x = 1
+    const x = x + 1
+    println("x {x}")
+
+    // A `var` declared without a value, assigned on every path.
+    var total: i64
+    if x > 1 {
+        total = 10
+    } else {
+        total = 20
+    }
+    println("total {total}")
+
+    // Every compound assignment operator.
+    var v: i32 = 100
+    v += 5
+    v -= 3
+    v *= 2
+    v /= 4
+    v %= 7
+    println("v {v}")
+    var bits: u8 = 0b1010
+    bits |= 0b0101
+    bits &= 0b1100
+    bits ^= 0b0001
+    bits <<= 2
+    bits >>= 1
+    println("bits {bits}")
+
+    // Shadowing in an inner block does not affect the outer binding.
+    var outer = 1
+    {
+        const outer = 50
+        println("inner {outer}")
+    }
+    outer += 1
+    println("outer {outer}")
+}

@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to shift right with overflow\n  at shr_negative.and:9:15\n
+fn main() {
+    println("before")
+    const n: i8 = -1
+    const r = 8u64 >> n
+    println("not reached")
+}

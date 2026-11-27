@@ -1,0 +1,18 @@
+// spec: own.init, stmt.bind
+// since: v0.02
+// expect-error: E0510 at 11:15
+// expect-error: E0510 at 17:15
+// no-other-diagnostics
+fn main() {
+    var a: i32
+    if true {
+        a = 1
+    }
+    const b = a
+    var c: i32
+    const ok = if false { c = 1; true } else { c = 2; false }
+    // `c` is assigned on both paths, so this is fine.
+    const d = c + b
+    var e: i32
+    const f = e
+}

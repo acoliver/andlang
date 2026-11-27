@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to multiply with overflow\n  at mul_i64.and:9:15\n
+fn main() {
+    println("before")
+    const big = 4_611_686_018_427_387_904
+    const r = big * 2
+    println("not reached")
+}

@@ -1,0 +1,16 @@
+// spec: types.bool
+// since: v0.02
+// stdout: true false\nfalse true true\nshort-circuit ok\ntrue false true\n
+fn main() {
+    println("{true} {false}")
+    println("{!true} {true && true} {false || true}")
+    // `&&` and `||` do not evaluate their right operand when the left one
+    // decides the result: these would divide by zero.
+    const zero = 0
+    const a = false && 1 / zero == 1
+    const b = true || 1 / zero == 1
+    if !a && b {
+        println("short-circuit ok")
+    }
+    println("{true == true} {false != false} {false < true}")
+}

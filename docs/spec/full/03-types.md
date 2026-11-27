@@ -37,11 +37,23 @@ Type categories:
 ### 3.2.1 Arithmetic and overflow [types.int.overflow] [core]
 
 - `+ - *` on integers **panic** on overflow, in every build mode (D008).
-- `/` and `%` panic on division by zero, and on `MIN / -1` for signed types.
+- `/` and `%` panic on division by zero, and on `MIN / -1` and `MIN % -1`
+  for signed types.
 - `%` result has the sign of the dividend (truncated division, like C and
   Rust).
-- Shifts: `a << n` and `a >> n` panic if `n >= bit width` of `a`. `>>` on
-  signed integers is arithmetic, on unsigned is logical.
+- Shifts: `a << n` and `a >> n` panic if `n` is negative or
+  `n >= bit width` of `a`. `n` may have any integer type. `>>` on signed
+  integers is arithmetic, on unsigned is logical. Bits shifted out are
+  discarded; that is not an overflow (`0x81u8 << 1 == 2`).
+- Panic messages are exact (they are compared in differential testing,
+  [sem.diff]): `attempt to add with overflow`, `attempt to subtract with
+  overflow`, `attempt to multiply with overflow`, `attempt to divide by
+  zero`, `attempt to divide with overflow`, `attempt to calculate the
+  remainder with a divisor of zero`, `attempt to calculate the remainder
+  with overflow`, `attempt to negate with overflow`, `attempt to shift left
+  with overflow`, `attempt to shift right with overflow`. The location is
+  the start of the operator's expression (for `x op= v`, the start of
+  `x`).
 - Explicit alternatives (methods on every integer type):
   `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_shl`, ...,
   `checked_add` (returns `T?`), `saturating_add`, `overflowing_add`
@@ -187,9 +199,18 @@ Explicit numeric conversions:
 
 | Form | Meaning | Errors |
 |---|---|---|
-| `x as T` | lossless conversion only (widening, `u8 as char`, int to float when exact for all values) | lossy conversion is a compile error (E0420) |
+| `x as T` | lossless conversion only (widening, `bool` to integer, `u8 as char`, int to float when exact for all values) | lossy conversion is a compile error (E0420) |
 | `x as? T` | checked conversion, returns `T?` | none |
 | `x as! T` | truncating/wrapping integer conversion, saturating float-to-int, rounding int-to-float | none |
+
+- "Lossless" means lossless on **every** supported target, so a program
+  that compiles for one target compiles for all: `isize`/`usize` are
+  treated as at least 32 and at most 64 bits. `u32 as usize` and
+  `usize as u64` are lossless; `u64 as usize` and `usize as u32` are not.
+- An unsuffixed integer literal converted with `as` takes the target type
+  directly (`65535 as u16` is a `u16` literal), rather than defaulting to
+  `i64` first.
+- `as!` between integers keeps the low bits (two's complement wrapping).
 
 Other conversions use the `From`/`Into` traits ([std.modules]).
 

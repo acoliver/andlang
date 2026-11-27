@@ -46,7 +46,10 @@ A panic signals a bug. It is raised by:
 
 On panic the runtime:
 
-1. writes `panic: <message>` and the source location to stderr;
+1. writes `panic: <message>` and, on the next line, `  at <file>:<line>:<column>`
+   to stderr, where `<file>` is relative to the package root (for a
+   single-file program, the file name), so the output does not depend on
+   where the program was built;
 2. writes a backtrace if `ANDLANG_BACKTRACE=1` and the build has symbols;
 3. calls the panic hook if one is installed ([full], `std.panic.set_hook`);
    the hook cannot resume execution;

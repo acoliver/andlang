@@ -1,0 +1,12 @@
+// spec: lex.literal.int
+// since: v0.02
+// expect-error: E0105 at 8:19
+// expect-error: E0105 at 9:15
+// expect-error: E0105 at 10:20
+// no-other-diagnostics
+fn main() {
+    const a: u8 = 256
+    const b = 128i8
+    const c: i32 = -2147483649
+    const ok: i8 = -128
+}

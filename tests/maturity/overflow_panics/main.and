@@ -1,0 +1,26 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout-file: expected.out
+// stderr: panic: attempt to multiply with overflow\n  at main.and:25:15\n
+// Maturity program `overflow_panics` (docs/evals/maturity.md): arithmetic up
+// to the edge of each range succeeds; one step past it panics with exit 101.
+fn main() {
+    var a: u8 = 250
+    a += 5
+    println("u8 at max: {a}")
+    var b: i16 = -32767
+    b -= 1
+    println("i16 at min: {b}")
+    const half: i32 = 46340
+    println("i32 square below max: {half * half}")
+    // Explicit wrapping, where it is wanted, is written with `as!`.
+    const wrapped = (a as u16 + 1) as! u8
+    println("wrapped: {wrapped}")
+    const zero: u64 = 0
+    const ok = zero == 0 || 1 / zero == 0
+    println("guarded division: {ok}")
+    // 46341 * 46341 > 2147483647
+    const over: i32 = 46341
+    println("{over * over}")
+}

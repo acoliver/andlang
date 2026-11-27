@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to divide with overflow\n  at div_overflow.and:9:15\n
+fn main() {
+    println("before")
+    const m: i8 = -128
+    const r = m / -1
+    println("not reached")
+}

@@ -1,0 +1,10 @@
+// spec: stmt.bind, stmt.assign
+// since: v0.02
+// expect-error: E0503 at 8:5
+// expect-error: E0503 at 9:5
+// no-other-diagnostics
+fn main() {
+    const x = 1
+    x = 2
+    const y: i32
+}

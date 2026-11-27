@@ -1,0 +1,7 @@
+// spec: types.infer
+// since: v0.02
+// expect-error: E0404 at 6:9
+// no-other-diagnostics
+fn main() {
+    var x
+}

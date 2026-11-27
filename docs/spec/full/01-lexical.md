@@ -166,6 +166,9 @@ operand words `out`, `inout`, `lateout`, `clobber_abi` and `options`
 - An unsuffixed literal takes its type from context ([types.infer]); with no
   constraint it is `i64`.
 - A literal that does not fit its type is an error (E0105).
+- A unary `-` applied directly to an integer literal is part of the
+  literal for this check, so `-128i8` and `-9223372036854775808` are valid.
+  A negative literal of an unsigned type is E0405.
 
 ### 1.7.2 Floating-point literals [lex.literal.float]
 

@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to calculate the remainder with a divisor of zero\n  at rem_zero.and:9:15\n
+fn main() {
+    println("before")
+    const zero: u16 = 0
+    const r = 10 % zero
+    println("not reached")
+}

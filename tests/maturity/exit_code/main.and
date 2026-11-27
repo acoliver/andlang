@@ -1,0 +1,17 @@
+// spec: err.exit, types.int, expr.if
+// since: v0.02
+// exit: 17
+// stdout: checksum 1745\nexit with 17\n
+// Maturity program `exit_code` (docs/evals/maturity.md): computes a value
+// and returns part of it as the process exit status.
+fn main() {
+    const a: u32 = 1_000
+    const b: u32 = 745
+    const checksum = a + b
+    println("checksum {checksum}")
+    // `as!` because `u32` does not fit `i32` in general; here the value is below 64.
+    const code = (checksum % 64) as! i32
+    const status = if code > 0 { code } else { 1 }
+    println("exit with {status}")
+    std.process.exit(status)
+}

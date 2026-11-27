@@ -1,0 +1,10 @@
+// spec: expr.order, lex.literal.interp
+// since: v0.02
+// exit: 101
+// stdout: first\n
+// stderr: panic: attempt to divide by zero\n  at order_interpolation.and:9:29\n
+fn main() {
+    const zero = 0
+    println("first")
+    println("start {1 + 1} {10 / zero} end")
+}

@@ -1,0 +1,9 @@
+// spec: stmt.assign
+// since: v0.02
+// expect-error: E0201 at 8:17
+// no-other-diagnostics
+fn main() {
+    var a = 1
+    var b = 2
+    const c = a = b
+}

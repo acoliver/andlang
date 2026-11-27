@@ -57,7 +57,13 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
         return Compiled { c_source: None, diags };
     }
     let name = unit_name(&file.display_path);
-    let (program, cdiags) = check::check(&ast, &name, &name);
+    // Panic locations use the path relative to the package root; for a
+    // single-file program the package root is the file's directory.
+    let file_name = Path::new(&file.display_path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| file.display_path.clone());
+    let (program, cdiags) = check::check(&ast, file, &name, &name, &file_name);
     diags.extend(cdiags);
     let c_source = program.map(|p| emit_c::emit(&p));
     Compiled { c_source, diags }

@@ -5,5 +5,5 @@
 fn main() {
     println("ok")
     println("a", "b")
-    println(main)
+    println(5)
 }

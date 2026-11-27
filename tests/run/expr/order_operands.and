@@ -1,0 +1,12 @@
+// spec: expr.order, types.int.overflow
+// since: v0.02
+// exit: 101
+// stderr: panic: attempt to add with overflow\n  at order_operands.and:11:16\n
+fn main() {
+    const max: u8 = 255
+    const zero: u8 = 0
+    // Operands are evaluated left to right: the overflow on the left is
+    // reported, not the division by zero on the right. Nothing of the line
+    // is printed, because the string is formatted before it is written.
+    println("{(max + 1) + (1 / zero)}")
+}

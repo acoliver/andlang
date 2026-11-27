@@ -1,0 +1,13 @@
+// spec: types.conv
+// since: v0.02
+// stdout: 200 -5 65535 4294967295\n255 44 -1 128 -128\n1 0\n
+fn main() {
+    const small: u8 = 200
+    const neg: i8 = -5
+    // Lossless widening.
+    println("{small as i32} {neg as i64} {65535u16 as u32} {4294967295u32 as usize}")
+    // Wrapping conversions with `as!`.
+    const minus_one: i32 = -1
+    println("{minus_one as! u8} {300 as! u8} {255u8 as! i8} {128i32 as! u8} {128i32 as! i8}")
+    println("{true as u8} {false as i64}")
+}

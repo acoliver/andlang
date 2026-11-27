@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to add with overflow\n  at add_u8.and:9:5\n
+fn main() {
+    println("before")
+    var x: u8 = 255
+    x += 1
+    println("not reached")
+}

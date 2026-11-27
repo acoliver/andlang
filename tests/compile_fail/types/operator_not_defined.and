@@ -1,0 +1,13 @@
+// spec: expr.op, types.int.bits
+// since: v0.02
+// expect-error: E0405 at 9:19
+// expect-error: E0405 at 10:15
+// expect-error: E0405 at 11:15
+// expect-error: E0405 at 12:20
+// no-other-diagnostics
+fn main() {
+    const s = "a" + "b"
+    const u = -5u8
+    const n = !5
+    const t = true & false
+}

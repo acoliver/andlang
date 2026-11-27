@@ -1,0 +1,13 @@
+// spec: lex.literal.int, types.int
+// since: v0.02
+// stdout-file: int_literals.out
+fn main() {
+    println("{1_000_000} {0xFF_FF} {0o755} {0b1010_0101}")
+    println("{255u8} {-128i8} {127i8} {65535u16} {-32768i16}")
+    println("{0xFFFF_FFFFu32} {-2147483648i32} {18446744073709551615u64}")
+    println("{-9223372036854775808} {9223372036854775807}")
+    println("{4096usize} {-1isize}")
+    const a: u8 = 0b1111_1111
+    const b: i16 = -0x8000
+    println("{a} {b}")
+}

@@ -1,0 +1,9 @@
+// spec: gram.expr
+// since: v0.02
+// expect-warning: W0201 at 8:15
+// no-other-diagnostics
+fn main() {
+    const flags = 6
+    const ok = (flags & 4) == 4
+    const w = flags & 4 == 4
+}

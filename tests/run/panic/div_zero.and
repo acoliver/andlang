@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to divide by zero\n  at div_zero.and:9:15\n
+fn main() {
+    println("before")
+    const zero = 0
+    const r = 10 / zero
+    println("not reached")
+}

@@ -47,9 +47,20 @@ pub struct Param {
     pub ty: TypeExpr,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum TypeExpr {
+    /// `i32`, `std.io.File`, ...
     Path(Vec<Ident>, Span),
+    /// `()`
+    Unit(Span),
+}
+
+impl TypeExpr {
+    pub fn span(&self) -> Span {
+        match self {
+            TypeExpr::Path(_, s) | TypeExpr::Unit(s) => *s,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -70,7 +81,13 @@ pub struct Block {
 
 #[derive(Debug)]
 pub enum Stmt {
-    Expr(Expr),
+    /// `const x: T = e` / `var x: T = e` (type and initializer optional).
+    Bind { mutable: bool, name: Ident, ty: Option<TypeExpr>, init: Option<Expr>, span: Span },
+    /// `place = value` or `place op= value`.
+    Assign { place: Expr, op: Option<BinOp>, op_span: Span, value: Expr },
+    /// An expression statement. `semi` is true when it ended with `;`; the
+    /// last expression statement of a block without `;` is the block's value.
+    Expr { expr: Expr, semi: bool },
 }
 
 #[derive(Debug)]
@@ -86,10 +103,96 @@ pub struct Arg {
     pub value: Expr,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+    BitNot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    And,
+    Or,
+}
+
+impl BinOp {
+    pub fn symbol(self) -> &'static str {
+        use BinOp::*;
+        match self {
+            Add => "+",
+            Sub => "-",
+            Mul => "*",
+            Div => "/",
+            Rem => "%",
+            Shl => "<<",
+            Shr => ">>",
+            BitAnd => "&",
+            BitOr => "|",
+            BitXor => "^",
+            Eq => "==",
+            Ne => "!=",
+            Lt => "<",
+            Gt => ">",
+            Le => "<=",
+            Ge => ">=",
+            And => "&&",
+            Or => "||",
+        }
+    }
+
+    pub fn is_comparison(self) -> bool {
+        matches!(self, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge)
+    }
+
+    pub fn is_bitwise(self) -> bool {
+        matches!(self, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CastKind {
+    /// `as`: lossless only.
+    Lossless,
+    /// `as?`: checked, returns `T?`.
+    Checked,
+    /// `as!`: truncating / wrapping.
+    Wrapping,
+}
+
+#[derive(Debug)]
+pub enum StrPiece {
+    Text(String),
+    Interp { expr: Box<Expr>, spec: Option<String> },
+}
+
 #[derive(Debug)]
 pub enum ExprKind {
-    /// A string literal without interpolation (escapes already decoded).
-    Str(String),
+    Int {
+        digits: String,
+        suffix: Option<String>,
+    },
+    Bool(bool),
+    /// A string literal. One `Text` piece and no interpolation for plain
+    /// literals.
+    Str(Vec<StrPiece>),
+    Unit,
     Name(Ident),
     Field {
         base: Box<Expr>,
@@ -99,4 +202,27 @@ pub enum ExprKind {
         callee: Box<Expr>,
         args: Vec<Arg>,
     },
+    /// Parenthesized expression; kept for diagnostics (E0202, W0201).
+    Paren(Box<Expr>),
+    Unary {
+        op: UnOp,
+        operand: Box<Expr>,
+    },
+    Binary {
+        op: BinOp,
+        op_span: Span,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    Cast {
+        kind: CastKind,
+        expr: Box<Expr>,
+        ty: TypeExpr,
+    },
+    If {
+        cond: Box<Expr>,
+        then: Block,
+        else_: Option<Box<Expr>>,
+    },
+    Block(Block),
 }

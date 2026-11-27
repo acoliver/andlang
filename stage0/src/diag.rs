@@ -24,6 +24,10 @@ impl Diagnostic {
         Diagnostic { severity: Severity::Error, code, message: message.into(), span, help: None }
     }
 
+    pub fn warning(code: &'static str, span: Span, message: impl Into<String>) -> Self {
+        Diagnostic { severity: Severity::Warning, code, message: message.into(), span, help: None }
+    }
+
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self

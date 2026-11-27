@@ -1,0 +1,18 @@
+// spec: types.infer, types.int, lex.literal.int
+// since: v0.02
+// stdout: 200 200\n3000000000 9000000000\n300\n65535\n
+fn main() {
+    // `a` gets its type from a later use: it is a `u8`, so 200 fits.
+    const a = 200
+    const b: u8 = a
+    println("{a} {b}")
+    // Unconstrained literals are `i64`: no 32-bit overflow here.
+    const big = 3_000_000_000
+    println("{big} {big * 3}")
+    // A `var` with no initializer gets its type from its assignment.
+    var later
+    later = 300u16
+    println("{later}")
+    // `as` on an unsuffixed literal gives the literal the target type.
+    println("{65535 as u16}")
+}

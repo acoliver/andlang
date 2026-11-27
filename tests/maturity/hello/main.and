@@ -1,0 +1,6 @@
+// spec: items.fn, std.prelude
+// since: v0.01
+// stdout: Hello, world!\n
+fn main() {
+    println("Hello, world!")
+}

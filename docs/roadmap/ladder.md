@@ -25,6 +25,13 @@ interpolation of a single integer (`"{x}"`, minimal formatter).
 - Overflow, division by zero and bad shifts panic with exit code 101.
 - Programs: `exit_code`, `arith_table`, `overflow_panics`.
 
+**Status: done** (stage0). Integer literal inference is local unification
+with `i64` defaulting; every operation is materialized in order in the C
+output so [expr.order] holds; panic messages match [types.int.overflow]
+exactly. Beyond the list above, `as`/`as!` integer conversions and `str`
+comparison are implemented, because tests needed them. Verified with the
+generated C compiled under AddressSanitizer and UndefinedBehaviorSanitizer.
+
 ## v0.03: loops and functions
 
 **Features:** `while`, `loop` with `break value`, `for` over integer ranges,

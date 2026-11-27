@@ -1,0 +1,11 @@
+// spec: types.int.overflow, err.panic
+// since: v0.02
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to negate with overflow\n  at neg_min.and:9:15\n
+fn main() {
+    println("before")
+    const m: i32 = -2147483648
+    const r = -m
+    println("not reached")
+}

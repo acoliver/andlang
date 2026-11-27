@@ -1,0 +1,8 @@
+// spec: gram.expr
+// since: v0.02
+// expect-error: E0202 at 7:21
+// no-other-diagnostics
+fn main() {
+    const a = 1
+    const b = a < 2 < 3
+}

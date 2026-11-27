@@ -1,0 +1,5 @@
+u8 at max: 255
+i16 at min: -32768
+i32 square below max: 2147395600
+wrapped: 0
+guarded division: true

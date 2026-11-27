@@ -1,0 +1,15 @@
+// spec: expr.op, types.string
+// since: v0.02
+// stdout: true false true true false true\n
+fn main() {
+    const s = "abc"
+    const t = "abd"
+    const e = ""
+    const eq = s == "abc"
+    const ne = s != "abc"
+    const lt = s < t
+    const prefix = "ab" < s
+    const le = "b" <= s
+    const empty = e < "a"
+    println("{eq} {ne} {lt} {prefix} {le} {empty}")
+}

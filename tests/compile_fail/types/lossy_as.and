@@ -1,0 +1,12 @@
+// spec: types.conv
+// since: v0.02
+// expect-error: E0420 at 8:15
+// expect-error: E0420 at 9:15
+// expect-error: E0420 at 10:15
+// no-other-diagnostics
+fn main() {
+    const a = 300i64 as u8
+    const b = -1i32 as u32
+    const c = 1u64 as usize
+    const ok = 1u32 as usize
+}

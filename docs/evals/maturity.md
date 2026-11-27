@@ -1,16 +1,20 @@
 # Maturity programs
 
 Programs that show the language can express real work. Each lives in
-`tests/maturity/<name>/` with `main.and`, expected output, and, where marked
+`tests/maturity/<name>/` with `main.and` (whose header comments give the
+expected stdout, stderr and exit code, as in the conformance suite), an
+optional `expected.out`, and, where marked
 **bench**, equivalent C and Rust implementations used by the performance
 suite.
 
+✓ marks programs that pass today.
+
 | Program | Milestone | What it exercises | Bench |
 |---|---|---|---|
-| `hello` | v0.01 | printing | |
-| `exit_code` | v0.02 | process exit, arithmetic | |
-| `arith_table` | v0.02 | integer types, interpolation | |
-| `overflow_panics` | v0.02 | checked arithmetic, panic exit 101 | |
+| `hello` ✓ | v0.01 | printing | |
+| `exit_code` ✓ | v0.02 | process exit, arithmetic | |
+| `arith_table` ✓ | v0.02 | integer types, interpolation | |
+| `overflow_panics` ✓ | v0.02 | checked arithmetic, panic exit 101 | |
 | `fib` | v0.03 | recursion, calls | yes |
 | `factorial` | v0.03 | loops, overflow-checked multiply | |
 | `fizzbuzz` | v0.03 | control flow, modulo | |

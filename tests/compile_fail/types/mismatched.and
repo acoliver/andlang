@@ -1,0 +1,15 @@
+// spec: types.overview, expr.op, expr.if
+// since: v0.02
+// expect-error: E0401 at 11:19
+// expect-error: E0401 at 12:20
+// expect-error: E0401 at 13:41
+// expect-error: E0401 at 14:13
+// no-other-diagnostics
+fn main() {
+    const a: i32 = 1
+    const b: i64 = 2
+    const sum = a + b
+    const s: str = 5
+    const branch = if a == 1 { 1 } else { "one" }
+    if true { 5 }
+}

@@ -8,7 +8,7 @@
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, Diagnostics};
-use crate::lexer::{Kw, StrKind, Token, TokenKind};
+use crate::lexer::{self, Kw, StrKind, StrPart, Token, TokenKind};
 use crate::source::Span;
 
 /// Err means a diagnostic was already reported and the caller should
@@ -16,7 +16,7 @@ use crate::source::Span;
 type PResult<T> = Result<T, ()>;
 
 pub fn parse(tokens: Vec<Token>) -> (File, Diagnostics) {
-    let mut p = Parser { toks: tokens, pos: 0, diags: Diagnostics::default() };
+    let mut p = Parser::new(tokens);
     let file = p.file();
     (file, p.diags)
 }
@@ -25,14 +25,23 @@ struct Parser {
     toks: Vec<Token>,
     pos: usize,
     diags: Diagnostics,
+    /// In a condition position ([gram.constraints]) a `{` after a path
+    /// starts the body, never a struct literal.
+    no_struct: bool,
+    /// Span override for tokens re-lexed from a multi-line string, whose
+    /// positions inside the source are not tracked.
+    span_override: Option<Span>,
 }
 
 /// Tokens that, at the start of a line, continue the previous line
-/// ([lex.semi]).
-fn is_continuation(t: &Token) -> bool {
+/// ([lex.semi]). Must agree with grammar/tree-sitter-andlang/src/scanner.c.
+pub fn is_continuation(t: &Token) -> bool {
     match &t.kind {
         TokenKind::Punct(p) => {
-            !matches!(*p, "-" | "*" | "(" | "[" | "{" | "!" | "~" | "@" | ";" | ".." | "..=" | "...")
+            matches!(
+                p.as_bytes()[0],
+                b'+' | b'%' | b'^' | b'=' | b'<' | b'>' | b'&' | b'|' | b',' | b')' | b']' | b'/'
+            ) || matches!(*p, "-=" | "->" | "*=" | "!=" | "." | "?.")
         }
         TokenKind::Kw(k) => matches!(k, Kw::As | Kw::AsQ | Kw::AsBang | Kw::Is | Kw::Else | Kw::Where),
         TokenKind::Ident(s) => matches!(s.as_str(), "requires" | "ensures" | "invariant" | "decreases"),
@@ -67,13 +76,56 @@ fn is_item_start(t: &Token) -> bool {
     }
 }
 
-const BINARY_OPS: &[&str] = &[
-    "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", ">", "<=", ">=", "&&", "||", "..",
-    "..=",
-];
-const ASSIGN_OPS: &[&str] = &["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="];
+/// Binary operators and their binding power (higher binds tighter),
+/// [gram.expr] levels 4 to 12.
+fn binary_op(t: &Token) -> Option<(BinOp, u8)> {
+    let TokenKind::Punct(p) = &t.kind else { return None };
+    Some(match *p {
+        "*" => (BinOp::Mul, 10),
+        "/" => (BinOp::Div, 10),
+        "%" => (BinOp::Rem, 10),
+        "+" => (BinOp::Add, 9),
+        "-" => (BinOp::Sub, 9),
+        "<<" => (BinOp::Shl, 8),
+        ">>" => (BinOp::Shr, 8),
+        "&" => (BinOp::BitAnd, 7),
+        "^" => (BinOp::BitXor, 6),
+        "|" => (BinOp::BitOr, 5),
+        "==" => (BinOp::Eq, 4),
+        "!=" => (BinOp::Ne, 4),
+        "<" => (BinOp::Lt, 4),
+        ">" => (BinOp::Gt, 4),
+        "<=" => (BinOp::Le, 4),
+        ">=" => (BinOp::Ge, 4),
+        "&&" => (BinOp::And, 3),
+        "||" => (BinOp::Or, 2),
+        _ => return None,
+    })
+}
+
+fn assign_op(t: &Token) -> Option<Option<BinOp>> {
+    let TokenKind::Punct(p) = &t.kind else { return None };
+    Some(match *p {
+        "=" => None,
+        "+=" => Some(BinOp::Add),
+        "-=" => Some(BinOp::Sub),
+        "*=" => Some(BinOp::Mul),
+        "/=" => Some(BinOp::Div),
+        "%=" => Some(BinOp::Rem),
+        "&=" => Some(BinOp::BitAnd),
+        "|=" => Some(BinOp::BitOr),
+        "^=" => Some(BinOp::BitXor),
+        "<<=" => Some(BinOp::Shl),
+        ">>=" => Some(BinOp::Shr),
+        _ => return None,
+    })
+}
 
 impl Parser {
+    fn new(toks: Vec<Token>) -> Self {
+        Parser { toks, pos: 0, diags: Diagnostics::default(), no_struct: false, span_override: None }
+    }
+
     fn tok(&self) -> &Token {
         &self.toks[self.pos]
     }
@@ -109,6 +161,7 @@ impl Parser {
     }
 
     fn error(&mut self, code: &'static str, span: Span, msg: impl Into<String>) {
+        let span = self.span_override.unwrap_or(span);
         self.diags.push(Diagnostic::error(code, span, msg));
     }
 
@@ -142,6 +195,15 @@ impl Parser {
             }
             _ => self.unexpected(what),
         }
+    }
+
+    /// Runs `f` with the struct-literal restriction set to `no_struct`.
+    fn with_no_struct<T>(&mut self, no_struct: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = self.no_struct;
+        self.no_struct = no_struct;
+        let r = f(self);
+        self.no_struct = saved;
+        r
     }
 
     // ------------------------------------------------------------ recovery
@@ -258,7 +320,7 @@ impl Parser {
             TokenKind::Kw(Kw::Enum) => self.unsupported("enums are"),
             TokenKind::Kw(Kw::Trait) => self.unsupported("traits are"),
             TokenKind::Kw(Kw::Impl) => self.unsupported("impl blocks are"),
-            TokenKind::Kw(Kw::Const) => self.unsupported("constants are"),
+            TokenKind::Kw(Kw::Const) => self.unsupported("module-level constants are"),
             TokenKind::Kw(Kw::Static) => self.unsupported("statics are"),
             TokenKind::Kw(Kw::Type) => self.unsupported("type aliases are"),
             _ => self.unexpected("an item (`fn`, `struct`, `import`, ...)"),
@@ -277,7 +339,7 @@ impl Parser {
         }
         self.bump();
         let params = Vec::new();
-        if self.tok().is_punct("->") && !self.tok().nl_before {
+        if self.tok().is_punct("->") {
             return self.unsupported("return types are");
         }
         let sig_span = fn_span.to(self.prev_span());
@@ -299,46 +361,84 @@ impl Parser {
         self.unexpected("`{` to start the function body")
     }
 
+    // ---------------------------------------------------------------- types
+
+    fn type_expr(&mut self) -> PResult<TypeExpr> {
+        let t = self.tok().clone();
+        match &t.kind {
+            TokenKind::Ident(_) | TokenKind::Kw(Kw::SelfType) => {
+                if t.is_kw(Kw::SelfType) {
+                    return self.unsupported("`Self` is");
+                }
+                let mut path = vec![self.ident("a type")?];
+                while self.tok().is_punct(".") && matches!(self.nth(1).kind, TokenKind::Ident(_)) {
+                    self.bump();
+                    path.push(self.ident("a type name")?);
+                }
+                if self.tok().is_punct("[") && !self.tok().nl_before {
+                    return self.unsupported("generic types are");
+                }
+                if self.tok().is_punct("?") && !self.tok().nl_before {
+                    return self.unsupported("optional types are");
+                }
+                let span = path[0].span.to(path.last().unwrap().span);
+                Ok(TypeExpr::Path(path, span))
+            }
+            TokenKind::Punct("(") if self.nth(1).is_punct(")") => {
+                let a = self.bump().span;
+                let b = self.bump().span;
+                Ok(TypeExpr::Unit(a.to(b)))
+            }
+            TokenKind::Punct("(") => self.unsupported("tuple types are"),
+            TokenKind::Punct("[") => self.unsupported("array and slice types are"),
+            TokenKind::Punct("*") => self.unsupported("raw pointer types are"),
+            TokenKind::Kw(Kw::Fn) => self.unsupported("function types are"),
+            TokenKind::Kw(Kw::Ref | Kw::Mut) => self.unsupported("reference types are"),
+            TokenKind::Kw(Kw::Dyn) => self.unsupported("trait objects are"),
+            _ => self.unexpected("a type"),
+        }
+    }
+
     // ----------------------------------------------------------- statements
 
     fn block(&mut self) -> PResult<Block> {
         let open = self.expect_punct("{")?;
         let mut stmts = Vec::new();
-        loop {
-            let t = self.tok();
-            if t.is_punct("}") {
-                break;
-            }
-            if matches!(t.kind, TokenKind::Eof) {
-                self.error("E0203", open, "unclosed `{`");
-                return Err(());
-            }
-            if t.is_punct(";") {
-                self.bump();
-                continue;
-            }
-            let start = self.pos;
-            match self.statement() {
-                Ok(Some(s)) => stmts.push(s),
-                Ok(None) => {}
-                Err(()) => {
-                    if self.pos == start && !self.tok().is_punct("}") {
-                        self.bump();
+        self.with_no_struct(false, |p| {
+            loop {
+                let t = p.tok();
+                if t.is_punct("}") {
+                    break;
+                }
+                if matches!(t.kind, TokenKind::Eof) {
+                    p.error("E0203", open, "unclosed `{`");
+                    return Err(());
+                }
+                if t.is_punct(";") {
+                    p.bump();
+                    continue;
+                }
+                let start = p.pos;
+                match p.statement() {
+                    Ok(s) => stmts.push(s),
+                    Err(()) => {
+                        if p.pos == start && !p.tok().is_punct("}") {
+                            p.bump();
+                        }
+                        p.skip_statement();
                     }
-                    self.skip_statement();
                 }
             }
-        }
+            Ok(())
+        })?;
         let close = self.bump().span;
         Ok(Block { stmts, span: open.to(close) })
     }
 
-    fn statement(&mut self) -> PResult<Option<Stmt>> {
+    fn statement(&mut self) -> PResult<Stmt> {
         let t = self.tok().clone();
         match &t.kind {
-            TokenKind::Kw(Kw::Const) | TokenKind::Kw(Kw::Var) => {
-                return self.unsupported("`const`/`var` bindings are")
-            }
+            TokenKind::Kw(Kw::Const) | TokenKind::Kw(Kw::Var) => return self.binding(),
             TokenKind::Kw(Kw::Ref) => return self.unsupported("`ref` bindings are"),
             TokenKind::Kw(Kw::Mut) if self.nth(1).is_kw(Kw::Ref) => {
                 return self.unsupported("`ref` bindings are")
@@ -390,15 +490,53 @@ impl Parser {
             }
             _ => {}
         }
-        let expr = self.expr()?;
-        let t = self.tok();
-        if let TokenKind::Punct(p) = &t.kind {
-            if ASSIGN_OPS.contains(p) {
-                return self.unsupported("assignment is");
-            }
+
+        // A statement that starts with a block-like expression ends at its
+        // closing `}` ([gram.stmt]).
+        if t.is_kw(Kw::If) || t.is_punct("{") {
+            let expr = if t.is_kw(Kw::If) { self.if_expr()? } else { self.block_expr()? };
+            let semi = self.eat_punct(";");
+            return Ok(Stmt::Expr { expr, semi });
         }
+
+        let expr = self.expr()?;
+        if let Some(op) = assign_op(self.tok()) {
+            let op_span = self.bump().span;
+            let value = self.expr_no_assign()?;
+            self.end_of_statement()?;
+            return Ok(Stmt::Assign { place: expr, op, op_span, value });
+        }
+        let semi = self.tok().is_punct(";");
         self.end_of_statement()?;
-        Ok(Some(Stmt::Expr(expr)))
+        Ok(Stmt::Expr { expr, semi })
+    }
+
+    fn binding(&mut self) -> PResult<Stmt> {
+        let kw = self.bump();
+        let mutable = kw.is_kw(Kw::Var);
+        let name = match &self.tok().kind {
+            TokenKind::Ident(_) => self.ident("a name")?,
+            TokenKind::Punct("(") => return self.unsupported("destructuring bindings are"),
+            TokenKind::Underscore => return self.unsupported("`_` bindings are"),
+            TokenKind::Kw(Kw::Mut) => {
+                let t = self.tok().clone();
+                self.error(
+                    "E0203",
+                    t.span,
+                    "`mut` is not used in bindings; `var` already declares a mutable binding",
+                );
+                return Err(());
+            }
+            _ => return self.unexpected("a name"),
+        };
+        let ty = if self.eat_punct(":") { Some(self.type_expr()?) } else { None };
+        let init = if self.eat_punct("=") { Some(self.expr_no_assign()?) } else { None };
+        if self.tok().is_kw(Kw::Else) {
+            return self.unsupported("`const ... else` is");
+        }
+        let span = kw.span.to(self.prev_span());
+        self.end_of_statement()?;
+        Ok(Stmt::Bind { mutable, name, ty, init, span })
     }
 
     /// [lex.semi]: a statement ends at `;`, before `}`, at end of file, or at
@@ -419,30 +557,135 @@ impl Parser {
 
     // ---------------------------------------------------------- expressions
 
+    /// An expression where an assignment operator may not follow (E0201).
+    fn expr_no_assign(&mut self) -> PResult<Expr> {
+        let e = self.expr()?;
+        let t = self.tok().clone();
+        if assign_op(&t).is_some() && (!t.nl_before || is_continuation(&t)) {
+            self.error("E0201", t.span, "assignment is a statement and cannot be used as a value");
+            return Err(());
+        }
+        Ok(e)
+    }
+
     fn expr(&mut self) -> PResult<Expr> {
-        let e = self.unary()?;
+        let t = self.tok().clone();
+        match &t.kind {
+            TokenKind::Kw(Kw::Return) => return self.unsupported("`return` is"),
+            TokenKind::Kw(Kw::Break | Kw::Continue) => return self.unsupported("`break`/`continue` are"),
+            TokenKind::Kw(Kw::Take)
+                if matches!(self.nth(1).kind, TokenKind::Ident(_) | TokenKind::Punct("(")) =>
+            {
+                // `take x => ...` closure or `take x` move: both later milestones.
+                return self.unsupported("`take` is");
+            }
+            TokenKind::Ident(_) if self.nth(1).is_punct("=>") => return self.unsupported("closures are"),
+            TokenKind::Punct(".." | "..=") => return self.unsupported("ranges are"),
+            _ => {}
+        }
+        let e = self.binary(0)?;
         let t = self.tok();
-        // A line starting with `-` or `*` begins a new statement.
         if t.nl_before && !is_continuation(t) {
             return Ok(e);
         }
         match &t.kind {
-            TokenKind::Punct(p) if BINARY_OPS.contains(p) => self.unsupported("operators are"),
+            TokenKind::Punct(".." | "..=") => self.unsupported("ranges are"),
             TokenKind::Punct("=>") => self.unsupported("closures are"),
-            TokenKind::Kw(Kw::As | Kw::AsQ | Kw::AsBang) => self.unsupported("`as` conversions are"),
             TokenKind::Kw(Kw::Is) => self.unsupported("`is` tests are"),
             _ => Ok(e),
         }
     }
 
-    fn unary(&mut self) -> PResult<Expr> {
-        let t = self.tok();
-        match &t.kind {
-            TokenKind::Punct("-" | "!" | "~" | "*") => self.unsupported("prefix operators are"),
-            TokenKind::Kw(Kw::Take) => self.unsupported("`take` is"),
-            TokenKind::Punct(".." | "..=") => self.unsupported("ranges are"),
-            _ => self.postfix(),
+    /// Precedence climbing over [gram.expr] levels 4 to 12.
+    fn binary(&mut self, min_prec: u8) -> PResult<Expr> {
+        let mut lhs = self.cast()?;
+        loop {
+            let t = self.tok().clone();
+            if t.nl_before && !is_continuation(&t) {
+                return Ok(lhs);
+            }
+            let Some((op, prec)) = binary_op(&t) else { return Ok(lhs) };
+            if prec < min_prec {
+                return Ok(lhs);
+            }
+            if op.is_comparison() {
+                if let ExprKind::Binary { op: prev, .. } = &lhs.kind {
+                    if prev.is_comparison() {
+                        self.error(
+                            "E0202",
+                            t.span,
+                            "comparison operators cannot be chained; use `&&` (`a < b && b < c`)",
+                        );
+                        return Err(());
+                    }
+                }
+            }
+            self.bump();
+            let rhs = self.binary(prec + 1)?;
+            if op.is_comparison() {
+                for side in [&lhs, &rhs] {
+                    if let ExprKind::Binary { op: inner, .. } = &side.kind {
+                        if inner.is_bitwise() {
+                            let span = self.span_override.unwrap_or(side.span);
+                            self.diags.push(
+                                Diagnostic::warning(
+                                    "W0201",
+                                    span,
+                                    format!(
+                                        "`{}` mixed with `{}` without parentheses",
+                                        inner.symbol(),
+                                        op.symbol()
+                                    ),
+                                )
+                                .with_help("add parentheses to make the intended grouping explicit"),
+                            );
+                        }
+                    }
+                }
+            }
+            let span = lhs.span.to(rhs.span);
+            lhs = Expr {
+                kind: ExprKind::Binary { op, op_span: t.span, lhs: Box::new(lhs), rhs: Box::new(rhs) },
+                span,
+            };
         }
+    }
+
+    fn cast(&mut self) -> PResult<Expr> {
+        let mut e = self.unary()?;
+        loop {
+            let t = self.tok().clone();
+            if t.nl_before && !is_continuation(&t) {
+                return Ok(e);
+            }
+            let kind = match &t.kind {
+                TokenKind::Kw(Kw::As) => CastKind::Lossless,
+                TokenKind::Kw(Kw::AsQ) => CastKind::Checked,
+                TokenKind::Kw(Kw::AsBang) => CastKind::Wrapping,
+                _ => return Ok(e),
+            };
+            self.bump();
+            let ty = self.type_expr()?;
+            let span = e.span.to(ty.span());
+            e = Expr { kind: ExprKind::Cast { kind, expr: Box::new(e), ty }, span };
+        }
+    }
+
+    fn unary(&mut self) -> PResult<Expr> {
+        let t = self.tok().clone();
+        let op = match &t.kind {
+            TokenKind::Punct("-") => UnOp::Neg,
+            TokenKind::Punct("!") => UnOp::Not,
+            TokenKind::Punct("~") => UnOp::BitNot,
+            TokenKind::Punct("*") => return self.unsupported("pointer dereference is"),
+            TokenKind::Kw(Kw::Take) => return self.unsupported("`take` is"),
+            TokenKind::Punct(".." | "..=") => return self.unsupported("ranges are"),
+            _ => return self.postfix(),
+        };
+        self.bump();
+        let operand = self.unary()?;
+        let span = t.span.to(operand.span);
+        Ok(Expr { kind: ExprKind::Unary { op, operand: Box::new(operand) }, span })
     }
 
     fn postfix(&mut self) -> PResult<Expr> {
@@ -470,7 +713,9 @@ impl Parser {
                 TokenKind::Punct("?") if !t.nl_before => return self.unsupported("`?` is"),
                 TokenKind::Punct("?.") => return self.unsupported("optional chaining is"),
                 TokenKind::Punct("{")
-                    if !t.nl_before && matches!(e.kind, ExprKind::Name(_) | ExprKind::Field { .. }) =>
+                    if !t.nl_before
+                        && !self.no_struct
+                        && matches!(e.kind, ExprKind::Name(_) | ExprKind::Field { .. }) =>
                 {
                     return self.unsupported("struct literals are")
                 }
@@ -482,61 +727,135 @@ impl Parser {
     fn call_args(&mut self) -> PResult<(Vec<Arg>, Span)> {
         self.bump(); // (
         let mut args = Vec::new();
-        loop {
-            if self.tok().is_punct(")") {
-                break;
+        self.with_no_struct(false, |p| {
+            loop {
+                if p.tok().is_punct(")") {
+                    break;
+                }
+                let label = if matches!(p.tok().kind, TokenKind::Ident(_)) && p.nth(1).is_punct(":") {
+                    let l = p.ident("a label")?;
+                    p.bump(); // :
+                    Some(l)
+                } else {
+                    None
+                };
+                let mode = if p.tok().is_kw(Kw::Mut) {
+                    p.bump();
+                    ParamMode::Mut
+                } else if p.tok().is_kw(Kw::Take) && !p.nth(1).is_punct("=>") {
+                    p.bump();
+                    ParamMode::Take
+                } else {
+                    ParamMode::Borrow
+                };
+                let value = p.expr_no_assign()?;
+                args.push(Arg { label, mode, value });
+                if p.eat_punct(",") {
+                    continue;
+                }
+                if !p.tok().is_punct(")") {
+                    return p.unexpected("`,` or `)`");
+                }
             }
-            let label = if matches!(self.tok().kind, TokenKind::Ident(_)) && self.nth(1).is_punct(":") {
-                let l = self.ident("a label")?;
-                self.bump(); // :
-                Some(l)
-            } else {
-                None
-            };
-            let mode = if self.tok().is_kw(Kw::Mut) {
-                self.bump();
-                ParamMode::Mut
-            } else if self.tok().is_kw(Kw::Take) {
-                self.bump();
-                ParamMode::Take
-            } else {
-                ParamMode::Borrow
-            };
-            let value = self.expr()?;
-            args.push(Arg { label, mode, value });
-            if self.eat_punct(",") {
-                continue;
-            }
-            if !self.tok().is_punct(")") {
-                return self.unexpected("`,` or `)`");
-            }
-        }
+            Ok(())
+        })?;
         let close = self.bump().span;
         Ok((args, close))
+    }
+
+    fn if_expr(&mut self) -> PResult<Expr> {
+        let if_span = self.bump().span; // if
+        let cond = self.with_no_struct(true, |p| p.expr_no_assign())?;
+        if !self.tok().is_punct("{") {
+            return self.unexpected("`{` after the `if` condition");
+        }
+        let then = self.block()?;
+        let mut end = then.span;
+        let else_ = if self.tok().is_kw(Kw::Else) {
+            self.bump();
+            let e = if self.tok().is_kw(Kw::If) {
+                self.if_expr()?
+            } else if self.tok().is_punct("{") {
+                self.block_expr()?
+            } else {
+                return self.unexpected("`{` or `if` after `else`");
+            };
+            end = e.span;
+            Some(Box::new(e))
+        } else {
+            None
+        };
+        Ok(Expr { kind: ExprKind::If { cond: Box::new(cond), then, else_ }, span: if_span.to(end) })
+    }
+
+    fn block_expr(&mut self) -> PResult<Expr> {
+        let b = self.block()?;
+        let span = b.span;
+        Ok(Expr { kind: ExprKind::Block(b), span })
     }
 
     fn primary(&mut self) -> PResult<Expr> {
         let t = self.tok().clone();
         match &t.kind {
-            TokenKind::Str(lit) => match lit.kind {
-                StrKind::Plain | StrKind::Raw | StrKind::Multiline => match lit.plain_text() {
-                    Some(s) => {
-                        self.bump();
-                        Ok(Expr { kind: ExprKind::Str(s), span: t.span })
+            TokenKind::Str(lit) => {
+                let kind = lit.kind;
+                match kind {
+                    StrKind::Bytes => return self.unsupported("byte strings are"),
+                    StrKind::C => return self.unsupported("C strings are"),
+                    _ => {}
+                }
+                self.bump();
+                let mut pieces = Vec::new();
+                for part in &lit.parts {
+                    match part {
+                        StrPart::Text(s) => pieces.push(StrPiece::Text(s.clone())),
+                        StrPart::Interp { src, spec, span } => {
+                            let exact = kind != StrKind::Multiline;
+                            let expr = self.interpolation(src, *span, exact)?;
+                            pieces.push(StrPiece::Interp { expr: Box::new(expr), spec: spec.clone() });
+                        }
                     }
-                    None => self.unsupported("string interpolation is"),
-                },
-                StrKind::Bytes => self.unsupported("byte strings are"),
-                StrKind::C => self.unsupported("C strings are"),
-            },
+                }
+                Ok(Expr { kind: ExprKind::Str(pieces), span: t.span })
+            }
             TokenKind::Ident(name) => {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Name(Ident { name: name.clone(), span: t.span }), span: t.span })
             }
-            TokenKind::Int { .. } | TokenKind::Float { .. } => self.unsupported("numbers are"),
+            TokenKind::Int { digits, suffix } => {
+                self.bump();
+                Ok(Expr {
+                    kind: ExprKind::Int { digits: digits.clone(), suffix: suffix.clone() },
+                    span: t.span,
+                })
+            }
+            TokenKind::Kw(Kw::True | Kw::False) => {
+                self.bump();
+                Ok(Expr { kind: ExprKind::Bool(t.is_kw(Kw::True)), span: t.span })
+            }
+            TokenKind::Punct("(") => {
+                self.bump();
+                if self.tok().is_punct(")") {
+                    let close = self.bump().span;
+                    return Ok(Expr { kind: ExprKind::Unit, span: t.span.to(close) });
+                }
+                if matches!(self.tok().kind, TokenKind::Ident(_))
+                    && (self.nth(1).is_punct(",") || self.nth(1).is_punct(")"))
+                    && self.closure_after_parens()
+                {
+                    return self.unsupported("closures are");
+                }
+                let inner = self.with_no_struct(false, |p| p.expr_no_assign())?;
+                if self.tok().is_punct(",") {
+                    return self.unsupported("tuples are");
+                }
+                let close = self.expect_punct(")")?;
+                Ok(Expr { kind: ExprKind::Paren(Box::new(inner)), span: t.span.to(close) })
+            }
+            TokenKind::Kw(Kw::If) => self.if_expr(),
+            TokenKind::Punct("{") => self.block_expr(),
+            TokenKind::Float { .. } => self.unsupported("floating-point numbers are"),
             TokenKind::Char(_) | TokenKind::Byte(_) => self.unsupported("character literals are"),
-            TokenKind::Kw(Kw::True | Kw::False) => self.unsupported("booleans are"),
-            TokenKind::Kw(Kw::If) => self.unsupported("`if` is"),
             TokenKind::Kw(Kw::Match) => self.unsupported("`match` is"),
             TokenKind::Kw(Kw::Loop | Kw::While | Kw::For) => self.unsupported("loops are"),
             TokenKind::Kw(Kw::Return) => self.unsupported("`return` is"),
@@ -545,11 +864,63 @@ impl Parser {
             TokenKind::Kw(Kw::Comptime) => self.unsupported("`comptime` is"),
             TokenKind::Kw(Kw::Asm) => self.unsupported("inline assembly is"),
             TokenKind::Kw(Kw::SelfValue | Kw::SelfType) => self.unsupported("`self` is"),
-            TokenKind::Punct("(") => self.unsupported("parenthesized expressions and tuples are"),
+            TokenKind::Kw(Kw::Mut | Kw::Take) => self.unsupported("closures are"),
             TokenKind::Punct("[") => self.unsupported("arrays are"),
-            TokenKind::Punct("{") => self.unsupported("block expressions are"),
             TokenKind::Punct(".") => self.unsupported("inferred enum variants are"),
             _ => self.unexpected("an expression"),
+        }
+    }
+
+    /// After `(` with an identifier next: scans to the matching `)` and
+    /// reports whether `=>` follows (a closure parameter list,
+    /// [gram.ambiguity]).
+    fn closure_after_parens(&self) -> bool {
+        let mut depth = 1usize;
+        let mut i = self.pos;
+        while i < self.toks.len() {
+            match &self.toks[i].kind {
+                TokenKind::Punct("(") => depth += 1,
+                TokenKind::Punct(")") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self.toks.get(i + 1).is_some_and(|t| t.is_punct("=>") || t.is_punct("->"));
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Parses the expression inside `{...}` of an interpolated string.
+    /// `span` is the expression's position in the file; if the position is
+    /// not exact (multi-line strings), every diagnostic points at `span`.
+    fn interpolation(&mut self, src: &str, span: Span, exact: bool) -> PResult<Expr> {
+        let (mut toks, ldiags) = lexer::lex(src);
+        for t in &mut toks {
+            t.span = if exact { Span::new(t.span.start + span.start, t.span.end + span.start) } else { span };
+            t.nl_before = false;
+        }
+        for mut d in ldiags.items {
+            d.span = if exact { Span::new(d.span.start + span.start, d.span.end + span.start) } else { span };
+            self.diags.push(d);
+        }
+        let mut sub = Parser::new(toks);
+        if !exact {
+            sub.span_override = Some(span);
+        }
+        let result = sub.expr_no_assign();
+        let trailing = !sub.at_eof();
+        if result.is_ok() && trailing {
+            let t = sub.tok().clone();
+            sub.error("E0203", t.span, format!("unexpected {} in interpolation", t.describe()));
+        }
+        self.diags.extend(sub.diags);
+        match result {
+            Ok(e) if !trailing => Ok(e),
+            _ => Err(()),
         }
     }
 }
@@ -566,12 +937,24 @@ mod tests {
         (f, d.items.iter().map(|d| d.code).collect())
     }
 
+    fn body(f: &File) -> &Block {
+        let ItemKind::Fn(main) = &f.items[0].kind;
+        main.body.as_ref().unwrap()
+    }
+
+    fn first_expr(f: &File) -> &Expr {
+        match &body(f).stmts[0] {
+            Stmt::Expr { expr, .. } => expr,
+            Stmt::Bind { init: Some(e), .. } => e,
+            other => panic!("{:?}", other),
+        }
+    }
+
     #[test]
     fn hello() {
         let (f, codes) = parse_src("fn main() {\n    println(\"Hello\")\n}\n");
         assert!(codes.is_empty());
-        let ItemKind::Fn(main) = &f.items[0].kind;
-        assert_eq!(main.body.as_ref().unwrap().stmts.len(), 1);
+        assert_eq!(body(&f).stmts.len(), 1);
     }
 
     #[test]
@@ -580,28 +963,75 @@ mod tests {
         assert_eq!(codes, vec!["E0203"]);
         let (f, codes) = parse_src("fn main() { a(); b() }");
         assert!(codes.is_empty());
-        let ItemKind::Fn(main) = &f.items[0].kind;
-        assert_eq!(main.body.as_ref().unwrap().stmts.len(), 2);
+        assert_eq!(body(&f).stmts.len(), 2);
     }
 
     #[test]
     fn call_on_next_line_is_new_statement() {
-        let (_, codes) = parse_src("fn main() {\n    a\n    (b)\n}");
-        assert_eq!(codes, vec!["E0200"]); // tuple/paren expression, not a call
+        let (f, codes) = parse_src("fn main() {\n    a\n    (b)\n}");
+        assert!(codes.is_empty());
+        assert_eq!(body(&f).stmts.len(), 2);
     }
 
     #[test]
-    fn method_chain_continues() {
+    fn line_break_rules() {
+        // Binary operator at line start continues; `-` starts a new statement.
+        let (f, codes) = parse_src("fn main() {\n    const x = a\n        + b\n    -c\n}");
+        assert!(codes.is_empty());
+        assert_eq!(body(&f).stmts.len(), 2);
         let (f, codes) = parse_src("fn main() {\n    io\n        .println(\"x\")\n}");
         assert!(codes.is_empty());
-        let ItemKind::Fn(main) = &f.items[0].kind;
-        assert_eq!(main.body.as_ref().unwrap().stmts.len(), 1);
+        assert_eq!(body(&f).stmts.len(), 1);
+    }
+
+    #[test]
+    fn precedence() {
+        let (f, codes) = parse_src("fn main() { const x = 1 + 2 * 3 << 1 == 4 && !b || c }");
+        assert_eq!(codes, vec!["W0201"]); // `<<` next to `==` without parentheses
+        let ExprKind::Binary { op: BinOp::Or, lhs, .. } = &first_expr(&f).kind else { panic!() };
+        let ExprKind::Binary { op: BinOp::And, lhs, .. } = &lhs.kind else { panic!() };
+        let ExprKind::Binary { op: BinOp::Eq, lhs, .. } = &lhs.kind else { panic!() };
+        let ExprKind::Binary { op: BinOp::Shl, lhs, .. } = &lhs.kind else { panic!() };
+        let ExprKind::Binary { op: BinOp::Add, rhs, .. } = &lhs.kind else { panic!() };
+        assert!(matches!(rhs.kind, ExprKind::Binary { op: BinOp::Mul, .. }));
+    }
+
+    #[test]
+    fn chained_comparison_and_assignment_errors() {
+        let (_, codes) = parse_src("fn main() { const x = a < b < c }");
+        assert_eq!(codes, vec!["E0202"]);
+        let (_, codes) = parse_src("fn main() { const x = (a < b) == c }");
+        assert!(codes.is_empty());
+        let (_, codes) = parse_src("fn main() { x = y = 0 }");
+        assert_eq!(codes, vec!["E0201"]);
+        let (_, codes) = parse_src("fn main() { const t = a & b == c }");
+        assert_eq!(codes, vec!["W0201"]);
+    }
+
+    #[test]
+    fn if_else_and_blocks() {
+        let (f, codes) =
+            parse_src("fn main() {\n    const s = if x < 0 { 1 } else if x == 0 { 0 } else { 2 }\n    if a { b() }\n    else { c() }\n    { d() }\n}");
+        assert!(codes.is_empty(), "{:?}", codes);
+        assert_eq!(body(&f).stmts.len(), 3);
+    }
+
+    #[test]
+    fn interpolation_is_parsed() {
+        let (f, codes) = parse_src("fn main() { println(\"a {x + 1} b\") }");
+        assert!(codes.is_empty());
+        let ExprKind::Call { args, .. } = &first_expr(&f).kind else { panic!() };
+        let ExprKind::Str(pieces) = &args[0].value.kind else { panic!() };
+        assert_eq!(pieces.len(), 3);
+        assert!(
+            matches!(&pieces[1], StrPiece::Interp { expr, .. } if matches!(expr.kind, ExprKind::Binary { .. }))
+        );
     }
 
     #[test]
     fn unsupported_is_reported_once_and_recovered() {
         let (f, codes) = parse_src(
-            "fn main() {\n    const x = 1 + 2\n    println(\"ok\")\n}\nstruct S { a: i32 }\nfn other() {}\n",
+            "fn main() {\n    const x = [1, 2]\n    println(\"ok\")\n}\nstruct S { a: i32 }\nfn other() {}\n",
         );
         assert_eq!(codes, vec!["E0200", "E0200"]);
         assert_eq!(f.items.len(), 2);

@@ -1,0 +1,22 @@
+// spec: types.int, types.int.overflow, types.int.bits
+// since: v0.02
+// stdout-file: int_arith.out
+fn main() {
+    // Truncated division; the remainder has the sign of the dividend.
+    println("{7 / 2} {-7 / 2} {7 / -2} {-7 / -2}")
+    println("{7 % 3} {-7 % 3} {7 % -3} {-7 % -3}")
+    println("{2 + 3 * 4} {(2 + 3) * 4} {20 - 3 - 2} {100 / 10 / 5}")
+    // Shifts: arithmetic for signed, logical for unsigned; bits shifted out
+    // are discarded (only the count is checked).
+    println("{-16 >> 2} {0xF0u8 >> 4} {1u8 << 7} {0x81u8 << 1} {-1i8 << 7}")
+    println("{1 << 62} {1u64 << 63}")
+    // The shift count may have any integer type.
+    const n: u8 = 3
+    println("{1i32 << n} {256u16 >> 4i64}")
+    // Bitwise operators.
+    println("{0b1100 & 0b1010} {0b1100 | 0b1010} {0b1100 ^ 0b1010}")
+    println("{~0u8} {~0} {~0x0Fu8} {~5i32}")
+    // Results at the edge of the range do not panic.
+    println("{127i8 + 0} {-128i8 + 127} {255u8 - 255} {-2147483648i32 / 1}")
+    println("{(-128i8) % 1} {0u32 - 0}")
+}

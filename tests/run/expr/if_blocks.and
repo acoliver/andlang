@@ -1,0 +1,37 @@
+// spec: expr.if, expr.block
+// since: v0.02
+// stdout-file: if_blocks.out
+fn main() {
+    const x = -5
+    const sign = if x < 0 { -1 } else if x == 0 { 0 } else { 1 }
+    println("sign {sign}")
+
+    // A block is an expression: its value is the final expression.
+    const y = {
+        const a = 10
+        const b = 20
+        a * b + 1
+    }
+    println("y {y}")
+
+    // `if` without `else` as a statement; `else` may start the next line.
+    if y > 100 {
+        println("big")
+    }
+    else {
+        println("small")
+    }
+
+    // Nested `if` expressions and blocks.
+    const grade = if y >= 200 { if y >= 201 { "A+" } else { "A" } } else { "B" }
+    println("grade {grade}")
+
+    // An `if` whose condition uses `&&` and `||`.
+    if (x < 0 && y > 0) || false { println("mixed") }
+
+    // A statement-position block.
+    {
+        const inner = 7
+        println("inner {inner}")
+    }
+}

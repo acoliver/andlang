@@ -1,0 +1,10 @@
+// spec: expr.if
+// since: v0.02
+// expect-error: E0440 at 7:8
+// no-other-diagnostics
+fn main() {
+    const n = 1
+    if n {
+        println("truthy")
+    }
+}

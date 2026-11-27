@@ -30,11 +30,23 @@ const Some(user) = find(id) else { return Err(.NotFound) }   // const-else
   `const`/`var` the same way.
 - `const` bindings cannot be assigned or mutably borrowed after
   initialization (E0503). `var` bindings can.
-- A binding declared without an initializer must be definitely assigned
-  before every use (E0510).
+- A `var` binding declared without an initializer must be definitely
+  assigned before every use (E0510). Its type may come from the later
+  assignment. A `const` binding needs an initializer (E0503).
+- Definite assignment follows control flow: after `if`/`else`, a binding
+  is assigned if it is assigned in both branches (a diverging branch counts
+  as assigning everything); assignments in the right operand of `&&`/`||`
+  do not count.
 - Shadowing is allowed: `const x = x.trim()` introduces a new binding.
 - **const-else**: if the refutable pattern does not match, the `else` block
   runs; it must diverge (have type `Never`) (E0520).
+
+### 5.3.1 Expression statements [stmt.expr] [core]
+
+An expression followed by `;` or a line break is a statement; its value is
+discarded. In a block, the final expression statement without `;` is the
+block's value ([expr.block]). A block whose statements diverge (a statement
+of type `Never`) has type `Never`.
 
 ## 5.4 Local borrows [stmt.ref] [core]
 

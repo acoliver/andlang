@@ -38,6 +38,10 @@ module, imported names, the prelude ([std.prelude]). Shadowing a prelude
 name with an import or item is allowed; shadowing an import with an item is
 an error (E0303).
 
+The root of the standard library and of every dependency can always be
+named by a full path without an import: `std.process.exit(1)`. An import
+only adds a shorter name.
+
 ## 9.4 Cycles [mod.cycles] [core]
 
 Modules within one package may import each other cyclically. Packages must

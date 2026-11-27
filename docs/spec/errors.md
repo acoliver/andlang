@@ -34,6 +34,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0402 | Wrong number of arguments | [expr.call] |
 | E0403 | No such field or method | [expr.method] |
 | E0404 | Type annotation needed | [types.infer] |
+| E0405 | Operator not defined for the operand type (for example `-` on an unsigned integer, `+` on `str`) | [expr.op] |
 | E0410 | String indexed by integer | [types.string] |
 | E0411 | Recursive type has infinite size | [items.enum] |
 | E0420 | Lossy `as` conversion | [types.conv] |
