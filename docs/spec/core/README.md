@@ -47,6 +47,7 @@ the v0.1 MVP language.
 | `String`, `Box[T]` | yes | v0.06 | [types.string], [mem.box] |
 | `ref` / `mut ref` local bindings, borrowed returns | yes | v0.06 | [stmt.ref], [own.ref.return] |
 | `scoped struct` (read-only borrow fields) | yes | v0.06 | [own.scoped] |
+| Scoped status through generics (`List[str]`, `Map[str, usize]`) | yes | v0.07 | [own.scoped.types] |
 | Destructors (`Drop`), drop order, drop flags | yes | v0.06 | [own.drop] |
 | `defer` | yes | v0.06 | [stmt.defer] |
 | Generics with bounds and `where` clauses | yes | v0.07 | [gen.decl] |
@@ -64,7 +65,10 @@ the v0.1 MVP language.
 | Operator overloading on user types | no | — | [expr.op] |
 | `take` closures, `Fn` traits, `dyn Trait`, `impl Trait` | no | — | [expr.closure], [trait.dyn] |
 | `mut ref` fields in scoped types | no | — | [own.scoped] |
-| Explicit origins `ref(a) T` | no | — | [own.ref.return] |
+| Explicit origins `ref(a) T` | no | — | [own.origin] |
+| SIMD (`Simd[T, N]`, `std.arch`) | no | — | [simd.*] |
+| GPU layouts, volatile, inline assembly, Objective-C runtime library | no | — | [hw.*] |
+| Shared libraries (tier 1 and `@stable`) | no | — | [abi.dylib], [abi.stable] |
 | `comptime` functions, const generics, reflection, user derives | no | — | [ct.*] |
 | `Rc`, `Arc`, `Weak`, `Cell`, `RefCell` | no | — | [mem.rc] |
 | Threads, `Send`/`Sync`, async | no | — | [conc.*] |

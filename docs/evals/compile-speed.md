@@ -35,7 +35,8 @@ For each test project, measure:
 |---|---|
 | v0.1 | `self_build` cold < 10 s; `body_edit` < 2 s (per-module C caching) |
 | v0.4 (build model) | `check_body_edit` < 0.5 s on `andlang_compiler`; `body_edit_core` rebuilds no downstream package; `cache_size` ≤ 1/10 of the equivalent Rust `target/` |
-| 1.0 | `body_edit` debug build at least 5× faster than `cargo build` on equivalent projects; cold debug build at least 3× faster than Cargo |
+| v0.4 (tier-1 dylibs) | changing one dependency package in a dev build relinks only that package; link time for the test binary ≤ 1/3 of the static link |
+| 0.9 (first public release) | `body_edit` debug build at least 5× faster than `cargo build` on equivalent projects; cold debug build at least 3× faster than Cargo; warm release rebuild after a leaf `body_edit` re-optimizes only the changed package (ThinLTO summaries cached) |
 
 CI fails if `cold`, `body_edit` or `cache_size` regress by more than 10%
 against the previous release on the reference machine.

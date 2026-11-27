@@ -45,6 +45,10 @@ otherwise, and flushed at normal exit.
 | `std.thread` | `scope`, `spawn`, `sleep` | full |
 | `std.ffi` | `CStr`, `CString`, C type aliases (`c_int`, ...) | core |
 | `std.test` | assertion helpers, test harness | core |
+| `std.simd` | `Simd`, `Mask`, lane-type aliases | full |
+| `std.arch` | platform intrinsics, CPU feature detection | full |
+| `std.gpu` | `Pod`, `bytes_of`, `slice_as_bytes`, layout helpers (no graphics API) | full |
+| `std.dylib` | loading tier-1 shared libraries, hot reload | full |
 
 ## 16.3 Format specs [std.fmt.spec] [core]
 

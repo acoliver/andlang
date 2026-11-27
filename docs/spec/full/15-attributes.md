@@ -26,10 +26,16 @@ variant, parameter, statement or block. Unknown attributes are errors
 | `@fast_math` | fn | allow float reassociation [attr.fast_math] | full |
 | `@repr(packed)`, `@repr(align(N))` | struct | layout | full |
 | `@global_allocator` | static | replace the global allocator | full |
-| `@stable`, `@frozen` | package, type | opt-in stable ABI [abi.stable] | experimental |
 | `@comptime_budget(n)` | fn, block | compile-time step budget [ct.limits] | full |
 | `@no_alloc` | fn | error if the function (transitively, within the package) allocates | full |
 | `@no_rc` | fn | error if the function changes a reference count | full |
+| `@target_feature(...)` | fn | compile with extra CPU features; unsafe to call [simd.target] | full |
+| `@multiversion(targets = [...])` | fn | per-CPU versions with run-time dispatch [simd.target] | full |
+| `@vectorize` | loop | report if the loop was not vectorized [simd.auto] | full |
+| `@gpu_layout(std140 \| std430 \| scalar \| metal \| hlsl_cbuffer)` | struct | GPU buffer layout, checked [hw.layout] | full |
+| `@naked` | fn | function body is only inline assembly [hw.asm] | full |
+| `@stable(version = "N")` | package | tier-2 stable ABI [abi.stable] | full |
+| `@frozen` | type | fixed layout under `@stable` [abi.stable] | full |
 
 ### `@unchecked` [attr.unchecked] [core]
 

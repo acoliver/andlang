@@ -11,8 +11,9 @@ Summary:
    `copy` types).
 3. Code can temporarily **borrow** a value without owning it. Borrows are
    **second-class**: they can be passed to functions, bound locally, returned
-   by a simple derivation rule, and held by `scoped` types, but never stored
-   in ordinary data structures.
+   by a simple derivation rule, and held by scoped values (including
+   collections such as `List[str]`, which become scoped), but never stored in
+   ordinary, long-lived data structures.
 4. At any point, a value has either any number of shared borrows or exactly
    one exclusive borrow (the **law of exclusivity**).
 5. Reference counting happens only when the program uses `Rc`, `Arc` or
@@ -115,24 +116,60 @@ returns, and values of `scoped` types.
 
 ### 7.6.1 Where borrows may appear [own.ref.where] [core]
 
-A borrow, or a value of a type containing a borrow (`[T]`, `str`, `fn(...)`,
-`ref T`, any `scoped` type), may appear only:
+A borrow, or a value of a **scoped type** ([own.scoped.types]), may appear
+only:
 
 1. as a function parameter;
 2. as a local binding (`ref`, `const` of a borrowed expression, pattern
    binding, loop variable);
 3. as a function's return value, under [own.ref.return];
-4. as a field of a `scoped` struct or enum ([own.scoped]);
-5. as an element of a tuple, `Option` or `Result` that is itself in one of
-   these positions;
+4. as a field of a scoped struct or enum ([own.scoped]);
+5. as an element or type argument of another type, which makes that type
+   scoped too ([own.scoped.types]);
 6. inside a non-escaping closure's captured environment.
 
-It may **not** appear: in a field of a non-scoped type, as an element of a
-collection (`List[str]` is an error, E0611; use `List[String]`), in a
-`static`, behind `Box`/`Rc`/`Arc`, or in a `take` closure's environment. The
-exception is `str` and `[T]` values with **static** lifetime (string
-literals, `static` arrays), which have type `ref(static) str` and may be
-stored anywhere ([full]: `List[ref(static) str]`).
+It may **not** appear: in a field of a non-scoped type, in a `static`, behind
+`Box`/`Rc`/`Arc` (these require non-scoped type arguments, E0611), or in a
+`take` closure's environment.
+
+**Static borrows.** `str` and `[T]` values with static lifetime (string
+literals, `static` arrays) have type `ref(static) str` / `ref(static) [T]`.
+They are not scoped and may be stored anywhere: a field of type
+`ref(static) str` is allowed in any struct. In the core profile the only way
+to write this type is a field declared `ref(static) str` initialized from a
+string literal or `static`.
+
+### 7.6.1a Scoped types [own.scoped.types] [core]
+
+A type is **scoped** if it is one of:
+
+- a borrow: `ref T`, `mut ref T`, `[T]`, `str`, `fn(...)`;
+- a struct or enum declared `scoped`;
+- a tuple, array, `Option`, `Result` or any generic type instantiated with
+  at least one scoped type argument.
+
+So `List[str]`, `Map[str, usize]`, `List[Token]` (with `Token` scoped) and
+`(str, i64)` are scoped types (decision D012). Scoped status is computed
+from type arguments; generic code does not declare it. Generic code whose
+bounds do not say otherwise may be instantiated with scoped types, and the
+checker treats any value whose type mentions a scoped type parameter as
+potentially scoped.
+
+```andlang
+scoped struct Token { kind: Kind, text: str }
+
+fn tokenize(src: str) -> List[Token] {        // borrows from src, no copies
+    var out = List[Token].new()
+    ...
+    out
+}
+
+fn count_words(text: str) -> Map[str, usize] { ... }   // keys point into text
+```
+
+A container type that must never hold borrows declares its parameter
+`T: Unscoped` (for example `Box`, `Rc`, `Arc`, channels and thread spawn).
+`Unscoped` is an auto trait implemented by every non-scoped type.
 
 ### 7.6.2 Returning borrows [own.ref.return] [core]
 
@@ -162,11 +199,28 @@ impl[T] List[T] {
 The body must return only borrows derived from the allowed parameters
 (E0613): returning a borrow of a local is always an error.
 
-**[full, experimental]** Explicit origins narrow the rule:
-`fn pick(key: str, table: Table) -> ref(table) Entry` says the result
-borrows only from `table`, so `key` is free as soon as the call returns.
-Origins are the only lifetime syntax in the language, and are expected to be
-rare.
+### 7.6.2a Explicit origins [own.origin] [full]
+
+Origins narrow the default derivation rule when it is too coarse:
+
+```andlang
+fn pick(key: str, table: Table) -> ref(table) Entry { ... }
+fn split_pair(a: str, b: str) -> (str(a), str(b)) { ... }
+scoped struct Lexer { src: str }
+fn lexer(src: str, opts: Options) -> Lexer(src) { ... }
+```
+
+- `ref(p) T`, `str(p)`, `[T](p)` and `ScopedType(p, ...)` name the
+  parameters a returned borrow derives from. `ref(static)` names the static
+  origin.
+- Each named parameter must be a borrowed parameter of the function; the
+  body must only return borrows derived from them (E0613).
+- Origins appear only in function return types. Per-field origins inside
+  scoped types (a struct whose fields borrow from different sources with
+  independent lifetimes) are [experimental].
+- Origins are the only lifetime syntax in the language and are expected to be
+  rare. They are part of the function's interface. They are not in the core
+  profile (D012).
 
 ### 7.6.3 The law of exclusivity [own.excl] [core]
 
@@ -213,8 +267,13 @@ impl Lines {
 - A `scoped struct` or `scoped enum` may have fields that are borrows or
   other scoped types.
 - A value of a scoped type is itself treated as a borrow of everything its
-  borrowed fields borrow. It follows [own.ref.where] (it cannot be stored in
-  a non-scoped type or collection, boxed, or captured by a `take` closure).
+  borrowed fields borrow. It follows [own.ref.where]: it can be stored in
+  other scoped values, including collections (which then become scoped,
+  [own.scoped.types]), but not in a non-scoped type, a `static`, a `Box`, or
+  a `take` closure.
+- A `scoped` declaration is needed only for types that hold borrows directly
+  in their own fields. Generic types become scoped automatically when
+  instantiated with scoped arguments.
 - A constructor returning a scoped type derives its borrows by
   [own.ref.return].
 - Iterators, lock guards, map entries, parsers over input text and views are

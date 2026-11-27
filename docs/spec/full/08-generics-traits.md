@@ -134,6 +134,14 @@ functions ([ct.derive]).
 `Send` and `Sync` ([conc.send]) are implemented automatically for types whose
 fields all implement them. `unsafe impl Send for T` asserts it manually.
 
+`Unscoped` ([own.scoped.types]) is implemented by every type that is not
+scoped; it is the bound used by containers that must not hold borrows.
+**[core]** `Unscoped` is checked in the core profile even though user-written
+auto-trait bounds are full.
+
+`Pod` ([hw.layout]) is implemented by `copy` types with no pointers, no
+scoped parts and no uninitialized padding.
+
 ## 8.12 Built-in traits [trait.builtin] [core]
 
 These traits have language meaning:

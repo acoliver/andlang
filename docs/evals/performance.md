@@ -2,7 +2,7 @@
 
 ## Goal
 
-Long-term (G2): **match Rust.** Geometric mean of Andlang/Rust time ratios
+G2: **match Rust** by the first public release (0.9). Geometric mean of Andlang/Rust time ratios
 within 1.05×, with no benchmark worse than 1.25×. C is the reference for
 "what the hardware can do".
 
@@ -48,6 +48,35 @@ order as features land: `Bounce`, `List`, `Mandelbrot`, `NBody`, `Permute`,
 | `andlang_lexer` | lexing 1M lines of Andlang |
 | `self_build` | the compiler compiling itself (vs `rustc` building an equivalent-size crate, informational) |
 
+### Group E: SIMD (from v0.5)
+
+Each benchmark has a scalar and an explicit-SIMD version in all three
+languages (C with intrinsics or vector extensions, Rust with `std::simd` or
+`std::arch`, Andlang with `Simd`/`std.arch`).
+
+| Benchmark | Stresses |
+|---|---|
+| `saxpy`, `dot` | streaming float math, FMA |
+| `mat4_mul_batch` | 4×4 matrix batches (graphics transforms) |
+| `image_blur` | separable convolution on RGBA8 |
+| `rgba_convert` | u8 ↔ f32 conversion, shuffles |
+| `utf8_validate` | byte-level SIMD, masks |
+| `simd_mandelbrot` | masked float iteration |
+| `multiversion_dispatch` | `@multiversion` overhead vs a single target build |
+
+### Group F: graphics and GPU (from v0.6)
+
+| Benchmark | Measures |
+|---|---|
+| `frustum_cull` | CPU culling of 1M AABBs (SoA, SIMD) |
+| `skinning_cpu` | CPU vertex skinning |
+| `upload_throughput` | building and uploading `@gpu_layout` buffers through wgpu-native and Vulkan; CPU time per frame |
+| `draw_submission` | CPU cost of recording 100k draw calls (wgpu-native, Vulkan, Metal via `objc`) vs C and Rust (wgpu-native / ash / metal-rs) |
+| `objc_msg_send` | overhead of the `objc` package per message vs Objective-C and `objc2` |
+
+GPU-side time is reported for information; the comparison is CPU-side
+overhead of the binding layers.
+
 ### Group D: overhead probes
 
 Targeted tests for costs specific to Andlang's design decisions:
@@ -79,7 +108,8 @@ Targeted tests for costs specific to Andlang's design decisions:
 | v0.03–v0.09 | stage0 C output | recorded only |
 | v0.1 | self-hosted, C output at `-O2` | ≤ 1.5×, no benchmark > 3× |
 | v0.3 | LLVM | ≤ 1.25×, no benchmark > 2× |
-| v0.9 / 1.0 | LLVM, ThinLTO, PGO optional | ≤ 1.05×, no benchmark > 1.25× |
+| v0.5 | LLVM + SIMD | group E ≤ 1.1× Rust |
+| 0.9 (first public release) | LLVM, ThinLTO, PGO optional | ≤ 1.05×, no benchmark > 1.25× (groups A–F) |
 
 Any regression of more than 3% geomean between releases needs an
 explanation in the release notes.

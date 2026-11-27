@@ -57,7 +57,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0603 | Move or assignment of a borrowed place | [own.excl] |
 | E0604 | `mut ref` binding from a shared place | [pat.bind] |
 | E0610 | Borrowed parameter stored beyond the call | [own.param] |
-| E0611 | Borrow stored in a non-scoped type, collection, box or static | [own.ref.where] |
+| E0611 | Scoped value stored in a non-scoped type, `Unscoped`-bounded container (`Box`, `Rc`, ...) or static | [own.ref.where] |
 | E0612 | `mut ref` return derived from non-`mut` parameters | [own.ref.return] |
 | E0613 | Returned borrow not derived from allowed parameters | [own.ref.return] |
 | E0701 | Unused generic parameter | [gen.decl] |
@@ -75,6 +75,12 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0901 | Unsafe operation outside `unsafe` | [unsafe.ops] |
 | E0910 | Non-FFI-safe type in `extern` signature | [ffi.extern] |
 | E0920 | Unknown attribute | [attr] |
+| E0930 | SIMD lane index or swizzle out of range | [simd.ops] |
+| E0931 | Call to a `@target_feature` function without matching features outside `unsafe` | [simd.target] |
+| E0940 | Struct cannot satisfy its `@gpu_layout` rules without explicit padding | [hw.layout] |
+| E0941 | Non-`Pod` type viewed as bytes | [hw.layout] |
+| E0950 | Invalid inline assembly operand or option | [hw.asm] |
+| E0960 | `@stable` ABI breaking change without a version bump | [abi.stable] |
 | E1001 | Compile-time evaluation exceeded its step budget | [ct.limits] |
 
 | Warning | Meaning | Rule |

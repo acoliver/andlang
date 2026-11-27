@@ -33,7 +33,7 @@ wins unless the decision record says otherwise.
   no implicit copies of non-`copy` types, no hidden dynamic dispatch.
 - No stack unwinding. Panics abort. Errors are values.
 - Release builds fully specialize generics and optimize across modules.
-- Long-term target: geometric mean within 5% of idiomatic Rust on the
+- Target for the first public release (0.9): geometric mean within 5% of idiomatic Rust on the
   benchmark suite in [`../evals/performance.md`](../evals/performance.md),
   with no single benchmark worse than 1.25×.
 
@@ -71,6 +71,13 @@ wins unless the decision record says otherwise.
   into every build.
 - See [`interop.md`](interop.md).
 
+### G5a. High-end and hardware work
+
+- Portable SIMD and platform intrinsics at C speed (D014).
+- GPU access through libraries (wgpu-native, Vulkan, D3D12), Apple
+  frameworks through the Objective-C runtime, and direct hardware access
+  (volatile, MMIO, inline assembly, checked GPU buffer layouts) (D015).
+
 ### G6. Self-hosting
 
 - The Andlang compiler is written in Andlang. That is the v0.1 milestone and
@@ -89,7 +96,8 @@ unless the goals above change.
 - **Inheritance.** Composition plus traits.
 - **Global (whole-program) type inference.**
 - **A stable ABI by default.** The default ABI stays free to change. Stable
-  ABIs are explicit opt-ins (`extern "C"`, and later `@stable`).
+  ABIs are explicit opt-ins (`extern "C"`, and `@stable` from v0.8).
+  Same-compiler shared libraries exist from v0.4 (D013).
 - **C++ import before demand is proven.** C shims cover C++ until then.
 - **Its own package registry before an ecosystem exists.** Git URL plus
   content hash is enough at first.

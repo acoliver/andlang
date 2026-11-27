@@ -8,9 +8,9 @@ The name comes from Norse mythology. In Snorri's *Prose Edda*, Andlang
 (Old Norse *Ǫndlangr*, "extended, far-reaching") is the second heaven above
 Asgard: the refuge that survives Ragnarök.
 
-> Status: pre-alpha. This repository currently contains the language
-> specification, design documents, roadmap and evaluation plans. No compiler
-> exists yet.
+> Status: pre-alpha, local development. The first public release will be
+> 0.9. This repository currently contains the language specification,
+> design documents, roadmap and evaluation plans. No compiler exists yet.
 
 ## Goals in one paragraph
 
@@ -19,6 +19,10 @@ Asgard: the refuge that survives Ragnarök.
 - Run like Rust: values stored inline, no GC, no unwinding, no hidden costs.
 - Stay memory safe without lifetime annotations in ordinary code.
 - Live inside existing ecosystems through C, WASM, Python and JS interop.
+- Real shared libraries: same-compiler dylibs for fast dev builds and a
+  versioned `@stable` ABI for distributing binaries.
+- Built for high-end work: portable SIMD, GPU access (wgpu-native, Vulkan,
+  D3D12, Metal) and direct hardware access.
 
 ## Repository layout
 

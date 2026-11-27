@@ -28,6 +28,8 @@ is also a rule of the full language; the core profile only removes features.
 | 14 | [Concurrency](14-concurrency.md) | `conc.*` |
 | 15 | [Attributes](15-attributes.md) | `attr.*` |
 | 16 | [Standard library surface](16-stdlib.md) | `std.*` |
+| 17 | [SIMD](17-simd.md) | `simd.*` |
+| 18 | [GPU and hardware access](18-gpu-hardware.md) | `hw.*` |
 | A | [Undefined behavior](A-undefined-behavior.md) | `ub.*` |
 
 ## Conventions

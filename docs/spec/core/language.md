@@ -208,9 +208,12 @@ fn parse_port(s: str) -> Result[u16, ParseError] {
    variable cannot be used until reassigned.
 3. **Borrows are second-class.** A borrow (a borrowed/`mut` parameter, a
    `ref` binding, a slice `[T]`, a `str`, a closure, a `scoped` value) can be
-   passed, bound locally and returned, but **never stored** in an ordinary
-   struct, enum, collection, `Box` or global. Store owned values (`String`,
-   `List[T]`) or arena handles (`Id[T]`) instead.
+   passed, bound locally, returned, and kept inside other **scoped** values.
+   A type holding a borrow is scoped: `List[str]`, `Map[str, usize]` and
+   `List[Token]` (with `Token` scoped) are fine as locals, parameters and
+   returns, which gives zero-copy parsing. Scoped values are **never stored**
+   in an ordinary struct, a `Box`, or a global; store owned values
+   (`String`, `List[T]`) or arena handles (`Id[T]`) there instead.
 4. A function returning a borrow (`-> ref T`, `-> str`, `-> [T]`,
    `-> ref T?`) returns something borrowed from `self` if it has one,
    otherwise from its borrowed parameters.
@@ -229,9 +232,15 @@ const b = a                       // move
 // println(a)                   // error E0505: use of moved value
 const c = b.clone()               // explicit copy
 
-scoped struct Lexer {           // may hold borrows; is itself a borrow
-    src: str,
-    pos: usize,
+scoped struct Token {           // may hold borrows; is itself a borrow
+    kind: Kind,
+    text: str,
+}
+
+fn tokenize(src: str) -> List[Token] {     // scoped list, borrows from src
+    var out = List[Token].new()
+    // ... out.push(Token { kind: .Ident, text: src[start..end] })
+    out
 }
 ```
 

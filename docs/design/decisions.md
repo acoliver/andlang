@@ -103,3 +103,81 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 - **Cost:** models trained on Rust will write `let`. E0108 and its
   auto-fix make that a one-round repair; the LLM eval tracks how often it
   happens.
+
+## D012. Stored borrows: second-class, scoped status propagates, origins in full
+
+- **Decision:** borrows remain second-class. A type is **scoped** if it is
+  declared `scoped` or if any of its type arguments is scoped:
+  `List[str]`, `Map[str, usize]`, `List[Token]` (where `Token` is scoped)
+  are scoped types. They can be locals, parameters and derived returns, and
+  fields of other scoped types, but not fields of ordinary types or globals.
+  Explicit origins (`ref(a) T`, `Token(src)`) move from experimental to the
+  full profile; the core profile uses the default derivation rule only.
+- **Why:** restores zero-copy parsing and counting (the main performance gap
+  versus Rust references) without lifetime parameters in ordinary
+  signatures. Swift's `~Escapable` uses the same conditional rule. Lifetimes
+  do not affect build size; keeping them out of interfaces keeps interfaces
+  stable.
+- **Still not supported:** long-lived non-scoped structs holding borrows,
+  `&'arena T` style arena references (use `Id[T]` handles; `get_unchecked`
+  in hot paths).
+
+## D013. Shared libraries in two tiers
+
+- **Tier 1 (v0.4): same-compiler dynamic linking.** Any package can be built
+  as an Andlang shared library usable by programs built with the *same
+  compiler version and target*. The ABI is the internal one, recorded in the
+  library with a compiler/ABI hash checked at load time. Dev and CI builds
+  link `std` and dependencies dynamically by default (faster links, smaller
+  artifacts, hot reload). Release builds link statically by default.
+- **Tier 2 (v0.8): `@stable` versioned ABI.** Opt-in, per package. Resilient
+  types (opaque unless `@frozen`), witness tables for generics, explicit
+  ownership and allocator contracts, symbol versioning. For distributing
+  binary libraries and plugins across compiler versions.
+- **Always available:** the C ABI (`extern "C"`, `@export`).
+- **Why:** Rust has neither tier in practice (its `dylib` is unusable for
+  distribution), which is a major reason every Rust build compiles the world.
+
+## D014. SIMD is part of the language and standard library
+
+- **Decision:** portable `Simd[T, N]` and `Mask[T, N]` types with
+  element-wise operators, lane operations, reductions and shuffles;
+  `@target_feature` and `@multiversion` for per-function CPU features with
+  run-time dispatch; `std.arch` exposing platform intrinsics (SSE/AVX/AVX-512,
+  NEON/SVE) as `unsafe` functions; aligned types and allocation. Portable
+  SIMD lowers to C vector extensions in the C backend and to LLVM vectors in
+  the LLVM backend.
+- **Why:** graphics, audio, image, ML and physics code need it at C/Rust
+  speed. Modeled on Rust's `std::simd` and Zig's `@Vector`.
+
+## D015. GPU and hardware access: libraries first, direct access always possible
+
+- **Layer 1, libraries via C:** wgpu-native (WebGPU), Vulkan, SDL3 GPU,
+  Direct3D 12 (C headers), OpenGL, CUDA driver API, OpenCL, through
+  `import c`. These are the recommended path.
+- **Layer 2, Apple frameworks without Objective-C interop:** Metal and other
+  Apple frameworks are reachable today through the Objective-C runtime's C
+  API (`objc_msgSend`, `sel_registerName`, `objc_getClass`). An `objc`
+  library written in Andlang provides typed message sending, reference
+  counting helpers (`retain`/`release`/autorelease pools as scoped types)
+  and selector caching, so Metal bindings can be written in Andlang. This is
+  how Rust's `objc2`/`metal-rs` work.
+- **Layer 3, direct hardware:** volatile reads/writes, MMIO, inline
+  assembly, explicit alignment, `@repr(C)` buffers, and GPU memory layout
+  checking (`@gpu_layout(std140 | std430 | scalar)`) so CPU structs match
+  shader buffers exactly.
+- **Shaders:** no Andlang shading language before 1.0. Shaders are written in
+  Slang, HLSL, GLSL, WGSL or MSL; a build step can compile them and generate
+  matching `@gpu_layout` structs. Compiling an Andlang subset to SPIR-V /
+  MSL compute kernels is an experimental post-0.9 goal.
+- **Later:** Objective-C header import (`import objc "Metal/Metal.h"`) after
+  0.9.
+
+## D016. First public release is 0.9
+
+- **Decision:** the first public release is **0.9**, not 1.0, to signal that
+  the language is usable but not mature. Domains and package names are
+  registered shortly before 0.9. 1.0 (language freeze, editions) comes after
+  public feedback.
+- Performance and compile-speed targets previously keyed to 1.0 are now
+  keyed to 0.9.

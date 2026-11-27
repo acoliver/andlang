@@ -109,13 +109,15 @@ Reserved for future use (error E0104 if used as identifiers):
 ```
 async     await     gen       yield     macro     move      try
 union     virtual   override  final     abstract  do        typeof
-let
+let       asm
 ```
 
 `let` is reserved so that code written from Rust or Swift habit gets a
 targeted diagnostic: E0108 "`let` is not an Andlang keyword; use `const`
 for an immutable binding or `var` for a mutable one", with a
 machine-applicable fix (`let` → `const`, `let mut` → `var`).
+
+`asm` becomes a keyword in the full profile ([hw.asm]).
 
 Contextual keywords (keywords only in specific positions, otherwise ordinary
 identifiers): `c` (after `import`), `scoped` (before `struct`/`enum`),

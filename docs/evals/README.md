@@ -6,7 +6,7 @@ How we know each milestone is done and whether Andlang is meeting its goals.
 |---|---|---|---|
 | [Conformance](conformance.md) | Compiler implements the spec, rule by rule | correctness | every milestone |
 | [Maturity programs](maturity.md) | Language can express real programs | expressiveness | every milestone |
-| [Performance](performance.md) | Runtime speed, memory and size vs C and Rust | G2 | recorded from v0.03; targets from v0.3 |
+| [Performance](performance.md) | Runtime speed, memory and size vs C and Rust, including SIMD and graphics groups | G2, G5a | recorded from v0.03; targets from v0.1; parity at 0.9 |
 | [Compile speed](compile-speed.md) | Build time and cache size vs Rust (and C, Go) | G3 | recorded from v0.03; targets from v0.1 |
 | [LLM](llm.md) | How reliably models write correct Andlang | G4 | baseline at v0.09; targets after v0.2 |
 | Self-hosting fixed point | Compiler compiles itself identically | G6 | v0.1 ([`../roadmap/v0.1-mvp.md`](../roadmap/v0.1-mvp.md)) |

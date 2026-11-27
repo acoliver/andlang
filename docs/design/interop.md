@@ -18,6 +18,11 @@ only interop in v0.1 is hand-written `extern "C"` declarations.
 | P2 | **Rust crate bridge** | Read rustdoc JSON, generate an `extern "C"` shim crate, build once into one staticlib, cache by content hash, discard `target/`. |
 | P2 | **JVM and .NET** | Panama (FFM) and P/Invoke bindings generated from exported C headers. |
 | P2 | **LLM-assisted porting** | Translate permissively licensed libraries to native Andlang; verify by differential testing against the original through FFI. |
+| P1 | **Graphics and GPU libraries** | wgpu-native, Vulkan, SDL3 GPU, D3D12 via `import c`; reference binding packages maintained by the project (D015) |
+| P1 | **Apple frameworks via Objective-C runtime** | `objc` package over the runtime's C API; `metal` bindings on top ([hw.objc]) |
+| P1 | **Tier-1 shared libraries** | same-compiler dylibs; dev builds link dependencies dynamically (D013) |
+| P2 | **`@stable` ABI** | distributable binary libraries and plugins (D013, v0.8) |
+| P3 | **Objective-C header import** | `import objc "Metal/Metal.h"`; after 0.9 |
 | P3 | **Embedded CPython** | Call Python from Andlang, Mojo-style. Opt-in package only. |
 | P3 | **C++ import** | Only after demand is proven. |
 

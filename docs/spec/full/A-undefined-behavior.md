@@ -17,6 +17,9 @@ sanitizers.
 | [ub.ffi] | Calling a foreign function with the wrong signature or ABI, or a foreign function unwinding into Andlang code |
 | [ub.static] | Data races on `static mut` |
 | [ub.transmute] | `transmute` between types of different sizes, or producing an invalid value |
+| [ub.target] | Executing code compiled with `@target_feature` on a CPU that lacks the feature |
+| [ub.asm] | Inline assembly that violates its declared operands, clobbers or options |
+| [ub.volatile] | Volatile access to an address that is not valid for the access size |
 | [ub.bounds] | Out-of-bounds access through `get_unchecked` and pointer arithmetic beyond an allocation (one-past-the-end is allowed to compute, not to dereference) |
 
 Behaviors that are **not** undefined, even though they may be surprising:

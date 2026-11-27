@@ -105,17 +105,53 @@ compiler versions. Only `extern "C"` functions have a stable ABI.
 Non-escaping closures are passed as a code pointer plus an environment
 pointer [abi.closure].
 
-## 12.9 Opt-in stable ABI [abi.stable] [experimental]
+## 12.9 Shared libraries, tier 1: same-compiler [abi.dylib] [full]
 
-`@stable` on a package's public items will produce a versioned,
-resilient ABI for distributing compiled libraries:
+Decision D013. Any package can be built as an Andlang shared library
+(`kind = ["dylib"]`, or automatically for dependencies in dev builds).
 
-- types are opaque across the boundary unless marked `@frozen`;
-- generic functions are compiled once and receive value witness tables
-  (size, alignment, copy, move, destroy) and trait dictionaries at run time;
-- `@inlinable` functions expose their bodies and may be specialized by
-  clients;
-- ownership transfer and allocator are part of each signature's contract.
+- The library uses the internal ABI ([abi.default]). It embeds an
+  **ABI fingerprint**: compiler version, target, and the hashes of the
+  package interfaces it was built against. The dynamic loader stub checks
+  the fingerprint when the library is loaded and aborts with a clear message
+  on mismatch, instead of crashing later.
+- Generic instances needed by a client are compiled in the client (or in a
+  shared per-build instance cache), not in the library, unless the library
+  already exports that instance.
+- **Dev and CI builds** link `std` and dependency packages dynamically by
+  default: links are faster, artifacts are smaller, and rebuilding one
+  dependency relinks nothing else. **Release builds** link statically by
+  default (`--link=dynamic` to override).
+- **Hot reload** ([full], v0.6): `std.dylib.load(path)` loads a
+  same-fingerprint library at run time and looks up `pub` functions by
+  name with type checking against the interface hash. This supports
+  game/graphics edit-and-continue workflows.
+- Tier-1 libraries are not meant to be distributed separately from the
+  compiler that built them. Distribution uses tier 2 or the C ABI.
 
-This is specified so that today's decisions do not block it; it is not
-scheduled.
+## 12.10 Shared libraries, tier 2: `@stable` ABI [abi.stable] [full]
+
+Decision D013, planned for v0.8. `@stable(version = "1")` on a package
+produces a versioned, resilient ABI for distributing compiled libraries and
+plugins across compiler versions:
+
+- **Resilient types:** a `pub` type is opaque across the boundary (clients
+  access it through exported accessors and know its size only at run time)
+  unless marked `@frozen`, which fixes its layout permanently for that ABI
+  version.
+- **Generics:** generic functions are compiled once and receive value
+  witness tables (size, alignment, copy, move, destroy) and trait
+  dictionaries at run time. `@inlinable` functions expose their bodies so
+  clients may specialize them; their behavior then becomes part of the ABI.
+- **Ownership and allocation:** each signature's parameter modes define who
+  owns and who frees; all allocations crossing the boundary use the global
+  allocator interface.
+- **Evolution rules:** adding functions, adding fields to non-frozen types,
+  adding enum variants to `@non_exhaustive` enums and adding trait methods
+  with defaults are compatible changes. Everything else requires a new ABI
+  version. `andlang abi-check old.andi new.andi` reports breaking changes.
+- **Symbols** are versioned (`and$1$pkg$name`), and the library exports an
+  ABI manifest that the loader checks.
+- Calls through the stable ABI are slower than internal calls (indirection,
+  no cross-boundary inlining except `@inlinable`); this is the deliberate
+  cost of binary compatibility, the same trade Swift made.

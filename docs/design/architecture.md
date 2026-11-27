@@ -62,6 +62,37 @@ build, so `List[i64]` is compiled once per build, not once per package.
 - CI fails if cold build time, incremental check time or cache size regress
   beyond thresholds set in [`../evals/compile-speed.md`](../evals/compile-speed.md).
 
+## Linking and shared libraries
+
+Decision D013 ([abi.dylib], [abi.stable]).
+
+| Build | Default linking | Why |
+|---|---|---|
+| Dev / CI | `std` and dependencies as tier-1 shared libraries | Fast incremental links; a rebuilt dependency is swapped without relinking dependents; smaller artifacts and caches; hot reload |
+| Release | Static, with LTO across packages | Maximum performance; single self-contained binary |
+| Distributed binary libraries / plugins | `@stable` tier-2 ABI or C ABI | Compatibility across compiler versions |
+
+This is a large part of avoiding "CI from hell": a CI run that changes one
+leaf package rebuilds and relinks only that package.
+
+## Release builds: the honest trade-off
+
+Matching Rust's speed requires full generic specialization and cross-package
+optimization in release builds, and that costs compile time. It is bounded
+by:
+
+- running release builds only where needed (nightly, tags, benchmarks), not
+  on every PR;
+- caching optimized per-package artifacts and ThinLTO summaries by content
+  hash, so unchanged packages are never re-optimized;
+- ThinLTO (parallel) rather than full LTO by default;
+- PGO as an opt-in for final releases.
+
+A cold release build of a large program will take minutes, as with C++ and
+Rust. A warm release build after a small change should take seconds to tens
+of seconds. The compile-speed suite tracks both
+([`../evals/compile-speed.md`](../evals/compile-speed.md)).
+
 ## Lazy analysis with a check-everything mode
 
 - `andlang build` analyzes only code reachable from entry points (`main`,
