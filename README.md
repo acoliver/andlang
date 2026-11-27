@@ -1,0 +1,46 @@
+# Andlang
+
+Andlang is a systems programming language with Rust-class runtime performance,
+Go-class build times, no garbage collector, and syntax that both humans and
+LLMs can read and write reliably.
+
+The name comes from Norse mythology. In Snorri's *Prose Edda*, Andlang
+(Old Norse *Ǫndlangr*, "extended, far-reaching") is the second heaven above
+Asgard: the refuge that survives Ragnarök.
+
+> Status: pre-alpha. This repository currently contains the language
+> specification, design documents, roadmap and evaluation plans. No compiler
+> exists yet.
+
+## Goals in one paragraph
+
+- Compile like C or Go: small, cached, incremental builds with no 500 GB
+  `target/` directories.
+- Run like Rust: values stored inline, no GC, no unwinding, no hidden costs.
+- Stay memory safe without lifetime annotations in ordinary code.
+- Live inside existing ecosystems through C, WASM, Python and JS interop.
+
+## Repository layout
+
+```
+docs/
+  spec/      Normative language specification
+    core/    Core profile: the subset implemented for v0.1 (self-hosting)
+    full/    Full language: the long-term specification
+  design/    Goals, non-goals, rationale and the decision checklist
+  roadmap/   Milestones from v0.01 (hello world) to v0.1 (self-hosting) and beyond
+  evals/     Conformance, maturity, performance, compile-speed and LLM evaluations
+```
+
+## Where to start
+
+1. [`docs/design/goals.md`](docs/design/goals.md): what Andlang is trying to be.
+2. [`docs/spec/full/README.md`](docs/spec/full/README.md): the full language.
+3. [`docs/spec/core/README.md`](docs/spec/core/README.md): the v0.1 subset.
+4. [`docs/roadmap/README.md`](docs/roadmap/README.md): how we get there.
+5. [`docs/evals/README.md`](docs/evals/README.md): how we know we got there.
+
+## File extension and tools
+
+- Source files use the `.and` extension.
+- The command-line tool is `andlang`, with `andl` as a short alias.
