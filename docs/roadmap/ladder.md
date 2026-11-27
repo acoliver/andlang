@@ -1,0 +1,143 @@
+# v0.02 to v0.09: the feature ladder
+
+Each rung adds a coherent set of features to stage0, with conformance tests
+and maturity programs that must pass before moving on. The structure follows
+Nora Sandler's *Writing a C Compiler* (small, test-gated increments) and the
+feature-by-feature organization of the *Crafting Interpreters* test suite.
+
+Maturity programs are defined in
+[`../evals/maturity.md`](../evals/maturity.md) and live in
+`tests/maturity/`. Each program has expected output and is also implemented
+in C and Rust for the performance suite where marked "bench".
+
+## v0.02: integers and control
+
+**Features:** `let`, `var`, assignment and compound assignment; all integer
+types except 128-bit; `bool`; arithmetic, comparison, logical and bitwise
+operators with overflow checks; `if`/`else` as statement and expression;
+blocks as expressions; `std.process.exit`; `println` of integers via
+interpolation of a single integer (`"{x}"`, minimal formatter).
+
+**Exit criteria:**
+- Conformance: `lex.literal.int`, `types.int`, `types.int.overflow`,
+  `types.int.bits`, `types.bool`, `expr.if`, `stmt.let`, `stmt.assign`,
+  `expr.order`.
+- Overflow, division by zero and bad shifts panic with exit code 101.
+- Programs: `exit_code`, `arith_table`, `overflow_panics`.
+
+## v0.03: loops and functions
+
+**Features:** `while`, `loop` with `break value`, `for` over integer ranges,
+labels; functions with parameters and returns, recursion, named arguments;
+parameter modes (`mut` call-site marker, `take`); use-after-move checking for
+the types that exist so far; `f64` arithmetic; `const`.
+
+**Exit criteria:**
+- Conformance: `expr.loop`, `expr.jump`, `items.fn`, `own.param`,
+  `own.move` (basic), `types.float`, `items.const`.
+- Programs: `fib` (bench), `factorial`, `fizzbuzz`, `primes_sieve` (bench,
+  with fixed-size stack arrays deferred: implemented with arithmetic),
+  `collatz`, `gcd_lcm`, `ackermann` (bench).
+- First performance baseline recorded for `fib` and `ackermann` vs C and
+  Rust.
+
+## v0.04: structs
+
+**Features:** structs, tuple structs, unit structs, `copy struct`, field
+defaults, struct literals with shorthand and update syntax; `impl` blocks,
+methods with `self`/`mut self`/`take self`, associated functions; tuples
+and tuple destructuring; `static`; partial moves and definite
+initialization.
+
+**Exit criteria:**
+- Conformance: `items.struct`, `items.impl`, `types.tuple`, `own.copy`,
+  `own.move` (partial), `own.init`, `items.static`.
+- Programs: `vectors` (2D/3D vector math), `bank_account`, `nbody` (bench,
+  fixed 5 bodies as separate struct fields).
+
+## v0.05: enums and pattern matching
+
+**Features:** enums with payloads, named payload fields, C-like enums with
+tag types; `match` with all core pattern forms, guards, exhaustiveness and
+unreachable-arm warnings; `is` tests; `let ... else`; prelude `Option`,
+`Result` (as generic enums implemented specially until v0.07), `T?`, `?`
+operator, `unwrap`/`expect`.
+
+**Exit criteria:**
+- Conformance: `items.enum`, `pat.*`, `expr.match`, `expr.is`, `stmt.let`
+  (else), `types.option`, `types.result`, `expr.try`, `err.panic`.
+- Programs: `calculator` (tokenize + evaluate integer expressions from a
+  hard-coded string), `traffic_light` (state machine), `safe_divide`.
+
+## v0.06: memory and text
+
+**Features:** fixed arrays and repeat literals; slice views and slicing;
+`str` and `String` with the core methods; string interpolation with format
+specs; raw and multi-line strings; `char`; `Box[T]`; `Drop` and complete drop
+order with drop flags; `defer`; `ref`/`mut ref` bindings; borrowed returns
+and the second-class rules ([own.ref.where]); `scoped struct`.
+
+**Exit criteria:**
+- Conformance: `types.array`, `types.slice`, `types.string`,
+  `lex.literal.interp`, `std.fmt.spec`, `mem.box`, `own.drop`,
+  `stmt.defer`, `stmt.ref`, `own.ref.where`, `own.ref.return`,
+  `own.scoped`.
+- Drop-order tests print from `Drop` implementations and compare exact
+  output.
+- Programs: `reverse_words`, `caesar_cipher`, `binary_trees` (bench, uses
+  `Box`), `mandelbrot` (bench, writes PBM to stdout), `fannkuch_redux`
+  (bench).
+
+## v0.07: generics, traits and collections
+
+**Features:** generic functions, structs, enums and impls with bounds and
+`where` clauses; traits with default methods and associated types; impls
+with coherence and overlap checks; built-in `@derive`s; `List`, `Map`, `Set`
+(written in Andlang in `std/`, using `unsafe` and `extern "C"` malloc for
+storage); the iteration protocol and `for` over collections; non-escaping
+closures; `Option`/`Result` become ordinary generic library enums.
+
+**Exit criteria:**
+- Conformance: `gen.*` (core), `trait.*` (core), `trait.derive`,
+  `trait.iter`, `expr.closure` (non-escaping).
+- Programs: `generic_sort` (quicksort and mergesort over `[T: Ord]`),
+  `word_frequency` (Map), `graph_bfs` (arena + handles), `json_value`
+  (enum tree, pretty printer), `spectral_norm` (bench), `k_nucleotide`
+  (bench, Map heavy).
+
+## v0.08: real programs
+
+**Features:** modules and imports, `pub`/`pkg` visibility, packages with
+`andlang.toml` and path dependencies; `extern "C"` blocks, raw pointers,
+`unsafe`, `@repr(C)`, `@export`, `@link`; `@cfg`; `std.fs`, `std.env`,
+`std.path`, `std.process.Command`, `std.io` stdin/stdout.
+
+**Exit criteria:**
+- Conformance: `mod.*`, `pkg.manifest` (core), `items.vis`, `unsafe.*`,
+  `ffi.extern`, `ffi.fnptr`, `ffi.cstr`, `abi.layout` (`@repr(C)`),
+  `ct.cfg`.
+- Programs: `wc` (reads files from argv), `grep_lite`, `brainfuck`
+  (interpreter; bench), `json_parse` (parse a file into the v0.07 value
+  tree; bench), `call_c` (calls libm and qsort with a callback), a
+  three-module package with a path dependency.
+- Interop smoke test: export a function with `@export`, call it from a C
+  program.
+
+## v0.09: ready to self-host
+
+**Features:** complete diagnostics (all core-profile error codes, secondary
+spans, fix suggestions where defined), `--format=json`, `andlang explain`;
+`andlang test` with `@test` and `@test(should_panic)`; `@unchecked`;
+`@inline`; any remaining core-profile items in
+[`../spec/core/README.md`](../spec/core/README.md).
+
+**Exit criteria:**
+- Every core-profile rule label has at least one passing conformance test,
+  and every core error code has a compile-fail test.
+- Programs: `lox_interpreter` (tree-walking interpreter for the Lox language
+  from *Crafting Interpreters*, passing the Lox test suite's core sections),
+  `andlang_lexer` (the Andlang lexer written in Andlang, producing
+  token-for-token identical output to stage0's lexer on every file in
+  `tests/` and `std/`).
+- Stage0 compiles the full test suite in under 10 seconds on CI.
+- LLM eval baseline recorded ([`../evals/llm.md`](../evals/llm.md)).

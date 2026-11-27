@@ -6,20 +6,32 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 
 | Code | Meaning | Rule |
 |---|---|---|
+| E0001 | No `main` function in an executable package | [items.fn] |
+| E0002 | C compiler not found or failed | driver |
+| E0003 | Cannot read source file | driver |
 | E0101 | Source is not valid UTF-8 | [lex.source] |
 | E0102 | Lone carriage return | [lex.source] |
 | E0103 | Unterminated block comment | [lex.comment] |
 | E0104 | Reserved keyword used as identifier | [lex.keyword] |
 | E0105 | Integer literal out of range for its type | [lex.literal.int] |
 | E0106 | Invalid escape sequence | [lex.literal.string] |
+| E0107 | Unterminated string or character literal | [lex.literal] |
+| E0200 | Construct not yet supported by this compiler (stage0 only) | [own.staging] |
 | E0201 | Assignment used as an expression | [stmt.assign] |
+| E0203 | Unexpected token | [gram] |
 | E0202 | Chained comparison | [gram.expr] |
 | E0301 | Duplicate item name | [items.scope] |
 | E0302 | Public item exposes a less-visible type | [items.vis] |
 | E0303 | Conflicting imported name | [mod.import] |
 | E0304 | Cyclic package dependency | [mod.cycles] |
+| E0305 | Unknown name | [mod.resolve] |
+| E0306 | Name is not visible here | [items.vis] |
 | E0310 | Pattern binding used where it may not be bound | [expr.is] |
 | E0311 | Label name also names a variable in scope | [expr.loop] |
+| E0401 | Mismatched types | [types.overview] |
+| E0402 | Wrong number of arguments | [expr.call] |
+| E0403 | No such field or method | [expr.method] |
+| E0404 | Type annotation needed | [types.infer] |
 | E0410 | String indexed by integer | [types.string] |
 | E0411 | Recursive type has infinite size | [items.enum] |
 | E0420 | Lossy `as` conversion | [types.conv] |
