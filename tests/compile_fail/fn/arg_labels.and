@@ -1,0 +1,15 @@
+// spec: items.fn
+// since: v0.03
+// expect-error: E0430 at 12:10
+// expect-error: E0430 at 12:21
+// expect-error: E0430 at 13:13
+// no-other-diagnostics
+fn area(width: i64, height: i64) -> i64 {
+    width * height
+}
+
+fn main() {
+    area(height: 2, width: 3)
+    area(2, h: 3)
+    const ok = area(width: 2, height: 3)
+}

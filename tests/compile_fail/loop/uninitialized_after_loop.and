@@ -1,0 +1,21 @@
+// spec: own.init, expr.loop
+// since: v0.03
+// expect-error: E0510 at 13:15
+// no-other-diagnostics
+fn main() {
+    var x: i64
+    var i = 0
+    // `x` is assigned only if the loop body runs.
+    while i < 3 {
+        x = i
+        i += 1
+    }
+    println("{x}")
+    // Assigned before every `break`: definitely assigned after the loop.
+    var y: i64
+    loop {
+        y = 5
+        break
+    }
+    println("{y}")
+}

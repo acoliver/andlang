@@ -1,0 +1,20 @@
+// spec: types.float, types.conv
+// since: v0.03
+// expect-error: E0401 at 13:20
+// expect-error: E0401 at 14:17
+// expect-error: E0420 at 15:15
+// expect-error: E0420 at 16:15
+// expect-error: E0420 at 17:15
+// expect-error: E0405 at 18:17
+// expect-error: E0105 at 19:15
+// no-other-diagnostics
+fn main() {
+    const x: f64 = 1.5
+    const a: f64 = 1
+    const b = x + 2
+    const c = x as i64
+    const d = 16777217i64 as f64
+    const e = x as f32
+    const f = x & 1.0
+    const g = 1e400
+}

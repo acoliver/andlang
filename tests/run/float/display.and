@@ -1,0 +1,13 @@
+// spec: types.float, std.fmt.spec
+// since: v0.03
+// stdout-file: display.out
+// `{}` prints the shortest decimal that reads back as the same value, with
+// no exponent (the same output as Rust's `{}`).
+fn main() {
+    println("{1.0} {1.5} {100.0} {0.001} {123456.789}")
+    println("{1e21} {1.5e-7} {2.0e10}")
+    println("{1.7976931348623157e308}")
+    println("{5e-324}")
+    println("{3.4028235e38f32} {1e-45f32} {0.1f32}")
+    println("{-2.5} {0.30000000000000004}")
+}

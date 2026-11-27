@@ -1,0 +1,24 @@
+// spec: items.fn, expr.jump
+// since: v0.03
+// expect-error: E0401 at 10:1
+// expect-error: E0401 at 12:12
+// expect-error: E0401 at 16:5
+// expect-error: E0401 at 20:15
+// no-other-diagnostics
+fn missing() -> i64 {
+    const x = 1
+}
+fn wrong_return() -> bool {
+    return 1
+}
+
+fn wrong_tail() -> str {
+    5
+}
+
+fn bare_return() -> i64 {
+    if true { return }
+    0
+}
+
+fn main() {}

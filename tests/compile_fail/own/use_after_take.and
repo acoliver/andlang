@@ -1,0 +1,21 @@
+// spec: own.move, own.move.explicit
+// since: v0.03
+// expect-error: E0505 at 9:15
+// expect-error: E0505 at 17:15
+// no-other-diagnostics
+fn main() {
+    var a = 1
+    const b = take a
+    println("{a} {b}")
+    // Moved on one path: "maybe moved", still an error.
+    var c = 2
+    if b > 0 {
+        const d = take c
+        println("{d}")
+    }
+    var e = 3
+    println("{c} {e}")
+    // Reassignment after a move makes the variable usable again.
+    e = take e
+    println("{e}")
+}

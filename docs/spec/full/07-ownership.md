@@ -101,6 +101,14 @@ scrutinee (`match take msg { ... }`) or a `for` iterable
 
 - For copy types, borrow and take are observably the same; the compiler may
   pass copy values by value regardless of mode.
+- Inside the callee, borrow and `take` parameters are immutable bindings
+  (E0503 on assignment); rebind with `var y = x` to modify a copy. A `mut`
+  parameter can be assigned, and passed on as `mut`.
+- A `mut` argument must be a place the caller may modify: a `var` binding,
+  a `mut` parameter, or a field or element of one (E0503).
+- Within one call, a place passed as `mut` cannot be used by any other
+  argument of the same call, as `mut` or otherwise (E0601): `f(mut x, x)`
+  and `swap(mut x, mut x)` are errors.
 - The parameter mode is part of the function's type and interface.
 - `self`, `mut self` and `take self` follow the same rules.
 - A callee cannot store a borrowed parameter anywhere that outlives the call
@@ -291,6 +299,13 @@ See [pat.bind]. Matching a borrowed place never moves.
 Every place must be definitely initialized before it is read (E0510), and
 every field of a struct literal must be given or have a default (E0511).
 There are no null references and no default values.
+
+Definite initialization is computed over control flow: a place is
+initialized after a loop only if it is initialized on every path that
+leaves the loop (a `while` or `for` may run zero times; a `loop` leaves
+only through `break`). The same analysis tracks moves: `take x` leaves `x`
+uninitialized, and a use of a place moved on any path is E0505 until it is
+assigned again.
 
 ## 7.10 No implicit reference counting [own.norc] [core]
 

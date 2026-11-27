@@ -1,0 +1,21 @@
+// spec: items.const, ct.const
+// since: v0.03
+// expect-error: E1003 at 10:7
+// expect-error: E1002 at 12:17
+// expect-error: E1002 at 13:18
+// expect-error: E1004 at 15:19
+// expect-error: E0404 at 16:7
+// expect-error: E0105 at 17:19
+// no-other-diagnostics
+const A: i64 = B + 1
+const B: i64 = A * 2
+const BIG: u8 = 200 + 100
+const DIV: i32 = 1 / ZERO
+const ZERO: i32 = 0
+const CALL: i64 = f()
+const UNTYPED = 5
+const RANGE: u8 = 256
+
+fn f() -> i64 { 1 }
+
+fn main() {}

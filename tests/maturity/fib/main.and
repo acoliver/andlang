@@ -1,0 +1,16 @@
+// spec: items.fn, expr.call, expr.if
+// since: v0.03
+// stdout-file: expected.out
+// Maturity program `fib` (bench): naive doubly recursive Fibonacci, so the
+// time is dominated by calls and checked additions.
+fn fib(n: u64) -> u64 {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn main() {
+    for n in 0..15 {
+        print("{fib(n)} ")
+    }
+    println("")
+    println("fib(35) = {fib(35)}")
+}

@@ -1,0 +1,15 @@
+// spec: err.panic, items.fn
+// since: v0.03
+// stdout: start\n
+// stderr: panic: stack overflow\n
+// exit: 101
+// Unbounded recursion is a panic, not a crash ([err.panic]).
+fn down(n: u64) -> u64 {
+    if n == 0 { return 0 }
+    down(n + 1) + 1
+}
+
+fn main() {
+    println("start")
+    println("{down(1)}")
+}

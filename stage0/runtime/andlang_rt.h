@@ -5,6 +5,12 @@
 #ifndef ANDLANG_RT_H
 #define ANDLANG_RT_H
 
+/* POSIX (sigaltstack, sigaction) under -std=c11. */
+#if !defined(_WIN32) && !defined(_XOPEN_SOURCE)
+#define _XOPEN_SOURCE 700
+#endif
+
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -30,6 +36,20 @@ typedef struct {
 
 #define AND_STDOUT 1
 #define AND_STDERR 2
+
+#if !defined(_WIN32)
+#include <signal.h>
+#include <sys/resource.h>
+#include <unistd.h>
+/* Set while the runtime is inside stdio, so the stack-overflow handler
+ * knows whether flushing stdout is safe. */
+static volatile sig_atomic_t and_in_io = 0;
+#define AND_IO_BEGIN() (and_in_io = 1)
+#define AND_IO_END() (and_in_io = 0)
+#else
+#define AND_IO_BEGIN() ((void)0)
+#define AND_IO_END() ((void)0)
+#endif
 
 static AND_NORETURN AND_COLD AND_UNUSED void and_io_panic(const char *what) {
     /* No source location: the failure is in the runtime's own I/O. */
@@ -69,7 +89,11 @@ static AND_UNUSED FILE *and_stream(int s) { return s == AND_STDERR ? stderr : st
 static AND_UNUSED void and_begin_stderr(void) { fflush(stdout); }
 
 static AND_UNUSED void and_write_bytes(int s, const void *p, size_t n) {
-    if (n != 0 && fwrite(p, 1, n, and_stream(s)) != n) and_io_panic(s == AND_STDERR ? "stderr" : "stdout");
+    if (n == 0) return;
+    AND_IO_BEGIN();
+    size_t w = fwrite(p, 1, n, and_stream(s));
+    AND_IO_END();
+    if (w != n) and_io_panic(s == AND_STDERR ? "stderr" : "stdout");
 }
 
 static AND_UNUSED void and_write_str(int s, and_str v) { and_write_bytes(s, v.ptr, v.len); }
@@ -100,6 +124,54 @@ static AND_UNUSED void and_write_i64(int s, int64_t v) {
         and_write_u64(s, (uint64_t)v);
     }
 }
+
+/* Display of floats ([std.fmt.spec], same as Rust's `{}`): the shortest
+ * decimal digits that convert back to the same value, written positionally
+ * (never with an exponent); "NaN", "inf", "-inf"; "-0" for negative zero.
+ * snprintf and strtod/strtof are correctly rounded on every supported libc,
+ * so trying increasing precisions finds the shortest round-tripping
+ * digits. */
+static AND_UNUSED void and_write_float_digits(int s, double v, int max_digits, bool is_f32) {
+    if (isnan(v)) { and_write_bytes(s, "NaN", 3); return; }
+    if (isinf(v)) {
+        if (v < 0) and_write_bytes(s, "-inf", 4);
+        else and_write_bytes(s, "inf", 3);
+        return;
+    }
+    char buf[40];
+    for (int prec = 0; prec < max_digits; prec++) {
+        snprintf(buf, sizeof buf, "%.*e", prec, v);
+        if (is_f32 ? strtof(buf, NULL) == (float)v : strtod(buf, NULL) == v) break;
+    }
+    /* buf is [-]d[.ddd]e[+-]xx: split into sign, digits and exponent. */
+    const char *p = buf;
+    bool neg = false;
+    if (*p == '-') { neg = true; p++; }
+    char digits[24];
+    int nd = 0;
+    while (*p != 'e') {
+        if (*p != '.') digits[nd++] = *p;
+        p++;
+    }
+    int exp = atoi(p + 1);
+    while (nd > 1 && digits[nd - 1] == '0') nd--; /* "1.50e0" -> "15" */
+    if (neg) and_write_bytes(s, "-", 1);
+    if (exp < 0) {
+        and_write_bytes(s, "0.", 2);
+        for (int i = 0; i < -exp - 1; i++) and_write_bytes(s, "0", 1);
+        and_write_bytes(s, digits, (size_t)nd);
+    } else if (exp >= nd - 1) {
+        and_write_bytes(s, digits, (size_t)nd);
+        for (int i = 0; i < exp - (nd - 1); i++) and_write_bytes(s, "0", 1);
+    } else {
+        and_write_bytes(s, digits, (size_t)exp + 1);
+        and_write_bytes(s, ".", 1);
+        and_write_bytes(s, digits + exp + 1, (size_t)(nd - exp - 1));
+    }
+}
+
+static AND_UNUSED void and_write_f64(int s, double v) { and_write_float_digits(s, v, 17, false); }
+static AND_UNUSED void and_write_f32(int s, float v) { and_write_float_digits(s, (double)v, 9, true); }
 
 /* ---- Strings --------------------------------------------------------- */
 
@@ -189,6 +261,84 @@ AND_INT_OPS(u64, uint64_t, 0, 0, 64)
 AND_INT_OPS(usize, size_t, 0, 0, sizeof(size_t) * 8)
 
 #undef AND_INT_OPS
+
+/* `as!` from a float to an integer: truncate toward zero, saturate at the
+ * limits, NaN to 0 ([types.conv]). Comparisons use powers of two, which are
+ * exact in double, so no out-of-range conversion (undefined in C) happens. */
+#define AND_F2I(S, T, SIGNED, BITS)                                                \
+    static AND_UNUSED T and_f2i_##S(double x) {                                    \
+        if (x != x) return 0;                                                      \
+        if (SIGNED) {                                                              \
+            double lim = ldexp(1.0, (BITS) - 1);                                   \
+            if (x <= -lim) return (T)((uint64_t)1 << ((BITS) - 1)); /* MIN */     \
+            if (x >= lim) return (T)(((uint64_t)1 << ((BITS) - 1)) - 1); /* MAX */ \
+        } else {                                                                   \
+            if (x <= -1.0) return 0;                                               \
+            if (x >= ldexp(1.0, (BITS))) return (T)~(T)0;                          \
+        }                                                                          \
+        return (T)x;                                                               \
+    }
+
+AND_F2I(i8, int8_t, 1, 8)
+AND_F2I(i16, int16_t, 1, 16)
+AND_F2I(i32, int32_t, 1, 32)
+AND_F2I(i64, int64_t, 1, 64)
+AND_F2I(isize, ptrdiff_t, 1, (int)(sizeof(ptrdiff_t) * 8))
+AND_F2I(u8, uint8_t, 0, 8)
+AND_F2I(u16, uint16_t, 0, 16)
+AND_F2I(u32, uint32_t, 0, 32)
+AND_F2I(u64, uint64_t, 0, 64)
+AND_F2I(usize, size_t, 0, (int)(sizeof(size_t) * 8))
+#undef AND_F2I
+
+/* ---- Stack overflow ([err.panic]) -------------------------------------
+ * Overflowing the stack is a panic: "panic: stack overflow", exit 101. The
+ * guard-page fault is caught on an alternate signal stack. A fault outside
+ * the main stack's range is not a stack overflow (that cannot happen in
+ * safe code) and gets the default signal behavior. */
+#if !defined(_WIN32)
+static char *and_stack_top;
+static rlim_t and_stack_limit;
+static char and_altstack[1 << 16];
+
+static void and_fault_handler(int sig, siginfo_t *info, void *ctx) {
+    (void)ctx;
+    char *addr = (char *)info->si_addr;
+    rlim_t lim = and_stack_limit == RLIM_INFINITY ? (rlim_t)1 << 40 : and_stack_limit;
+    bool on_stack = addr <= and_stack_top && (size_t)(and_stack_top - addr) <= (size_t)lim + ((size_t)1 << 20);
+    if (!on_stack) {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+    /* Flushing stdio is only safe if the overflow did not happen inside it. */
+    if (!and_in_io) fflush(stdout);
+    static const char msg[] = "panic: stack overflow\n";
+    if (write(2, msg, sizeof msg - 1) < 0) { /* nothing more can be done */ }
+    _exit(101);
+}
+
+static AND_UNUSED void and_runtime_init(void) {
+    char here;
+    and_stack_top = &here;
+    struct rlimit rl;
+    and_stack_limit = getrlimit(RLIMIT_STACK, &rl) == 0 ? rl.rlim_cur : (rlim_t)8 << 20;
+    stack_t ss;
+    memset(&ss, 0, sizeof ss);
+    ss.ss_sp = and_altstack;
+    ss.ss_size = sizeof and_altstack;
+    if (sigaltstack(&ss, NULL) != 0) return;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = and_fault_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+}
+#else
+static AND_UNUSED void and_runtime_init(void) {}
+#endif
 #undef AND_LOC
 
 #endif /* ANDLANG_RT_H */

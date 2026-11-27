@@ -56,6 +56,12 @@ otherwise, and flushed at normal exit.
 `align` is `<`, `>` or `^`; `type` is empty (Display), `?` (Debug), `x`/`X`
 (hex), `o`, `b`, `e` (exponent). Same meaning as Rust's format specs.
 
+`{x}` (Display) of a float prints the shortest decimal digits that read
+back as the same value, positionally, never in exponent form: `0.1 + 0.2`
+prints `0.30000000000000004`, `1e21` prints `1000000000000000000000`,
+`100.0` prints `100`, `-0.0` prints `-0`, and the special values print
+`inf`, `-inf` and `NaN`. This is exactly Rust's `{}` output.
+
 ## 16.4 Determinism [std.determinism] [core]
 
 - `Map` and `Set` iterate in insertion order, so program output does not

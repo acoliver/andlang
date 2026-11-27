@@ -47,7 +47,12 @@ pub fn clamp(x: i64, lo: i64, hi: i64) -> i64 {
   builder structs. **No default arguments.**
 - Named arguments: any argument may be labeled with the parameter name,
   `connect(host: "a", port: 80)`. Labels must match and must be in order
-  (E0430).
+  (E0430); labeled and unlabeled arguments may be mixed
+  (`clamp(x, lo: 0, hi: 9)`).
+- A body that ends in an expression without `;` returns that value; a
+  function returning `T` other than `()` whose body can reach its end
+  without a value is an error (E0401). Functions may call each other in any
+  order, including mutual recursion.
 - `main` is the program entry point. It has signature `fn main()` or
   `fn main() -> Result[(), E]` where `E: Display`. Returning `Err(e)` prints
   `e` to stderr and exits with status 1.
@@ -134,8 +139,9 @@ impl Point {
 ## 4.7 Constants [items.const] [core]
 
 At module level (or in an `impl` or `trait`), `const NAME: T = expr`
-declares a compile-time constant. The type is required and the initializer
-is evaluated at compile time ([ct.const]). Each use of a constant is a fresh
+declares a compile-time constant. The type is required (E0404) and the
+initializer is evaluated at compile time ([ct.const]). Constants may refer
+to each other in any order. Each use of a constant is a fresh
 copy of the value; the type must be copy or the constant must be used only
 by borrow.
 

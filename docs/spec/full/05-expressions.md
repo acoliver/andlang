@@ -187,8 +187,17 @@ outer: for row in grid {
 }
 ```
 
-- `loop` is an expression; its value is the value of `break expr`. `while`
-  and `for` have type `()` and their `break` takes no value.
+- `loop` is an expression; its value is the value of `break expr`; every
+  `break` of one `loop` gives the same type, and `break` alone gives `()`.
+  A `loop` with no `break` has type `Never`. `while` and `for` have type
+  `()` and their `break` takes no value (E0441).
+- A loop body has type `()`: a body ending in a value is an error (E0401);
+  end it with `;`.
+- `for i in a..b` and `for i in a..=b` over integers: both bounds are
+  evaluated once, before the first iteration. The range is empty if
+  `a >= b` (`a > b` for `..=`). `i` is a new `const` binding in each
+  iteration. Iterating up to the type's maximum (`0u8..=255`) does not
+  overflow.
 - Labels are identifiers followed by `:` before the loop. `break label` and
   `continue label` refer to the label. If a label and a variable share a
   name in scope, `break name` is an error (E0311).
@@ -205,6 +214,10 @@ outer: for row in grid {
 ## 5.15 `return`, `break`, `continue` [expr.jump] [core]
 
 All three have type `Never`. `return` without a value returns `()`.
+`break` and `continue` outside a loop are an error (E0442). An operand
+(`return x`, `break x`, or a label) must start on the same line as the
+keyword. `break name` refers to a label only if an enclosing loop has the
+label `name`; otherwise `name` is the value being broken out with.
 
 ## 5.16 `?` propagation [expr.try] [core]
 

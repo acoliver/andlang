@@ -1,0 +1,19 @@
+// spec: items.fn, expr.call
+// since: v0.03
+// stdout-file: expected.out
+// Maturity program `ackermann` (bench): deep, non-primitive recursion.
+fn ack(m: u64, n: u64) -> u64 {
+    if m == 0 { return n + 1 }
+    if n == 0 { return ack(m - 1, 1) }
+    ack(m - 1, ack(m, n - 1))
+}
+
+fn main() {
+    for m in 0u64..=3 {
+        for n in 0u64..=4 {
+            print("{ack(m, n)} ")
+        }
+        println("")
+    }
+    println("ack(3, 10) = {ack(3, 10)}")
+}

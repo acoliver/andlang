@@ -1,0 +1,28 @@
+// spec: expr.loop, items.fn
+// since: v0.03
+// stdout-file: expected.out
+// Maturity program `collatz`: the longest Collatz chain starting below a
+// limit.
+fn steps(start: u64) -> u32 {
+    var n = start
+    var count: u32 = 0
+    while n != 1 {
+        n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 }
+        count += 1
+    }
+    count
+}
+
+fn main() {
+    println("steps(27) = {steps(27)}")
+    var best: u64 = 1
+    var best_steps: u32 = 0
+    for start in 1u64..100000 {
+        const s = steps(start)
+        if s > best_steps {
+            best = start
+            best_steps = s
+        }
+    }
+    println("longest below 100000: {best} ({best_steps} steps)")
+}

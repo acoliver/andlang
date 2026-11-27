@@ -47,6 +47,20 @@ the types that exist so far; `f64` arithmetic; `const`.
 - First performance baseline recorded for `fib` and `ackermann` vs C and
   Rust.
 
+**Status: done** (stage0). 91 conformance tests including the seven
+programs, all passing; also clean with the generated C under
+AddressSanitizer and UndefinedBehaviorSanitizer. Baseline in
+[`../evals/results/v0.03-baseline.md`](../evals/results/v0.03-baseline.md)
+(`count_primes` added): parity with Rust built with overflow checks,
+1.05× geomean vs release Rust. Notes:
+- `f32` is implemented along with `f64`; float display matches Rust's `{}`.
+- Use-after-move is checked for `take x` on `var` bindings, the only move
+  of a copy type; moves of non-copy values arrive with them (v0.04).
+- Exclusivity is checked within one call (`f(mut x, x)` is E0601); the
+  general checker is still planned for v0.2 (D003).
+- Unbounded recursion panics with `panic: stack overflow` (guard page plus
+  an alternate signal stack, POSIX only for now).
+
 ## v0.04: structs
 
 **Features:** structs, tuple structs, unit structs, `copy struct`, field

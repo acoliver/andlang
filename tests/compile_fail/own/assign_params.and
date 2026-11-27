@@ -1,0 +1,13 @@
+// spec: own.param, stmt.assign
+// since: v0.03
+// expect-error: E0503 at 7:5
+// expect-error: E0503 at 10:5
+// no-other-diagnostics
+fn borrowed(x: i64) {
+    x = 1
+}
+fn taken(take x: i64) {
+    x += 1
+}
+
+fn main() {}

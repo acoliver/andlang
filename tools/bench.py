@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Performance suite runner (docs/evals/performance.md).
+
+For each benchmark directory under tests/maturity that has main.and, main.c
+and main.rs, builds all three, checks that their stdout is byte-identical,
+and times them with hyperfine. Writes a Markdown report.
+
+Builds:
+  andlang  `andlang build --release` (stage0: C at -O2, overflow checks on)
+  c        `cc -O2`
+  rust     `rustc -C opt-level=3 -C codegen-units=1 -C panic=abort`
+           (the suite's settings; release Rust does not check overflow)
+  rust-oc  the same with `-C overflow-checks=on`, which matches Andlang's
+           semantics (decision D008); informational
+
+Usage: tools/bench.py [--andlang PATH] [--out FILE] [--runs N] [names...]
+"""
+
+import argparse
+import json
+import math
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MATURITY = os.path.join(ROOT, "tests", "maturity")
+
+VARIANTS = ["andlang", "c", "rust", "rust-oc"]
+
+
+def run(cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if r.returncode != 0:
+        sys.exit(f"command failed: {' '.join(cmd)}\n{r.stdout}{r.stderr}")
+    return r.stdout
+
+
+def tool_version(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True).stdout.splitlines()[0].strip()
+    except (OSError, IndexError):
+        return "unknown"
+
+
+def build(name, andlang, outdir):
+    src = os.path.join(MATURITY, name)
+    exes = {v: os.path.join(outdir, f"{name}-{v}") for v in VARIANTS}
+    run([andlang, "build", "--release", os.path.join(src, "main.and"), "-o", exes["andlang"]])
+    run(["cc", "-O2", os.path.join(src, "main.c"), "-o", exes["c"]])
+    rust = ["rustc", "--edition=2021", "-C", "opt-level=3", "-C", "codegen-units=1", "-C", "panic=abort"]
+    run(rust + [os.path.join(src, "main.rs"), "-o", exes["rust"]])
+    run(rust + ["-C", "overflow-checks=on", os.path.join(src, "main.rs"), "-o", exes["rust-oc"]])
+    return exes
+
+
+def check_outputs(name, exes):
+    expected = open(os.path.join(MATURITY, name, "expected.out")).read()
+    for v, exe in exes.items():
+        out = run([exe])
+        if out != expected:
+            sys.exit(f"{name}: {v} output differs from expected.out")
+
+
+def time_all(exes, runs):
+    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as f:
+        path = f.name
+    cmd = ["hyperfine", "-N", "--warmup", "3", "--runs", str(runs), "--export-json", path]
+    for v in VARIANTS:
+        cmd += ["-n", v, exes[v]]
+    run(cmd)
+    data = json.load(open(path))
+    os.unlink(path)
+    return {r["command"]: r for r in data["results"]}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--andlang", default=os.path.join(ROOT, "target", "release", "andlang"))
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--runs", type=int, default=20)
+    ap.add_argument("names", nargs="*")
+    a = ap.parse_args()
+    if not shutil.which("hyperfine"):
+        sys.exit("hyperfine is required")
+    names = a.names or sorted(
+        d for d in os.listdir(MATURITY)
+        if all(os.path.exists(os.path.join(MATURITY, d, f)) for f in ("main.and", "main.c", "main.rs"))
+    )
+    rows = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in names:
+            exes = build(name, a.andlang, tmp)
+            check_outputs(name, exes)
+            res = time_all(exes, a.runs)
+            sizes = {v: os.path.getsize(exes[v]) for v in VARIANTS}
+            rows.append((name, res, sizes))
+            print(f"{name}: " + ", ".join(f"{v} {res[v]['mean'] * 1000:.1f} ms" for v in VARIANTS), file=sys.stderr)
+
+    lines = []
+    lines.append(f"Machine: {platform.machine()} {platform.system()} {platform.release()}")
+    lines.append(f"Compilers: `{tool_version(['cc', '--version'])}`; `{tool_version(['rustc', '--version'])}`")
+    lines.append("")
+    lines.append("Mean wall time (± standard deviation) over the runs, in milliseconds.")
+    lines.append("Ratios are Andlang's time divided by the other's.")
+    lines.append("")
+    lines.append("| Benchmark | Andlang | C | Rust | Rust + overflow checks | vs C | vs Rust | vs Rust + checks |")
+    lines.append("|---|---|---|---|---|---|---|---|")
+    ratios = {"c": [], "rust": [], "rust-oc": []}
+    for name, res, _ in rows:
+        cells = [f"{res[v]['mean'] * 1000:.1f} ± {res[v]['stddev'] * 1000:.1f}" for v in VARIANTS]
+        rs = []
+        for v in ("c", "rust", "rust-oc"):
+            r = res["andlang"]["mean"] / res[v]["mean"]
+            ratios[v].append(r)
+            rs.append(f"{r:.2f}×")
+        lines.append(f"| `{name}` | " + " | ".join(cells + rs) + " |")
+    geo = {v: math.exp(sum(map(math.log, rs)) / len(rs)) for v, rs in ratios.items() if rs}
+    lines.append(
+        "| **geomean** | | | | | " + " | ".join(f"**{geo[v]:.2f}×**" for v in ("c", "rust", "rust-oc")) + " |"
+    )
+    lines.append("")
+    lines.append("Binary sizes (bytes):")
+    lines.append("")
+    lines.append("| Benchmark | Andlang | C | Rust | Rust + overflow checks |")
+    lines.append("|---|---|---|---|---|")
+    for name, _, sizes in rows:
+        lines.append(f"| `{name}` | " + " | ".join(str(sizes[v]) for v in VARIANTS) + " |")
+    report = "\n".join(lines) + "\n"
+    if a.out:
+        open(a.out, "w").write(report)
+    print(report)
+
+
+if __name__ == "__main__":
+    main()

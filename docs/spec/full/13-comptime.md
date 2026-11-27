@@ -16,6 +16,11 @@ values and field defaults are constant expressions.
   and struct, tuple, array and enum construction from constant operands.
 - **[full]** It may also call any function that is comptime-evaluable
   ([ct.fn]).
+- Evaluation has the same semantics as at run time: an operation that
+  would panic at run time (overflow, division by zero, a bad shift) is a
+  compile error (E1002); float results are bit-identical to run-time
+  results. A constant that depends on itself is E1003; anything else that
+  is not a constant expression is E1004.
 
 ## 13.2 `comptime` functions and blocks [ct.fn] [full]
 

@@ -1,0 +1,16 @@
+// spec: items.const, ct.const
+// since: v0.03
+// stdout: 1024 1023 true 86400 2.5 hello\n
+// Constants are visible throughout the module, in any order, and may use
+// other constants ([items.const], [ct.const]).
+const MASK: u32 = SIZE - 1
+const SIZE: u32 = 1 << 10
+const BIG: bool = SIZE > 1000 && MASK % 2 == 1
+const SECONDS_PER_DAY: i64 = 24 * MINUTE * 60
+const MINUTE: i64 = 60
+const RATIO: f64 = 5.0 / 2.0
+const GREETING: str = "hello"
+
+fn main() {
+    println("{SIZE} {MASK} {BIG} {SECONDS_PER_DAY} {RATIO} {GREETING}")
+}

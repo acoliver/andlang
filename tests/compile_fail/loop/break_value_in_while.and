@@ -1,0 +1,13 @@
+// spec: expr.loop
+// since: v0.03
+// expect-error: E0441 at 8:9
+// expect-error: E0441 at 11:9
+// no-other-diagnostics
+fn main() {
+    while true {
+        break 5
+    }
+    for _ in 0..3 {
+        break true
+    }
+}

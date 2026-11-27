@@ -40,6 +40,8 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0420 | Lossy `as` conversion | [types.conv] |
 | E0430 | Argument label does not match parameter | [items.fn] |
 | E0440 | Condition is not `bool` | [expr.if] |
+| E0441 | `break` with a value outside `loop` (`while` and `for` have type `()`) | [expr.loop] |
+| E0442 | `break` or `continue` outside of a loop | [expr.jump] |
 | E0450 | `?` used in a function with an incompatible return type | [expr.try] |
 | E0460 | `return`/`break`/`continue` out of a `defer` block | [stmt.defer] |
 | E0501 | `copy` type has a non-copy field | [items.struct] |
@@ -84,6 +86,9 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0950 | Invalid inline assembly operand or option | [hw.asm] |
 | E0960 | `@stable` ABI breaking change without a version bump | [abi.stable] |
 | E1001 | Compile-time evaluation exceeded its step budget | [ct.limits] |
+| E1002 | Evaluating a constant would panic (overflow, division by zero, bad shift) | [ct.const] |
+| E1003 | A constant depends on itself | [ct.const] |
+| E1004 | Not a constant expression | [ct.const] |
 
 | Warning | Meaning | Rule |
 |---|---|---|

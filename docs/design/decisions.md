@@ -75,6 +75,10 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 - **Revisit if:** the performance suite shows overflow checks cost more than
   2% geometric mean after optimization. Rust wraps in release; this is a
   deliberate divergence to be measured.
+- **Data so far:** v0.03 baseline (`docs/evals/results/v0.03-baseline.md`):
+  on three call-heavy micro benchmarks, overflow checks cost about 5%
+  geomean (all from `fib`, 1.30×). Not yet the measurement named above,
+  which needs suite groups A and B.
 
 ## D009. Import cycles allowed within a package, forbidden between packages
 

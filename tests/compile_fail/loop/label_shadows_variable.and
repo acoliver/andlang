@@ -1,0 +1,12 @@
+// spec: expr.loop
+// since: v0.03
+// expect-error: E0311 at 9:19
+// no-other-diagnostics
+fn main() {
+    outer: loop {
+        const outer = 1
+        if outer == 1 {
+            break outer
+        }
+    }
+}

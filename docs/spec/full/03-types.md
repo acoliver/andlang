@@ -71,7 +71,12 @@ Logical NOT on `bool` is `!`.
 `f32` and `f64` are IEEE 754 binary32 and binary64. Arithmetic follows IEEE
 754 with round-to-nearest-even; no fast-math reassociation is permitted
 unless requested with `@fast_math` ([attr.fast_math], full). Division by zero
-yields infinity or NaN; it does not panic. `==` on floats is IEEE equality
+yields infinity or NaN; it does not panic. Each operation rounds once:
+compilers may not fuse `a * b + c` into a single fused multiply-add, so
+results are bit-identical on every target (explicit `fma` is in
+`std.math`). `%` is the IEEE `fmod` remainder (the sign of the dividend).
+A float literal is rounded once, directly from its decimal digits, to its
+type; a literal too large for its type (`1e400`) is an error (E0105). `==` on floats is IEEE equality
 (`NaN != NaN`); floats implement `PartialEq` and `PartialOrd` but not `Eq`,
 `Ord` or `Hash`.
 
@@ -211,6 +216,14 @@ Explicit numeric conversions:
   directly (`65535 as u16` is a `u16` literal), rather than defaulting to
   `i64` first.
 - `as!` between integers keeps the low bits (two's complement wrapping).
+- Integer to float is lossless if every value of the source type is exact
+  in the target: `i32`/`u32` to `f64`, `i16`/`u16` and smaller to `f32`.
+  `f32 as f64` is lossless; `f64` to `f32` and float to integer need `as!`.
+- `as!` from a float to an integer truncates toward zero and saturates at
+  the target's limits; NaN converts to 0 (`300.7 as! u8 == 255`,
+  `-1.0 as! u8 == 0`). `as!` to a float rounds to the nearest value.
+- An integer literal is not a float: `const x: f64 = 1` is a mismatch
+  (E0401); write `1.0`. An unsuffixed float literal defaults to `f64`.
 
 Other conversions use the `From`/`Into` traits ([std.modules]).
 

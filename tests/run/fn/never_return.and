@@ -1,0 +1,18 @@
+// spec: items.fn, types.never, err.exit
+// since: v0.03
+// stdout: checking 5\n
+// exit: 4
+fn fail(code: i32) -> Never {
+    std.process.exit(code)
+}
+
+fn check(n: i64) -> i64 {
+    println("checking {n}")
+    // `fail` has type `Never`, so it fits where an `i64` is expected.
+    if n > 3 { fail(4) } else { n }
+}
+
+fn main() {
+    const r = check(5)
+    println("unreachable {r}")
+}

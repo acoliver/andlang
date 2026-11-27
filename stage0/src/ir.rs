@@ -2,7 +2,7 @@
 //! source location. This grows into the core language of [sem.core]
 //! (monomorphized, explicit drops and checks) over the following milestones.
 
-pub use crate::ast::{BinOp, UnOp};
+pub use crate::ast::{BinOp, ParamMode, UnOp};
 use crate::source::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -88,6 +88,13 @@ impl IntTy {
         }
     }
 
+    /// Every value of this type is exactly representable in `f`.
+    pub fn converts_losslessly_to_float(self, f: FloatTy) -> bool {
+        let (lo, hi) = self.widest_range();
+        let limit = 1i128 << f.mantissa_digits();
+        -limit <= lo && hi <= limit
+    }
+
     /// Range of values representable on every supported target (pointer
     /// width 32 or 64 bits).
     fn portable_range(self) -> (i128, i128) {
@@ -116,8 +123,33 @@ impl IntTy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FloatTy {
+    F32,
+    F64,
+}
+
+impl FloatTy {
+    pub fn name(self) -> &'static str {
+        match self {
+            FloatTy::F32 => "f32",
+            FloatTy::F64 => "f64",
+        }
+    }
+
+    /// Number of significand bits including the implicit bit: integers up
+    /// to 2^digits are exactly representable.
+    pub fn mantissa_digits(self) -> u32 {
+        match self {
+            FloatTy::F32 => 24,
+            FloatTy::F64 => 53,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int(IntTy),
+    Float(FloatTy),
     Bool,
     Str,
     Unit,
@@ -133,6 +165,7 @@ impl Ty {
     pub fn name(self) -> &'static str {
         match self {
             Ty::Int(t) => t.name(),
+            Ty::Float(t) => t.name(),
             Ty::Bool => "bool",
             Ty::Str => "str",
             Ty::Unit => "()",
@@ -173,13 +206,26 @@ impl Builtin {
 
 pub type LocalId = usize;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+    /// `const` binding (also the variable of a `for` loop).
+    Const,
+    /// `var` binding.
+    Var,
+    /// Function parameter with its mode. `mut` parameters are passed by
+    /// reference.
+    Param(ParamMode),
+}
+
 #[derive(Debug)]
 pub struct Local {
     pub name: String,
     pub ty: Ty,
+    pub kind: LocalKind,
+    pub decl: Span,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Loc {
     pub span: Span,
     pub line: u32,
@@ -203,28 +249,62 @@ pub enum FmtPart {
 pub enum Conversion {
     /// Value-preserving (checked at compile time).
     Lossless,
-    /// Truncating / wrapping (`as!`).
+    /// `as!`: integers wrap, floats to integers saturate (NaN to 0),
+    /// everything else rounds to nearest.
     Wrapping,
 }
 
 #[derive(Debug)]
+pub enum CallArg {
+    /// Passed by value (borrow and `take` parameters of copy types).
+    Value(Expr),
+    /// `mut x`: exclusive borrow of a local.
+    Mut(LocalId, Loc),
+}
+
+/// Identifies a loop within its function, for `break`/`continue` targets.
+pub type LoopId = usize;
+
+#[derive(Debug)]
 pub enum ExprKind {
     Int(i128),
+    /// For `f32`, the value is exactly representable as `f32`.
+    Float(f64),
+    /// An unsuffixed float literal whose type is not known yet. Only exists
+    /// during checking: it is parsed for its final type (rounding once,
+    /// directly from the decimal text) before the IR leaves the checker.
+    FloatLit(String),
     Bool(bool),
     Str(String),
     Unit,
     Local(LocalId),
+    /// `take x`: read the local and leave it uninitialized.
+    Take(LocalId),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Convert(Conversion, Box<Expr>),
     If(Box<Expr>, Block, Option<Block>),
     Block(Block),
-    /// Call a user function (index into `Program::fns`) with no arguments.
-    Call(usize),
+    /// Call a user function (index into `Program::fns`).
+    Call(usize, Vec<CallArg>),
     /// A printing built-in with its (already formatted) pieces.
     Print(Builtin, Vec<FmtPart>),
     /// `std.process.exit(code)`.
     Exit(Box<Expr>),
+    Loop(LoopId, Block),
+    While(LoopId, Box<Expr>, Block),
+    /// `for var in start..end` (or `..=` if inclusive).
+    For {
+        id: LoopId,
+        var: LocalId,
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
+        body: Block,
+    },
+    Break(LoopId, Option<Box<Expr>>),
+    Continue(LoopId),
+    Return(Option<Box<Expr>>),
 }
 
 #[derive(Debug)]
@@ -247,8 +327,13 @@ pub struct Block {
 #[derive(Debug)]
 pub struct Function {
     pub name: String,
+    /// Parameters, in order; each is a local.
+    pub params: Vec<LocalId>,
+    pub ret: Ty,
     pub locals: Vec<Local>,
     pub body: Block,
+    /// Number of loops (loop ids are `0..loops`).
+    pub loops: usize,
 }
 
 #[derive(Debug)]

@@ -57,6 +57,9 @@ On panic the runtime:
 
 Destructors and `defer` blocks do **not** run. Panics cannot be caught.
 
+A stack overflow prints `panic: stack overflow` with no location (the
+faulting frame is not reliably known) and exits with 101.
+
 ## 10.3 Process exit [err.exit] [core]
 
 - Returning from `main` normally exits with status 0 after destroying

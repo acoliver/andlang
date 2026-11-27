@@ -1,0 +1,13 @@
+// spec: types.int.overflow, expr.loop
+// since: v0.03
+// stdout: 64\n128\n
+// stderr: panic: attempt to multiply with overflow\n  at for_body_overflow.and:10:9\n
+// exit: 101
+fn main() {
+    var x: u8 = 1
+    for _ in 0..10 {
+        // 128 * 2 overflows u8 on the eighth iteration.
+        x *= 2
+        if x >= 64 { println("{x}") }
+    }
+}

@@ -1,0 +1,14 @@
+// spec: expr.loop
+// since: v0.03
+// expect-error: E0401 at 11:27
+// expect-error: E0401 at 13:14
+// no-other-diagnostics
+fn main() {
+    var i = 0
+    const x = loop {
+        i += 1
+        if i == 3 { break "three" }
+        if i == 5 { break 5 }
+    }
+    for i in 0..true {}
+}

@@ -1,0 +1,9 @@
+// spec: expr.jump
+// since: v0.03
+// expect-error: E0442 at 7:5
+// expect-error: E0442 at 8:15
+// no-other-diagnostics
+fn main() {
+    break
+    if true { continue }
+}

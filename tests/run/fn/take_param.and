@@ -1,0 +1,21 @@
+// spec: own.param, own.move, own.move.explicit
+// since: v0.03
+// stdout: 10 10\n5\n8\n
+// For copy types, `take` and borrow parameters behave the same
+// ([own.param]).
+fn consume(take x: i64) -> i64 {
+    x * 2
+}
+
+fn main() {
+    const v = 5
+    // `v` is copy, so it is still usable after being passed to `take`.
+    println("{consume(v)} {consume(v)}")
+    // `take` on a `var` moves the value out; the variable can be assigned
+    // again and used afterwards.
+    var w = 5
+    const moved = take w
+    println("{moved}")
+    w = 8
+    println("{w}")
+}

@@ -31,6 +31,15 @@ pub struct Item {
 #[derive(Debug)]
 pub enum ItemKind {
     Fn(FnDecl),
+    Const(ConstDecl),
+}
+
+/// Module-level `const NAME: T = expr` ([items.const]).
+#[derive(Debug)]
+pub struct ConstDecl {
+    pub name: Ident,
+    pub ty: Option<TypeExpr>,
+    pub value: Expr,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +197,10 @@ pub enum ExprKind {
         digits: String,
         suffix: Option<String>,
     },
+    Float {
+        text: String,
+        suffix: Option<String>,
+    },
     Bool(bool),
     /// A string literal. One `Text` piece and no interpolation for plain
     /// literals.
@@ -225,4 +238,36 @@ pub enum ExprKind {
         else_: Option<Box<Expr>>,
     },
     Block(Block),
+    Loop {
+        label: Option<Ident>,
+        body: Block,
+    },
+    While {
+        label: Option<Ident>,
+        cond: Box<Expr>,
+        body: Block,
+    },
+    /// `for var in iter { body }`; `var` is None for `_`.
+    For {
+        label: Option<Ident>,
+        var: Option<Ident>,
+        iter: Box<Expr>,
+        body: Block,
+    },
+    /// `a..b` / `a..=b` (both ends required in stage0).
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
+    },
+    Break {
+        label: Option<Ident>,
+        value: Option<Box<Expr>>,
+    },
+    Continue {
+        label: Option<Ident>,
+    },
+    Return(Option<Box<Expr>>),
+    /// `take place`: explicit move ([own.move.explicit]).
+    Take(Box<Expr>),
 }

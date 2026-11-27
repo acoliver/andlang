@@ -1,0 +1,21 @@
+// spec: own.param, expr.call
+// since: v0.03
+// expect-error: E0504 at 17:9
+// expect-error: E0504 at 18:14
+// expect-error: E0503 at 19:13
+// expect-error: E0503 at 20:13
+// no-other-diagnostics
+fn inc(mut x: i64) {
+    x += 1
+}
+
+fn show(x: i64) {}
+
+fn main() {
+    var a = 1
+    const b = 2
+    inc(a)
+    show(mut a)
+    inc(mut b)
+    inc(mut main)
+}

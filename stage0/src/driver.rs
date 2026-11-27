@@ -3,7 +3,7 @@
 
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::source::{SourceFile, Span};
-use crate::{check, emit_c, lexer, parser};
+use crate::{check, emit_c, flow, lexer, parser};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -63,8 +63,15 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| file.display_path.clone());
-    let (program, cdiags) = check::check(&ast, file, &name, &name, &file_name);
+    let (mut program, cdiags) = check::check(&ast, file, &name, &name, &file_name);
     diags.extend(cdiags);
+    if let Some(p) = &program {
+        let fdiags = flow::check(p, file);
+        if fdiags.has_errors() {
+            program = None;
+        }
+        diags.extend(fdiags);
+    }
     let c_source = program.map(|p| emit_c::emit(&p));
     Compiled { c_source, diags }
 }
@@ -87,7 +94,9 @@ fn cc_flags(profile: Profile) -> Vec<&'static str> {
         Profile::Debug => "-O1",
         Profile::Release => "-O2",
     };
-    vec!["-std=c11", opt, "-g", "-fno-strict-aliasing", "-fwrapv", "-w"]
+    // -ffp-contract=off: no fused multiply-add, so float results are exactly
+    // the IEEE 754 results the spec requires ([types.float]).
+    vec!["-std=c11", opt, "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"]
 }
 
 /// FNV-1a, 64-bit: small, deterministic, no dependencies.
@@ -145,6 +154,7 @@ pub fn build_executable(source_path: &str, c_source: &str, profile: Profile) -> 
         .arg("-o")
         .arg(&tmp_exe)
         .arg(&c_path)
+        .arg("-lm")
         .output()
         .map_err(|e| format!("C compiler `{}` could not be run: {} (set CC to choose another)", cc[0], e))?;
     if !output.status.success() {

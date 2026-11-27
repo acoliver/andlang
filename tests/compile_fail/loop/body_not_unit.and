@@ -1,0 +1,11 @@
+// spec: expr.loop
+// since: v0.03
+// expect-error: E0401 at 9:9
+// no-other-diagnostics
+fn main() {
+    var n = 0
+    while n < 3 {
+        n += 1
+        n
+    }
+}

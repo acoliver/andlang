@@ -1,0 +1,16 @@
+// spec: own.excl, own.param
+// since: v0.03
+// expect-error: E0601 at 14:16
+// expect-error: E0601 at 15:14
+// no-other-diagnostics
+fn add_to(mut total: i64, x: i64) {
+    total += x
+}
+
+fn swap(mut a: i64, mut b: i64) {}
+
+fn main() {
+    var t = 1
+    add_to(mut t, t)
+    swap(mut t, mut t)
+}

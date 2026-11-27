@@ -1,0 +1,37 @@
+// spec: expr.loop
+// since: v0.03
+// stdout-file: for_range.out
+fn main() {
+    for i in 0..5 { print("{i} ") }
+    println("")
+    for i in 1..=5 { print("{i} ") }
+    println("")
+    // Empty and reversed ranges run zero times.
+    for _ in 3..3 { println("never") }
+    for _ in 5..1 { println("never") }
+    for _ in 4..=3 { println("never") }
+    // An inclusive range up to the type's maximum does not overflow.
+    var count: u32 = 0
+    for b in 0u8..=255 {
+        count += 1
+        if b == 255 { println("reached {b}") }
+    }
+    println("{count} values")
+    var neg = 0
+    for i in -3..=-1 { neg += i }
+    println("{neg}")
+    // The bounds are evaluated once, before the first iteration.
+    var end = 3
+    for i in 0..end {
+        end = 100
+        print("{i} ")
+    }
+    println("end {end}")
+    // The loop variable is a fresh `const` each iteration.
+    var sum: i64 = 0
+    for i in 0..4 {
+        const sq = i * i
+        sum += sq
+    }
+    println("{sum}")
+}

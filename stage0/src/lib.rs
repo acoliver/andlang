@@ -4,9 +4,11 @@
 
 pub mod ast;
 pub mod check;
+pub mod consteval;
 pub mod diag;
 pub mod driver;
 pub mod emit_c;
+pub mod flow;
 pub mod ir;
 pub mod lexer;
 pub mod parser;

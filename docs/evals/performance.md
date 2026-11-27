@@ -113,3 +113,10 @@ Targeted tests for costs specific to Andlang's design decisions:
 
 Any regression of more than 3% geomean between releases needs an
 explanation in the release notes.
+
+## Running
+
+`python3 tools/bench.py` builds every benchmark under `tests/maturity`
+that has `main.and`, `main.c` and `main.rs`, checks that the outputs are
+byte-identical, and times them. Results by milestone are in
+[`results/`](results/): [v0.03 baseline](results/v0.03-baseline.md).

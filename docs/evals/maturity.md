@@ -15,13 +15,13 @@ suite.
 | `exit_code` ✓ | v0.02 | process exit, arithmetic | |
 | `arith_table` ✓ | v0.02 | integer types, interpolation | |
 | `overflow_panics` ✓ | v0.02 | checked arithmetic, panic exit 101 | |
-| `fib` | v0.03 | recursion, calls | yes |
-| `factorial` | v0.03 | loops, overflow-checked multiply | |
-| `fizzbuzz` | v0.03 | control flow, modulo | |
-| `count_primes` | v0.03 | nested loops, trial division | yes |
-| `collatz` | v0.03 | while loops | |
-| `gcd_lcm` | v0.03 | functions | |
-| `ackermann` | v0.03 | deep recursion | yes |
+| `fib` ✓ | v0.03 | recursion, calls | yes |
+| `factorial` ✓ | v0.03 | loops, overflow-checked multiply | |
+| `fizzbuzz` ✓ | v0.03 | control flow, modulo | |
+| `count_primes` ✓ | v0.03 | nested loops, trial division | yes |
+| `collatz` ✓ | v0.03 | while loops | |
+| `gcd_lcm` ✓ | v0.03 | functions | |
+| `ackermann` ✓ | v0.03 | deep recursion | yes |
 | `vectors` | v0.04 | copy structs, methods | |
 | `bank_account` | v0.04 | move structs, `mut self` | |
 | `nbody` | v0.04 | floats, structs | yes |

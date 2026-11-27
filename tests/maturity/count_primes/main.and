@@ -1,0 +1,29 @@
+// spec: expr.loop, expr.jump, items.fn
+// since: v0.03
+// stdout-file: expected.out
+// Maturity program `count_primes` (bench): trial division by every d with
+// d * d <= n.
+const LIMIT: u64 = 1000000
+
+fn is_prime(n: u64) -> bool {
+    if n < 2 { return false }
+    var d: u64 = 2
+    while d * d <= n {
+        if n % d == 0 { return false }
+        d += 1
+    }
+    true
+}
+
+fn main() {
+    var count: u64 = 0
+    var last: u64 = 0
+    for n in 0..LIMIT {
+        if is_prime(n) {
+            count += 1
+            last = n
+        }
+    }
+    println("primes below {LIMIT}: {count}")
+    println("largest: {last}")
+}

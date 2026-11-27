@@ -1,0 +1,37 @@
+// spec: expr.loop, items.fn, types.int.overflow
+// since: v0.03
+// stdout-file: expected.out
+// Maturity program `factorial`: iterative and recursive factorials, with
+// the overflow of `u64` detected before it happens.
+const U64_MAX: u64 = 18446744073709551615
+
+fn fact_loop(n: u64) -> u64 {
+    var acc: u64 = 1
+    for i in 2..=n {
+        acc *= i
+    }
+    acc
+}
+
+fn fact_rec(n: u64) -> u64 {
+    if n <= 1 { return 1 }
+    n * fact_rec(n - 1)
+}
+
+fn main() {
+    var n: u64 = 0
+    var f: u64 = 1
+    loop {
+        if fact_loop(n) != fact_rec(n) {
+            println("mismatch at {n}")
+            std.process.exit(1)
+        }
+        println("{n}! = {f}")
+        n += 1
+        if f > U64_MAX / n {
+            println("{n}! does not fit in u64")
+            break
+        }
+        f *= n
+    }
+}

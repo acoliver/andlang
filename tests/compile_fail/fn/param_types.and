@@ -1,0 +1,15 @@
+// spec: expr.call, types.overview
+// since: v0.03
+// expect-error: E0305 at 9:21
+// expect-error: E0401 at 13:14
+// expect-error: E0401 at 14:14
+// no-other-diagnostics
+fn takes_u8(x: u8) {}
+
+fn takes_unknown(x: Strng) {}
+
+fn main() {
+    const n: i64 = 5
+    takes_u8(n)
+    takes_u8("x")
+}

@@ -1,0 +1,7 @@
+// spec: items.fn
+// since: v0.03
+// expect-error: E0004 at 5:1
+// no-other-diagnostics
+fn main(argc: i32) -> i32 {
+    argc
+}

@@ -1,0 +1,40 @@
+// spec: own.param, expr.call
+// since: v0.03
+// stdout: 15\n3 7\n6\n
+// `mut` parameters give the callee exclusive access to the caller's
+// variable for the duration of the call ([own.param]).
+fn add_to(mut total: i64, x: i64) {
+    total += x
+}
+
+fn swap(mut a: i32, mut b: i32) {
+    const t = a
+    a = b
+    b = t
+}
+
+// A `mut` parameter can be passed on as `mut`.
+fn twice(mut x: u8) {
+    once(mut x)
+    once(mut x)
+}
+
+fn once(mut x: u8) {
+    x *= 2
+}
+
+fn main() {
+    var total = 0
+    for i in 1..=5 {
+        add_to(mut total, i)
+    }
+    println("{total}")
+    var a: i32 = 7
+    var b: i32 = 3
+    swap(mut a, mut b)
+    println("{a} {b}")
+    var x: u8 = 3
+    once(mut x)
+    println("{x}")
+    twice(mut x)
+}

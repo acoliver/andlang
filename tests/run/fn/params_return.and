@@ -1,0 +1,58 @@
+// spec: items.fn, expr.call
+// since: v0.03
+// stdout-file: params_return.out
+fn add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+fn clamp(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    x
+}
+
+fn sign(x: i32) -> str {
+    if x < 0 {
+        "negative"
+    } else if x == 0 {
+        "zero"
+    } else {
+        "positive"
+    }
+}
+
+// Functions may be called before they are declared ([items.scope]).
+fn uses_later() -> u8 {
+    later() + 1
+}
+
+fn later() -> u8 {
+    41
+}
+
+fn greet(name: str) {
+    println("hello, {name}")
+}
+
+fn early(n: i64) {
+    if n > 1 {
+        println("big")
+        return
+    }
+    println("small")
+}
+
+fn main() {
+    println("{add(2, 3)} {clamp(15, 0, 10)} {clamp(-4, 0, 10)} {clamp(7, 0, 10)}")
+    println("{sign(-5)} {sign(0)} {sign(9)}")
+    println("{uses_later()}")
+    greet("world")
+    early(5)
+    early(0)
+    // Named arguments, in order ([items.fn]).
+    println("{clamp(x: 50, lo: 1, hi: 9)} {clamp(3, lo: 4, hi: 5)}")
+    // Arguments are evaluated left to right before the call.
+    var n = 1
+    const r = add({ n *= 10; n }, { n += 1; n })
+    println("{r}")
+}

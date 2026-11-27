@@ -1,0 +1,28 @@
+// spec: items.fn, expr.call
+// since: v0.03
+// stdout: 120 6765 true false 3\n
+fn fact(n: u64) -> u64 {
+    if n == 0 { 1 } else { n * fact(n - 1) }
+}
+
+fn fib(n: i32) -> i32 {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+// Mutual recursion.
+fn is_even(n: u32) -> bool {
+    if n == 0 { true } else { is_odd(n - 1) }
+}
+
+fn is_odd(n: u32) -> bool {
+    if n == 0 { false } else { is_even(n - 1) }
+}
+
+fn digits(n: u64) -> u32 {
+    if n < 10 { return 1 }
+    1 + digits(n / 10)
+}
+
+fn main() {
+    println("{fact(5)} {fib(20)} {is_even(10)} {is_odd(10)} {digits(407)}")
+}

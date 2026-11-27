@@ -1,0 +1,17 @@
+// spec: types.conv, types.float
+// since: v0.03
+// stdout-file: conversions.out
+fn main() {
+    // Lossless: every value of the source type is exact in the target.
+    const small: i32 = -123456
+    const big: u32 = 4000000000
+    const half: f32 = 0.5
+    println("{small as f64} {big as f64} {half as f64} {200u8 as f32} {3 as f64}")
+    // as!: float to integer truncates toward zero and saturates; NaN is 0.
+    const nan = 0.0 / 0.0
+    println("{2.9 as! i32} {-2.9 as! i32} {300.7 as! u8} {-5.0 as! u8} {nan as! i64}")
+    println("{1e20 as! i64} {-1e20 as! i64} {1e300 as! u64}")
+    // as!: to a float, rounds to the nearest value.
+    const n: i64 = 9007199254740993
+    println("{n as! f64} {0.1 as! f32} {16777217 as! f32}")
+}
