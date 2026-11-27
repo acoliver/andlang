@@ -1,0 +1,32 @@
+name: docs and grammar
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  grammar:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: grammar/tree-sitter-andlang/package-lock.json
+      - name: Install tree-sitter CLI
+        working-directory: grammar/tree-sitter-andlang
+        run: npm ci
+      - name: Generate parser
+        working-directory: grammar/tree-sitter-andlang
+        run: npx tree-sitter generate
+      - name: Corpus tests
+        working-directory: grammar/tree-sitter-andlang
+        run: npx tree-sitter test
+      - name: Every andlang code block in the docs parses
+        run: python3 tools/check_doc_examples.py -v
+      - name: Links and spec labels
+        run: python3 tools/check_doc_links.py

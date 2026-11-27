@@ -1,0 +1,647 @@
+============================================================
+minus at line start starts a new statement
+============================================================
+
+fn f() {
+    const x = a
+    -b
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (binding_statement
+          (binding_pattern
+            (identifier))
+          (identifier))
+        (unary_expression
+          (identifier))))))
+
+============================================================
+binary operator at line start continues
+============================================================
+
+fn f() {
+    const total = a
+        + b
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (binding_statement
+          (binding_pattern
+            (identifier))
+          (binary_expression
+            (identifier)
+            (identifier)))))))
+
+============================================================
+method chain continues
+============================================================
+
+fn f() {
+    const n = users
+        .map(u => u.name)
+        .len()
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (binding_statement
+          (binding_pattern
+            (identifier))
+          (call_expression
+            (field_expression
+              (call_expression
+                (field_expression
+                  (identifier)
+                  (identifier))
+                (arguments
+                  (argument
+                    (closure
+                      (closure_params
+                        (identifier))
+                      (field_expression
+                        (identifier)
+                        (identifier))))))
+              (identifier))
+            (arguments)))))))
+
+============================================================
+return ends at line break
+============================================================
+
+fn f() {
+    return
+    g()
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (return_expression)
+        (call_expression
+          (identifier)
+          (arguments))))))
+
+============================================================
+line breaks inside parentheses are ignored
+============================================================
+
+fn f() {
+    g(
+        a,
+        b,
+    )
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (call_expression
+          (identifier)
+          (arguments
+            (argument
+              (identifier))
+            (argument
+              (identifier))))))))
+
+============================================================
+else on next line continues
+============================================================
+
+fn f() {
+    if a { b() }
+    else { c() }
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (if_expression
+          (identifier)
+          (block
+            (call_expression
+              (identifier)
+              (arguments)))
+          (block
+            (call_expression
+              (identifier)
+              (arguments))))))))
+
+============================================================
+contract clauses and body brace on own lines
+============================================================
+
+fn f(x: i64) -> i64
+    requires x > 0
+    ensures result >= x
+{
+    x
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (type_path
+            (identifier))))
+      (type_path
+        (identifier))
+      (contract_clause
+        (binary_expression
+          (identifier)
+          (integer_literal)))
+      (contract_clause
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (function_body
+        (identifier)))))
+
+============================================================
+struct invariant on next line
+============================================================
+
+struct Range { lo: i64, hi: i64 }
+    invariant lo <= hi
+
+---
+
+(source_file
+  (item
+    (struct_declaration
+      (identifier)
+      (field_list
+        (field
+          (identifier)
+          (type_path
+            (identifier)))
+        (field
+          (identifier)
+          (type_path
+            (identifier))))
+      (invariant_clause
+        (binary_expression
+          (identifier)
+          (identifier))))))
+
+============================================================
+trait method without body
+============================================================
+
+trait Shape {
+    fn area(self) -> f64
+    fn name(self) -> str
+}
+
+---
+
+(source_file
+  (item
+    (trait_declaration
+      (identifier)
+      (function
+        (identifier)
+        (parameters
+          (parameter))
+        (type_path
+          (identifier)))
+      (function
+        (identifier)
+        (parameters
+          (parameter))
+        (type_path
+          (identifier))))))
+
+============================================================
+call on next line is a new statement
+============================================================
+
+fn f() {
+    g()
+    (a, b)
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (call_expression
+          (identifier)
+          (arguments))
+        (tuple_expression
+          (identifier)
+          (identifier))))))
+
+============================================================
+string with comment-like content and interpolation
+============================================================
+
+fn f() {
+    const s = "http://x.y/{a + 1:.2} {{x}}"
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (binding_statement
+          (binding_pattern
+            (identifier))
+          (string_literal
+            (interpolation
+              (binary_expression
+                (identifier)
+                (integer_literal))
+              (format_spec))
+            (brace_escape)
+            (brace_escape)))))))
+
+============================================================
+raw string
+============================================================
+
+fn f() {
+    const s = r#"C:\path "q""#
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (binding_statement
+          (binding_pattern
+            (identifier))
+          (raw_string))))))
+
+============================================================
+nested block comment
+============================================================
+
+/* a /* b */ c */
+fn f() {}
+
+---
+
+(source_file
+  (block_comment)
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body))))
+
+============================================================
+match arms with inferred variants
+============================================================
+
+fn f() {
+    match s {
+        .Circle(r) => r,
+        .Rect(a, b) => a * b,
+    }
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (match_expression
+          (identifier)
+          (match_arm
+            (variant_pattern
+              (identifier)
+              (variant_pattern_fields
+                (binding_pattern
+                  (identifier))))
+            (identifier))
+          (match_arm
+            (variant_pattern
+              (identifier)
+              (variant_pattern_fields
+                (binding_pattern
+                  (identifier))
+                (binding_pattern
+                  (identifier))))
+            (binary_expression
+              (identifier)
+              (identifier))))))))
+
+============================================================
+labeled loop
+============================================================
+
+fn f() {
+    outer: for row in grid {
+        for x in mut row {
+            if x == 0 { break outer }
+        }
+    }
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (loop_expression
+          (label
+            (identifier))
+          (binding_pattern
+            (identifier))
+          (identifier)
+          (block
+            (loop_expression
+              (binding_pattern
+                (identifier))
+              (identifier)
+              (block
+                (if_expression
+                  (binary_expression
+                    (identifier)
+                    (integer_literal))
+                  (block
+                    (break_expression
+                      (identifier))))))))))))
+
+============================================================
+closure versus tuple
+============================================================
+
+fn f() {
+    const t = (a, b)
+    const c = (a, b) => a + b
+    const m = take x => x
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (binding_statement
+          (binding_pattern
+            (identifier))
+          (tuple_expression
+            (identifier)
+            (identifier)))
+        (binding_statement
+          (binding_pattern
+            (identifier))
+          (closure
+            (closure_params
+              (closure_param
+                (identifier))
+              (closure_param
+                (identifier)))
+            (binary_expression
+              (identifier)
+              (identifier))))
+        (binding_statement
+          (binding_pattern
+            (identifier))
+          (closure
+            (closure_params
+              (identifier))
+            (identifier)))))))
+
+============================================================
+import list
+============================================================
+
+import std.collections.{List, Map as M}
+import self.lexer
+
+---
+
+(source_file
+  (import
+    (import_path
+      (identifier)
+      (identifier))
+    (import_entry
+      (identifier))
+    (import_entry
+      (identifier)
+      (identifier)))
+  (import
+    (import_path
+      (identifier))))
+
+============================================================
+Self path in return type
+============================================================
+
+trait Iterator {
+    type Item
+    fn next(mut self) -> Self.Item?
+}
+
+---
+
+(source_file
+  (item
+    (trait_declaration
+      (identifier)
+      (associated_type
+        (identifier))
+      (function
+        (identifier)
+        (parameters
+          (parameter
+            (param_mode)))
+        (optional_type
+          (type_path
+            (identifier)))))))
+
+============================================================
+lock statement
+============================================================
+
+fn f() {
+    lock cache as m {
+        m.insert(k, v)
+    }
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (function_body
+        (lock_statement
+          (identifier)
+          (identifier)
+          (block
+            (call_expression
+              (field_expression
+                (identifier)
+                (identifier))
+              (arguments
+                (argument
+                  (identifier))
+                (argument
+                  (identifier))))))))))
+
+============================================================
+asm expression
+============================================================
+
+unsafe fn rdtsc() -> u64 {
+    asm("rdtsc", out("eax") lo, out("edx") hi, options(nomem, nostack))
+    0
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters)
+      (type_path
+        (identifier))
+      (function_body
+        (asm_expression
+          (string_literal)
+          (asm_operand
+            (string_literal)
+            (identifier))
+          (asm_operand
+            (string_literal)
+            (identifier))
+          (asm_operand
+            (identifier)
+            (identifier)))
+        (integer_literal)))))
+
+============================================================
+variadic extern
+============================================================
+
+extern "C" {
+    fn printf(fmt: *u8, ...) -> i32
+}
+
+---
+
+(source_file
+  (item
+    (extern_block
+      (string_literal)
+      (function
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (pointer_type
+              (type_path
+                (identifier))))
+          (variadic))
+        (type_path
+          (identifier))))))
+
+============================================================
+origins
+============================================================
+
+fn pick(key: str, table: Table) -> ref(table) Entry { todo() }
+scoped struct J { s: ref(static) str }
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (type_path
+            (identifier)))
+        (parameter
+          (identifier)
+          (type_path
+            (identifier))))
+      (borrow_type
+        (origin
+          (identifier))
+        (type_path
+          (identifier)))
+      (function_body
+        (call_expression
+          (identifier)
+          (arguments)))))
+  (item
+    (struct_declaration
+      (identifier)
+      (field_list
+        (field
+          (identifier)
+          (borrow_type
+            (origin)
+            (type_path
+              (identifier))))))))

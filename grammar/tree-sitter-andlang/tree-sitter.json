@@ -1,0 +1,16 @@
+{
+  "grammars": [
+    {
+      "name": "andlang",
+      "camelcase": "Andlang",
+      "scope": "source.andlang",
+      "path": ".",
+      "file-types": ["and"]
+    }
+  ],
+  "metadata": {
+    "version": "0.0.1",
+    "license": "MIT",
+    "description": "Andlang grammar for tree-sitter"
+  }
+}

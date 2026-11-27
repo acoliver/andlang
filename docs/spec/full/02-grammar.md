@@ -1,39 +1,131 @@
 # 2. Grammar
 
+The executable form of this grammar is the tree-sitter grammar in
+[`grammar/tree-sitter-andlang`](../../../grammar/tree-sitter-andlang/README.md).
+CI parses every `andlang` code block in these documents with it
+([gram.check]). Where this chapter and the tree-sitter grammar disagree, it
+is a bug to be fixed in one of them, and this chapter is normative.
+
 ## 2.1 Notation [gram.notation]
 
 ISO-style EBNF: `=` defines, `;` ends a rule, `|` alternates, `[ x ]` is
 optional, `{ x }` repeats zero or more times, `( )` groups, `"x"` is a
-literal token, `(* *)` is a comment. Lexical tokens (`identifier`,
-`int_lit`, `float_lit`, `char_lit`, `string_lit`) are defined in
-[`01-lexical.md`](01-lexical.md). `NL` is a statement-terminating line break
-as defined in [lex.semi].
+literal token, `(* *)` is a comment. Lexical tokens are defined in
+[gram.lex].
+
+`END` is a **statement end**: a line break that ends a statement under
+[lex.semi], a `;`, or the position just before a `}` or the end of the file.
 
 Productions marked `(* full *)` are not part of the core profile.
 
-## 2.2 Design constraints [gram.constraints] [core]
+## 2.2 Lexical grammar [gram.lex] [core]
 
-- The grammar is parseable by recursive descent with bounded lookahead, plus
-  one unbounded scan: deciding whether `(` begins a closure parameter list
-  (look for `)` followed by `=>` or `->`).
-- Parsing never needs type information or name resolution.
-- `a[b](c)` and `a[b]` are parsed the same way (an "index-or-instantiate"
-  node). Name resolution decides whether `a` is generic (instantiation) or a
-  value (indexing) ([gen.explicit]).
-- A struct literal `Name { ... }` is not allowed directly in the condition of
-  `if`, `while`, `match` or `for` (wrap it in parentheses), so `{` there
-  always begins the body.
-
-## 2.3 Files and items [gram.items]
+Tokens are recognized by longest match, after skipping whitespace and
+comments. `char` is any Unicode scalar value.
 
 ```ebnf
-file            = [ module_doc ] { attribute } { import | item } ;
+(* whitespace and comments *)
+whitespace      = " " | "\t" | line_break ;
+line_break      = "\n" | "\r\n" ;
+line_comment    = "//" { char - line_break } ;      (* includes /// and //! doc comments *)
+block_comment   = "/*" { block_comment | char } "*/" ;   (* nests; shortest match per level *)
 
-import          = "import" import_path [ "as" identifier ] NL
-                | "import" import_path "." "{" import_list "}" NL
-                | "import" "c" string_lit [ "as" identifier ] NL     (* full *)
+(* identifiers *)
+identifier      = ident_start { ident_continue } - keyword - "_"
+                | "r#" ident_start { ident_continue } ;   (* raw identifier *)
+ident_start     = letter | "_" ;                    (* full: Unicode XID_Start *)
+ident_continue  = letter | digit | "_" ;            (* full: Unicode XID_Continue *)
+letter          = "a".."z" | "A".."Z" ;
+digit           = "0".."9" ;
+
+(* integers *)
+int_lit         = ( dec_int | hex_int | oct_int | bin_int ) [ int_suffix ] ;
+dec_int         = digit { [ "_" ] digit } ;
+hex_int         = "0x" hex_digit { [ "_" ] hex_digit } ;
+oct_int         = "0o" oct_digit { [ "_" ] oct_digit } ;
+bin_int         = "0b" bin_digit { [ "_" ] bin_digit } ;
+hex_digit       = digit | "a".."f" | "A".."F" ;
+oct_digit       = "0".."7" ;
+bin_digit       = "0" | "1" ;
+int_suffix      = "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+                | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" ;
+
+(* floats: digits required on both sides of "." *)
+float_lit       = dec_int "." dec_int [ exponent ] [ float_suffix ]
+                | dec_int exponent [ float_suffix ]
+                | dec_int float_suffix ;
+exponent        = ( "e" | "E" ) [ "+" | "-" ] dec_int ;
+float_suffix    = "f32" | "f64" ;
+
+(* characters *)
+char_lit        = "'" ( char - ( "'" | "\\" | line_break ) | escape ) "'" ;
+byte_lit        = "b'" ( ascii_char - ( "'" | "\\" ) | byte_escape ) "'" ;
+escape          = "\\" ( "n" | "r" | "t" | "\\" | "0" | "\"" | "'" | "{" | "}" )
+                | "\\u{" hex_digit [ hex_digit [ hex_digit [ hex_digit
+                  [ hex_digit [ hex_digit ] ] ] ] ] "}" ;
+byte_escape     = "\\" ( "n" | "r" | "t" | "\\" | "0" | "\"" | "'" )
+                | "\\x" hex_digit hex_digit ;
+
+(* strings *)
+string_lit      = plain_string | multiline_string | raw_string
+                | byte_string | c_string ;
+plain_string    = "\"" { str_char | escape | "{{" | "}}" | interpolation } "\"" ;
+str_char        = char - ( "\"" | "\\" | "{" | "}" | line_break ) ;
+interpolation   = "{" expr [ ":" format_spec ] "}" ;
+                  (* expr is lexed as ordinary tokens until the "}" or ":" at
+                     bracket depth zero; see [lex.literal.interp] *)
+format_spec     = { char - ( "}" | "\"" | line_break ) } ;
+multiline_string = "\"\"\"" line_break { ml_char | escape | "{{" | "}}" | interpolation }
+                  "\"\"\"" ;                       (* indentation rule: lex.literal.string *)
+ml_char         = char - ( "\\" | "{" | "}" ) ;    (* may not contain the closing """ *)
+raw_string      = "r" { "#" }(n) "\"" { char } "\"" { "#" }(n) ;
+                  (* n hashes on both sides, n >= 0; the body may not contain
+                     the closing quote followed by n hashes; no escapes or
+                     interpolation *)
+byte_string     = "b\"" { ascii_char - ( "\"" | "\\" ) | byte_escape } "\"" ;
+c_string        = "c\"" { char - ( "\"" | "\\" | "\u{0}" ) | escape - "\\0" } "\"" ;
+
+(* punctuation *)
+punct           = "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
+                | "!" | "~" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|="
+                | "^=" | "<<=" | ">>=" | "==" | "!=" | "<" | ">" | "<=" | ">="
+                | "&&" | "||" | "=" | "." | ".." | "..=" | "..." | "," | ":"
+                | ";" | "->" | "=>" | "?" | "?." | "@" | "(" | ")" | "[" | "]"
+                | "{" | "}" ;
+```
+
+- `as?` and `as!` are single tokens.
+- `_` alone is the wildcard token, not an identifier.
+- Keywords are listed in [lex.keyword]. Contextual keywords are lexed as
+  identifiers and recognized by the parser in specific positions.
+- `1..2` lexes as `1` `..` `2` because a float needs a digit after `.`.
+- `x.0.1` (nested tuple fields) lexes `0.1` as two integer tokens after a
+  `.`: after a `.` token, an integer literal never absorbs a following
+  `.digit`.
+
+## 2.3 Design constraints [gram.constraints] [core]
+
+- The grammar is parseable by recursive descent with bounded lookahead,
+  plus one bounded scan described in [gram.ambiguity] (closure parameter
+  lists).
+- Parsing never needs type information or name resolution.
+- A struct literal `Name { ... }` is not allowed at the top level of a
+  **condition position**: the condition of `if` and `while`, the scrutinee of
+  `match`, the iterable of `for`, the expression of `lock`, and contract and
+  loop-specification clauses. Wrap it in parentheses. So `{` in those
+  positions always begins the body (or the next clause).
+
+## 2.4 Files and items [gram.items]
+
+```ebnf
+file            = { attribute_line } { import | item } ;
+attribute_line  = attribute END ;                  (* file-level attributes *)
+
+import          = "import" import_path [ "as" identifier ] END
+                | "import" import_path "." "{" import_list "}" END
+                | "import" "c" string_lit [ "as" identifier ] END      (* full *)
                 ;
-import_path     = identifier { "." identifier } ;
+import_path     = ( identifier | "self" | "pkg" ) { "." identifier } ;
 import_list     = import_entry { "," import_entry } [ "," ] ;
 import_entry    = identifier [ "as" identifier ] ;
 
@@ -51,19 +143,21 @@ item_kind       = function
                 ;
 ```
 
-## 2.4 Functions [gram.fn]
+## 2.5 Functions [gram.fn]
 
 ```ebnf
-function        = [ "pure" ] [ "unsafe" ] [ extern_abi ] "fn" identifier
-                  [ generic_params ] "(" [ param_list ] ")"
-                  [ "->" return_type ] [ where_clause ]
-                  { contract_clause }
-                  ( block | NL ) ;      (* NL only inside traits and extern blocks *)
-contract_clause = ( "requires" [ "(" "safety" ")" ] | "ensures" ) expr NL ;
-                                         (* contract.syntax; contextual keywords *)
+function        = fn_modifiers "fn" identifier [ generic_params ]
+                  "(" [ param_list ] ")" [ "->" return_type ]
+                  [ where_clause ] { contract_clause }
+                  ( block | END ) ;   (* END only in traits and extern blocks *)
+fn_modifiers    = [ "comptime" ]                   (* full *)
+                  [ "pure" ] [ "unsafe" ] [ extern_abi ] ;
 extern_abi      = "extern" string_lit ;
+contract_clause = ( "requires" [ "(" "safety" ")" ] | "ensures" ) cond_expr ;
+                  (* contract.syntax; requires/ensures/pure are contextual *)
 
-param_list      = param { "," param } [ "," ] ;
+param_list      = param { "," param } [ "," [ "..." ] ]   (* "..." : C variadics, full *)
+                | "..." ;
 param           = { attribute } self_param
                 | { attribute } [ param_mode ] identifier ":" type ;
 self_param      = [ param_mode ] "self" ;
@@ -72,10 +166,11 @@ param_mode      = "mut" | "take" ;
 return_type     = type
                 | [ "mut" ] "ref" [ origin ] type      (* returns a borrow *)
                 ;
-origin          = "(" identifier { "," identifier } ")" ;   (* full, experimental *)
+origin          = "(" origin_name { "," origin_name } ")" ;   (* own.origin, full *)
+origin_name     = identifier | "static" | "self" ;
 ```
 
-## 2.5 Generics [gram.generics]
+## 2.6 Generics [gram.generics]
 
 ```ebnf
 generic_params  = "[" generic_param { "," generic_param } [ "," ] "]" ;
@@ -92,42 +187,41 @@ generic_arg     = type
                 | expr ;                                    (* comptime params; full *)
 ```
 
-## 2.6 Types [gram.types]
+## 2.7 Types [gram.types]
 
 ```ebnf
-type            = base_type [ "?" ] ;
+type            = base_type [ origin ] [ "?" ] ;   (* origin on scoped types: full *)
 base_type       = type_path
-                | "Self"
                 | "(" ")"                                   (* unit *)
                 | "(" type "," [ type { "," type } [ "," ] ] ")"   (* tuple *)
                 | "(" type ")"
                 | "[" type "]"                              (* slice view *)
                 | "[" type ";" expr "]"                     (* fixed array *)
                 | "*" type | "*" "mut" type                 (* raw pointer *)
-                | "fn" "(" [ fn_type_params ] ")" [ "->" return_type ]
+                | [ extern_abi ] "fn" "(" [ fn_type_params ] ")" [ "->" return_type ]
                 | "dyn" bounds                              (* full *)
                 | "impl" bounds                             (* full *)
-                | "ref" type | "mut" "ref" type             (* only where allowed: own.ref.where *)
+                | [ "mut" ] "ref" [ origin ] type           (* own.ref.where *)
                 ;
-type_path       = identifier { "." identifier } [ generic_args ] ;
-fn_type_params  = fn_type_param { "," fn_type_param } [ "," ] ;
+type_path       = ( identifier | "Self" ) { "." identifier } [ generic_args ] ;
+fn_type_params  = fn_type_param { "," fn_type_param } [ "," [ "..." ] ] ;
 fn_type_param   = [ param_mode ] type ;
 ```
 
-## 2.7 Structs, enums, traits, impls [gram.decls]
+## 2.8 Structs, enums, traits, impls [gram.decls]
 
 ```ebnf
 struct_decl     = [ "copy" ] [ "scoped" ] "struct" identifier [ generic_params ]
-                  [ where_clause ] ( struct_body | tuple_fields NL | NL )
+                  [ where_clause ] ( struct_body | tuple_fields END | END )
                   { invariant_clause } ;
-invariant_clause = "invariant" expr NL ;    (* contract.meaning *)
-struct_body     = "{" { field "," | field NL } "}" ;
+invariant_clause = "invariant" cond_expr ;         (* contract.meaning; contextual *)
+struct_body     = "{" { field ( "," | END ) } "}" ;
 field           = { attribute } [ visibility ] identifier ":" type [ "=" expr ] ;
 tuple_fields    = "(" [ tuple_field { "," tuple_field } [ "," ] ] ")" ;
 tuple_field     = { attribute } [ visibility ] type ;
 
 enum_decl       = [ "copy" ] [ "scoped" ] "enum" identifier [ generic_params ]
-                  [ ":" type ] [ where_clause ] "{" { variant ( "," | NL ) } "}"
+                  [ ":" type ] [ where_clause ] "{" { variant ( "," | END ) } "}"
                   { invariant_clause } ;
 variant         = { attribute } identifier [ variant_fields ] [ "=" expr ] ;
 variant_fields  = "(" variant_field { "," variant_field } [ "," ] ")" ;
@@ -136,24 +230,25 @@ variant_field   = [ identifier ":" ] type ;
 trait_decl      = [ "unsafe" ] "trait" identifier [ generic_params ]
                   [ ":" bounds ] [ where_clause ] "{" { trait_member } "}" ;
 trait_member    = { attribute } function
-                | { attribute } "type" identifier [ ":" bounds ] [ "=" type ] NL
-                | { attribute } "const" identifier ":" type [ "=" expr ] NL ;
+                | { attribute } "type" identifier [ ":" bounds ] [ "=" type ] END
+                | { attribute } "const" identifier ":" type [ "=" expr ] END ;
 
 impl_block      = [ "unsafe" ] "impl" [ generic_params ]
                   [ type_path "for" ] type [ where_clause ]
                   "{" { impl_member } "}" ;
 impl_member     = { attribute } [ visibility ] function
-                | { attribute } "type" identifier "=" type NL
-                | { attribute } "const" identifier ":" type "=" expr NL ;
+                | { attribute } "type" identifier "=" type END
+                | { attribute } "const" identifier ":" type "=" expr END ;
 
-const_decl      = "const" identifier ":" type "=" expr NL ;
-static_decl     = "static" [ "mut" ] identifier ":" type "=" expr NL ;
-type_alias      = "type" identifier [ generic_params ] "=" type NL ;
-extern_block    = "extern" string_lit "{" { { attribute } [ visibility ] function
-                  | { attribute } [ visibility ] static_decl } "}" ;
+const_decl      = "const" identifier ":" type "=" expr END ;
+static_decl     = "static" [ "mut" ] identifier ":" type [ "=" expr ] END ;
+                  (* no initializer only inside extern blocks *)
+type_alias      = "type" identifier [ generic_params ] "=" type END ;
+extern_block    = "extern" string_lit "{" { { attribute } [ visibility ]
+                  ( function | static_decl ) } "}" ;
 ```
 
-## 2.8 Statements [gram.stmt]
+## 2.9 Statements [gram.stmt]
 
 ```ebnf
 block           = "{" { statement } [ expr ] "}" ;
@@ -161,29 +256,38 @@ statement       = binding_stmt
                 | ref_stmt
                 | assign_stmt
                 | defer_stmt
+                | lock_stmt
                 | item
-                | expr NL
+                | expr_stmt
                 | ";"
                 ;
 binding_stmt    = ( "const" | "var" ) pattern [ ":" type ] [ "=" expr ]
-                  [ "else" block ] NL ;
-ref_stmt        = [ "mut" ] "ref" identifier [ ":" type ] "=" expr NL ;
-assign_stmt     = place assign_op expr NL ;
+                  [ "else" block ] END ;
+ref_stmt        = [ "mut" ] "ref" identifier [ ":" type ] "=" expr END ;
+assign_stmt     = place assign_op expr END ;
 assign_op       = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|="
                 | "^=" | "<<=" | ">>=" ;
 place           = expr ;              (* must be a place expression: own.place *)
-defer_stmt      = "defer" ( block | expr ) NL ;
+defer_stmt      = "defer" ( block | expr ) END ;
+lock_stmt       = "lock" cond_expr "as" identifier block ;   (* conc.shared, full *)
+expr_stmt       = block_like_expr                  (* no END needed *)
+                | expr END ;
+block_like_expr = block | "unsafe" block | "comptime" block
+                | if_expr | match_expr | loop_expr ;
 ```
 
-Assignment is a statement, not an expression. `x = y = 0` is a syntax error
-(E0201).
+- Assignment is a statement, not an expression. `x = y = 0` is a syntax
+  error (E0201).
+- Inside a block, a statement beginning with `const` is always a
+  `binding_stmt`, never a `const_decl` item. Module-level `const` is always
+  a `const_decl` and requires a type annotation and a compile-time
+  initializer ([items.const]).
+- An expression statement that is a block-like expression ends at its
+  closing `}`. It is not followed by postfix operators or binary operators
+  on the same statement: `if a { x } else { y }.len()` must be written
+  `(if a { x } else { y }).len()`.
 
-Inside a block, a statement beginning with `const` is always a
-`binding_stmt`, never a `const_decl` item. Module-level `const` is always a
-`const_decl` and requires a type annotation and a compile-time initializer
-([items.const]).
-
-## 2.9 Expressions [gram.expr]
+## 2.10 Expressions [gram.expr]
 
 Precedence, from tightest to loosest. All binary operators are
 left-associative unless stated.
@@ -191,7 +295,7 @@ left-associative unless stated.
 | Level | Operators | Notes |
 |---|---|---|
 | 1 | `.f` `.m(...)` `(...)` `[...]` `?` `?.` | postfix |
-| 2 | `-` `!` `~` `*` | prefix; `*` is raw-pointer dereference (unsafe) |
+| 2 | `-` `!` `~` `*` `take` | prefix; `*` is raw-pointer dereference (unsafe); `take` is an explicit move |
 | 3 | `as` `as?` `as!` | conversion |
 | 4 | `*` `/` `%` | |
 | 5 | `+` `-` | |
@@ -209,15 +313,14 @@ Mixing `&`, `^`, `|` or `<<`, `>>` with comparison operators without
 parentheses is a warning (W0201).
 
 ```ebnf
-expr            = closure | range_expr | jump_expr ;
+expr            = closure | jump_expr | range_expr ;
+cond_expr       = expr ;              (* condition position: gram.constraints *)
 jump_expr       = "return" [ expr ]
-                | "break" [ label ] [ expr ]
-                | "continue" [ label ] ;
-label           = identifier ;
+                | "break" [ label_ref ] [ expr ]
+                | "continue" [ label_ref ] ;
+label_ref       = identifier ;        (* only if it names an enclosing label *)
 
 closure         = [ "take" ] closure_params [ "->" type ] "=>" ( expr | block ) ;
-                  (* `take x => e` is a closure; `take x` without a following
-                     `=>` is an explicit move *)
 closure_params  = identifier
                 | "(" [ closure_param { "," closure_param } [ "," ] ] ")" ;
 closure_param   = [ param_mode ] identifier [ ":" type ] ;
@@ -236,59 +339,68 @@ add_expr        = mul_expr { ( "+" | "-" ) mul_expr } ;
 mul_expr        = cast_expr { ( "*" | "/" | "%" ) cast_expr } ;
 cast_expr       = unary_expr { ( "as" | "as?" | "as!" ) type } ;
 unary_expr      = ( "-" | "!" | "~" | "*" ) unary_expr
-                | "take" postfix_expr                   (* explicit move: own.move.explicit *)
+                | "take" unary_expr                     (* own.move.explicit *)
                 | postfix_expr ;
 
 postfix_expr    = primary { postfix } ;
-postfix         = "." identifier                        (* field *)
+postfix         = "." identifier                        (* field or method name *)
                 | "." int_lit                           (* tuple field *)
-                | "." identifier call_args              (* method call *)
                 | call_args
                 | "[" index_or_args "]"                 (* index or generic args *)
                 | "?"                                   (* propagate *)
-                | "?." identifier [ call_args ]         (* optional chaining; full *)
+                | "?." identifier                       (* optional chaining; full *)
                 ;
 call_args       = "(" [ arg { "," arg } [ "," ] ] ")" ;
-arg             = [ identifier ":" ] [ "mut" ] expr ;
-index_or_args   = expr { "," expr } [ "," ] | type { "," type } [ "," ] ;
+arg             = [ identifier ":" ] [ "mut" | "take" ] expr ;
+index_or_args   = index_item { "," index_item } [ "," ] ;
+index_item      = expr | type ;      (* the parser builds one node; resolution decides *)
 
 primary         = literal
-                | path_expr
+                | identifier
                 | "self" | "Self"
-                | "." identifier [ call_args ]          (* inferred enum variant *)
+                | "." identifier                        (* inferred enum variant *)
                 | "(" expr ")"
                 | "(" ")"
                 | "(" expr "," [ expr { "," expr } [ "," ] ] ")"   (* tuple *)
                 | "[" [ expr { "," expr } [ "," ] ] "]"            (* array *)
                 | "[" expr ";" expr "]"                            (* repeated array *)
                 | struct_lit
-                | block
-                | "unsafe" block
-                | "comptime" block                       (* full *)
-                | if_expr
-                | match_expr
-                | loop_expr
+                | block_like_expr
+                | asm_expr                               (* full *)
                 ;
-literal         = int_lit | float_lit | char_lit | string_lit | "true" | "false" ;
-path_expr       = identifier { "." identifier } ;
-struct_lit      = path_expr [ generic_args ] "{" [ field_init { "," field_init } [ "," ] ]
+literal         = int_lit | float_lit | char_lit | byte_lit | string_lit
+                | "true" | "false" ;
+struct_lit      = path [ generic_args ] "{" [ field_init { "," field_init } [ "," ] ]
                   [ ".." expr ] "}" ;
+path            = identifier { "." identifier } ;
 field_init      = identifier [ ":" expr ] ;
 
-if_expr         = "if" expr block [ "else" ( if_expr | block ) ] ;
-match_expr      = "match" expr "{" { match_arm } "}" ;
-match_arm       = pattern [ "if" expr ] "=>" ( expr | block ) ( "," | NL ) ;
+if_expr         = "if" cond_expr block [ "else" ( if_expr | block ) ] ;
+match_expr      = "match" cond_expr "{" { match_arm } "}" ;
+match_arm       = pattern [ "if" expr ] "=>"
+                  ( block [ "," ] | expr ( "," | lookahead "}" ) ) ;
 loop_expr       = [ label ":" ] ( "loop" block
-                | "while" expr { loop_spec } block
-                | "for" pattern "in" expr { loop_spec } block   (* loop_spec: full *)
+                | "while" cond_expr { loop_spec } block
+                | "for" pattern "in" [ "mut" | "take" ] cond_expr { loop_spec } block
                 ) ;
-loop_spec       = ( "invariant" | "decreases" ) expr NL ;   (* contract.loop, full *)
+label           = identifier ;
+loop_spec       = ( "invariant" | "decreases" ) cond_expr ;   (* contract.loop, full *)
+
+asm_expr        = "asm" "(" string_lit { "," asm_operand } [ "," ] ")" ;  (* hw.asm *)
+asm_operand     = asm_dir "(" ( string_lit | identifier ) ")" expr
+                | "clobber_abi" "(" string_lit ")"
+                | "options" "(" [ identifier { "," identifier } [ "," ] ] ")" ;
+asm_dir         = "in" | "out" | "inout" | "lateout" ;
 ```
 
-`x.y` where `x` is a module or type is a path; where `x` is a value it is a
-field access. Name resolution decides.
+- `x.y` where `x` is a module or type is a path; where `x` is a value it is
+  a field access. `x.m(args)` is a method call. Name resolution decides; the
+  parser produces the same postfix chain.
+- Match arms are separated by commas. An arm whose body is a block needs no
+  comma. A line break alone does not separate arms (because an arm may begin
+  with `.Variant`, which would otherwise continue the previous arm).
 
-## 2.10 Patterns [gram.pat]
+## 2.11 Patterns [gram.pat]
 
 ```ebnf
 pattern         = pattern_alt { "|" pattern_alt } ;
@@ -302,15 +414,15 @@ pattern_alt     = "_"
                 | slice_pat
                 | "(" pattern ")"
                 ;
-literal_pat     = [ "-" ] ( int_lit | float_lit ) | char_lit | string_lit
-                | "true" | "false" ;
+literal_pat     = [ "-" ] ( int_lit | float_lit ) | char_lit | byte_lit
+                | string_lit | "true" | "false" ;
 range_pat       = literal_pat ( ".." | "..=" ) [ literal_pat ] ;
-binding_pat     = [ "ref" | "mut" "ref" | "var" ] identifier [ "@" pattern ] ;
+binding_pat     = [ "ref" | "mut" "ref" | "var" ] identifier [ "@" pattern_alt ] ;
 tuple_pat       = "(" [ pattern { "," pattern } [ "," ] ] ")" ;
-variant_pat     = ( path_expr | "." identifier ) [ "(" [ variant_pat_field
+variant_pat     = ( path | "." identifier ) [ "(" [ variant_pat_field
                   { "," variant_pat_field } ] [ "," ".." ] ")" ] ;
 variant_pat_field = [ identifier ":" ] pattern ;
-struct_pat      = path_expr "{" [ field_pat { "," field_pat } ] [ "," ".." ] "}" ;
+struct_pat      = path "{" [ field_pat { "," field_pat } ] [ "," ".." ] "}" ;
 field_pat       = identifier [ ":" pattern ] ;
 slice_pat       = "[" [ slice_elem { "," slice_elem } [ "," ] ] "]" ;
 slice_elem      = pattern | ".." | identifier "@" ".." ;
@@ -319,10 +431,50 @@ slice_elem      = pattern | ".." | identifier "@" ".." ;
 A bare identifier in a pattern is a binding unless it resolves to a constant
 or a unit enum variant in scope, in which case it is matched as a value.
 
-## 2.11 Attributes [gram.attr]
+## 2.12 Attributes [gram.attr]
 
 ```ebnf
 attribute       = "@" identifier [ "(" [ attr_arg { "," attr_arg } [ "," ] ] ")" ] ;
 attr_arg        = expr | identifier "=" expr ;
-module_doc      = { "//!" ... } ;     (* lexical; see lex.comment *)
 ```
+
+Doc comments (`///`, `//!`) are comments to the parser; the documentation
+tool attaches them ([lex.comment]).
+
+## 2.13 Ambiguities and how they are resolved [gram.ambiguity] [core]
+
+| Construct | Ambiguity | Resolution |
+|---|---|---|
+| `(a, b) => e` vs `(a, b)` | closure parameters vs tuple or parenthesized expression | On `(` in expression position, scan to the matching `)`; if the next token is `=>` or `->`, it is a closure. The scan is bounded by the parenthesized text. |
+| `x => e` | closure vs a match arm | Closures are expressions; a match arm's left side is parsed as a pattern, so `pat => e` at arm position is an arm. |
+| `take x => e` vs `take x` | `take` closure vs explicit move | After `take`, a closure follows if the next tokens are an identifier followed by `=>`/`->`, or a parenthesized list followed by `=>`/`->` (same scan as above); otherwise `take` is the prefix move operator. |
+| `a[b]` | indexing vs explicit generic arguments | Parsed as one index-or-instantiate node; name resolution decides ([gen.explicit]). |
+| `x.y` | field vs path | One postfix chain; name resolution decides. |
+| `impl [T] ...` | generic parameters vs an impl for the slice type `[T]` | Generic parameters, unless the `]` is followed by `{`, `for` or `where`, in which case `[T]` is the self type. Write `impl[T]` without a space for generic parameters by convention. |
+| `import a.b.{X}` | path segment vs import list | A `.` followed by `{` in an import begins the import list (two-token lookahead). |
+| `Name {` in `if`/`while`/`match`/`for`/`lock`/contract clauses | struct literal vs body | Never a struct literal in condition position ([gram.constraints]). |
+| `label: loop` | label vs other uses of `:` | An identifier followed by `:` at statement start is a label only if the next token is `loop`, `while` or `for`. Andlang has no other statement form `ident :`. |
+| `const` | local binding vs constant item | In a block: binding. At module, trait or impl level: constant item. |
+| `x is A \| B` | pattern alternation vs bitwise or | The pattern after `is` extends as far as `\|` can continue it. Write `(x is A) \| b` for bitwise or. |
+| `str(a)`, `Lexer(src)` | type with origin vs call | Types and expressions are separate contexts. Inside `[...]` after an expression, the index-or-instantiate node accepts both and resolution decides. |
+| `fn f() -> T` + line break + `{` in a trait | declaration without body vs body | In traits and extern blocks, a line break after the signature ends the declaration; the body's `{` must be on the signature's line or after a contract clause. |
+| `if c { ... }.f()` | postfix on block-like expression statement | Not allowed at statement start ([gram.stmt]); parenthesize. |
+| Line starting with `-` or `*` | binary operator vs new statement with a prefix operator | New statement ([lex.semi]). Put the operator at the end of the previous line to continue. |
+| `return` + line break + `x` | return value vs new statement | New statement: `return` ends at the line break. |
+| `requires`, `ensures`, `invariant`, `decreases`, `pure`, `lock`, asm operand words (`out`, `inout`, `lateout`, `clobber_abi`, `options`) | contextual keywords vs identifiers | Keywords only where the grammar allows that clause or construct. Elsewhere they are ordinary identifiers. |
+
+## 2.14 Grammar checks [gram.check] [core]
+
+- The tree-sitter grammar in `grammar/tree-sitter-andlang` implements this
+  chapter, with an external scanner for [lex.semi], raw strings and
+  multi-line strings.
+- `tools/check_doc_examples.py` extracts every fenced `andlang` code block
+  from `docs/` and `README.md` and parses it. A block that does not parse
+  fails CI, unless it is marked as an intentional error with a first line
+  `// error: Exxxx`, is not meant to be complete code (fence tag
+  `andlang-fragment`), or is an API signature listing (fence tag
+  `andlang-api`). Examples that mix items with statements are checked by
+  wrapping the statements in a function.
+- The stage0 parser and the self-hosted parser are tested against the same
+  corpus: every corpus file must be accepted or rejected by all parsers
+  alike.

@@ -1,0 +1,21 @@
+{
+  "name": "tree-sitter-andlang",
+  "version": "0.0.1",
+  "description": "Andlang grammar for tree-sitter",
+  "private": true,
+  "license": "MIT",
+  "main": "bindings/node",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.25.0"
+  },
+  "tree-sitter": [
+    {
+      "scope": "source.andlang",
+      "file-types": ["and"]
+    }
+  ]
+}

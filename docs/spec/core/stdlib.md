@@ -28,7 +28,7 @@ borrowed as `str`.
 
 ## Integers (every integer type `I`)
 
-```andlang
+```andlang-api
 const MIN: I
 const MAX: I
 fn wrapping_add(self, o: I) -> I      // also _sub, _mul, _shl, _shr, _neg
@@ -171,7 +171,7 @@ method access go through the box automatically.
 
 ## `Arena[T]` and `Id[T]` (`std.arena`)
 
-```andlang
+```andlang-api
 copy struct Id[T] { ... }                       // index + generation
 fn new() -> Arena[T]
 fn add(mut self, take v: T) -> Id[T]
@@ -189,7 +189,7 @@ Result[(), FmtError]`; `Formatter.write_str(mut self, s: str)`;
 
 ## `std.fs`, `std.io`, `std.path`
 
-```andlang
+```andlang-api
 fn fs.read_to_string(path: str) -> Result[String, io.Error]
 fn fs.read(path: str) -> Result[List[u8], io.Error]
 fn fs.write(path: str, data: [u8]) -> Result[(), io.Error]
@@ -210,7 +210,7 @@ fn io.stdin() -> Stdin                          // read_line, read_to_string
 
 ## `std.env` and `std.process`
 
-```andlang
+```andlang-api
 fn env.args() -> List[String]                    // including program name
 fn env.var(name: str) -> String?
 fn process.exit(code: i32) -> Never

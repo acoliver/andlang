@@ -32,18 +32,30 @@ terminators participate in statement termination ([lex.semi]).
 
 ## 1.4 Statement termination [lex.semi] [core]
 
-Andlang has no required semicolons. A line terminator ends a statement when
-the token before it can end a statement **and** the token after it cannot
-continue one.
+Andlang has no required semicolons. Line breaks end statements according to
+these rules, which are applied by the parser (each token records whether a
+line break precedes it):
 
-A token **can end a statement** if it is an identifier, keyword literal
-(`true`, `false`, `self`, `Self`), number, string, char, one of
-`)` `]` `}` `?`, or one of the keywords `return`, `break`, `continue`.
+1. **Where the grammar allows a statement end** (the `END` symbol in
+   [gram.notation]: after a complete statement, declaration, struct field or
+   enum variant), a token that is preceded by a line break ends the
+   statement, **unless** that token is a continuation token.
+2. **Where the grammar does not allow a statement end**, line breaks are
+   ignored. In particular, line breaks inside `( )` and `[ ]` never end
+   anything (unless they are inside a nested `{ }` block), and a line break
+   after an operator, `,`, `=`, `=>` or `(` never ends a statement.
+3. `END` is also satisfied by `;`, by the position just before `}`, and by
+   the end of the file.
 
-A token **can continue a statement** if it is a binary operator other than
-`-` and `*` (which are also prefix operators), one of `.` `?.` `,` `)` `]`
-`}` `=>` `as` `else`, or a `{` that opens the body of the preceding
-construct.
+**Continuation tokens** (a line beginning with one continues the previous
+line):
+
+- binary operators other than `-` and `*` (which are also prefix
+  operators): `+ / % & | ^ << >> == != < > <= >= && || = += -= *= /= %= &=
+  |= ^= <<= >>=` and `as`, `as?`, `as!`, `is`;
+- `.`, `?.`, `,`, `)`, `]`, `}`, `=>`, `else`;
+- a clause keyword (`where`, `requires`, `ensures`, `invariant`,
+  `decreases`) at a position where the grammar allows that clause.
 
 A `;` may be used to separate statements on one line. The formatter removes
 redundant semicolons.
@@ -52,11 +64,22 @@ Examples:
 
 ```andlang
 const total = a
-    + b          // continues: line starts with binary `+`
+    + b              // continues: line starts with binary `+`
 const names = users
     .map(u => u.name)   // continues: line starts with `.`
 const x = a
--b               // two statements: `const x = a` and `-b`
+-b                   // two statements: `const x = a` and `-b`
+const args = f(
+    first,           // inside ( ): line breaks ignored
+    second,
+)
+pub fn find(xs: [i64], key: i64) -> usize?
+    requires is_sorted(xs)      // clause keyword continues the declaration
+{
+    return
+    xs.len()         // `return` ends at the line break (returns unit);
+                     // this line is a separate statement
+}
 ```
 
 To continue an expression whose next line begins with `-` or `*`, put the
@@ -121,7 +144,9 @@ machine-applicable fix (`let` → `const`, `let mut` → `var`).
 
 Contextual keywords (keywords only in specific positions, otherwise ordinary
 identifiers): `c` (after `import`), `scoped` (before `struct`/`enum`),
-`escaping` (in function types), and the contract words `requires`,
+`lock` (at the start of a statement, [conc.shared]), the inline-assembly
+operand words `out`, `inout`, `lateout`, `clobber_abi` and `options`
+(inside `asm(...)`), and the contract words `requires`,
 `ensures`, `invariant`, `decreases`, `pure`, `result` and `old`
 ([contract.syntax]).
 
@@ -191,7 +216,7 @@ specification ([std.fmt.spec]). An interpolated string has type `String`
 += -= *= /= %= &= |= ^= <<= >>=
 == != <  >  <= >=
 && ||
-=  .  ..  ..=  ,  :
+=  .  ..  ..=  ...  ,  :
 ;  ->  =>  ?  ?.  @
 (  )  [  ]  {  }
 ```

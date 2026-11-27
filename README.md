@@ -34,6 +34,9 @@ docs/
   design/    Goals, non-goals, rationale and the decision checklist
   roadmap/   Milestones from v0.01 (hello world) to v0.1 (self-hosting) and beyond
   evals/     Conformance, maturity, performance, compile-speed and LLM evaluations
+grammar/
+  tree-sitter-andlang/   Executable grammar; parses every code example in docs/
+tools/       Doc checks (examples parse, links and spec labels resolve)
 ```
 
 ## Where to start

@@ -41,7 +41,7 @@ lock cache as m {        // m: mut ref Map[...] for the block
 }
 ```
 
-  (`lock` will become a contextual keyword.)
+  (`lock` is a contextual keyword at the start of a statement.)
 - Lock guards are scoped types; they cannot escape the block.
 
 ## 14.4 Async [conc.async]

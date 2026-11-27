@@ -18,3 +18,4 @@
 .idea/
 *.swp
 *~
+__pycache__/
