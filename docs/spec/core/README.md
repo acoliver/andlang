@@ -30,7 +30,7 @@ the v0.1 MVP language.
 | Overflow-checked arithmetic, `wrapping_*`, `checked_*` | yes | v0.02 | [types.int.overflow] |
 | `@unchecked` | yes | v0.09 | [attr.unchecked] |
 | `f32`, `f64`, `bool`, `char`, `()`, `Never` | yes | v0.02–v0.06 | [types.*] |
-| `let`, `var`, shadowing, `let ... else` | yes | v0.02 / v0.05 | [stmt.let] |
+| `const`, `var`, shadowing, `const ... else` | yes | v0.02 / v0.05 | [stmt.bind] |
 | `if`, `while`, `loop`, `break`/`continue` with labels | yes | v0.02–v0.03 | [expr.*] |
 | `for` over ranges, arrays, slices, `List`, `Map` | yes | v0.03 / v0.06 / v0.07 | [expr.loop] |
 | Functions, recursion, named arguments | yes | v0.03 | [items.fn] |

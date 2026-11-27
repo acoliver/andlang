@@ -162,7 +162,7 @@ Dereferencing (`*p`) and pointer arithmetic require `unsafe`
 
 - Inference is **local to a function body**. Function signatures, struct
   fields, constants and statics must be fully annotated.
-- Local `let`/`var` types are inferred from the initializer and from later
+- Local `const`/`var` types are inferred from the initializer and from later
   uses within the same function.
 - Integer literals with no other constraint are `i64`; float literals are
   `f64`.

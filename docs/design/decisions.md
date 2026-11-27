@@ -53,7 +53,7 @@ New decisions are appended. Superseded decisions are marked, not deleted.
   `f[T](x)` and `xs[i]` share a parse form and are disambiguated during name
   resolution, as in Go.
 
-## D006. `let` is immutable, `var` is mutable
+## D006. `let` is immutable, `var` is mutable (superseded by D011)
 
 - **Why:** familiar from Swift, Kotlin and TypeScript; shorter than
   `let mut`.
@@ -88,3 +88,18 @@ New decisions are appended. Superseded decisions are marked, not deleted.
   and terminates the process. There is no catching and no unwinding.
 - **Why:** no landing pads, smaller and faster code, simpler ABI. Tests run
   each failing case in a subprocess so the harness survives.
+
+## D011. `const` is immutable, `var` is mutable (supersedes D006)
+
+- **Decision:** immutable local bindings use `const`, mutable ones use
+  `var`. Module-level `const` remains a compile-time constant. `let` is a
+  reserved word whose only use is a targeted diagnostic (E0108) with a
+  machine-applicable fix.
+- **Why:** `let`/`var` was not Rust's spelling (Rust uses `let` and
+  `let mut`); it came from Swift. Given an arbitrary choice, the project
+  prefers `const`, which also has precedent: Zig uses `const`/`var` for both
+  locals and top-level declarations, and JavaScript/TypeScript use `const`
+  for immutable bindings.
+- **Cost:** models trained on Rust will write `let`. E0108 and its
+  auto-fix make that a one-round repair; the LLM eval tracks how often it
+  happens.

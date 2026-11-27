@@ -2,7 +2,7 @@
 
 ```
 v0.01  Hello world               stage0 (Rust) lexes, parses, emits C, runs it
-v0.02  Integers and control      let/var, arithmetic, if/else, exit codes
+v0.02  Integers and control      const/var, arithmetic, if/else, exit codes
 v0.03  Loops and functions       while/loop/for-range, calls, recursion, moves
 v0.04  Structs                   structs, methods, tuples, consts, statics
 v0.05  Enums and matching        enums, match, is, Option/Result, ?

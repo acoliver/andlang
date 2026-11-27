@@ -22,15 +22,15 @@ fn main() {
 ## 2. Bindings and basic types
 
 ```andlang
-let x = 42                  // immutable, inferred i64
+const x = 42                  // immutable, inferred i64
 var n: u32 = 0              // mutable
-let pi = 3.14159            // f64
-let ok: bool = true
-let c = 'λ'                 // char (Unicode scalar)
-let s = "text"              // str (borrowed, static)
-let owned = String.from("text")
-let name = "Ada"
-let msg = "hello {name}, {1 + 2}"   // interpolation produces String
+const pi = 3.14159            // f64
+const ok: bool = true
+const c = 'λ'                 // char (Unicode scalar)
+const s = "text"              // str (borrowed, static)
+const owned = String.from("text")
+const name = "Ada"
+const msg = "hello {name}, {1 + 2}"   // interpolation produces String
 ```
 
 - Integer types `i8 i16 i32 i64 u8 u16 u32 u64 isize usize`; floats
@@ -40,7 +40,7 @@ let msg = "hello {name}, {1 + 2}"   // interpolation produces String
   [types.int.overflow]
 - No implicit conversions. `x as i64` (lossless only), `x as? u8`
   (returns `u8?`), `x as! u8` (truncating). [types.conv]
-- `let`-bound values cannot be reassigned or mutated; `var` can.
+- `const`-bound values cannot be reassigned or mutated; `var` can.
 
 ## 3. Functions
 
@@ -54,7 +54,7 @@ fn greet(name: str) {           // no `->` means returns ()
 }
 
 fn connect(host: str, port: u16) -> Result[Conn, io.Error] { ... }
-let c = connect(host: "localhost", port: 8080)?   // optional argument labels
+const c = connect(host: "localhost", port: 8080)?   // optional argument labels
 ```
 
 - All parameter and return types are written. No overloading. No default
@@ -75,7 +75,7 @@ fn consume(take s: String) -> usize { s.len() }
 
 var v = List[i64].new()
 push_twice(mut v, 7)
-let t = total(v[..])
+const t = total(v[..])
 ```
 
 ## 4. Structs, enums, methods
@@ -112,19 +112,19 @@ impl Point {
 
 var p = Point.new(3.0, 4.0)
 p.scale(2.0)                    // receiver is never marked `mut`
-let u = User { name: String.from("ada") }
-let t = Token.Ident(String.from("x"))
-let s: Shape = .Circle(center: p, radius: 1.0)   // `.Variant` when type is known
+const u = User { name: String.from("ada") }
+const t = Token.Ident(String.from("x"))
+const s: Shape = .Circle(center: p, radius: 1.0)   // `.Variant` when type is known
 ```
 
 ## 5. Control flow
 
 ```andlang
-let sign = if x < 0 { -1 } else if x == 0 { 0 } else { 1 }
+const sign = if x < 0 { -1 } else if x == 0 { 0 } else { 1 }
 
 while i < n { i += 1 }
 
-let found = loop {
+const found = loop {
     if done() { break true }
 }
 
@@ -164,9 +164,9 @@ match token {
 if result is Ok(value) && value > 10 { ... }
 while stack.pop() is Some(top) { ... }
 
-let Some(user) = find(id) else { return Err(.NotFound) }
-let (a, b) = pair
-let Point { x, y } = p
+const Some(user) = find(id) else { return Err(.NotFound) }
+const (a, b) = pair
+const Point { x, y } = p
 match bytes { [] => 0, [first, ..] => first }
 ```
 
@@ -184,7 +184,7 @@ fn find(users: [User], name: str) -> ref User? {   // borrows from users
 }
 
 fn parse_port(s: str) -> Result[u16, ParseError] {
-    let n = s.parse[u32]()?                    // `?` returns Err early
+    const n = s.parse[u32]()?                    // `?` returns Err early
     if n > 65535 { return Err(.OutOfRange(n)) }
     Ok(n as! u16)
 }
@@ -224,10 +224,10 @@ ref first = names[0]            // borrow an element without copying
 mut ref entry = table[key]      // exclusive borrow
 entry.hits += 1
 
-let a = String.from("x")
-let b = a                       // move
+const a = String.from("x")
+const b = a                       // move
 // println(a)                   // error E0505: use of moved value
-let c = b.clone()               // explicit copy
+const c = b.clone()               // explicit copy
 
 scoped struct Lexer {           // may hold borrows; is itself a borrow
     src: str,
@@ -238,14 +238,14 @@ scoped struct Lexer {           // may hold borrows; is itself a borrow
 ## 9. Arrays, slices, strings, collections
 
 ```andlang
-let a: [i32; 4] = [1, 2, 3, 4]
-let zeros = [0u8; 256]
-let view: [i32] = a[1..3]       // slice view, panics if out of range
-let n = view.len()              // usize
+const a: [i32; 4] = [1, 2, 3, 4]
+const zeros = [0u8; 256]
+const view: [i32] = a[1..3]       // slice view, panics if out of range
+const n = view.len()              // usize
 
 var list = List[String].new()
 list.push(String.from("a"))
-let first: ref String? = list.first()
+const first: ref String? = list.first()
 
 var counts = Map[String, i64].new()
 counts.insert(String.from("a"), 1)
@@ -284,8 +284,8 @@ impl Describe for Key {
     fn describe(self) -> String { "key {self.id}" }
 }
 
-let k = largest[i64](nums[..])  // explicit generic args when needed
-let empty = List[Key].new()
+const k = largest[i64](nums[..])  // explicit generic args when needed
+const empty = List[Key].new()
 ```
 
 - Generic parameters use `[ ]`. Bounds inline or in `where` clauses.
@@ -297,8 +297,8 @@ let empty = List[Key].new()
 ## 11. Closures (non-escaping)
 
 ```andlang
-let evens = nums.filter(x => x % 2 == 0)
-let sum = nums.fold(0, (acc, x) => acc + x)
+const evens = nums.filter(x => x % 2 == 0)
+const sum = nums.fold(0, (acc, x) => acc + x)
 names.sort_by((a, b) => a.len().cmp(b.len()))
 ```
 

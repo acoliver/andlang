@@ -17,7 +17,7 @@ pub fn parse_u32(s: str) -> Result[u32, ParseError] {
     if s.is_empty() { return Err(.Empty) }
     var n: u32 = 0
     for (i, c) in s.chars().enumerate() {
-        let Some(d) = c.to_digit(10) else { return Err(.BadDigit(at: i, found: c)) }
+        const Some(d) = c.to_digit(10) else { return Err(.BadDigit(at: i, found: c)) }
         n = n.checked_mul(10).and_then(m => m.checked_add(d)).ok_or(.Overflow)?
     }
     Ok(n)
@@ -25,7 +25,7 @@ pub fn parse_u32(s: str) -> Result[u32, ParseError] {
 ```
 
 - Functions that can fail return `Result[T, E]` or `T?`.
-- Ignoring a `Result` value is a warning (W1001); write `let _ = f()` to
+- Ignoring a `Result` value is a warning (W1001); write `const _ = f()` to
   discard it deliberately.
 - `?` propagates errors, converting with `From` ([expr.try]).
 - Error types should implement `Display`. `std.error.Error` is the trait for

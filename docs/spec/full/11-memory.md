@@ -48,8 +48,8 @@ references, so handles can be stored freely:
 
 ```andlang
 var nodes = Arena[Node].new()
-let a = nodes.add(Node { value: 1, next: None })
-let b = nodes.add(Node { value: 2, next: Some(a) })
+const a = nodes.add(Node { value: 1, next: None })
+const b = nodes.add(Node { value: 2, next: Some(a) })
 nodes[b].value += 10           // index by handle; panics if stale
 ```
 

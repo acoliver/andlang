@@ -43,7 +43,7 @@ putting it in a collection, or matching it by value.
 
 - After a move, the source place is **uninitialized**. Using it is an error
   (E0505), unless it is assigned a new value first.
-- A move out of a place that is only borrowed (a borrowed parameter, a `let`
+- A move out of a place that is only borrowed (a borrowed parameter, a `const`
   binding while borrowed, an element through an index) is an error
   (E0530). Use `.clone()`, `take x` on a `var`, `mem.replace`, or
   `Option.take_out()` (`take` is a keyword, so the library uses `take_out`
@@ -63,7 +63,7 @@ uninitialized:
 
 ```andlang
 var state = State.Idle
-let old = take state          // state is now uninitialized
+const old = take state          // state is now uninitialized
 state = State.Running(job)    // reinitialized
 ```
 
@@ -119,7 +119,7 @@ A borrow, or a value of a type containing a borrow (`[T]`, `str`, `fn(...)`,
 `ref T`, any `scoped` type), may appear only:
 
 1. as a function parameter;
-2. as a local binding (`ref`, `let` of a borrowed expression, pattern
+2. as a local binding (`ref`, `const` of a borrowed expression, pattern
    binding, loop variable);
 3. as a function's return value, under [own.ref.return];
 4. as a field of a `scoped` struct or enum ([own.scoped]);
@@ -249,7 +249,7 @@ Per decision D003:
 |---|---|
 | Use after move, partial moves, definite initialization | v0.03–v0.05 (stage0) |
 | Second-class rules ([own.ref.where]) and return derivation ([own.ref.return]) | v0.06 (stage0) |
-| `mut` call-site markers, `let` immutability | v0.03 (stage0) |
+| `mut` call-site markers, `const` immutability | v0.03 (stage0) |
 | Law of exclusivity ([own.excl]) | v0.2 |
 
 Programs written before v0.2 must still obey the law of exclusivity; v0.2

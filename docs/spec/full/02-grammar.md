@@ -151,7 +151,7 @@ extern_block    = "extern" string_lit "{" { { attribute } [ visibility ] functio
 
 ```ebnf
 block           = "{" { statement } [ expr ] "}" ;
-statement       = let_stmt
+statement       = binding_stmt
                 | ref_stmt
                 | assign_stmt
                 | defer_stmt
@@ -159,7 +159,7 @@ statement       = let_stmt
                 | expr NL
                 | ";"
                 ;
-let_stmt        = ( "let" | "var" ) pattern [ ":" type ] [ "=" expr ]
+binding_stmt    = ( "const" | "var" ) pattern [ ":" type ] [ "=" expr ]
                   [ "else" block ] NL ;
 ref_stmt        = [ "mut" ] "ref" identifier [ ":" type ] "=" expr NL ;
 assign_stmt     = place assign_op expr NL ;
@@ -171,6 +171,11 @@ defer_stmt      = "defer" ( block | expr ) NL ;
 
 Assignment is a statement, not an expression. `x = y = 0` is a syntax error
 (E0201).
+
+Inside a block, a statement beginning with `const` is always a
+`binding_stmt`, never a `const_decl` item. Module-level `const` is always a
+`const_decl` and requires a type annotation and a compile-time initializer
+([items.const]).
 
 ## 2.9 Expressions [gram.expr]
 

@@ -92,7 +92,7 @@ impl Shape {
 fn largest(shapes: [Shape]) -> f64? {
     var best: f64? = None
     for s in shapes {
-        let a = s.area()
+        const a = s.area()
         best = match best {
             Some(b) if b >= a => Some(b),
             _ => Some(a),

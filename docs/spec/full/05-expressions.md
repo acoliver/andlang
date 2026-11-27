@@ -14,22 +14,26 @@ final expression, or `()` if there is none. A block introduces a scope;
 values owned by bindings in the scope are destroyed at its end in reverse
 declaration order ([own.drop]).
 
-## 5.3 Bindings [stmt.let] [core]
+## 5.3 Bindings [stmt.bind] [core]
 
 ```andlang
-let x = 5               // immutable binding
-var count: usize = 0    // mutable binding
-let (a, b) = pair       // destructuring with an irrefutable pattern
-var total: i64          // declared, assigned later
-let Some(user) = find(id) else { return Err(.NotFound) }   // let-else
+const x = 5                 // immutable binding
+var count: usize = 0        // mutable binding
+const (a, b) = pair         // destructuring with an irrefutable pattern
+var total: i64              // declared, assigned later
+const Some(user) = find(id) else { return Err(.NotFound) }   // const-else
 ```
 
-- `let` bindings cannot be assigned or mutably borrowed after
+- Inside a block, `const` declares an **immutable binding** whose value may
+  be computed at run time. At module level, `const` declares a
+  compile-time constant ([items.const]). This follows Zig, which uses
+  `const`/`var` the same way.
+- `const` bindings cannot be assigned or mutably borrowed after
   initialization (E0503). `var` bindings can.
 - A binding declared without an initializer must be definitely assigned
   before every use (E0510).
-- Shadowing is allowed: `let x = x.trim()` introduces a new binding.
-- **let-else**: if the refutable pattern does not match, the `else` block
+- Shadowing is allowed: `const x = x.trim()` introduces a new binding.
+- **const-else**: if the refutable pattern does not match, the `else` block
   runs; it must diverge (have type `Never`) (E0520).
 
 ## 5.4 Local borrows [stmt.ref] [core]
@@ -113,7 +117,7 @@ of integers are iterable. Ranges are values of the standard types `Range`,
 ## 5.11 `if` [expr.if] [core]
 
 ```andlang
-let sign = if x < 0 { -1 } else if x == 0 { 0 } else { 1 }
+const sign = if x < 0 { -1 } else if x == 0 { 0 } else { 1 }
 ```
 
 The condition must be `bool` (no truthiness, E0440). Without `else`, the
@@ -140,7 +144,7 @@ while queue.pop() is Some(job) {
 ## 5.13 `match` [expr.match] [core]
 
 ```andlang
-let name = match code {
+const name = match code {
     200 => "ok",
     301 | 302 => "redirect",
     400..=499 => "client error",
@@ -205,10 +209,10 @@ be compatible (E0450). `?` is not allowed in `main` unless `main` returns
 ## 5.18 Closures [expr.closure] [core]
 
 ```andlang
-let doubled = nums.map(x => x * 2)
-let total = nums.fold(0, (acc, x) => acc + x)
+const doubled = nums.map(x => x * 2)
+const total = nums.fold(0, (acc, x) => acc + x)
 items.sort_by((a, b) -> Ordering => a.name.cmp(b.name))
-let handler: Box[dyn Fn(Event)] = Box.new(take e => log.push(e))   // [full]
+const handler: Box[dyn Fn(Event)] = Box.new(take e => log.push(e))   // [full]
 ```
 
 - A closure without `take` captures variables by borrow (shared or

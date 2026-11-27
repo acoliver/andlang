@@ -39,7 +39,7 @@ fn main() {
 // expect-error: E0505 at 7:13
 fn consume(take s: String) {}
 fn main() {
-    let s = String.from("a")
+    const s = String.from("a")
     consume(s)
     println(s)
 }

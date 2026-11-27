@@ -23,8 +23,8 @@
 ## 6.2 Refutability [pat.refute] [core]
 
 A pattern is **irrefutable** if it matches every value of its type.
-`let`, `var`, function-parameter destructuring and `for` require irrefutable
-patterns (E0802) except `let ... else` ([stmt.let]). `match` arms and `is`
+`const`, `var`, function-parameter destructuring and `for` require irrefutable
+patterns (E0802) except `const ... else` ([stmt.bind]). `match` arms and `is`
 tests accept refutable patterns.
 
 ## 6.3 Binding modes [pat.bind] [core]
@@ -35,7 +35,7 @@ written:
 | Scrutinee | Plain binding `x` | `var x` | `ref x` | `mut ref x` |
 |---|---|---|---|---|
 | Owned value (a temporary, or a `take`) | moves (copies if copy) | moves into a mutable binding | borrows the part | exclusive borrow |
-| Borrowed place (a `let` binding, a borrowed parameter, a `ref`) | borrows (copies if copy) | error unless copy (E0531) | borrows | error (E0604) |
+| Borrowed place (a `const` binding, a borrowed parameter, a `ref`) | borrows (copies if copy) | error unless copy (E0531) | borrows | error (E0604) |
 | Exclusively borrowed place (`var`, `mut` param, `mut ref`) | borrows (copies if copy) | error unless copy | borrows | exclusive borrow |
 
 Matching a `var` binding by name (`match state { ... }`) treats it as a

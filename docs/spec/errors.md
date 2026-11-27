@@ -16,6 +16,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0105 | Integer literal out of range for its type | [lex.literal.int] |
 | E0106 | Invalid escape sequence | [lex.literal.string] |
 | E0107 | Unterminated string or character literal | [lex.literal] |
+| E0108 | `let` used; Andlang uses `const` / `var` (machine-applicable fix) | [lex.keyword] |
 | E0200 | Construct not yet supported by this compiler (stage0 only) | [own.staging] |
 | E0201 | Assignment used as an expression | [stmt.assign] |
 | E0203 | Unexpected token | [gram] |
@@ -41,13 +42,13 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0460 | `return`/`break`/`continue` out of a `defer` block | [stmt.defer] |
 | E0501 | `copy` type has a non-copy field | [items.struct] |
 | E0502 | `copy` type implements `Drop` | [items.struct] |
-| E0503 | Assignment to or mutable use of an immutable binding | [stmt.let] |
+| E0503 | Assignment to or mutable use of an immutable binding | [stmt.bind] |
 | E0504 | Missing or extra `mut` marker on an argument | [expr.call] |
 | E0505 | Use of a moved value | [own.move] |
 | E0506 | Use of a partially moved value | [own.move] |
 | E0510 | Use of a possibly uninitialized binding | [own.init] |
 | E0511 | Missing field in struct literal | [own.init] |
-| E0520 | `let ... else` block does not diverge | [stmt.let] |
+| E0520 | `const ... else` block does not diverge | [stmt.bind] |
 | E0530 | Move out of a borrowed place or index | [own.move], [expr.index] |
 | E0531 | `var` binding of a non-copy value from a borrowed place | [pat.bind] |
 | E0532 | Partial move out of a type that implements `Drop` | [own.move] |

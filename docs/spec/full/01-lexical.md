@@ -51,12 +51,12 @@ redundant semicolons.
 Examples:
 
 ```andlang
-let total = a
+const total = a
     + b          // continues: line starts with binary `+`
-let names = users
+const names = users
     .map(u => u.name)   // continues: line starts with `.`
-let x = a
--b               // two statements: `let x = a` and `-b`
+const x = a
+-b               // two statements: `const x = a` and `-b`
 ```
 
 To continue an expression whose next line begins with `-` or `*`, put the
@@ -95,10 +95,10 @@ Reserved keywords (cannot be used as identifiers):
 ```
 as        break     comptime  const     continue  copy      defer
 dyn       else      enum      extern    false     fn        for
-if        impl      import    in        is        let       loop
-match     mut       pkg       pub       ref       return    self
-Self      static    struct    take      trait     true      type
-unsafe    var       where     while
+if        impl      import    in        is        loop      match
+mut       pkg       pub       ref       return    self      Self
+static    struct    take      trait     true      type      unsafe
+var       where     while
 ```
 
 `Some`, `None`, `Ok` and `Err` are not keywords. They are enum variants
@@ -109,7 +109,13 @@ Reserved for future use (error E0104 if used as identifiers):
 ```
 async     await     gen       yield     macro     move      try
 union     virtual   override  final     abstract  do        typeof
+let
 ```
+
+`let` is reserved so that code written from Rust or Swift habit gets a
+targeted diagnostic: E0108 "`let` is not an Andlang keyword; use `const`
+for an immutable binding or `var` for a mutable one", with a
+machine-applicable fix (`let` → `const`, `let mut` → `var`).
 
 Contextual keywords (keywords only in specific positions, otherwise ordinary
 identifiers): `c` (after `import`), `scoped` (before `struct`/`enum`),

@@ -16,9 +16,9 @@ earlier decisions must not break.
 ```andlang
 import std.thread
 
-let total = thread.scope(s => {
-    let left = s.spawn(() => sum(data[..mid]))
-    let right = s.spawn(() => sum(data[mid..]))
+const total = thread.scope(s => {
+    const left = s.spawn(() => sum(data[..mid]))
+    const right = s.spawn(() => sum(data[mid..]))
     left.join() + right.join()
 })
 ```
@@ -35,7 +35,7 @@ let total = thread.scope(s => {
 - `Shared[T]` = `Arc[Mutex[T]]`, with a `lock` statement:
 
 ```andlang
-let cache = Shared[Map[String, Bytes]].new(Map.new())
+const cache = Shared[Map[String, Bytes]].new(Map.new())
 lock cache as m {        // m: mut ref Map[...] for the block
     m.insert(key, value)
 }

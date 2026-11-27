@@ -133,9 +133,14 @@ impl Point {
 
 ## 4.7 Constants [items.const] [core]
 
-`const NAME: T = expr`. The initializer is evaluated at compile time
-([ct.const]). Each use of a constant is a fresh copy of the value; the type
-must be copy or the constant must be used only by borrow.
+At module level (or in an `impl` or `trait`), `const NAME: T = expr`
+declares a compile-time constant. The type is required and the initializer
+is evaluated at compile time ([ct.const]). Each use of a constant is a fresh
+copy of the value; the type must be copy or the constant must be used only
+by borrow.
+
+Inside a function body, `const` declares an immutable local binding instead
+([stmt.bind]); its initializer may be any expression.
 
 ## 4.8 Statics [items.static] [core]
 

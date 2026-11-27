@@ -12,7 +12,7 @@ in C and Rust for the performance suite where marked "bench".
 
 ## v0.02: integers and control
 
-**Features:** `let`, `var`, assignment and compound assignment; all integer
+**Features:** `const`, `var`, assignment and compound assignment; all integer
 types except 128-bit; `bool`; arithmetic, comparison, logical and bitwise
 operators with overflow checks; `if`/`else` as statement and expression;
 blocks as expressions; `std.process.exit`; `println` of integers via
@@ -20,7 +20,7 @@ interpolation of a single integer (`"{x}"`, minimal formatter).
 
 **Exit criteria:**
 - Conformance: `lex.literal.int`, `types.int`, `types.int.overflow`,
-  `types.int.bits`, `types.bool`, `expr.if`, `stmt.let`, `stmt.assign`,
+  `types.int.bits`, `types.bool`, `expr.if`, `stmt.bind`, `stmt.assign`,
   `expr.order`.
 - Overflow, division by zero and bad shifts panic with exit code 101.
 - Programs: `exit_code`, `arith_table`, `overflow_panics`.
@@ -58,12 +58,12 @@ initialization.
 
 **Features:** enums with payloads, named payload fields, C-like enums with
 tag types; `match` with all core pattern forms, guards, exhaustiveness and
-unreachable-arm warnings; `is` tests; `let ... else`; prelude `Option`,
+unreachable-arm warnings; `is` tests; `const ... else`; prelude `Option`,
 `Result` (as generic enums implemented specially until v0.07), `T?`, `?`
 operator, `unwrap`/`expect`.
 
 **Exit criteria:**
-- Conformance: `items.enum`, `pat.*`, `expr.match`, `expr.is`, `stmt.let`
+- Conformance: `items.enum`, `pat.*`, `expr.match`, `expr.is`, `stmt.bind`
   (else), `types.option`, `types.result`, `expr.try`, `err.panic`.
 - Programs: `calculator` (tokenize + evaluate integer expressions from a
   hard-coded string), `traffic_light` (state machine), `safe_divide`.
