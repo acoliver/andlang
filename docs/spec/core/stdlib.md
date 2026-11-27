@@ -1,0 +1,230 @@
+# Core profile standard library
+
+The minimum standard library API available in the core profile. It is
+chosen to be enough to write the self-hosted compiler: read files and
+arguments, build strings, hold ASTs in arenas and collections, write C
+output, and run the C compiler.
+
+Signatures are written in Andlang. `[ref]` in a return type means the result
+borrows from `self` ([own.ref.return]).
+
+## Prelude functions
+
+```andlang
+fn print(s: str)
+fn println(s: str)
+fn eprint(s: str)
+fn eprintln(s: str)
+fn panic(msg: str) -> Never
+fn assert(cond: bool)
+fn assert_eq[T: PartialEq + Debug](a: T, b: T)
+fn assert_ne[T: PartialEq + Debug](a: T, b: T)
+fn unreachable() -> Never
+fn todo() -> Never
+```
+
+Interpolated strings passed to these produce a temporary `String` that is
+borrowed as `str`.
+
+## Integers (every integer type `I`)
+
+```andlang
+const MIN: I
+const MAX: I
+fn wrapping_add(self, o: I) -> I      // also _sub, _mul, _shl, _shr, _neg
+fn checked_add(self, o: I) -> I?      // also _sub, _mul, _div, _rem, _shl, _neg
+fn saturating_add(self, o: I) -> I    // also _sub, _mul
+fn abs(self) -> I                     // signed; panics on MIN
+fn pow(self, e: u32) -> I
+fn min(self, o: I) -> I
+fn max(self, o: I) -> I
+fn count_ones(self) -> u32            // also leading_zeros, trailing_zeros
+fn to_string(self) -> String
+fn parse(s: str) -> Result[I, ParseIntError]   // called as i64.parse(s) or s.parse[i64]()
+```
+
+## Floats (`f32`, `f64`)
+
+`sqrt`, `abs`, `floor`, `ceil`, `round`, `trunc`, `min`, `max`, `powi`,
+`powf`, `is_nan`, `is_finite`, `to_string`, `parse`. Constants `PI`, `E`,
+`INFINITY`, `NAN` in `std.math`.
+
+## `char`
+
+`is_alphabetic`, `is_numeric`, `is_alphanumeric`, `is_whitespace`,
+`is_ascii`, `is_ascii_digit`, `is_ascii_alphabetic`, `to_digit(radix: u32) -> u32?`,
+`to_ascii_lowercase`, `to_ascii_uppercase`, `len_utf8() -> usize`,
+`as u32`, `char.from_u32(u32) -> char?`.
+
+## `str`
+
+```andlang
+fn len(self) -> usize                          // bytes
+fn is_empty(self) -> bool
+fn bytes(self) -> Bytes                        // scoped iterator of u8
+fn chars(self) -> Chars                        // scoped iterator of char
+fn char_indices(self) -> CharIndices           // (usize, char)
+fn byte_at(self, i: usize) -> u8               // panics if out of range
+fn starts_with(self, p: str) -> bool
+fn ends_with(self, p: str) -> bool
+fn contains(self, p: str) -> bool
+fn find(self, p: str) -> usize?
+fn split(self, sep: str) -> Split              // scoped iterator of str
+fn lines(self) -> Lines
+fn trim(self) -> str                           // also trim_start, trim_end
+fn strip_prefix(self, p: str) -> str?
+fn to_string(self) -> String
+fn to_upper(self) -> String                    // also to_lower (ASCII + Unicode simple)
+fn parse[T: FromStr](self) -> Result[T, T.Err]
+fn as_ptr(self) -> *u8
+fn eq_ignore_ascii_case(self, o: str) -> bool
+```
+
+Slicing `s[a..b]` uses byte offsets and panics at non-character boundaries.
+
+## `String`
+
+```andlang
+fn new() -> String
+fn from(s: str) -> String
+fn with_capacity(n: usize) -> String
+fn push(mut self, c: char)
+fn push_str(mut self, s: str)
+fn as_str(self) -> str                         // also s[..]
+fn len(self) -> usize
+fn clear(mut self)
+fn truncate(mut self, n: usize)
+fn pop(mut self) -> char?
+fn clone(self) -> String
+```
+
+All `str` methods are available on `String` through `as_str()` and are
+callable directly on `String` values.
+
+## `List[T]`
+
+```andlang
+fn new() -> List[T]
+fn with_capacity(n: usize) -> List[T]
+fn len(self) -> usize
+fn is_empty(self) -> bool
+fn push(mut self, take v: T)
+fn pop(mut self) -> T?
+fn insert(mut self, i: usize, take v: T)
+fn remove(mut self, i: usize) -> T
+fn swap_remove(mut self, i: usize) -> T
+fn swap(mut self, i: usize, j: usize)
+fn clear(mut self)
+fn truncate(mut self, n: usize)
+fn first(self) -> ref T?
+fn last(self) -> ref T?
+fn get(self, i: usize) -> ref T?
+fn get_mut(mut self, i: usize) -> mut ref T?
+fn take_out(mut self, i: usize) -> T where T: Default   // replaces with default
+fn contains(self, v: T) -> bool where T: PartialEq
+fn sort(mut self) where T: Ord
+fn sort_by(mut self, cmp: fn(T, T) -> Ordering)
+fn reverse(mut self)
+fn extend(mut self, take other: List[T])
+fn iter(self) -> ListIter[T]                   // scoped
+fn enumerate(self) -> Enumerate[ListIter[T]]
+fn map[U](self, f: fn(T) -> U) -> List[U]
+fn filter(self, f: fn(T) -> bool) -> List[T] where T: Clone
+fn fold[A](self, take init: A, f: fn(take A, T) -> A) -> A
+fn any(self, f: fn(T) -> bool) -> bool
+fn all(self, f: fn(T) -> bool) -> bool
+fn join(self, sep: str) -> String where T: Display
+fn clone(self) -> List[T] where T: Clone
+```
+
+Indexing `xs[i]` (panics when out of bounds), slicing `xs[a..b]` gives `[T]`.
+Slices `[T]` have the read-only subset: `len`, `is_empty`, `first`, `last`,
+`get`, `contains`, `iter`, `enumerate`, `map`, `fold`, `any`, `all`,
+`binary_search`, `to_list` (clone into a `List`), and, through a `mut` view,
+`swap`, `sort`, `sort_by`, `reverse`, `fill`.
+
+## `Map[K, V]` and `Set[T]` (`K: Hash + Eq`)
+
+```andlang
+fn new() -> Map[K, V]
+fn len(self) -> usize
+fn insert(mut self, take k: K, take v: V) -> V?   // returns previous value
+fn get(self, k: K) -> ref V?
+fn get_mut(mut self, k: K) -> mut ref V?
+fn contains_key(self, k: K) -> bool
+fn remove(mut self, k: K) -> V?
+fn entry_or_insert(mut self, take k: K, take default: V) -> mut ref V
+fn keys(self) -> Keys[K, V]
+fn values(self) -> Values[K, V]
+fn iter(self) -> MapIter[K, V]                 // (ref K, ref V), insertion order
+```
+
+`str` keys can be looked up in `Map[String, V]` (`get("name")`) through the
+`Borrow` relationship between `String` and `str`. `Set[T]` provides `new`,
+`insert`, `contains`, `remove`, `len`, `iter`.
+
+## `Box[T]`
+
+`Box.new(take v: T) -> Box[T]`, `get(self) -> ref T`,
+`get_mut(mut self) -> mut ref T`, `into_inner(take self) -> T`. Field and
+method access go through the box automatically.
+
+## `Arena[T]` and `Id[T]` (`std.arena`)
+
+```andlang
+copy struct Id[T] { ... }                       // index + generation
+fn new() -> Arena[T]
+fn add(mut self, take v: T) -> Id[T]
+fn get(self, id: Id[T]) -> ref T                // also arena[id]
+fn get_mut(mut self, id: Id[T]) -> mut ref T
+fn len(self) -> usize
+fn iter(self) -> ArenaIter[T]                   // (Id[T], ref T)
+```
+
+## `std.fmt`
+
+`Display` and `Debug` traits with `fn fmt(self, mut f: Formatter) ->
+Result[(), FmtError]`; `Formatter.write_str(mut self, s: str)`;
+`format_into(mut out: String, ...)` is what interpolation lowers to.
+
+## `std.fs`, `std.io`, `std.path`
+
+```andlang
+fn fs.read_to_string(path: str) -> Result[String, io.Error]
+fn fs.read(path: str) -> Result[List[u8], io.Error]
+fn fs.write(path: str, data: [u8]) -> Result[(), io.Error]
+fn fs.write_string(path: str, s: str) -> Result[(), io.Error]
+fn fs.exists(path: str) -> bool
+fn fs.create_dir_all(path: str) -> Result[(), io.Error]
+fn fs.read_dir(path: str) -> Result[List[String], io.Error]   // sorted names
+fn fs.remove_file(path: str) -> Result[(), io.Error]
+fn path.join(a: str, b: str) -> String
+fn path.extension(p: str) -> str?
+fn path.file_stem(p: str) -> str?
+fn path.parent(p: str) -> str?
+fn io.stdout() -> Stdout                        // write_str, flush
+fn io.stdin() -> Stdin                          // read_line, read_to_string
+```
+
+`io.Error` implements `Display` and carries the OS error code.
+
+## `std.env` and `std.process`
+
+```andlang
+fn env.args() -> List[String]                    // including program name
+fn env.var(name: str) -> String?
+fn process.exit(code: i32) -> Never
+struct process.Command
+fn Command.new(program: str) -> Command
+fn arg(mut self, a: str)
+fn run(self) -> Result[Output, io.Error]         // waits; captures stdout/stderr
+copy struct ExitStatus { code: i32? }
+struct Output { status: ExitStatus, stdout: String, stderr: String }
+```
+
+## `std.mem`
+
+`size_of[T]() -> usize`, `align_of[T]() -> usize`,
+`swap(mut a: T, mut b: T)`, `replace(mut place: T, take v: T) -> T`,
+`take_out(mut place: T) -> T where T: Default`, `forget(take v: T)`.
+`Option[T]` also has `take_out(mut self) -> T?`, which leaves `None`.

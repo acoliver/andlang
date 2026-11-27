@@ -46,7 +46,8 @@ putting it in a collection, or matching it by value.
 - A move out of a place that is only borrowed (a borrowed parameter, a `let`
   binding while borrowed, an element through an index) is an error
   (E0530). Use `.clone()`, `take x` on a `var`, `mem.replace`, or
-  `Option.take()`.
+  `Option.take_out()` (`take` is a keyword, so the library uses `take_out`
+for "move the value out and leave a default or `None` behind").
 - Moves are tracked per path within a function: moving `user.name` leaves
   `user` partially moved; `user.email` is still usable, `user` as a whole is
   not (E0506). Partial moves out of a type that implements `Drop` are

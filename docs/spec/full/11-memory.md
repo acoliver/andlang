@@ -68,5 +68,5 @@ other structures with many cross-links. The self-hosted compiler uses them.
 ## 11.7 Uninitialized and manual memory [mem.manual] [core]
 
 `std.mem` provides `size_of[T]()`, `align_of[T]()`, `replace`, `swap`,
-`take` (replace with default), `forget`, and in `unsafe` code
+`take_out` (replace with default), `forget`, and in `unsafe` code
 `MaybeUninit[T]`, `alloc`, `dealloc`, `copy_nonoverlapping`.

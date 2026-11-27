@@ -1,0 +1,376 @@
+# Andlang core language reference
+
+A compact, self-contained description of the core profile (v0.1). It is
+written to be given to a person or an LLM before they write Andlang code.
+Labels in brackets point to the normative rules in
+[`../full/`](../full/README.md).
+
+## 1. Files and statements
+
+- Source files are UTF-8 with extension `.and`. Each file is a module.
+- Statements end at a line break; no semicolons are needed. A line that
+  starts with a binary operator (other than `-` or `*`), `.`, `)`, `]`,
+  `}`, `=>` or `else` continues the previous line. [lex.semi]
+- Comments: `//`, nested `/* */`, doc comments `///` and `//!`.
+
+```andlang
+fn main() {
+    println("Hello, world!")
+}
+```
+
+## 2. Bindings and basic types
+
+```andlang
+let x = 42                  // immutable, inferred i64
+var n: u32 = 0              // mutable
+let pi = 3.14159            // f64
+let ok: bool = true
+let c = 'λ'                 // char (Unicode scalar)
+let s = "text"              // str (borrowed, static)
+let owned = String.from("text")
+let name = "Ada"
+let msg = "hello {name}, {1 + 2}"   // interpolation produces String
+```
+
+- Integer types `i8 i16 i32 i64 u8 u16 u32 u64 isize usize`; floats
+  `f32 f64`. Unsuffixed literals default to `i64` / `f64`.
+- **Overflow panics** in every build. Use `a.wrapping_add(b)`,
+  `a.checked_add(b)` (returns `T?`), `a.saturating_add(b)` to opt out.
+  [types.int.overflow]
+- No implicit conversions. `x as i64` (lossless only), `x as? u8`
+  (returns `u8?`), `x as! u8` (truncating). [types.conv]
+- `let`-bound values cannot be reassigned or mutated; `var` can.
+
+## 3. Functions
+
+```andlang
+fn add(a: i64, b: i64) -> i64 {
+    a + b                       // last expression is the result
+}
+
+fn greet(name: str) {           // no `->` means returns ()
+    println("hi {name}")
+}
+
+fn connect(host: str, port: u16) -> Result[Conn, io.Error] { ... }
+let c = connect(host: "localhost", port: 8080)?   // optional argument labels
+```
+
+- All parameter and return types are written. No overloading. No default
+  arguments.
+
+### Parameter modes [own.param]
+
+| Declaration | Meaning | Call |
+|---|---|---|
+| `x: T` | borrow, read-only, for the call | `f(x)` |
+| `mut x: T` | exclusive borrow, may modify in place | `f(mut x)` (marker required) |
+| `take x: T` | ownership moves into the function | `f(x)` (x is unusable after, unless copy) |
+
+```andlang
+fn total(xs: [i64]) -> i64 { ... }            // borrows a slice view
+fn push_twice(mut xs: List[i64], v: i64) { xs.push(v); xs.push(v) }
+fn consume(take s: String) -> usize { s.len() }
+
+var v = List[i64].new()
+push_twice(mut v, 7)
+let t = total(v[..])
+```
+
+## 4. Structs, enums, methods
+
+```andlang
+copy struct Point { x: f64, y: f64 }     // `copy`: duplicated on use
+
+struct User {                            // move type
+    name: String,
+    admin: bool = false,                 // default
+}
+
+struct Meters(f64)                       // tuple struct
+
+enum Token {
+    Ident(String),
+    Int(i64),
+    Punct(char),
+    Eof,
+}
+
+enum Shape {
+    Circle(center: Point, radius: f64),  // named payload fields
+    Rect(min: Point, max: Point),
+}
+
+copy enum Color: u8 { Red = 1, Green = 2, Blue = 4 }
+
+impl Point {
+    pub fn new(x: f64, y: f64) -> Point { Point { x, y } }   // Point.new(1.0, 2.0)
+    pub fn len(self) -> f64 { (self.x * self.x + self.y * self.y).sqrt() }
+    pub fn scale(mut self, k: f64) { self.x *= k; self.y *= k }
+}
+
+var p = Point.new(3.0, 4.0)
+p.scale(2.0)                    // receiver is never marked `mut`
+let u = User { name: String.from("ada") }
+let t = Token.Ident(String.from("x"))
+let s: Shape = .Circle(center: p, radius: 1.0)   // `.Variant` when type is known
+```
+
+## 5. Control flow
+
+```andlang
+let sign = if x < 0 { -1 } else if x == 0 { 0 } else { 1 }
+
+while i < n { i += 1 }
+
+let found = loop {
+    if done() { break true }
+}
+
+for i in 0..10 { ... }          // 0 to 9
+for i in 0..=10 { ... }         // 0 to 10
+for x in items { ... }          // x borrows each element
+for x in mut items { x.count += 1 }    // x is a `mut ref` to each element
+for x in take items { ... }     // consumes items, x owns each element
+for (i, x) in items.enumerate() { ... }
+
+outer: for row in grid {
+    for cell in row {
+        if cell == 0 { continue outer }
+    }
+}
+
+defer file.close()              // runs when the enclosing block exits
+```
+
+Conditions must be `bool`. Assignment is a statement (`x = y = 1` is an
+error).
+
+## 6. Pattern matching
+
+```andlang
+match token {
+    .Ident(name) if name == "fn" => keyword(),
+    .Ident(name) => ident(name),
+    .Int(0) => zero(),
+    .Int(n @ 1..=9) => digit(n),
+    .Int(n) => number(n),
+    .Punct('(' | ')') => paren(),
+    .Punct(c) => punct(c),
+    .Eof => end(),
+}
+
+if result is Ok(value) && value > 10 { ... }
+while stack.pop() is Some(top) { ... }
+
+let Some(user) = find(id) else { return Err(.NotFound) }
+let (a, b) = pair
+let Point { x, y } = p
+match bytes { [] => 0, [first, ..] => first }
+```
+
+Matches must be exhaustive. Matching a borrowed value binds borrows (or
+copies of copy fields); to move out of a `var`, write `match take x`.
+
+## 7. Option, Result and errors
+
+```andlang
+fn find(users: [User], name: str) -> ref User? {   // borrows from users
+    for u in users {
+        if u.name == name { return Some(u) }
+    }
+    None
+}
+
+fn parse_port(s: str) -> Result[u16, ParseError] {
+    let n = s.parse[u32]()?                    // `?` returns Err early
+    if n > 65535 { return Err(.OutOfRange(n)) }
+    Ok(n as! u16)
+}
+```
+
+- `T?` means `Option[T]` (`Some(x)` / `None`). A `T` value is accepted where
+  `T?` is expected.
+- `Result[T, E]` (`Ok(x)` / `Err(e)`). `?` propagates, converting errors with
+  `From`.
+- **Panics** (bugs) abort the process with exit code 101: `panic("...")`,
+  `assert(cond)`, overflow, out-of-bounds index, `unwrap()` on `None`/`Err`.
+  Panics cannot be caught and destructors do not run.
+- `fn main() -> Result[(), E]` prints the error and exits with 1 on `Err`.
+
+## 8. Ownership and borrowing [own.*]
+
+1. Every value has one owner. When the owner's scope ends, the value is
+   destroyed (`Drop` runs; locals in reverse order).
+2. Non-`copy` values **move** when used by value: assigned, returned,
+   passed to a `take` parameter, stored in a struct or collection. A moved
+   variable cannot be used until reassigned.
+3. **Borrows are second-class.** A borrow (a borrowed/`mut` parameter, a
+   `ref` binding, a slice `[T]`, a `str`, a closure, a `scoped` value) can be
+   passed, bound locally and returned, but **never stored** in an ordinary
+   struct, enum, collection, `Box` or global. Store owned values (`String`,
+   `List[T]`) or arena handles (`Id[T]`) instead.
+4. A function returning a borrow (`-> ref T`, `-> str`, `-> [T]`,
+   `-> ref T?`) returns something borrowed from `self` if it has one,
+   otherwise from its borrowed parameters.
+5. At any time a value has either many readers or one writer. (Specified
+   now, checked by the compiler from v0.2.)
+6. The compiler never inserts reference counting or copies. Use `.clone()`
+   explicitly.
+
+```andlang
+ref first = names[0]            // borrow an element without copying
+mut ref entry = table[key]      // exclusive borrow
+entry.hits += 1
+
+let a = String.from("x")
+let b = a                       // move
+// println(a)                   // error E0505: use of moved value
+let c = b.clone()               // explicit copy
+
+scoped struct Lexer {           // may hold borrows; is itself a borrow
+    src: str,
+    pos: usize,
+}
+```
+
+## 9. Arrays, slices, strings, collections
+
+```andlang
+let a: [i32; 4] = [1, 2, 3, 4]
+let zeros = [0u8; 256]
+let view: [i32] = a[1..3]       // slice view, panics if out of range
+let n = view.len()              // usize
+
+var list = List[String].new()
+list.push(String.from("a"))
+let first: ref String? = list.first()
+
+var counts = Map[String, i64].new()
+counts.insert(String.from("a"), 1)
+if counts.get("a") is Some(c) { ... }
+for (k, v) in counts { ... }    // insertion order
+
+var b = Box.new(Node { value: 1, next: None })
+```
+
+- `str` is a borrowed UTF-8 view; `String` is owned. Strings cannot be
+  indexed by integer; use `.bytes()`, `.chars()` or byte-range slices.
+- `Map` and `Set` iterate in insertion order (deterministic output).
+- Graph-like data uses `Arena[T]` and copyable `Id[T]` handles.
+
+## 10. Generics and traits
+
+```andlang
+fn largest[T: Ord](items: [T]) -> ref T? {
+    var best: ref T? = None
+    for x in items {
+        if best is Some(b) && b >= x { continue }
+        best = Some(x)
+    }
+    best
+}
+
+trait Describe {
+    fn describe(self) -> String
+    fn shout(self) -> String { self.describe().to_upper() }   // default
+}
+
+@derive(Eq, PartialEq, Hash, Clone, Debug)
+struct Key { id: u64, tag: String }
+
+impl Describe for Key {
+    fn describe(self) -> String { "key {self.id}" }
+}
+
+let k = largest[i64](nums[..])  // explicit generic args when needed
+let empty = List[Key].new()
+```
+
+- Generic parameters use `[ ]`. Bounds inline or in `where` clauses.
+- Generic bodies are checked once against their bounds.
+- `impl Trait for Type` must live in the trait's or the type's package.
+- Iteration: implement `Iterable` (returning a `scoped` iterator) and
+  `Iterator` (`fn next(mut self) -> Self.Item?`).
+
+## 11. Closures (non-escaping)
+
+```andlang
+let evens = nums.filter(x => x % 2 == 0)
+let sum = nums.fold(0, (acc, x) => acc + x)
+names.sort_by((a, b) => a.len().cmp(b.len()))
+```
+
+Closures borrow what they capture and cannot be stored or returned. Their
+types are written `fn(A, B) -> R`.
+
+## 12. Modules and packages
+
+```andlang
+// src/main.and
+import std.fs
+import std.collections.{Map}
+import self.lexer.{Lexer, Token}      // src/lexer.and in this package
+
+pub fn api() { }      // visible to other packages
+pkg fn helper() { }   // visible within this package
+fn private() { }      // visible within this file
+```
+
+`andlang.toml`:
+
+```toml
+[package]
+name = "andc"
+version = "0.1.0"
+edition = "2027"
+
+[dependencies]
+support = { path = "../support" }
+```
+
+## 13. Unsafe and C interop
+
+```andlang
+extern "C" {
+    fn write(fd: i32, buf: *u8, n: usize) -> isize
+}
+
+fn raw_print(s: str) {
+    // SAFETY: s is valid UTF-8 for s.len() bytes.
+    unsafe { write(1, s.as_ptr(), s.len()) }
+}
+
+@repr(C)
+copy struct Pair { a: i32, b: i32 }
+
+@export("andlang_sum")
+pub extern "C" fn sum(a: i32, b: i32) -> i32 { a + b }
+```
+
+Raw pointers `*T` / `*mut T`; dereferencing them, calling foreign
+functions and touching `static mut` require `unsafe`.
+
+## 14. Tests
+
+```andlang
+@test
+fn adds() {
+    assert_eq(add(2, 2), 4)
+}
+
+@test(should_panic)
+fn overflow_panics() {
+    var x: u8 = 255
+    x += 1
+}
+```
+
+Run with `andlang test`.
+
+## 15. Not in the core profile
+
+Operator overloading on user types, `take` closures, `dyn Trait`,
+`impl Trait`, `Rc`/`Arc`, `comptime` functions, const generics, threads,
+async, `?.`, `import c "header.h"`, git dependencies, `i128`/`u128`.

@@ -98,7 +98,7 @@ dereference in the language.
 [full]). Out-of-bounds indexing panics. `a[i]` is a place: it can be
 assigned to (`a[i] = v`) if `a` is mutable, and borrowed. Reading a non-copy
 element by value requires moving it out, which is not allowed through an
-index (E0530); use `ref x = a[i]`, `a[i].clone()`, `a.take(i)` or
+index (E0530); use `ref x = a[i]`, `a[i].clone()`, `a.take_out(i)` or
 `a.swap(i, j)`.
 
 `Map[K, V]` indexing panics if the key is absent; use `m.get(k)` for `V?`
