@@ -1,0 +1,85 @@
+# Performance suite: Andlang vs C and Rust
+
+## Goal
+
+Long-term (G2): **match Rust.** Geometric mean of Andlang/Rust time ratios
+within 1.05×, with no benchmark worse than 1.25×. C is the reference for
+"what the hardware can do".
+
+## Benchmarks
+
+Each benchmark has three implementations, `main.and`, `main.c`, `main.rs`,
+using the **same algorithm and data structures** (the Computer Language
+Benchmarks Game rules: idiomatic, single-threaded unless the benchmark is
+explicitly parallel, no SIMD intrinsics or inline assembly unless all three
+use equivalent ones, standard library only, no unsafe in Andlang or Rust
+except where the C version needs it to be fair). Outputs must match
+byte-for-byte.
+
+### Group A: Benchmarks Game
+
+| Benchmark | Stresses | From |
+|---|---|---|
+| `nbody` | float arithmetic, struct field access | v0.04 |
+| `binary_trees` | allocation and deallocation | v0.06 |
+| `mandelbrot` | float loops, bit packing, output | v0.06 |
+| `fannkuch_redux` | array permutation, integer ops | v0.06 |
+| `spectral_norm` | float loops, function calls | v0.07 |
+| `k_nucleotide` | hash maps, string slicing | v0.07 |
+| `fasta` | random generation, buffered output | v0.07 |
+| `reverse_complement` | byte buffers, I/O | v0.08 |
+
+### Group B: are-we-fast-yet (Stefan Marr)
+
+Designed to compare languages using a common core of features. Ported in
+order as features land: `Bounce`, `List`, `Mandelbrot`, `NBody`, `Permute`,
+`Queens`, `Sieve`, `Storage`, `Towers` (micro); `Richards`, `DeltaBlue`,
+`Json`, `CD`, `Havlak` (macro, after v0.07).
+
+### Group C: workloads
+
+| Benchmark | Stresses |
+|---|---|
+| `json_parse` | parsing a 50 MB JSON file into a tree |
+| `brainfuck` | interpreter dispatch loop |
+| `lox_interpreter` | tree-walking interpreter on a benchmark script |
+| `word_frequency` | strings, maps, sorting on a 100 MB text |
+| `generic_sort` | generic code over 10M elements (i64, String, struct) |
+| `andlang_lexer` | lexing 1M lines of Andlang |
+| `self_build` | the compiler compiling itself (vs `rustc` building an equivalent-size crate, informational) |
+
+### Group D: overhead probes
+
+Targeted tests for costs specific to Andlang's design decisions:
+
+- `overflow_checks`: tight integer loops with and without `@unchecked`
+  (tracks decision D008; revisit if > 2% geomean).
+- `bounds_checks`: indexed loops where the optimizer should remove checks.
+- `drop_flags`: conditional moves in hot loops.
+- `closure_calls`: non-escaping closures passed to generic functions (code
+  pointer + environment, not specialized).
+
+## Measurement
+
+- Tool: `hyperfine` for wall time (warmup 3, at least 10 runs), plus
+  `/usr/bin/time -l` (macOS) or `-v` (Linux) for max RSS, and binary size.
+  `perf stat` cycles and instructions on Linux.
+- Machines: Linux x86_64 CI runner (pinned instance type) and an Apple
+  Silicon machine. Report each separately.
+- Compilers: C with `clang -O2` (and `gcc -O2`, informational); Rust stable
+  with `--release`, `codegen-units=1`, `lto="thin"`, `panic="abort"`;
+  Andlang `--release`.
+- Report: per-benchmark ratios to Rust and to C, geometric means per group,
+  max ratio, and changes since the previous release.
+
+## Targets by milestone
+
+| Milestone | Backend | Target (geomean vs Rust, groups A+B) |
+|---|---|---|
+| v0.03–v0.09 | stage0 C output | recorded only |
+| v0.1 | self-hosted, C output at `-O2` | ≤ 1.5×, no benchmark > 3× |
+| v0.3 | LLVM | ≤ 1.25×, no benchmark > 2× |
+| v0.9 / 1.0 | LLVM, ThinLTO, PGO optional | ≤ 1.05×, no benchmark > 1.25× |
+
+Any regression of more than 3% geomean between releases needs an
+explanation in the release notes.

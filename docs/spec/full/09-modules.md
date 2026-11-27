@@ -69,7 +69,7 @@ libraries = ["sqlite3"]
   There is no version solving across a registry until a registry exists.
 - **No features or conditional dependencies that change how a dependency is
   compiled.** Platform-specific code uses `@cfg(target_os = "linux")` on
-  items ([attr.cfg]), evaluated identically for every dependent.
+  items ([ct.cfg]), evaluated identically for every dependent.
 
 ## 9.6 Package interfaces [pkg.interface] [full]
 

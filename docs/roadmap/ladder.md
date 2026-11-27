@@ -35,9 +35,8 @@ the types that exist so far; `f64` arithmetic; `const`.
 **Exit criteria:**
 - Conformance: `expr.loop`, `expr.jump`, `items.fn`, `own.param`,
   `own.move` (basic), `types.float`, `items.const`.
-- Programs: `fib` (bench), `factorial`, `fizzbuzz`, `primes_sieve` (bench,
-  with fixed-size stack arrays deferred: implemented with arithmetic),
-  `collatz`, `gcd_lcm`, `ackermann` (bench).
+- Programs: `fib` (bench), `factorial`, `fizzbuzz`, `count_primes` (trial
+  division, bench), `collatz`, `gcd_lcm`, `ackermann` (bench).
 - First performance baseline recorded for `fib` and `ackermann` vs C and
   Rust.
 
@@ -84,9 +83,9 @@ and the second-class rules ([own.ref.where]); `scoped struct`.
   `own.scoped`.
 - Drop-order tests print from `Drop` implementations and compare exact
   output.
-- Programs: `reverse_words`, `caesar_cipher`, `binary_trees` (bench, uses
-  `Box`), `mandelbrot` (bench, writes PBM to stdout), `fannkuch_redux`
-  (bench).
+- Programs: `reverse_words`, `caesar_cipher`, `primes_sieve` (bench),
+  `binary_trees` (bench, uses `Box`), `mandelbrot` (bench, writes PBM to
+  stdout), `fannkuch_redux` (bench).
 
 ## v0.07: generics, traits and collections
 

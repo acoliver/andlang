@@ -1,0 +1,50 @@
+# Maturity programs
+
+Programs that show the language can express real work. Each lives in
+`tests/maturity/<name>/` with `main.and`, expected output, and, where marked
+**bench**, equivalent C and Rust implementations used by the performance
+suite.
+
+| Program | Milestone | What it exercises | Bench |
+|---|---|---|---|
+| `hello` | v0.01 | printing | |
+| `exit_code` | v0.02 | process exit, arithmetic | |
+| `arith_table` | v0.02 | integer types, interpolation | |
+| `overflow_panics` | v0.02 | checked arithmetic, panic exit 101 | |
+| `fib` | v0.03 | recursion, calls | yes |
+| `factorial` | v0.03 | loops, overflow-checked multiply | |
+| `fizzbuzz` | v0.03 | control flow, modulo | |
+| `count_primes` | v0.03 | nested loops, trial division | yes |
+| `collatz` | v0.03 | while loops | |
+| `gcd_lcm` | v0.03 | functions | |
+| `ackermann` | v0.03 | deep recursion | yes |
+| `vectors` | v0.04 | copy structs, methods | |
+| `bank_account` | v0.04 | move structs, `mut self` | |
+| `nbody` | v0.04 | floats, structs | yes |
+| `calculator` | v0.05 | enums, match, tokenizing | |
+| `traffic_light` | v0.05 | state machines | |
+| `safe_divide` | v0.05 | Option, Result, `?` | |
+| `reverse_words` | v0.06 | str, String, slices | |
+| `caesar_cipher` | v0.06 | chars, bytes | |
+| `primes_sieve` | v0.06 | arrays, indexing | yes |
+| `binary_trees` | v0.06 | Box, allocation, drop | yes |
+| `mandelbrot` | v0.06 | floats, byte output | yes |
+| `fannkuch_redux` | v0.06 | arrays, permutations | yes |
+| `generic_sort` | v0.07 | generics, traits, slices | yes |
+| `word_frequency` | v0.07 | Map, String, sorting | yes |
+| `graph_bfs` | v0.07 | arenas, handles, List | |
+| `json_value` | v0.07 | recursive enums, Display | |
+| `spectral_norm` | v0.07 | floats, closures | yes |
+| `k_nucleotide` | v0.07 | Map-heavy | yes |
+| `wc` | v0.08 | fs, args | |
+| `grep_lite` | v0.08 | fs, str search | |
+| `brainfuck` | v0.08 | interpreter loop | yes |
+| `json_parse` | v0.08 | parsing a file, Result errors | yes |
+| `call_c` | v0.08 | extern "C", callbacks | |
+| `multi_module` | v0.08 | packages, modules, visibility | |
+| `lox_interpreter` | v0.09 | a full tree-walking interpreter | yes |
+| `andlang_lexer` | v0.09 | the compiler's lexer in Andlang | yes |
+| `andlang_compiler` | v0.1 | the compiler itself | yes (self-build time) |
+
+Rosetta Code tasks are a source of additional programs once the core is in
+place; any task added must have a deterministic expected output.

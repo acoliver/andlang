@@ -191,7 +191,7 @@ Explicit numeric conversions:
 | `x as? T` | checked conversion, returns `T?` | none |
 | `x as! T` | truncating/wrapping integer conversion, saturating float-to-int, rounding int-to-float | none |
 
-Other conversions use the `From`/`Into` traits ([std.convert]).
+Other conversions use the `From`/`Into` traits ([std.modules]).
 
 ## 3.19 Type equivalence [types.equiv] [core]
 

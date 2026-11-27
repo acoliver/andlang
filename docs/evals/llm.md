@@ -1,0 +1,57 @@
+# LLM evaluation
+
+## Goal
+
+G4: models write correct Andlang reliably, with only the spec and examples
+as context (there is no training data for a new language). The eval
+measures how far behind a model's Rust performance its Andlang performance
+is, and tracks whether language and documentation changes help.
+
+## Benchmarks
+
+| Benchmark | Source | Use |
+|---|---|---|
+| HumanEval-andlang | MultiPL-E's HumanEval translation (164 problems) | primary |
+| MBPP-andlang | MultiPL-E's MBPP translation | secondary |
+| Andlang tasks | our own: 50 tasks that need ownership, enums, `Result`, collections, file I/O | language-specific skills |
+| Repair | 50 programs with seeded compile errors | how well models use diagnostics |
+
+MultiPL-E translates benchmarks by implementing a small per-language
+translator (function signature, doctests to assertions, test harness). We
+write that translator for Andlang; problems whose types cannot be expressed
+are excluded and counted.
+
+## Conditions
+
+Each model is run under:
+
+1. **Zero-shot with spec**: `docs/spec/core/language.md` plus the problem.
+2. **Agent loop**: as (1), plus up to 3 rounds of compiler feedback
+   (`andlang check --format=json`) before the final answer.
+3. **Rust baseline**: the same problems in Rust from MultiPL-E, same model,
+   no extra context.
+
+## Metrics
+
+- pass@1 (temperature 0.2, 10 samples per problem, unbiased estimator).
+- Compile rate (fraction that compiles before tests).
+- Error-code histogram of failing first attempts. This shows which rules
+  models get wrong and guides spec, diagnostics and syntax decisions.
+- Repair success rate within k rounds.
+- Context tokens used by the spec.
+
+## Targets
+
+| Milestone | Target |
+|---|---|
+| v0.09 | harness and translator ready; baseline recorded for at least two frontier models and one open-weight model |
+| v0.2 | agent-loop pass@1 ≥ 80% of the same model's Rust pass@1 |
+| 1.0 | agent-loop pass@1 ≥ 95% of Rust; zero-shot ≥ 85% of Rust; core spec ≤ 30k tokens |
+
+## How results feed back
+
+- A rule that causes a large share of first-attempt failures triggers a
+  review: better diagnostic, a machine-applicable fix, a clearer spec
+  paragraph, or a syntax change before 1.0.
+- Results are stored in `evals/results/<version>/llm/` with model names and
+  dates.

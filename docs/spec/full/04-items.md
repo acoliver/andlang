@@ -142,7 +142,7 @@ must be copy or the constant must be used only by borrow.
 - `static NAME: T = expr`: a single immutable global, initialized at compile
   time, with a fixed address. `T` must be `Sync` ([conc.sync]).
 - `static mut NAME: T = expr`: mutable global. Every read and write requires
-  `unsafe` ([unsafe.static]). Prefer atomics or `Shared[T]`.
+  `unsafe` ([unsafe.ops]). Prefer atomics or `Shared[T]`.
 - There is no lazy or run-time global initialization in the language;
   `std.sync.Lazy[T]` provides it as a library type ([full]).
 
@@ -161,7 +161,7 @@ extern "C" {
 ```
 
 Declarations of foreign functions and statics. Calling them requires
-`unsafe` unless the declaration is marked `@safe` ([ffi.safe]). See
+`unsafe` unless the declaration is marked `@safe` ([ffi.extern]). See
 [`12-unsafe-ffi.md`](12-unsafe-ffi.md).
 
 ## 4.11 Tests [items.test] [core]
