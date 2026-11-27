@@ -1,0 +1,93 @@
+# Compiler and build architecture (long-term)
+
+This document describes where the toolchain is going after v0.1. It is not a
+description of stage0. Stage0's design is in
+[`../roadmap/v0.01-hello-world.md`](../roadmap/v0.01-hello-world.md).
+
+## Compilation stages
+
+```
+source (.and)
+  │ parse (per file, parallel, cacheable; no type information needed)
+  ▼
+AST ──► name resolution (per package)
+  │
+  ▼
+package interface (.andi)  ◄── the only thing downstream packages read
+  │
+  ▼
+typed IR ──► per-function checking (types, moves, borrows) in parallel
+  │
+  ▼
+AIR (Andlang IR: explicit drops, moves, layouts)
+  │
+  ├─► dev pipeline:    per-layout generics ─► fast backend ─► incremental link
+  └─► release pipeline: full specialization ─► LLVM (ThinLTO, PGO) ─► link
+```
+
+## Packages and interfaces
+
+- A **package** is a directory with an `andlang.toml` manifest. It is the
+  unit of separate compilation and of interface generation.
+- Compiling a package produces a **package interface** (`.andi`): public
+  types, function signatures, trait declarations and impls, and the bodies of
+  functions explicitly marked `@inline` or `@inlinable` and of `comptime`
+  functions used across the boundary. Nothing else.
+- The interface is hashed. Downstream packages are recompiled only when that
+  hash changes. Editing a non-inline function body never changes it.
+- Packages form a DAG (decision D009).
+
+## Generics
+
+| Pipeline | Strategy |
+|---|---|
+| Dev / CI | One compiled copy per **layout class** (size, alignment, trivially-destructible, trivially-movable). Trait methods are called through a dictionary. |
+| Release | Full specialization per concrete type, then LLVM optimization. |
+| Stable-ABI boundary (`@stable`) | One compiled copy, with value witness tables (size, align, copy, move, destroy) passed at run time, Swift-style. |
+
+Both pipelines have identical semantics. The nightly CI runs the full test
+suite against release builds to catch divergence.
+
+Generic instances are cached by content hash and shared across packages in a
+build, so `List[i64]` is compiled once per build, not once per package.
+
+## Caching
+
+- Every artifact (parsed file, interface, function IR, object code) is keyed
+  by a hash of its inputs: source, compiler version, target, relevant flags.
+- Outputs are deterministic and path-independent, so caches can be shared
+  between developers and CI through a remote store (S3, an OCI registry, a
+  GitHub Actions cache).
+- The cache has a size cap and least-recently-used eviction.
+- CI fails if cold build time, incremental check time or cache size regress
+  beyond thresholds set in [`../evals/compile-speed.md`](../evals/compile-speed.md).
+
+## Lazy analysis with a check-everything mode
+
+- `andlang build` analyzes only code reachable from entry points (`main`,
+  exports, tests), like Zig.
+- `andlang check --all` (used in CI) type-checks every declaration, so unused
+  code cannot hide errors.
+
+## Backends
+
+| Backend | Use | Status |
+|---|---|---|
+| C11 | Bootstrap and v0.1; portable fallback for exotic targets afterward | v0.01 |
+| LLVM (C API) | Release builds, cross-language LTO with clang-compiled C | after v0.1 |
+| Fast dev backend | Dev and CI builds; candidate: Cranelift via shim, QBE, or in-house | chosen after v0.1 by measurement |
+| WASM | Through LLVM, plus Component Model glue | after LLVM |
+
+## Debugging and profiling
+
+- Emit DWARF (and CodeView on Windows) so gdb, lldb and Visual Studio work.
+- Keep frame pointers by default so perf, Instruments and samply work.
+- Ship lldb and gdb pretty-printers for standard library types.
+- Support ASan, TSan and UBSan through LLVM.
+- Debug info defaults to line tables only in CI to keep artifacts small.
+
+## Tests
+
+- One test binary per package, not per test file.
+- Each test runs in-process unless it is expected to panic; panicking tests
+  run in a subprocess (panics abort, decision D010).

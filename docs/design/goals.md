@@ -1,0 +1,109 @@
+# Andlang design goals
+
+This document states what Andlang is for and what it is not for. Every
+language, compiler and tooling decision is checked against it, using the
+questions in [`decision-checklist.md`](decision-checklist.md).
+
+## The one-sentence pitch
+
+Rust-class runtime performance and memory safety, with C/Go-class build
+times, no garbage collector, and syntax that humans and LLMs read and write
+reliably, usable from inside existing ecosystems on day one.
+
+## Primary goals
+
+Goals are listed in priority order. When two goals conflict, the higher one
+wins unless the decision record says otherwise.
+
+### G1. Memory safety without a garbage collector
+
+- Safe code has no undefined behavior: no use-after-free, double free, data
+  races, out-of-bounds access or uninitialized reads.
+- No tracing GC. Memory is freed deterministically: values are destroyed when
+  their owner goes out of scope.
+- Reference counting exists only where the programmer writes it (`Rc`, `Arc`,
+  `Shared`). The compiler never inserts reference counting silently.
+- Unsafe code is possible, explicit (`unsafe`), and searchable.
+
+### G2. Rust-class runtime performance
+
+- Values are stored inline. Layout is controllable (`@repr(C)`, field order,
+  packing).
+- No hidden costs: no implicit allocation, no implicit reference counting,
+  no implicit copies of non-`copy` types, no hidden dynamic dispatch.
+- No stack unwinding. Panics abort. Errors are values.
+- Release builds fully specialize generics and optimize across modules.
+- Long-term target: geometric mean within 5% of idiomatic Rust on the
+  benchmark suite in [`../evals/performance.md`](../evals/performance.md),
+  with no single benchmark worse than 1.25×.
+
+### G3. Fast builds and small caches
+
+- Separate compilation with real interface boundaries. Changing a function
+  body never forces downstream packages to recompile.
+- Every build artifact is content-addressed, deterministic and shareable
+  between machines.
+- No compiled macros and no per-dependency build scripts.
+- Dev builds compile generics once per memory layout. Release builds
+  specialize fully.
+- Targets for the self-hosted compiler: `andlang check` after a body edit in
+  well under one second; cache size at least 10× smaller than an equivalent
+  Cargo `target/`. See [`../evals/compile-speed.md`](../evals/compile-speed.md).
+
+### G4. Readable and writable by humans and LLMs
+
+- Syntax borrows from Rust, Swift, Go and TypeScript, so models trained on
+  those languages carry their habits over.
+- Generics use `[T]`. There is no turbofish (`::<>`), no lifetime tick
+  syntax, and no context-dependent parsing.
+- Everything a function needs to be understood is in its signature: no
+  global type inference, no overloading, no implicit conversions.
+- One canonical formatter. One obvious way to do common things.
+- Diagnostics have stable codes, JSON output and machine-applicable fixes.
+- The core language specification fits in a model's context window.
+
+### G5. Live inside existing ecosystems
+
+- Import C headers directly. Export C headers and libraries.
+- Build Python extension modules, Node/Bun native addons and WASM components
+  from the same source.
+- Use Rust crates through a cached bridge without bringing Cargo's build cost
+  into every build.
+- See [`interop.md`](interop.md).
+
+### G6. Self-hosting
+
+- The Andlang compiler is written in Andlang. That is the v0.1 milestone and
+  the first serious test of the language.
+
+## Non-goals
+
+These are deliberately out of scope. Proposals that need them are rejected
+unless the goals above change.
+
+- **A tracing garbage collector**, optional or otherwise.
+- **Exceptions and stack unwinding.**
+- **Function overloading and implicit conversions.**
+- **Token-level macros or user-compiled procedural macros.** Compile-time
+  evaluation (`comptime`) covers the use cases.
+- **Inheritance.** Composition plus traits.
+- **Global (whole-program) type inference.**
+- **A stable ABI by default.** The default ABI stays free to change. Stable
+  ABIs are explicit opt-ins (`extern "C"`, and later `@stable`).
+- **C++ import before demand is proven.** C shims cover C++ until then.
+- **Its own package registry before an ecosystem exists.** Git URL plus
+  content hash is enough at first.
+
+## Principles
+
+1. **Explicit beats implicit.** Writing code costs an LLM nothing; reading
+   hidden behavior costs everyone.
+2. **Interfaces are stable, bodies are free.** Nothing about a function body
+   leaks into its callers' compilation.
+3. **Local reasoning.** A function can be type-checked, borrow-checked and
+   understood from its own body plus the signatures it uses.
+4. **Pay only for what you use, and see what you pay.**
+5. **Reuse before rebuild.** Use LLVM, clang, lld, existing debuggers and
+   existing ecosystems rather than reinventing them.
+6. **Freeze early.** Language churn hurts LLMs more than imperfect syntax.
+   After 1.0, breaking changes go through editions only.
