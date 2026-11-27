@@ -1,0 +1,11 @@
+// spec: lex.comment, lex.semi
+// since: v0.01
+// stdout: a\nb\nc\n
+/// Doc comment on an item.
+fn main() {
+    /* block /* nested */ comment */
+    println("a") // trailing comment
+    println("b");
+    ;
+    println("c")
+}

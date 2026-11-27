@@ -1,0 +1,9 @@
+[workspace]
+members = ["stage0"]
+resolver = "2"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+debug = "line-tables-only"

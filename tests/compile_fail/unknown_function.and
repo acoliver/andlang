@@ -1,0 +1,7 @@
+// spec: mod.resolve
+// since: v0.01
+// expect-error: E0305 at 6:5
+// no-other-diagnostics
+fn main() {
+    printn("typo")
+}

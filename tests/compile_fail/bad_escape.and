@@ -1,0 +1,7 @@
+// spec: lex.literal.string
+// since: v0.01
+// expect-error: E0106 at 6:18
+// no-other-diagnostics
+fn main() {
+    println("bad \q escape")
+}

@@ -1,0 +1,18 @@
+// spec: items.fn, lex.semi, std.prelude
+// since: v0.01
+// stdout: one two\nthree\n\nfour\nfive\n
+fn main() {
+    print("one ")
+    print("two")
+    println("")
+    println("three"); println("")
+    greet()
+}
+
+// Functions may be declared after their use.
+fn greet() {
+    println("four")
+    println(
+        "five",
+    )
+}

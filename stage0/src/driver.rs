@@ -1,0 +1,154 @@
+//! Driver: reading sources, running the compiler phases, invoking the C
+//! compiler, and the build cache.
+
+use crate::diag::{Diagnostic, Diagnostics};
+use crate::source::{SourceFile, Span};
+use crate::{check, emit_c, lexer, parser};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub enum LoadError {
+    /// E0003: the file could not be read at all.
+    Unreadable(String),
+    /// E0101 at a byte offset; the file is returned with invalid bytes
+    /// replaced so the location can be shown.
+    NotUtf8(SourceFile, usize),
+}
+
+pub fn load(path: &str) -> Result<SourceFile, LoadError> {
+    let bytes =
+        std::fs::read(path).map_err(|e| LoadError::Unreadable(format!("cannot read `{}`: {}", path, e)))?;
+    let bytes = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(&bytes).to_vec();
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(SourceFile::new(path, text)),
+        Err(e) => {
+            let at = e.utf8_error().valid_up_to();
+            let text = String::from_utf8_lossy(e.as_bytes()).into_owned();
+            Err(LoadError::NotUtf8(SourceFile::new(path, text), at))
+        }
+    }
+}
+
+pub fn utf8_error(at: usize) -> Diagnostic {
+    Diagnostic::error("E0101", Span::new(at, at + 1), "source file is not valid UTF-8")
+}
+
+/// Package and module names used for symbol mangling: the file stem.
+pub fn unit_name(path: &str) -> String {
+    Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "main".into())
+}
+
+pub struct Compiled {
+    pub c_source: Option<String>,
+    pub diags: Diagnostics,
+}
+
+/// Runs the front end. With `syntax_only`, stops after parsing.
+pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
+    let (tokens, mut diags) = lexer::lex(&file.text);
+    // Lexical errors (an unterminated string swallows the rest of the line)
+    // would cause misleading follow-on syntax errors, so stop here.
+    if diags.has_errors() {
+        return Compiled { c_source: None, diags };
+    }
+    let (ast, pdiags) = parser::parse(tokens);
+    diags.extend(pdiags);
+    if syntax_only || diags.has_errors() {
+        return Compiled { c_source: None, diags };
+    }
+    let name = unit_name(&file.display_path);
+    let (program, cdiags) = check::check(&ast, &name, &name);
+    diags.extend(cdiags);
+    let c_source = program.map(|p| emit_c::emit(&p));
+    Compiled { c_source, diags }
+}
+
+#[derive(Clone, Copy)]
+pub enum Profile {
+    Debug,
+    Release,
+}
+
+pub fn cc_command() -> Vec<String> {
+    match std::env::var("CC") {
+        Ok(cc) if !cc.trim().is_empty() => cc.split_whitespace().map(String::from).collect(),
+        _ => vec!["cc".into()],
+    }
+}
+
+fn cc_flags(profile: Profile) -> Vec<&'static str> {
+    let opt = match profile {
+        Profile::Debug => "-O1",
+        Profile::Release => "-O2",
+    };
+    vec!["-std=c11", opt, "-g", "-fno-strict-aliasing", "-fwrapv", "-w"]
+}
+
+/// FNV-1a, 64-bit: small, deterministic, no dependencies.
+fn fnv1a(parts: &[&[u8]]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for part in parts {
+        for &b in *part {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+pub fn cache_root(source_path: &str) -> PathBuf {
+    if let Ok(dir) = std::env::var("ANDLANG_CACHE_DIR") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    let dir = Path::new(source_path).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    dir.join(".andlang-cache")
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Compiles C source to an executable in the cache, reusing a previous
+/// result when the C source, compiler and flags are unchanged. Returns the
+/// executable path.
+pub fn build_executable(source_path: &str, c_source: &str, profile: Profile) -> Result<PathBuf, String> {
+    let cc = cc_command();
+    let flags = cc_flags(profile);
+    let key = fnv1a(&[c_source.as_bytes(), cc.join(" ").as_bytes(), flags.join(" ").as_bytes()]);
+    let name = emit_c::sanitize(&unit_name(source_path));
+    let dir = cache_root(source_path).join(format!("{}-{:016x}", name, key));
+    let exe = dir.join(if cfg!(windows) { format!("{}.exe", name) } else { name.clone() });
+    if exe.exists() {
+        return Ok(exe);
+    }
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("cannot create cache directory `{}`: {}", dir.display(), e))?;
+    let c_path = dir.join(format!("{}.c", name));
+    write_atomic(&c_path, c_source.as_bytes())
+        .map_err(|e| format!("cannot write `{}`: {}", c_path.display(), e))?;
+    let tmp_exe = dir.join(format!("{}.tmp{}", name, std::process::id()));
+    let output = Command::new(&cc[0])
+        .args(&cc[1..])
+        .args(&flags)
+        .arg("-o")
+        .arg(&tmp_exe)
+        .arg(&c_path)
+        .output()
+        .map_err(|e| format!("C compiler `{}` could not be run: {} (set CC to choose another)", cc[0], e))?;
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&tmp_exe);
+        return Err(format!(
+            "C compiler `{}` failed on generated code (this is a compiler bug):\n{}",
+            cc.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    std::fs::rename(&tmp_exe, &exe).map_err(|e| format!("cannot write `{}`: {}", exe.display(), e))?;
+    Ok(exe)
+}

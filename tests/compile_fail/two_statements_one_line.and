@@ -1,0 +1,7 @@
+// spec: lex.semi
+// since: v0.01
+// expect-error: E0203 at 6:18
+// no-other-diagnostics
+fn main() {
+    println("a") println("b")
+}

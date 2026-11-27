@@ -1,0 +1,7 @@
+// spec: items.fn
+// since: v0.01
+// expect-error: E0001 at 1:1
+// no-other-diagnostics
+fn helper() {
+    println("never runs")
+}

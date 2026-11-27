@@ -1,0 +1,18 @@
+[package]
+name = "andlang-stage0"
+version = "0.0.1"
+edition = "2021"
+description = "Bootstrap compiler for Andlang (emits C11)"
+license = "MIT"
+publish = false
+
+# Dependency policy: std only (docs/roadmap/v0.01-hello-world.md).
+[dependencies]
+
+[[bin]]
+name = "andlang"
+path = "src/main.rs"
+
+[lib]
+name = "stage0"
+path = "src/lib.rs"

@@ -9,8 +9,15 @@ The name comes from Norse mythology. In Snorri's *Prose Edda*, Andlang
 Asgard: the refuge that survives Ragnarök.
 
 > Status: pre-alpha, local development. The first public release will be
-> 0.9. This repository currently contains the language specification,
-> design documents, roadmap and evaluation plans. No compiler exists yet.
+> 0.9. This repository contains the language specification, design
+> documents, roadmap and evaluation plans, and stage0, the bootstrap
+> compiler, at milestone v0.01 (hello world).
+
+```sh
+cargo build
+./target/debug/andlang run tests/run/hello.and   # Hello, world!
+cargo test                                       # conformance suite
+```
 
 ## Goals in one paragraph
 
@@ -36,6 +43,8 @@ docs/
   evals/     Conformance, maturity, performance, compile-speed and LLM evaluations
 grammar/
   tree-sitter-andlang/   Executable grammar; parses every code example in docs/
+stage0/      Bootstrap compiler in Rust: Andlang -> C11 (retired after v0.1)
+tests/       Conformance tests: run/, compile_fail/
 tools/       Doc checks (examples parse, links and spec labels resolve)
 ```
 

@@ -9,8 +9,8 @@
 *.dll
 *.exe
 
-# Andlang cache (planned)
-/.andlang-cache/
+# Andlang build cache (next to sources)
+.andlang-cache/
 
 # Editors and OS
 .DS_Store

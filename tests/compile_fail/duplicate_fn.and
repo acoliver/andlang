@@ -1,0 +1,7 @@
+// spec: items.scope
+// since: v0.01
+// expect-error: E0301 at 7:4
+// no-other-diagnostics
+fn main() {}
+fn helper() {}
+fn helper() {}

@@ -13,7 +13,12 @@ Conventions for code blocks:
 Placeholders: `{ ... }` bodies and lines consisting only of `...` are
 replaced with `todo()` before parsing, so examples can elide bodies.
 
-Usage: tools/check_doc_examples.py [-v]
+Usage: tools/check_doc_examples.py [-v] [--stage0 PATH]
+
+With --stage0, every block that tree-sitter accepts is also given to the
+stage0 compiler (`check --syntax-only`); its first diagnostic must be E0200
+("not yet supported") or none, never a syntax error ([gram.check]).
+
 Exit status 0 if every block parses, 1 otherwise.
 """
 
@@ -93,8 +98,27 @@ def parses(path):
     return r.returncode == 0 and "ERROR" not in out and "MISSING" not in out, out
 
 
+def stage0_first_code(stage0, path):
+    r = subprocess.run(
+        [stage0, "check", "--syntax-only", "--error-format=short", str(path)],
+        capture_output=True,
+        text=True,
+    )
+    for line in r.stderr.splitlines():
+        m = re.search(r": (?:error|warning)\[(E\d+)\]", line)
+        if m:
+            return m.group(1), r.stderr
+    if r.returncode != 0:
+        return "crash", r.stderr
+    return None, ""
+
+
 def main():
     verbose = "-v" in sys.argv
+    stage0 = None
+    if "--stage0" in sys.argv:
+        stage0 = str(pathlib.Path(sys.argv[sys.argv.index("--stage0") + 1]).resolve())
+    stage0_failures = []
     found = list(blocks())
     failures = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -110,15 +134,27 @@ def main():
                 ok, out = parses(p)
             if not ok:
                 failures.append((src, line, p.read_text(), out.strip()))
+            elif stage0:
+                code, err = stage0_first_code(stage0, p)
+                if code not in (None, "E0200"):
+                    stage0_failures.append((src, line, p.read_text(), err.strip()))
     for src, line, code, out in failures:
         print(f"FAIL {src}:{line}")
         if verbose:
             print(code)
             print(out)
             print("-" * 60)
+    for src, line, code, out in stage0_failures:
+        print(f"STAGE0 {src}:{line}")
+        if verbose:
+            print(code)
+            print(out)
+            print("-" * 60)
     total = len(found)
     print(f"{total - len(failures)}/{total} andlang blocks parse")
-    return 1 if failures else 0
+    if stage0:
+        print(f"stage0: {len(stage0_failures)} blocks rejected with a non-E0200 diagnostic")
+    return 1 if failures or stage0_failures else 0
 
 
 if __name__ == "__main__":

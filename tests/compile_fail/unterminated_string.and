@@ -1,0 +1,7 @@
+// spec: lex.literal
+// since: v0.01
+// expect-error: E0107 at 6:13
+// no-other-diagnostics
+fn main() {
+    println("this string never ends)
+}

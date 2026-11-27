@@ -1,0 +1,9 @@
+// spec: std.prelude
+// since: v0.01
+// stdout: to stdout\n
+// stderr: to stderr\nmore stderr
+fn main() {
+    println("to stdout")
+    eprintln("to stderr")
+    eprint("more stderr")
+}

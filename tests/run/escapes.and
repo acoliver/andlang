@@ -1,0 +1,18 @@
+// spec: lex.literal.string, lex.literal.char
+// since: v0.01
+// stdout-file: escapes.out
+fn main() {
+    println("tab:\t|")
+    println("backslash:\\ quote:\" apostrophe:\'")
+    println("braces:{{}} \{\}")
+    println("unicode:\u{e9}\u{1F600}")
+    println("nul:[\0]")
+    println(r"raw:\n{not interpolated}")
+    println(r#"raw with "quotes""#)
+    println("""
+        multi-line
+          keeps relative indentation
+        done
+        """)
+    println("utf-8 source: héllo wörld")
+}

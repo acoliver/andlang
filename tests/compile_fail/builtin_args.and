@@ -1,0 +1,9 @@
+// spec: expr.call, types.overview
+// since: v0.01
+// expect-error: E0402 at 7:5
+// expect-error: E0401 at 8:13
+fn main() {
+    println("ok")
+    println("a", "b")
+    println(main)
+}

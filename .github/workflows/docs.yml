@@ -26,7 +26,9 @@ jobs:
       - name: Corpus tests
         working-directory: grammar/tree-sitter-andlang
         run: npx tree-sitter test
-      - name: Every andlang code block in the docs parses
-        run: python3 tools/check_doc_examples.py -v
+      - name: Build stage0
+        run: cargo build
+      - name: Every andlang code block in the docs parses (tree-sitter and stage0)
+        run: python3 tools/check_doc_examples.py -v --stage0 target/debug/andlang
       - name: Links and spec labels
         run: python3 tools/check_doc_links.py

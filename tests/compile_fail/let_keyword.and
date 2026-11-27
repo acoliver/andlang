@@ -1,0 +1,6 @@
+// spec: lex.keyword
+// since: v0.01
+// expect-error: E0108 at 5:5
+fn main() {
+    let x = "no"
+}
