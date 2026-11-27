@@ -36,6 +36,8 @@ variant, parameter, statement or block. Unknown attributes are errors
 | `@naked` | fn | function body is only inline assembly [hw.asm] | full |
 | `@stable(version = "N")` | package | tier-2 stable ABI [abi.stable] | full |
 | `@frozen` | type | fixed layout under `@stable` [abi.stable] | full |
+| `@safety_doc_only("reason")` | unsafe fn | safety condition not expressible as a contract [contract.safety] | core |
+| `@assume_contracts` | fn | optimizer may assume contracts (unsafe) [contract.check] | full |
 
 ### `@unchecked` [attr.unchecked] [core]
 

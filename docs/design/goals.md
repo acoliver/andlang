@@ -78,6 +78,16 @@ wins unless the decision record says otherwise.
   frameworks through the Objective-C runtime, and direct hardware access
   (volatile, MMIO, inline assembly, checked GPU buffer layouts) (D015).
 
+### G5b. Correctness you can check
+
+- Contracts are part of the language; every `unsafe fn` states its safety
+  condition (D017).
+- The meaning of programs is defined by an executable reference
+  interpreter, and the ownership rules are proved sound in Lean before they
+  are enforced.
+- Users can check contracts at run time, by model checking and by fuzzing;
+  static proofs are optional.
+
 ### G6. Self-hosting
 
 - The Andlang compiler is written in Andlang. That is the v0.1 milestone and

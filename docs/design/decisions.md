@@ -181,3 +181,35 @@ New decisions are appended. Superseded decisions are marked, not deleted.
   public feedback.
 - Performance and compile-speed targets previously keyed to 1.0 are now
   keyed to 0.9.
+
+## D017. Formal methods are part of the language from the start
+
+Formalism is split by who benefits: tiers 1–3 help **users** show their
+programs are correct; tiers 0 and 4 help **us** show the language and
+compiler are correct.
+
+| Tier | What | Benefits | Milestone |
+|---|---|---|---|
+| 0 | Every surface feature defined by desugaring to a small **core language**; one **reference interpreter** for the core runs `comptime`, serves as the semantics oracle and checks undefined behavior | language, compiler | v0.2 |
+| 1 | **Contracts** in the language: `requires`, `ensures`, `invariant`, `pure fn`, and `requires(safety)` on every `unsafe fn` | users | v0.08 (run-time checks in stage0) |
+| 2 | **Cheap automatic checking**: contracts checked at run time in debug/test; bounded model checking with CBMC on the generated C; fuzzing and property tests generated from contracts | users | v0.5 |
+| 3 | **Optional static proofs** of contracts (SMT-based, Verus/SPARK style) | users with critical code | after 0.9; `ghost` and `proof` reserved now |
+| 4a | **Lean 4 model of the ownership core** with a mechanized type-safety proof: well-typed safe programs never reach undefined behavior | language design | before v0.2 (gates the exclusivity checker) |
+| 4b | Extend the model (origins, closures, threads); semantic proofs that `std`'s `unsafe` code is encapsulated safely (RustBelt-style) | language, std | after 0.9 |
+| 4c | **Compiler assurance**: differential testing against the interpreter, random program generation, diverse double-compiling of the bootstrap, translation validation; a CompCert-compatible C output profile; a verified compiler (CakeML-style) as a research goal | compiler | staged; see [`../spec/full/20-semantics.md`](../spec/full/20-semantics.md) |
+
+- **Why now:** Rust is adding contracts (nightly since 2025), a formal
+  semantics (MiniRust, a-mir-formality, the 2026 executable-spec goal) and
+  standard-library verification after a decade of code. Its contracts
+  tracking issue still has open questions (purity, panicking contracts,
+  safety vs. correctness conditions) that Andlang can settle in the spec.
+  Our standard library gets contracts as it is written. Andlang's ownership
+  model (second-class borrows) is new and unproven, so a design hole found
+  after 0.9 would break users; tier 4a is placed before the rules are
+  enforced.
+- **Precedents:** Rust contracts and verify-rust-std; SPARK/Ada and Dafny
+  (contracts as language features); Wasm SpecTec (one definition generates
+  spec text, interpreter and prover definitions); RustBelt (found a real
+  soundness bug in `std`); Osvald et al. 2016 and Hylo (second-class
+  references / mutable value semantics with soundness proofs); CompCert and
+  CakeML (verified compilers).

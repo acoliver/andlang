@@ -14,6 +14,15 @@ gets a detailed plan when it starts.
 - `llms.txt`, curated example corpus, MCP server (check, build, test,
   explain).
 - Retire stage0 from the default build (kept for bootstrapping from source).
+- **Formal core** (D017 tiers 0 and 4a):
+  - core-language chapter and desugaring rules ([sem.core]);
+  - reference interpreter `andlang interp`, used for `comptime`, as the
+    semantics oracle and with `--check-ub` ([sem.interp]);
+  - differential testing: every run test compiled and interpreted, results
+    must match ([sem.diff]);
+  - Lean 4 model of the ownership core in `formal/` with a mechanized
+    type-safety proof ([sem.model]). **The exclusivity checker is
+    implemented only after the model's rules are stated and proved.**
 
 ## v0.3: performance backend
 
@@ -21,6 +30,8 @@ gets a detailed plan when it starts.
 - DWARF debug info, frame pointers, lldb/gdb pretty-printers.
 - Choose the fast dev backend by measurement (D002).
 - Target: geomean ≤ 1.25× Rust on performance groups A+B.
+- Random program generator (Csmith-style) run through both backends and
+  the interpreter in nightly CI ([sem.compiler]).
 
 ## v0.4: build model and tier-1 shared libraries
 
@@ -42,6 +53,10 @@ gets a detailed plan when it starts.
 - **SIMD** ([`../spec/full/17-simd.md`](../spec/full/17-simd.md)): `Simd`,
   `Mask`, `@target_feature`, `@multiversion`, `std.arch`, aligned
   allocation; SIMD benchmark group.
+- **Contract checking tools** (D017 tier 2): `andlang verify --bmc` (CBMC
+  on the generated C, checking contracts and undefined behavior up to loop
+  bounds) and `andlang fuzz` (inputs generated from `requires`, checked
+  against `ensures`); loop `invariant`/`decreases` ([contract.loop]).
 
 ## v0.6: full-profile language and graphics
 
@@ -77,6 +92,9 @@ gets a detailed plan when it starts.
 
 - Register domains (`andlang.dev`), the GitHub org (`andlang-lang`) and
   package names shortly before release.
+- Formal status published: the Lean model covers every ownership rule in
+  the core profile; `std` packages pass `--check-ub` and BMC runs; release
+  notes list the state of each D017 tier ([sem.tcb]).
 - Spec complete for everything shipped; every `[core]` and shipped `[full]`
   label has conformance tests.
 - Stable diagnostic codes and JSON schema.
@@ -92,6 +110,14 @@ gets a detailed plan when it starts.
 ## After 0.9, toward 1.0
 
 - Collect public feedback; make remaining breaking changes.
+- Formal methods, further tiers (D017):
+  - optional static proofs of contracts (tier 3; `ghost`, `proof`);
+  - Lean model extended to origins, closures, threads; RustBelt-style
+    proofs that `std`'s `unsafe` types are safely encapsulated (tier 4b);
+  - translation validation of drop elaboration and borrow-related
+    lowering; `--c-profile=compcert` output (tier 4c);
+  - a verified compiler for the core language in the CakeML style remains a
+    research goal.
 - Objective-C header import; Andlang compute kernels (SPIR-V/MSL/PTX,
   [hw.kernels]); shader binding generator.
 - C++ import if demand is proven.

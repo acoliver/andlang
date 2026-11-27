@@ -54,10 +54,13 @@ item_kind       = function
 ## 2.4 Functions [gram.fn]
 
 ```ebnf
-function        = [ "unsafe" ] [ extern_abi ] "fn" identifier
+function        = [ "pure" ] [ "unsafe" ] [ extern_abi ] "fn" identifier
                   [ generic_params ] "(" [ param_list ] ")"
                   [ "->" return_type ] [ where_clause ]
+                  { contract_clause }
                   ( block | NL ) ;      (* NL only inside traits and extern blocks *)
+contract_clause = ( "requires" [ "(" "safety" ")" ] | "ensures" ) expr NL ;
+                                         (* contract.syntax; contextual keywords *)
 extern_abi      = "extern" string_lit ;
 
 param_list      = param { "," param } [ "," ] ;
@@ -115,14 +118,17 @@ fn_type_param   = [ param_mode ] type ;
 
 ```ebnf
 struct_decl     = [ "copy" ] [ "scoped" ] "struct" identifier [ generic_params ]
-                  [ where_clause ] ( struct_body | tuple_fields NL | NL ) ;
+                  [ where_clause ] ( struct_body | tuple_fields NL | NL )
+                  { invariant_clause } ;
+invariant_clause = "invariant" expr NL ;    (* contract.meaning *)
 struct_body     = "{" { field "," | field NL } "}" ;
 field           = { attribute } [ visibility ] identifier ":" type [ "=" expr ] ;
 tuple_fields    = "(" [ tuple_field { "," tuple_field } [ "," ] ] ")" ;
 tuple_field     = { attribute } [ visibility ] type ;
 
 enum_decl       = [ "copy" ] [ "scoped" ] "enum" identifier [ generic_params ]
-                  [ ":" type ] [ where_clause ] "{" { variant ( "," | NL ) } "}" ;
+                  [ ":" type ] [ where_clause ] "{" { variant ( "," | NL ) } "}"
+                  { invariant_clause } ;
 variant         = { attribute } identifier [ variant_fields ] [ "=" expr ] ;
 variant_fields  = "(" variant_field { "," variant_field } [ "," ] ")" ;
 variant_field   = [ identifier ":" ] type ;
@@ -273,8 +279,10 @@ if_expr         = "if" expr block [ "else" ( if_expr | block ) ] ;
 match_expr      = "match" expr "{" { match_arm } "}" ;
 match_arm       = pattern [ "if" expr ] "=>" ( expr | block ) ( "," | NL ) ;
 loop_expr       = [ label ":" ] ( "loop" block
-                | "while" expr block
-                | "for" pattern "in" expr block ) ;
+                | "while" expr { loop_spec } block
+                | "for" pattern "in" expr { loop_spec } block   (* loop_spec: full *)
+                ) ;
+loop_spec       = ( "invariant" | "decreases" ) expr NL ;   (* contract.loop, full *)
 ```
 
 `x.y` where `x` is a module or type is a path; where `x` is a value it is a

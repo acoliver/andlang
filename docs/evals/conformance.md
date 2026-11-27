@@ -81,6 +81,19 @@ fn main() {
 **Gate for v0.1:** 100% of `[core]` labels tested and passing; 100% of core
 error codes tested.
 
+## Differential and semantic checks (from v0.2)
+
+- Every `tests/run` test is executed twice: compiled, and under the
+  reference interpreter (`andlang interp`). Exit code, stdout, stderr and
+  panic text must be identical ([sem.diff]). A mismatch is a bug in the
+  compiler, the interpreter or the spec, and blocks the release.
+- Tests under `tests/run/unsafe/` and all `std` tests also run with
+  `--check-ub`.
+- Core-language tests (`tests/core/`) run through the interpreter and the
+  executable Lean model ([sem.model]); results must match.
+- Nightly: randomly generated programs through stage-current compiler (C
+  and LLVM backends) and interpreter (from v0.3).
+
 ## External suites to adapt
 
 | Suite | Use |

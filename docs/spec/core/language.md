@@ -361,6 +361,35 @@ pub extern "C" fn sum(a: i32, b: i32) -> i32 { a + b }
 Raw pointers `*T` / `*mut T`; dereferencing them, calling foreign
 functions and touching `static mut` require `unsafe`.
 
+## 13a. Contracts
+
+```andlang
+pub fn binary_search(xs: [i64], key: i64) -> usize?
+    requires is_sorted(xs)
+    ensures match result { Some(i) => xs[i] == key, None => !xs.contains(key) }
+{ ... }
+
+pub struct Range { lo: i64, hi: i64 }
+    invariant lo <= hi
+
+pub unsafe fn get_unchecked[T](xs: [T], i: usize) -> ref T
+    requires(safety) i < xs.len()
+{ ... }
+
+pure fn is_sorted(xs: [i64]) -> bool { ... }
+```
+
+- `requires` is the caller's obligation, `ensures` the function's
+  guarantee (`result` is the return value, `old(e)` is `e` on entry),
+  `invariant` holds whenever a value is visible outside its module.
+- Contracts may call only `pure fn`s (no `mut`/`take` params, no I/O, no
+  `unsafe`).
+- Every `pub unsafe fn` states its safety condition with
+  `requires(safety)` (or `@safety_doc_only("why")`).
+- Debug and test builds check all contracts; release builds check only
+  `requires(safety)`. A failure panics with the contract text.
+- `assert(cond)` is always checked; `debug_assert(cond)` only in debug.
+
 ## 14. Tests
 
 ```andlang

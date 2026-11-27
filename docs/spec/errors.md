@@ -94,3 +94,14 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | W0901 | `unsafe` block without `// SAFETY:` comment | [unsafe.ops] |
 | W0920 | Use of deprecated item | [attr] |
 | W1001 | Ignored `Result` | [err.result] |
+
+## E11xx Contracts
+
+| Code | Meaning | Rule |
+|---|---|---|
+| E1101 | Effectful operation in a `pure fn` or a contract | [contract.pure] |
+| E1102 | `pub unsafe fn` in `std` without `requires(safety)` or `@safety_doc_only` (W1102 outside `std`) | [contract.safety] |
+| E1103 | `requires(safety)` on a function that is not `unsafe` | [contract.safety] |
+| E1104 | `impl` strengthens a trait method's `requires` or weakens its `ensures` | [contract.interface] |
+| E1105 | `result` used outside `ensures`, or `old` used outside `ensures` | [contract.syntax] |
+| E1106 | `invariant` refers to something other than the type's fields and `pure` functions | [contract.meaning] |

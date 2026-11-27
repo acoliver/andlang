@@ -109,7 +109,7 @@ Reserved for future use (error E0104 if used as identifiers):
 ```
 async     await     gen       yield     macro     move      try
 union     virtual   override  final     abstract  do        typeof
-let       asm
+let       asm       ghost     proof
 ```
 
 `let` is reserved so that code written from Rust or Swift habit gets a
@@ -121,7 +121,9 @@ machine-applicable fix (`let` → `const`, `let mut` → `var`).
 
 Contextual keywords (keywords only in specific positions, otherwise ordinary
 identifiers): `c` (after `import`), `scoped` (before `struct`/`enum`),
-`escaping` (in function types).
+`escaping` (in function types), and the contract words `requires`,
+`ensures`, `invariant`, `decreases`, `pure`, `result` and `old`
+([contract.syntax]).
 
 ## 1.7 Literals [lex.literal] [core]
 

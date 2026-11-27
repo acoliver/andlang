@@ -109,18 +109,26 @@ closures; `Option`/`Result` become ordinary generic library enums.
 **Features:** modules and imports, `pub`/`pkg` visibility, packages with
 `andlang.toml` and path dependencies; `extern "C"` blocks, raw pointers,
 `unsafe`, `@repr(C)`, `@export`, `@link`; `@cfg`; `std.fs`, `std.env`,
-`std.path`, `std.process.Command`, `std.io` stdin/stdout.
+`std.path`, `std.process.Command`, `std.io` stdin/stdout. **Contracts**
+(D017 tier 1): `requires`, `ensures` (`result`, `old`), struct/enum
+`invariant`, `pure fn` with purity checking, `requires(safety)` on
+`unsafe fn`, `assert`/`debug_assert`, run-time checking with
+`--contracts=all|safety|none`.
 
 **Exit criteria:**
 - Conformance: `mod.*`, `pkg.manifest` (core), `items.vis`, `unsafe.*`,
   `ffi.extern`, `ffi.fnptr`, `ffi.cstr`, `abi.layout` (`@repr(C)`),
-  `ct.cfg`.
+  `ct.cfg`, `contract.*` (core).
 - Programs: `wc` (reads files from argv), `grep_lite`, `brainfuck`
   (interpreter; bench), `json_parse` (parse a file into the v0.07 value
   tree; bench), `call_c` (calls libm and qsort with a callback), a
   three-module package with a path dependency.
 - Interop smoke test: export a function with `@export`, call it from a C
   program.
+- Contracts: `binary_search` and `bank_account` gain contracts; compile-fail
+  tests for E1101–E1106; a test that a violated precondition and a violated
+  postcondition each panic with the right message; std's `unsafe fn`s all
+  carry `requires(safety)` or `@safety_doc_only`.
 
 ## v0.09: ready to self-host
 

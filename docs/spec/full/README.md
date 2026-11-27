@@ -30,6 +30,8 @@ is also a rule of the full language; the core profile only removes features.
 | 16 | [Standard library surface](16-stdlib.md) | `std.*` |
 | 17 | [SIMD](17-simd.md) | `simd.*` |
 | 18 | [GPU and hardware access](18-gpu-hardware.md) | `hw.*` |
+| 19 | [Contracts](19-contracts.md) | `contract.*` |
+| 20 | [Semantics and verification of the language](20-semantics.md) | `sem.*` |
 | A | [Undefined behavior](A-undefined-behavior.md) | `ub.*` |
 
 ## Conventions

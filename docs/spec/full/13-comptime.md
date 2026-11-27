@@ -3,6 +3,8 @@
 Andlang has no token macros and no compiled procedural macros. Code
 generation and compile-time computation use **`comptime`**: ordinary
 Andlang code run by an interpreter inside the compiler (similar to Zig).
+That interpreter is the reference interpreter of [sem.interp], so
+compile-time and run-time semantics are defined by the same implementation.
 
 ## 13.1 Constant evaluation [ct.const] [core]
 
