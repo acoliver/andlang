@@ -792,13 +792,12 @@ impl Analyzer<'_> {
                 self.expr(r, s, false);
             }
             ExprKind::If(c, t, el) => {
-                self.expr(c, s, false);
-                let mut ts = s.clone();
+                let (mut ts, mut es) = self.cond_states(c, s);
                 self.block(t, &mut ts, true);
                 if let Some(el) = el {
-                    self.block(el, s, true);
+                    self.block(el, &mut es, true);
                 }
-                *s = join(&ts, s);
+                *s = join(&ts, &es);
             }
             ExprKind::Block(b) => self.block(b, s, true),
             ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) => self.args(args, s),
@@ -873,9 +872,7 @@ impl Analyzer<'_> {
             }
             ExprKind::While(id, cond, body) => {
                 let exit = self.iterate(*id, s, |a, head| {
-                    let mut st = head.clone();
-                    a.expr(cond, &mut st, false);
-                    let after_cond = st.clone();
+                    let (mut st, after_cond) = a.cond_states(cond, head);
                     a.block(body, &mut st, false);
                     (st, after_cond)
                 });
@@ -931,6 +928,29 @@ impl Analyzer<'_> {
 
     /// Evaluates the value matched by a pattern. Returns its place if it is
     /// one (its parts are then bound in place); a temporary is consumed.
+    /// A condition's states when it is true and when it is false: the
+    /// bindings of an `is` hold on the true path through `&&`, and after
+    /// the left side of `||` is false ([expr.is]).
+    fn cond_states(&mut self, c: &mut Expr, s: &State) -> (State, State) {
+        match &mut c.kind {
+            ExprKind::Binary(BinOp::And, l, r) => {
+                let (lt, lf) = self.cond_states(l, s);
+                let (rt, rf) = self.cond_states(r, &lt);
+                (rt, join(&lf, &rf))
+            }
+            ExprKind::Binary(BinOp::Or, l, r) => {
+                let (lt, lf) = self.cond_states(l, s);
+                let (rt, rf) = self.cond_states(r, &lf);
+                (join(&lt, &rt), rf)
+            }
+            _ => {
+                let mut st = s.clone();
+                self.expr(c, &mut st, false);
+                (st.clone(), st)
+            }
+        }
+    }
+
     fn scrutinee(&mut self, x: &mut Expr, moves: bool, s: &mut State) -> Option<Place> {
         if place_of(x).is_some() {
             self.expr_indices(x, s);

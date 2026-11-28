@@ -1,0 +1,14 @@
+words=186 distinct=86
+ 1. the      18
+ 2. of       16
+ 3. was      12
+ 4. it       11
+ 5. a        8
+ 6. were     5
+ 7. we       4
+ 8. in       4
+ 9. with     4
+10. on       3
+long words seen once: authorities, comparison, countries, darkness, everything, foolishness, incredulity, insisted, noisiest, preserves, received, superlative
+letters=24 top: e=110 t=73 i=59 o=58 a=57 
+the=18 of=16 it=11 (false)

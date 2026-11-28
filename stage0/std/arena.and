@@ -1,0 +1,128 @@
+
+// ------------------------------------------------------------- Arena
+
+/// A handle to a value in an `Arena[T]` (core/stdlib.md, [mem.arena]): the
+/// value's index and the arena's generation. It is a copy type, so it can
+/// be stored anywhere.
+pub copy struct Id[T] {
+    index: u32
+    generation: u32
+}
+
+impl[T] Id[T] {
+    /// The position of the value in its arena, in insertion order.
+    pub fn index(self) -> usize {
+        self.index as usize
+    }
+}
+
+impl[T] PartialEq for Id[T] {
+    fn eq(self, other: Id[T]) -> bool {
+        self.index == other.index && self.generation == other.generation
+    }
+}
+
+impl[T] Eq for Id[T] {}
+
+impl[T] Clone for Id[T] {
+    fn clone(self) -> Id[T] {
+        Id { index: self.index, generation: self.generation }
+    }
+}
+
+impl[T] Hash for Id[T] {
+    fn hash(self, mut h: Hasher) {
+        h.write_u64(self.index as u64)
+    }
+}
+
+impl[T] Debug for Id[T] {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        f.write_str("Id({self.index})")
+    }
+}
+
+/// Values of type `T` freed together when the arena is destroyed. Values
+/// are never removed, so every handle an arena returned stays valid and
+/// the generation is always 0 in stage0; a handle that is out of range
+/// (from another arena) panics.
+pub struct Arena[T] {
+    items: List[T]
+    generation: u32
+}
+
+impl[T] Arena[T] {
+    pub fn new() -> Arena[T] {
+        Arena { items: List.new(), generation: 0 }
+    }
+
+    pub fn add(mut self, take v: T) -> Id[T] {
+        const index = self.items.len()
+        self.items.push(v)
+        Id { index: index as! u32, generation: self.generation }
+    }
+
+    fn check(self, id: Id[T]) -> usize {
+        if id.generation != self.generation || id.index as usize >= self.items.len() {
+            panic("stale arena handle: index {id.index} in an arena of {self.items.len()}")
+        }
+        id.index as usize
+    }
+
+    pub fn get(self, id: Id[T]) -> ref T {
+        self.items[self.check(id)]
+    }
+
+    pub fn get_mut(mut self, id: Id[T]) -> mut ref T {
+        const i = self.check(id)
+        self.items[i]
+    }
+
+    /// `arena[id]` ([expr.index]).
+    fn index(self, id: Id[T]) -> ref T {
+        self.items[self.check(id)]
+    }
+
+    fn index_mut(mut self, id: Id[T]) -> mut ref T {
+        const i = self.check(id)
+        self.items[i]
+    }
+
+    pub fn len(self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.items.len() == 0
+    }
+
+    pub fn iter(self) -> ArenaIter[T] {
+        ArenaIter { items: self.items[..], pos: 0, generation: self.generation }
+    }
+}
+
+impl[T] Iterable for Arena[T] {
+    type Item = (Id[T], ref T)
+    type Iter = ArenaIter[T]
+    fn iter(self) -> ArenaIter[T] {
+        ArenaIter { items: self.items[..], pos: 0, generation: self.generation }
+    }
+}
+
+/// The (handle, value) pairs of an arena, in insertion order.
+pub scoped struct ArenaIter[T] {
+    items: [T]
+    pos: usize
+    generation: u32
+}
+
+impl[T] Iterator for ArenaIter[T] {
+    type Item = (Id[T], ref T)
+    fn next(mut self) -> (Id[T], ref T)? {
+        if self.pos >= self.items.len() {
+            return None
+        }
+        self.pos += 1
+        Some((Id { index: (self.pos - 1) as! u32, generation: self.generation }, self.items[self.pos - 1]))
+    }
+}

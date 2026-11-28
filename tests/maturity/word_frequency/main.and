@@ -1,0 +1,84 @@
+// spec: mem.collections, std.determinism, types.string, trait.iter
+// since: v0.07
+// stdout-file: expected.out
+// Maturity program `word_frequency`: counts the words of a text in a
+// `Map[String, i64]` (lower-cased, split on anything that is not a letter
+// or an apostrophe), then prints the totals, the most frequent words
+// (ties by first appearance, which the map's insertion order gives), the
+// words seen once, and per-letter counts from a `Map[char, i64]`.
+const TEXT: str = """
+    It was the best of times, it was the worst of times, it was the age of
+    wisdom, it was the age of foolishness, it was the epoch of belief, it was
+    the epoch of incredulity, it was the season of Light, it was the season of
+    Darkness, it was the spring of hope, it was the winter of despair, we had
+    everything before us, we had nothing before us, we were all going direct
+    to Heaven, we were all going direct the other way -- in short, the period
+    was so far like the present period, that some of its noisiest authorities
+    insisted on its being received, for good or for evil, in the superlative
+    degree of comparison only. There were a king with a large jaw and a queen
+    with a plain face, on the throne of England; there were a king with a
+    large jaw and a queen with a fair face, on the throne of France. In both
+    countries it was clearer than crystal to the lords of the State preserves
+    of loaves and fishes, that things in general were settled for ever.
+    """
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphabetic() || c == '\''
+}
+
+fn main() {
+    var counts: Map[String, i64] = Map.new()
+    var word = String.new()
+    var total = 0
+    for c in TEXT.chars() {
+        if is_word_char(c) {
+            word.push(c.to_ascii_lowercase())
+        } else if !word.is_empty() {
+            const n = counts.entry_or_insert(std.mem.take_out(mut word), 0)
+            n += 1
+            total += 1
+        }
+    }
+    println("words={total} distinct={counts.len()}")
+
+    // The entries in order of first appearance, then a stable sort by
+    // count, so equal counts keep that order.
+    var ranked: List[(String, i64)] = List.new()
+    for (w, n) in counts.iter() {
+        ranked.push((w.clone(), n))
+    }
+    ranked.sort_by((a, b) => b.1.cmp(a.1))
+    for (i, e) in ranked.enumerate() {
+        if i < 10 {
+            println("{i + 1:>2}. {e.0:<8} {e.1}")
+        }
+    }
+    var once = List[String].new()
+    for (w, n) in counts {
+        if n == 1 && w.len() > 7 {
+            once.push(w.clone())
+        }
+    }
+    once.sort()
+    const joined = once.join(", ")
+    println("long words seen once: {joined}")
+
+    var letters: Map[char, i64] = Map.new()
+    for c in TEXT.chars() {
+        if c.is_alphabetic() {
+            letters.entry_or_insert(c.to_ascii_lowercase(), 0) += 1
+        }
+    }
+    var top = List[(char, i64)].new()
+    for (c, n) in letters.iter() {
+        top.push((c, n))
+    }
+    top.sort_by((a, b) => b.1.cmp(a.1))
+    var line = String.new()
+    for e in top[..5] {
+        line.push_str("{e.0}={e.1} ")
+    }
+    println("letters={letters.len()} top: {line}")
+    const (the, of, it, name) = ("the", "of", "it", "dickens")
+    println("the={counts[the]} of={counts[of]} it={counts[it]} ({counts.contains_key(name)})")
+}

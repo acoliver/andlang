@@ -1276,8 +1276,11 @@ impl<'a> Globals<'a> {
             ast::StructKind::Unit => {}
         }
         self.pop_env(mark);
+        // The library's handle types (`Id[T]`) use a parameter only to
+        // distinguish handles.
+        let phantom_ok = self.is_std(decl.name.span);
         for (&p, gp) in params.iter().zip(&decl.generics) {
-            if !fields.iter().any(|f| self.param_in(f.ty, p)) {
+            if !phantom_ok && !fields.iter().any(|f| self.param_in(f.ty, p)) {
                 let msg =
                     format!("the generic parameter `{}` is not used by `{}`", gp.name.name, decl.name.name);
                 self.diags.push(

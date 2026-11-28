@@ -1,0 +1,52 @@
+{"name":"andlang","version":7,"stable":false,"tags":["systems","llm","c-backend"],"targets":[{"os":"linux","arch":"x86_64","tier":1},{"os":"macos","arch":"aarch64","tier":1},{"os":"wasm","arch":"wasm32","tier":3,"notes":null}],"limits":{"max_depth":64,"offsets":[-1,0,1,-2]},"empty":{},"none":[],"quote":"say \"hi\"\n\tback\\slash"}
+{
+  "name": "andlang",
+  "version": 7,
+  "stable": false,
+  "tags": [
+    "systems",
+    "llm",
+    "c-backend"
+  ],
+  "targets": [
+    {
+      "os": "linux",
+      "arch": "x86_64",
+      "tier": 1
+    },
+    {
+      "os": "macos",
+      "arch": "aarch64",
+      "tier": 1
+    },
+    {
+      "os": "wasm",
+      "arch": "wasm32",
+      "tier": 3,
+      "notes": null
+    }
+  ],
+  "limits": {
+    "max_depth": 64,
+    "offsets": [
+      -1,
+      0,
+      1,
+      -2
+    ]
+  },
+  "empty": {},
+  "none": [],
+  "quote": "say \"hi\"\n\tback\\slash"
+}
+depth=3 sum=74
+tier 1: linux
+tier 1: macos
+round trip: true
+[1, 2: expected `,` or `]` at byte 5
+{"a" 1}: expected `:` at byte 5
+[1, 2,]: unexpected character at byte 6
+tru: unknown literal at byte 0
+"open: unterminated string at byte 5
+[1] x: trailing characters at byte 4
+{"k": -}: expected a digit at byte 7

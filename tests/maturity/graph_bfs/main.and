@@ -1,0 +1,162 @@
+// spec: mem.arena, mem.collections, gen.decl, trait.iter
+// since: v0.07
+// stdout-file: expected.out
+// Maturity program `graph_bfs`: a maze read from a string becomes a graph
+// of cells in an `Arena`, linked by `Id` handles; breadth-first search
+// from the start finds the distance to every reachable cell and the
+// shortest path to the goal, which is drawn back onto the maze.
+const MAZE: str = """
+    #####################
+    #S..#.......#.......#
+    #.#.#.#####.#.#####.#
+    #.#...#...#...#...#.#
+    #.#####.#.#####.#.#.#
+    #.....#.#.......#...#
+    #####.#.#########.###
+    #...#...#.......#...#
+    #.#.#####.#####.###.#
+    #.#.......#...#.....#
+    #.#########.#.#####.#
+    #...........#......G#
+    #####################
+    """
+
+struct Cell {
+    row: usize
+    col: usize
+    neighbors: List[Id[Cell]]
+    dist: i64
+    prev: Id[Cell]?
+}
+
+/// A queue with amortized O(1) push and pop, on two lists.
+struct Queue[T] {
+    front: List[T]
+    back: List[T]
+}
+
+impl[T] Queue[T] {
+    fn new() -> Queue[T] {
+        Queue { front: List.new(), back: List.new() }
+    }
+
+    fn push(mut self, take v: T) {
+        self.back.push(v)
+    }
+
+    fn pop(mut self) -> T? {
+        if self.front.is_empty() {
+            while self.back.pop() is Some(v) {
+                self.front.push(v)
+            }
+        }
+        self.front.pop()
+    }
+}
+
+fn main() {
+    var rows: List[String] = List.new()
+    for line in MAZE.lines() {
+        if !line.is_empty() {
+            rows.push(String.from(line))
+        }
+    }
+    const height = rows.len()
+    const width = rows[0].len()
+
+    // One cell per open square; `grid` maps a square to its handle.
+    var cells: Arena[Cell] = Arena.new()
+    var grid: Map[usize, Id[Cell]] = Map.new()
+    var start: Id[Cell]? = None
+    var goal: Id[Cell]? = None
+    for (r, row) in rows.enumerate() {
+        for (c, b) in row.bytes().enumerate() {
+            if b == b'#' {
+                continue
+            }
+            const id = cells.add(Cell { row: r, col: c, neighbors: List.new(), dist: -1, prev: None })
+            grid.insert(r * width + c, id)
+            if b == b'S' {
+                start = Some(id)
+            } else if b == b'G' {
+                goal = Some(id)
+            }
+        }
+    }
+    // Link each cell to its open neighbors, in the order up, left, right,
+    // down.
+    var links = 0
+    var ids: List[Id[Cell]] = List.new()
+    for (id, _) in cells.iter() {
+        ids.push(id)
+    }
+    for id in ids {
+        const (r, c) = (cells[id].row, cells[id].col)
+        const around = [(r - 1, c), (r, c - 1), (r, c + 1), (r + 1, c)]
+        for (nr, nc) in around {
+            if grid.get(nr * width + nc) is Some(n) {
+                cells[id].neighbors.push(n)
+                links += 1
+            }
+        }
+    }
+    println("{height}x{width} maze, {cells.len()} open cells, {links / 2} links")
+
+    const s = start.unwrap()
+    const g = goal.unwrap()
+    cells[s].dist = 0
+    var queue: Queue[Id[Cell]] = Queue.new()
+    queue.push(s)
+    var visited = 0
+    while queue.pop() is Some(id) {
+        visited += 1
+        const d = cells[id].dist
+        const ns = cells[id].neighbors.clone()
+        for n in ns {
+            if cells[n].dist < 0 {
+                cells[n].dist = d + 1
+                cells[n].prev = Some(id)
+                queue.push(n)
+            }
+        }
+    }
+    var farthest = s
+    var unreachable = 0
+    for (id, cell) in cells.iter() {
+        if cell.dist < 0 {
+            unreachable += 1
+        } else if cell.dist > cells[farthest].dist {
+            farthest = id
+        }
+    }
+    println("visited {visited}, unreachable {unreachable}")
+    println("goal at ({cells[g].row}, {cells[g].col}), distance {cells[g].dist}")
+    println("farthest ({cells[farthest].row}, {cells[farthest].col}) at {cells[farthest].dist}")
+
+    // Walk back from the goal and mark the path.
+    var picture: List[List[u8]] = List.new()
+    for row in rows.iter() {
+        var bytes: List[u8] = List.new()
+        for b in row.bytes() {
+            bytes.push(b)
+        }
+        picture.push(bytes)
+    }
+    var at = cells[g].prev
+    var steps = 0
+    while at is Some(id) {
+        if id != s {
+            picture[cells[id].row][cells[id].col] = b'*'
+            steps += 1
+        }
+        at = cells[id].prev
+    }
+    for row in picture.iter() {
+        var line = String.new()
+        for b in row.iter() {
+            line.push(char.from_u32(b as u32).unwrap())
+        }
+        println(line)
+    }
+    println("path cells {steps}")
+}

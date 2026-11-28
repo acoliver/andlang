@@ -1,0 +1,30 @@
+// spec: mem.arena, expr.index, own.ref.return
+// since: v0.07
+// stdout: 12 1 2\nId(0)=1 Id(1)=12 Id(2)=0 \n3 a! cc\nnext of 1: 1\n
+// `Arena[T]` and `Id[T]` handles, as in [mem.arena]: handles are copy
+// values stored inside the arena's own elements; `arena[id]` reads, and
+// assignments and mutating methods through `arena[id]` or `get_mut`
+// change the element in place.
+struct Node { value: i64, name: String, next: Id[Node]? }
+
+fn main() {
+    var nodes = Arena[Node].new()
+    const a = nodes.add(Node { value: 1, name: String.from("a"), next: None })
+    const b = nodes.add(Node { value: 2, name: String.from("b"), next: Some(a) })
+    nodes[b].value += 10
+    println("{nodes[b].value} {nodes.get(a).value} {b.index() + 1}")
+    nodes.add(Node { value: 0, name: String.from("c"), next: Some(b) })
+    for (id, n) in nodes.iter() {
+        print("{id:?}={n.value} ")
+    }
+    println("")
+    nodes.get_mut(a).value = 3
+    nodes[a].name.push_str("!")
+    const c = nodes.add(Node { value: 9, name: String.new(), next: None })
+    nodes[c] = Node { value: 4, name: String.from("cc"), next: Some(a) }
+    println("{nodes[a].value} {nodes[a].name} {nodes[c].name}")
+    const n = nodes[b].next
+    if n is Some(id) {
+        println("next of {b.index()}: {nodes[id].name.len() - 1}")
+    }
+}

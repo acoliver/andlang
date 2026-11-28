@@ -1,0 +1,138 @@
+// spec: gen.decl, trait.derive, types.slice, mem.collections
+// since: v0.07
+// stdout-file: expected.out
+// Maturity program `generic_sort`: quicksort (in place, through a `mut`
+// slice view) and mergesort (into a new `List`) written once over
+// `[T: Ord]`, run on integers, strings and a struct with derived `Ord`,
+// and checked against each other and against `List.sort`.
+@derive(PartialEq, Eq, PartialOrd, Ord, Clone, Debug)
+struct Version { major: i32, minor: i32, label: String }
+
+/// Lomuto partition around the last element.
+fn partition[T: Ord](mut xs: [T]) -> usize {
+    const last = xs.len() - 1
+    var store: usize = 0
+    for i in 0..last {
+        if xs[i] < xs[last] {
+            xs.swap(i, store)
+            store += 1
+        }
+    }
+    xs.swap(store, last)
+    store
+}
+
+fn quicksort[T: Ord](mut xs: [T]) {
+    if xs.len() < 2 {
+        return
+    }
+    const p = partition(mut xs)
+    quicksort(mut xs[..p])
+    quicksort(mut xs[p + 1..])
+}
+
+fn merge_sorted[T: Ord + Clone](a: [T], b: [T]) -> List[T] {
+    var out: List[T] = List.with_capacity(a.len() + b.len())
+    var i: usize = 0
+    var j: usize = 0
+    while i < a.len() && j < b.len() {
+        if b[j] < a[i] {
+            out.push(b[j].clone())
+            j += 1
+        } else {
+            out.push(a[i].clone())
+            i += 1
+        }
+    }
+    for x in a[i..] {
+        out.push(x.clone())
+    }
+    for x in b[j..] {
+        out.push(x.clone())
+    }
+    out
+}
+
+fn mergesort[T: Ord + Clone](xs: [T]) -> List[T] {
+    if xs.len() < 2 {
+        return xs.to_list()
+    }
+    const mid = xs.len() / 2
+    const left = mergesort(xs[..mid])
+    const right = mergesort(xs[mid..])
+    merge_sorted(left[..], right[..])
+}
+
+fn is_sorted[T: Ord](xs: [T]) -> bool {
+    for i in 1..xs.len() {
+        if xs[i] < xs[i - 1] {
+            return false
+        }
+    }
+    true
+}
+
+/// A linear congruential generator, so the input is the same everywhere.
+struct Lcg { state: u64 }
+
+impl Lcg {
+    fn next(mut self) -> u64 {
+        self.state = self.state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        self.state >> 33
+    }
+}
+
+fn check[T: Ord + Clone](name: str, xs: List[T]) {
+    var quick = xs.clone()
+    quicksort(mut quick[..])
+    const merged = mergesort(xs[..])
+    var lib = xs.clone()
+    lib.sort()
+    println("{name}: n={xs.len()} sorted={is_sorted(quick[..])} {is_sorted(merged[..])} same={quick == merged && merged == lib}")
+}
+
+fn main() {
+    var rng = Lcg { state: 42 }
+    var ints: List[i64] = List.new()
+    for _ in 0..20000 {
+        ints.push((rng.next() % 1000000) as! i64 - 500000)
+    }
+    check("i64", ints.clone())
+    const sorted = mergesort(ints[..])
+    var sum: i64 = 0
+    for (i, x) in sorted.enumerate() {
+        sum += (i as! i64 % 7) * x
+    }
+    println("min={sorted[0]} max={sorted[sorted.len() - 1]} median={sorted[sorted.len() / 2]} weighted={sum}")
+
+    const letters = "abcdefghijklmnopqrstuvwxyz"
+    var words: List[String] = List.new()
+    for _ in 0..3000 {
+        var w = String.new()
+        const n = 1 + rng.next() % 6
+        for _ in 0..n {
+            const k = (rng.next() % 26) as! usize
+            w.push_str(letters[k..k + 1])
+        }
+        words.push(w)
+    }
+    check("String", words.clone())
+    const ws = mergesort(words[..])
+    println("first={ws[0]} last={ws[ws.len() - 1]} at1000={ws[1000]}")
+
+    var versions: List[Version] = List.new()
+    for i in 0..500 {
+        const major = (rng.next() % 4) as! i32
+        const minor = (rng.next() % 10) as! i32
+        versions.push(Version { major: major, minor: minor, label: String.from(if i % 2 == 0 { "rc" } else { "final" }) })
+    }
+    check("Version", versions.clone())
+    var vs = versions.clone()
+    quicksort(mut vs[..])
+    println("{vs[0]:?}")
+    println("{vs[vs.len() - 1]:?}")
+    var small = [5, 1, 4, 1, 5, 9, 2, 6, 5, 3]
+    quicksort(mut small[..])
+    const ms = mergesort(small[..])
+    println("{ms:?}")
+}

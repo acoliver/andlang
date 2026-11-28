@@ -1,0 +1,47 @@
+// spec: expr.is, expr.match, pat.forms, own.ref
+// since: v0.07
+// stdout: hello 5\nlen 5\nboth 1 hello\neither 1\nlast 7\n
+// A borrowed value is matched as the value it borrows, and the bindings
+// borrow from it. `is` bindings on the left of `&&` are in scope on its
+// right and in the guarded block, in `if` and `while` conditions.
+enum Item { Word(String), Num(i64) }
+
+fn first(xs: [Item; 3]) -> ref Item { xs[0] }
+
+fn find(xs: [Item; 3], n: i64) -> ref Item? {
+    for x in xs {
+        if x is .Num(k) && k == n {
+            return Some(x)
+        }
+    }
+    None
+}
+
+fn main() {
+    const xs = [Item.Word(String.from("hello")), Item.Num(1), Item.Num(7)]
+    const r = first(xs)
+    if r is .Word(w) {
+        println("{w} {w.len()}")
+    }
+    match first(xs) {
+        .Word(w) => println("len {w.len()}"),
+        .Num(_) => println("num"),
+    }
+    const o = find(xs, 1)
+    if o is Some(it) && it is .Num(k) && r is .Word(w) {
+        println("both {k} {w}")
+    }
+    const none: Item? = None
+    if none is Some(_) || o is Some(_) {
+        println("either 1")
+    }
+    var i: usize = 0
+    while i < 3 && xs[i] is .Num(k) || i == 0 {
+        i += 1
+        if i == 3 {
+            if find(xs, 7) is Some(last) && last is .Num(v) {
+                println("last {v}")
+            }
+        }
+    }
+}

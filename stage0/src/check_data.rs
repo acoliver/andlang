@@ -467,6 +467,32 @@ impl FnChecker<'_, '_> {
             && self.g.methods(tpl).is_some_and(|m| m.contains_key("index"))
     }
 
+    /// Whether `e` is a field path into `x[i]`, where `x` is a mutable
+    /// variable of a library type with an `index_mut` method (`Arena`).
+    pub(super) fn mut_index_root(&self, e: &ast::Expr) -> bool {
+        match &e.kind {
+            A::Paren(b) | A::Field { base: b, .. } | A::TupleField { base: b, .. } => self.mut_index_root(b),
+            A::Index { base, index } if !matches!(index.kind, A::Range { .. }) && self.index_hook(base) => {
+                let mut root = &**base;
+                while let A::Field { base, .. } | A::Paren(base) = &root.kind {
+                    root = base;
+                }
+                let A::Name(id) = &root.kind else { return false };
+                let Some(l) = self.lookup(&id.name) else { return false };
+                let mutable =
+                    matches!(self.locals[l].kind, LocalKind::Var | LocalKind::Param(ParamMode::Mut));
+                let t = self.simple_type(base).map(|t| self.resolve(t));
+                mutable
+                    && t.is_some_and(|t| {
+                        self.g
+                            .methods(self.g.nominal_template(t))
+                            .is_some_and(|m| m.contains_key("index_mut"))
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// `m[k]` through the `index` method: the borrow it returns.
     pub(super) fn index_method(
         &mut self,
@@ -477,7 +503,39 @@ impl FnChecker<'_, '_> {
         if matches!(index.kind, A::Range { .. }) || !self.index_hook(base) {
             return None;
         }
-        let name = ast::Ident { name: "index".into(), span: index.span };
+        self.index_method_named(base, index, "index", span)
+    }
+
+    /// `base[index]` as a call of the library method `method` (`index`, or
+    /// `index_mut` for an assignment); None (reported) if there is none.
+    pub(super) fn index_method_named(
+        &mut self,
+        base: &ast::Expr,
+        index: &ast::Expr,
+        method: &str,
+        span: Span,
+    ) -> Option<ir::Expr> {
+        let t = self.simple_type(base).map(|t| self.resolve(t));
+        let has = t.is_some_and(|t| {
+            let mut t = t;
+            while let Some(inner) = self.pointee_of(t) {
+                t = self.resolve(inner);
+            }
+            self.g.methods(self.g.nominal_template(t)).is_some_and(|m| m.contains_key(method))
+        });
+        if !has {
+            let tname = t.map(|t| self.show(t)).unwrap_or_default();
+            self.push(
+                Diagnostic::error(
+                    "E0503",
+                    span,
+                    format!("an element of `{}` cannot be assigned through indexing", tname),
+                )
+                .with_help("use `get_mut(k)`, or `insert(k, v)` to replace the value"),
+            );
+            return None;
+        }
+        let name = ast::Ident { name: method.into(), span: index.span };
         let arg = ast::Arg { label: None, mode: ParamMode::Borrow, value: index.clone() };
         Some(self.method_call(base, &name, std::slice::from_ref(&arg), span))
     }
@@ -813,6 +871,7 @@ impl FnChecker<'_, '_> {
                 let which = name.name.as_str();
                 if matches!(which, "chars" | "bytes" | "char_indices" | "split" | "lines") {
                     let recv = self.expr(base);
+                    let recv = self.auto_deref(recv);
                     let rt = self.resolve(recv.ty);
                     if matches!(rt, Ty::Str | Ty::String) {
                         if mode == ParamMode::Mut {
@@ -1306,7 +1365,7 @@ impl FnChecker<'_, '_> {
                         span,
                         format!("`{}()` can only be used as the iterable of `for` in stage0", m),
                     )
-                    .with_help("iterator values arrive with traits (v0.07)"),
+                    .with_help("collect the pieces in a `for` loop"),
                 );
                 return Some(error_expr(self.loc(span)));
             }
@@ -1350,6 +1409,13 @@ impl FnChecker<'_, '_> {
         let loc = self.loc(span);
         let mut out = Vec::new();
         match (mode, recv) {
+            // Reached through a hidden `mut ref` local (`arena[id].s`).
+            (ParamMode::Mut, Recv::Place(p, t)) if matches!(p.root, ir::Root::Local(l) if self.locals[l].name == "(recv)") =>
+            {
+                let (mut p, mut t) = (p, t);
+                self.deref_place(&mut p, &mut t);
+                out.push(CallArg::Mut(p, self.loc(base.span)));
+            }
             (ParamMode::Mut, Recv::Place(..)) => {
                 let verb = format!("call `{}` (which modifies its receiver) on", name.name);
                 let view = match &base.kind {

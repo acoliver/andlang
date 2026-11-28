@@ -1266,7 +1266,9 @@ impl<'a> Globals<'a> {
             // are ([own.copy]).
             Ty::Struct(s) => {
                 let info = &self.structs[s as usize];
-                info.decl.copy && info.generic.as_ref().is_none_or(|(_, a)| all(a))
+                // The library's handles (`Id[T]`) are copy whatever `T` is.
+                let phantom = self.is_std(info.decl.name.span) && info.decl.name.name == "Id";
+                info.decl.copy && (phantom || info.generic.as_ref().is_none_or(|(_, a)| all(a)))
             }
             Ty::Enum(e) => match &self.enums[e as usize].generic {
                 Some((ir::Generic::User(tpl), args)) => self.enums[*tpl as usize].copy && all(args),
@@ -1801,7 +1803,11 @@ struct FnChecker<'g, 'a> {
     std_callee: bool,
     /// The `Let` of a `mut ref` receiver held in a hidden local while its
     /// method call is checked (see `method_call`).
-    recv_let: Option<ir::Stmt>,
+    recv_let: Vec<ir::Stmt>,
+    /// Checking the target of an assignment: a `mut ref` result
+    /// (`a.get_mut(id).x = v`, `arena[id].x += 1`) is held in a hidden local
+    /// whose `Let` is collected here and emitted before the assignment.
+    assign_lets: Option<Vec<ir::Stmt>>,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
 }
@@ -1907,7 +1913,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             closures: std::cell::RefCell::new(Vec::new()),
             unsafe_depth: 0,
             std_callee: false,
-            recv_let: None,
+            recv_let: Vec::new(),
+            assign_lets: None,
         }
     }
 
@@ -2302,7 +2309,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ast::Stmt::Ref { mutable, name, init, .. } => self.ref_stmt(*mutable, name, init, out),
             ast::Stmt::Defer { body, .. } => self.defer_stmt(body, out),
             ast::Stmt::Assign { place, op, op_span, value } => {
-                let Some((p, pty)) = self.mutable_place(place, "assign to") else {
+                self.assign_lets = Some(Vec::new());
+                let target = self.mutable_place(place, "assign to");
+                out.append(&mut self.assign_lets.take().unwrap());
+                let Some((p, pty)) = target else {
                     self.expr(value);
                     return;
                 };
@@ -2388,6 +2398,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 p.path.push(ir::Proj::Field(*index));
                 Some((p, ft))
             }
+            A::Index { base, index }
+                if self.assign_lets.is_some()
+                    && !matches!(index.kind, A::Range { .. })
+                    && self.index_hook(base) =>
+            {
+                let v = self.index_method_named(base, index, "index_mut", e.span)?;
+                self.hold_mut_ref(v, e.span)
+            }
+            A::Call { .. } if self.assign_lets.is_some() => {
+                let v = self.expr(e);
+                self.hold_mut_ref(v, e.span)
+            }
             A::Index { base, index } if !matches!(index.kind, A::Range { .. }) => {
                 let (mut p, mut t) = self.place(base)?;
                 self.deref_place(&mut p, &mut t);
@@ -2420,6 +2442,34 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     "E0503",
                     e.span,
                     "this expression is not a place that can be assigned or passed as `mut`",
+                );
+                None
+            }
+        }
+    }
+
+    /// The target of a `mut ref` value, held in a hidden local for the
+    /// assignment being checked.
+    fn hold_mut_ref(&mut self, v: ir::Expr, span: Span) -> Option<(ir::Place, Ty)> {
+        let t = self.resolve(v.ty);
+        match t {
+            Ty::Ref(r) if self.g.refs[r as usize].1 => {
+                let inner = self.g.refs[r as usize].0;
+                let tmp = self.declare("(recv)", span, v.ty, LocalKind::Const);
+                self.scopes.last_mut().unwrap().pop();
+                self.assign_lets.as_mut().unwrap().push(ir::Stmt::Let(tmp, Some(v)));
+                Some((ir::Place { root: ir::Root::Local(tmp), path: vec![ir::Proj::Deref] }, inner))
+            }
+            Ty::Error => None,
+            _ => {
+                let msg = if matches!(t, Ty::Ref(_)) {
+                    "cannot assign through a shared borrow"
+                } else {
+                    "this expression is not a place that can be assigned or passed as `mut`"
+                };
+                self.push(
+                    Diagnostic::error("E0503", span, msg)
+                        .with_help("a call can be assigned through only if it returns a `mut ref`"),
                 );
                 None
             }
@@ -2973,8 +3023,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     }
                     _ => return self.expr(e),
                 };
-                let vals: Vec<ir::Expr> =
-                    elems.iter().zip(hints).map(|(x, h)| self.expr_hint(x, Some(h))).collect();
+                let mut vals = Vec::new();
+                for (x, h) in elems.iter().zip(hints) {
+                    let v = self.expr_hint(x, Some(h));
+                    // A borrow where the borrowed type is expected is read
+                    // as the value ([own.ref]).
+                    let v = if matches!(self.resolve(v.ty), Ty::Ref(_))
+                        && !matches!(self.resolve(h), Ty::Ref(_))
+                    {
+                        self.deref_value(v)
+                    } else {
+                        v
+                    };
+                    vals.push(v);
+                }
                 let ty = self.g.intern_tuple(vals.iter().map(|v| v.ty).collect());
                 ir::Expr { kind: ir::ExprKind::Tuple(vals), ty, loc: self.loc(e.span) }
             }
@@ -3632,6 +3694,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if matches!(self.resolve(v.ty), Ty::Ptr(_)) || matches!(target_ty, Ty::Ptr(_)) {
             return self.pointer_cast(v, target_ty, kind, span);
         }
+        // A borrow converts as the value it borrows.
+        while matches!(self.resolve(v.ty), Ty::Ref(_)) {
+            v = self.deref_value(v);
+        }
         if kind == CastKind::Checked {
             self.err("E0200", span, "`as?` is not yet supported by stage0 (it needs optional types)");
             return error_expr(loc);
@@ -4061,22 +4127,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         args: &[ast::Arg],
         span: Span,
     ) -> ir::Expr {
-        let outer = self.recv_let.take();
+        let outer = std::mem::take(&mut self.recv_let);
         let e = self.method_call_inner(base, name, args, span);
-        let e = match self.recv_let.take() {
-            // `{ const (recv) = make_ref(); (*recv).m(args) }`
-            Some(stmt) => {
-                let (ty, loc) = (e.ty, e.loc);
-                ir::Expr {
-                    kind: ir::ExprKind::Block(ir::Block { stmts: vec![stmt], tail: Some(Box::new(e)), ty }),
-                    ty,
-                    loc,
-                }
-            }
-            None => e,
-        };
-        self.recv_let = outer;
-        e
+        let stmts = std::mem::replace(&mut self.recv_let, outer);
+        if stmts.is_empty() {
+            return e;
+        }
+        // `{ const (recv) = make_ref(); (*recv).m(args) }`
+        let (ty, loc) = (e.ty, e.loc);
+        ir::Expr { kind: ir::ExprKind::Block(ir::Block { stmts, tail: Some(Box::new(e)), ty }), ty, loc }
     }
 
     fn method_call_inner(
@@ -4110,6 +4169,19 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     return error_expr(loc);
                 }
             }
+        } else if self.mut_index_root(base) {
+            // `arena[id].name.push_str(s)`: the element through `index_mut`.
+            let saved = self.assign_lets.replace(Vec::new());
+            let r = self.place(base);
+            let lets = std::mem::replace(&mut self.assign_lets, saved).unwrap();
+            self.recv_let.extend(lets);
+            match r {
+                Some((p, t)) => Recv::Place(p, t),
+                None => {
+                    self.skip_args(Some(args));
+                    return error_expr(loc);
+                }
+            }
         } else {
             Recv::Value(self.expr(base))
         };
@@ -4132,7 +4204,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let inner = self.g.refs[r as usize].0;
                 let tmp = self.declare("(recv)", base.span, v.ty, LocalKind::Const);
                 self.scopes.last_mut().unwrap().pop();
-                self.recv_let = Some(ir::Stmt::Let(tmp, Some(v)));
+                self.recv_let.push(ir::Stmt::Let(tmp, Some(v)));
                 Recv::Place(ir::Place { root: ir::Root::Local(tmp), path: vec![ir::Proj::Deref] }, inner)
             }
             Recv::Value(v) if matches!(self.resolve(v.ty), Ty::Ref(_)) => {
@@ -4378,7 +4450,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     Recv::Place(p, t)
                 }
                 Recv::Place(..) => {
-                    let verb = format!("call `{}` (which takes `mut self`) on", name.name);
+                    let verb = if name.name == "index_mut" {
+                        // `arena[id] = v`, `arena[id].x += 1`.
+                        "modify an element of".to_string()
+                    } else {
+                        format!("call `{}` (which takes `mut self`) on", name.name)
+                    };
                     match self.mutable_place(base, &verb) {
                         Some((mut p, mut t)) => {
                             self.deref_place(&mut p, &mut t);
@@ -4543,11 +4620,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     e = ir::ExprKind::Field(base, i);
                 }
                 ir::Proj::Index(idx, _) => {
-                    t = match self.resolve(t) {
-                        Ty::Array(a) => self.g.arrays[a as usize].0,
-                        Ty::Slice(s) => self.g.slices[s as usize],
-                        _ => Ty::Error,
-                    };
+                    t = self.elem_of(t).unwrap_or(Ty::Error);
                     e = ir::ExprKind::Index(base, idx.clone());
                 }
                 ir::Proj::Deref => {
@@ -5938,6 +6011,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     ) -> ir::Expr {
         let loc = self.loc(span);
         let s = self.expr(scrut);
+        let (s, held) = self.match_through_ref(s, scrut.span);
         let st = s.ty;
         let mut out = Vec::new();
         let mut ty: Option<Ty> = None;
@@ -5973,7 +6047,49 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             self.check_arms(&rows, &spans, st, scrut.span, "match");
         }
         let ty = ty.unwrap_or(Ty::Never);
-        ir::Expr { kind: ir::ExprKind::Match { scrutinee: Box::new(s), arms: out, moves: false }, ty, loc }
+        let m = ir::Expr {
+            kind: ir::ExprKind::Match { scrutinee: Box::new(s), arms: out, moves: false },
+            ty,
+            loc,
+        };
+        Self::after_held(held, m)
+    }
+
+    /// `{ const (recv) = held; e }`, or `e`.
+    fn after_held(held: Option<ir::Stmt>, e: ir::Expr) -> ir::Expr {
+        match held {
+            Some(stmt) => {
+                let (ty, loc) = (e.ty, e.loc);
+                ir::Expr {
+                    kind: ir::ExprKind::Block(ir::Block { stmts: vec![stmt], tail: Some(Box::new(e)), ty }),
+                    ty,
+                    loc,
+                }
+            }
+            None => e,
+        }
+    }
+
+    /// A borrowed scrutinee is matched as the value it borrows; the
+    /// pattern's bindings borrow from it ([pat.forms]).
+    fn match_through_ref(&mut self, v: ir::Expr, span: Span) -> (ir::Expr, Option<ir::Stmt>) {
+        if !matches!(self.resolve(v.ty), Ty::Ref(_)) {
+            return (v, None);
+        }
+        // A borrow that is not in a variable is held in a hidden one, so
+        // the match reads through it instead of consuming a copy.
+        let (mut v, held) = if matches!(v.kind, ir::ExprKind::Local(_)) {
+            (v, None)
+        } else {
+            let tmp = self.declare("(recv)", span, v.ty, LocalKind::Const);
+            self.scopes.last_mut().unwrap().pop();
+            let local = ir::Expr { kind: ir::ExprKind::Local(tmp), ty: v.ty, loc: v.loc };
+            (local, Some(ir::Stmt::Let(tmp, Some(v))))
+        };
+        while matches!(self.resolve(v.ty), Ty::Ref(_)) {
+            v = self.deref_value(v);
+        }
+        (v, held)
     }
 
     /// `expr is pattern` ([expr.is]). In a condition (`if`, `while`, and the
@@ -5983,6 +6099,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     fn is_expr(&mut self, e: &ast::Expr, p: &ast::Pat, in_cond: bool, span: Span) -> ir::Expr {
         let loc = self.loc(span);
         let v = self.expr(e);
+        // In a condition the bindings outlive the `is`, so a borrowed
+        // temporary cannot be held in a block around it.
+        let (v, held) = if in_cond && !matches!(v.kind, ir::ExprKind::Local(_)) {
+            (v, None)
+        } else {
+            self.match_through_ref(v, e.span)
+        };
         if !in_cond {
             self.scopes.push(Vec::new());
         }
@@ -5990,7 +6113,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if !in_cond {
             self.pop_cond_scope();
         }
-        ir::Expr { kind: ir::ExprKind::Is(Box::new(v), pat, false), ty: Ty::Bool, loc }
+        Self::after_held(
+            held,
+            ir::Expr { kind: ir::ExprKind::Is(Box::new(v), pat, false), ty: Ty::Bool, loc },
+        )
     }
 
     /// A binding statement with a pattern other than a single name:
