@@ -176,6 +176,8 @@ pub enum Ty {
     Slice(u32),
     /// `Box[T]`: index into `Program::boxes`.
     Boxed(u32),
+    /// `fn(A, mut B) -> R` ([types.fn]): index into `Program::fn_types`.
+    Fn(u32),
     /// A generic parameter ([gen.decl]); only in templates, which are not
     /// emitted.
     Param(u32),
@@ -199,6 +201,7 @@ impl Ty {
             Ty::Array(_) => "array",
             Ty::Slice(_) => "slice",
             Ty::Boxed(_) => "Box",
+            Ty::Fn(_) => "fn",
             Ty::Unit => "()",
             Ty::Never => "Never",
             Ty::Struct(_) => "struct",
@@ -771,6 +774,20 @@ pub enum ExprKind {
     Break(LoopId, Option<Box<Expr>>),
     Continue(LoopId),
     Return(Option<Box<Expr>>),
+    /// A non-escaping closure ([expr.closure]): its parameters, its body,
+    /// the enclosing function's locals it captures (by pointer; `true`: it
+    /// assigns or mutably borrows them), and the range of locals declared
+    /// in it, parameters included.
+    Closure {
+        params: Vec<LocalId>,
+        body: Box<Expr>,
+        captures: Vec<(LocalId, bool)>,
+        locals: (usize, usize),
+    },
+    /// A function item used as a value of a function type ([types.fn]).
+    FnRef(usize),
+    /// A call of a value of a function type.
+    CallValue(Box<Expr>, Vec<CallArg>),
 }
 
 #[derive(Debug, Clone)]
@@ -840,6 +857,15 @@ pub struct Program {
     pub slices: Vec<Ty>,
     /// Interned `Box[T]` types: the boxed type.
     pub boxes: Vec<Ty>,
+    /// Interned function types.
+    pub fn_types: Vec<FnTy>,
+}
+
+/// A function type: parameter modes and types, and the result type.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FnTy {
+    pub params: Vec<(ParamMode, Ty)>,
+    pub ret: Ty,
 }
 
 impl Program {
@@ -966,8 +992,26 @@ impl Program {
             }
             Ty::Slice(s) => format!("[{}]", self.ty_name(self.slices[s as usize])),
             Ty::Boxed(b) => format!("Box[{}]", self.ty_name(self.boxes[b as usize])),
+            Ty::Fn(f) => fn_ty_name(&self.fn_types[f as usize], &|t| self.ty_name(t)),
             t => t.name().to_string(),
         }
+    }
+}
+
+/// `fn(A, mut B) -> R`, with `show` naming the component types.
+pub fn fn_ty_name(f: &FnTy, show: &dyn Fn(Ty) -> String) -> String {
+    let ps: Vec<String> = f
+        .params
+        .iter()
+        .map(|(m, t)| match m {
+            ParamMode::Borrow => show(*t),
+            ParamMode::Mut => format!("mut {}", show(*t)),
+            ParamMode::Take => format!("take {}", show(*t)),
+        })
+        .collect();
+    match f.ret {
+        Ty::Unit => format!("fn({})", ps.join(", ")),
+        r => format!("fn({}) -> {}", ps.join(", "), show(r)),
     }
 }
 
@@ -1085,9 +1129,15 @@ impl Expr {
             | K::Local(_)
             | K::Static(_)
             | K::Char(_)
+            | K::FnRef(_)
             | K::Continue(_)
             | K::Break(_, None)
             | K::Return(None) => {}
+            K::Closure { body, .. } => f(body),
+            K::CallValue(c, args) => {
+                f(c);
+                args.iter().for_each(|a| a.for_each_expr(f));
+            }
             K::Take(p) | K::Move(p) => p.for_each_index(f),
             K::Temp(x)
             | K::Deref(x)
@@ -1169,9 +1219,15 @@ impl Expr {
             | K::Local(_)
             | K::Static(_)
             | K::Char(_)
+            | K::FnRef(_)
             | K::Continue(_)
             | K::Break(_, None)
             | K::Return(None) => {}
+            K::Closure { body, .. } => f(body),
+            K::CallValue(c, args) => {
+                f(c);
+                args.iter_mut().for_each(|a| a.for_each_expr_mut(f));
+            }
             K::Take(p) | K::Move(p) => p.for_each_index_mut(f),
             K::Temp(x)
             | K::Deref(x)

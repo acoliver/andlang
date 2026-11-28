@@ -1,0 +1,19 @@
+// spec: expr.closure, own.excl
+// since: v0.07
+// expect-error: E0530 at 14:24
+// expect-error: E0603 at 17:15
+// no-other-diagnostics
+// A closure borrows what it captures: it cannot move a capture out, and a
+// capture cannot be moved while a closure bound to a local may use it.
+fn call(f: fn()) { f() }
+
+fn consume(take s: String) {}
+
+fn main() {
+    var s = String.from("x")
+    call(() => consume(take s))
+    const t = String.from("y")
+    const show = () => println("{t}")
+    const u = t
+    show()
+}

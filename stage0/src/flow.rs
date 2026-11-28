@@ -99,6 +99,8 @@ pub fn check(p: &mut Program, src: &SourceFile) -> Diagnostics {
                 borrowed: vec![None; f.locals.len()],
                 defers: Vec::new(),
                 loop_defers: vec![0; f.loops],
+                captured: Vec::new(),
+                frozen: vec![None; f.locals.len()],
             };
             let mut st = vec![St::Uninit; f.locals.len()];
             for &p in &f.params {
@@ -137,6 +139,11 @@ struct Analyzer<'a> {
     /// For each loop: the number of registered defers when it was entered
     /// (`break` and `continue` run the defers registered inside it).
     loop_defers: Vec<usize>,
+    /// The captures of the closures being analyzed, innermost last.
+    captured: Vec<Vec<LocalId>>,
+    /// Locals captured by a closure bound to a local: the closure's name and
+    /// where it was bound. They cannot be moved while it may be called.
+    frozen: Vec<Option<(String, Span)>>,
 }
 
 /// The bindings of a pattern with their paths relative to the matched
@@ -314,6 +321,28 @@ impl Analyzer<'_> {
             }
         }
         if !moves {
+            return false;
+        }
+        if self.captured.iter().any(|c| c.contains(&id)) {
+            let name = self.show_place(place);
+            let d = Diagnostic::error(
+                "E0530",
+                span,
+                format!("cannot move `{}` out of the closure's environment", name),
+            )
+            .with_help("a closure borrows what it captures ([expr.closure]); give the closure a `take` parameter instead");
+            self.report(place.root, d);
+            return false;
+        }
+        if let Some((f, at)) = self.frozen[id].clone() {
+            let name = self.show_place(place);
+            let d = Diagnostic::error(
+                "E0603",
+                span,
+                format!("cannot move `{}` while the closure `{}` borrows it", name, f),
+            )
+            .with_help(format!("the closure is bound on line {} and may still be called", self.line_of(at)));
+            self.report(place.root, d);
             return false;
         }
         if !place.is_fields_only() {
@@ -507,6 +536,12 @@ impl Analyzer<'_> {
             Stmt::Let(id, init) => match init {
                 Some(e) => {
                     self.expr(e, s, true);
+                    if let ExprKind::Closure { captures, .. } = &e.kind {
+                        let name = self.f.locals[*id].name.clone();
+                        for &(c, _) in captures {
+                            self.frozen[c] = Some((name.clone(), self.f.locals[*id].decl));
+                        }
+                    }
                     if let Some(st) = s {
                         st[*id] = St::Init;
                     }
@@ -578,7 +613,31 @@ impl Analyzer<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Str(_)
             | ExprKind::Char(_)
+            | ExprKind::FnRef(_)
             | ExprKind::Unit => {}
+            // The body runs zero or more times, wherever the closure is
+            // called: it sees the captures as they are now, and its own
+            // effects on them are not tracked past it.
+            ExprKind::Closure { params, body, captures, .. } => {
+                for &(c, _) in captures.iter() {
+                    self.use_place(&Place::local(c), span, false, false, s);
+                }
+                let mut bs = s.clone();
+                if let Some(st) = &mut bs {
+                    for &p in params.iter() {
+                        st[p] = St::Init;
+                    }
+                }
+                let saved = std::mem::take(&mut self.defers);
+                self.captured.push(captures.iter().map(|c| c.0).collect());
+                self.expr(body, &mut bs, true);
+                self.captured.pop();
+                self.defers = saved;
+            }
+            ExprKind::CallValue(c, args) => {
+                self.expr(c, s, false);
+                self.args(args, s);
+            }
             ExprKind::Array(xs) => {
                 for x in xs {
                     self.expr(x, s, true);

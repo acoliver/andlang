@@ -60,6 +60,8 @@ pub fn check(
         slices: Vec::new(),
         slice_ids: HashMap::new(),
         boxes: Vec::new(),
+        fn_types: Vec::new(),
+        fn_type_ids: HashMap::new(),
         box_ids: HashMap::new(),
         diags: Diagnostics::default(),
     };
@@ -522,6 +524,7 @@ pub fn check(
         arrays: g.arrays,
         slices: g.slices,
         boxes: g.boxes,
+        fn_types: g.fn_types,
     };
     (Some(program), g.diags)
 }
@@ -704,6 +707,8 @@ struct Globals<'a> {
     slices: Vec<Ty>,
     slice_ids: HashMap<Ty, u32>,
     boxes: Vec<Ty>,
+    fn_types: Vec<ir::FnTy>,
+    fn_type_ids: HashMap<ir::FnTy, u32>,
     box_ids: HashMap<Ty, u32>,
     diags: Diagnostics,
 }
@@ -769,6 +774,10 @@ impl<'a> Globals<'a> {
             Ty::Array(a) => self.concrete(self.arrays[a as usize].0),
             Ty::Slice(s) => self.concrete(self.slices[s as usize]),
             Ty::Boxed(b) => self.concrete(self.boxes[b as usize]),
+            Ty::Fn(f) => {
+                let ft = &self.fn_types[f as usize];
+                self.concrete(ft.ret) && ft.params.iter().all(|&(_, t)| self.concrete(t))
+            }
             Ty::Enum(e) => self.enums[e as usize]
                 .generic
                 .as_ref()
@@ -973,6 +982,16 @@ impl<'a> Globals<'a> {
         Ty::Slice(id)
     }
 
+    fn intern_fn(&mut self, f: ir::FnTy) -> Ty {
+        if let Some(&id) = self.fn_type_ids.get(&f) {
+            return Ty::Fn(id);
+        }
+        let id = self.fn_types.len() as u32;
+        self.fn_types.push(f.clone());
+        self.fn_type_ids.insert(f, id);
+        Ty::Fn(id)
+    }
+
     fn intern_box(&mut self, inner: Ty) -> Ty {
         if let Some(&id) = self.box_ids.get(&inner) {
             return Ty::Boxed(id);
@@ -986,7 +1005,7 @@ impl<'a> Globals<'a> {
     /// Whether values of `t` hold borrows ([own.scoped.types]).
     fn is_scoped(&self, t: Ty) -> bool {
         match t {
-            Ty::Str | Ty::Slice(_) => true,
+            Ty::Str | Ty::Slice(_) | Ty::Fn(_) => true,
             // An instance of a generic type is scoped if its arguments are
             // ([own.scoped.types]: aggregates containing scoped values).
             Ty::Struct(s) => {
@@ -1153,6 +1172,7 @@ impl<'a> Globals<'a> {
             }
             Ty::Slice(s) => format!("[{}]", self.ty_name(self.slices[s as usize])),
             Ty::Boxed(b) => format!("Box[{}]", self.ty_name(self.boxes[b as usize])),
+            Ty::Fn(f) => ir::fn_ty_name(&self.fn_types[f as usize], &|t| self.ty_name(t)),
             t => t.name().to_string(),
         }
     }
@@ -1246,16 +1266,19 @@ impl<'a> Globals<'a> {
                 );
                 Ty::Error
             }
-            ast::TypeExpr::Fn(_, _, span) | ast::TypeExpr::Ptr(_, _, span) => {
-                let what = if matches!(t, ast::TypeExpr::Fn(..)) {
-                    "function types are"
-                } else {
-                    "raw pointer types are"
+            ast::TypeExpr::Fn(params, ret, _) => {
+                let params = params.iter().map(|(m, t)| (*m, self.resolve_type(t, self_ty))).collect();
+                let ret = match ret {
+                    Some(r) => self.resolve_type(r, self_ty),
+                    None => Ty::Unit,
                 };
+                self.intern_fn(ir::FnTy { params, ret })
+            }
+            ast::TypeExpr::Ptr(_, _, span) => {
                 self.diags.push(Diagnostic::error(
                     "E0200",
                     *span,
-                    format!("{} not yet supported by stage0", what),
+                    "raw pointer types are not yet supported by stage0",
                 ));
                 Ty::Error
             }
@@ -1611,9 +1634,16 @@ struct FnChecker<'g, 'a> {
     /// Inside a `defer` block: the loop stack depth at its start (jumps to
     /// outer loops, `return` and `?` are E0460).
     defer_barrier: Option<usize>,
+    /// The closures being checked, innermost last: the first local
+    /// declared in each, and the outer locals it captures (`true`:
+    /// assigned or mutably borrowed).
+    closures: std::cell::RefCell<Vec<ClosureScope>>,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
 }
+
+/// A closure being checked: its first local and its captures.
+type ClosureScope = (usize, Vec<(LocalId, bool)>);
 
 /// The names a pattern binds: name, local and type.
 type Binds = Vec<(String, LocalId, Ty)>;
@@ -1710,6 +1740,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             uninferred: Vec::new(),
             defer_barrier: None,
             mut_views: Vec::new(),
+            closures: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -1808,6 +1839,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let (ex, ey) = (self.g.boxes[x as usize], self.g.boxes[y as usize]);
                 self.unify(ex, ey)
             }
+            (Ty::Fn(x), Ty::Fn(y)) => {
+                let (fx, fy) = (self.g.fn_types[x as usize].clone(), self.g.fn_types[y as usize].clone());
+                fx.params.len() == fy.params.len()
+                    && fx.params.iter().zip(&fy.params).all(|(a, b)| a.0 == b.0 && self.unify(a.1, b.1))
+                    && self.unify(fx.ret, fy.ret)
+            }
             (Ty::Struct(_), Ty::Struct(_)) | (Ty::Enum(_), Ty::Enum(_)) => self.unify_nominal(a, b),
             _ => false,
         }
@@ -1847,6 +1884,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             Ty::Slice(s) => format!("[{}]", self.show(self.g.slices[s as usize])),
             Ty::Boxed(b) => format!("Box[{}]", self.show(self.g.boxes[b as usize])),
+            Ty::Fn(f) => ir::fn_ty_name(&self.g.fn_types[f as usize].clone(), &|t| self.show(t)),
             t => self.g.ty_name(t),
         }
     }
@@ -1875,12 +1913,28 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     // ---------------------------------------------------------------- scopes
 
     fn lookup(&self, name: &str) -> Option<LocalId> {
-        self.scopes
+        let id = self
+            .scopes
             .iter()
             .rev()
             .flat_map(|s| s.iter().rev())
             .copied()
-            .find(|&id| self.locals[id].name == name)
+            .find(|&id| self.locals[id].name == name)?;
+        self.capture(id, false);
+        Some(id)
+    }
+
+    /// A use of local `id`: inside closures declared after it, a capture.
+    fn capture(&self, id: LocalId, mutable: bool) {
+        for (start, caps) in self.closures.borrow_mut().iter_mut() {
+            if id >= *start {
+                continue;
+            }
+            match caps.iter_mut().find(|(c, _)| *c == id) {
+                Some(c) => c.1 |= mutable,
+                None => caps.push((id, mutable)),
+            }
+        }
     }
 
     fn declare(&mut self, name: &str, decl: Span, ty: Ty, kind: LocalKind) -> LocalId {
@@ -2204,6 +2258,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         code: &'static str,
     ) -> Option<(ir::Place, Ty)> {
         let (p, ty) = self.place(e)?;
+        if let ir::Root::Local(l) = p.root {
+            self.capture(l, true);
+        }
         let local = match p.root {
             ir::Root::Local(l) => l,
             ir::Root::Static(i) => {
@@ -2356,10 +2413,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.err("E0200", e.span, "explicit generic arguments are supported by stage0 only in calls");
                 error_expr(self.loc(e.span))
             }
-            A::Closure { .. } => {
-                self.err("E0200", e.span, "closures are not yet supported by stage0");
-                error_expr(self.loc(e.span))
-            }
+            A::Closure { params, ret, body } => self.closure(params, ret.as_ref(), body, None, e.span),
             A::Unsafe(_) => {
                 self.err("E0200", e.span, "`unsafe` blocks are not yet supported by stage0");
                 error_expr(self.loc(e.span))
@@ -2507,14 +2561,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 None => error_expr(loc),
             },
             Some(Item::Struct(sid)) => self.struct_name_value(sid, id.span, loc),
-            Some(Item::Fn(_)) => {
-                self.err(
-                    "E0200",
-                    id.span,
-                    format!("using the function `{}` as a value is not yet supported by stage0", id.name),
-                );
-                error_expr(loc)
-            }
+            Some(Item::Fn(_)) => self.fn_value(id, id.span),
             None if Builtin::from_name(&id.name).is_some() => {
                 self.err(
                     "E0200",
@@ -2633,6 +2680,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 ir::Expr { kind: ir::ExprKind::Tuple(vals), ty, loc: self.loc(e.span) }
             }
             A::Array(elems) => self.array_lit(elems, hint, e.span),
+            A::Closure { params, ret, body } => self.closure(params, ret.as_ref(), body, hint, e.span),
+            A::Name(id)
+                if matches!(hint.map(|h| self.resolve(h)), Some(Ty::Fn(_)))
+                    && self.lookup(&id.name).is_none()
+                    && matches!(self.g.items.get(&id.name), Some(Item::Fn(_))) =>
+            {
+                self.fn_value(id, e.span)
+            }
             A::Repeat { value, count } => self.repeat_lit(value, count, hint, e.span),
             A::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref(), hint, e.span),
             A::Block(b) => {
@@ -3508,6 +3563,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             );
             return error_expr(loc);
         }
+        // A local of a function type.
+        if let A::Name(id) = &callee.kind {
+            if self.lookup(&id.name).is_some() {
+                let c = self.expr(callee);
+                return self.call_value(c, &id.name, args, span);
+            }
+        }
         let path = path_of(callee);
         let path_refs: Option<Vec<&str>> = path.as_ref().map(|p| p.iter().map(|s| s.as_str()).collect());
         if let Some(p) = path_refs.as_deref() {
@@ -4150,6 +4212,27 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
             }
         }
+        if !self.call_args(&name, explicit, args, two_phase, &mut out, span) {
+            return error_expr(loc);
+        }
+        if generic {
+            return ir::Expr { kind: ir::ExprKind::GenericCall(idx, tys, out), ty: ret, loc };
+        }
+        ir::Expr { kind: ir::ExprKind::Call(idx, out), ty: ret, loc }
+    }
+
+    /// Checks the explicit arguments of a call against `explicit` (after
+    /// any receiver already in `out`), including exclusivity within the
+    /// call ([own.excl]). Returns false if an error was reported.
+    fn call_args(
+        &mut self,
+        name: &str,
+        explicit: &[SigParam],
+        args: &[ast::Arg],
+        two_phase: bool,
+        out: &mut Vec<CallArg>,
+        span: Span,
+    ) -> bool {
         if args.len() != explicit.len() {
             for a in args {
                 self.expr(&a.value);
@@ -4167,7 +4250,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     if args.len() == 1 { "was" } else { "were" }
                 ),
             );
-            return error_expr(loc);
+            return false;
         }
         let mut ok = true;
         for (a, p) in args.iter().zip(explicit) {
@@ -4247,7 +4330,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
         }
         if !ok {
-            return error_expr(loc);
+            return false;
         }
         // Exclusivity within one call ([own.excl]): a place passed as `mut`
         // cannot be used by any other argument; disjoint fields are
@@ -4283,13 +4366,46 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     )
                     .with_help(format!("copy the value first: `const copy = {}`", n)),
                 );
-                return error_expr(loc);
+                return false;
             }
         }
-        if generic {
-            return ir::Expr { kind: ir::ExprKind::GenericCall(idx, tys, out), ty: ret, loc };
+        // A closure argument that assigns or mutably borrows what it
+        // captures conflicts with every other use of those variables.
+        for (i, a) in out.iter().enumerate() {
+            let CallArg::Borrow(ir::Expr { kind: ir::ExprKind::Closure { captures, .. }, .. }) = a else {
+                continue;
+            };
+            for &(c, mutable) in captures {
+                let place = ir::Place::local(c);
+                let conflict = out.iter().enumerate().any(|(j, b)| {
+                    j != i
+                        && match b {
+                            CallArg::Mut(other, _) | CallArg::MutView(_, other, _) => other.overlaps(&place),
+                            CallArg::Borrow(v) | CallArg::Take(v) => mutable && mentions(v, &place),
+                        }
+                });
+                if conflict {
+                    let n = self.locals[c].name.clone();
+                    let span = match a {
+                        CallArg::Borrow(v) => v.loc.span,
+                        _ => unreachable!(),
+                    };
+                    let msg = if mutable {
+                        format!("the closure modifies `{}`, which another argument of the same call uses", n)
+                    } else {
+                        format!(
+                            "the closure uses `{}`, which another argument of the same call passes as `mut`",
+                            n
+                        )
+                    };
+                    self.push(Diagnostic::error("E0601", span, msg).with_help(
+                        "a closure borrows what it captures for as long as it is alive ([expr.closure])",
+                    ));
+                    return false;
+                }
+            }
         }
-        ir::Expr { kind: ir::ExprKind::Call(idx, out), ty: ret, loc }
+        true
     }
 
     /// `x.field.0` for diagnostics.
@@ -5835,6 +5951,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let e = self.final_ty(self.g.boxes[b as usize]);
                 return self.g.intern_box(e);
             }
+            Ty::Fn(f) => {
+                let ft = self.g.fn_types[f as usize].clone();
+                let params = ft.params.iter().map(|&(m, t)| (m, self.final_ty(t))).collect();
+                let ret = self.final_ty(ft.ret);
+                return self.g.intern_fn(ir::FnTy { params, ret });
+            }
             _ => {}
         }
         if let Ty::Infer(v) = r {
@@ -5857,6 +5979,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Ty::Array(a) => self.contains_error(self.g.arrays[a as usize].0),
             Ty::Slice(s) => self.contains_error(self.g.slices[s as usize]),
             Ty::Boxed(b) => self.contains_error(self.g.boxes[b as usize]),
+            Ty::Fn(f) => {
+                let ft = &self.g.fn_types[f as usize];
+                self.contains_error(ft.ret) || ft.params.iter().any(|&(_, t)| self.contains_error(t))
+            }
             Ty::Enum(e) => self.g.enums[e as usize]
                 .generic
                 .as_ref()
@@ -6039,6 +6165,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         unreachable!()
                     };
                     e.kind = ir::ExprKind::Call(target, args);
+                }
+            }
+            ir::ExprKind::Closure { body, .. } => self.zonk(body),
+            ir::ExprKind::FnRef(_) => {}
+            ir::ExprKind::CallValue(c, args) => {
+                self.zonk(c);
+                for a in args {
+                    self.zonk_arg(a);
                 }
             }
             ir::ExprKind::Call(_, args) | ir::ExprKind::Intrinsic(_, args) => {

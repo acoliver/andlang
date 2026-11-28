@@ -49,6 +49,7 @@ pub fn check(p: &Program) -> Diagnostics {
             diags: &mut diags,
             changed: false,
             reported: false,
+            closures: Vec::new(),
         };
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
@@ -84,6 +85,9 @@ struct Analyzer<'a> {
     diags: &'a mut Diagnostics,
     changed: bool,
     reported: bool,
+    /// The closures being analyzed, innermost last: the first local
+    /// declared in each and its result type.
+    closures: Vec<(usize, Ty)>,
 }
 
 impl Analyzer<'_> {
@@ -166,8 +170,21 @@ impl Analyzer<'_> {
             return self.read_place(&p);
         }
         match &e.kind {
-            ExprKind::Str(_) => {
+            ExprKind::Str(_) | ExprKind::FnRef(_) => {
                 o.insert(Origin::Static);
+            }
+            // A closure borrows what it captures.
+            ExprKind::Closure { captures, .. } => {
+                if captures.is_empty() {
+                    o.insert(Origin::Static);
+                }
+                o.extend(captures.iter().map(|&(c, _)| Origin::Local(c)));
+            }
+            ExprKind::CallValue(c, args) => {
+                o.extend(self.value(c));
+                for a in args {
+                    o.extend(self.arg(a));
+                }
             }
             ExprKind::Move(p) | ExprKind::Take(p) => return self.read_place(p),
             ExprKind::Temp(x) | ExprKind::Deref(x) | ExprKind::Index(x, _) => return self.value(x),
@@ -450,13 +467,59 @@ impl Analyzer<'_> {
         }
     }
 
+    /// A closure's result may borrow from its parameters, from what it
+    /// captures, or from static data, but not from its own locals.
+    fn check_closure_return(&mut self, v: &Expr, start: usize, ret: Ty) {
+        if !self.scoped(ret) {
+            return;
+        }
+        for x in self.value(v) {
+            let msg = match x {
+                Origin::Local(l) if l >= start && !matches!(self.f.locals[l].kind, LocalKind::Param(_)) => {
+                    format!("this closure returns a borrow of its local `{}`", self.f.locals[l].name)
+                }
+                Origin::Temp => "this closure returns a borrow of a temporary value".to_string(),
+                _ => continue,
+            };
+            let span = match &v.kind {
+                ExprKind::Block(b) => b.tail.as_ref().map(|t| t.loc.span).unwrap_or(v.loc.span),
+                _ => v.loc.span,
+            };
+            self.error(
+                "E0613",
+                span,
+                msg,
+                "the value is destroyed when the closure returns; return an owned value",
+            );
+            return;
+        }
+    }
+
     fn expr(&mut self, e: &Expr, depth: u32) {
         match &e.kind {
             ExprKind::Return(Some(v)) => {
                 self.expr(v, depth);
                 if self.report {
-                    self.check_return(v, v.loc.span);
+                    match self.closures.last() {
+                        Some(&(start, ret)) => self.check_closure_return(v, start, ret),
+                        None => self.check_return(v, v.loc.span),
+                    }
                 }
+                return;
+            }
+            ExprKind::Closure { params, body, locals, .. } => {
+                let Ty::Fn(f) = e.ty else { unreachable!("closure of a non-function type") };
+                let ret = self.p.fn_types[f as usize].ret;
+                for &p in params {
+                    self.depth[p] = depth + 1;
+                    self.add(p, &[Origin::Param(p)].into_iter().collect());
+                }
+                self.closures.push((locals.0, ret));
+                self.expr(body, depth + 1);
+                if self.report {
+                    self.check_closure_return(body, locals.0, ret);
+                }
+                self.closures.pop();
                 return;
             }
             ExprKind::Struct(sid, fs) => {
@@ -581,7 +644,7 @@ fn can_lend(p: &Program, t: Ty) -> bool {
 /// Whether values of `t` borrow ([own.scoped.types]).
 pub fn is_scoped(p: &Program, t: Ty) -> bool {
     match t {
-        Ty::Str | Ty::Slice(_) => true,
+        Ty::Str | Ty::Slice(_) | Ty::Fn(_) => true,
         Ty::Struct(s) => p.structs[s as usize].scoped,
         Ty::Enum(e) => {
             let def = &p.enums[e as usize];

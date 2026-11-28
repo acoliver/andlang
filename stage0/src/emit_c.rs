@@ -173,6 +173,7 @@ fn c_type(p: &Program, t: Ty) -> Option<String> {
                 format!("{}_E{}{}", prefix(p), name.len(), sanitize(name))
             }
         }),
+        Ty::Fn(f) => Some(format!("{}_fn{}", prefix(p), f)),
         Ty::Unit | Ty::Never => None,
         Ty::Param(_) | Ty::Infer(_) | Ty::Error => unreachable!("unresolved type reached the C emitter"),
     }
@@ -189,6 +190,10 @@ fn is_concrete(p: &Program, t: Ty) -> bool {
         Ty::Array(a) => is_concrete(p, p.arrays[a as usize].0),
         Ty::Slice(s) => is_concrete(p, p.slices[s as usize]),
         Ty::Boxed(b) => is_concrete(p, p.boxes[b as usize]),
+        Ty::Fn(f) => {
+            let ft = &p.fn_types[f as usize];
+            is_concrete(p, ft.ret) && ft.params.iter().all(|&(_, t)| is_concrete(p, t))
+        }
         Ty::Enum(e) => p.enums[e as usize]
             .generic
             .as_ref()
@@ -445,6 +450,25 @@ struct FnEmitter<'a> {
     frames: Vec<Frame>,
     /// Drop flags of the parts of locals that may be moved.
     path_flags: HashMap<LocalId, Vec<(Path, String)>>,
+    /// In a closure's C function: the captured locals and their slots in
+    /// the environment.
+    captures: HashMap<LocalId, usize>,
+    /// Closure functions and thunks generated so far.
+    lifted: &'a RefCell<Lifted>,
+    /// Declarations at the top of the C function (closure environments,
+    /// which must outlive the C block that creates the closure).
+    top: String,
+}
+
+/// C functions lifted out of the program's functions ([abi.closure]).
+#[derive(Default)]
+struct Lifted {
+    protos: String,
+    defs: String,
+    count: usize,
+    /// Functions used as values: each gets a thunk with the closure
+    /// calling convention.
+    thunks: Vec<usize>,
 }
 
 impl<'a> FnEmitter<'a> {
@@ -506,6 +530,9 @@ impl<'a> FnEmitter<'a> {
 
     /// Whether the local owns its value (and has a drop flag).
     fn owned(&self, id: LocalId) -> bool {
+        if self.captures.contains_key(&id) {
+            return false;
+        }
         let l = &self.func.locals[id];
         matches!(l.kind, LocalKind::Const | LocalKind::Var | LocalKind::Param(ParamMode::Take))
             && self.needs_drop(l.ty)
@@ -517,6 +544,10 @@ impl<'a> FnEmitter<'a> {
 
     /// The C lvalue of a local.
     fn root(&self, id: LocalId) -> String {
+        if let Some(&k) = self.captures.get(&id) {
+            let ct = c_type(self.prog, self.func.locals[id].ty).unwrap();
+            return format!("(*({} *)envp[{}])", ct, k);
+        }
         if self.is_ptr_local(id) {
             format!("(*{})", self.local_name(id))
         } else {
@@ -580,7 +611,7 @@ impl<'a> FnEmitter<'a> {
     /// A pointer to a place, for a `mut` argument or a `ref` binding.
     fn pointer(&mut self, p: &Place) -> Option<String> {
         if let (Root::Local(id), true) = (p.root, p.path.is_empty()) {
-            if self.is_ptr_local(id) {
+            if self.is_ptr_local(id) && !self.captures.contains_key(&id) {
                 return Some(self.local_name(id));
             }
         }
@@ -1440,6 +1471,122 @@ impl<'a> FnEmitter<'a> {
         }
     }
 
+    /// A closure value: its environment (pointers to the captured locals)
+    /// and a C function lifted from its body ([abi.closure]).
+    fn closure(
+        &mut self,
+        e: &Expr,
+        params: &[LocalId],
+        body: &Expr,
+        captures: &[(LocalId, bool)],
+        locals: (usize, usize),
+    ) -> Val {
+        let prog = self.prog;
+        let func = self.func;
+        let caps: Vec<LocalId> =
+            captures.iter().map(|c| c.0).filter(|&c| c_type(prog, func.locals[c].ty).is_some()).collect();
+        let env = if caps.is_empty() {
+            "NULL".to_string()
+        } else {
+            let t = self.temp();
+            let _ = writeln!(self.top, "    void *{}[{}];", t, caps.len());
+            for (k, &c) in caps.iter().enumerate() {
+                let ptr = lv!(self.pointer(&Place::local(c)));
+                self.line(&format!("{}[{}] = (void *){};", t, k, ptr));
+            }
+            format!("(void *){}", t)
+        };
+        let name = {
+            let mut l = self.lifted.borrow_mut();
+            l.count += 1;
+            format!("{}_closure{}", prefix(prog), l.count)
+        };
+        let mut child = FnEmitter {
+            prog,
+            func,
+            strings: self.strings,
+            glue: self.glue,
+            out: String::new(),
+            indent: 1,
+            tmp: 0,
+            loop_result: vec![None; func.loops],
+            loop_label: vec![0; func.loops],
+            frames: Vec::new(),
+            path_flags: HashMap::new(),
+            captures: caps.iter().enumerate().map(|(k, &c)| (c, k)).collect(),
+            lifted: self.lifted,
+            top: String::new(),
+        };
+        child.line("void **envp = (void **)env;");
+        child.line("(void)envp;");
+        for &p in params {
+            if c_type(prog, func.locals[p].ty).is_some() {
+                child.line(&format!("(void){};", child.local_name(p)));
+            }
+        }
+        for id in locals.0..locals.1 {
+            let l = &func.locals[id];
+            if l.pattern {
+                if let Some(ct) = c_type(prog, l.ty) {
+                    child.line(&format!("{} {};", ct, child.local_name(id)));
+                }
+            }
+        }
+        let mut moved = Vec::new();
+        collect_moved_paths(prog, func, body, &mut moved);
+        for id in locals.0..locals.1 {
+            if child.owned(id) {
+                let init = matches!(func.locals[id].kind, LocalKind::Param(_));
+                child.line(&format!("bool {} = {};", child.flag(id), init));
+            }
+        }
+        for (k, (id, path)) in moved.into_iter().enumerate() {
+            if id < locals.0 || id >= locals.1 || !child.owned(id) {
+                continue;
+            }
+            let fname = format!("d{}_{}", id, k);
+            let init = matches!(func.locals[id].kind, LocalKind::Param(_));
+            child.line(&format!("bool {} = {};", fname, init));
+            child.path_flags.entry(id).or_default().push((path, fname));
+        }
+        let depth = child.push_scope();
+        for &p in params {
+            child.scope_add(p);
+        }
+        child.push_temps();
+        let v = child.expr(body);
+        if !matches!(v, Val::Never) {
+            child.close(depth);
+        }
+        if let Val::C(c) = v {
+            child.line(&format!("return {};", c));
+        }
+        let Ty::Fn(f) = e.ty else { unreachable!("closure of a non-function type") };
+        let names: Vec<String> = params
+            .iter()
+            .filter(|&&p| c_type(prog, func.locals[p].ty).is_some())
+            .map(|&p| child.local_name(p))
+            .collect();
+        let ft = &prog.fn_types[f as usize];
+        let mut all_names = Vec::new();
+        let mut it = names.into_iter();
+        for &(_, t) in &ft.params {
+            all_names.push(if c_type(prog, t).is_some() { it.next().unwrap() } else { String::new() });
+        }
+        let (ret, ps) = fn_c_parts(prog, ft, Some(&all_names));
+        let mut sig_params = vec!["void *env".to_string()];
+        sig_params.extend(ps);
+        let sig = format!("static AND_UNUSED {} {}({})", ret, name, sig_params.join(", "));
+        {
+            let mut l = self.lifted.borrow_mut();
+            let _ = writeln!(l.protos, "{};", sig);
+            let body_text = format!("{} {{\n{}{}}}\n\n", sig, child.top, child.out);
+            l.defs.push_str(&body_text);
+        }
+        let ct = c_type(prog, e.ty).unwrap();
+        self.bind(e.ty, &format!("({}){{ .code = {}, .env = {} }}", ct, name, env))
+    }
+
     /// The C expression for a non-short-circuit binary operator applied to
     /// two already-evaluated operands.
     fn binary_op(&self, op: BinOp, lt: Ty, rt: Ty, l: &str, r: &str, loc: &str) -> String {
@@ -1911,6 +2058,67 @@ impl<'a> FnEmitter<'a> {
                 Val::Never
             }
             ExprKind::GenericCall(..) => unreachable!("generic calls are only in templates"),
+            ExprKind::Closure { params, body, captures, locals } => {
+                self.closure(e, params, body, captures, *locals)
+            }
+            ExprKind::FnRef(f) => {
+                let thunk = format!("{}_thunk{}", prefix(self.prog), f);
+                {
+                    let mut l = self.lifted.borrow_mut();
+                    if !l.thunks.contains(f) {
+                        l.thunks.push(*f);
+                    }
+                }
+                let ct = c_type(self.prog, e.ty).unwrap();
+                self.bind(e.ty, &format!("({}){{ .code = {}, .env = NULL }}", ct, thunk))
+            }
+            ExprKind::CallValue(c, args) => {
+                let cv = v!(self.expr(c));
+                let Ty::Fn(f) = c.ty else { unreachable!("call of a non-function value") };
+                let ft = self.prog.fn_types[f as usize].clone();
+                let mut cargs = vec![format!("{}.env", cv)];
+                for (k, a) in args.iter().enumerate() {
+                    let (mode, pty) = ft.params[k];
+                    match a {
+                        CallArg::Borrow(v) if param_by_pointer(LocalKind::Param(mode), pty) => {
+                            if c_type(self.prog, pty).is_some() {
+                                cargs.push(v!(self.addr_of(v)));
+                            }
+                        }
+                        CallArg::Borrow(v) | CallArg::Take(v) => {
+                            if let Val::C(c) = self.expr(v) {
+                                cargs.push(c);
+                            } else if v.ty == Ty::Never {
+                                return Val::Never;
+                            }
+                        }
+                        CallArg::Mut(p, _) => {
+                            let pt = self.prog.place_ty(self.func, p);
+                            if c_type(self.prog, pt).is_some() {
+                                if matches!(pt, Ty::Slice(_)) {
+                                    let (lv, _) = lv!(self.lvalue(p));
+                                    cargs.push(lv);
+                                } else {
+                                    cargs.push(lv!(self.pointer(p)));
+                                }
+                            }
+                        }
+                        CallArg::MutView(view, _, _) => {
+                            let v = v!(self.expr(view));
+                            if c_type(self.prog, view.ty).is_some() {
+                                cargs.push(v);
+                            }
+                        }
+                    }
+                }
+                let call = format!("{}.code({})", cv, cargs.join(", "));
+                let v = self.bind(e.ty, &call);
+                if ft.ret == Ty::Never {
+                    self.line("for (;;) {}");
+                    return Val::Never;
+                }
+                v
+            }
             ExprKind::Call(target, args) => {
                 let callee = &self.prog.fns[*target];
                 let mut cargs = Vec::new();
@@ -2689,8 +2897,27 @@ fn is_aggregate(p: &Program, t: Ty) -> bool {
     match t {
         Ty::Struct(_) | Ty::Tuple(_) | Ty::Enum(_) => is_concrete(p, t),
         Ty::Array(_) | Ty::Slice(_) => is_concrete(p, t) && c_type(p, t).is_some(),
+        Ty::Fn(_) => is_concrete(p, t),
         _ => false,
     }
+}
+
+/// The C return type and parameter list (after the environment) of a
+/// function type, with the calling convention of user functions.
+fn fn_c_parts(p: &Program, f: &crate::ir::FnTy, names: Option<&[String]>) -> (String, Vec<String>) {
+    let ret = match f.ret {
+        Ty::Never => "void".to_string(),
+        t => c_type(p, t).unwrap_or_else(|| "void".into()),
+    };
+    let mut params = Vec::new();
+    for (k, &(mode, ty)) in f.params.iter().enumerate() {
+        if let Some(ct) = c_type(p, ty) {
+            let star = if param_by_pointer(LocalKind::Param(mode), ty) { " *" } else { " " };
+            let name = names.map(|n| n[k].clone()).unwrap_or_default();
+            params.push(format!("{}{}{}", ct, star, name).trim_end().to_string());
+        }
+    }
+    (ret, params)
 }
 
 /// Type definitions: forward declarations of every aggregate, then each
@@ -2704,6 +2931,7 @@ fn emit_types(p: &Program, out: &mut String) {
     all.extend((0..p.tuples.len()).map(|t| Ty::Tuple(t as u32)));
     all.extend((0..p.arrays.len()).map(|a| Ty::Array(a as u32)));
     all.extend((0..p.slices.len()).map(|s| Ty::Slice(s as u32)));
+    all.extend((0..p.fn_types.len()).map(|f| Ty::Fn(f as u32)));
     all.retain(|&t| is_aggregate(p, t));
     for &t in &all {
         let ct = c_type(p, t).unwrap();
@@ -2716,6 +2944,14 @@ fn emit_types(p: &Program, out: &mut String) {
         done.push(t);
         let ct = c_type(p, t).unwrap();
         match t {
+            // A function value: code taking the environment first, and the
+            // environment ([abi.closure]).
+            Ty::Fn(f) => {
+                let (ret, params) = fn_c_parts(p, &p.fn_types[f as usize], None);
+                let mut ps = vec!["void *".to_string()];
+                ps.extend(params);
+                let _ = writeln!(out, "struct {} {{ {} (*code)({}); void *env; }};", ct, ret, ps.join(", "));
+            }
             Ty::Enum(e) => {
                 let def = &p.enums[e as usize];
                 for v in &def.variants {
@@ -2886,7 +3122,7 @@ fn live_fns(p: &Program) -> Vec<bool> {
     }
     fn calls(e: &Expr, out: &mut Vec<usize>) {
         match &e.kind {
-            ExprKind::Call(t, _) => out.push(*t),
+            ExprKind::Call(t, _) | ExprKind::FnRef(t) => out.push(*t),
             ExprKind::Print(_, parts) | ExprKind::Panic(parts) | ExprKind::Format(parts) => {
                 for p in parts {
                     if let FmtPart::User(_, f, _) = p {
@@ -2936,6 +3172,7 @@ pub fn emit(p: &Program) -> String {
     head.push('\n');
 
     let glue = RefCell::new(Glue::default());
+    let lifted = RefCell::new(Lifted::default());
     let mut bodies = String::new();
     for f in p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f) {
         let mut fe = FnEmitter {
@@ -2950,6 +3187,9 @@ pub fn emit(p: &Program) -> String {
             loop_label: vec![0; f.loops],
             frames: Vec::new(),
             path_flags: HashMap::new(),
+            captures: HashMap::new(),
+            lifted: &lifted,
+            top: String::new(),
         };
         // An unused parameter (`self` of a method that ignores it) is not
         // a C warning.
@@ -2998,8 +3238,44 @@ pub fn emit(p: &Program) -> String {
             fe.line(&format!("return {};", c));
         }
         let _ = writeln!(bodies, "{} {{", signature(p, f));
+        bodies.push_str(&fe.top);
         bodies.push_str(&fe.out);
         bodies.push_str("}\n\n");
+    }
+    // Thunks: functions used as values, with the closure convention.
+    let mut lifted = lifted.into_inner();
+    for &i in &lifted.thunks.clone() {
+        let f = &p.fns[i];
+        let ft = crate::ir::FnTy {
+            params: f
+                .params
+                .iter()
+                .map(|&id| {
+                    let mode = match f.locals[id].kind {
+                        LocalKind::Param(m) => m,
+                        _ => ParamMode::Borrow,
+                    };
+                    (mode, f.locals[id].ty)
+                })
+                .collect(),
+            ret: f.ret,
+        };
+        let names: Vec<String> = (0..ft.params.len()).map(|k| format!("a{}", k)).collect();
+        let (ret, ps) = fn_c_parts(p, &ft, Some(&names));
+        let args: Vec<String> = ft
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, t))| c_type(p, *t).is_some())
+            .map(|(k, _)| format!("a{}", k))
+            .collect();
+        let mut sig_params = vec!["void *env".to_string()];
+        sig_params.extend(ps);
+        let sig = format!("static AND_UNUSED {} {}_thunk{}({})", ret, prefix(p), i, sig_params.join(", "));
+        let call = format!("{}({})", mangle(p, &f.name), args.join(", "));
+        let body = if ret == "void" { format!("{};", call) } else { format!("return {};", call) };
+        let _ = writeln!(lifted.protos, "{};", sig);
+        let _ = writeln!(lifted.defs, "{} {{\n    (void)env;\n    {}\n}}\n", sig, body);
     }
 
     // Drop functions: the closure of the types used by the functions.
@@ -3031,8 +3307,10 @@ pub fn emit(p: &Program) -> String {
     for f in p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f) {
         let _ = writeln!(out, "{};", signature(p, f));
     }
+    out.push_str(&lifted.protos);
     out.push('\n');
     out.push_str(&glue_defs);
+    out.push_str(&lifted.defs);
     out.push_str(&bodies);
 
     let _ = writeln!(out, "int main(void) {{");

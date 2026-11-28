@@ -1,0 +1,8 @@
+// spec: types.fn, own.scoped.types
+// since: v0.07
+// expect-error: E0611 at 6:17
+// no-other-diagnostics
+// A function value is scoped: a plain struct cannot hold one (E0611).
+struct Holder { f: fn() }
+
+fn main() {}

@@ -1,0 +1,31 @@
+// spec: expr.closure, types.fn, own.ref.return
+// since: v0.07
+// expect-error: E0613 at 13:5
+// expect-error: E0613 at 19:9
+// expect-error: E0614 at 28:13
+// no-other-diagnostics
+// A function value borrows its environment: it cannot be returned past the
+// locals it captures or outlive them in a longer-lived binding, and a
+// closure cannot return a borrow of its own locals.
+
+fn make() -> fn() -> i32 {
+    const k = 3
+    () => k                                      // E0613 borrows the local `k`
+}
+
+fn pick(xs: [str]) -> str {
+    const f = (i: usize) -> str => {
+        const s = String.from(xs[i])
+        s.as_str()                               // E0613 closure returns its local
+    }
+    f(0)
+}
+
+fn main() {
+    var g: fn() -> i32 = () => 0
+    {
+        const inner = 5
+        g = () => inner                          // E0614 outlives `inner`
+    }
+    println("{g()}")
+}

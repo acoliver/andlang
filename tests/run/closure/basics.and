@@ -1,0 +1,52 @@
+// spec: expr.closure, types.fn
+// since: v0.07
+// stdout-file: basics.out
+// Closures with inferred and annotated parameters, capturing by borrow
+// (reading and assigning), passed to generic and non-generic functions;
+// `take` and `mut` parameters; function items as values.
+fn apply(x: i64, f: fn(i64) -> i64) -> i64 { f(x) }
+
+fn twice[T](take x: T, f: fn(take T) -> T) -> T { f(f(x)) }
+
+fn each(xs: [i32], f: fn(i32)) {
+    for x in xs {
+        f(x)
+    }
+}
+
+fn count_if(xs: [str], pred: fn(str) -> bool) -> usize {
+    var n: usize = 0
+    for s in xs {
+        if pred(s) {
+            n += 1
+        }
+    }
+    n
+}
+
+fn double(x: i64) -> i64 { x * 2 }
+
+fn bump(mut n: i32, by: i32) { n += by }
+
+fn main() {
+    const k = 10
+    println("{apply(4, x => x + k)} {apply(4, double)}")
+    const add = (a: i64, b: i64) => a * 10 + b
+    println("{add(1, 2)}")
+    var total = 0
+    each([1, 2, 3, 4][..], x => { total += x })
+    println("total {total}")
+    const words = ["apple", "kiwi", "banana", "fig"]
+    const minlen: usize = 4
+    println("{count_if(words[..], w => w.len() > minlen)}")
+    println("{twice(3, (take x) => x * x)}")
+    const s = twice(String.from("ab"), (take s) => "{s}{s}")
+    println("{s}")
+    const f: fn(mut i32, i32) = bump
+    var c = 1
+    f(mut c, 5)
+    println("{c}")
+    const greet = (name: str) -> String => "hi {name}"
+    const g = greet("x")
+    println("{g}")
+}
