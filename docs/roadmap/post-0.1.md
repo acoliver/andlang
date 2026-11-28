@@ -42,8 +42,9 @@ gets a detailed plan when it starts.
 - Content-addressed cache with remote sharing.
 - **Tier-1 shared libraries** ([abi.dylib]): dev/CI builds link `std` and
   dependencies dynamically.
-- **In-house native dev backend** (D018): core IR to x86_64 and aarch64
-  object files (ELF, Mach-O) with linear-scan register allocation and DWARF;
+- **In-house native dev backend** (D018): core IR to aarch64 and x86_64
+  object files (aarch64 Mach-O first, then ELF) with linear-scan register
+  allocation and DWARF;
   default for dev and CI builds. C output is no longer on the normal build
   path.
 - Compile-speed targets enforced in CI.

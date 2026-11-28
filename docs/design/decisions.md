@@ -242,6 +242,11 @@ compiler are correct.
   info and incremental relinking.
 - **Why C stays:** it is the bootstrap format, works on any target with a C
   compiler, and is the route to a verified back end through CompCert.
+- **Native target order:** aarch64 Mach-O first, because the primary
+  development machine is Apple Silicon macOS; then aarch64 and x86_64 ELF
+  for Linux CI; COFF when Windows is supported. The LLVM backend covers all
+  of them from v0.3, so a target without native support falls back to LLVM
+  or C rather than being unsupported.
 - **Until v0.3**, both dev and release builds go through C; build speed is
   bounded by the C compiler, which the v0.1 compile-speed targets already
   account for (per-module C caching).
