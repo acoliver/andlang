@@ -1,0 +1,529 @@
+//! The analysis of blocks, statements and expressions, with loops run to a fixpoint.
+
+use super::*;
+
+impl Analyzer<'_> {
+    pub(super) fn block(&mut self, b: &mut Block, s: &mut State, consume_tail: bool) {
+        let base = self.defers.len();
+        // The state when the latest `defer` was registered, for analyzing
+        // the real body if the end of the block is unreachable.
+        let mut registered: Vec<(usize, State)> = Vec::new();
+        for (i, stmt) in b.stmts.iter_mut().enumerate() {
+            if let Stmt::Defer(d) = stmt {
+                self.defers.push(d.clone());
+                registered.push((i, s.clone()));
+                continue;
+            }
+            self.stmt(stmt, s);
+        }
+        if let Some(t) = &mut b.tail {
+            self.expr(t, s, consume_tail);
+        }
+        // The deferred blocks run at the end, in reverse order. Their
+        // bodies are rewritten once (moves are flagged at run time).
+        self.defers.truncate(base);
+        for (i, at) in registered.into_iter().rev() {
+            let Stmt::Defer(d) = &mut b.stmts[i] else { unreachable!() };
+            if s.is_some() {
+                self.block(d, s, false);
+            } else {
+                let mut st = at;
+                self.block(d, &mut st, false);
+            }
+        }
+    }
+
+    /// Checks the deferred blocks registered since `from` against the state
+    /// at an early exit (`return`, `break`, `continue`).
+    pub(super) fn run_defers(&mut self, from: usize, s: &State) {
+        if s.is_none() {
+            return;
+        }
+        let mut st = s.clone();
+        for i in (from..self.defers.len()).rev() {
+            let mut d = self.defers[i].clone();
+            self.block(&mut d, &mut st, false);
+        }
+    }
+
+    pub(super) fn stmt(&mut self, stmt: &mut Stmt, s: &mut State) {
+        match stmt {
+            Stmt::Let(id, init) => match init {
+                Some(e) => {
+                    self.expr(e, s, true);
+                    if let ExprKind::Closure { captures, .. } = &e.kind {
+                        let name = self.f.locals[*id].name.clone();
+                        for &(c, _) in captures {
+                            self.frozen[c] = Some((name.clone(), self.f.locals[*id].decl));
+                        }
+                    }
+                    if let Some(st) = s {
+                        st[*id] = St::Init;
+                    }
+                }
+                // A declaration in a loop starts uninitialized on every
+                // iteration.
+                None => {
+                    if let Some(st) = s {
+                        st[*id] = St::Uninit;
+                    }
+                }
+            },
+            Stmt::Assign(place, e) => {
+                self.expr(e, s, true);
+                self.proj_indices(place, s);
+                self.assign(place, e.loc.span, s);
+            }
+            Stmt::CompoundAssign(place, _, e, loc) => {
+                self.expr(e, s, false);
+                self.proj_indices(place, s);
+                self.use_place(place, loc.span, false, false, s);
+                self.assign(place, loc.span, s);
+            }
+            Stmt::Expr(e) => self.expr(e, s, false),
+            Stmt::LetRef(id, place) => {
+                self.proj_indices(place, s);
+                let span = self.f.locals[*id].decl;
+                let place = place.clone();
+                self.use_place(&place, span, false, false, s);
+                if let Some(st) = s {
+                    st[*id] = St::Init;
+                }
+            }
+            Stmt::Defer(_) => unreachable!("handled by block"),
+        }
+    }
+
+    pub(super) fn expr(&mut self, e: &mut Expr, s: &mut State, consume: bool) {
+        if place_of(e).is_some() {
+            self.expr_indices(e, s);
+            let place = place_of(e).unwrap();
+            if self.use_place(&place, e.loc.span, consume, false, s) {
+                e.kind = ExprKind::Move(place);
+            }
+            return;
+        }
+        self.expr_kind(e, s, consume);
+        // A borrowed temporary with a destructor is destroyed at the end of
+        // its statement.
+        let wrap = !consume
+            && e.ty != Ty::Never
+            && !matches!(e.kind, ExprKind::Temp(_) | ExprKind::Move(_) | ExprKind::Take(_))
+            && self.p.needs_drop(e.ty);
+        if wrap {
+            let ty = e.ty;
+            let loc = e.loc;
+            let inner = std::mem::replace(e, Expr { kind: ExprKind::Unit, ty, loc });
+            e.kind = ExprKind::Temp(Box::new(inner));
+        }
+    }
+
+    #[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    pub(super) fn expr_kind(&mut self, e: &mut Expr, s: &mut State, consume: bool) {
+        let span = e.loc.span;
+        let ety = e.ty;
+        match &mut e.kind {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Char(_)
+            | ExprKind::FnRef(_)
+            | ExprKind::Unit => {}
+            // The body runs zero or more times, wherever the closure is
+            // called: it sees the captures as they are now, and its own
+            // effects on them are not tracked past it.
+            ExprKind::Closure { params, body, captures, .. } => {
+                for &(c, _) in captures.iter() {
+                    self.use_place(&Place::local(c), span, false, false, s);
+                }
+                let mut bs = s.clone();
+                if let Some(st) = &mut bs {
+                    for &p in params.iter() {
+                        st[p] = St::Init;
+                    }
+                }
+                let saved = std::mem::take(&mut self.defers);
+                self.captured.push(captures.iter().map(|c| c.0).collect());
+                self.expr(body, &mut bs, true);
+                self.captured.pop();
+                self.defers = saved;
+            }
+            ExprKind::CallValue(c, args) => {
+                self.expr(c, s, false);
+                self.args(args, s);
+            }
+            ExprKind::Array(xs) => {
+                for x in xs {
+                    self.expr(x, s, true);
+                }
+            }
+            ExprKind::Repeat(x, _) => self.expr(x, s, true),
+            // A view borrows its base; a temporary base lives to the end of
+            // the statement.
+            ExprKind::Slice { base, lo, hi, .. } => {
+                self.expr(base, s, false);
+                for b in [lo, hi].into_iter().flatten() {
+                    self.expr(b, s, false);
+                }
+            }
+            ExprKind::Format(parts) => {
+                for p in parts {
+                    p.for_each_expr_mut(&mut |v| self.expr(v, s, false));
+                }
+            }
+            ExprKind::Intrinsic(_, args) => self.args(args, s),
+            ExprKind::ForEach { id, index, var, src, body } => {
+                match src {
+                    IterSrc::Elems(place, _) => {
+                        self.proj_indices(place, s);
+                        let place = place.clone();
+                        self.use_place(&place, span, false, false, s);
+                    }
+                    IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => {
+                        self.expr(x, s, false)
+                    }
+                    IterSrc::Split(a, b) => {
+                        self.expr(a, s, false);
+                        self.expr(b, s, false);
+                    }
+                }
+                let (var, index) = (*var, *index);
+                let exit = self.iterate(*id, s, |a, head| {
+                    let mut st = head.clone();
+                    if let Some(v) = &mut st {
+                        v[var] = St::Init;
+                        if let Some(i) = index {
+                            v[i] = St::Init;
+                        }
+                    }
+                    a.block(body, &mut st, false);
+                    (st, head.clone())
+                });
+                *s = exit;
+            }
+            ExprKind::Local(_) | ExprKind::Static(_) => unreachable!("handled as places"),
+            ExprKind::Take(place) => {
+                self.proj_indices(place, s);
+                let place = place.clone();
+                self.use_place(&place, span, true, true, s);
+            }
+            ExprKind::Move(place) => {
+                let place = place.clone();
+                self.use_place(&place, span, true, false, s);
+            }
+            // A borrow reads the place (it must be initialized).
+            ExprKind::AddrOf(place, _) => {
+                self.proj_indices(place, s);
+                let place = place.clone();
+                self.use_place(&place, span, false, false, s);
+            }
+            ExprKind::Temp(x) => self.expr_kind(x, s, false),
+            ExprKind::PtrCast(x) => self.expr(x, s, false),
+            ExprKind::SizeOf(..) => {}
+            // The base of a field of a temporary is itself a temporary.
+            // A field of an element or of what a temporary points to: only
+            // the field is used.
+            ExprKind::Field(base, _) if matches!(base.kind, ExprKind::Index(..) | ExprKind::Deref(_)) => {
+                self.expr_kind(base, s, false);
+                self.temp_part_move(consume, ety, span, "a part of a temporary");
+            }
+            ExprKind::Field(base, _) => self.expr(base, s, true),
+            // An element or the inside of a temporary (`make()[i]`): the
+            // temporary is consumed, the index read.
+            ExprKind::Index(base, idx) => {
+                self.expr(base, s, true);
+                self.expr(idx, s, false);
+                self.temp_part_move(consume, ety, span, "an element of a temporary array");
+            }
+            ExprKind::Deref(base) => {
+                let what = if matches!(base.ty, Ty::Ref(_)) {
+                    "a value reached through a borrow"
+                } else if matches!(base.ty, Ty::Ptr(_)) {
+                    "a value reached through a raw pointer (use `std.ptr.read`)"
+                } else {
+                    "the contents of a temporary `Box`"
+                };
+                self.expr(base, s, true);
+                self.temp_part_move(consume, ety, span, what);
+            }
+            ExprKind::Struct(_, fields) => {
+                for (_, f) in fields {
+                    self.expr(f, s, true);
+                }
+            }
+            ExprKind::Tuple(elems) => {
+                for x in elems {
+                    self.expr(x, s, true);
+                }
+            }
+            ExprKind::FloatCall(_, xs) | ExprKind::StrCall(_, xs) => {
+                for x in xs {
+                    self.expr(x, s, false);
+                }
+            }
+            ExprKind::Unary(_, x) | ExprKind::Convert(_, x) => self.expr(x, s, false),
+            ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => {
+                self.expr(l, s, false);
+                let mut rs = s.clone();
+                self.expr(r, &mut rs, false);
+                *s = join(s, &rs);
+            }
+            ExprKind::Binary(_, l, r) => {
+                self.expr(l, s, false);
+                self.expr(r, s, false);
+            }
+            ExprKind::If(c, t, el) => {
+                let (mut ts, mut es) = self.cond_states(c, s);
+                self.block(t, &mut ts, true);
+                if let Some(el) = el {
+                    self.block(el, &mut es, true);
+                }
+                *s = join(&ts, &es);
+            }
+            ExprKind::Block(b) => self.block(b, s, true),
+            ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) => self.args(args, s),
+            ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
+                for p in parts {
+                    p.for_each_expr_mut(&mut |v| self.expr(v, s, false));
+                }
+            }
+            ExprKind::Variant(_, _, fields) => {
+                for (_, f) in fields {
+                    self.expr(f, s, true);
+                }
+            }
+            ExprKind::Tag(x, _) | ExprKind::FromTag(_, x) => self.expr(x, s, false),
+            ExprKind::Is(x, pat, moves) => {
+                let src = self.scrutinee(x, *moves, s);
+                self.bind(pat, src.as_ref(), *moves, s);
+            }
+            ExprKind::Match { scrutinee, arms, moves } => {
+                // A moving match (`?`, `unwrap`, `expect`, `unwrap_or`)
+                // consumes the whole value, like a method taking `self`.
+                let src = if *moves {
+                    self.expr(scrutinee, s, true);
+                    None
+                } else {
+                    self.scrutinee(scrutinee, false, s)
+                };
+                let mut out: State = None;
+                for arm in arms {
+                    let mut st = s.clone();
+                    self.bind(&arm.pat, src.as_ref(), *moves, &mut st);
+                    if let Some(g) = &mut arm.guard {
+                        self.expr(g, &mut st, false);
+                    }
+                    // An arm's value is the match's value.
+                    let _ = consume;
+                    self.expr(&mut arm.body, &mut st, true);
+                    out = join(&out, &st);
+                }
+                *s = out;
+            }
+            ExprKind::Exit(x) => self.expr(x, s, false),
+            ExprKind::Return(v) => {
+                if let Some(v) = v {
+                    self.expr(v, s, true);
+                }
+                self.run_defers(0, s);
+                *s = None;
+            }
+            ExprKind::Break(id, v) => {
+                let id = *id;
+                if let Some(v) = v {
+                    self.expr(v, s, true);
+                }
+                self.run_defers(self.loop_defers[id], s);
+                self.loops[id].breaks = join(&self.loops[id].breaks, s);
+                *s = None;
+            }
+            ExprKind::Continue(id) => {
+                let id = *id;
+                self.run_defers(self.loop_defers[id], s);
+                self.loops[id].continues = join(&self.loops[id].continues, s);
+                *s = None;
+            }
+            ExprKind::Loop(id, body) => {
+                let exit = self.iterate(*id, s, |a, head| {
+                    let mut st = head.clone();
+                    a.block(body, &mut st, false);
+                    (st, None)
+                });
+                *s = exit;
+            }
+            ExprKind::While(id, cond, body) => {
+                let exit = self.iterate(*id, s, |a, head| {
+                    let (mut st, after_cond) = a.cond_states(cond, head);
+                    a.block(body, &mut st, false);
+                    (st, after_cond)
+                });
+                *s = exit;
+            }
+            ExprKind::For { id, var, start, end, body, .. } => {
+                self.expr(start, s, false);
+                self.expr(end, s, false);
+                let var = *var;
+                let exit = self.iterate(*id, s, |a, head| {
+                    let mut st = head.clone();
+                    if let Some(v) = &mut st {
+                        v[var] = St::Init;
+                    }
+                    a.block(body, &mut st, false);
+                    // Zero iterations are possible: the head state exits too.
+                    (st, head.clone())
+                });
+                *s = exit;
+            }
+        }
+        // Code after an expression of type `Never` is unreachable.
+        if e.ty == Ty::Never {
+            *s = None;
+        }
+    }
+
+    /// E0530 for moving a non-copy part out of an indexed or boxed
+    /// temporary (the rest of it could not be destroyed separately).
+    pub(super) fn temp_part_move(&mut self, consume: bool, ty: Ty, span: Span, what: &str) {
+        if consume && !self.p.is_copy(ty) && ty != Ty::Never && self.quiet == 0 {
+            self.diags.push(
+                Diagnostic::error("E0530", span, format!("cannot move out of {}", what))
+                    .with_help("store the temporary in a binding first, or copy the part you need"),
+            );
+        }
+    }
+
+    pub(super) fn args(&mut self, args: &mut [CallArg], s: &mut State) {
+        for a in args {
+            match a {
+                CallArg::Borrow(v) => self.expr(v, s, false),
+                CallArg::Take(v) => self.expr(v, s, true),
+                CallArg::Mut(place, loc) => {
+                    self.proj_indices(place, s);
+                    let (place, span) = (place.clone(), loc.span);
+                    self.use_place(&place, span, false, false, s);
+                }
+                CallArg::MutView(view, _, _) => self.expr(view, s, false),
+            }
+        }
+    }
+
+    /// Evaluates the value matched by a pattern. Returns its place if it is
+    /// one (its parts are then bound in place); a temporary is consumed.
+    /// A condition's states when it is true and when it is false: the
+    /// bindings of an `is` hold on the true path through `&&`, and after
+    /// the left side of `||` is false ([expr.is]).
+    pub(super) fn cond_states(&mut self, c: &mut Expr, s: &State) -> (State, State) {
+        match &mut c.kind {
+            ExprKind::Binary(BinOp::And, l, r) => {
+                let (lt, lf) = self.cond_states(l, s);
+                let (rt, rf) = self.cond_states(r, &lt);
+                (rt, join(&lf, &rf))
+            }
+            ExprKind::Binary(BinOp::Or, l, r) => {
+                let (lt, lf) = self.cond_states(l, s);
+                let (rt, rf) = self.cond_states(r, &lf);
+                (join(&lt, &rt), rf)
+            }
+            _ => {
+                let mut st = s.clone();
+                self.expr(c, &mut st, false);
+                (st.clone(), st)
+            }
+        }
+    }
+
+    pub(super) fn scrutinee(&mut self, x: &mut Expr, moves: bool, s: &mut State) -> Option<Place> {
+        if place_of(x).is_some() {
+            self.expr_indices(x, s);
+            let p = place_of(x).unwrap();
+            // Moving binds check the parts they move; reading checks that
+            // the value is there.
+            if !moves {
+                self.use_place(&p, x.loc.span, false, false, s);
+            }
+            return Some(p);
+        }
+        self.expr(x, s, true);
+        None
+    }
+
+    /// Initializes the bindings of `pat`, which matches `src` (a place) or
+    /// a temporary.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
+    pub(super) fn bind(&mut self, pat: &Pat, src: Option<&Place>, moves: bool, s: &mut State) {
+        let mut binds = Vec::new();
+        pat_binds(pat, &mut Vec::new(), &mut binds);
+        for (id, path) in binds {
+            let ty = self.f.locals[id].ty;
+            if let Some(place) = src {
+                let mut part = place.clone();
+                part.path.extend(path.iter().map(|&i| Proj::Field(i)));
+                let span = self.f.locals[id].decl;
+                if moves {
+                    self.use_place(&part, span, true, false, s);
+                } else {
+                    self.use_place(&part, span, false, false, s);
+                    if !self.p.is_copy(ty) {
+                        let of = self.show_place(&part);
+                        let whole = self.show_place(place);
+                        if self.f.locals[id].kind == LocalKind::Var {
+                            let name = self.f.locals[id].name.clone();
+                            let d = Diagnostic::error(
+                                "E0531",
+                                span,
+                                format!(
+                                    "cannot bind `{}` with `var`: it would move `{}` out of a borrowed place",
+                                    name, of
+                                ),
+                            )
+                            .with_help(format!(
+                                "match on `take {}` to move the value, or bind without `var` to borrow it",
+                                whole
+                            ));
+                            self.report(Root::Local(id), d);
+                        }
+                        self.borrowed[id] = Some((of, whole));
+                    }
+                }
+            }
+            if let Some(st) = s {
+                st[id] = St::Init;
+            }
+        }
+    }
+
+    /// Runs a loop to its fixpoint. `step` analyzes one iteration from the
+    /// loop head and returns (state at the end of the body, state on the
+    /// normal exit path, if any). Returns the state after the loop.
+    pub(super) fn iterate(
+        &mut self,
+        id: LoopId,
+        entry: &State,
+        mut step: impl FnMut(&mut Self, &State) -> (State, State),
+    ) -> State {
+        let saved = std::mem::take(&mut self.loops[id]);
+        self.loop_defers[id] = self.defers.len();
+        let mut head = entry.clone();
+        self.quiet += 1;
+        // States only move down a finite lattice, so this terminates; the
+        // bound is a guard against a bug, not a semantic limit.
+        for _ in 0..64 {
+            self.loops[id] = LoopAcc::default();
+            let (end, _) = step(self, &head);
+            let back = join(&end, &self.loops[id].continues);
+            let next = join(entry, &back);
+            if next == head {
+                break;
+            }
+            head = next;
+        }
+        self.quiet -= 1;
+        self.loops[id] = LoopAcc::default();
+        let (_, normal_exit) = step(self, &head);
+        let exit = join(&normal_exit, &self.loops[id].breaks);
+        self.loops[id] = saved;
+        exit
+    }
+}

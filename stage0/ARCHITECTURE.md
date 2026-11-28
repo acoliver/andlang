@@ -77,9 +77,9 @@ cc → executable    (driver.rs runs the phases, the C compiler and the cache)
 | `check/` | AST → `ir::Program` | names, types, inference, generics, traits, lowering |
 | `consteval` | const AST → values | [ct.const] |
 | `exhaust` | IR patterns → reports | [pat.exhaustive] |
-| `flow` | IR → IR (annotated) | [own.init], [own.move] |
+| `flow/` | IR → IR (annotated) | [own.init], [own.move] |
 | `borrow` | IR → reports | [own.ref.where], [own.ref.return] |
-| `emit_c` | IR → C text | layouts, drop glue, the C ABI |
+| `emit_c/` | IR → C text | layouts, drop glue, the C ABI |
 | `driver`, `main` | files, flags → executables | the phase order, the build cache |
 
 ## Known debt (to be removed, tracked here)

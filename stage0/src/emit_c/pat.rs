@@ -1,0 +1,395 @@
+//! Pattern tests and bindings, and formatting of interpolated strings ([std.fmt.spec]).
+
+use super::*;
+
+impl<'a> FnEmitter<'a> {
+    // ---------------------------------------------------------- patterns
+
+    /// A statement for a match that no arm matched: a compiler bug, since
+    /// matches are checked to be exhaustive.
+    pub(super) fn internal_panic(&self, line: u32, col: u32) -> String {
+        format!("and_panic(\"internal compiler error: no match arm matched\", AND_FILE, {}, {});", line, col)
+    }
+
+    /// Emits code that tests `val` (a C expression without side effects, of
+    /// type `ty`) against `pat`, jumping to `fail` if it does not match and
+    /// assigning the pattern's bindings otherwise. Returns whether a jump
+    /// to `fail` was emitted.
+    #[allow(clippy::too_many_lines)] // size debt: split this function
+    pub(super) fn pat_code(&mut self, pat: &Pat, val: &str, ty: Ty, fail: &str) -> bool {
+        let test = |me: &mut Self, cond: String| {
+            me.line(&format!("if (!({})) goto {};", cond, fail));
+            true
+        };
+        match pat {
+            Pat::Wild => false,
+            Pat::Bind(id, sub) => {
+                let f = match sub {
+                    Some(sub) => self.pat_code(sub, val, ty, fail),
+                    None => false,
+                };
+                if c_type(self.prog, ty).is_some() {
+                    let name = self.local_name(*id);
+                    self.line(&format!("{} = {};", name, val));
+                }
+                f
+            }
+            Pat::Int(i) => {
+                let lit = c_pat_literal(*i, ty);
+                test(self, format!("{} == {}", val, lit))
+            }
+            Pat::Range(lo, hi) => {
+                let (min, max) = match ty {
+                    Ty::Char => (0, 0x10FFFF),
+                    t => (int_ty(t).min(), int_ty(t).max()),
+                };
+                let mut conds = Vec::new();
+                if *lo > min {
+                    conds.push(format!("{} >= {}", val, c_pat_literal(*lo, ty)));
+                }
+                if *hi < max {
+                    conds.push(format!("{} <= {}", val, c_pat_literal(*hi, ty)));
+                }
+                if conds.is_empty() {
+                    return false;
+                }
+                test(self, conds.join(" && "))
+            }
+            Pat::Bool(b) => test(self, if *b { val.to_string() } else { format!("!{}", val) }),
+            Pat::Str(st) => {
+                let c = self.str_const(st);
+                test(self, format!("and_str_eq({}, {})", val, c))
+            }
+            Pat::Tuple(ps) => {
+                let mut f = false;
+                for (i, sp) in ps.iter().enumerate() {
+                    let et = self.prog.field_ty(ty, i as u32);
+                    f |= self.pat_code(sp, &format!("{}.f{}", val, i), et, fail);
+                }
+                f
+            }
+            Pat::Struct(sid, fs) => {
+                let mut f = false;
+                for (i, sp) in fs {
+                    let ft = self.prog.structs[*sid as usize].fields[*i as usize].ty;
+                    let name = field_c_name(self.prog, Ty::Struct(*sid), *i);
+                    f |= self.pat_code(sp, &format!("{}.{}", val, name), ft, fail);
+                }
+                f
+            }
+            Pat::Variant(e, v, fs) => {
+                let def = &self.prog.enums[*e as usize];
+                let f = if def.variants.len() > 1 {
+                    let tag = c_int_literal(def.variants[*v as usize].tag, def.tag_ty);
+                    test(self, format!("{}.tag == {}", val, tag))
+                } else {
+                    false
+                };
+                let mut f = f;
+                for (i, sp) in fs {
+                    let ft = variant_field_ty(self.prog, *e, *v, *i);
+                    f |= self.pat_code(sp, &format!("{}.u.v{}.f{}", val, v, i), ft, fail);
+                }
+                f
+            }
+            Pat::Or(alts) => {
+                let ok = self.label();
+                let mut f = false;
+                let mut jumped = false;
+                for (k, alt) in alts.iter().enumerate() {
+                    let last = k + 1 == alts.len();
+                    let next = if last { fail.to_string() } else { self.label() };
+                    self.line("{");
+                    self.indent += 1;
+                    let alt_fails = self.pat_code(alt, val, ty, &next);
+                    if !last {
+                        self.line(&format!("goto {};", ok));
+                        jumped = true;
+                    }
+                    self.indent -= 1;
+                    self.line("}");
+                    if last {
+                        f = alt_fails;
+                    } else if alt_fails {
+                        self.line(&format!("{}: ;", next));
+                    } else {
+                        // This alternative always matches; the rest are
+                        // unreachable.
+                        break;
+                    }
+                }
+                if jumped {
+                    self.line(&format!("{}: ;", ok));
+                }
+                f
+            }
+        }
+    }
+
+    /// The owned, needs-drop bindings of a pattern and their paths.
+    pub(super) fn owned_binds(&self, pat: &Pat) -> Vec<(LocalId, Path)> {
+        let mut binds = Vec::new();
+        pat_binds(pat, &mut Vec::new(), &mut binds);
+        binds.retain(|(id, _)| self.owned(*id));
+        binds
+    }
+
+    /// After a pattern matched an owned value: the bindings own their parts.
+    pub(super) fn bound(&mut self, binds: &[(LocalId, Path)]) {
+        for (id, _) in binds {
+            let f = self.flag(*id);
+            self.line(&format!("{} = true;", f));
+            self.scope_add(*id);
+        }
+    }
+
+    /// The matched value of a `match` or `is`: a place is matched in place;
+    /// any other value is held in a variable. Also returns whether the
+    /// bindings own the parts they bind.
+    pub(super) fn scrutinee(&mut self, x: &Expr, moves: bool) -> Option<(String, Ty, Option<Place>)> {
+        if let Some(p) = place_of(x) {
+            let (lv, t) = self.lvalue(&p)?;
+            return Some((lv, t, Some(p)));
+        }
+        match self.expr(x) {
+            Val::C(c) => {
+                let _ = moves;
+                if self.needs_drop(x.ty) {
+                    let t = self.temp();
+                    self.line(&format!("{} {} = {};", c_type(self.prog, x.ty).unwrap(), t, c));
+                    Some((t, x.ty, None))
+                } else {
+                    Some((c, x.ty, None))
+                }
+            }
+            Val::Unit => Some((String::new(), x.ty, None)),
+            Val::Never => None,
+        }
+    }
+
+    /// After a pattern matched a place and moved parts out of it.
+    pub(super) fn moved_parts(&mut self, place: &Place, binds: &[(LocalId, Path)]) {
+        for (_, path) in binds {
+            let mut part = place.clone();
+            part.path.extend(path.iter().map(|&i| Proj::Field(i)));
+            self.moved(&part);
+        }
+    }
+
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    pub(super) fn match_code(&mut self, e: &Expr, scrut: &Expr, arms: &[Arm], moves: bool) -> Val {
+        let Some((val, st, place)) = self.scrutinee(scrut, moves) else { return Val::Never };
+        let owned = place.is_none() || moves;
+        let binds: Vec<Vec<(LocalId, Path)>> =
+            arms.iter().map(|a| if owned { self.owned_binds(&a.pat) } else { Vec::new() }).collect();
+        let sel = if place.is_none() && self.needs_drop(st) {
+            let s = self.temp();
+            self.line(&format!("int {} = -1;", s));
+            let paths = binds.iter().map(|b| b.iter().map(|(_, p)| p.clone()).collect()).collect();
+            self.register_temp(TempDrop {
+                val: val.clone(),
+                ty: st,
+                except: Except::Dynamic(s.clone(), paths),
+            });
+            Some(s)
+        } else {
+            None
+        };
+        let result = self.result_var(e.ty);
+        let end = self.label();
+        let mut reaches_end = false;
+        for (k, arm) in arms.iter().enumerate() {
+            let fail = self.label();
+            self.line("{");
+            self.indent += 1;
+            let depth = self.push_scope();
+            let mut may_fail = self.pat_code(&arm.pat, &val, st, &fail);
+            let mut diverges = false;
+            if let Some(g) = &arm.guard {
+                let td = self.push_temps();
+                match self.expr(g) {
+                    Val::C(c) => {
+                        self.close(td);
+                        self.line(&format!("if (!{}) goto {};", c, fail));
+                        may_fail = true;
+                    }
+                    _ => diverges = true,
+                }
+            }
+            if !diverges {
+                if let Some(s) = &sel {
+                    let s = s.clone();
+                    self.line(&format!("{} = {};", s, k));
+                }
+                self.bound(&binds[k]);
+                if let Some(p) = &place {
+                    if moves {
+                        let p = p.clone();
+                        self.moved_parts(&p, &binds[k]);
+                    }
+                }
+                let td = self.push_temps();
+                match self.expr(&arm.body) {
+                    Val::C(c) => {
+                        if let Some(r) = &result {
+                            self.line(&format!("{} = {};", r, c));
+                        }
+                        self.close(depth);
+                        self.line(&format!("goto {};", end));
+                        reaches_end = true;
+                    }
+                    Val::Unit => {
+                        self.close(depth);
+                        self.line(&format!("goto {};", end));
+                        reaches_end = true;
+                    }
+                    Val::Never => {}
+                }
+                let _ = td;
+            }
+            self.frames.truncate(depth);
+            self.indent -= 1;
+            self.line("}");
+            if !may_fail {
+                // Later arms are unreachable.
+                break;
+            }
+            if k + 1 == arms.len() {
+                self.line(&format!("{}: {}", fail, self.internal_panic(e.loc.line, e.loc.col)));
+            } else {
+                self.line(&format!("{}: ;", fail));
+            }
+        }
+        if !reaches_end {
+            return Val::Never;
+        }
+        self.line(&format!("{}: ;", end));
+        result.map(Val::C).unwrap_or(Val::Unit)
+    }
+
+    // -------------------------------------------------------- formatting
+
+    /// Evaluates the values of a formatted message, in order: (type, C
+    /// value, mode). The whole message is computed before anything is
+    /// written ([lex.literal.interp]), so a panic while computing a value
+    /// writes nothing. None if a value diverges.
+    pub(super) fn eval_parts(&mut self, parts: &[FmtPart]) -> Option<Vec<(Ty, String, Mode)>> {
+        let mut values = Vec::new();
+        for p in parts {
+            let (x, mode) = match p {
+                FmtPart::Text(s) => {
+                    values.push((Ty::Str, self.str_const(s), Mode::Display));
+                    continue;
+                }
+                FmtPart::Value(x) => (x, Mode::Display),
+                FmtPart::Debug(x) => (x, Mode::Debug),
+                FmtPart::Spec(x, s) => (x, Mode::Spec(*s)),
+                FmtPart::User(x, f, _) => (x, Mode::User(*f)),
+            };
+            let v = match self.expr(x) {
+                Val::C(c) => c,
+                Val::Unit => String::new(),
+                Val::Never => return None,
+            };
+            values.push((x.ty, v, mode));
+        }
+        Some(values)
+    }
+
+    pub(super) fn write_values(&mut self, out: &str, values: Vec<(Ty, String, Mode)>) {
+        for (ty, v, mode) in values {
+            if let Mode::User(f) = mode {
+                // `fmt(self, mut f: Formatter)`: the formatter by pointer.
+                let o = self.temp();
+                let name = mangle(self.prog, &self.prog.fns[f].name);
+                let arg = if c_type(self.prog, ty).is_some() { format!("{}, ", v) } else { String::new() };
+                self.line(&format!("{{ and_out {} = {}; (void){}({}&{}); }}", o, out, name, arg, o));
+                continue;
+            }
+            let call = match (ty, mode) {
+                (_, Mode::Spec(s)) => {
+                    let f = c_fmt(&s);
+                    match ty {
+                        Ty::Int(t) if t.signed() && !matches!(s.kind, 'x' | 'X' | 'o' | 'b') => {
+                            format!("and_fmt_i64({}, &{}, (int64_t){});", out, f, v)
+                        }
+                        Ty::Int(t) => {
+                            format!("and_fmt_u64({}, &{}, (uint64_t)({}){});", out, f, c_uint_type(t), v)
+                        }
+                        Ty::Float(ft) => {
+                            format!("and_fmt_float({}, &{}, (double){}, {});", out, f, v, ft == FloatTy::F32)
+                        }
+                        Ty::Str => format!("and_fmt_str({}, &{}, {});", out, f, v),
+                        Ty::String => format!("and_fmt_str({}, &{}, and_string_as_str({}));", out, f, v),
+                        Ty::Bool => format!("and_fmt_bool({}, &{}, {});", out, f, v),
+                        Ty::Char => format!("and_fmt_char({}, &{}, {});", out, f, v),
+                        t => unreachable!("formatting a value of type {:?}", t),
+                    }
+                }
+                (Ty::Str, Mode::Display) => format!("and_write_str({}, {});", out, v),
+                (Ty::Str, _) => format!("and_write_debug_str({}, {});", out, v),
+                (Ty::String, Mode::Display) => format!("and_write_str({}, and_string_as_str({}));", out, v),
+                (Ty::String, _) => format!("and_write_debug_str({}, and_string_as_str({}));", out, v),
+                (Ty::Char, Mode::Display) => format!("and_write_char({}, {});", out, v),
+                (Ty::Char, _) => format!("and_write_debug_char({}, {});", out, v),
+                (Ty::Bool, _) => format!("and_write_bool({}, {});", out, v),
+                (Ty::Int(t), _) if t.signed() => format!("and_write_i64({}, (int64_t){});", out, v),
+                (Ty::Int(_), _) => format!("and_write_u64({}, (uint64_t){});", out, v),
+                (Ty::Float(FloatTy::F64), Mode::Display) => format!("and_write_f64({}, {});", out, v),
+                (Ty::Float(FloatTy::F32), Mode::Display) => format!("and_write_f32({}, {});", out, v),
+                (Ty::Float(FloatTy::F64), _) => format!("and_write_debug_f64({}, {});", out, v),
+                (Ty::Float(FloatTy::F32), _) => format!("and_write_debug_f32({}, {});", out, v),
+                (t, _) => unreachable!("formatting a value of type {:?}", t),
+            };
+            self.line(&call);
+        }
+    }
+
+    /// A message with user `fmt` parts is formatted into a string first:
+    /// user code may panic, and the message is written whole or not at all
+    /// ([lex.literal.interp]). The string is the message's only part.
+    pub(super) fn buffer_user_parts(&mut self, values: Vec<(Ty, String, Mode)>) -> Vec<(Ty, String, Mode)> {
+        if !values.iter().any(|(_, _, m)| matches!(m, Mode::User(_))) {
+            return values;
+        }
+        let t = self.temp();
+        self.line(&format!("and_string {} = and_string_new();", t));
+        self.write_values(&format!("((and_out){{0, &{}}})", t), values);
+        self.register_temp(TempDrop { val: t.clone(), ty: Ty::String, except: Except::None });
+        vec![(Ty::String, t, Mode::Display)]
+    }
+
+    pub(super) fn loc_args(&self, e: &Expr) -> String {
+        self.loc_c(&e.loc)
+    }
+
+    /// The location arguments of a runtime check. In the standard library
+    /// it is the user code's call into the library (`and_caller`).
+    pub(super) fn loc_c(&self, loc: &crate::ir::Loc) -> String {
+        if self.func.std {
+            "AND_FILE, and_caller.line, and_caller.col".into()
+        } else {
+            format!("AND_FILE, {}, {}", loc.line, loc.col)
+        }
+    }
+
+    pub(super) fn str_const(&self, s: &str) -> String {
+        format!("and_str_{}", self.strings[s])
+    }
+
+    /// `Some(v)` / `None` of an `Option` type.
+    pub(super) fn opt(&self, t: Ty, v: Option<&str>) -> String {
+        let Ty::Enum(e) = t else { unreachable!("option of a non-enum type") };
+        let def = &self.prog.enums[e as usize];
+        let ct = c_type(self.prog, t).unwrap();
+        match v {
+            None => format!("({}){{ .tag = {} }}", ct, c_int_literal(def.variants[0].tag, def.tag_ty)),
+            Some(v) => format!(
+                "({}){{ .tag = {}, .u.v1 = {{ .f0 = {} }} }}",
+                ct,
+                c_int_literal(def.variants[1].tag, def.tag_ty),
+                v
+            ),
+        }
+    }
+}

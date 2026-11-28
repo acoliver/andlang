@@ -22,8 +22,7 @@ const AND_FN_LIMIT: usize = 60;
 
 /// Files over `FILE_LIMIT`, with the most lines each may have. Lower the
 /// number when a file shrinks; remove the entry once it is under the limit.
-const OVERSIZED: &[(&str, usize)] =
-    &[("src/emit_c.rs", 3600), ("src/ir.rs", 1517), ("src/lexer.rs", 1108), ("src/flow.rs", 1048)];
+const OVERSIZED: &[(&str, usize)] = &[("src/lexer.rs", 1108)];
 
 /// Functions exempted from the clippy size and complexity limits.
 const SIZE_EXEMPTIONS: usize = 70;
@@ -61,6 +60,12 @@ fn sources() -> Vec<PathBuf> {
 #[test]
 fn file_sizes() {
     let mut errors = Vec::new();
+    let all: Vec<String> = sources().iter().map(|p| rel(p)).collect();
+    for (f, _) in OVERSIZED {
+        if !all.iter().any(|n| n == f) {
+            errors.push(format!("{f} no longer exists; remove it from OVERSIZED"));
+        }
+    }
     for path in sources() {
         let name = rel(&path);
         let lines = fs::read_to_string(&path).unwrap().lines().count();
