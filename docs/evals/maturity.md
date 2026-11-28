@@ -34,12 +34,12 @@ suite.
 | `binary_trees` ✓ | v0.06 | Box, allocation, drop | yes |
 | `mandelbrot` ✓ | v0.06 | floats, `String`, PBM output | yes |
 | `fannkuch_redux` ✓ | v0.06 | arrays, permutations | yes |
-| `generic_sort` | v0.07 | generics, traits, slices | yes |
-| `word_frequency` | v0.07 | Map, String, sorting | yes |
-| `graph_bfs` | v0.07 | arenas, handles, List | |
-| `json_value` | v0.07 | recursive enums, Display | |
-| `spectral_norm` | v0.07 | floats, closures | yes |
-| `k_nucleotide` | v0.07 | Map-heavy | yes |
+| `generic_sort` ✓ | v0.07 | generics, traits, slices | yes (twins pending) |
+| `word_frequency` ✓ | v0.07 | Map, String, sorting | yes (twins pending) |
+| `graph_bfs` ✓ | v0.07 | arenas, handles, List | |
+| `json_value` ✓ | v0.07 | recursive enums, parsing, printing | |
+| `spectral_norm` ✓ | v0.07 | floats, slices, calls | yes |
+| `k_nucleotide` ✓ | v0.07 | Map-heavy | yes |
 | `wc` | v0.08 | fs, args | |
 | `grep_lite` | v0.08 | fs, str search | |
 | `brainfuck` | v0.08 | interpreter loop | yes |

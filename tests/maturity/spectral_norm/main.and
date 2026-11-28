@@ -1,0 +1,70 @@
+// spec: mem.collections, types.float, types.slice, std.fmt.spec
+// since: v0.07
+// stdout-file: expected.out
+// Maturity program `spectral_norm` (bench): the benchmarks-game spectral
+// norm of the infinite matrix A(i, j) = 1 / ((i + j)(i + j + 1) / 2 + i + 1),
+// by ten steps of the power method on A^T A. Vectors are `List[f64]`,
+// passed to the products as slice views; the time is dominated by float
+// division and the calls to `a`.
+const N: usize = 5500
+
+fn a(i: usize, j: usize) -> f64 {
+    const ij = i + j
+    1.0 / ((ij * (ij + 1) / 2 + i + 1) as! f64)
+}
+
+/// out = A v
+fn mul_av(v: [f64], mut out: [f64]) {
+    for i in 0..out.len() {
+        var sum = 0.0
+        for j in 0..v.len() {
+            sum += a(i, j) * v[j]
+        }
+        out[i] = sum
+    }
+}
+
+/// out = A^T v
+fn mul_atv(v: [f64], mut out: [f64]) {
+    for i in 0..out.len() {
+        var sum = 0.0
+        for j in 0..v.len() {
+            sum += a(j, i) * v[j]
+        }
+        out[i] = sum
+    }
+}
+
+/// out = A^T A v
+fn mul_atav(v: [f64], mut out: [f64], mut tmp: [f64]) {
+    mul_av(v, mut tmp)
+    mul_atv(tmp, mut out)
+}
+
+fn zeros(n: usize) -> List[f64] {
+    var xs: List[f64] = List.with_capacity(n)
+    for _ in 0..n {
+        xs.push(0.0)
+    }
+    xs
+}
+
+fn main() {
+    var u = zeros(N)
+    for x in mut u {
+        x = 1.0
+    }
+    var v = zeros(N)
+    var tmp = zeros(N)
+    for _ in 0..10 {
+        mul_atav(u[..], mut v[..], mut tmp[..])
+        mul_atav(v[..], mut u[..], mut tmp[..])
+    }
+    var vbv = 0.0
+    var vv = 0.0
+    for i in 0..N {
+        vbv += u[i] * v[i]
+        vv += v[i] * v[i]
+    }
+    println("{(vbv / vv).sqrt():.9}")
+}

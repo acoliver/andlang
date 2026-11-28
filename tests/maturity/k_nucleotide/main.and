@@ -1,0 +1,111 @@
+// spec: mem.collections, std.determinism, trait.derive, std.fmt.spec
+// since: v0.07
+// stdout-file: expected.out
+// Maturity program `k_nucleotide` (bench): the benchmarks-game k-nucleotide
+// counts over a DNA sequence. The input is generated in the program with
+// the fasta benchmark's random generator and homo sapiens frequencies
+// (there is no file input before v0.08). For each length k the k-mers are
+// counted in a `Map[u64, i64]`, keyed by two bits per nucleotide; the
+// frequencies of the 1- and 2-mers are printed sorted, then the counts of
+// five longer sequences. The time is dominated by map inserts and lookups.
+const LENGTH: usize = 2500000
+const IM: u32 = 139968
+const IA: u32 = 3877
+const IC: u32 = 29573
+
+struct Random { last: u32 }
+
+impl Random {
+    fn next(mut self, max: f64) -> f64 {
+        self.last = (self.last * IA + IC) % IM
+        max * (self.last as f64) / (IM as f64)
+    }
+}
+
+/// The sequence as codes 0..4 for A, C, G, T.
+fn generate(n: usize) -> List[u8] {
+    const probs = [0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008]
+    var cumulative = [0.0; 4]
+    var acc = 0.0
+    for (i, p) in probs.enumerate() {
+        acc += p
+        cumulative[i] = acc
+    }
+    var rng = Random { last: 42 }
+    var seq: List[u8] = List.with_capacity(n)
+    for _ in 0..n {
+        const r = rng.next(1.0)
+        var code: u8 = 3
+        for (i, c) in cumulative.enumerate() {
+            if r < c {
+                code = i as! u8
+                break
+            }
+        }
+        seq.push(code)
+    }
+    seq
+}
+
+fn count(seq: [u8], k: usize) -> Map[u64, i64] {
+    var counts: Map[u64, i64] = Map.new()
+    const mask: u64 = (1u64 << (2 * k as! u64)) - 1
+    var key: u64 = 0
+    for i in 0..seq.len() {
+        key = ((key << 2) | seq[i] as u64) & mask
+        if i + 1 >= k {
+            counts.entry_or_insert(key, 0) += 1
+        }
+    }
+    counts
+}
+
+fn decode(key: u64, k: usize) -> String {
+    const letters = "ACGT"
+    var s = String.new()
+    for i in 0..k {
+        const code = ((key >> (2 * (k - 1 - i) as! u64)) & 3) as! usize
+        s.push_str(letters[code..code + 1])
+    }
+    s
+}
+
+fn encode(s: str) -> u64 {
+    var key: u64 = 0
+    for b in s.bytes() {
+        const code: u64 = match b {
+            b'A' => 0,
+            b'C' => 1,
+            b'G' => 2,
+            _ => 3,
+        }
+        key = (key << 2) | code
+    }
+    key
+}
+
+fn frequencies(seq: [u8], k: usize) {
+    const counts = count(seq, k)
+    var entries: List[(String, i64)] = List.new()
+    for (key, n) in counts.iter() {
+        entries.push((decode(key, k), n))
+    }
+    // By count, largest first, then by name.
+    entries.sort_by((a, b) => if a.1 != b.1 { b.1.cmp(a.1) } else { a.0.cmp(b.0) })
+    const total = (seq.len() + 1 - k) as! f64
+    for e in entries.iter() {
+        println("{e.0} {100.0 * (e.1 as! f64) / total:.3}")
+    }
+    println("")
+}
+
+fn main() {
+    const seq = generate(LENGTH)
+    frequencies(seq[..], 1)
+    frequencies(seq[..], 2)
+    for s in ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"] {
+        const counts = count(seq[..], s.len())
+        const n = if counts.get(encode(s)) is Some(c) { c } else { 0 }
+        println("{n}\t{s}")
+    }
+}

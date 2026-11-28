@@ -207,6 +207,56 @@ closures; `Option`/`Result` become ordinary generic library enums.
   (enum tree, pretty printer), `spectral_norm` (bench), `k_nucleotide`
   (bench, Map heavy).
 
+**Status: done** (stage0). 216 conformance tests including the 29
+programs, all passing, also under AddressSanitizer and
+UndefinedBehaviorSanitizer, and with debug builds checking that every
+allocation is freed; the generated C is warning-free under strict flags and
+cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
+[`../evals/results/v0.07.md`](../evals/results/v0.07.md). Notes:
+- Generic code is checked once, against the bounds, and compiled to one
+  instance per set of type arguments. Only functions reachable from `main`
+  are emitted, so unused library code never reaches C.
+- `List`, `Map`, `Set`, `Arena`/`Id`, the iteration traits, `Hasher` and
+  the slice methods beyond the built-in ones are Andlang source in
+  `stage0/std/`, compiled with every program. They allocate with
+  `std.mem.alloc`/`realloc`/`free`, which use the same counted allocator
+  as the rest of the runtime. The compiler knows `List`'s layout (for
+  indexing, slicing and fast `for`), and calls a library type's `index`
+  and `index_mut` methods for `m[k]` and `arena[id]`.
+- To write the collections, part of v0.08's `unsafe` and FFI work was
+  pulled forward: raw pointers, `unsafe` blocks and functions,
+  `extern "C"` functions (foreign statics and C variadics are E0200), and
+  `std.ptr` and `std.mem`. `@repr(C)`, `@export` and `@link` remain in
+  v0.08.
+- `Option` and `Result` are still built-in generic enums rather than
+  library enums. Their methods are `unwrap`, `expect`, `unwrap_or`,
+  `is_some`/`is_none`, `is_ok`/`is_err` and `Option.take_out`, and
+  `{o:?}` on them is E0200.
+- An associated type left open in a function's own bounds (`I: Iterator`,
+  then `I.Item`) works; bounds on structs, enums and impls must fix
+  their associated types (E0200).
+- The law of exclusivity ([own.excl]) is still not diagnosed, as planned
+  for v0.2 ([own.staging]). That covers a variable read or assigned while
+  a closure that mutates it is bound, which is memory-safe (captures
+  point at the variables' storage), and a collection grown while a borrow
+  of one of its elements is live, which is not: when a `List`
+  reallocates, the borrow points at freed memory. Such programs are
+  wrong, but stage0 accepts them.
+- The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
+  randomized hash that [std.modules] describes. Iteration order does not
+  depend on it ([std.determinism]).
+- `Arena` never removes values, so its handles' generation is always 0,
+  and a handle that is out of range panics. `m[k] = v` on a `Map` is
+  E0503 (use `get_mut` or `insert`).
+- A pattern that reaches a borrow nested inside another pattern
+  (`Some(.Num(n))` against a `ref Json?`) is E0404. A match on a
+  borrowed value itself works.
+- `enumerate()` gives a value only for list and slice iterators; on
+  other iterators it works only as the iterable of a `for`. Tuples do not
+  implement `Hash`.
+- A panic inside library code reports the location of the user call
+  that reached the library.
+
 ## v0.08: real programs
 
 **Features:** modules and imports, `pub`/`pkg` visibility, packages with

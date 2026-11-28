@@ -3858,6 +3858,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 ir::Block { stmts: Vec::new(), tail: Some(Box::new(e)), ty }
             }
         };
+        let (mut then_b, mut else_b) = (then_b, else_b);
+        let (tt, et) = (self.resolve(then_b.ty), self.resolve(else_b.ty));
+        // A borrow in one branch and a value in the other: the borrow is
+        // read as the value ([own.ref]).
+        if tt != Ty::Never && et != Ty::Never && matches!(tt, Ty::Ref(_)) != matches!(et, Ty::Ref(_)) {
+            let b = if matches!(tt, Ty::Ref(_)) { &mut then_b } else { &mut else_b };
+            if let Some(tail) = b.tail.take() {
+                let v = self.deref_value(*tail);
+                b.ty = v.ty;
+                b.tail = Some(Box::new(v));
+            }
+        }
         let (tt, et) = (self.resolve(then_b.ty), self.resolve(else_b.ty));
         let ty = if tt == Ty::Never {
             else_b.ty
