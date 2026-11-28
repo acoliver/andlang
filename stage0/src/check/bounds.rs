@@ -111,7 +111,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// type. Returns the trait method (generic over `Self`) and the known
     /// generic arguments (`Self` and the trait's parameters).
     /// `span`: where to report an ambiguity (E0720); None only probes.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn trait_method(
         &mut self,
         rt: Ty,
@@ -132,19 +131,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     let Some(b) = self.g.impls[i].trait_.clone() else { continue };
                     let params = self.g.impls[i].params.clone();
                     let mut binds = Vec::new();
-                    if self.g.match_ty(self.g.impls[i].self_ty, rt, &params, &mut binds) {
-                        let b = Bound {
-                            trait_id: b.trait_id,
-                            args: b.args.iter().map(|&a| self.g.subst(a, &binds)).collect(),
-                        };
-                        let mut all = Vec::new();
-                        self.g.bound_closure(&b, &mut all);
-                        for x in all {
-                            if !cands.contains(&x) {
-                                cands.push(x);
-                            }
-                        }
+                    if !self.g.match_ty(self.g.impls[i].self_ty, rt, &params, &mut binds) {
+                        continue;
                     }
+                    let b = Bound {
+                        trait_id: b.trait_id,
+                        args: b.args.iter().map(|&a| self.g.subst(a, &binds)).collect(),
+                    };
+                    let mut all = Vec::new();
+                    self.g.bound_closure(&b, &mut all);
+                    // `bound_closure` lists each bound once.
+                    all.retain(|x| !cands.contains(x));
+                    cands.extend(all);
                 }
             }
         }

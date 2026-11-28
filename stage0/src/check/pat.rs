@@ -130,10 +130,35 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
+    /// The field a field pattern names: by name, or the next positional
+    /// one (E0403, E0402 if there is none).
+    fn field_pat_index(
+        &mut self,
+        fp: &ast::FieldPat,
+        decl: &[(Option<String>, Ty)],
+        what: &str,
+        positional: &mut usize,
+    ) -> Option<usize> {
+        if let Some(n) = &fp.name {
+            let i = decl.iter().position(|(dn, _)| dn.as_deref() == Some(n.name.as_str()));
+            if i.is_none() {
+                self.err("E0403", n.span, format!("`{}` has no field `{}`", what, n.name));
+            }
+            return i;
+        }
+        *positional += 1;
+        if *positional > decl.len() {
+            let s = if decl.len() == 1 { "" } else { "s" };
+            let msg = format!("`{}` has {} field{}, but the pattern has more", what, decl.len(), s);
+            self.err("E0402", fp.pat.span(), msg);
+            return None;
+        }
+        Some(*positional - 1)
+    }
+
     /// Field patterns of a variant or struct pattern against the declared
     /// fields (`(name, type)`). Fields not mentioned need `..` (E0813).
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn field_pats(
         &mut self,
         what: &str,
@@ -148,26 +173,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let mut out: Vec<(u32, ir::Pat)> = Vec::new();
         let mut positional = 0usize;
         for fp in fields {
-            let idx = match &fp.name {
-                Some(n) => match decl.iter().position(|(dn, _)| dn.as_deref() == Some(n.name.as_str())) {
-                    Some(i) => i,
-                    None => {
-                        self.err("E0403", n.span, format!("`{}` has no field `{}`", what, n.name));
-                        continue;
-                    }
-                },
-                None => {
-                    positional += 1;
-                    if positional > decl.len() {
-                        let s = if decl.len() == 1 { "" } else { "s" };
-                        let msg =
-                            format!("`{}` has {} field{}, but the pattern has more", what, decl.len(), s);
-                        self.err("E0402", fp.pat.span(), msg);
-                        continue;
-                    }
-                    positional - 1
-                }
-            };
+            let Some(idx) = self.field_pat_index(fp, decl, what, &mut positional) else { continue };
             if out.iter().any(|(j, _)| *j == idx as u32) {
                 let fname = decl[idx].0.clone().unwrap_or_else(|| idx.to_string());
                 self.err("E0412", fp.pat.span(), format!("the field `{}` is matched more than once", fname));

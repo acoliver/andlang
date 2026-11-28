@@ -388,7 +388,6 @@ impl Analyzer<'_> {
         );
     }
 
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn check_return(&mut self, v: &Expr, span: Span) {
         if !self.scoped(self.f.ret) {
             return;
@@ -396,75 +395,82 @@ impl Analyzer<'_> {
         let o = self.value(v);
         let has_self = self.f.params.first().is_some_and(|&id| self.f.locals[id].name == "self");
         // `-> mut ref T` derives from `mut` parameters only (E0612).
-        if contains_mut_ref(self.p, self.f.ret) {
-            for x in &o {
-                if let Origin::Param(p) = x {
-                    let pl = &self.f.locals[*p];
-                    if pl.kind != LocalKind::Param(ParamMode::Mut) {
-                        let msg = format!(
-                            "this returns a `mut ref` derived from `{}`, which is not borrowed as `mut`",
-                            pl.name
-                        );
-                        let help = if pl.name == "self" {
-                            "declare the method with `mut self`".to_string()
-                        } else {
-                            format!("declare the parameter `mut {}`", pl.name)
-                        };
-                        self.error("E0612", span, msg, &help);
-                        return;
-                    }
-                }
-            }
+        if contains_mut_ref(self.p, self.f.ret) && self.mut_ref_from_shared(&o, span) {
+            return;
         }
         for x in &o {
-            let bad = match x {
-                Origin::Static => None,
-                Origin::Param(p) => {
-                    let pl = &self.f.locals[*p];
-                    let allowed = if has_self {
-                        pl.name == "self"
-                    } else {
-                        matches!(pl.kind, LocalKind::Param(ParamMode::Borrow | ParamMode::Mut))
-                            || self.scoped(pl.ty)
-                    };
-                    (!allowed).then(|| {
-                        (
-                            format!("this returns a borrow of the parameter `{}`", pl.name),
-                            "a method's returned borrow derives from `self` only ([own.ref.return])"
-                                .to_string(),
-                        )
-                    })
-                }
-                Origin::Local(l) => {
-                    let pl = &self.f.locals[*l];
-                    if matches!(pl.kind, LocalKind::Param(ParamMode::Take)) && !has_self {
-                        // A `take` parameter of a scoped type passes its
-                        // borrow along.
-                        if self.scoped(pl.ty) {
-                            None
-                        } else {
-                            Some((
-                                format!("this returns a borrow of `{}`, which the function owns", pl.name),
-                                "the parameter is destroyed when the function returns; return an owned value"
-                                    .into(),
-                            ))
-                        }
-                    } else {
-                        Some((
-                            format!("this returns a borrow of the local `{}`", pl.name),
-                            "the local is destroyed when the function returns; return an owned value such as a `String`".into(),
-                        ))
-                    }
-                }
-                Origin::Temp => Some((
-                    "this returns a borrow of a temporary value".into(),
-                    "the temporary is destroyed when the function returns; return an owned value".into(),
-                )),
-            };
-            if let Some((msg, help)) = bad {
+            if let Some((msg, help)) = self.bad_return_origin(x, has_self) {
                 self.error("E0613", span, msg, &help);
                 return;
             }
+        }
+    }
+
+    /// E0612 if a returned `mut ref` derives from a parameter that is not
+    /// `mut`. Returns whether it was reported.
+    fn mut_ref_from_shared(&mut self, o: &Origins, span: Span) -> bool {
+        for x in o {
+            let Origin::Param(p) = x else { continue };
+            let pl = &self.f.locals[*p];
+            if pl.kind == LocalKind::Param(ParamMode::Mut) {
+                continue;
+            }
+            let msg = format!(
+                "this returns a `mut ref` derived from `{}`, which is not borrowed as `mut`",
+                pl.name
+            );
+            let help = if pl.name == "self" {
+                "declare the method with `mut self`".to_string()
+            } else {
+                format!("declare the parameter `mut {}`", pl.name)
+            };
+            self.error("E0612", span, msg, &help);
+            return true;
+        }
+        false
+    }
+
+    /// Why a returned borrow may not have origin `x` (message, help), if
+    /// it may not ([own.ref.return]).
+    fn bad_return_origin(&self, x: &Origin, has_self: bool) -> Option<(String, String)> {
+        match x {
+            Origin::Static => None,
+            Origin::Param(p) => {
+                let pl = &self.f.locals[*p];
+                let allowed = if has_self {
+                    pl.name == "self"
+                } else {
+                    matches!(pl.kind, LocalKind::Param(ParamMode::Borrow | ParamMode::Mut))
+                        || self.scoped(pl.ty)
+                };
+                (!allowed).then(|| {
+                    (
+                        format!("this returns a borrow of the parameter `{}`", pl.name),
+                        "a method's returned borrow derives from `self` only ([own.ref.return])".to_string(),
+                    )
+                })
+            }
+            Origin::Local(l) => {
+                let pl = &self.f.locals[*l];
+                if !matches!(pl.kind, LocalKind::Param(ParamMode::Take)) || has_self {
+                    return Some((
+                        format!("this returns a borrow of the local `{}`", pl.name),
+                        "the local is destroyed when the function returns; return an owned value such as a `String`".into(),
+                    ));
+                }
+                // A `take` parameter of a scoped type passes its borrow
+                // along.
+                (!self.scoped(pl.ty)).then(|| {
+                    (
+                        format!("this returns a borrow of `{}`, which the function owns", pl.name),
+                        "the parameter is destroyed when the function returns; return an owned value".into(),
+                    )
+                })
+            }
+            Origin::Temp => Some((
+                "this returns a borrow of a temporary value".into(),
+                "the temporary is destroyed when the function returns; return an owned value".into(),
+            )),
         }
     }
 

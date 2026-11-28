@@ -348,7 +348,6 @@ impl<'a> Lexer<'a> {
     }
 
     /// Skips whitespace and comments; returns true if a line break was seen.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn skip_trivia(&mut self) -> bool {
         let mut nl = false;
         loop {
@@ -373,42 +372,51 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 Some(b'/') if self.byte_at(self.pos + 1) == Some(b'/') => {
-                    while let Some(b) = self.byte_at(self.pos) {
-                        if b == b'\n' {
-                            break;
-                        }
+                    while self.byte_at(self.pos).is_some_and(|b| b != b'\n') {
                         self.pos += 1;
                     }
                 }
                 Some(b'/') if self.byte_at(self.pos + 1) == Some(b'*') => {
-                    let start = self.pos;
-                    self.pos += 2;
-                    let mut depth = 1;
-                    while depth > 0 {
-                        match self.byte_at(self.pos) {
-                            None => {
-                                self.err("E0103", start, start + 2, "unterminated block comment");
-                                return nl;
-                            }
-                            Some(b'/') if self.byte_at(self.pos + 1) == Some(b'*') => {
-                                depth += 1;
-                                self.pos += 2;
-                            }
-                            Some(b'*') if self.byte_at(self.pos + 1) == Some(b'/') => {
-                                depth -= 1;
-                                self.pos += 2;
-                            }
-                            Some(b'\n') => {
-                                nl = true;
-                                self.pos += 1;
-                            }
-                            Some(_) => self.pos += 1,
-                        }
+                    let (had_nl, closed) = self.block_comment();
+                    nl |= had_nl;
+                    if !closed {
+                        return nl;
                     }
                 }
                 _ => return nl,
             }
         }
+    }
+
+    /// A (nested) block comment at `pos`. Returns whether it contained a
+    /// line break, and whether it was closed (E0103 if not).
+    fn block_comment(&mut self) -> (bool, bool) {
+        let start = self.pos;
+        self.pos += 2;
+        let mut depth = 1;
+        let mut nl = false;
+        while depth > 0 {
+            match self.byte_at(self.pos) {
+                None => {
+                    self.err("E0103", start, start + 2, "unterminated block comment");
+                    return (nl, false);
+                }
+                Some(b'/') if self.byte_at(self.pos + 1) == Some(b'*') => {
+                    depth += 1;
+                    self.pos += 2;
+                }
+                Some(b'*') if self.byte_at(self.pos + 1) == Some(b'/') => {
+                    depth -= 1;
+                    self.pos += 2;
+                }
+                Some(b'\n') => {
+                    nl = true;
+                    self.pos += 1;
+                }
+                Some(_) => self.pos += 1,
+            }
+        }
+        (nl, true)
     }
 
     pub(super) fn token(&mut self, c: char, start: usize) -> Option<TokenKind> {

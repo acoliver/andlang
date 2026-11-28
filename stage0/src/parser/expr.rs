@@ -244,7 +244,6 @@ impl Parser {
     }
 
     /// Precedence climbing over [gram.expr] levels 4 to 12.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn binary(&mut self, min_prec: u8) -> PResult<Expr> {
         let mut lhs = self.cast()?;
         loop {
@@ -268,46 +267,45 @@ impl Parser {
             if prec < min_prec {
                 return Ok(lhs);
             }
-            if op.is_comparison() {
-                if let ExprKind::Binary { op: prev, .. } = &lhs.kind {
-                    if prev.is_comparison() {
-                        self.error(
-                            "E0202",
-                            t.span,
-                            "comparison operators cannot be chained; use `&&` (`a < b && b < c`)",
-                        );
-                        return Err(());
-                    }
-                }
+            let chained = matches!(&lhs.kind, ExprKind::Binary { op: prev, .. } if prev.is_comparison());
+            if op.is_comparison() && chained {
+                self.error(
+                    "E0202",
+                    t.span,
+                    "comparison operators cannot be chained; use `&&` (`a < b && b < c`)",
+                );
+                return Err(());
             }
             self.bump();
             let rhs = self.binary(prec + 1)?;
             if op.is_comparison() {
-                for side in [&lhs, &rhs] {
-                    if let ExprKind::Binary { op: inner, .. } = &side.kind {
-                        if inner.is_bitwise() {
-                            let span = self.span_override.unwrap_or(side.span);
-                            self.diags.push(
-                                Diagnostic::warning(
-                                    "W0201",
-                                    span,
-                                    format!(
-                                        "`{}` mixed with `{}` without parentheses",
-                                        inner.symbol(),
-                                        op.symbol()
-                                    ),
-                                )
-                                .with_help("add parentheses to make the intended grouping explicit"),
-                            );
-                        }
-                    }
-                }
+                self.warn_bitwise_operands(op, &lhs, &rhs);
             }
             let span = lhs.span.to(rhs.span);
             lhs = Expr {
                 kind: ExprKind::Binary { op, op_span: t.span, lhs: Box::new(lhs), rhs: Box::new(rhs) },
                 span,
             };
+        }
+    }
+
+    /// W0201: a bitwise operation as an unparenthesized operand of a
+    /// comparison.
+    fn warn_bitwise_operands(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) {
+        for side in [lhs, rhs] {
+            let ExprKind::Binary { op: inner, .. } = &side.kind else { continue };
+            if !inner.is_bitwise() {
+                continue;
+            }
+            let span = self.span_override.unwrap_or(side.span);
+            self.diags.push(
+                Diagnostic::warning(
+                    "W0201",
+                    span,
+                    format!("`{}` mixed with `{}` without parentheses", inner.symbol(), op.symbol()),
+                )
+                .with_help("add parentheses to make the intended grouping explicit"),
+            );
         }
     }
 

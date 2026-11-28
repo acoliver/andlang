@@ -438,7 +438,6 @@ impl Parser {
     }
 
     /// [gram.item] `enum_decl`, after `copy`.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn enum_decl(&mut self, copy: bool, scoped: bool) -> PResult<EnumDecl> {
         let kw = self.bump(); // enum
         let name = self.ident("an enum name")?;
@@ -461,35 +460,7 @@ impl Parser {
             }
             let vname = self.ident("a variant name")?;
             let fields = if self.tok().is_punct("(") && !self.tok().nl_before {
-                let open = self.bump().span;
-                let mut fs = Vec::new();
-                while !self.tok().is_punct(")") {
-                    let fname = if matches!(self.tok().kind, TokenKind::Ident(_)) && self.nth(1).is_punct(":")
-                    {
-                        let n = self.ident("a field name")?;
-                        self.bump(); // :
-                        Some(n)
-                    } else {
-                        None
-                    };
-                    let ty = self.type_expr()?;
-                    fs.push(VariantField { name: fname, ty });
-                    if !self.eat_punct(",") && !self.tok().is_punct(")") {
-                        return self.unexpected("`,` or `)`");
-                    }
-                }
-                let close = self.bump().span;
-                if fs.is_empty() {
-                    let d = Diagnostic::error(
-                        "E0203",
-                        open.to(close),
-                        "a variant payload needs at least one field",
-                    )
-                    .with_help(format!("write `{}` for a variant without payload", vname.name));
-                    self.diags.push(d);
-                    return Err(());
-                }
-                Some(fs)
+                Some(self.variant_payload(&vname)?)
             } else {
                 None
             };
@@ -514,6 +485,34 @@ impl Parser {
             variants,
             span: kw.span.to(self.prev_span()),
         })
+    }
+
+    /// `(T, name: U)` after a variant name: its payload fields.
+    fn variant_payload(&mut self, vname: &Ident) -> PResult<Vec<VariantField>> {
+        let open = self.bump().span;
+        let mut fs = Vec::new();
+        while !self.tok().is_punct(")") {
+            let fname = if matches!(self.tok().kind, TokenKind::Ident(_)) && self.nth(1).is_punct(":") {
+                let n = self.ident("a field name")?;
+                self.bump(); // :
+                Some(n)
+            } else {
+                None
+            };
+            let ty = self.type_expr()?;
+            fs.push(VariantField { name: fname, ty });
+            if !self.eat_punct(",") && !self.tok().is_punct(")") {
+                return self.unexpected("`,` or `)`");
+            }
+        }
+        let close = self.bump().span;
+        if fs.is_empty() {
+            let d = Diagnostic::error("E0203", open.to(close), "a variant payload needs at least one field")
+                .with_help(format!("write `{}` for a variant without payload", vname.name));
+            self.diags.push(d);
+            return Err(());
+        }
+        Ok(fs)
     }
 
     /// `[T, U: Ord + Clone]` after a name ([gen.decl]).

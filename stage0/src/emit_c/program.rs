@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// The payload struct of variant `v` inside an enum's union.
+fn variant_struct(p: &Program, var: &crate::ir::VariantDef, v: u32, out: &mut String) {
+    out.push_str("        struct {\n");
+    for (i, f) in var.fields.iter().enumerate() {
+        if let Some(fc) = c_type(p, f.ty) {
+            let _ = writeln!(out, "            {} f{};", fc, i);
+        }
+    }
+    let _ = writeln!(out, "        }} v{};", v);
+}
+
 /// Type definitions: forward declarations of every aggregate, then each
 /// definition after the types it contains by value (source order
 /// otherwise, so the output is deterministic). Boxes and slices hold
@@ -20,7 +31,6 @@ pub(super) fn emit_types(p: &Program, out: &mut String) {
         let ct = c_type(p, t).unwrap();
         let _ = writeln!(out, "typedef struct {} {};", ct, ct);
     }
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn visit(p: &Program, t: Ty, done: &mut Vec<Ty>, out: &mut String) {
         if done.contains(&t) || !is_aggregate(p, t) {
             return;
@@ -52,13 +62,7 @@ pub(super) fn emit_types(p: &Program, out: &mut String) {
                 if !payloads.is_empty() {
                     out.push_str("    union {\n");
                     for v in payloads {
-                        out.push_str("        struct {\n");
-                        for (i, f) in def.variants[v as usize].fields.iter().enumerate() {
-                            if let Some(fc) = c_type(p, f.ty) {
-                                let _ = writeln!(out, "            {} f{};", fc, i);
-                            }
-                        }
-                        let _ = writeln!(out, "        }} v{};", v);
+                        variant_struct(p, &def.variants[v as usize], v, out);
                     }
                     out.push_str("    } u;\n");
                 }

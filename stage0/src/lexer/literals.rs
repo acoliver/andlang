@@ -188,7 +188,6 @@ impl<'a> Lexer<'a> {
     }
 
     /// Plain and C strings: escapes, `{{`/`}}`, interpolation.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn quoted_string(&mut self, start: usize, kind: StrKind) -> TokenKind {
         self.bump(); // "
         let mut parts = Vec::new();
@@ -205,12 +204,11 @@ impl<'a> Lexer<'a> {
                 }
                 Some('\\') => {
                     self.bump();
-                    if let Some(c) = self.escape(true) {
-                        if kind == StrKind::C && c == '\0' {
-                            self.err("E0106", self.pos - 2, self.pos, "C strings may not contain NUL");
-                        }
-                        text.push(c);
+                    let Some(c) = self.escape(true) else { continue };
+                    if kind == StrKind::C && c == '\0' {
+                        self.err("E0106", self.pos - 2, self.pos, "C strings may not contain NUL");
                     }
+                    text.push(c);
                 }
                 Some('{') if self.peek_at(1) == Some('{') => {
                     self.pos += 2;

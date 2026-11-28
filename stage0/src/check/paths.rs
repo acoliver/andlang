@@ -145,9 +145,68 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 }
 
 impl<'a> Globals<'a> {
+    /// The fields a derive of `role` on `t` combines, described for
+    /// messages; None (reported) if the derive cannot apply.
+    fn derive_fields(&mut self, t: Ty, role: Lang, tname: &str, d: &ast::Ident) -> Option<Vec<(String, Ty)>> {
+        match t {
+            Ty::Struct(s) => Some(
+                self.structs[s as usize]
+                    .fields
+                    .iter()
+                    .map(|f| (format!("the field `{}`", f.name), f.ty))
+                    .collect(),
+            ),
+            Ty::Enum(e) => {
+                let vs = &self.enums[e as usize].variants;
+                if role == Lang::Default && vs.first().is_some_and(|v| !v.fields.is_empty()) {
+                    let msg = format!(
+                        "cannot derive `Default` for `{}`: its first variant `{}` has a payload",
+                        tname, vs[0].name
+                    );
+                    self.diags.push(Diagnostic::error("E0715", d.span, msg).with_help(
+                        "a derived `Default` is the first variant; put a variant without payload first, or write the impl",
+                    ));
+                    return None;
+                }
+                Some(
+                    vs.iter()
+                        .flat_map(|v| {
+                            v.fields.iter().enumerate().map(move |(i, f)| {
+                                let fname = f.name.clone().unwrap_or_else(|| i.to_string());
+                                (format!("the field `{}` of `{}`", fname, v.name), f.ty)
+                            })
+                        })
+                        .collect(),
+                )
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// E0715 for the first field whose type does not implement the derived
+    /// trait `tid`. Parameters get the trait as a bound in the derived impl.
+    fn check_derived_fields(&mut self, fields: &[(String, Ty)], tid: u32, tname: &str, d: &ast::Ident) {
+        for (what, ft) in fields {
+            if *ft == Ty::Error || self.has_params(*ft) {
+                continue;
+            }
+            if !self.implements(*ft, &Bound { trait_id: tid, args: Vec::new() }) {
+                let msg = format!(
+                    "cannot derive `{}` for `{}`: {} has type `{}`, which does not implement `{}`",
+                    d.name,
+                    tname,
+                    what,
+                    self.ty_name(*ft),
+                    d.name
+                );
+                self.diags.push(Diagnostic::error("E0715", d.span, msg));
+                return;
+            }
+        }
+    }
+
     /// The rules of `@derive` that need resolved types ([trait.derive]):
     /// the trait must be derivable and every field must implement it.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn check_derives(&mut self) {
         let mut work: Vec<(Ty, Vec<ast::Ident>)> = Vec::new();
         for (i, s) in self.structs.iter().enumerate() {
@@ -174,53 +233,8 @@ impl<'a> Globals<'a> {
                 }
                 let Some(role) = Lang::derivable(&d.name) else { continue };
                 let Some(tid) = self.lang_trait(role) else { continue };
-                let fields: Vec<(String, Ty)> = match t {
-                    Ty::Struct(s) => self.structs[s as usize]
-                        .fields
-                        .iter()
-                        .map(|f| (format!("the field `{}`", f.name), f.ty))
-                        .collect(),
-                    Ty::Enum(e) => {
-                        let vs = &self.enums[e as usize].variants;
-                        if role == Lang::Default && vs.first().is_some_and(|v| !v.fields.is_empty()) {
-                            let msg = format!(
-                                "cannot derive `Default` for `{}`: its first variant `{}` has a payload",
-                                tname, vs[0].name
-                            );
-                            self.diags.push(Diagnostic::error("E0715", d.span, msg).with_help(
-                                "a derived `Default` is the first variant; put a variant without payload first, or write the impl",
-                            ));
-                            continue;
-                        }
-                        vs.iter()
-                            .flat_map(|v| {
-                                v.fields.iter().enumerate().map(move |(i, f)| {
-                                    let fname = f.name.clone().unwrap_or_else(|| i.to_string());
-                                    (format!("the field `{}` of `{}`", fname, v.name), f.ty)
-                                })
-                            })
-                            .collect()
-                    }
-                    _ => unreachable!(),
-                };
-                for (what, ft) in fields {
-                    // Parameters get the trait as a bound in the derived impl.
-                    if ft == Ty::Error || self.has_params(ft) {
-                        continue;
-                    }
-                    if !self.implements(ft, &Bound { trait_id: tid, args: Vec::new() }) {
-                        let msg = format!(
-                            "cannot derive `{}` for `{}`: {} has type `{}`, which does not implement `{}`",
-                            d.name,
-                            tname,
-                            what,
-                            self.ty_name(ft),
-                            d.name
-                        );
-                        self.diags.push(Diagnostic::error("E0715", d.span, msg));
-                        break;
-                    }
-                }
+                let Some(fields) = self.derive_fields(t, role, &tname, &d) else { continue };
+                self.check_derived_fields(&fields, tid, &tname, &d);
             }
         }
     }

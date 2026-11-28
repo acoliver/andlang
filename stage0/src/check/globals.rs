@@ -125,7 +125,6 @@ impl<'a> Globals<'a> {
         }
     }
 
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn resolve_enum_inner(&mut self, eid: usize) {
         let decl = self.enums[eid].decl.unwrap();
         let self_ty = Some(Ty::Enum(eid as u32));
@@ -163,15 +162,17 @@ impl<'a> Globals<'a> {
             }
             let mut fields: Vec<VFieldInfo> = Vec::new();
             for f in v.fields.iter().flatten() {
-                if let Some(n) = &f.name {
-                    if fields.iter().any(|x| x.name.as_deref() == Some(n.name.as_str())) {
-                        self.diags.push(Diagnostic::error(
-                            "E0412",
-                            n.span,
-                            format!("the field `{}` is declared more than once", n.name),
-                        ));
-                        continue;
-                    }
+                let dup = f
+                    .name
+                    .as_ref()
+                    .filter(|n| fields.iter().any(|x| x.name.as_deref() == Some(n.name.as_str())));
+                if let Some(n) = dup {
+                    self.diags.push(Diagnostic::error(
+                        "E0412",
+                        n.span,
+                        format!("the field `{}` is declared more than once", n.name),
+                    ));
+                    continue;
                 }
                 let (ty, static_ref) = self.field_type(&f.ty, self_ty);
                 let span = f.name.as_ref().map(|n| n.span).unwrap_or(f.ty.span());

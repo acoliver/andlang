@@ -531,7 +531,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// Calls method `idx` on the receiver; `known` are the generic
     /// arguments the receiver's type determines.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn method_with(
         &mut self,
         idx: usize,
@@ -592,9 +591,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                             Recv::Place(p, t)
                         }
                         None => {
-                            for a in args {
-                                self.expr(&a.value);
-                            }
+                            self.skip_args(Some(args));
                             return error_expr(loc);
                         }
                     }
