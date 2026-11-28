@@ -6,6 +6,7 @@ pub mod ast;
 pub mod borrow;
 pub mod check;
 pub mod consteval;
+pub mod derive;
 pub mod diag;
 pub mod driver;
 pub mod emit_c;

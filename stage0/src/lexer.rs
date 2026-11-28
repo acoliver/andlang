@@ -262,6 +262,22 @@ const INT_SUFFIXES: &[&str] =
     &["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"];
 const FLOAT_SUFFIXES: &[&str] = &["f32", "f64"];
 
+/// Moves tokens lexed from a text that will sit at `base` in a larger
+/// source, including the spans of interpolated expressions.
+pub fn shift(toks: &mut [Token], base: usize) {
+    let sh = |s: Span| Span::new(s.start + base, s.end + base);
+    for t in toks {
+        t.span = sh(t.span);
+        if let TokenKind::Str(lit) = &mut t.kind {
+            for p in &mut lit.parts {
+                if let StrPart::Interp { span, .. } = p {
+                    *span = sh(*span);
+                }
+            }
+        }
+    }
+}
+
 pub fn lex(text: &str) -> (Vec<Token>, Diagnostics) {
     let mut lx =
         Lexer { src: text, bytes: text.as_bytes(), pos: 0, diags: Diagnostics::default(), toks: Vec::new() };

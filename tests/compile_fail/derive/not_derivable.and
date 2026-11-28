@@ -1,0 +1,27 @@
+// spec: trait.derive
+// since: v0.07
+// expect-error: E0715 at 13:9
+// expect-error: E0715 at 16:9
+// expect-error: E0715 at 21:9
+// expect-error: E0715 at 24:9
+// no-other-diagnostics
+// Every field must implement the derived trait; an enum's derived `Default`
+// is its first variant, which must have no payload; only the built-in
+// traits can be derived (E0715).
+struct Opaque { v: i32 }
+
+@derive(PartialEq)
+struct Holder { o: Opaque }
+
+@derive(Default)
+enum Choice { Some_(i32), Nothing }
+
+trait Shout {}
+
+@derive(Shout)
+struct Loud { v: i32 }
+
+@derive(Debug)
+enum Wrap { W(Opaque) }
+
+fn main() {}

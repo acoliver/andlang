@@ -76,6 +76,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0712 | Item not in trait | [trait.impl] |
 | E0713 | Orphan impl | [trait.impl] |
 | E0714 | Overlapping impls | [trait.impl] |
+| E0715 | Trait cannot be derived for this type (a field does not implement it, or an enum's first variant has a payload for `Default`) | [trait.derive] |
 | E0720 | Ambiguous method from multiple traits | [expr.method] |
 | E0801 | Non-exhaustive match | [expr.match] |
 | E0802 | Refutable pattern where irrefutable is required | [pat.refute] |

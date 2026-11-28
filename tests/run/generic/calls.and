@@ -1,0 +1,42 @@
+// spec: gen.explicit, trait.scope, trait.builtin
+// since: v0.07
+// stdout-file: calls.out
+// Associated functions of generic types, explicit generic arguments,
+// `T.default()` through a bound, and trait methods by path.
+struct Stack[T] { top: T?, depth: i32 }
+
+impl[T] Stack[T] {
+    fn new() -> Stack[T] { Stack { top: None, depth: 0 } }
+    fn push(mut self, take v: T) {
+        self.top = Some(v)
+        self.depth += 1
+    }
+}
+
+copy struct Meters { v: f64 }
+
+impl Default for Meters {
+    fn default() -> Meters { Meters { v: 1.5 } }
+}
+
+fn zero[T: Default]() -> T { T.default() }
+
+fn larger[T: Ord](take a: T, take b: T) -> T {
+    if Ord.cmp(a, b) is .Less { b } else { a }
+}
+
+fn main() {
+    var s = Stack[str].new()
+    s.push("a")
+    s.push("b")
+    println("{s.depth} {s.top.unwrap()}")
+    var t: Stack[i64] = Stack.new()
+    t.push(7)
+    println("{t.depth}")
+    const z = zero[i32]()
+    const m: Meters = zero()
+    println("{z} {m.v} {i64.default()} {bool.default()}")
+    println("{larger(4, 11)} {larger[u8](200, 100)}")
+    const c = Ordering.Less
+    println("{c.reverse().is_gt()}")
+}

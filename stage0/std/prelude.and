@@ -26,6 +26,42 @@ impl Ordering {
             _ => self,
         }
     }
+
+    fn index(self) -> u8 {
+        match self {
+            .Less => 0,
+            .Equal => 1,
+            .Greater => 2,
+        }
+    }
+}
+
+impl PartialEq for Ordering {
+    fn eq(self, other: Ordering) -> bool { self.index() == other.index() }
+}
+
+impl Eq for Ordering {}
+
+impl PartialOrd for Ordering {
+    fn partial_cmp(self, other: Ordering) -> Ordering? { Some(self.index().cmp(other.index())) }
+}
+
+impl Ord for Ordering {
+    fn cmp(self, other: Ordering) -> Ordering { self.index().cmp(other.index()) }
+}
+
+impl Clone for Ordering {
+    fn clone(self) -> Ordering { self }
+}
+
+impl Debug for Ordering {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        match self {
+            .Less => f.write_str("Less"),
+            .Equal => f.write_str("Equal"),
+            .Greater => f.write_str("Greater"),
+        }
+    }
 }
 
 /// The error of a `fmt` implementation ([trait.builtin]).

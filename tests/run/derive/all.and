@@ -1,0 +1,39 @@
+// spec: trait.derive
+// since: v0.07
+// stdout-file: all.out
+// Every derivable trait stage0 supports, on named, tuple and unit structs,
+// enums with positional and named payloads, and a generic struct.
+@derive(PartialEq, Eq, PartialOrd, Ord, Clone, Debug, Default)
+struct Point { x: i32, y: i32 }
+
+@derive(Debug, Clone, PartialEq)
+struct Named { name: String, tags: i64 }
+
+@derive(Debug, PartialEq, PartialOrd, Clone, Default)
+enum Shape { Empty, Circle(f64), Rect(w: i32, h: i32) }
+
+@derive(Debug, Clone, PartialEq)
+struct Meters(f64)
+
+@derive(Debug, Default, PartialEq, Ord, PartialOrd, Eq)
+struct Unit
+
+@derive(Debug, Clone, PartialEq)
+struct Pair[A, B] { a: A, b: B }
+
+fn main() {
+    const p = Point { x: 1, y: 2 }
+    const q = Point { x: 1, y: 5 }
+    println("{p:?} {p == q} {p < q} {p.cmp(q):?} {Point.default():?}")
+    const c = p.clone()
+    println("{c == p}")
+    const n = Named { name: String.from("ann"), tags: 3 }
+    const m = n.clone()
+    println("{m:?} {m == n}")
+    const s1 = Shape.Circle(1.5)
+    const s2 = Shape.Rect(w: 2, h: 3)
+    println("{s1:?} {s2:?} {Shape.default():?} {s1 < s2} {s2 > Shape.Rect(w: 2, h: 1)} {s1 == s1.clone()}")
+    println("{Meters(2.5):?} {Unit:?} {Unit == Unit}")
+    const pr = Pair { a: 1, b: "x" }
+    println("{pr:?} {pr == pr.clone()}")
+}

@@ -297,6 +297,7 @@ pub fn check(
     // Impl blocks, then every signature: calls may refer to functions
     // declared later.
     g.register_impls(file);
+    g.check_derives();
     for i in 0..g.fns.len() {
         g.compute_sig(i);
     }
@@ -458,8 +459,8 @@ pub fn check(
                 || !g.concrete(Ty::Struct(i as u32))
                 || g.has_params(Ty::Struct(i as u32)),
             instance: s.generic.is_some(),
-            copy: s.decl.copy,
-            scoped: s.decl.scoped,
+            copy: g.is_copy(Ty::Struct(i as u32)),
+            scoped: g.is_scoped(Ty::Struct(i as u32)),
             drop_fn: s.drop_fn,
             tuple: matches!(s.decl.kind, ast::StructKind::Tuple(_)),
             fields: s
@@ -986,11 +987,18 @@ impl<'a> Globals<'a> {
     fn is_scoped(&self, t: Ty) -> bool {
         match t {
             Ty::Str | Ty::Slice(_) => true,
-            Ty::Struct(s) => self.structs[s as usize].decl.scoped,
-            Ty::Enum(e) => match &self.enums[e as usize].generic {
-                Some((_, args)) => args.iter().any(|&a| self.is_scoped(a)),
-                None => self.enums[e as usize].decl.is_some_and(|d| d.scoped),
-            },
+            // An instance of a generic type is scoped if its arguments are
+            // ([own.scoped.types]: aggregates containing scoped values).
+            Ty::Struct(s) => {
+                let info = &self.structs[s as usize];
+                info.decl.scoped
+                    || info.generic.as_ref().is_some_and(|(_, a)| a.iter().any(|&x| self.is_scoped(x)))
+            }
+            Ty::Enum(e) => {
+                let info = &self.enums[e as usize];
+                info.decl.is_some_and(|d| d.scoped)
+                    || info.generic.as_ref().is_some_and(|(_, a)| a.iter().any(|&x| self.is_scoped(x)))
+            }
             Ty::Tuple(id) => self.tuples[id as usize].iter().any(|&e| self.is_scoped(e)),
             Ty::Array(a) => self.is_scoped(self.arrays[a as usize].0),
             _ => false,
@@ -3447,6 +3455,24 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     fn call(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
         let loc = self.loc(span);
         match &callee.kind {
+            A::Instantiate { base, args: targs } => {
+                if let A::Name(id) = &base.kind {
+                    if self.lookup(&id.name).is_none() {
+                        if let Some(Item::Fn(f)) = self.g.items.get(&id.name).copied() {
+                            return self.explicit_call(f, targs, args, span);
+                        }
+                    }
+                }
+            }
+            A::Index { base, index } => {
+                if let A::Name(id) = &base.kind {
+                    if self.lookup(&id.name).is_none() {
+                        if let Some(Item::Fn(f)) = self.g.items.get(&id.name).copied() {
+                            return self.explicit_call(f, std::slice::from_ref(index), args, span);
+                        }
+                    }
+                }
+            }
             A::InferredVariant(name) => return self.inferred_variant(name, Some(args), None, span),
             A::Name(id) if self.prelude_variant(&id.name).is_some() => {
                 return self.prelude_ctor(id, Some(args), None, span);
@@ -3666,22 +3692,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         span: Span,
     ) -> ir::Expr {
         let loc = self.loc(span);
-        // `Point.new(...)`: an associated function (or a method called with
-        // an explicit `self` argument).
-        if let Some(sid) = self.type_name(base) {
-            let Some(&idx) = self.g.structs[sid as usize].methods.get(&name.name) else {
-                let tname = self.g.structs[sid as usize].decl.name.name.clone();
-                self.err(
-                    "E0403",
-                    name.span,
-                    format!("`{}` has no associated function `{}`", tname, name.name),
-                );
-                for a in args {
-                    self.expr(&a.value);
+        // `Point.new(...)`, `T.default()`: an associated function (or a
+        // method called with an explicit `self` argument).
+        if let Some(t) = self.type_path(base) {
+            return self.assoc_call(t, name, args, span);
+        }
+        // `Ord.cmp(a, b)`: a trait method by path.
+        if let A::Name(id) = &base.kind {
+            if self.lookup(&id.name).is_none() {
+                if let Some(Item::Trait(tid)) = self.g.items.get(&id.name).copied() {
+                    return self.trait_path_call(tid, name, args, span);
                 }
-                return error_expr(loc);
-            };
-            return self.user_call(idx, None, args, span);
+            }
         }
         let recv = if self.is_place_expr(base) {
             match self.place(base) {
@@ -4529,9 +4551,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             return self.variant_value(eid, v, args, span);
         }
         let tname = self.show(Ty::Enum(eid));
-        let method = self.g.enums[eid as usize].methods.get(&name.name).copied();
+        let tpl = self.g.nominal_template(Ty::Enum(eid));
+        let method = self.g.methods(tpl).and_then(|m| m.get(&name.name)).copied();
+        let has_trait_fn = method.is_none() && self.trait_method(Ty::Enum(eid), &name.name).is_some();
         match (method, args) {
-            (Some(idx), Some(args)) => return self.user_call(idx, None, args, span),
+            (Some(_), Some(args)) => return self.assoc_call(Ty::Enum(eid), name, args, span),
+            (None, Some(args)) if has_trait_fn => return self.assoc_call(Ty::Enum(eid), name, args, span),
             (Some(_), None) => {
                 let msg = format!(
                     "using `{}.{}` as a value is not yet supported by stage0; call it",

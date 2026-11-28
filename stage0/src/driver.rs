@@ -59,18 +59,31 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
     if syntax_only || diags.has_errors() {
         return Compiled { c_source: None, diags };
     }
-    // The prelude is parsed with spans after the user's text, and checked
-    // against a source that appends it, so the user's lines and columns
-    // are unchanged and spans tell user code from standard code.
-    let std_base = file.text.len() + 1;
+    // Derived impls ([trait.derive]) and then the prelude are parsed with
+    // spans after the user's text, and checked against a source that
+    // appends them, so the user's lines and columns are unchanged and spans
+    // tell user code from generated and standard code.
+    let derive_base = file.text.len() + 1;
+    let (derived_text, derived) = crate::derive::generate(&ast, &file.text);
+    let (mut dtoks, dl) = lexer::lex(&derived_text);
+    lexer::shift(&mut dtoks, derive_base);
+    let (dast, dp) = parser::parse(dtoks);
+    assert!(
+        !dl.has_errors() && !dp.has_errors(),
+        "derived impls do not parse: {:?} {:?}\n{}",
+        dl,
+        dp,
+        derived_text
+    );
+    ast.items.extend(dast.items);
+    let std_base = derive_base + derived_text.len() + 1;
     let (mut ptoks, pl) = lexer::lex(PRELUDE);
-    for t in &mut ptoks {
-        t.span = Span::new(t.span.start + std_base, t.span.end + std_base);
-    }
+    lexer::shift(&mut ptoks, std_base);
     let (prelude, pp) = parser::parse(ptoks);
     assert!(!pl.has_errors() && !pp.has_errors(), "the prelude does not parse: {:?} {:?}", pl, pp);
     ast.items.extend(prelude.items);
-    let combined = SourceFile::new(file.display_path.clone(), format!("{}\n{}", file.text, PRELUDE));
+    let combined =
+        SourceFile::new(file.display_path.clone(), format!("{}\n{}\n{}", file.text, derived_text, PRELUDE));
     let file = &combined;
     let name = unit_name(&file.display_path);
     // Panic locations use the path relative to the package root; for a
@@ -95,8 +108,29 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
             program = None;
         }
     }
+    remap_derived(&mut diags, &derived, derive_base);
     let c_source = program.map(|p| emit_c::emit(&p));
     Compiled { c_source, diags }
+}
+
+/// Diagnostics inside generated derive code are reported at the `@derive`
+/// attribute. If the checker already explained why the trait cannot be
+/// derived (E0715), the consequences inside the generated code are dropped.
+fn remap_derived(diags: &mut Diagnostics, derived: &[crate::derive::Derived], base: usize) {
+    let explained: Vec<Span> = diags.items.iter().filter(|d| d.code == "E0715").map(|d| d.span).collect();
+    let mut out = Vec::new();
+    for mut d in std::mem::take(&mut diags.items) {
+        let at = d.span.start;
+        if let Some(g) = derived.iter().find(|g| at >= base + g.start && at < base + g.end) {
+            if explained.contains(&g.attr) {
+                continue;
+            }
+            d.message = format!("in the derived `{}` impl: {}", g.trait_name, d.message);
+            d.span = g.attr;
+        }
+        out.push(d);
+    }
+    diags.items = out;
 }
 
 #[derive(Clone, Copy)]

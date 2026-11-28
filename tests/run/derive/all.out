@@ -1,0 +1,6 @@
+Point { x: 1, y: 2 } false true Less Point { x: 0, y: 0 }
+true
+Named { name: "ann", tags: 3 } true
+Circle(1.5) Rect(w: 2, h: 3) Empty true true true
+Meters(2.5) Unit true
+Pair { a: 1, b: "x" } true

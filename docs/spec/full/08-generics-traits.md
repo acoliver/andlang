@@ -134,6 +134,23 @@ declaration order. In the core profile, the derivable traits are exactly
 this built-in list. **[full]** User-defined derives are `comptime`
 functions ([ct.derive]).
 
+- Every field (every payload field, for an enum) must implement the derived
+  trait (E0715). A generic type's derived impl bounds each type parameter by
+  the trait: `@derive(Clone) struct Pair[A, B]` gives
+  `impl[A: Clone, B: Clone] Clone for Pair[A, B]`.
+- `PartialEq`/`Eq`: equal if the fields are pairwise equal; for an enum, the
+  same variant with equal payloads.
+- `PartialOrd`/`Ord`: lexicographic by field; for an enum, variants in
+  declaration order, then payloads.
+- `Clone`: clones each field.
+- `Default`: the default of each field. For an enum, the first variant,
+  which must have no payload (E0715 otherwise).
+- `Debug`: the type's syntax with the fields' `Debug` forms:
+  `Point { x: 1, y: 2 }`, `Meters(1.5)`, `Origin`, and for enum variants
+  `Empty`, `Circle(1.5)`, `Rect(w: 2, h: 3)`.
+- `Hash` feeds the fields to the hasher in declaration order (for an enum,
+  the variant index first).
+
 ## 8.11 Auto traits [trait.auto] [full]
 
 `Send` and `Sync` ([conc.send]) are implemented automatically for types whose
