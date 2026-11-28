@@ -1138,7 +1138,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// bounds of a parameter type, or from an impl that applies to the
     /// type. Returns the trait method (generic over `Self`) and the known
     /// generic arguments (`Self` and the trait's parameters).
-    pub(super) fn trait_method(&mut self, rt: Ty, name: &str) -> Option<(usize, Vec<(u32, Ty)>)> {
+    /// `span`: where to report an ambiguity (E0720); None only probes.
+    pub(super) fn trait_method(
+        &mut self,
+        rt: Ty,
+        name: &str,
+        span: Option<Span>,
+    ) -> Option<(usize, Vec<(u32, Ty)>)> {
         let rt = self.resolve(rt);
         let mut cands: Vec<Bound> = Vec::new();
         match rt {
@@ -1190,7 +1196,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     found.iter().map(|(_, b)| format!("`{}`", self.g.trait_name(b))).collect();
                 let msg =
                     format!("the method `{}` is ambiguous: it is provided by {}", name, names.join(" and "));
-                self.push(Diagnostic::error("E0720", Span::new(0, 0), msg));
+                if let Some(span) = span {
+                    self.push(Diagnostic::error("E0720", span, msg).with_help(format!(
+                        "call it through its trait to choose one: `{}.{}(x)`",
+                        self.g.trait_name(&found[0].1),
+                        name
+                    )));
+                }
                 None
             }
         }
@@ -1438,7 +1450,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             return self.user_call_known(f, &binds, None, args, span);
         }
-        if let Some((f, known)) = self.trait_method(tr, &name.name) {
+        if let Some((f, known)) = self.trait_method(tr, &name.name, Some(name.span)) {
             return self.user_call_known(f, &known, None, args, span);
         }
         let msg = format!("`{}` has no associated function `{}`", self.show(tr), name.name);

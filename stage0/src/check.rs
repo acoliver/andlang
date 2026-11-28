@@ -3803,8 +3803,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             .methods(self.g.nominal_template(self.resolve(rt)))
             .is_some_and(|m| m.contains_key(&name.name));
         if !inherent {
-            if let Some((f, known)) = self.trait_method(rt, &name.name) {
+            let before = self.g.diags.error_count();
+            if let Some((f, known)) = self.trait_method(rt, &name.name, Some(name.span)) {
                 return self.method_with(f, known, recv, base, name, args, span);
+            }
+            if self.g.diags.error_count() > before {
+                // Ambiguous (E0720): reported.
+                self.skip_args(Some(args));
+                return error_expr(self.loc(span));
             }
         }
         if matches!(self.resolve(rt), Ty::Float(_)) || self.class_of(rt) == Some(Class::Float) {
@@ -4669,7 +4675,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let tname = self.show(Ty::Enum(eid));
         let tpl = self.g.nominal_template(Ty::Enum(eid));
         let method = self.g.methods(tpl).and_then(|m| m.get(&name.name)).copied();
-        let has_trait_fn = method.is_none() && self.trait_method(Ty::Enum(eid), &name.name).is_some();
+        let has_trait_fn = method.is_none() && self.trait_method(Ty::Enum(eid), &name.name, None).is_some();
         match (method, args) {
             (Some(_), Some(args)) => return self.assoc_call(Ty::Enum(eid), name, args, span),
             (None, Some(args)) if has_trait_fn => return self.assoc_call(Ty::Enum(eid), name, args, span),

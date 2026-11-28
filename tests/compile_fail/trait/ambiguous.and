@@ -1,0 +1,35 @@
+// spec: expr.method, trait.impl
+// since: v0.07
+// expect-error: E0713 at 27:18
+// expect-error: E0720 at 34:17
+// no-other-diagnostics
+// A method name provided by two traits a type implements is ambiguous in
+// method syntax (E0720); path syntax picks one. A standard trait cannot be
+// implemented for a standard type (E0713).
+trait Loud {
+    fn speak(self) -> str
+}
+
+trait Quiet {
+    fn speak(self) -> str
+}
+
+struct Dog { age: i32 }
+
+impl Loud for Dog {
+    fn speak(self) -> str { "WOOF" }
+}
+
+impl Quiet for Dog {
+    fn speak(self) -> str { "woof" }
+}
+
+impl Default for str {
+    fn default() -> str { "" }
+}
+
+fn main() {
+    const d = Dog { age: 3 }
+    const a = Loud.speak(d)
+    const b = d.speak()
+}
