@@ -1,0 +1,40 @@
+// spec: types.overview, types.array, gen.decl, mem.box, trait.dyn
+// since: v0.07
+// expect-error: E0305 at 32:9
+// expect-error: E0200 at 33:9
+// expect-error: E0402 at 34:9
+// expect-error: E0402 at 34:17
+// expect-error: E0611 at 34:35
+// expect-error: E0401 at 35:9
+// expect-error: E0402 at 36:9
+// expect-error: E0402 at 36:18
+// expect-error: E0401 at 36:37
+// expect-error: E0105 at 37:15
+// expect-error: E0401 at 37:30
+// expect-error: E0305 at 37:46
+// expect-error: E0305 at 38:9
+// expect-error: E0305 at 38:18
+// expect-error: E0200 at 38:30
+// no-other-diagnostics
+// Errors in naming a type: `Self` outside an impl, 128-bit integers
+// (stage0), `Box` and generic types with the wrong number of arguments, a
+// trait used as a type, an argument to a non-generic type, a `Box` of a
+// borrow, invalid array lengths, and unknown or module-qualified names.
+trait Shape {
+    fn area(self) -> f64
+}
+
+struct Pair[A] { a: A }
+
+const NEG: i64 = -1
+const NAME: str = "n"
+
+fn a(x: Self) {}
+fn b(x: i128) {}
+fn c(x: Box, y: Box[i32, i32], z: Box[ref i32]) {}
+fn d(x: Shape) {}
+fn e(x: Pair, y: Pair[i32, i32], z: i32[u8]) {}
+fn f(x: [i32; NEG], y: [i32; NAME], z: [i32; MISSING]) {}
+fn g(x: Nope, y: m.Thing, z: m.Thing[i32]) {}
+
+fn main() {}

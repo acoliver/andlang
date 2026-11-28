@@ -535,7 +535,7 @@ impl<'a> Globals<'a> {
         children.into_iter().any(|c| c == target || self.contains(c, target, seen))
     }
 
-    /// The type a type expression names ([types]).
+    /// The type a type expression names ([types.overview]).
     pub(super) fn resolve_type(&mut self, t: &ast::TypeExpr, self_ty: Option<Ty>) -> Ty {
         match t {
             ast::TypeExpr::Unit(_) => Ty::Unit,
@@ -697,7 +697,10 @@ impl<'a> Globals<'a> {
             }
         }
         match name.as_slice() {
-            [n] if self.items.contains_key(*n) => {
+            [n] if self.items.contains_key(*n)
+                || self.env_lookup(n).is_some()
+                || builtin_type(n).is_some() =>
+            {
                 self.diags.push(Diagnostic::error("E0401", span, format!("`{}` is not generic", n)));
             }
             [n] => {
@@ -742,9 +745,6 @@ impl<'a> Globals<'a> {
             if let Some(t) = self.env_lookup(name) {
                 return t;
             }
-            if let Some(it) = IntTy::from_name(name) {
-                return Ty::Int(it);
-            }
             if let Some(t) = self.builtin_type_name(name, self_ty, span) {
                 return t;
             }
@@ -770,11 +770,6 @@ impl<'a> Globals<'a> {
     /// (reported) for names stage0 reserves.
     fn builtin_type_name(&mut self, name: &str, self_ty: Option<Ty>, span: Span) -> Option<Ty> {
         match name {
-            "f32" => Some(Ty::Float(FloatTy::F32)),
-            "f64" => Some(Ty::Float(FloatTy::F64)),
-            "bool" => Some(Ty::Bool),
-            "str" => Some(Ty::Str),
-            "Never" => Some(Ty::Never),
             "Self" => {
                 if self_ty.is_some() {
                     return self_ty;
@@ -793,14 +788,11 @@ impl<'a> Globals<'a> {
                 ));
                 Some(Ty::Error)
             }
-            "String" => Some(Ty::String),
-            "Formatter" => Some(Ty::Formatter),
-            "char" => Some(Ty::Char),
             "Box" => {
                 self.diags.push(Diagnostic::error("E0402", span, "`Box` needs a type argument: `Box[T]`"));
                 Some(Ty::Error)
             }
-            _ => None,
+            _ => builtin_type(name),
         }
     }
 
@@ -925,5 +917,23 @@ impl<'a> Globals<'a> {
                 None
             }
         }
+    }
+}
+
+/// The primitive and built-in types, by name ([types.overview]).
+fn builtin_type(name: &str) -> Option<Ty> {
+    if let Some(it) = IntTy::from_name(name) {
+        return Some(Ty::Int(it));
+    }
+    match name {
+        "f32" => Some(Ty::Float(FloatTy::F32)),
+        "f64" => Some(Ty::Float(FloatTy::F64)),
+        "bool" => Some(Ty::Bool),
+        "str" => Some(Ty::Str),
+        "Never" => Some(Ty::Never),
+        "String" => Some(Ty::String),
+        "Formatter" => Some(Ty::Formatter),
+        "char" => Some(Ty::Char),
+        _ => None,
     }
 }
