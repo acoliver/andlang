@@ -1166,6 +1166,24 @@ AND_F2I(usize, size_t, 0, (int)(sizeof(size_t) * 8))
 AND_MINMAX(f32, float)
 AND_MINMAX(f64, double)
 
+/* `x.powi(n)`: square-and-multiply in the float's own precision, then the
+ * reciprocal for a negative exponent. This is compiler-rt's __powidf2, so
+ * results match C compilers' __builtin_powi and Rust's powi. */
+#define AND_POWI(S, T)                                                         \
+    static AND_UNUSED T and_powi##S(T a, int32_t b) {                          \
+        const bool recip = b < 0;                                              \
+        T r = 1;                                                               \
+        for (;;) {                                                             \
+            if (b & 1) r *= a;                                                 \
+            b /= 2;                                                            \
+            if (b == 0) break;                                                 \
+            a *= a;                                                            \
+        }                                                                      \
+        return recip ? 1 / r : r;                                              \
+    }
+AND_POWI(f, float)
+AND_POWI(, double)
+
 /* ---- Stack overflow ([err.panic]) -------------------------------------
  * Overflowing the stack is a panic: "panic: stack overflow", exit 101. The
  * guard-page fault is caught on an alternate signal stack. A fault outside

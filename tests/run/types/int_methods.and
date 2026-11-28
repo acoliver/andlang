@@ -1,0 +1,40 @@
+// spec: types.int, types.float, unsafe.ptr, mem.manual
+// since: v0.07
+// stdout-file: int_methods.out
+// The integer methods (core/stdlib.md) on both sides of their edge cases,
+// float powers, `p.offset(n)` and `std.mem.forget`.
+fn main() {
+    const a: i32 = 7
+    const b: i32 = -3
+    println("{a.min(b)} {a.max(b)} {b.min(b)}")
+    const big: u8 = 250
+    const small: u8 = 10
+    println("{small.wrapping_sub(big)} {big.wrapping_sub(small)}")
+    const m: i8 = -128
+    println("{m.wrapping_neg()} {a.wrapping_neg()}")
+    const one: u8 = 1
+    println("{one.wrapping_shl(9)} {big.wrapping_shr(10)} {big.wrapping_shr(2)}")
+    println("{big.checked_add(small).unwrap_or(0)} {small.checked_add(small).unwrap_or(0)}")
+    println("{small.checked_sub(big).unwrap_or(0)} {big.checked_sub(small).unwrap_or(0)}")
+    println("{big.checked_mul(2).unwrap_or(0)} {small.checked_mul(3).unwrap_or(0)}")
+    println("{a.checked_div(0).unwrap_or(-1)} {a.checked_div(2).unwrap_or(-1)}")
+    println("{a.checked_rem(0).unwrap_or(-1)} {a.checked_rem(4).unwrap_or(-1)}")
+    println("{m.checked_neg().unwrap_or(0)} {b.checked_neg().unwrap_or(0)}")
+    println("{one.checked_shl(8).unwrap_or(0)} {one.checked_shl(7).unwrap_or(0)}")
+    println("{big.saturating_add(small)} {small.saturating_sub(big)} {big.saturating_mul(2)}")
+    println("{m.saturating_sub(1)} {m.saturating_mul(-1)} {a.saturating_add(1)}")
+    const bits: u32 = 0b1011_0000
+    println("{bits.count_ones()} {bits.leading_zeros()} {bits.trailing_zeros()}")
+    const zero: u64 = 0
+    println("{zero.count_ones()} {zero.leading_zeros()} {zero.trailing_zeros()}")
+    const x: f64 = 1.5
+    const y: f32 = 2.0
+    println("{x.powi(3)} {x.powf(2.0)} {y.powi(-2)} {y.powf(0.5)}")
+    const xs = [10, 20, 30, 40]
+    const p = std.ptr.addr_of(xs[3])
+    unsafe {
+        println("{*p.offset(-2)} {*p.offset(0)}")
+    }
+    std.mem.forget(a)
+    println("done")
+}
