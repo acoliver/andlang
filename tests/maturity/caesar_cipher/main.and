@@ -1,0 +1,70 @@
+// spec: types.char, types.string, std.modules, expr.match
+// since: v0.06
+// stdout-file: expected.out
+// Maturity program `caesar_cipher`: encrypts and decrypts text with a
+// Caesar shift (ASCII letters only, case kept), then breaks a cipher text
+// by letter-frequency analysis: the shift that makes `e` the most common
+// letter.
+fn shift_char(c: char, k: u32) -> char {
+    const base: u32 = match c {
+        'a'..='z' => 'a' as u32,
+        'A'..='Z' => 'A' as u32,
+        _ => return c,
+    }
+    const code = (c as u32 - base + k) % 26 + base
+    char.from_u32(code).unwrap()
+}
+
+fn encrypt(text: str, k: u32) -> String {
+    var out = String.with_capacity(text.len())
+    for c in text.chars() {
+        out.push(shift_char(c, k))
+    }
+    out
+}
+
+fn decrypt(text: str, k: u32) -> String {
+    encrypt(text, (26 - k % 26) % 26)
+}
+
+fn guess_shift(text: str) -> u32 {
+    var counts = [0; 26]
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() {
+            const i = (c.to_ascii_lowercase() as u32 - 'a' as u32) as usize
+            counts[i] += 1
+        }
+    }
+    var best: usize = 0
+    for (i, n) in counts.enumerate() {
+        if n > counts[best] {
+            best = i
+        }
+    }
+    // The most frequent letter is assumed to be `e`.
+    ((best as! u32) + 26 - ('e' as u32 - 'a' as u32)) % 26
+}
+
+fn main() {
+    const plain = "The Quick Brown Fox Jumps Over The Lazy Dog, 1234!"
+    for k in [1u32, 3, 13, 25] {
+        const c = encrypt(plain, k)
+        const back = decrypt(c.as_str(), k)
+        println("k={k:>2} {c}")
+        if back != plain {
+            panic("round trip failed for k={k}")
+        }
+    }
+    const secret = "Wkh vhfuhw phhwlqj zloo eh khog wkuhh zhhnv iurp wrgdb, ehvlgh wkh wuhh."
+    const k = guess_shift(secret)
+    println("guessed shift {k}: {decrypt(secret, k)}")
+    var letters = 0
+    var other = 0
+    for c in secret.chars() {
+        match c {
+            'a'..='z' | 'A'..='Z' => { letters += 1 }
+            _ => { other += 1 }
+        }
+    }
+    println("letters {letters}, other {other}")
+}

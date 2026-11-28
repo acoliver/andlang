@@ -1,0 +1,14 @@
+// spec: types.array, expr.index, err.panic
+// since: v0.06
+// exit: 101
+// stdout: before\n
+// stderr: panic: index out of bounds: the len is 3 but the index is 3\n  at index_oob.and:11:9\n
+fn main() {
+    println("before")
+    var xs = [1, 2, 3]
+    var i: usize = 0
+    while i < 10 {
+        xs[i] = 0
+        i += 1
+    }
+}

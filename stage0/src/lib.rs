@@ -3,6 +3,7 @@
 //! reaches its fixed point (v0.1). See docs/roadmap/v0.01-hello-world.md.
 
 pub mod ast;
+pub mod borrow;
 pub mod check;
 pub mod consteval;
 pub mod diag;

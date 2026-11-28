@@ -1,0 +1,63 @@
+// spec: types.array, types.slice, std.modules
+// since: v0.06
+// stdout-file: expected.out
+// Maturity program `fannkuch_redux` (bench): the benchmarks-game
+// pancake-flipping test over all permutations of 0..N, generated in the
+// standard counting order. The time is dominated by array indexing and
+// in-place reversal of slice views.
+const N: usize = 10
+
+fn main() {
+    var perm1 = [0; N]
+    for i in 0..N {
+        perm1[i] = i as! i32
+    }
+    var perm = [0; N]
+    var count = [0; N]
+    var checksum: i64 = 0
+    var max_flips = 0
+    var perm_count: i64 = 0
+    var r = N
+    loop {
+        while r != 1 {
+            count[r - 1] = r as! i32
+            r -= 1
+        }
+        perm = perm1
+        var flips = 0
+        var k = perm[0]
+        while k != 0 {
+            mut ref prefix = perm[..k as! usize + 1]
+            prefix.reverse()
+            flips += 1
+            k = perm[0]
+        }
+        if flips > max_flips {
+            max_flips = flips
+        }
+        if perm_count % 2 == 0 {
+            checksum += flips as i64
+        } else {
+            checksum -= flips as i64
+        }
+        // The next permutation: rotate prefixes until a counter is left.
+        loop {
+            if r == N {
+                println("{checksum}")
+                println("Pfannkuchen({N}) = {max_flips}")
+                return
+            }
+            const first = perm1[0]
+            for i in 0..r {
+                perm1[i] = perm1[i + 1]
+            }
+            perm1[r] = first
+            count[r] -= 1
+            if count[r] > 0 {
+                break
+            }
+            r += 1
+        }
+        perm_count += 1
+    }
+}

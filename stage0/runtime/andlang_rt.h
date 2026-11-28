@@ -34,8 +34,23 @@ typedef struct {
     size_t len;
 } and_str;
 
-#define AND_STDOUT 1
-#define AND_STDERR 2
+/* An owned, growable UTF-8 string: `String` ([types.string]). */
+typedef struct {
+    uint8_t *ptr;
+    size_t len;
+    size_t cap;
+} and_string;
+
+/* Where formatted output goes: stdout (fd 1), stderr (fd 2), or the end of
+ * a String (`buf`), so interpolated strings and print share one set of
+ * formatting functions. */
+typedef struct {
+    int fd;
+    and_string *buf;
+} and_out;
+
+#define AND_STDOUT ((and_out){1, NULL})
+#define AND_STDERR ((and_out){2, NULL})
 
 #if !defined(_WIN32)
 #include <signal.h>
@@ -76,36 +91,46 @@ static AND_NORETURN AND_UNUSED void and_exit(int32_t code) {
 
 /* Normal return from `main`. A failed flush (for example a full disk) is a
  * panic rather than silently lost output. */
+static AND_UNUSED void and_check_allocs(void);
+
 static AND_UNUSED int and_exit_ok(void) {
     if (fflush(stdout) != 0) and_io_panic("stdout");
+    and_check_allocs();
     return 0;
 }
 
 /* ---- Output ---------------------------------------------------------- */
 
-static AND_UNUSED FILE *and_stream(int s) { return s == AND_STDERR ? stderr : stdout; }
+static AND_UNUSED void *and_alloc(size_t size);
+static AND_UNUSED void and_string_reserve(and_string *s, size_t extra);
 
 /* Stderr output is not interleaved out of order with buffered stdout. */
 static AND_UNUSED void and_begin_stderr(void) { fflush(stdout); }
 
-static AND_UNUSED void and_write_bytes(int s, const void *p, size_t n) {
+static AND_UNUSED void and_write_bytes(and_out o, const void *p, size_t n) {
     if (n == 0) return;
+    if (o.buf != NULL) {
+        and_string_reserve(o.buf, n);
+        memcpy(o.buf->ptr + o.buf->len, p, n);
+        o.buf->len += n;
+        return;
+    }
     AND_IO_BEGIN();
-    size_t w = fwrite(p, 1, n, and_stream(s));
+    size_t w = fwrite(p, 1, n, o.fd == 2 ? stderr : stdout);
     AND_IO_END();
-    if (w != n) and_io_panic(s == AND_STDERR ? "stderr" : "stdout");
+    if (w != n) and_io_panic(o.fd == 2 ? "stderr" : "stdout");
 }
 
-static AND_UNUSED void and_write_str(int s, and_str v) { and_write_bytes(s, v.ptr, v.len); }
+static AND_UNUSED void and_write_str(and_out s, and_str v) { and_write_bytes(s, v.ptr, v.len); }
 
-static AND_UNUSED void and_write_newline(int s) { and_write_bytes(s, "\n", 1); }
+static AND_UNUSED void and_write_newline(and_out s) { and_write_bytes(s, "\n", 1); }
 
-static AND_UNUSED void and_write_bool(int s, bool v) {
+static AND_UNUSED void and_write_bool(and_out s, bool v) {
     if (v) and_write_bytes(s, "true", 4);
     else and_write_bytes(s, "false", 5);
 }
 
-static AND_UNUSED void and_write_u64(int s, uint64_t v) {
+static AND_UNUSED void and_write_u64(and_out s, uint64_t v) {
     char buf[20];
     size_t i = sizeof buf;
     do {
@@ -115,7 +140,7 @@ static AND_UNUSED void and_write_u64(int s, uint64_t v) {
     and_write_bytes(s, buf + i, sizeof buf - i);
 }
 
-static AND_UNUSED void and_write_i64(int s, int64_t v) {
+static AND_UNUSED void and_write_i64(and_out s, int64_t v) {
     if (v < 0) {
         and_write_bytes(s, "-", 1);
         /* Negate in unsigned arithmetic: correct for INT64_MIN. */
@@ -131,7 +156,7 @@ static AND_UNUSED void and_write_i64(int s, int64_t v) {
  * snprintf and strtod/strtof are correctly rounded on every supported libc,
  * so trying increasing precisions finds the shortest round-tripping
  * digits. */
-static AND_UNUSED void and_write_float_digits(int s, double v, int max_digits, bool is_f32) {
+static AND_UNUSED void and_write_float_digits(and_out s, double v, int max_digits, bool is_f32) {
     if (isnan(v)) { and_write_bytes(s, "NaN", 3); return; }
     if (isinf(v)) {
         if (v < 0) and_write_bytes(s, "-inf", 4);
@@ -170,21 +195,21 @@ static AND_UNUSED void and_write_float_digits(int s, double v, int max_digits, b
     }
 }
 
-static AND_UNUSED void and_write_f64(int s, double v) { and_write_float_digits(s, v, 17, false); }
-static AND_UNUSED void and_write_f32(int s, float v) { and_write_float_digits(s, (double)v, 9, true); }
+static AND_UNUSED void and_write_f64(and_out s, double v) { and_write_float_digits(s, v, 17, false); }
+static AND_UNUSED void and_write_f32(and_out s, float v) { and_write_float_digits(s, (double)v, 9, true); }
 
 /* Debug of primitives ([std.fmt.spec]). */
-static AND_UNUSED void and_write_debug_f64(int s, double v) {
+static AND_UNUSED void and_write_debug_f64(and_out s, double v) {
     and_write_f64(s, v);
     if (isfinite(v) && v == trunc(v)) and_write_bytes(s, ".0", 2);
 }
 
-static AND_UNUSED void and_write_debug_f32(int s, float v) {
+static AND_UNUSED void and_write_debug_f32(and_out s, float v) {
     and_write_f32(s, v);
     if (isfinite(v) && v == truncf(v)) and_write_bytes(s, ".0", 2);
 }
 
-static AND_UNUSED void and_write_debug_str(int s, and_str v) {
+static AND_UNUSED void and_write_debug_str(and_out s, and_str v) {
     static const char hex[] = "0123456789abcdef";
     and_write_bytes(s, "\"", 1);
     size_t run = 0; /* start of the pending unescaped bytes */
@@ -259,22 +284,651 @@ static AND_UNUSED int and_str_cmp(and_str a, and_str b) {
 
 /* ---- Memory ---------------------------------------------------------- */
 
+static AND_NORETURN AND_COLD AND_UNUSED void and_out_of_memory(void) {
+    fflush(stdout);
+    fputs("panic: out of memory\n", stderr);
+    exit(101);
+}
+
+/* Debug builds count live allocations: every allocation the program
+ * makes is freed by the destruction the compiler inserts, so a nonzero
+ * count at a normal exit is a compiler bug ([own.drop]). */
+#ifdef AND_COUNT_ALLOCS
+static long and_live_allocs = 0;
+#define AND_COUNT(n) (and_live_allocs += (n))
+#else
+#define AND_COUNT(n) ((void)0)
+#endif
+
 /* Allocation that panics instead of returning NULL ([mem.alloc]). */
 static AND_UNUSED void *and_alloc(size_t size) {
     void *p = malloc(size == 0 ? 1 : size);
-    if (p == NULL) {
-        fflush(stdout);
-        fputs("panic: out of memory\n", stderr);
-        exit(101);
-    }
+    if (p == NULL) and_out_of_memory();
+    AND_COUNT(1);
     return p;
+}
+
+static AND_UNUSED void *and_realloc(void *old, size_t size) {
+    void *p = realloc(old, size == 0 ? 1 : size);
+    if (p == NULL) and_out_of_memory();
+    if (old == NULL) AND_COUNT(1);
+    return p;
+}
+
+static AND_UNUSED void and_free(void *p) {
+    if (p != NULL) AND_COUNT(-1);
+    free(p);
+}
+
+static AND_UNUSED void and_check_allocs(void) {
+#ifdef AND_COUNT_ALLOCS
+    if (and_live_allocs != 0) {
+        fprintf(stderr, "internal compiler error: %ld allocations were not freed\n", and_live_allocs);
+        exit(102);
+    }
+#endif
+}
+
+#define AND_LOC const char *file, int line, int col
+
+/* ---- Bounds checks ([expr.index], [err.panic]) ------------------------ */
+
+static AND_NORETURN AND_COLD AND_UNUSED void and_panic_index(size_t i, size_t len, AND_LOC) {
+    and_panic_begin();
+    and_write_bytes(AND_STDERR, "index out of bounds: the len is ", 32);
+    and_write_u64(AND_STDERR, (uint64_t)len);
+    and_write_bytes(AND_STDERR, " but the index is ", 18);
+    and_write_u64(AND_STDERR, (uint64_t)i);
+    and_panic_end(file, line, col);
+}
+
+static AND_UNUSED size_t and_index(size_t i, size_t len, AND_LOC) {
+    if (i >= len) and_panic_index(i, len, file, line, col);
+    return i;
+}
+
+static AND_NORETURN AND_COLD AND_UNUSED void and_panic_range(const char *a, uint64_t x, const char *b, uint64_t y,
+                                                              AND_LOC) {
+    and_panic_begin();
+    and_write_bytes(AND_STDERR, a, strlen(a));
+    and_write_u64(AND_STDERR, x);
+    and_write_bytes(AND_STDERR, b, strlen(b));
+    and_write_u64(AND_STDERR, y);
+    and_panic_end(file, line, col);
+}
+
+/* Checks a slicing range `lo..hi` against a length, in Rust's order. */
+static AND_UNUSED void and_check_range(size_t lo, size_t hi, size_t len, bool has_lo, bool has_hi, AND_LOC) {
+    if (has_lo && !has_hi && lo > len)
+        and_panic_range("range start index ", lo, " out of range for slice of length ", len, file, line, col);
+    if (lo > hi) and_panic_range("slice index starts at ", lo, " but ends at ", hi, file, line, col);
+    if (hi > len) and_panic_range("range end index ", hi, " out of range for slice of length ", len, file, line, col);
+}
+
+/* ---- Strings ---------------------------------------------------------- */
+
+static AND_UNUSED and_string and_string_new(void) {
+    and_string s = {NULL, 0, 0};
+    return s;
+}
+
+static AND_UNUSED void and_string_reserve(and_string *s, size_t extra) {
+    if (s->cap - s->len >= extra) return;
+    if (extra > SIZE_MAX / 2 - s->len) and_out_of_memory();
+    size_t need = s->len + extra;
+    size_t cap = s->cap * 2;
+    if (cap < need) cap = need;
+    if (cap < 16) cap = 16;
+    s->ptr = (uint8_t *)and_realloc(s->ptr, cap);
+    s->cap = cap;
+}
+
+static AND_UNUSED and_string and_string_with_capacity(size_t n) {
+    and_string s = {NULL, 0, 0};
+    if (n > 0) and_string_reserve(&s, n);
+    return s;
+}
+
+static AND_UNUSED void and_string_push_str(and_string *s, and_str v) {
+    if (v.len == 0) return;
+    and_string_reserve(s, v.len);
+    memcpy(s->ptr + s->len, v.ptr, v.len);
+    s->len += v.len;
+}
+
+static AND_UNUSED and_string and_string_from(and_str v) {
+    and_string s = and_string_with_capacity(v.len);
+    and_string_push_str(&s, v);
+    return s;
+}
+
+static AND_UNUSED and_str and_string_as_str(and_string s) {
+    and_str v = {s.ptr, s.len};
+    return v;
+}
+
+static AND_UNUSED and_string and_string_clone(and_string s) { return and_string_from(and_string_as_str(s)); }
+
+static AND_UNUSED void and_string_drop(and_string *s) { and_free(s->ptr); }
+
+/* UTF-8 encoding of a scalar value; returns the number of bytes. */
+static AND_UNUSED size_t and_utf8_encode(uint32_t c, uint8_t *b) {
+    if (c < 0x80) {
+        b[0] = (uint8_t)c;
+        return 1;
+    }
+    if (c < 0x800) {
+        b[0] = (uint8_t)(0xC0 | (c >> 6));
+        b[1] = (uint8_t)(0x80 | (c & 0x3F));
+        return 2;
+    }
+    if (c < 0x10000) {
+        b[0] = (uint8_t)(0xE0 | (c >> 12));
+        b[1] = (uint8_t)(0x80 | ((c >> 6) & 0x3F));
+        b[2] = (uint8_t)(0x80 | (c & 0x3F));
+        return 3;
+    }
+    b[0] = (uint8_t)(0xF0 | (c >> 18));
+    b[1] = (uint8_t)(0x80 | ((c >> 12) & 0x3F));
+    b[2] = (uint8_t)(0x80 | ((c >> 6) & 0x3F));
+    b[3] = (uint8_t)(0x80 | (c & 0x3F));
+    return 4;
+}
+
+/* Decodes the scalar value at `*i` of valid UTF-8 and advances `*i`. */
+static AND_UNUSED uint32_t and_utf8_next(const uint8_t *p, size_t *i) {
+    uint32_t c = p[*i];
+    if (c < 0x80) {
+        *i += 1;
+        return c;
+    }
+    if (c < 0xE0) {
+        c = ((c & 0x1F) << 6) | (p[*i + 1] & 0x3Fu);
+        *i += 2;
+        return c;
+    }
+    if (c < 0xF0) {
+        c = ((c & 0x0F) << 12) | ((p[*i + 1] & 0x3Fu) << 6) | (p[*i + 2] & 0x3Fu);
+        *i += 3;
+        return c;
+    }
+    c = ((c & 0x07) << 18) | ((p[*i + 1] & 0x3Fu) << 12) | ((p[*i + 2] & 0x3Fu) << 6) | (p[*i + 3] & 0x3Fu);
+    *i += 4;
+    return c;
+}
+
+/* Decodes the scalar value that ends at `*end` and moves `*end` back. */
+static AND_UNUSED uint32_t and_utf8_prev(const uint8_t *p, size_t *end) {
+    size_t i = *end - 1;
+    while ((p[i] & 0xC0) == 0x80) i--;
+    *end = i;
+    return and_utf8_next(p, &i);
+}
+
+static AND_UNUSED void and_string_push(and_string *s, uint32_t c) {
+    uint8_t b[4];
+    size_t n = and_utf8_encode(c, b);
+    and_string_reserve(s, n);
+    memcpy(s->ptr + s->len, b, n);
+    s->len += n;
+}
+
+static AND_UNUSED bool and_str_is_char_boundary(and_str s, size_t i) {
+    return i == 0 || i == s.len || (i < s.len && (s.ptr[i] & 0xC0) != 0x80);
+}
+
+static AND_NORETURN AND_COLD AND_UNUSED void and_panic_boundary(size_t i, AND_LOC) {
+    and_panic_begin();
+    and_write_bytes(AND_STDERR, "byte index ", 11);
+    and_write_u64(AND_STDERR, (uint64_t)i);
+    and_write_bytes(AND_STDERR, " is not a char boundary", 23);
+    and_panic_end(file, line, col);
+}
+
+/* `s.truncate(n)`: no effect if `n` is at least the length. */
+static AND_UNUSED void and_string_truncate(and_string *s, size_t n, AND_LOC) {
+    if (n >= s->len) return;
+    if (!and_str_is_char_boundary(and_string_as_str(*s), n)) and_panic_boundary(n, file, line, col);
+    s->len = n;
+}
+
+/* `s.pop()`: the last char, or 0x110000 for `None`. */
+static AND_UNUSED uint32_t and_string_pop(and_string *s) {
+    if (s->len == 0) return 0x110000;
+    size_t end = s->len;
+    uint32_t c = and_utf8_prev(s->ptr, &end);
+    s->len = end;
+    return c;
+}
+
+/* `s[lo..hi]` on a `str`: byte offsets, checked against the length and the
+ * character boundaries ([types.string]). */
+static AND_UNUSED and_str and_str_slice(and_str s, size_t lo, size_t hi, bool has_lo, bool has_hi, AND_LOC) {
+    and_check_range(lo, hi, s.len, has_lo, has_hi, file, line, col);
+    if (!and_str_is_char_boundary(s, lo)) and_panic_boundary(lo, file, line, col);
+    if (!and_str_is_char_boundary(s, hi)) and_panic_boundary(hi, file, line, col);
+    and_str r = {s.ptr + lo, hi - lo};
+    return r;
+}
+
+static AND_UNUSED bool and_str_starts_with(and_str s, and_str p) {
+    return p.len <= s.len && (p.len == 0 || memcmp(s.ptr, p.ptr, p.len) == 0);
+}
+
+static AND_UNUSED bool and_str_ends_with(and_str s, and_str p) {
+    return p.len <= s.len && (p.len == 0 || memcmp(s.ptr + s.len - p.len, p.ptr, p.len) == 0);
+}
+
+/* The byte offset of the first `p` at or after `from`, or SIZE_MAX. */
+static AND_UNUSED size_t and_str_find_from(and_str s, and_str p, size_t from) {
+    if (p.len == 0) return from <= s.len ? from : SIZE_MAX;
+    if (p.len > s.len) return SIZE_MAX;
+    for (size_t i = from; i + p.len <= s.len; i++) {
+        if (s.ptr[i] == p.ptr[0] && memcmp(s.ptr + i, p.ptr, p.len) == 0) return i;
+    }
+    return SIZE_MAX;
+}
+
+static AND_UNUSED size_t and_str_find(and_str s, and_str p) { return and_str_find_from(s, p, 0); }
+
+static AND_UNUSED bool and_str_contains(and_str s, and_str p) { return and_str_find(s, p) != SIZE_MAX; }
+
+/* The White_Space property (Unicode). */
+static AND_UNUSED bool and_char_is_whitespace(uint32_t c) {
+    if (c <= 0x20) return c == 0x20 || (c >= 0x09 && c <= 0x0D);
+    if (c < 0x85) return false;
+    return c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 ||
+           c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
+static AND_UNUSED and_str and_str_trim_start(and_str s) {
+    size_t i = 0;
+    while (i < s.len) {
+        size_t j = i;
+        if (!and_char_is_whitespace(and_utf8_next(s.ptr, &j))) break;
+        i = j;
+    }
+    and_str r = {s.ptr + i, s.len - i};
+    return r;
+}
+
+static AND_UNUSED and_str and_str_trim_end(and_str s) {
+    size_t end = s.len;
+    while (end > 0) {
+        size_t j = end;
+        if (!and_char_is_whitespace(and_utf8_prev(s.ptr, &j))) break;
+        end = j;
+    }
+    and_str r = {s.ptr, end};
+    return r;
+}
+
+static AND_UNUSED and_str and_str_trim(and_str s) { return and_str_trim_end(and_str_trim_start(s)); }
+
+static AND_UNUSED bool and_str_strip_prefix(and_str s, and_str p, and_str *out) {
+    if (!and_str_starts_with(s, p)) return false;
+    out->ptr = s.ptr + p.len;
+    out->len = s.len - p.len;
+    return true;
+}
+
+static AND_UNUSED uint8_t and_ascii_lower(uint8_t b) { return b >= 'A' && b <= 'Z' ? (uint8_t)(b + 32) : b; }
+
+static AND_UNUSED bool and_str_eq_ignore_ascii_case(and_str a, and_str b) {
+    if (a.len != b.len) return false;
+    for (size_t i = 0; i < a.len; i++) {
+        if (and_ascii_lower(a.ptr[i]) != and_ascii_lower(b.ptr[i])) return false;
+    }
+    return true;
+}
+
+/* `lines()`: pieces separated by "\n" (a "\r" before it is removed); a final
+ * line break does not start another line. Returns false at the end. */
+static AND_UNUSED bool and_str_next_line(and_str s, size_t *pos, and_str *out) {
+    if (*pos >= s.len) return false;
+    size_t i = *pos;
+    while (i < s.len && s.ptr[i] != '\n') i++;
+    size_t end = i;
+    if (end > *pos && s.ptr[end - 1] == '\r' && i < s.len) end--;
+    out->ptr = s.ptr + *pos;
+    out->len = end - *pos;
+    *pos = i < s.len ? i + 1 : s.len;
+    return true;
+}
+
+/* `split(sep)`: `*pos` is SIZE_MAX after the last piece. */
+static AND_UNUSED bool and_str_next_split(and_str s, and_str sep, size_t *pos, and_str *out) {
+    if (*pos == SIZE_MAX) return false;
+    size_t start = *pos;
+    size_t at = sep.len == 0 ? SIZE_MAX : and_str_find_from(s, sep, start);
+    if (at == SIZE_MAX) {
+        out->ptr = s.ptr + start;
+        out->len = s.len - start;
+        *pos = SIZE_MAX;
+    } else {
+        out->ptr = s.ptr + start;
+        out->len = at - start;
+        *pos = at + sep.len;
+    }
+    return true;
+}
+
+/* ---- char ------------------------------------------------------------- */
+
+static AND_UNUSED void and_write_char(and_out o, uint32_t c) {
+    uint8_t b[4];
+    and_write_bytes(o, b, and_utf8_encode(c, b));
+}
+
+static AND_UNUSED void and_write_escaped(and_out o, uint32_t c, uint32_t quote) {
+    static const char hex[] = "0123456789abcdef";
+    char esc[8];
+    size_t n = 0;
+    if (c == quote || c == '\\') {
+        esc[0] = '\\';
+        esc[1] = (char)c;
+        n = 2;
+    } else if (c == '\n') {
+        esc[0] = '\\';
+        esc[1] = 'n';
+        n = 2;
+    } else if (c == '\r') {
+        esc[0] = '\\';
+        esc[1] = 'r';
+        n = 2;
+    } else if (c == '\t') {
+        esc[0] = '\\';
+        esc[1] = 't';
+        n = 2;
+    } else if (c < 0x20 || c == 0x7f) {
+        esc[0] = '\\';
+        esc[1] = 'u';
+        esc[2] = '{';
+        n = 3;
+        if (c >= 0x10) esc[n++] = hex[c >> 4];
+        esc[n++] = hex[c & 15];
+        esc[n++] = '}';
+    } else {
+        and_write_char(o, c);
+        return;
+    }
+    and_write_bytes(o, esc, n);
+}
+
+static AND_UNUSED void and_write_debug_char(and_out o, uint32_t c) {
+    and_write_bytes(o, "'", 1);
+    and_write_escaped(o, c, '\'');
+    and_write_bytes(o, "'", 1);
+}
+
+static AND_UNUSED size_t and_char_len_utf8(uint32_t c) { return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
+
+/* `char.from_u32(v)`: 0x110000 for `None`. */
+static AND_UNUSED uint32_t and_char_from_u32(uint32_t v) {
+    return v < 0xD800 || (v >= 0xE000 && v <= 0x10FFFF) ? v : 0x110000;
+}
+
+/* `c.to_digit(radix)`: UINT32_MAX for `None`. */
+static AND_UNUSED uint32_t and_char_to_digit(uint32_t c, uint32_t radix, AND_LOC) {
+    if (radix < 2 || radix > 36) {
+        and_panic("to_digit: radix must be between 2 and 36", file, line, col);
+    }
+    uint32_t d;
+    if (c >= '0' && c <= '9') d = c - '0';
+    else if (c >= 'a' && c <= 'z') d = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'Z') d = c - 'A' + 10;
+    else return UINT32_MAX;
+    return d < radix ? d : UINT32_MAX;
+}
+
+static AND_UNUSED uint32_t and_char_to_ascii_lowercase(uint32_t c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static AND_UNUSED uint32_t and_char_to_ascii_uppercase(uint32_t c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+
+/* ---- Formatting with a spec ([std.fmt.spec]) ---------------------------- */
+
+typedef struct {
+    uint32_t fill;
+    char align; /* '<', '>', '^', or 0 for the default */
+    bool plus;
+    bool alt;
+    bool zero;
+    int32_t width; /* -1: none */
+    int32_t prec;  /* -1: none */
+    char kind;     /* ' ', '?', 'x', 'X', 'o', 'b', 'e' */
+} and_fmt;
+
+static AND_UNUSED size_t and_utf8_count(const uint8_t *p, size_t n) {
+    size_t c = 0;
+    for (size_t i = 0; i < n; i++) c += (p[i] & 0xC0) != 0x80;
+    return c;
+}
+
+static AND_UNUSED void and_write_fill(and_out o, uint32_t fill, size_t n) {
+    uint8_t b[4];
+    size_t len = and_utf8_encode(fill, b);
+    for (size_t i = 0; i < n; i++) and_write_bytes(o, b, len);
+}
+
+/* Writes a formatted body padded to the spec's width. A numeric body may
+ * start with `prefix` bytes of sign and base prefix, after which `0`
+ * padding goes. */
+static AND_UNUSED void and_fmt_emit(and_out o, const and_fmt *f, const uint8_t *p, size_t n, size_t prefix,
+                                    bool numeric) {
+    size_t chars = and_utf8_count(p, n);
+    if (f->width < 0 || (size_t)f->width <= chars) {
+        and_write_bytes(o, p, n);
+        return;
+    }
+    size_t pad = (size_t)f->width - chars;
+    if (numeric && f->zero) {
+        and_write_bytes(o, p, prefix);
+        and_write_fill(o, '0', pad);
+        and_write_bytes(o, p + prefix, n - prefix);
+        return;
+    }
+    char align = f->align != 0 ? f->align : (numeric ? '>' : '<');
+    size_t left = align == '<' ? 0 : align == '>' ? pad : pad / 2;
+    and_write_fill(o, f->fill, left);
+    and_write_bytes(o, p, n);
+    and_write_fill(o, f->fill, pad - left);
+}
+
+/* Decimal digits of `v` into `buf` (at least 20 bytes); returns the count. */
+static AND_UNUSED size_t and_u64_digits(uint64_t v, char *buf) {
+    char tmp[20];
+    size_t n = 0;
+    do {
+        tmp[n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    for (size_t i = 0; i < n; i++) buf[i] = tmp[n - 1 - i];
+    return n;
+}
+
+/* Exponent form of a digit string d[0..n] with decimal exponent `exp` of
+ * the first digit: `prec` < 0 for all significant digits, else rounded
+ * half to even to `prec` fractional digits. */
+static AND_UNUSED void and_write_exp_digits(and_out o, char *d, size_t n, int exp, int32_t prec) {
+    if (prec >= 0 && (size_t)prec + 1 < n) {
+        size_t keep = (size_t)prec + 1;
+        bool up;
+        if (d[keep] > '5') up = true;
+        else if (d[keep] < '5') up = false;
+        else {
+            bool rest = false;
+            for (size_t i = keep + 1; i < n; i++) rest |= d[i] != '0';
+            up = rest || ((d[keep - 1] - '0') & 1);
+        }
+        n = keep;
+        if (up) {
+            size_t i = n;
+            while (i > 0 && d[i - 1] == '9') d[--i] = '0';
+            if (i == 0) {
+                d[0] = '1';
+                exp++;
+            } else {
+                d[i - 1]++;
+            }
+        }
+    }
+    if (prec < 0) {
+        while (n > 1 && d[n - 1] == '0') n--;
+    }
+    and_write_bytes(o, d, 1);
+    size_t frac = n - 1;
+    if (prec >= 0 && (size_t)prec > frac) frac = (size_t)prec;
+    if (frac > 0) {
+        and_write_bytes(o, ".", 1);
+        and_write_bytes(o, d + 1, n - 1);
+        for (size_t i = n - 1; i < frac; i++) and_write_bytes(o, "0", 1);
+    }
+    and_write_bytes(o, "e", 1);
+    if (exp < 0) {
+        and_write_bytes(o, "-", 1);
+        and_write_u64(o, (uint64_t)-(int64_t)exp);
+    } else {
+        and_write_u64(o, (uint64_t)exp);
+    }
+}
+
+/* An integer: magnitude `mag` and sign; for x/X/o/b, `mag` is the
+ * two's-complement bit pattern and `neg` is false. */
+static AND_UNUSED void and_fmt_int(and_out o, const and_fmt *f, uint64_t mag, bool neg) {
+    and_string b = and_string_new();
+    and_out t = {0, &b};
+    if (neg) and_write_bytes(t, "-", 1);
+    else if (f->plus) and_write_bytes(t, "+", 1);
+    char digits[64];
+    size_t n = 0;
+    unsigned shift = 0;
+    const char *base = "";
+    switch (f->kind) {
+    case 'x': shift = 4; base = "0x"; break;
+    case 'X': shift = 4; base = "0x"; break;
+    case 'o': shift = 3; base = "0o"; break;
+    case 'b': shift = 1; base = "0b"; break;
+    default: break;
+    }
+    if (shift != 0) {
+        const char *h = f->kind == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+        uint64_t mask = ((uint64_t)1 << shift) - 1;
+        do {
+            digits[n++] = h[mag & mask];
+            mag >>= shift;
+        } while (mag != 0);
+        if (f->alt) and_write_bytes(t, base, 2);
+    }
+    size_t prefix = b.len;
+    if (shift != 0) {
+        for (size_t i = 0; i < n; i++) and_write_bytes(t, &digits[n - 1 - i], 1);
+    } else if (f->kind == 'e') {
+        size_t nd = and_u64_digits(mag, digits);
+        and_write_exp_digits(t, digits, nd, (int)nd - 1, f->prec);
+    } else {
+        n = and_u64_digits(mag, digits);
+        and_write_bytes(t, digits, n);
+    }
+    and_fmt_emit(o, f, b.ptr, b.len, prefix, true);
+    and_string_drop(&b);
+}
+
+static AND_UNUSED void and_fmt_i64(and_out o, const and_fmt *f, int64_t v) {
+    and_fmt_int(o, f, v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v, v < 0);
+}
+
+static AND_UNUSED void and_fmt_u64(and_out o, const and_fmt *f, uint64_t v) { and_fmt_int(o, f, v, false); }
+
+/* A float. Display without a precision is the shortest round-trip form;
+ * with a precision, the correctly rounded fixed form (snprintf rounds the
+ * exact binary value, as Rust does). */
+static AND_UNUSED void and_fmt_float(and_out o, const and_fmt *f, double v, bool is_f32) {
+    and_string b = and_string_new();
+    and_out t = {0, &b};
+    size_t prefix = 0;
+    if (isnan(v)) {
+        and_write_bytes(t, "NaN", 3);
+    } else {
+        bool neg = signbit(v) != 0;
+        if (neg) and_write_bytes(t, "-", 1);
+        else if (f->plus) and_write_bytes(t, "+", 1);
+        prefix = b.len;
+        double a = fabs(v);
+        if (isinf(a)) {
+            and_write_bytes(t, "inf", 3);
+        } else if (f->kind == 'e') {
+            char buf[40];
+            if (f->prec >= 0 && f->prec <= 30) {
+                snprintf(buf, sizeof buf, "%.*e", (int)f->prec, a);
+            } else {
+                for (int p = 0; p < (is_f32 ? 9 : 17); p++) {
+                    snprintf(buf, sizeof buf, "%.*e", p, a);
+                    if (is_f32 ? strtof(buf, NULL) == (float)a : strtod(buf, NULL) == a) break;
+                }
+            }
+            char d[40];
+            size_t nd = 0;
+            const char *p = buf;
+            while (*p != 'e') {
+                if (*p != '.') d[nd++] = *p;
+                p++;
+            }
+            int exp = atoi(p + 1);
+            and_write_exp_digits(t, d, nd, exp, f->prec >= 0 && f->prec <= 30 ? f->prec : -1);
+        } else if (f->prec >= 0) {
+            int n = snprintf(NULL, 0, "%.*f", (int)f->prec, a);
+            char *buf = (char *)and_alloc((size_t)n + 1);
+            snprintf(buf, (size_t)n + 1, "%.*f", (int)f->prec, a);
+            and_write_bytes(t, buf, (size_t)n);
+            and_free(buf);
+        } else {
+            and_write_float_digits(t, a, is_f32 ? 9 : 17, is_f32);
+            if (f->kind == '?' && a == trunc(a)) and_write_bytes(t, ".0", 2);
+        }
+    }
+    and_fmt_emit(o, f, b.ptr, b.len, prefix, true);
+    and_string_drop(&b);
+}
+
+static AND_UNUSED void and_fmt_str(and_out o, const and_fmt *f, and_str v) {
+    if (f->kind == '?') {
+        and_string b = and_string_new();
+        and_out t = {0, &b};
+        and_write_debug_str(t, v);
+        and_fmt_emit(o, f, b.ptr, b.len, 0, false);
+        and_string_drop(&b);
+        return;
+    }
+    size_t n = v.len;
+    if (f->prec >= 0) {
+        size_t chars = 0;
+        n = 0;
+        while (n < v.len && chars < (size_t)f->prec) {
+            and_utf8_next(v.ptr, &n);
+            chars++;
+        }
+    }
+    and_fmt_emit(o, f, v.ptr, n, 0, false);
+}
+
+static AND_UNUSED void and_fmt_bool(and_out o, const and_fmt *f, bool v) {
+    and_str s = {(const uint8_t *)(v ? "true" : "false"), v ? 4u : 5u};
+    and_fmt emit = *f;
+    emit.kind = ' ';
+    and_fmt_str(o, &emit, s);
+}
+
+static AND_UNUSED void and_fmt_char(and_out o, const and_fmt *f, uint32_t c) {
+    and_string b = and_string_new();
+    and_out t = {0, &b};
+    if (f->kind == '?') and_write_debug_char(t, c);
+    else and_write_char(t, c);
+    and_fmt_emit(o, f, b.ptr, b.len, 0, false);
+    and_string_drop(&b);
 }
 
 /* ---- Checked integer arithmetic ([types.int.overflow], D008) ---------
  * One set of functions per integer type. Panic messages are part of the
  * language's observable behavior ([sem.diff]). */
-
-#define AND_LOC const char *file, int line, int col
 
 #define AND_INT_OPS(S, T, SIGNED, MINV, BITS)                                                   \
     static AND_UNUSED T and_add_##S(T a, T b, AND_LOC) {                                        \
@@ -331,6 +985,97 @@ AND_INT_OPS(u64, uint64_t, 0, 0, 64)
 AND_INT_OPS(usize, size_t, 0, 0, sizeof(size_t) * 8)
 
 #undef AND_INT_OPS
+
+/* Integer methods ([types.int], core/stdlib.md). `checked_*` return
+ * whether the result exists and store it in `*r`. */
+#define AND_INT_METHODS(S, T, UT, SIGNED, MINV, MAXV, BITS)                                    \
+    static AND_UNUSED T and_abs_##S(T a, AND_LOC) {                                             \
+        if (SIGNED && a == (T)(MINV)) and_panic("attempt to negate with overflow", file, line, col); \
+        return SIGNED && a < (T)0 ? (T)(0 - a) : a;                                             \
+    }                                                                                           \
+    static AND_UNUSED T and_pow_##S(T a, uint32_t e, AND_LOC) {                                 \
+        T r = 1;                                                                                \
+        while (e > 0) {                                                                         \
+            if (__builtin_mul_overflow(r, a, &r))                                               \
+                and_panic("attempt to multiply with overflow", file, line, col);               \
+            e--;                                                                                \
+        }                                                                                       \
+        return r;                                                                               \
+    }                                                                                           \
+    static AND_UNUSED bool and_checked_add_##S(T a, T b, T *r) { return !__builtin_add_overflow(a, b, r); } \
+    static AND_UNUSED bool and_checked_sub_##S(T a, T b, T *r) { return !__builtin_sub_overflow(a, b, r); } \
+    static AND_UNUSED bool and_checked_mul_##S(T a, T b, T *r) { return !__builtin_mul_overflow(a, b, r); } \
+    static AND_UNUSED bool and_checked_div_##S(T a, T b, T *r) {                                \
+        if (b == 0 || (SIGNED && a == (T)(MINV) && b == (T)-1)) return false;                   \
+        *r = (T)(a / b);                                                                        \
+        return true;                                                                            \
+    }                                                                                           \
+    static AND_UNUSED bool and_checked_rem_##S(T a, T b, T *r) {                                \
+        if (b == 0 || (SIGNED && a == (T)(MINV) && b == (T)-1)) return false;                   \
+        *r = (T)(a % b);                                                                        \
+        return true;                                                                            \
+    }                                                                                           \
+    static AND_UNUSED bool and_checked_neg_##S(T a, T *r) {                                     \
+        if (SIGNED ? a == (T)(MINV) : a != 0) return false;                                     \
+        *r = (T)(0 - a);                                                                        \
+        return true;                                                                            \
+    }                                                                                           \
+    static AND_UNUSED bool and_checked_shl_##S(T a, uint32_t n, T *r) {                         \
+        if (n >= (uint32_t)(BITS)) return false;                                                \
+        *r = (T)((UT)a << n);                                                                   \
+        return true;                                                                            \
+    }                                                                                           \
+    static AND_UNUSED T and_saturating_add_##S(T a, T b) {                                      \
+        T r;                                                                                    \
+        if (!__builtin_add_overflow(a, b, &r)) return r;                                        \
+        return SIGNED && b < (T)0 ? (T)(MINV) : (T)(MAXV);                                      \
+    }                                                                                           \
+    static AND_UNUSED T and_saturating_sub_##S(T a, T b) {                                      \
+        T r;                                                                                    \
+        if (!__builtin_sub_overflow(a, b, &r)) return r;                                        \
+        return SIGNED && b < (T)0 ? (T)(MAXV) : (T)(MINV);                                      \
+    }                                                                                           \
+    static AND_UNUSED T and_saturating_mul_##S(T a, T b) {                                      \
+        T r;                                                                                    \
+        if (!__builtin_mul_overflow(a, b, &r)) return r;                                        \
+        return SIGNED && ((a < (T)0) != (b < (T)0)) ? (T)(MINV) : (T)(MAXV);                    \
+    }                                                                                           \
+    static AND_UNUSED T and_wrapping_add_##S(T a, T b) { return (T)(UT)((UT)a + (UT)b); }        \
+    static AND_UNUSED T and_wrapping_sub_##S(T a, T b) { return (T)(UT)((UT)a - (UT)b); }        \
+    static AND_UNUSED T and_wrapping_mul_##S(T a, T b) {                                        \
+        T r;                                                                                    \
+        (void)__builtin_mul_overflow(a, b, &r);                                                 \
+        return r;                                                                               \
+    }                                                                                           \
+    static AND_UNUSED T and_wrapping_neg_##S(T a) { return (T)(UT)((UT)0 - (UT)a); }            \
+    static AND_UNUSED T and_wrapping_shl_##S(T a, uint32_t n) {                                 \
+        return (T)(UT)((UT)a << (n & ((uint32_t)(BITS)-1)));                                    \
+    }                                                                                           \
+    static AND_UNUSED T and_wrapping_shr_##S(T a, uint32_t n) { return (T)(a >> (n & ((uint32_t)(BITS)-1))); } \
+    static AND_UNUSED uint32_t and_count_ones_##S(T a) {                                        \
+        return (uint32_t)__builtin_popcountll((unsigned long long)(UT)a);                       \
+    }                                                                                           \
+    static AND_UNUSED uint32_t and_leading_zeros_##S(T a) {                                     \
+        if ((UT)a == 0) return (uint32_t)(BITS);                                                \
+        return (uint32_t)__builtin_clzll((unsigned long long)(UT)a) - (uint32_t)(64 - (BITS));  \
+    }                                                                                           \
+    static AND_UNUSED uint32_t and_trailing_zeros_##S(T a) {                                    \
+        if ((UT)a == 0) return (uint32_t)(BITS);                                                \
+        return (uint32_t)__builtin_ctzll((unsigned long long)(UT)a);                            \
+    }
+
+AND_INT_METHODS(i8, int8_t, uint8_t, 1, INT8_MIN, INT8_MAX, 8)
+AND_INT_METHODS(i16, int16_t, uint16_t, 1, INT16_MIN, INT16_MAX, 16)
+AND_INT_METHODS(i32, int32_t, uint32_t, 1, INT32_MIN, INT32_MAX, 32)
+AND_INT_METHODS(i64, int64_t, uint64_t, 1, INT64_MIN, INT64_MAX, 64)
+AND_INT_METHODS(isize, ptrdiff_t, size_t, 1, PTRDIFF_MIN, PTRDIFF_MAX, (int)(sizeof(ptrdiff_t) * 8))
+AND_INT_METHODS(u8, uint8_t, uint8_t, 0, 0, UINT8_MAX, 8)
+AND_INT_METHODS(u16, uint16_t, uint16_t, 0, 0, UINT16_MAX, 16)
+AND_INT_METHODS(u32, uint32_t, uint32_t, 0, 0, UINT32_MAX, 32)
+AND_INT_METHODS(u64, uint64_t, uint64_t, 0, 0, UINT64_MAX, 64)
+AND_INT_METHODS(usize, size_t, size_t, 0, 0, SIZE_MAX, (int)(sizeof(size_t) * 8))
+
+#undef AND_INT_METHODS
 
 /* `as!` from a float to an integer: truncate toward zero, saturate at the
  * limits, NaN to 0 ([types.conv]). Comparisons use powers of two, which are

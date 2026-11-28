@@ -1,0 +1,14 @@
+len 8 first 3 last 6
+sum 31 10 8 17 5
+copy: 3 30
+zeros 4 0
+empty 0 true
+(1,2) (10,2) (7,8) 
+grid 0 5
+bumped 30 101 104 1
+doubled 60 12
+tail 4 12 18 10
+filled 1 0 0 0 5
+contains true false
+0=3 1=1 2=4 3=1 
+5 4 5 

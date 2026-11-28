@@ -25,7 +25,7 @@ copy enum CalcError {
     DivByZero(pos: usize),
 }
 
-struct Lexer {
+scoped struct Lexer {
     src: str,
     pos: usize,
 }
@@ -69,7 +69,7 @@ impl Lexer {
 }
 
 /// One token of lookahead over the lexer.
-struct Parser {
+scoped struct Parser {
     lexer: Lexer,
     tok: Token,
     pos: usize,

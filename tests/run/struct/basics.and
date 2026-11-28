@@ -3,7 +3,7 @@
 // stdout-file: basics.out
 // Named, tuple and unit structs; field defaults; shorthand; update syntax;
 // nested field reads and assignment.
-struct Config {
+scoped struct Config {
     name: str,
     retries: u8 = 3,
     verbose: bool = false,

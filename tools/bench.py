@@ -3,7 +3,9 @@
 
 For each benchmark directory under tests/maturity that has main.and, main.c
 and main.rs, builds all three, checks that their stdout is byte-identical,
-and times them with hyperfine. Writes a Markdown report.
+and times them with hyperfine. Writes a Markdown report. On a loaded
+machine, `--interleave` runs the variants round-robin instead and reports
+each one's minimum (and median) time, which load affects least.
 
 Builds:
   andlang  `andlang build --release` (stage0: C at -O2, overflow checks on)
@@ -14,7 +16,7 @@ Builds:
   rust-oc  the same with `-C overflow-checks=on`, which matches Andlang's
            semantics (decision D008); informational
 
-Usage: tools/bench.py [--andlang PATH] [--out FILE] [--runs N] [names...]
+Usage: tools/bench.py [--andlang PATH] [--out FILE] [--runs N] [--interleave] [names...]
 """
 
 import argparse
@@ -23,9 +25,11 @@ import math
 import os
 import platform
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MATURITY = os.path.join(ROOT, "tests", "maturity")
@@ -78,14 +82,31 @@ def time_all(exes, runs):
     return {r["command"]: r for r in data["results"]}
 
 
+def time_interleaved(exes, runs):
+    """Round-robin timing for a loaded machine: each round runs every
+    variant once, in rotating order, so load changes hit all variants
+    alike. Returns per-variant results in hyperfine's shape, with `mean`
+    replaced by the minimum (the least load-sensitive statistic) and
+    `stddev` by the median."""
+    times = {v: [] for v in VARIANTS}
+    for r in range(runs):
+        order = VARIANTS[r % len(VARIANTS):] + VARIANTS[: r % len(VARIANTS)]
+        for v in order:
+            t0 = time.perf_counter()
+            subprocess.run([exes[v]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            times[v].append(time.perf_counter() - t0)
+    return {v: {"mean": min(ts), "stddev": statistics.median(ts)} for v, ts in times.items()}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--andlang", default=os.path.join(ROOT, "target", "release", "andlang"))
     ap.add_argument("--out", default=None)
     ap.add_argument("--runs", type=int, default=20)
+    ap.add_argument("--interleave", action="store_true", help="round-robin runs; report minimum (median)")
     ap.add_argument("names", nargs="*")
     a = ap.parse_args()
-    if not shutil.which("hyperfine"):
+    if not a.interleave and not shutil.which("hyperfine"):
         sys.exit("hyperfine is required")
     names = a.names or sorted(
         d for d in os.listdir(MATURITY)
@@ -96,7 +117,7 @@ def main():
         for name in names:
             exes = build(name, a.andlang, tmp)
             check_outputs(name, exes)
-            res = time_all(exes, a.runs)
+            res = time_interleaved(exes, a.runs) if a.interleave else time_all(exes, a.runs)
             sizes = {v: os.path.getsize(exes[v]) for v in VARIANTS}
             rows.append((name, res, sizes))
             print(f"{name}: " + ", ".join(f"{v} {res[v]['mean'] * 1000:.1f} ms" for v in VARIANTS), file=sys.stderr)
@@ -105,14 +126,18 @@ def main():
     lines.append(f"Machine: {platform.machine()} {platform.system()} {platform.release()}")
     lines.append(f"Compilers: `{tool_version(['cc', '--version'])}`; `{tool_version(['rustc', '--version'])}`")
     lines.append("")
-    lines.append("Mean wall time (± standard deviation) over the runs, in milliseconds.")
+    if a.interleave:
+        lines.append("Interleaved runs: minimum wall time (median in parentheses), in milliseconds.")
+    else:
+        lines.append("Mean wall time (± standard deviation) over the runs, in milliseconds.")
     lines.append("Ratios are Andlang's time divided by the other's.")
     lines.append("")
     lines.append("| Benchmark | Andlang | C | Rust | Rust + overflow checks | vs C | vs Rust | vs Rust + checks |")
     lines.append("|---|---|---|---|---|---|---|---|")
     ratios = {"c": [], "rust": [], "rust-oc": []}
     for name, res, _ in rows:
-        cells = [f"{res[v]['mean'] * 1000:.1f} ± {res[v]['stddev'] * 1000:.1f}" for v in VARIANTS]
+        fmt = "{:.1f} ({:.1f})" if a.interleave else "{:.1f} ± {:.1f}"
+        cells = [fmt.format(res[v]["mean"] * 1000, res[v]["stddev"] * 1000) for v in VARIANTS]
         rs = []
         for v in ("c", "rust", "rust-oc"):
             r = res["andlang"]["mean"] / res[v]["mean"]

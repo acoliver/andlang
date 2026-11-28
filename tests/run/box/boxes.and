@@ -1,0 +1,90 @@
+// spec: mem.box, own.drop, items.enum
+// since: v0.06
+// stdout-file: boxes.out
+// `Box[T]`: allocation, field and method access through the box, `get`,
+// `get_mut`, `into_inner`, assignment through a box, and recursive types
+// built with boxes.
+struct Point { x: i32, y: i32 }
+
+impl Point {
+    fn norm1(self) -> i32 {
+        self.x.abs() + self.y.abs()
+    }
+
+    fn shift(mut self, d: i32) {
+        self.x += d
+        self.y += d
+    }
+}
+
+enum List {
+    Nil,
+    Cons(i32, Box[List]),
+}
+
+fn push_front(take l: List, v: i32) -> List {
+    List.Cons(v, Box.new(l))
+}
+
+fn sum(l: List) -> i32 {
+    match l {
+        List.Nil => 0,
+        List.Cons(v, rest) => v + sum(rest.get()),
+    }
+}
+
+fn show(l: List) {
+    match l {
+        List.Nil => println("nil"),
+        List.Cons(v, rest) => {
+            print("{v} -> ")
+            show(rest.get())
+        }
+    }
+}
+
+struct Tree {
+    value: i32,
+    left: Box[Tree]?,
+    right: Box[Tree]?,
+}
+
+fn leaf(v: i32) -> Tree {
+    Tree { value: v, left: None, right: None }
+}
+
+fn total(t: Tree) -> i32 {
+    var s = t.value
+    if t.left is Some(l) {
+        s += total(l.get())
+    }
+    if t.right is Some(r) {
+        s += total(r.get())
+    }
+    s
+}
+
+fn main() {
+    var b = Box.new(Point { x: 3, y: -4 })
+    println("box {b.x} {b.y} norm {b.norm1()}")
+    b.x = 10
+    b.shift(1)
+    println("after {b.get().x} {b.y}")
+    b.get_mut().y = 0
+    const p = Box.into_inner(b)
+    println("unboxed {p.x} {p.y}")
+    var l = List.Nil
+    for i in 1..=4 {
+        l = push_front(l, i)
+    }
+    show(l)
+    println("sum {sum(l)}")
+    const t = Tree {
+        value: 1,
+        left: Some(Box.new(leaf(2))),
+        right: Some(Box.new(Tree { value: 3, left: Some(Box.new(leaf(4))), right: None })),
+    }
+    println("tree total {total(t)}")
+    var nested = Box.new(Box.new(7))
+    println("nested {nested.get().get()}")
+}

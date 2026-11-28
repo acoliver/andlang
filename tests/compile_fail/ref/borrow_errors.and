@@ -1,0 +1,54 @@
+// spec: own.ref.return, own.ref.where, own.scoped, stmt.ref, own.param
+// since: v0.06
+// expect-error: E0613 at 18:5
+// expect-error: E0613 at 22:5
+// expect-error: E0610 at 30:16
+// expect-error: E0614 at 34:15
+// expect-error: E0614 at 42:17
+// expect-error: E0611 at 48:18
+// no-other-diagnostics
+// Borrow origin errors ([own.ref.return], [own.ref.where]): one per
+// function, since later errors in a function usually follow from the first.
+struct Item { name: ref(static) str }
+
+scoped struct View { text: str }
+
+fn local_borrow() -> str {
+    const s = String.from("local")
+    s.as_str()                           // E0613 borrows a local
+}
+
+fn temp_borrow(n: i32) -> str {
+    n.to_string().as_str()               // E0613 borrows a temporary
+}
+
+fn method_rule(a: str) -> View {
+    View { text: a }
+}
+
+fn store_in_mut(mut out: View, s: String) {
+    out.text = s.as_str()                // E0610 outlives the call
+}
+
+fn dangling() {
+    const v = String.from("x").as_str()  // E0614 temporary destroyed at `;`
+    println(v)
+}
+
+fn scope_escape() {
+    var outer = "start"
+    {
+        const inner = String.from("in")
+        outer = inner.as_str()           // E0614 `inner` dies first
+    }
+    println(outer)
+}
+
+fn not_static(s: str) -> Item {
+    Item { name: s }                     // E0611 needs a static string
+}
+
+fn main() {
+    const ok = method_rule("fine")
+    println(ok.text)
+}

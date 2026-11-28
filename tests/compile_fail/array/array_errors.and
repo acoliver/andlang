@@ -1,0 +1,38 @@
+// spec: types.array, types.slice, expr.index, types.string
+// since: v0.06
+// expect-error: E0503 at 17:5
+// expect-error: E0401 at 23:25
+// expect-error: E0401 at 24:19
+// expect-error: E0410 at 26:15
+// expect-error: E0401 at 27:17
+// expect-error: E0501 at 29:14
+// expect-error: E0405 at 31:15
+// expect-error: E0503 at 32:5
+// expect-error: E0503 at 36:5
+// no-other-diagnostics
+// Type errors with arrays, slices and strings.
+const LEN: usize = 3
+
+fn total(xs: [i32]) -> i32 {
+    xs[0] = 1                            // E0503 slice views are read-only
+    xs[1]
+}
+
+fn main() {
+    const a = [1, 2, 3]
+    const b: [i32; 4] = a                // E0401 length is part of the type
+    const c = [1, true]                  // E0401 elements have one type
+    const s = "abc"
+    const d = s[0]                       // E0410 no integer index on str
+    const e = a[true]                    // E0401 indices are usize
+    const f = [0; LEN]
+    var g = [String.new(); 2]            // E0501 repeat needs a copy value
+    const h = 5
+    const i = h[0]                       // E0405 not indexable
+    a[0] = 9                             // E0503 `a` is not `var`
+    var v = [1, 2]
+    mut ref view = v[..]
+    const w = a[..]
+    w.reverse()                          // E0503 read-only view
+    println("{total(a[..])} {f.len()}")
+}

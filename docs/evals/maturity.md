@@ -28,12 +28,12 @@ suite.
 | `calculator` ✓ | v0.05 | enums, match, tokenizing | |
 | `traffic_light` ✓ | v0.05 | state machines | |
 | `safe_divide` ✓ | v0.05 | Option, Result, `?` | |
-| `reverse_words` | v0.06 | str, String, slices | |
-| `caesar_cipher` | v0.06 | chars, bytes | |
-| `primes_sieve` | v0.06 | arrays, indexing | yes |
-| `binary_trees` | v0.06 | Box, allocation, drop | yes |
-| `mandelbrot` | v0.06 | floats, byte output | yes |
-| `fannkuch_redux` | v0.06 | arrays, permutations | yes |
+| `reverse_words` ✓ | v0.06 | str, String, slices | |
+| `caesar_cipher` ✓ | v0.06 | chars, bytes | |
+| `primes_sieve` ✓ | v0.06 | arrays, indexing | yes |
+| `binary_trees` ✓ | v0.06 | Box, allocation, drop | yes |
+| `mandelbrot` ✓ | v0.06 | floats, `String`, PBM output | yes |
+| `fannkuch_redux` ✓ | v0.06 | arrays, permutations | yes |
 | `generic_sort` | v0.07 | generics, traits, slices | yes |
 | `word_frequency` | v0.07 | Map, String, sorting | yes |
 | `graph_bfs` | v0.07 | arenas, handles, List | |

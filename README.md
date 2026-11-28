@@ -11,8 +11,10 @@ Asgard: the refuge that survives Ragnarök.
 > Status: pre-alpha, local development. The first public release will be
 > 0.9. This repository contains the language specification, design
 > documents, roadmap and evaluation plans, and stage0, the bootstrap
-> compiler, at milestone v0.05 (integers, floats, loops, functions, structs,
-> methods, tuples, enums, pattern matching, `Option` and `Result`).
+> compiler, at milestone v0.06 (integers, floats, loops, functions, structs,
+> methods, tuples, enums, pattern matching, `Option` and `Result`, arrays,
+> slices, `str`, `String`, `char`, format specs, `Box`, `Drop`, `defer` and
+> `ref` bindings).
 
 ```sh
 cargo build

@@ -1,0 +1,60 @@
+// spec: types.array, types.slice, expr.loop
+// since: v0.06
+// stdout-file: expected.out
+// Maturity program `primes_sieve` (bench): the sieve of Eratosthenes over a
+// fixed array, run repeatedly through a mutable slice view. The time is
+// dominated by checked indexing.
+const N: usize = 2000000
+const ROUNDS: usize = 20
+
+fn sieve(mut s: [bool]) -> usize {
+    s.fill(true)
+    s[0] = false
+    s[1] = false
+    var i: usize = 2
+    while i * i < s.len() {
+        if s[i] {
+            var j = i * i
+            while j < s.len() {
+                s[j] = false
+                j += i
+            }
+        }
+        i += 1
+    }
+    var count: usize = 0
+    for p in s {
+        if p {
+            count += 1
+        }
+    }
+    count
+}
+
+fn main() {
+    var flags = [false; N]
+    var total: usize = 0
+    for _ in 0..ROUNDS {
+        total += sieve(mut flags[..])
+    }
+    println("primes below {N}: {total / ROUNDS}")
+    print("largest:")
+    var k = N - 1
+    var shown = 0
+    while shown < 5 {
+        if flags[k] {
+            print(" {k}")
+            shown += 1
+        }
+        k -= 1
+    }
+    println("")
+    const small = flags[..30]
+    print("first:")
+    for (i, p) in small.enumerate() {
+        if p {
+            print(" {i}")
+        }
+    }
+    println("")
+}

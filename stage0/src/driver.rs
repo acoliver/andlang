@@ -65,12 +65,19 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
         .unwrap_or_else(|| file.display_path.clone());
     let (mut program, cdiags) = check::check(&ast, file, &name, &name, &file_name);
     diags.extend(cdiags);
-    if let Some(p) = &program {
+    if let Some(p) = &mut program {
         let fdiags = flow::check(p, file);
-        if fdiags.has_errors() {
+        let failed = fdiags.has_errors();
+        diags.extend(fdiags);
+        if !failed {
+            let bdiags = crate::borrow::check(p);
+            if bdiags.has_errors() {
+                program = None;
+            }
+            diags.extend(bdiags);
+        } else {
             program = None;
         }
-        diags.extend(fdiags);
     }
     let c_source = program.map(|p| emit_c::emit(&p));
     Compiled { c_source, diags }
@@ -90,13 +97,15 @@ pub fn cc_command() -> Vec<String> {
 }
 
 fn cc_flags(profile: Profile) -> Vec<&'static str> {
-    let opt = match profile {
-        Profile::Debug => "-O1",
-        Profile::Release => "-O2",
-    };
     // -ffp-contract=off: no fused multiply-add, so float results are exactly
     // the IEEE 754 results the spec requires ([types.float]).
-    vec!["-std=c11", opt, "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"]
+    let mut flags = vec!["-std=c11", "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"];
+    match profile {
+        // Debug builds check that every allocation is freed.
+        Profile::Debug => flags.extend(["-O1", "-DAND_COUNT_ALLOCS"]),
+        Profile::Release => flags.push("-O2"),
+    }
+    flags
 }
 
 /// FNV-1a, 64-bit: small, deterministic, no dependencies.

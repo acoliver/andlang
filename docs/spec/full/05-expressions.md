@@ -76,7 +76,8 @@ new value). Assignment is a statement and has no value.
 - `==` and `!=` require `PartialEq`; `<`, `>`, `<=`, `>=` require
   `PartialOrd`. They are defined for primitives, `str`, `String`, tuples,
   arrays, slices, `Option` and `Result` of comparable types, and any type
-  that derives or implements the traits.
+  that derives or implements the traits. A `String` and a `str` compare with
+  each other by contents (`name == "main"`); strings order by their bytes.
 - **[full]** User types may implement `Add`, `Sub`, `Mul`, `Div`, `Rem`,
   `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Not` and `Index`. The
   core profile allows operators only on primitive and standard library

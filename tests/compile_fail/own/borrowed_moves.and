@@ -6,11 +6,11 @@
 // expect-error: E0530 at 27:37
 // expect-error: E0530 at 30:15
 // no-other-diagnostics
-struct Name {
+scoped struct Name {
     first: str,
 }
 
-struct User {
+scoped struct User {
     name: Name,
     age: i32,
 }

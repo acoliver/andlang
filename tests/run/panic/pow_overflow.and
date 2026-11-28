@@ -1,0 +1,10 @@
+// spec: types.int.overflow, std.modules, err.panic
+// since: v0.06
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to multiply with overflow\n  at pow_overflow.and:9:15\n
+fn main() {
+    println("before")
+    const b: i32 = 10
+    println("{b.pow(10)}")
+}

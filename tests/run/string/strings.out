@@ -1,0 +1,33 @@
+empty 0 true
+abcdé len 6 last byte 195
+popped é -> abcd
+truncated ab
+cleared [] true
+hello, world!
+true true true 13
+HEY!
+[padded text] [padded text 	] [  padded text]
+true true true false
+find 3 true
+rest main.and
+abc STRASSE ǆ Ǆ
+true true true true
+main src and
+C:\temp\{x}
+say "hi"
+first line
+  indented
+last
+> [first line]
+> [  indented]
+> [last]
+0:a(1) 1:é(2) 3:€(3) 6:😀(4) 
+bytes 131
+[a][b][][c]
+q 113 true false true 7 15
+true true true true true
+A z é true
+A 😀 true
+42 -7 2.5 x
+n=ff pct=45.7% 14
+letters 10

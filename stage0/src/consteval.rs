@@ -17,7 +17,7 @@ pub enum Value {
     Bool(bool),
     Str(String),
     Unit,
-    /// A struct (fields in declaration order) or tuple value.
+    /// A struct (fields in declaration order), tuple or array value.
     Agg(Vec<Value>),
     /// An enum value: the variant index and its payload in declaration
     /// order.
@@ -63,7 +63,15 @@ pub fn eval(e: &Expr) -> R {
             let v = eval(x)?;
             Ok(convert(*conv, v, e.ty))
         }
-        ExprKind::Tuple(elems) => Ok(Value::Agg(elems.iter().map(eval).collect::<Result<_, _>>()?)),
+        ExprKind::Tuple(elems) | ExprKind::Array(elems) => {
+            Ok(Value::Agg(elems.iter().map(eval).collect::<Result<_, _>>()?))
+        }
+        // A `char` is its scalar value.
+        ExprKind::Char(c) => Ok(Value::Int(*c as i128)),
+        ExprKind::Repeat(x, n) => {
+            let v = eval(x)?;
+            Ok(Value::Agg(vec![v; *n as usize]))
+        }
         ExprKind::Struct(_, fields) => {
             // Evaluated in source order, stored in declaration order.
             let mut vals = vec![Value::Unit; fields.len()];
@@ -235,6 +243,8 @@ pub fn convert(_conv: Conversion, v: Value, target: Ty) -> Value {
     match (v, target) {
         (Value::Int(i), Ty::Int(t)) => Value::Int(wrap(i, t)),
         (Value::Bool(b), Ty::Int(_)) => Value::Int(b as i128),
+        // `char as u32`, `u8 as char`: the value is the scalar value.
+        (Value::Int(i), Ty::Char) => Value::Int(i),
         (Value::Int(i), Ty::Float(FloatTy::F64)) => Value::Float(i as f64),
         (Value::Int(i), Ty::Float(FloatTy::F32)) => Value::Float(i as f32 as f64),
         (Value::Float(f), Ty::Float(FloatTy::F64)) => Value::Float(f),

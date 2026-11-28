@@ -1,0 +1,71 @@
+// spec: stmt.ref, own.ref.return, own.ref.where, own.scoped, own.scoped.types
+// since: v0.06
+// stdout-file: ref_bindings.out
+// `ref` and `mut ref` bindings of places and temporaries; functions
+// returning borrows derived from their parameters; `scoped` structs that
+// hold borrowed strings and slices.
+struct Counter { hits: i32, name: String }
+
+scoped struct Token {
+    text: str,
+    pos: usize,
+}
+
+scoped struct Window {
+    data: [i32],
+    label: str,
+}
+
+fn longer(a: str, b: str) -> str {
+    if a.len() >= b.len() { a } else { b }
+}
+
+fn first_word(s: str) -> str {
+    for w in s.split(" ") {
+        return w
+    }
+    s
+}
+
+fn tokens_sum(w: Window) -> i32 {
+    var s = 0
+    for x in w.data {
+        s += x
+    }
+    s
+}
+
+impl Counter {
+    fn label(self) -> str {
+        self.name.as_str()
+    }
+}
+
+fn main() {
+    var c = Counter { hits: 0, name: String.from("main") }
+    {
+        mut ref h = c.hits
+        h += 5
+        h *= 2
+    }
+    ref n = c.name
+    println("hits {c.hits} name {n} label {c.label()}")
+    var xs = [1, 2, 3]
+    {
+        mut ref second = xs[1]
+        second = 20
+    }
+    println("xs {xs[0]} {xs[1]} {xs[2]}")
+    ref owned = String.from("temporary kept alive")
+    println("{owned} {owned.len()}")
+    const a = String.from("apple")
+    const word = longer(a.as_str(), "fig")
+    println("longer {word}")
+    const text = "hello brave new world"
+    const t = Token { text: first_word(text), pos: 0 }
+    println("token {t.text} at {t.pos}")
+    const w = Window { data: xs[..], label: "all" }
+    println("window {w.label} sum {tokens_sum(w)}")
+    const part = Window { data: xs[1..], label: t.text }
+    println("window {part.label} sum {tokens_sum(part)}")
+}

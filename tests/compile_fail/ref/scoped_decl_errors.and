@@ -1,0 +1,33 @@
+// spec: own.scoped, own.scoped.types, own.ref.where, mem.box, stmt.ref
+// since: v0.06
+// expect-error: E0611 at 14:17
+// expect-error: E0611 at 16:15
+// expect-error: E0611 at 18:17
+// expect-error: E0611 at 20:19
+// expect-error: E0604 at 23:17
+// expect-error: E0604 at 30:17
+// no-other-diagnostics
+// Scoped values in non-scoped places (E0611) and `mut ref` from a shared
+// place (E0604).
+scoped struct Span { text: str }
+
+struct Holder { s: str }                 // E0611 a plain struct cannot borrow
+
+struct Wrap { v: Span }                  // E0611 Span is scoped
+
+enum Tok { Word(str), End }              // E0611 a plain enum cannot borrow
+
+struct Boxed { b: Box[str] }             // E0611 boxes own their contents
+
+fn bump(x: i32) -> i32 {
+    mut ref y = x                        // E0604 `x` is borrowed shared
+    y += 1
+    y
+}
+
+fn main() {
+    const c = 5
+    mut ref d = c                        // E0604 `c` is `const`
+    d += 1
+    println("{bump(1)}")
+}

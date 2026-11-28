@@ -1,0 +1,595 @@
+//! Borrow origins ([own.ref.where], [own.ref.return]) on checked IR.
+//!
+//! Values of scoped types (`str`, slices, `scoped` structs and enums, and
+//! aggregates containing them) borrow from somewhere. This pass computes,
+//! for every expression of a scoped type, the set of **origins** it may
+//! borrow from: the static data, a parameter, a local (or a part of one),
+//! or a temporary. The analysis is flow-insensitive: a local's origins are
+//! the union of everything assigned to it, iterated to a fixpoint.
+//!
+//! Checks:
+//! - a returned borrow must derive from the parameters allowed by the
+//!   derivation rule (E0613);
+//! - a borrow stored in a binding may not come from a temporary (destroyed
+//!   at the end of its statement) or from a local declared in a block that
+//!   ends before the binding's (E0614);
+//! - a borrow stored through a `mut` parameter may not come from the
+//!   function's parameters or locals (E0610);
+//! - a `ref(static) str` field holds only static strings (E0611).
+
+use crate::diag::{Diagnostic, Diagnostics};
+use crate::ir::{
+    place_of, Block, CallArg, Expr, ExprKind, Function, IterSrc, LocalId, LocalKind, ParamMode, Place,
+    Program, Proj, Root, Stmt, Ty,
+};
+use crate::source::Span;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Origin {
+    Static,
+    Param(LocalId),
+    Local(LocalId),
+    Temp,
+}
+
+type Origins = BTreeSet<Origin>;
+
+pub fn check(p: &Program) -> Diagnostics {
+    let mut diags = Diagnostics::default();
+    for f in &p.fns {
+        let mut a = Analyzer {
+            p,
+            f,
+            origins: vec![Origins::new(); f.locals.len()],
+            alias: vec![false; f.locals.len()],
+            depth: vec![0; f.locals.len()],
+            report: false,
+            diags: &mut diags,
+            changed: false,
+            reported: false,
+        };
+        for &id in &f.params {
+            a.origins[id].insert(Origin::Param(id));
+        }
+        // Origins only grow and the sets are finite.
+        for _ in 0..16 {
+            a.changed = false;
+            a.block(&f.body, 1);
+            if !a.changed {
+                break;
+            }
+        }
+        a.report = true;
+        a.block(&f.body, 1);
+        if let Some(t) = &f.body.tail {
+            a.check_return(t, t.loc.span);
+        }
+    }
+    diags
+}
+
+struct Analyzer<'a> {
+    p: &'a Program,
+    f: &'a Function,
+    origins: Vec<Origins>,
+    /// Locals that stand for a borrowed place (`ref` bindings, loop
+    /// variables over elements, borrowing pattern bindings): borrowing them
+    /// borrows what they name.
+    alias: Vec<bool>,
+    /// Block nesting depth of each local's declaration.
+    depth: Vec<u32>,
+    report: bool,
+    diags: &'a mut Diagnostics,
+    changed: bool,
+    reported: bool,
+}
+
+impl Analyzer<'_> {
+    fn scoped(&self, t: Ty) -> bool {
+        is_scoped(self.p, t)
+    }
+
+    fn add(&mut self, id: LocalId, o: &Origins) {
+        let before = self.origins[id].len();
+        self.origins[id].extend(o.iter().copied());
+        if self.origins[id].len() != before {
+            self.changed = true;
+        }
+    }
+
+    fn error(&mut self, code: &'static str, span: Span, msg: String, help: &str) {
+        // One report per function: later ones are usually consequences.
+        if self.report && !self.reported {
+            self.reported = true;
+            self.diags.push(Diagnostic::error(code, span, msg).with_help(help));
+        }
+    }
+
+    /// What borrowing the place `p` borrows from.
+    fn place_origins(&self, p: &Place) -> Origins {
+        let mut o = Origins::new();
+        match p.root {
+            Root::Static(_) => {
+                o.insert(Origin::Static);
+            }
+            Root::Local(id) => {
+                let l = &self.f.locals[id];
+                if self.alias[id] {
+                    o.extend(self.origins[id].iter().copied());
+                } else {
+                    match l.kind {
+                        LocalKind::Param(ParamMode::Borrow | ParamMode::Mut) => {
+                            o.insert(Origin::Param(id));
+                        }
+                        _ => {
+                            o.insert(Origin::Local(id));
+                        }
+                    }
+                }
+                // Through a box or a borrowed view, the place is reached
+                // through the root's value.
+                if self.scoped(l.ty) {
+                    o.extend(self.origins[id].iter().copied());
+                }
+            }
+        }
+        o
+    }
+
+    /// What borrowing the value of `e` borrows from.
+    fn borrow_of(&self, e: &Expr) -> Origins {
+        if self.scoped(e.ty) {
+            return self.value(e);
+        }
+        // Nothing can be borrowed out of a number or a plain record.
+        if !can_lend(self.p, e.ty) {
+            return Origins::new();
+        }
+        if let Some(p) = place_of(e) {
+            return self.place_origins(&p);
+        }
+        match &e.kind {
+            ExprKind::Temp(x) => self.borrow_of(x),
+            _ => [Origin::Temp].into_iter().collect(),
+        }
+    }
+
+    /// The origins of a value of a scoped type.
+    fn value(&self, e: &Expr) -> Origins {
+        let mut o = Origins::new();
+        if !self.scoped(e.ty) {
+            return o;
+        }
+        if let Some(p) = place_of(e) {
+            return self.read_place(&p);
+        }
+        match &e.kind {
+            ExprKind::Str(_) => {
+                o.insert(Origin::Static);
+            }
+            ExprKind::Move(p) | ExprKind::Take(p) => return self.read_place(p),
+            ExprKind::Temp(x) | ExprKind::Deref(x) | ExprKind::Index(x, _) => return self.value(x),
+            ExprKind::Field(x, i) => {
+                if self.static_ref(x.ty, *i) {
+                    o.insert(Origin::Static);
+                } else {
+                    return self.value(x);
+                }
+            }
+            ExprKind::Slice { base, .. } => return self.borrow_of(base),
+            ExprKind::Intrinsic(_, args) => {
+                for a in args {
+                    o.extend(self.arg(a));
+                }
+            }
+            ExprKind::Call(target, args) => {
+                let callee = &self.p.fns[*target];
+                let has_self = callee.params.first().is_some_and(|&id| callee.locals[id].name == "self");
+                for (k, a) in args.iter().enumerate() {
+                    if has_self && k > 0 {
+                        break;
+                    }
+                    o.extend(self.arg(a));
+                }
+            }
+            ExprKind::Struct(_, fs) | ExprKind::Variant(_, _, fs) => {
+                for (_, x) in fs {
+                    o.extend(self.value(x));
+                }
+            }
+            ExprKind::Tuple(xs) | ExprKind::Array(xs) => {
+                for x in xs {
+                    o.extend(self.value(x));
+                }
+            }
+            ExprKind::Repeat(x, _) => return self.value(x),
+            ExprKind::If(_, t, el) => {
+                o.extend(self.block_value(t));
+                if let Some(el) = el {
+                    o.extend(self.block_value(el));
+                }
+            }
+            ExprKind::Block(b) => return self.block_value(b),
+            ExprKind::Match { arms, .. } => {
+                for a in arms {
+                    o.extend(self.value(&a.body));
+                }
+            }
+            ExprKind::Loop(id, b) => collect_breaks(self, *id, b, &mut o),
+            _ => {}
+        }
+        o
+    }
+
+    fn arg(&self, a: &CallArg) -> Origins {
+        match a {
+            CallArg::Borrow(v) => self.borrow_of(v),
+            CallArg::Take(v) => self.value(v),
+            CallArg::Mut(p, _) => self.place_origins(p),
+            CallArg::MutView(_, p, _) => self.place_origins(p),
+        }
+    }
+
+    /// The origins of the value read from a place of a scoped type.
+    fn read_place(&self, p: &Place) -> Origins {
+        let mut o = Origins::new();
+        match p.root {
+            Root::Static(_) => {
+                o.insert(Origin::Static);
+            }
+            Root::Local(id) => {
+                // A `ref(static) str` field of a non-scoped value.
+                let mut t = self.f.locals[id].ty;
+                for pr in &p.path {
+                    if let Proj::Field(i) = pr {
+                        if self.static_ref(t, *i) {
+                            o.insert(Origin::Static);
+                            return o;
+                        }
+                    }
+                    t = self.p.proj_ty(t, pr);
+                }
+                if self.scoped(self.f.locals[id].ty) {
+                    o.extend(self.origins[id].iter().copied());
+                } else {
+                    // A scoped part of a non-scoped value: only through a
+                    // reference or element of a borrowed container.
+                    o.extend(self.place_origins(p));
+                }
+            }
+        }
+        o
+    }
+
+    fn static_ref(&self, t: Ty, i: u32) -> bool {
+        match t {
+            Ty::Struct(s) => self.p.structs[s as usize].fields.get(i as usize).is_some_and(|f| f.static_ref),
+            _ => false,
+        }
+    }
+
+    fn block_value(&self, b: &Block) -> Origins {
+        b.tail.as_ref().map(|t| self.value(t)).unwrap_or_default()
+    }
+
+    // ------------------------------------------------------------- walk
+
+    fn block(&mut self, b: &Block, depth: u32) {
+        for s in &b.stmts {
+            self.stmt(s, depth);
+        }
+        if let Some(t) = &b.tail {
+            self.expr(t, depth);
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt, depth: u32) {
+        match s {
+            Stmt::Let(id, init) => {
+                self.depth[*id] = depth;
+                if let Some(e) = init {
+                    self.expr(e, depth);
+                    if self.scoped(e.ty) {
+                        let o = self.value(e);
+                        self.stored(&o, *id, e.loc.span);
+                        self.add(*id, &o);
+                    }
+                }
+            }
+            Stmt::LetRef(id, p) => {
+                self.depth[*id] = depth;
+                self.alias[*id] = true;
+                let o = self.place_origins(p);
+                self.add(*id, &o);
+                p.for_each_index(&mut |i| self.expr(i, depth));
+            }
+            Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
+                self.expr(e, depth);
+                p.for_each_index(&mut |i| self.expr(i, depth));
+                if !self.scoped(e.ty) {
+                    return;
+                }
+                let o = self.value(e);
+                self.check_static_field(p, &o, e.loc.span);
+                if let Root::Local(id) = p.root {
+                    match self.f.locals[id].kind {
+                        LocalKind::Param(ParamMode::Mut) => {
+                            if o.iter().any(|x| !matches!(x, Origin::Static)) {
+                                let name = self.f.locals[id].name.clone();
+                                self.error(
+                                    "E0610",
+                                    e.loc.span,
+                                    format!("this borrow is stored in `{}`, which outlives the call", name),
+                                    "a `mut` parameter belongs to the caller; it can only hold borrows of static data",
+                                );
+                            }
+                        }
+                        _ => {
+                            self.stored(&o, id, e.loc.span);
+                            if self.alias[id] {
+                                // Through a `mut ref`: the named place.
+                            } else {
+                                self.add(id, &o);
+                            }
+                        }
+                    }
+                }
+            }
+            Stmt::Expr(e) => self.expr(e, depth),
+            Stmt::Defer(b) => self.block(b, depth + 1),
+        }
+    }
+
+    /// A borrow with origins `o` is stored in local `target`.
+    fn stored(&mut self, o: &Origins, target: LocalId, span: Span) {
+        if o.contains(&Origin::Temp) {
+            self.error(
+                "E0614",
+                span,
+                "this borrows a temporary value, which is destroyed at the end of the statement".into(),
+                "store the value in a binding first, and borrow from that binding",
+            );
+            return;
+        }
+        for x in o {
+            if let Origin::Local(src) = x {
+                if self.depth[*src] > self.depth[target] {
+                    let (s, t) = (self.f.locals[*src].name.clone(), self.f.locals[target].name.clone());
+                    self.error(
+                        "E0614",
+                        span,
+                        format!("`{}` borrows from `{}`, which is destroyed before `{}`", t, s, t),
+                        "declare the borrowed value in the same block as the binding, or earlier",
+                    );
+                    return;
+                }
+            }
+        }
+    }
+
+    fn check_static_field(&mut self, p: &Place, o: &Origins, span: Span) {
+        let Root::Local(id) = p.root else { return };
+        let mut t = self.f.locals[id].ty;
+        for pr in &p.path {
+            if let Proj::Field(i) = pr {
+                if self.static_ref(t, *i) && o.iter().any(|x| *x != Origin::Static) {
+                    self.static_field_error(span);
+                    return;
+                }
+            }
+            t = self.p.proj_ty(t, pr);
+        }
+    }
+
+    fn static_field_error(&mut self, span: Span) {
+        self.error(
+            "E0611",
+            span,
+            "a `ref(static) str` field can only hold a string literal or a static".into(),
+            "declare the type `scoped` to hold borrowed strings, or store an owned `String`",
+        );
+    }
+
+    fn check_return(&mut self, v: &Expr, span: Span) {
+        if !self.scoped(self.f.ret) {
+            return;
+        }
+        let o = self.value(v);
+        let has_self = self.f.params.first().is_some_and(|&id| self.f.locals[id].name == "self");
+        for x in &o {
+            let bad = match x {
+                Origin::Static => None,
+                Origin::Param(p) => {
+                    let pl = &self.f.locals[*p];
+                    let allowed = if has_self {
+                        pl.name == "self"
+                    } else {
+                        matches!(pl.kind, LocalKind::Param(ParamMode::Borrow | ParamMode::Mut))
+                            || self.scoped(pl.ty)
+                    };
+                    (!allowed).then(|| {
+                        (
+                            format!("this returns a borrow of the parameter `{}`", pl.name),
+                            "a method's returned borrow derives from `self` only ([own.ref.return])"
+                                .to_string(),
+                        )
+                    })
+                }
+                Origin::Local(l) => {
+                    let pl = &self.f.locals[*l];
+                    if matches!(pl.kind, LocalKind::Param(ParamMode::Take)) && !has_self {
+                        // A `take` parameter of a scoped type passes its
+                        // borrow along.
+                        if self.scoped(pl.ty) {
+                            None
+                        } else {
+                            Some((
+                                format!("this returns a borrow of `{}`, which the function owns", pl.name),
+                                "the parameter is destroyed when the function returns; return an owned value"
+                                    .into(),
+                            ))
+                        }
+                    } else {
+                        Some((
+                            format!("this returns a borrow of the local `{}`", pl.name),
+                            "the local is destroyed when the function returns; return an owned value such as a `String`".into(),
+                        ))
+                    }
+                }
+                Origin::Temp => Some((
+                    "this returns a borrow of a temporary value".into(),
+                    "the temporary is destroyed when the function returns; return an owned value".into(),
+                )),
+            };
+            if let Some((msg, help)) = bad {
+                self.error("E0613", span, msg, &help);
+                return;
+            }
+        }
+    }
+
+    fn expr(&mut self, e: &Expr, depth: u32) {
+        match &e.kind {
+            ExprKind::Return(Some(v)) => {
+                self.expr(v, depth);
+                if self.report {
+                    self.check_return(v, v.loc.span);
+                }
+                return;
+            }
+            ExprKind::Struct(sid, fs) => {
+                for (i, x) in fs {
+                    if self.p.structs[*sid as usize].fields[*i as usize].static_ref
+                        && self.value(x).iter().any(|o| *o != Origin::Static)
+                    {
+                        self.static_field_error(x.loc.span);
+                    }
+                }
+            }
+            ExprKind::Is(x, pat, moves) => self.bind_pat(x, pat, *moves, depth),
+            ExprKind::Match { scrutinee, arms, moves } => {
+                for a in arms {
+                    self.bind_pat(scrutinee, &a.pat, *moves, depth + 1);
+                }
+            }
+            ExprKind::ForEach { var, index, src, body, .. } => {
+                self.depth[*var] = depth + 1;
+                if let Some(i) = index {
+                    self.depth[*i] = depth + 1;
+                }
+                let o = match src {
+                    IterSrc::Elems(p, _) => {
+                        self.alias[*var] = true;
+                        let mut o = self.place_origins(p);
+                        o.extend(self.read_place(p));
+                        o
+                    }
+                    IterSrc::Lines(x) | IterSrc::Split(x, _) => self.value(x),
+                    _ => Origins::new(),
+                };
+                self.add(*var, &o);
+                self.block(body, depth + 1);
+                src.for_each_expr(&mut |x| self.expr(x, depth));
+                return;
+            }
+            ExprKind::If(c, t, el) => {
+                self.expr(c, depth);
+                self.block(t, depth + 1);
+                if let Some(el) = el {
+                    self.block(el, depth + 1);
+                }
+                return;
+            }
+            ExprKind::Block(b) | ExprKind::Loop(_, b) => {
+                self.block(b, depth + 1);
+                return;
+            }
+            ExprKind::While(_, c, b) => {
+                self.expr(c, depth);
+                self.block(b, depth + 1);
+                return;
+            }
+            ExprKind::For { var, start, end, body, .. } => {
+                self.depth[*var] = depth + 1;
+                self.expr(start, depth);
+                self.expr(end, depth);
+                self.block(body, depth + 1);
+                return;
+            }
+            _ => {}
+        }
+        e.for_each_child(&mut |c| self.expr(c, depth));
+    }
+
+    /// Pattern bindings take the origins of the matched value; bindings
+    /// that borrow parts of a place stand for that place.
+    fn bind_pat(&mut self, x: &Expr, pat: &crate::ir::Pat, moves: bool, depth: u32) {
+        let mut binds = Vec::new();
+        crate::flow::pat_binds(pat, &mut Vec::new(), &mut binds);
+        let place = place_of(x);
+        let mut o = if self.scoped(x.ty) { self.value(x) } else { Origins::new() };
+        if let (Some(p), false) = (&place, moves) {
+            o.extend(self.place_origins(p));
+        }
+        for (id, _) in binds {
+            self.depth[id] = depth;
+            if place.is_some() && !moves && !self.p.is_copy(self.f.locals[id].ty) {
+                self.alias[id] = true;
+            }
+            if self.scoped(self.f.locals[id].ty) || self.alias[id] {
+                self.add(id, &o);
+            }
+        }
+    }
+}
+
+fn collect_breaks(a: &Analyzer, id: usize, b: &Block, o: &mut Origins) {
+    fn walk(a: &Analyzer, id: usize, e: &Expr, o: &mut Origins) {
+        if let ExprKind::Break(l, Some(v)) = &e.kind {
+            if *l == id {
+                o.extend(a.value(v));
+            }
+        }
+        e.for_each_child(&mut |c| walk(a, id, c, o));
+    }
+    b.for_each_expr(&mut |e| walk(a, id, e, o));
+}
+
+/// Whether a borrow of a value of `t` can produce a scoped value (a view
+/// of a string, array or boxed value inside it).
+fn can_lend(p: &Program, t: Ty) -> bool {
+    fn go(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(&t) {
+            return false;
+        }
+        seen.push(t);
+        match t {
+            Ty::String | Ty::Array(_) | Ty::Boxed(_) => true,
+            Ty::Struct(s) => p.structs[s as usize].fields.iter().any(|f| go(p, f.ty, seen)),
+            Ty::Tuple(id) => p.tuples[id as usize].iter().any(|&e| go(p, e, seen)),
+            Ty::Enum(e) => {
+                p.enums[e as usize].variants.iter().any(|v| v.fields.iter().any(|f| go(p, f.ty, seen)))
+            }
+            _ => false,
+        }
+    }
+    go(p, t, &mut Vec::new())
+}
+
+/// Whether values of `t` borrow ([own.scoped.types]).
+pub fn is_scoped(p: &Program, t: Ty) -> bool {
+    match t {
+        Ty::Str | Ty::Slice(_) => true,
+        Ty::Struct(s) => p.structs[s as usize].scoped,
+        Ty::Enum(e) => {
+            let def = &p.enums[e as usize];
+            def.scoped
+                || def.generic.is_some()
+                    && def.variants.iter().any(|v| v.fields.iter().any(|f| is_scoped(p, f.ty)))
+        }
+        Ty::Tuple(id) => p.tuples[id as usize].iter().any(|&e| is_scoped(p, e)),
+        Ty::Array(a) => is_scoped(p, p.arrays[a as usize].0),
+        _ => false,
+    }
+}

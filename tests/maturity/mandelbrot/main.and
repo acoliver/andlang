@@ -1,0 +1,46 @@
+// spec: types.string, std.modules, types.float
+// since: v0.06
+// stdout-file: expected.out
+// stderr: black pixels: 86928\n
+// Maturity program `mandelbrot` (bench): renders the Mandelbrot set as a
+// plain PBM image (format P1) on stdout, one `String` per row. The time is
+// dominated by the float escape loop.
+const SIZE: i32 = 480
+const MAX_ITER: i32 = 1000
+
+fn inside(cr: f64, ci: f64) -> bool {
+    var zr = 0.0
+    var zi = 0.0
+    for _ in 0..MAX_ITER {
+        const tr = zr * zr - zi * zi + cr
+        const ti = 2.0 * zr * zi + ci
+        zr = tr
+        zi = ti
+        if zr * zr + zi * zi > 4.0 {
+            return false
+        }
+    }
+    true
+}
+
+fn main() {
+    println("P1")
+    println("{SIZE} {SIZE}")
+    const n = SIZE as f64
+    var black = 0
+    for y in 0..SIZE {
+        var row = String.with_capacity(SIZE as! usize)
+        const ci = 2.0 * (y as f64) / n - 1.0
+        for x in 0..SIZE {
+            const cr = 2.0 * (x as f64) / n - 1.5
+            if inside(cr, ci) {
+                row.push('1')
+                black += 1
+            } else {
+                row.push('0')
+            }
+        }
+        println(row)
+    }
+    eprintln("black pixels: {black}")
+}

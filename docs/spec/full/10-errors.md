@@ -75,6 +75,12 @@ The messages of the built-in panics are:
 | `x.expect(msg)` on `None` | `msg` |
 | `x.expect(msg)` on `Err(e)` | `msg: E` |
 | `xs[i]`, `s.byte_at(i)` out of range | `index out of bounds: the len is L but the index is I` |
+| `xs[a..b]` with `b > len` | `range end index B out of range for slice of length L` |
+| `xs[a..]` with `a > len` | `range start index A out of range for slice of length L` |
+| `xs[a..b]` with `a > b` | `slice index starts at A but ends at B` |
+| `s[a..b]`, `s.truncate(n)` off a character boundary | `byte index I is not a char boundary` |
+| `x.abs()` on `MIN`, `x.pow(e)` overflowing | `attempt to negate with overflow`, `attempt to multiply with overflow` |
+| `c.to_digit(r)` with `r` outside 2..=36 | `to_digit: radix must be between 2 and 36` |
 
 Here `a` and `b` are the source text of the arguments, and A, B and E are
 the values formatted with `Debug` (strings in quotes, with `\"`, `\\`,

@@ -1,0 +1,12 @@
+// spec: types.slice, expr.range, err.panic
+// since: v0.06
+// exit: 101
+// stdout: before\n
+// stderr: panic: slice index starts at 2 but ends at 1\n  at slice_order.and:10:15\n
+fn main() {
+    println("before")
+    const xs = [1, 2, 3]
+    var a: usize = 2
+    const s = xs[a..1]
+    println("{s.len()}")
+}

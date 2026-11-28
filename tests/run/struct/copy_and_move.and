@@ -8,7 +8,7 @@ copy struct P {
     y: i32,
 }
 
-struct Box2 {
+scoped struct Box2 {
     a: P,
     b: P,
     label: str,

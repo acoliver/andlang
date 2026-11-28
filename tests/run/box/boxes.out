@@ -1,0 +1,7 @@
+box 3 -4 norm 7
+after 11 -3
+unboxed 11 0
+4 -> 3 -> 2 -> 1 -> nil
+sum 10
+tree total 10
+nested 7

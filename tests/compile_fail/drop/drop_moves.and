@@ -1,0 +1,34 @@
+// spec: own.move, own.drop, mem.box, types.array
+// since: v0.06
+// expect-error: E0532 at 27:15
+// expect-error: E0530 at 29:19
+// expect-error: E0530 at 31:20
+// expect-error: E0530 at 32:15
+// no-other-diagnostics
+// Moves the drop rules forbid: a part out of a value whose type implements
+// `Drop`, an element out of an array, the contents out of a box, and a
+// non-copy part out of a temporary array.
+struct N { id: i32 }
+
+struct Guard { inner: N }
+
+impl Drop for Guard {
+    fn drop(mut self) {
+        println("guard {self.inner.id}")
+    }
+}
+
+fn make() -> [N; 2] {
+    [N { id: 1 }, N { id: 2 }]
+}
+
+fn main() {
+    const g = Guard { inner: N { id: 1 } }
+    const n = g.inner                    // E0532 Guard implements Drop
+    const arr = [N { id: 2 }, N { id: 3 }]
+    const first = arr[0]                 // E0530 element reached through an index
+    const b = Box.new(N { id: 4 })
+    const inside = b.get()               // E0530 inside a Box
+    const t = make()[1]                  // E0530 element of a temporary array
+    println("{n.id} {first.id} {inside.id} {t.id}")
+}

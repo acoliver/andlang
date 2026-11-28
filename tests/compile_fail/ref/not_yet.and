@@ -1,0 +1,19 @@
+// spec: own.ref.return, expr.loop, own.ref
+// since: v0.06
+// expect-error: E0200 at 10:22
+// expect-error: E0200 at 16:19
+// no-other-diagnostics
+// Valid forms stage0 does not support yet (E0200): `ref` return types and
+// consuming `for` loops (which need the iteration protocol of v0.07).
+struct P { x: i32 }
+
+fn first(xs: [P]) -> ref P {
+    xs[0]
+}
+
+fn main() {
+    const ps = [P { x: 1 }]
+    for p in take ps {
+        println("{p.x}")
+    }
+}

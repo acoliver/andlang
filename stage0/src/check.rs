@@ -19,6 +19,9 @@ use crate::ir::{
 use crate::source::{SourceFile, Span};
 use std::collections::HashMap;
 
+#[path = "check_data.rs"]
+mod data;
+
 pub fn check(
     file: &ast::File,
     src: &SourceFile,
@@ -40,6 +43,12 @@ pub fn check(
         tuple_ids: HashMap::new(),
         enums: Vec::new(),
         enum_ids: HashMap::new(),
+        arrays: Vec::new(),
+        array_ids: HashMap::new(),
+        slices: Vec::new(),
+        slice_ids: HashMap::new(),
+        boxes: Vec::new(),
+        box_ids: HashMap::new(),
         diags: Diagnostics::default(),
     };
 
@@ -82,6 +91,7 @@ pub fn check(
                     fields: Vec::new(),
                     methods: HashMap::new(),
                     defaults: Vec::new(),
+                    drop_fn: None,
                 });
                 Item::Struct(g.structs.len() as u32 - 1)
             }
@@ -101,6 +111,7 @@ pub fn check(
                     variants: Vec::new(),
                     methods: HashMap::new(),
                     tag_state: Vec::new(),
+                    drop_fn: None,
                 });
                 Item::Enum(g.enums.len() as u32 - 1)
             }
@@ -125,19 +136,26 @@ pub fn check(
                         ));
                         continue;
                     }
-                    let ty = g.resolve_type(&f.ty, self_ty);
+                    let (ty, static_ref) = g.field_type(&f.ty, self_ty);
                     fields.push(FieldInfo {
                         name: f.name.name.clone(),
                         ty,
                         span: f.name.span,
                         default: f.default.as_ref(),
+                        static_ref,
                     });
                 }
             }
             ast::StructKind::Tuple(ts) => {
                 for (i, t) in ts.iter().enumerate() {
-                    let ty = g.resolve_type(t, self_ty);
-                    fields.push(FieldInfo { name: i.to_string(), ty, span: t.span(), default: None });
+                    let (ty, static_ref) = g.field_type(t, self_ty);
+                    fields.push(FieldInfo {
+                        name: i.to_string(),
+                        ty,
+                        span: t.span(),
+                        default: None,
+                        static_ref,
+                    });
                 }
             }
             ast::StructKind::Unit => {}
@@ -145,8 +163,12 @@ pub fn check(
         g.structs[sid].defaults = fields.iter().map(|_| ConstState::Pending).collect();
         g.structs[sid].fields = fields;
     }
+    // Field types may create `Option`/`Result` instances, which have no
+    // declaration to resolve.
     for eid in 0..g.enums.len() {
-        g.resolve_enum(eid);
+        if g.enums[eid].decl.is_some() {
+            g.resolve_enum(eid);
+        }
     }
     for sid in 0..g.structs.len() {
         let decl = g.structs[sid].decl;
@@ -233,6 +255,40 @@ pub fn check(
         }
     }
 
+    // Borrows only in scoped types ([own.ref.where], [own.scoped]).
+    for sid in 0..g.structs.len() {
+        let decl = g.structs[sid].decl;
+        if decl.scoped {
+            continue;
+        }
+        for i in 0..g.structs[sid].fields.len() {
+            let f = &g.structs[sid].fields[i];
+            if f.static_ref || !g.is_scoped(f.ty) {
+                continue;
+            }
+            let (span, fname, tname) = (f.span, f.name.clone(), g.ty_name(f.ty));
+            g.diags.push(not_scoped_field(span, "struct", &decl.name.name, &fname, &tname));
+        }
+    }
+    for eid in 0..g.enums.len() {
+        let Some(decl) = g.enums[eid].decl else { continue };
+        if decl.scoped {
+            continue;
+        }
+        for v in 0..g.enums[eid].variants.len() {
+            for f in 0..g.enums[eid].variants[v].fields.len() {
+                let field = &g.enums[eid].variants[v].fields[f];
+                if field.static_ref || !g.is_scoped(field.ty) {
+                    continue;
+                }
+                let fname = field.name.clone().unwrap_or_else(|| f.to_string());
+                let (span, tname) = (field.span, g.ty_name(field.ty));
+                let vname = format!("{}.{}", decl.name.name, g.enums[eid].variants[v].name);
+                g.diags.push(not_scoped_field(span, "enum variant", &vname, &fname, &tname));
+            }
+        }
+    }
+
     // Inherent impl blocks: methods and associated functions.
     for item in &file.items {
         let ItemKind::Impl(imp) = &item.kind else { continue };
@@ -259,6 +315,10 @@ pub fn check(
                 continue;
             }
         };
+        if imp.trait_name.is_some() {
+            g.drop_impl(imp, owner);
+            continue;
+        }
         for f in &imp.fns {
             let tname = g.ty_name(owner);
             let is_variant = match owner {
@@ -404,8 +464,14 @@ pub fn check(
         .map(|s| ir::StructDef {
             name: s.decl.name.name.clone(),
             copy: s.decl.copy,
+            scoped: s.decl.scoped,
+            drop_fn: s.drop_fn,
             tuple: matches!(s.decl.kind, ast::StructKind::Tuple(_)),
-            fields: s.fields.iter().map(|f| ir::FieldDef { name: f.name.clone(), ty: f.ty }).collect(),
+            fields: s
+                .fields
+                .iter()
+                .map(|f| ir::FieldDef { name: f.name.clone(), ty: f.ty, static_ref: f.static_ref })
+                .collect(),
         })
         .collect();
     let statics = (0..g.statics.len())
@@ -421,6 +487,8 @@ pub fn check(
             ir::EnumDef {
                 name: g.ty_name(Ty::Enum(e as u32)),
                 copy: concrete && g.is_copy(Ty::Enum(e as u32)),
+                scoped: concrete && g.is_scoped(Ty::Enum(e as u32)),
+                drop_fn: info.drop_fn,
                 tag_ty: info.tag_ty,
                 variants: info
                     .variants
@@ -435,6 +503,7 @@ pub fn check(
                             .map(|(i, f)| ir::FieldDef {
                                 name: f.name.clone().unwrap_or_else(|| i.to_string()),
                                 ty: f.ty,
+                                static_ref: f.static_ref,
                             })
                             .collect(),
                     })
@@ -453,6 +522,9 @@ pub fn check(
         tuples: g.tuples,
         enums,
         statics,
+        arrays: g.arrays,
+        slices: g.slices,
+        boxes: g.boxes,
     };
     (Some(program), g.diags)
 }
@@ -493,6 +565,8 @@ struct VFieldInfo {
     name: Option<String>,
     ty: Ty,
     span: Span,
+    /// Declared `ref(static) str`.
+    static_ref: bool,
 }
 
 struct VariantInfo<'a> {
@@ -516,6 +590,8 @@ struct EnumInfo<'a> {
     variants: Vec<VariantInfo<'a>>,
     methods: HashMap<String, usize>,
     tag_state: Vec<ConstState>,
+    /// The `Drop.drop` implementation (index in `fns`).
+    drop_fn: Option<usize>,
 }
 
 struct FieldInfo<'a> {
@@ -523,6 +599,8 @@ struct FieldInfo<'a> {
     ty: Ty,
     span: Span,
     default: Option<&'a ast::Expr>,
+    /// Declared `ref(static) str`.
+    static_ref: bool,
 }
 
 struct StructInfo<'a> {
@@ -532,6 +610,8 @@ struct StructInfo<'a> {
     methods: HashMap<String, usize>,
     /// Evaluation state of each field default.
     defaults: Vec<ConstState>,
+    /// The `Drop.drop` implementation (index in `fns`).
+    drop_fn: Option<usize>,
 }
 
 enum ConstState {
@@ -559,6 +639,13 @@ struct Globals<'a> {
     enums: Vec<EnumInfo<'a>>,
     /// Interned `Option`/`Result` instances.
     enum_ids: HashMap<(ir::Generic, Vec<Ty>), u32>,
+    /// Interned `[T; N]`, `[T]` and `Box[T]` types (like tuples).
+    arrays: Vec<(Ty, u64)>,
+    array_ids: HashMap<(Ty, u64), u32>,
+    slices: Vec<Ty>,
+    slice_ids: HashMap<Ty, u32>,
+    boxes: Vec<Ty>,
+    box_ids: HashMap<Ty, u32>,
     diags: Diagnostics,
 }
 
@@ -583,7 +670,7 @@ impl<'a> Globals<'a> {
             span: Span::new(0, 0),
             fields: fields
                 .into_iter()
-                .map(|ty| VFieldInfo { name: None, ty, span: Span::new(0, 0) })
+                .map(|ty| VFieldInfo { name: None, ty, span: Span::new(0, 0), static_ref: false })
                 .collect(),
             tag,
             tag_expr: None,
@@ -603,6 +690,7 @@ impl<'a> Globals<'a> {
             variants,
             methods: HashMap::new(),
             tag_state: Vec::new(),
+            drop_fn: None,
         });
         self.enum_ids.insert((g, args), id);
         Ty::Enum(id)
@@ -613,6 +701,9 @@ impl<'a> Globals<'a> {
         match t {
             Ty::Infer(_) | Ty::Error => false,
             Ty::Tuple(id) => self.tuples[id as usize].iter().all(|&e| self.concrete(e)),
+            Ty::Array(a) => self.concrete(self.arrays[a as usize].0),
+            Ty::Slice(s) => self.concrete(self.slices[s as usize]),
+            Ty::Boxed(b) => self.concrete(self.boxes[b as usize]),
             Ty::Enum(e) => self.enums[e as usize]
                 .generic
                 .as_ref()
@@ -685,9 +776,14 @@ impl<'a> Globals<'a> {
                         continue;
                     }
                 }
-                let ty = self.resolve_type(&f.ty, self_ty);
+                let (ty, static_ref) = self.field_type(&f.ty, self_ty);
                 let span = f.name.as_ref().map(|n| n.span).unwrap_or(f.ty.span());
-                fields.push(VFieldInfo { name: f.name.as_ref().map(|n| n.name.clone()), ty, span });
+                fields.push(VFieldInfo {
+                    name: f.name.as_ref().map(|n| n.name.clone()),
+                    ty,
+                    span,
+                    static_ref,
+                });
             }
             variants.push(VariantInfo {
                 name: v.name.name.clone(),
@@ -766,6 +862,121 @@ impl<'a> Globals<'a> {
         }
     }
 
+    fn intern_array(&mut self, elem: Ty, n: u64) -> Ty {
+        if let Some(&id) = self.array_ids.get(&(elem, n)) {
+            return Ty::Array(id);
+        }
+        let id = self.arrays.len() as u32;
+        self.arrays.push((elem, n));
+        self.array_ids.insert((elem, n), id);
+        Ty::Array(id)
+    }
+
+    fn intern_slice(&mut self, elem: Ty) -> Ty {
+        if let Some(&id) = self.slice_ids.get(&elem) {
+            return Ty::Slice(id);
+        }
+        let id = self.slices.len() as u32;
+        self.slices.push(elem);
+        self.slice_ids.insert(elem, id);
+        Ty::Slice(id)
+    }
+
+    fn intern_box(&mut self, inner: Ty) -> Ty {
+        if let Some(&id) = self.box_ids.get(&inner) {
+            return Ty::Boxed(id);
+        }
+        let id = self.boxes.len() as u32;
+        self.boxes.push(inner);
+        self.box_ids.insert(inner, id);
+        Ty::Boxed(id)
+    }
+
+    /// Whether values of `t` hold borrows ([own.scoped.types]).
+    fn is_scoped(&self, t: Ty) -> bool {
+        match t {
+            Ty::Str | Ty::Slice(_) => true,
+            Ty::Struct(s) => self.structs[s as usize].decl.scoped,
+            Ty::Enum(e) => match &self.enums[e as usize].generic {
+                Some((_, args)) => args.iter().any(|&a| self.is_scoped(a)),
+                None => self.enums[e as usize].decl.is_some_and(|d| d.scoped),
+            },
+            Ty::Tuple(id) => self.tuples[id as usize].iter().any(|&e| self.is_scoped(e)),
+            Ty::Array(a) => self.is_scoped(self.arrays[a as usize].0),
+            _ => false,
+        }
+    }
+
+    /// The type of a struct field or variant payload field, and whether it
+    /// is declared `ref(static) str`.
+    fn field_type(&mut self, t: &ast::TypeExpr, self_ty: Option<Ty>) -> (Ty, bool) {
+        if let ast::TypeExpr::StaticRef(inner, span) = t {
+            let ty = self.resolve_type(inner, self_ty);
+            if !matches!(ty, Ty::Str | Ty::Error) {
+                self.diags.push(Diagnostic::error(
+                    "E0200",
+                    *span,
+                    "only `ref(static) str` is supported as a static borrow by stage0",
+                ));
+                return (Ty::Error, false);
+            }
+            return (ty, true);
+        }
+        (self.resolve_type(t, self_ty), false)
+    }
+
+    /// `impl Drop for T { fn drop(mut self) { ... } }` ([own.drop]).
+    fn drop_impl(&mut self, imp: &'a ast::ImplDecl, owner: Ty) {
+        let tname = self.ty_name(owner);
+        let ok = imp.fns.len() == 1
+            && imp.fns[0].name.name == "drop"
+            && imp.fns[0].params.is_empty()
+            && imp.fns[0].ret.is_none()
+            && matches!(imp.fns[0].self_param, Some((ParamMode::Mut, _)));
+        if !ok {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0401",
+                    imp.ty.span,
+                    format!("`impl Drop for {}` must define exactly `fn drop(mut self)`", tname),
+                )
+                .with_help("`drop` takes `mut self` and returns nothing"),
+            );
+            return;
+        }
+        let (copy, existing) = match owner {
+            Ty::Struct(s) => (self.structs[s as usize].decl.copy, self.structs[s as usize].drop_fn),
+            Ty::Enum(e) => (self.enums[e as usize].copy, self.enums[e as usize].drop_fn),
+            _ => unreachable!(),
+        };
+        if copy {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0502",
+                    imp.ty.span,
+                    format!("`{}` is a `copy` type, so it cannot implement `Drop`", tname),
+                )
+                .with_help("copy types are duplicated bit for bit and have no destructor; remove `copy`"),
+            );
+            return;
+        }
+        if existing.is_some() {
+            self.diags.push(Diagnostic::error(
+                "E0301",
+                imp.ty.span,
+                format!("`Drop` is implemented more than once for `{}`", tname),
+            ));
+            return;
+        }
+        self.fns.push(FnInfo { decl: &imp.fns[0], owner: Some(owner) });
+        let idx = self.fns.len() - 1;
+        match owner {
+            Ty::Struct(s) => self.structs[s as usize].drop_fn = Some(idx),
+            Ty::Enum(e) => self.enums[e as usize].drop_fn = Some(idx),
+            _ => unreachable!(),
+        }
+    }
+
     fn intern_tuple(&mut self, elems: Vec<Ty>) -> Ty {
         if let Some(&id) = self.tuple_ids.get(&elems) {
             return Ty::Tuple(id);
@@ -784,6 +995,8 @@ impl<'a> Globals<'a> {
                 None => self.enums[e as usize].copy,
             },
             Ty::Tuple(t) => self.tuples[t as usize].iter().all(|&e| self.is_copy(e)),
+            Ty::Array(a) => self.is_copy(self.arrays[a as usize].0),
+            Ty::String | Ty::Boxed(_) => false,
             _ => true,
         }
     }
@@ -802,6 +1015,12 @@ impl<'a> Globals<'a> {
                 let elems: Vec<String> = self.tuples[t as usize].iter().map(|&e| self.ty_name(e)).collect();
                 format!("({})", elems.join(", "))
             }
+            Ty::Array(a) => {
+                let (e, n) = self.arrays[a as usize];
+                format!("[{}; {}]", self.ty_name(e), n)
+            }
+            Ty::Slice(s) => format!("[{}]", self.ty_name(self.slices[s as usize])),
+            Ty::Boxed(b) => format!("Box[{}]", self.ty_name(self.boxes[b as usize])),
             t => t.name().to_string(),
         }
     }
@@ -815,6 +1034,8 @@ impl<'a> Globals<'a> {
                 self.enums[e as usize].variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty)).collect()
             }
             Ty::Tuple(id) => self.tuples[id as usize].clone(),
+            // Elements are stored inline; a box or a slice is a pointer.
+            Ty::Array(a) => vec![self.arrays[a as usize].0],
             _ => return false,
         };
         if seen.contains(&t) {
@@ -827,6 +1048,80 @@ impl<'a> Globals<'a> {
     fn resolve_type(&mut self, t: &ast::TypeExpr, self_ty: Option<Ty>) -> Ty {
         match t {
             ast::TypeExpr::Unit(_) => Ty::Unit,
+            ast::TypeExpr::Array(elem, len, span) => {
+                let e = self.resolve_type(elem, self_ty);
+                let n = match len {
+                    ast::ArrayLen::Lit(n) => *n,
+                    ast::ArrayLen::Name(id) => match self.items.get(&id.name).copied() {
+                        Some(Item::Const(i)) => match self.eval_const(i) {
+                            Some((Ty::Int(_), Value::Int(v))) if v >= 0 && v <= u32::MAX as i128 => v as u64,
+                            Some((Ty::Int(_), Value::Int(_))) => {
+                                self.diags.push(Diagnostic::error(
+                                    "E0105",
+                                    id.span,
+                                    format!("the array length `{}` is out of range", id.name),
+                                ));
+                                return Ty::Error;
+                            }
+                            None => return Ty::Error,
+                            Some((t, _)) => {
+                                let msg = format!(
+                                    "an array length must be an integer constant, but `{}` has type `{}`",
+                                    id.name,
+                                    self.ty_name(t)
+                                );
+                                self.diags.push(Diagnostic::error("E0401", id.span, msg));
+                                return Ty::Error;
+                            }
+                        },
+                        _ => {
+                            self.diags.push(Diagnostic::error(
+                                "E0305",
+                                id.span,
+                                format!("unknown constant `{}`", id.name),
+                            ));
+                            return Ty::Error;
+                        }
+                    },
+                    ast::ArrayLen::Other => return Ty::Error,
+                };
+                if n > u32::MAX as u64 {
+                    self.diags.push(Diagnostic::error("E0105", *span, "the array length is too large"));
+                    return Ty::Error;
+                }
+                if e == Ty::Error {
+                    return Ty::Error;
+                }
+                self.intern_array(e, n)
+            }
+            ast::TypeExpr::Slice(elem, _) => {
+                let e = self.resolve_type(elem, self_ty);
+                if e == Ty::Error {
+                    return Ty::Error;
+                }
+                self.intern_slice(e)
+            }
+            ast::TypeExpr::Ref(_, _, span) => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E0200",
+                        *span,
+                        "`ref` types (returning `ref T`) are not yet supported by stage0",
+                    )
+                    .with_help(
+                        "return a copy, an index, or a `str` / `[T]` view, which are borrows themselves",
+                    ),
+                );
+                Ty::Error
+            }
+            ast::TypeExpr::StaticRef(_, span) => {
+                self.diags.push(Diagnostic::error(
+                    "E0200",
+                    *span,
+                    "`ref(static) str` is only supported as the type of a struct or variant field by stage0",
+                ));
+                Ty::Error
+            }
             ast::TypeExpr::Optional(inner, _) => {
                 let t = self.resolve_type(inner, self_ty);
                 self.instance(ir::Generic::Option, vec![t])
@@ -834,6 +1129,23 @@ impl<'a> Globals<'a> {
             ast::TypeExpr::Generic(path, args, span) => {
                 let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
                 let tys: Vec<Ty> = args.iter().map(|a| self.resolve_type(a, self_ty)).collect();
+                if name.as_slice() == ["Box"] {
+                    if tys.len() != 1 {
+                        self.diags.push(Diagnostic::error("E0402", *span, "`Box` takes 1 type argument"));
+                        return Ty::Error;
+                    }
+                    if tys[0] == Ty::Error {
+                        return Ty::Error;
+                    }
+                    if self.is_scoped(tys[0]) {
+                        let msg = format!("`Box` cannot hold `{}`, which borrows", self.ty_name(tys[0]));
+                        self.diags.push(Diagnostic::error("E0611", *span, msg).with_help(
+                            "a box owns its contents and may outlive any borrow; box an owned type such as `String`",
+                        ));
+                        return Ty::Error;
+                    }
+                    return self.intern_box(tys[0]);
+                }
                 let (g, n) = match name.as_slice() {
                     ["Option"] => (ir::Generic::Option, 1),
                     ["Result"] => (ir::Generic::Result, 2),
@@ -900,11 +1212,13 @@ impl<'a> Globals<'a> {
                             ));
                             return Ty::Error;
                         }
-                        "String" | "char" => {
+                        "String" => return Ty::String,
+                        "char" => return Ty::Char,
+                        "Box" => {
                             self.diags.push(Diagnostic::error(
-                                "E0200",
+                                "E0402",
                                 *span,
-                                format!("the type `{}` is not yet supported by stage0", name),
+                                "`Box` needs a type argument: `Box[T]`",
                             ));
                             return Ty::Error;
                         }
@@ -1093,6 +1407,11 @@ struct FnChecker<'g, 'a> {
     /// Types of `None`-like values already reported as not inferred
     /// (E0404), so the local they initialize is not reported again.
     uninferred: Vec<Ty>,
+    /// Inside a `defer` block: the loop stack depth at its start (jumps to
+    /// outer loops, `return` and `?` are E0460).
+    defer_barrier: Option<usize>,
+    /// `mut ref` bindings of slice views: views that allow writing.
+    mut_views: Vec<LocalId>,
 }
 
 /// The names a pattern binds: name, local and type.
@@ -1188,6 +1507,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             self_ty: None,
             cond_names: Vec::new(),
             uninferred: Vec::new(),
+            defer_barrier: None,
+            mut_views: Vec::new(),
         }
     }
 
@@ -1274,6 +1595,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let (xs, ys) = (self.g.tuples[x as usize].clone(), self.g.tuples[y as usize].clone());
                 xs.len() == ys.len() && xs.iter().zip(&ys).all(|(&a, &b)| self.unify(a, b))
             }
+            (Ty::Array(x), Ty::Array(y)) => {
+                let ((ex, nx), (ey, ny)) = (self.g.arrays[x as usize], self.g.arrays[y as usize]);
+                nx == ny && self.unify(ex, ey)
+            }
+            (Ty::Slice(x), Ty::Slice(y)) => {
+                let (ex, ey) = (self.g.slices[x as usize], self.g.slices[y as usize]);
+                self.unify(ex, ey)
+            }
+            (Ty::Boxed(x), Ty::Boxed(y)) => {
+                let (ex, ey) = (self.g.boxes[x as usize], self.g.boxes[y as usize]);
+                self.unify(ex, ey)
+            }
             _ => false,
         }
     }
@@ -1306,6 +1639,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     self.g.tuples[t as usize].clone().into_iter().map(|e| self.show(e)).collect();
                 format!("({})", elems.join(", "))
             }
+            Ty::Array(a) => {
+                let (e, n) = self.g.arrays[a as usize];
+                format!("[{}; {}]", self.show(e), n)
+            }
+            Ty::Slice(s) => format!("[{}]", self.show(self.g.slices[s as usize])),
+            Ty::Boxed(b) => format!("Box[{}]", self.show(self.g.boxes[b as usize])),
             t => self.g.ty_name(t),
         }
     }
@@ -1410,7 +1749,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let ty = match stmt {
                     ir::Stmt::Let(_, Some(e)) | ir::Stmt::Assign(_, e) | ir::Stmt::Expr(e) => e.ty,
                     ir::Stmt::CompoundAssign(_, _, e, _) => e.ty,
-                    ir::Stmt::Let(_, None) => Ty::Unit,
+                    ir::Stmt::Let(_, None) | ir::Stmt::LetRef(..) | ir::Stmt::Defer(_) => Ty::Unit,
                 };
                 if self.resolve(ty) == Ty::Never {
                     diverges = true;
@@ -1485,10 +1824,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let annotated = ty.as_ref().map(|t| self.g.resolve_type(t, self_ty));
                 let init = init.as_ref().map(|e| {
                     let v = self.expr_hint(e, annotated);
-                    if let Some(t) = annotated {
-                        self.coerce(v.ty, t, e.span, "expected");
+                    match annotated {
+                        Some(t) => self.coerce_expr(v, t, e.span, "expected").0,
+                        None => v,
                     }
-                    v
                 });
                 let kind = if *mutable { LocalKind::Var } else { LocalKind::Const };
                 match (&**pat, else_) {
@@ -1525,6 +1864,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     }
                 }
             }
+            ast::Stmt::Ref { mutable, name, init, .. } => self.ref_stmt(*mutable, name, init, out),
+            ast::Stmt::Defer { body, .. } => self.defer_stmt(body, out),
             ast::Stmt::Assign { place, op, op_span, value } => {
                 let Some((p, pty)) = self.mutable_place(place, "assign to") else {
                     self.expr(value);
@@ -1533,7 +1874,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let value_ir = self.expr_hint(value, if op.is_none() { Some(pty) } else { None });
                 match op {
                     None => {
-                        self.coerce(value_ir.ty, pty, value.span, "expected");
+                        let (value_ir, _) = self.coerce_expr(value_ir, pty, value.span, "expected");
                         out.push(ir::Stmt::Assign(p, value_ir));
                     }
                     Some(op) => {
@@ -1574,16 +1915,68 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
             }
             A::Field { base, name } => {
-                let (mut p, t) = self.place(base)?;
+                let (mut p, mut t) = self.place(base)?;
+                self.deref_place(&mut p, &mut t);
                 let (i, ft) = self.field_index(t, name)?;
-                p.path.push(i);
+                p.path.push(ir::Proj::Field(i));
                 Some((p, ft))
             }
-            A::TupleField { base, index, index_span } => {
+            // `b.get_mut()` names the value inside the box `b` ([mem.box]).
+            A::Call { callee, args }
+                if args.is_empty()
+                    && matches!(&callee.kind, A::Field { name, .. } if name.name == "get_mut") =>
+            {
+                let A::Field { base, .. } = &callee.kind else { unreachable!() };
                 let (mut p, t) = self.place(base)?;
+                match self.resolve(t) {
+                    Ty::Boxed(b) => {
+                        p.path.push(ir::Proj::Deref);
+                        Some((p, self.g.boxes[b as usize]))
+                    }
+                    Ty::Error => None,
+                    _ => {
+                        self.err(
+                            "E0503",
+                            e.span,
+                            "this expression is not a place that can be assigned or passed as `mut`",
+                        );
+                        None
+                    }
+                }
+            }
+            A::TupleField { base, index, index_span } => {
+                let (mut p, mut t) = self.place(base)?;
+                self.deref_place(&mut p, &mut t);
                 let ft = self.tuple_field(t, *index, *index_span)?;
-                p.path.push(*index);
+                p.path.push(ir::Proj::Field(*index));
                 Some((p, ft))
+            }
+            A::Index { base, index } if !matches!(index.kind, A::Range { .. }) => {
+                let (mut p, mut t) = self.place(base)?;
+                self.deref_place(&mut p, &mut t);
+                let loc = self.loc(e.span);
+                let i = self.expr_hint(index, Some(Ty::Int(IntTy::Usize)));
+                let rt = self.resolve(t);
+                if matches!(rt, Ty::Str | Ty::String) {
+                    self.push(
+                        Diagnostic::error("E0410", e.span, format!("a `{}` cannot be indexed by an integer", self.show(rt)))
+                            .with_help("use `s.byte_at(i)` for a byte, `s.chars()` for characters, or slice it with a range: `s[a..b]`"),
+                    );
+                    return None;
+                }
+                if rt == Ty::Error {
+                    return None;
+                }
+                let Some(et) = self.elem_of(rt) else {
+                    let msg = format!("the type `{}` cannot be indexed", self.show(rt));
+                    self.err("E0405", e.span, msg);
+                    return None;
+                };
+                if !self.coerce(i.ty, Ty::Int(IntTy::Usize), index.span, "indices have type") {
+                    return None;
+                }
+                p.path.push(ir::Proj::Index(Box::new(i), loc));
+                Some((p, et))
             }
             _ => {
                 self.err(
@@ -1599,6 +1992,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// A place that may be assigned or passed as `mut`: rooted at a `var`
     /// binding or a `mut` parameter ([stmt.assign]).
     fn mutable_place(&mut self, e: &ast::Expr, verb: &str) -> Option<(ir::Place, Ty)> {
+        self.mutable_place_code(e, verb, "E0503")
+    }
+
+    fn mutable_place_code(
+        &mut self,
+        e: &ast::Expr,
+        verb: &str,
+        code: &'static str,
+    ) -> Option<(ir::Place, Ty)> {
         let (p, ty) = self.place(e)?;
         let local = match p.root {
             ir::Root::Local(l) => l,
@@ -1606,7 +2008,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let name = self.g.statics[i].name.name.clone();
                 self.push(
                     Diagnostic::error(
-                        "E0503",
+                        code,
                         e.span,
                         format!("cannot {} the static `{}`; statics are immutable", verb, name),
                     )
@@ -1623,8 +2025,44 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         } else {
             (what.clone(), format!(" `{}`", name))
         };
+        // Writing an element through a slice view needs a `mut` view
+        // ([types.slice]).
+        let mut t = self.locals[local].ty;
+        for (k, pr) in p.path.iter().enumerate() {
+            let rt = self.resolve(t);
+            if matches!(pr, ir::Proj::Index(..)) && matches!(rt, Ty::Slice(_)) {
+                let view_is_mut = k == 0
+                    && (matches!(self.locals[local].kind, LocalKind::Param(ParamMode::Mut))
+                        || self.mut_views.contains(&local));
+                let through_mut_param = matches!(self.locals[local].kind, LocalKind::Param(ParamMode::Mut));
+                if !view_is_mut && !through_mut_param {
+                    self.push(
+                        Diagnostic::error(code, e.span, format!("cannot {} {}: slice views are read-only", verb, what))
+                            .with_help("modify the array itself, or pass a mutable view to a `mut` parameter: `f(mut xs[..])`"),
+                    );
+                    return None;
+                }
+            }
+            t = match (pr, rt) {
+                (ir::Proj::Field(i), _) => match rt {
+                    Ty::Struct(sid) => self.g.structs[sid as usize].fields[*i as usize].ty,
+                    Ty::Tuple(id) => self.g.tuples[id as usize][*i as usize],
+                    _ => Ty::Error,
+                },
+                (ir::Proj::Index(..), _) => self.elem_of(rt).unwrap_or(Ty::Error),
+                (ir::Proj::Deref, _) => self.boxed_of(rt).unwrap_or(Ty::Error),
+            };
+        }
+        // The elements of a mutable view.
+        if self.mut_views.contains(&local) && matches!(p.path.first(), Some(ir::Proj::Index(..))) {
+            return Some((p, ty));
+        }
         let (msg, help) = match self.locals[local].kind {
-            LocalKind::Var | LocalKind::Param(ParamMode::Mut) => return Some((p, ty)),
+            LocalKind::Var | LocalKind::Param(ParamMode::Mut) | LocalKind::Ref(true) => return Some((p, ty)),
+            LocalKind::Ref(false) => (
+                format!("cannot {} {}: `{}` is a shared `ref` binding", verb, of, name),
+                format!("bind it with `mut ref {} = ...` to modify the place it names", name),
+            ),
             LocalKind::Const => (
                 format!("cannot {} {}: the binding{} is `const`", verb, of, the),
                 format!("declare `{}` with `var` to make it mutable", name),
@@ -1642,7 +2080,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 format!("rebind it as mutable: `var {} = {}`", name, name),
             ),
         };
-        self.push(Diagnostic::error("E0503", e.span, msg).with_help(help));
+        self.push(Diagnostic::error(code, e.span, msg).with_help(help));
         None
     }
 
@@ -1655,17 +2093,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             A::Float { text, suffix } => self.float_literal(text, suffix.as_deref(), e.span),
             A::Bool(b) => ir::Expr { kind: ir::ExprKind::Bool(*b), ty: Ty::Bool, loc },
             A::Unit => ir::Expr { kind: ir::ExprKind::Unit, ty: Ty::Unit, loc },
-            A::Str(pieces) => match pieces.as_slice() {
-                [StrPiece::Text(s)] => ir::Expr { kind: ir::ExprKind::Str(s.clone()), ty: Ty::Str, loc },
-                _ => {
-                    self.err(
-                        "E0200",
-                        e.span,
-                        "interpolated strings (owned `String` values) can only be passed directly to print functions in stage0",
-                    );
-                    error_expr(loc)
-                }
-            },
+            A::Str(pieces) => self.str_lit(pieces, e.span),
+            A::Char(c) => ir::Expr { kind: ir::ExprKind::Char(*c as u32), ty: Ty::Char, loc },
+            A::Array(elems) => self.array_lit(elems, None, e.span),
+            A::Repeat { value, count } => self.repeat_lit(value, count, None, e.span),
+            A::Index { base, index } => self.index_expr(base, index, e.span),
             A::Paren(inner) => self.expr(inner),
             A::Name(id) => self.name(id, loc),
             A::Field { base, name } => {
@@ -1675,6 +2107,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
                 if let Some(eid) = self.enum_name(base) {
                     return self.enum_path(eid, name, None, e.span);
+                }
+                if let Some(v) = self.int_const(base, name, loc) {
+                    return v;
                 }
                 if let Some(sid) = self.type_name(base) {
                     let tname = self.g.structs[sid as usize].decl.name.name.clone();
@@ -1691,11 +2126,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     return error_expr(loc);
                 }
                 let b = self.expr(base);
+                let b = self.auto_deref(b);
                 let Some((i, ty)) = self.field_index(b.ty, name) else { return error_expr(loc) };
                 ir::Expr { kind: ir::ExprKind::Field(Box::new(b), i), ty, loc }
             }
             A::TupleField { base, index, index_span } => {
                 let b = self.expr(base);
+                let b = self.auto_deref(b);
                 let Some(ty) = self.tuple_field(b.ty, *index, *index_span) else { return error_expr(loc) };
                 ir::Expr { kind: ir::ExprKind::Field(Box::new(b), *index), ty, loc }
             }
@@ -1741,9 +2178,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.pop_cond_scope();
                 ir::Expr { kind: ir::ExprKind::While(id, Box::new(c), body), ty: Ty::Unit, loc }
             }
-            A::For { label, var, iter, body } => self.for_loop(label, var.as_ref(), iter, body, loc),
+            A::For { label, pat, mode, iter, body } => self.for_loop(label, pat, *mode, iter, body, loc),
             A::Range { .. } => {
-                self.err("E0200", e.span, "ranges are only supported as the iterable of `for` in stage0");
+                self.err("E0200", e.span, "ranges are only supported in `for` and in slicing in stage0");
                 error_expr(loc)
             }
             A::Break { label, value } => {
@@ -1788,12 +2225,16 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     self.err("E1004", e.span, "not a constant expression: `return`");
                     return error_expr(loc);
                 }
+                if self.jump_out_of_defer(None, e.span, "return") {
+                    return error_expr(loc);
+                }
                 let ret = self.ret;
                 let v = value.as_ref().map(|v| self.expr_hint(v, Some(ret)));
+                let v = v.map(|x| {
+                    self.coerce_expr(x, ret, value.as_ref().unwrap().span, "the function returns").0
+                });
                 match &v {
-                    Some(x) => {
-                        self.coerce(x.ty, ret, value.as_ref().unwrap().span, "the function returns");
-                    }
+                    Some(_) => {}
                     None => {
                         if !self.unify(Ty::Unit, ret) {
                             let msg =
@@ -1886,6 +2327,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 format!("cannot move out of `{}`, which is borrowed from the caller", name),
                 "copy the value instead, or declare the parameter `take`".to_string(),
             ),
+            LocalKind::Ref(_) => (
+                "E0530",
+                format!("cannot move out of `{}`, which is a `ref` binding", name),
+                "a `ref` binding borrows its place; move out of the place itself".to_string(),
+            ),
         };
         self.push(Diagnostic::error(code, inner.span, msg).with_help(help));
         error_expr(loc)
@@ -1960,6 +2406,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let ty = self.g.intern_tuple(vals.iter().map(|v| v.ty).collect());
                 ir::Expr { kind: ir::ExprKind::Tuple(vals), ty, loc: self.loc(e.span) }
             }
+            A::Array(elems) => self.array_lit(elems, hint, e.span),
+            A::Repeat { value, count } => self.repeat_lit(value, count, hint, e.span),
             A::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref(), hint, e.span),
             A::Block(b) => {
                 let block = self.block_hint(b, hint);
@@ -2336,10 +2784,19 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     fn jump_target(&mut self, label: Option<&ast::Ident>, span: Span, kw: &str) -> Option<usize> {
         if self.loops.is_empty() {
+            if self.jump_out_of_defer(None, span, kw) {
+                return None;
+            }
             self.err("E0442", span, format!("`{}` outside of a loop", kw));
             return None;
         }
-        let Some(l) = label else { return Some(self.loops.len() - 1) };
+        let Some(l) = label else {
+            let i = self.loops.len() - 1;
+            if self.jump_out_of_defer(Some(i), span, kw) {
+                return None;
+            }
+            return Some(i);
+        };
         if self.lookup(&l.name).is_some() {
             self.push(
                 Diagnostic::error(
@@ -2353,7 +2810,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         // The parser only treats `name` as a label if an enclosing loop has
         // that label, so this search succeeds.
-        self.loops.iter().rposition(|c| c.label.as_deref() == Some(l.name.as_str()))
+        let i = self.loops.iter().rposition(|c| c.label.as_deref() == Some(l.name.as_str()))?;
+        if self.jump_out_of_defer(Some(i), span, kw) {
+            return None;
+        }
+        Some(i)
     }
 
     fn condition(&mut self, cond: &ast::Expr) -> ir::Expr {
@@ -2367,64 +2828,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             );
         }
         c
-    }
-
-    fn for_loop(
-        &mut self,
-        label: &Option<ast::Ident>,
-        var: Option<&ast::Ident>,
-        iter: &ast::Expr,
-        body: &ast::Block,
-        loc: Loc,
-    ) -> ir::Expr {
-        let A::Range { start, end, inclusive } = &iter.kind else {
-            self.err(
-                "E0200",
-                iter.span,
-                "`for` over this kind of value is not yet supported by stage0 (only `a..b` and `a..=b`)",
-            );
-            return error_expr(loc);
-        };
-        let s = self.expr(start);
-        let e = self.expr(end);
-        if !self.unify(s.ty, e.ty) {
-            let msg = format!(
-                "the range bounds have different types: `{}` and `{}`",
-                self.show(s.ty),
-                self.show(e.ty)
-            );
-            self.err("E0401", iter.span, msg);
-        } else if !self.require(s.ty, Class::Int) {
-            let msg = format!("`for` ranges must have integer bounds, found `{}`", self.show(s.ty));
-            self.err("E0401", iter.span, msg);
-        }
-        let ty = s.ty;
-        let id = self.enter_loop(label, false);
-        self.scopes.push(Vec::new());
-        let (name, decl) = match var {
-            Some(v) => (v.name.as_str(), v.span),
-            None => ("_", iter.span),
-        };
-        let var_id = self.declare(name, decl, ty, LocalKind::Const);
-        if var.is_none() {
-            // `_` is not a name that can be referred to.
-            self.scopes.last_mut().unwrap().pop();
-        }
-        let body = self.loop_body(body);
-        self.scopes.pop();
-        self.loops.pop();
-        ir::Expr {
-            kind: ir::ExprKind::For {
-                id,
-                var: var_id,
-                start: Box::new(s),
-                end: Box::new(e),
-                inclusive: *inclusive,
-                body,
-            },
-            ty: Ty::Unit,
-            loc,
-        }
     }
 
     fn int_literal(&mut self, digits: &str, suffix: Option<&str>, negative: bool, span: Span) -> ir::Expr {
@@ -2552,6 +2955,28 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     l
                 }
             }
+            _ if op.is_comparison()
+                && matches!(rl, Ty::Str | Ty::String)
+                && matches!(rr, Ty::Str | Ty::String)
+                && rl != rr =>
+            {
+                // A `String` compares with a `str` by its contents ([expr.op]).
+                Ty::Bool
+            }
+            // Comparing aggregates is defined ([expr.op]) but needs the
+            // derived comparisons of v0.07.
+            _ if op.is_comparison() && (self.aggregate(rl) || self.aggregate(rr)) => {
+                let what = if self.aggregate(rl) { rl } else { rr };
+                self.push(
+                    Diagnostic::error(
+                        "E0200",
+                        op_span,
+                        format!("comparing values of type `{}` with `{}` is not yet supported by stage0", self.show(what), op.symbol()),
+                    )
+                    .with_help("compare the parts (fields, elements, `is Some(x)`) instead; derived comparisons arrive in v0.07"),
+                );
+                Ty::Error
+            }
             _ => {
                 // Both operands have the same type (no implicit promotion).
                 let joined = if never(rl) {
@@ -2578,7 +3003,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => self.require(joined, Class::Int),
                     _ => matches!(
                         t,
-                        Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Infer(_) | Ty::Never | Ty::Error
+                        Ty::Int(_)
+                            | Ty::Float(_)
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::String
+                            | Ty::Char
+                            | Ty::Infer(_)
+                            | Ty::Never
+                            | Ty::Error
                     ),
                 };
                 if !defined {
@@ -2592,6 +3025,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     joined
                 }
             }
+        }
+    }
+
+    /// Tuples, arrays, slices, `Option` and `Result`: the built-in types
+    /// whose comparisons stage0 does not implement yet.
+    fn aggregate(&self, t: Ty) -> bool {
+        match self.resolve(t) {
+            Ty::Tuple(_) | Ty::Array(_) | Ty::Slice(_) => true,
+            t => self.generic_of(t).is_some(),
         }
     }
 
@@ -2674,6 +3116,16 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             (Ty::Int(s), Ty::Int(t)) => s.converts_losslessly_to(t),
             (Ty::Bool, Ty::Int(_)) => true,
+            // A char is a scalar value, at most 0x10FFFF ([types.char]).
+            (Ty::Char, Ty::Int(t)) => IntTy::U32.converts_losslessly_to(t) || t == IntTy::I32,
+            (Ty::Int(IntTy::U8), Ty::Char) => true,
+            (Ty::Int(_), Ty::Char) => {
+                let msg = format!("cannot convert `{}` to `char` with `as`", self.show(v.ty));
+                self.push(Diagnostic::error("E0401", span, msg).with_help(
+                    "only `u8` converts to `char` with `as`; use `char.from_u32(v)`, which returns `char?`",
+                ));
+                return error_expr(loc);
+            }
             (Ty::Int(s), Ty::Float(f)) => s.converts_losslessly_to_float(f),
             (Ty::Float(FloatTy::F32), Ty::Float(FloatTy::F64)) => true,
             (Ty::Float(_), Ty::Float(_)) | (Ty::Float(_), Ty::Int(_)) => false,
@@ -2805,6 +3257,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         let path = path_of(callee);
         let path_refs: Option<Vec<&str>> = path.as_ref().map(|p| p.iter().map(|s| s.as_str()).collect());
+        if let Some(p) = path_refs.as_deref() {
+            if let Some(e) = self.std_path_call(p, args, span) {
+                return e;
+            }
+        }
         if let A::Field { base, name } = &callee.kind {
             if !matches!(path_refs.as_deref(), Some(["std", ..])) {
                 return self.method_call(base, name, args, span);
@@ -2968,6 +3425,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.lookup(&id.name).is_some() || matches!(self.g.items.get(&id.name), Some(Item::Static(_)))
             }
             A::Field { base, .. } | A::TupleField { base, .. } => self.is_place_expr(base),
+            A::Index { base, index } => !matches!(index.kind, A::Range { .. }) && self.is_place_expr(base),
             _ => false,
         }
     }
@@ -3010,6 +3468,19 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
         } else {
             Recv::Value(self.expr(base))
+        };
+        let mut slot = Some(recv);
+        if let Some(e) = self.std_method(&mut slot, base, name, args, span) {
+            return e;
+        }
+        let mut recv = slot.unwrap();
+        // Methods of the boxed value ([mem.box]).
+        recv = match recv {
+            Recv::Place(mut p, mut t) => {
+                self.deref_place(&mut p, &mut t);
+                Recv::Place(p, t)
+            }
+            Recv::Value(v) => Recv::Value(self.auto_deref(v)),
         };
         let rt = match &recv {
             Recv::Place(_, t) => *t,
@@ -3065,6 +3536,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         );
                         None
                     }
+                    None if name.name == "drop" && self.has_drop_impl(rt) => {
+                        self.push(
+                            Diagnostic::error(
+                                "E0403",
+                                name.span,
+                                format!("`drop` of `{}` cannot be called directly", tname),
+                            )
+                            .with_help("the compiler calls `drop` when the value is destroyed ([own.drop])"),
+                        );
+                        None
+                    }
                     None => {
                         self.err("E0403", name.span, format!("`{}` has no method `{}`", tname, name.name));
                         None
@@ -3101,6 +3583,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                                 "`{}` is a field; read it without parentheses",
                                 name.name
                             ));
+                        } else if name.name == "drop" && info.drop_fn.is_some() {
+                            d = Diagnostic::error(
+                                "E0403",
+                                name.span,
+                                format!("`drop` of `{}` cannot be called directly", tname),
+                            )
+                            .with_help("the compiler calls `drop` when the value is destroyed ([own.drop])");
                         }
                         self.push(d);
                         None
@@ -3125,7 +3614,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 Recv::Place(..) => {
                     let verb = format!("call `{}` (which takes `mut self`) on", name.name);
                     match self.mutable_place(base, &verb) {
-                        Some((p, t)) => Recv::Place(p, t),
+                        Some((mut p, mut t)) => {
+                            self.deref_place(&mut p, &mut t);
+                            Recv::Place(p, t)
+                        }
                         None => {
                             for a in args {
                                 self.expr(&a.value);
@@ -3250,6 +3742,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         ir::Expr { kind: ir::ExprKind::FloatCall(f, vals), ty, loc }
     }
 
+    /// Whether `t` has a `Drop` implementation.
+    fn has_drop_impl(&self, t: Ty) -> bool {
+        match self.resolve(t) {
+            Ty::Struct(s) => self.g.structs[s as usize].drop_fn.is_some(),
+            Ty::Enum(e) => self.g.enums[e as usize].drop_fn.is_some(),
+            _ => false,
+        }
+    }
+
     /// The IR expression reading a place.
     fn place_expr(&mut self, p: &ir::Place, loc: Loc) -> ir::Expr {
         let (mut e, mut t) = match p.root {
@@ -3259,14 +3760,38 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 (ir::ExprKind::Static(i), t)
             }
         };
-        for &i in &p.path {
-            let ft = match self.resolve(t) {
-                Ty::Struct(s) => self.g.structs[s as usize].fields[i as usize].ty,
-                Ty::Tuple(id) => self.g.tuples[id as usize][i as usize],
-                _ => Ty::Error,
-            };
-            e = ir::ExprKind::Field(Box::new(ir::Expr { kind: e, ty: t, loc }), i);
-            t = ft;
+        for pr in &p.path {
+            let base = Box::new(ir::Expr { kind: e, ty: t, loc });
+            match pr {
+                ir::Proj::Field(i) => {
+                    let i = *i;
+                    t = match self.resolve(t) {
+                        Ty::Struct(s) => self.g.structs[s as usize].fields[i as usize].ty,
+                        Ty::Tuple(id) => self.g.tuples[id as usize][i as usize],
+                        Ty::Enum(en) => {
+                            let (v, f) = ir::decode_variant_field(i);
+                            self.g.enums[en as usize].variants[v as usize].fields[f as usize].ty
+                        }
+                        _ => Ty::Error,
+                    };
+                    e = ir::ExprKind::Field(base, i);
+                }
+                ir::Proj::Index(idx, _) => {
+                    t = match self.resolve(t) {
+                        Ty::Array(a) => self.g.arrays[a as usize].0,
+                        Ty::Slice(s) => self.g.slices[s as usize],
+                        _ => Ty::Error,
+                    };
+                    e = ir::ExprKind::Index(base, idx.clone());
+                }
+                ir::Proj::Deref => {
+                    t = match self.resolve(t) {
+                        Ty::Boxed(b) => self.g.boxes[b as usize],
+                        _ => Ty::Error,
+                    };
+                    e = ir::ExprKind::Deref(base);
+                }
+            }
         }
         ir::Expr { kind: e, ty: t, loc }
     }
@@ -3338,6 +3863,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
             }
             match (p.mode, a.mode) {
+                (ParamMode::Mut, ParamMode::Mut)
+                    if self.elem_of(p.ty).is_some()
+                        && matches!(&a.value.kind, A::Index { index, .. } if matches!(index.kind, A::Range { .. })) =>
+                {
+                    match self.mut_view(&a.value, p.ty) {
+                        Some(arg) => out.push(arg),
+                        None => ok = false,
+                    }
+                }
                 (ParamMode::Mut, ParamMode::Mut) => {
                     let Some((place, lt)) = self.mutable_place(&a.value, "pass as `mut`") else {
                         ok = false;
@@ -3384,9 +3918,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
                 (mode, _) => {
                     let v = self.expr_hint(&a.value, Some(p.ty));
-                    if !self.coerce(v.ty, p.ty, a.value.span, "expected") {
-                        ok = false;
-                    }
+                    let (v, good) = self.coerce_expr(v, p.ty, a.value.span, "expected");
+                    ok &= good;
                     out.push(if mode == ParamMode::Take { CallArg::Take(v) } else { CallArg::Borrow(v) });
                 }
             }
@@ -3398,11 +3931,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         // cannot be used by any other argument; disjoint fields are
         // different places.
         for (i, a) in out.iter().enumerate() {
-            let CallArg::Mut(place, mloc) = a else { continue };
+            let (CallArg::Mut(place, mloc) | CallArg::MutView(_, place, mloc)) = a else { continue };
             let conflict = out.iter().enumerate().any(|(j, b)| {
                 j != i
                     && match b {
-                        CallArg::Mut(other, _) => other.overlaps(place),
+                        CallArg::Mut(other, _) | CallArg::MutView(_, other, _) => other.overlaps(place),
                         // Two-phase borrows: a `mut self` receiver's borrow
                         // begins after the arguments are evaluated, so
                         // values computed from it (`v.push(v.len())`) do
@@ -3440,7 +3973,16 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ir::Root::Local(id) => (self.locals[id].name.clone(), self.locals[id].ty),
             ir::Root::Static(i) => (self.g.statics[i].name.name.clone(), Ty::Error),
         };
-        for &i in &p.path {
+        for pr in &p.path {
+            let i = match pr {
+                ir::Proj::Field(i) => *i,
+                ir::Proj::Index(..) => {
+                    s = format!("{}[_]", s);
+                    t = Ty::Error;
+                    continue;
+                }
+                ir::Proj::Deref => continue,
+            };
             match self.resolve(t) {
                 Ty::Struct(sid) => {
                     let f = &self.g.structs[sid as usize].fields[i as usize];
@@ -3461,44 +4003,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// whose values are numbers, `bool` or `str` ([lex.literal.interp]).
     fn format_parts(&mut self, arg: &ast::Expr) -> Option<Vec<FmtPart>> {
         if let A::Str(pieces) = &arg.kind {
-            let mut parts = Vec::new();
-            for p in pieces {
-                match p {
-                    StrPiece::Text(s) => parts.push(FmtPart::Text(s.clone())),
-                    StrPiece::Interp { expr, spec } => {
-                        if spec.is_some() {
-                            self.err(
-                                "E0200",
-                                expr.span,
-                                "format specifications (`{x:...}`) are not yet supported by stage0",
-                            );
-                            return None;
-                        }
-                        let v = self.expr(expr);
-                        let t = self.resolve(v.ty);
-                        let printable =
-                            matches!(
-                                t,
-                                Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Never | Ty::Error
-                            ) || matches!(self.class_of(v.ty), Some(Class::Int | Class::Float | Class::Num));
-                        if !printable {
-                            let msg = format!(
-                                "`{}` does not implement `Display`, so it cannot be formatted with `{{}}`",
-                                self.show(v.ty)
-                            );
-                            self.push(Diagnostic::error("E0703", expr.span, msg).with_help(
-                                "format the fields instead, for example `{p.x}`; implementing `Display` arrives with traits (v0.07)",
-                            ));
-                            return None;
-                        }
-                        parts.push(FmtPart::Value(v));
-                    }
-                }
-            }
-            return Some(parts);
+            return self.interp_parts(pieces);
         }
         let v = self.expr(arg);
-        if !self.coerce(v.ty, Ty::Str, arg.span, "expected") {
+        let (v, ok) = self.coerce_expr(v, Ty::Str, arg.span, "expected");
+        if !ok {
             return None;
         }
         Some(vec![FmtPart::Value(v)])
@@ -4058,6 +4567,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                             }
                             ir::ExprKind::Bool(x) => ir::Pat::Bool(x),
                             ir::ExprKind::Str(s) => ir::Pat::Str(s),
+                            ir::ExprKind::Char(c) => ir::Pat::Int(c as i128),
                             _ => ir::Pat::Wild,
                         }
                     }
@@ -4067,6 +4577,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let mut ends = Vec::new();
                 for e in std::iter::once(lo).chain(hi.as_ref()) {
                     let v = self.expr(e);
+                    let v = match v.kind {
+                        ir::ExprKind::Char(c) => ir::Expr { kind: ir::ExprKind::Int(c as i128), ..v },
+                        _ => v,
+                    };
                     match v.kind {
                         ir::ExprKind::Int(i) => {
                             if !self.unify(v.ty, t) {
@@ -4087,19 +4601,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         }
                     }
                 }
-                let it = match self.resolve(t) {
-                    Ty::Int(it) => it,
+                let max = match self.resolve(t) {
+                    Ty::Int(it) => it.max(),
+                    Ty::Char => 0x10FFFF,
                     Ty::Error => return ir::Pat::Wild,
                     _ => {
                         self.unify(t, Ty::Int(IntTy::I64));
-                        IntTy::I64
+                        IntTy::I64.max()
                     }
                 };
                 let lo_v = ends[0];
                 let hi_v = match (ends.get(1), inclusive) {
                     (Some(&h), true) => h,
                     (Some(&h), false) => h - 1,
-                    (None, _) => it.max(),
+                    (None, _) => max,
                 };
                 if lo_v > hi_v {
                     self.err("E0812", *span, "this range pattern is empty: no value is in it");
@@ -4604,7 +5119,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     /// Whether values of `t` can be shown with `Debug` in a panic message.
     fn debuggable(&self, t: Ty) -> bool {
-        matches!(self.resolve(t), Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str)
+        matches!(self.resolve(t), Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Char | Ty::String)
             || matches!(self.class_of(t), Some(Class::Int | Class::Float | Class::Num))
     }
 
@@ -4628,6 +5143,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let loc = self.loc(span);
         if self.const_ctx {
             self.err("E1004", span, "not a constant expression: `?`");
+            return error_expr(loc);
+        }
+        if self.jump_out_of_defer(None, span, "?") {
             return error_expr(loc);
         }
         let v = self.expr(inner);
@@ -4958,6 +5476,22 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             let args: Vec<Ty> = args.into_iter().map(|a| self.final_ty(a)).collect();
             return self.g.instance(g, args);
         }
+        match r {
+            Ty::Array(a) => {
+                let (e, n) = self.g.arrays[a as usize];
+                let e = self.final_ty(e);
+                return self.g.intern_array(e, n);
+            }
+            Ty::Slice(s) => {
+                let e = self.final_ty(self.g.slices[s as usize]);
+                return self.g.intern_slice(e);
+            }
+            Ty::Boxed(b) => {
+                let e = self.final_ty(self.g.boxes[b as usize]);
+                return self.g.intern_box(e);
+            }
+            _ => {}
+        }
         if let Ty::Infer(v) = r {
             let d = match self.vars[v as usize].class {
                 Class::Int | Class::Num => Ty::Int(IntTy::I64),
@@ -4975,6 +5509,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         match self.resolve(t) {
             Ty::Error => true,
             Ty::Tuple(id) => self.g.tuples[id as usize].iter().any(|&e| self.contains_error(e)),
+            Ty::Array(a) => self.contains_error(self.g.arrays[a as usize].0),
+            Ty::Slice(s) => self.contains_error(self.g.slices[s as usize]),
+            Ty::Boxed(b) => self.contains_error(self.g.boxes[b as usize]),
             Ty::Enum(e) => self.g.enums[e as usize]
                 .generic
                 .as_ref()
@@ -5023,11 +5560,25 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
+    /// Zonks the index expressions of a place.
+    fn zonk_place(&mut self, p: &mut ir::Place) {
+        for pr in &mut p.path {
+            if let ir::Proj::Index(i, _) = pr {
+                self.zonk(i);
+            }
+        }
+    }
+
     fn zonk_block(&mut self, b: &mut ir::Block) {
         for s in &mut b.stmts {
             match s {
-                ir::Stmt::Let(_, Some(e)) | ir::Stmt::Assign(_, e) | ir::Stmt::Expr(e) => self.zonk(e),
-                ir::Stmt::CompoundAssign(_, _, e, _) => self.zonk(e),
+                ir::Stmt::Let(_, Some(e)) | ir::Stmt::Expr(e) => self.zonk(e),
+                ir::Stmt::Assign(p, e) | ir::Stmt::CompoundAssign(p, _, e, _) => {
+                    self.zonk_place(p);
+                    self.zonk(e);
+                }
+                ir::Stmt::LetRef(_, p) => self.zonk_place(p),
+                ir::Stmt::Defer(b) => self.zonk_block(b),
                 ir::Stmt::Let(_, None) => {}
             }
         }
@@ -5113,14 +5664,59 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.zonk_block(body);
             }
             ir::ExprKind::Break(_, Some(v)) | ir::ExprKind::Return(Some(v)) => self.zonk(v),
-            ir::ExprKind::Call(_, args) => {
+            ir::ExprKind::Call(_, args) | ir::ExprKind::Intrinsic(_, args) => {
                 for a in args {
-                    if let CallArg::Borrow(v) | CallArg::Take(v) = a {
-                        self.zonk(v);
+                    match a {
+                        CallArg::Borrow(v) | CallArg::Take(v) => self.zonk(v),
+                        CallArg::MutView(v, p, _) => {
+                            self.zonk(v);
+                            self.zonk_place(p);
+                        }
+                        CallArg::Mut(p, _) => self.zonk_place(p),
                     }
                 }
             }
-            ir::ExprKind::Field(b, _) | ir::ExprKind::Tag(b, _) | ir::ExprKind::FromTag(_, b) => self.zonk(b),
+            ir::ExprKind::Array(xs) => {
+                for v in xs {
+                    self.zonk(v);
+                }
+            }
+            ir::ExprKind::Repeat(x, _) => self.zonk(x),
+            ir::ExprKind::Slice { base, lo, hi, .. } => {
+                self.zonk(base);
+                for b in [lo, hi].into_iter().flatten() {
+                    self.zonk(b);
+                }
+            }
+            ir::ExprKind::Format(parts) => {
+                for p in parts {
+                    p.for_each_expr_mut(&mut |v| self.zonk(v));
+                }
+            }
+            ir::ExprKind::ForEach { src, body, .. } => {
+                match src {
+                    ir::IterSrc::Elems(p, _) => self.zonk_place(p),
+                    ir::IterSrc::Chars(x)
+                    | ir::IterSrc::Bytes(x)
+                    | ir::IterSrc::CharIndices(x)
+                    | ir::IterSrc::Lines(x) => self.zonk(x),
+                    ir::IterSrc::Split(a, b) => {
+                        self.zonk(a);
+                        self.zonk(b);
+                    }
+                }
+                self.zonk_block(body);
+            }
+            ir::ExprKind::Field(b, _)
+            | ir::ExprKind::Tag(b, _)
+            | ir::ExprKind::FromTag(_, b)
+            | ir::ExprKind::Temp(b)
+            | ir::ExprKind::Deref(b) => self.zonk(b),
+            ir::ExprKind::Index(b, i) => {
+                self.zonk(b);
+                self.zonk(i);
+            }
+            ir::ExprKind::Move(p) | ir::ExprKind::Take(p) => self.zonk_place(p),
             ir::ExprKind::Variant(eid, _, fs) => {
                 match e.ty {
                     Ty::Enum(n) => *eid = n,
@@ -5157,9 +5753,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             ir::ExprKind::Panic(parts) => {
                 for p in parts {
-                    if let FmtPart::Value(v) | FmtPart::Debug(v) = p {
-                        self.zonk(v);
-                    }
+                    p.for_each_expr_mut(&mut |v| self.zonk(v));
                 }
             }
             ir::ExprKind::Struct(_, fs) => {
@@ -5174,18 +5768,16 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             ir::ExprKind::Print(_, parts) => {
                 for p in parts {
-                    if let FmtPart::Value(v) | FmtPart::Debug(v) = p {
-                        self.zonk(v);
-                    }
+                    p.for_each_expr_mut(&mut |v| self.zonk(v));
                 }
             }
             ir::ExprKind::Float(_)
+            | ir::ExprKind::Char(_)
             | ir::ExprKind::Bool(_)
             | ir::ExprKind::Str(_)
             | ir::ExprKind::Unit
             | ir::ExprKind::Local(_)
             | ir::ExprKind::Static(_)
-            | ir::ExprKind::Take(_)
             | ir::ExprKind::Break(_, None)
             | ir::ExprKind::Return(None)
             | ir::ExprKind::Continue(_) => {}
@@ -5195,47 +5787,19 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
 /// Whether `e` reads, moves or assigns a place overlapping `place`.
 fn mentions(e: &ir::Expr, place: &ir::Place) -> bool {
-    use ir::ExprKind as K;
-    if let Some(p) = ir::place_of(e) {
-        return p.overlaps(place);
-    }
-    let block = |b: &ir::Block| {
-        b.stmts.iter().any(|s| match s {
-            ir::Stmt::Let(_, Some(e)) | ir::Stmt::Expr(e) => mentions(e, place),
-            ir::Stmt::Assign(p, e) | ir::Stmt::CompoundAssign(p, _, e, _) => {
-                p.overlaps(place) || mentions(e, place)
-            }
-            ir::Stmt::Let(_, None) => false,
-        }) || b.tail.as_ref().is_some_and(|t| mentions(t, place))
-    };
-    match &e.kind {
-        K::Take(p) => p.overlaps(place),
-        K::Unary(_, x) | K::Convert(_, x) | K::Exit(x) | K::Field(x, _) => mentions(x, place),
-        K::Binary(_, l, r) => mentions(l, place) || mentions(r, place),
-        K::If(c, t, el) => mentions(c, place) || block(t) || el.as_ref().is_some_and(block),
-        K::Block(b) | K::Loop(_, b) => block(b),
-        K::While(_, c, b) => mentions(c, place) || block(b),
-        K::For { start, end, body, .. } => mentions(start, place) || mentions(end, place) || block(body),
-        K::Break(_, Some(v)) | K::Return(Some(v)) => mentions(v, place),
-        K::Struct(_, fs) => fs.iter().any(|(_, v)| mentions(v, place)),
-        K::Tuple(xs) | K::FloatCall(_, xs) | K::StrCall(_, xs) => xs.iter().any(|v| mentions(v, place)),
-        K::Call(_, args) => args.iter().any(|a| match a {
-            CallArg::Borrow(v) | CallArg::Take(v) => mentions(v, place),
-            CallArg::Mut(p, _) => p.overlaps(place),
-        }),
-        K::Print(_, parts) | K::Panic(parts) => {
-            parts.iter().any(|p| matches!(p, FmtPart::Value(v) | FmtPart::Debug(v) if mentions(v, place)))
-        }
-        K::Variant(_, _, fs) => fs.iter().any(|(_, v)| mentions(v, place)),
-        K::Tag(x, _) | K::FromTag(_, x) | K::Is(x, _, _) => mentions(x, place),
-        K::Match { scrutinee, arms, .. } => {
-            mentions(scrutinee, place)
-                || arms
-                    .iter()
-                    .any(|a| a.guard.as_ref().is_some_and(|g| mentions(g, place)) || mentions(&a.body, place))
-        }
-        _ => false,
-    }
+    ir::mentions(e, place)
+}
+
+/// E0611 for a borrow in a field of a non-scoped type.
+fn not_scoped_field(span: Span, kind: &str, owner: &str, field: &str, ty: &str) -> Diagnostic {
+    Diagnostic::error(
+        "E0611",
+        span,
+        format!("the field `{}` of the {} `{}` has type `{}`, which borrows", field, kind, owner, ty),
+    )
+    .with_help(
+        "declare it `scoped`, use an owned type such as `String`, or `ref(static) str` for string literals",
+    )
 }
 
 fn generic_name(g: ir::Generic) -> &'static str {

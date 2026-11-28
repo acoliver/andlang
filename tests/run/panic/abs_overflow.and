@@ -1,0 +1,11 @@
+// spec: types.int.overflow, std.modules, err.panic
+// since: v0.06
+// exit: 101
+// stdout: before\n
+// stderr: panic: attempt to negate with overflow\n  at abs_overflow.and:10:15\n
+fn main() {
+    println("before")
+    const m: i8 = -128
+    var x = m
+    println("{x.abs()}")
+}

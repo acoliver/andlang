@@ -34,12 +34,12 @@ impl Money {
     }
 }
 
-struct Owner {
+scoped struct Owner {
     name: str,
     id: u32,
 }
 
-struct Account {
+scoped struct Account {
     owner: Owner,
     balance: Money,
     overdraft_limit: Money = Money { cents: 0 },

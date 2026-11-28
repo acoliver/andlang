@@ -1,0 +1,12 @@
+// spec: types.slice, expr.range, err.panic
+// since: v0.06
+// exit: 101
+// stdout: before\n
+// stderr: panic: range end index 4 out of range for slice of length 3\n  at slice_end.and:10:15\n
+fn main() {
+    println("before")
+    const xs = [1, 2, 3]
+    var n: usize = 4
+    const s = xs[1..n]
+    println("{s.len()}")
+}

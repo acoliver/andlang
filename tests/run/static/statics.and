@@ -9,7 +9,7 @@ copy struct Point {
 }
 
 struct Named {
-    name: str,
+    name: ref(static) str,
     at: Point,
 }
 

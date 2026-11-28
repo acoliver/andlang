@@ -197,7 +197,9 @@ There are no implicit conversions between types, with these exceptions:
 2. A function item coerces to a compatible `fn(...)` type.
 3. A value of type `T` coerces to `T?` (wrapped in `Some`) when the expected
    type is `T?`.
-4. **[full]** `Box[T]` coerces to `Box[dyn Trait]` when `T: Trait`
+4. A `String` coerces to `str` when the expected type is `str`: the result
+   is a borrow of the string's contents, as `s.as_str()` ([own.ref]).
+5. **[full]** `Box[T]` coerces to `Box[dyn Trait]` when `T: Trait`
    (similarly `Rc`, `Arc`, `ref`).
 
 Explicit numeric conversions:

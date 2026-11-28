@@ -3,7 +3,7 @@
 // stdout-file: is_and_else.out
 // `is` tests with bindings in `if` and `while` conditions and `&&` chains;
 // `is` as a plain bool; `const pattern = value else { diverge }`.
-enum Cmd { Move(dx: i32), Say(str), Stop }
+scoped enum Cmd { Move(dx: i32), Say(str), Stop }
 
 const DIGITS: str = "a1b22c333"
 

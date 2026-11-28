@@ -13,14 +13,14 @@
 // expect-error: E0305 at 45:15
 // expect-error: E0401 at 46:15
 // no-other-diagnostics
-struct User {
+scoped struct User {
     name: str,
     age: i32,
     age: i64,                         // E0412 duplicate field
     admin: bool = false,
 }
 
-copy struct Point {
+copy scoped struct Point {
     x: f64,
     owner: User,                      // E0501 non-copy field in copy struct
 }

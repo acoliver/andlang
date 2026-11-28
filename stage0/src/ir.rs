@@ -163,6 +163,16 @@ pub enum Ty {
     /// distinct instance of `Option[T]` / `Result[T, E]` is interned there
     /// too.
     Enum(u32),
+    /// A Unicode scalar value ([types.char]).
+    Char,
+    /// The owned, growable string ([types.string]).
+    String,
+    /// `[T; N]`: index into `Program::arrays`.
+    Array(u32),
+    /// `[T]`, a borrowed view: index into `Program::slices`.
+    Slice(u32),
+    /// `Box[T]`: index into `Program::boxes`.
+    Boxed(u32),
     /// Inference variable; only present while a function is being checked.
     Infer(u32),
     /// Type of an expression that already produced an error; unifies with
@@ -177,6 +187,11 @@ impl Ty {
             Ty::Float(t) => t.name(),
             Ty::Bool => "bool",
             Ty::Str => "str",
+            Ty::Char => "char",
+            Ty::String => "String",
+            Ty::Array(_) => "array",
+            Ty::Slice(_) => "slice",
+            Ty::Boxed(_) => "Box",
             Ty::Unit => "()",
             Ty::Never => "Never",
             Ty::Struct(_) => "struct",
@@ -193,6 +208,10 @@ impl Ty {
 pub struct StructDef {
     pub name: String,
     pub copy: bool,
+    /// `scoped struct` ([own.scoped]).
+    pub scoped: bool,
+    /// The `Drop.drop` implementation (index into `Program::fns`).
+    pub drop_fn: Option<usize>,
     /// Tuple structs have fields named `0`, `1`, ...
     pub tuple: bool,
     pub fields: Vec<FieldDef>,
@@ -202,6 +221,8 @@ pub struct StructDef {
 pub struct FieldDef {
     pub name: String,
     pub ty: Ty,
+    /// Declared `ref(static) str`: holds only static strings.
+    pub static_ref: bool,
 }
 
 /// The prelude generic enums, implemented specially until generics
@@ -219,6 +240,10 @@ pub enum Generic {
 pub struct EnumDef {
     pub name: String,
     pub copy: bool,
+    /// `scoped enum` ([own.scoped]).
+    pub scoped: bool,
+    /// The `Drop.drop` implementation (index into `Program::fns`).
+    pub drop_fn: Option<usize>,
     /// The C type of the tag. Tags are stored as their values.
     pub tag_ty: IntTy,
     pub variants: Vec<VariantDef>,
@@ -254,7 +279,7 @@ pub enum Pat {
     Or(Vec<Pat>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Arm {
     pub pat: Pat,
     pub guard: Option<Expr>,
@@ -269,11 +294,60 @@ pub struct StaticDef {
     pub value: crate::consteval::Value,
 }
 
-/// A place: a local or static and a path of field indices into it.
+/// A place: a local or static and a path of projections into it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Place {
     pub root: Root,
-    pub path: Vec<u32>,
+    pub path: Vec<Proj>,
+}
+
+/// One step of a place's path.
+#[derive(Debug, Clone)]
+pub enum Proj {
+    /// Field `i` of a struct or tuple, or a `variant_field` of an enum
+    /// payload.
+    Field(u32),
+    /// Element of an array or slice; the index is evaluated (and checked)
+    /// when the place is used. The location is that of the indexing
+    /// expression, for the out-of-bounds panic.
+    Index(Box<Expr>, Loc),
+    /// The value owned by a `Box`.
+    Deref,
+}
+
+/// Index projections compare equal to each other: indices are not tracked
+/// ([own.excl]), so two element places may overlap.
+impl PartialEq for Proj {
+    fn eq(&self, other: &Proj) -> bool {
+        match (self, other) {
+            (Proj::Field(a), Proj::Field(b)) => a == b,
+            (Proj::Index(..), Proj::Index(..)) | (Proj::Deref, Proj::Deref) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Place {
+    pub fn local(id: LocalId) -> Place {
+        Place { root: Root::Local(id), path: Vec::new() }
+    }
+
+    /// The leading field indices of the path, up to the first index or
+    /// dereference: the part of the place that move tracking follows.
+    pub fn field_prefix(&self) -> Vec<u32> {
+        self.path
+            .iter()
+            .map_while(|p| match p {
+                Proj::Field(i) => Some(*i),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether every step is a field (no index or dereference).
+    pub fn is_fields_only(&self) -> bool {
+        self.path.iter().all(|p| matches!(p, Proj::Field(_)))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -377,6 +451,10 @@ pub enum LocalKind {
     /// Function parameter with its mode. `mut` parameters are passed by
     /// reference.
     Param(ParamMode),
+    /// `ref x = place` / `mut ref x = place`, and the element variable of
+    /// `for x in xs` / `for x in mut xs`: a pointer to a place
+    /// ([stmt.ref]). `true` if the borrow is exclusive.
+    Ref(bool),
 }
 
 #[derive(Debug)]
@@ -390,27 +468,141 @@ pub struct Local {
     pub pattern: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Loc {
     pub span: Span,
     pub line: u32,
     pub col: u32,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Expr {
     pub kind: ExprKind,
     pub ty: Ty,
     pub loc: Loc,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum FmtPart {
     Text(String),
     /// Formatted with `Display`.
     Value(Expr),
     /// Formatted with `Debug` (strings quoted and escaped).
     Debug(Expr),
+    /// Formatted with a format specification ([std.fmt.spec]).
+    Spec(Expr, FmtSpec),
+}
+
+/// `[[fill]align][sign][#][0][width][.precision][type]` ([std.fmt.spec]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FmtSpec {
+    pub fill: char,
+    /// `<`, `>`, `^`, or None for the type's default.
+    pub align: Option<char>,
+    pub plus: bool,
+    pub alt: bool,
+    pub zero: bool,
+    pub width: Option<u32>,
+    pub precision: Option<u32>,
+    /// `' '` (Display), `?`, `x`, `X`, `o`, `b`, `e` or `E`.
+    pub kind: char,
+}
+
+/// The sources a `for` loop can iterate over before the iteration
+/// protocol arrives with traits (v0.07).
+#[derive(Debug, Clone)]
+pub enum IterSrc {
+    /// The elements of an array or slice place, by pointer (`true`:
+    /// exclusive, `for x in mut xs`).
+    Elems(Place, bool),
+    /// `s.chars()`, `s.bytes()`, `s.char_indices()` on a `str` value.
+    Chars(Box<Expr>),
+    Bytes(Box<Expr>),
+    CharIndices(Box<Expr>),
+    /// `s.split(sep)`.
+    Split(Box<Expr>, Box<Expr>),
+    Lines(Box<Expr>),
+}
+
+/// Built-in functions and methods of the standard types ([std.modules]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intrinsic {
+    // `String`
+    StringNew,
+    StringFrom,
+    StringWithCapacity,
+    StringPush,
+    StringPushStr,
+    StringAsStr,
+    StringClear,
+    StringTruncate,
+    StringPop,
+    StringClone,
+    // `str`
+    StartsWith,
+    EndsWith,
+    Contains,
+    Find,
+    Trim,
+    TrimStart,
+    TrimEnd,
+    StripPrefix,
+    ToString,
+    ToUpper,
+    ToLower,
+    EqIgnoreAsciiCase,
+    // `char`
+    IsAlphabetic,
+    IsNumeric,
+    IsAlphanumeric,
+    IsWhitespace,
+    IsAscii,
+    IsAsciiDigit,
+    IsAsciiAlphabetic,
+    ToDigit,
+    ToAsciiLowercase,
+    ToAsciiUppercase,
+    LenUtf8,
+    CharFromU32,
+    // arrays and slices
+    SliceLen,
+    SliceIsEmpty,
+    SliceContains,
+    SliceSwap,
+    SliceReverse,
+    SliceFill,
+    // integers
+    IntAbs,
+    IntPow,
+    IntMin,
+    IntMax,
+    WrappingAdd,
+    WrappingSub,
+    WrappingMul,
+    WrappingNeg,
+    WrappingShl,
+    WrappingShr,
+    CheckedAdd,
+    CheckedSub,
+    CheckedMul,
+    CheckedDiv,
+    CheckedRem,
+    CheckedNeg,
+    CheckedShl,
+    SaturatingAdd,
+    SaturatingSub,
+    SaturatingMul,
+    CountOnes,
+    LeadingZeros,
+    TrailingZeros,
+    IntToString,
+    // floats
+    Powi,
+    Powf,
+    FloatToString,
+    // `Box`
+    BoxNew,
+    BoxIntoInner,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -422,7 +614,7 @@ pub enum Conversion {
     Wrapping,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum CallArg {
     /// To a borrow parameter: read-only, not moved. Passed by value in C
     /// (the callee cannot modify it and nothing is destroyed yet).
@@ -431,12 +623,16 @@ pub enum CallArg {
     Take(Expr),
     /// `mut place`: exclusive borrow, passed by pointer.
     Mut(Place, Loc),
+    /// `mut place[a..b]` to a `mut` slice parameter: the view (a `Slice`
+    /// expression of the place) is materialized and passed by pointer; the
+    /// place is exclusively borrowed for the call.
+    MutView(Expr, Place, Loc),
 }
 
 /// Identifies a loop within its function, for `break`/`continue` targets.
 pub type LoopId = usize;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum ExprKind {
     Int(i128),
     /// For `f32`, the value is exactly representable as `f32`.
@@ -453,6 +649,44 @@ pub enum ExprKind {
     Static(usize),
     /// `take place`: read the place and leave it uninitialized.
     Take(Place),
+    /// A read of a place that moves it (inserted by move checking for
+    /// every consumed non-copy place, [own.move]).
+    Move(Place),
+    /// A temporary that is only borrowed: destroyed at the end of the
+    /// enclosing statement ([own.drop]). Inserted by move checking around
+    /// borrowed non-place values whose type has a destructor.
+    Temp(Box<Expr>),
+    /// `base[index]` (bounds-checked).
+    Index(Box<Expr>, Box<Expr>),
+    /// The value inside a `Box` (auto-dereference, [expr.method]).
+    Deref(Box<Expr>),
+    /// A `char` value (a Unicode scalar value).
+    Char(u32),
+    /// `[a, b, c]`
+    Array(Vec<Expr>),
+    /// `[value; count]` (the value is a copy type).
+    Repeat(Box<Expr>, u64),
+    /// A view `base[lo..hi]` (`hi` inclusive if `inclusive`) of an array,
+    /// slice, `str` or `String`. `base` is a place or a borrowed value.
+    Slice {
+        base: Box<Expr>,
+        lo: Option<Box<Expr>>,
+        hi: Option<Box<Expr>>,
+        inclusive: bool,
+    },
+    /// An interpolated string: a new `String` ([lex.literal.interp]).
+    Format(Vec<FmtPart>),
+    /// A built-in function or method.
+    Intrinsic(Intrinsic, Vec<CallArg>),
+    /// `for` over the elements of a collection or the pieces of a string.
+    /// `index` is the position for `enumerate()` and `char_indices()`.
+    ForEach {
+        id: LoopId,
+        index: Option<LocalId>,
+        var: LocalId,
+        src: IterSrc,
+        body: Block,
+    },
     /// Field `i` of a struct or tuple value (declaration order).
     Field(Box<Expr>, u32),
     /// Struct construction: the field values in evaluation (source) order,
@@ -513,9 +747,13 @@ pub enum ExprKind {
     Return(Option<Box<Expr>>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Stmt {
     Let(LocalId, Option<Expr>),
+    /// `ref x = place` / `mut ref x = place` ([stmt.ref]).
+    LetRef(LocalId, Place),
+    /// `defer { ... }` ([stmt.defer]): runs when the enclosing block exits.
+    Defer(Block),
     Assign(Place, Expr),
     /// `x op= value`: `value` is evaluated first, then `x op value` is
     /// stored ([expr.order]).
@@ -525,7 +763,7 @@ pub enum Stmt {
     Expr(Expr),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
     pub tail: Option<Box<Expr>>,
@@ -558,6 +796,12 @@ pub struct Program {
     pub tuples: Vec<Vec<Ty>>,
     pub statics: Vec<StaticDef>,
     pub enums: Vec<EnumDef>,
+    /// Interned `[T; N]` types: element type and length.
+    pub arrays: Vec<(Ty, u64)>,
+    /// Interned `[T]` types: element type.
+    pub slices: Vec<Ty>,
+    /// Interned `Box[T]` types: the boxed type.
+    pub boxes: Vec<Ty>,
 }
 
 impl Program {
@@ -567,7 +811,62 @@ impl Program {
             Ty::Struct(s) => self.structs[s as usize].copy,
             Ty::Tuple(t) => self.tuples[t as usize].iter().all(|&e| self.is_copy(e)),
             Ty::Enum(e) => self.enums[e as usize].copy,
+            Ty::Array(a) => self.is_copy(self.arrays[a as usize].0),
+            Ty::String | Ty::Boxed(_) => false,
             _ => true,
+        }
+    }
+
+    /// Whether destroying a value of type `t` does anything ([own.drop]):
+    /// it owns heap memory or has a `Drop` implementation somewhere inside.
+    pub fn needs_drop(&self, t: Ty) -> bool {
+        self.needs_drop_in(t, &mut Vec::new())
+    }
+
+    fn needs_drop_in(&self, t: Ty, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(&t) {
+            return false;
+        }
+        match t {
+            Ty::String | Ty::Boxed(_) => true,
+            Ty::Array(a) => self.needs_drop_in(self.arrays[a as usize].0, seen),
+            Ty::Tuple(id) => {
+                seen.push(t);
+                let r = self.tuples[id as usize].iter().any(|&e| self.needs_drop_in(e, seen));
+                seen.pop();
+                r
+            }
+            Ty::Struct(s) => {
+                let def = &self.structs[s as usize];
+                if def.drop_fn.is_some() {
+                    return true;
+                }
+                seen.push(t);
+                let r = def.fields.iter().any(|f| self.needs_drop_in(f.ty, seen));
+                seen.pop();
+                r
+            }
+            Ty::Enum(e) => {
+                let def = &self.enums[e as usize];
+                if def.drop_fn.is_some() {
+                    return true;
+                }
+                seen.push(t);
+                let r = def.variants.iter().any(|v| v.fields.iter().any(|f| self.needs_drop_in(f.ty, seen)));
+                seen.pop();
+                r
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the type implements `Drop` itself (partial moves out of it
+    /// are not allowed, E0532).
+    pub fn has_drop_impl(&self, t: Ty) -> bool {
+        match t {
+            Ty::Struct(s) => self.structs[s as usize].drop_fn.is_some(),
+            Ty::Enum(e) => self.enums[e as usize].drop_fn.is_some(),
+            _ => false,
         }
     }
 
@@ -591,10 +890,26 @@ impl Program {
             Root::Local(id) => f.locals[id].ty,
             Root::Static(s) => self.statics[s].ty,
         };
-        for &i in &p.path {
-            t = self.field_ty(t, i);
+        for pr in &p.path {
+            t = self.proj_ty(t, pr);
         }
         t
+    }
+
+    /// The type reached by one projection from a value of type `t`.
+    pub fn proj_ty(&self, t: Ty, p: &Proj) -> Ty {
+        match p {
+            Proj::Field(i) => self.field_ty(t, *i),
+            Proj::Index(..) => match t {
+                Ty::Array(a) => self.arrays[a as usize].0,
+                Ty::Slice(s) => self.slices[s as usize],
+                other => unreachable!("index of non-array type {:?}", other),
+            },
+            Proj::Deref => match t {
+                Ty::Boxed(b) => self.boxes[b as usize],
+                other => unreachable!("dereference of non-box type {:?}", other),
+            },
+        }
     }
 
     /// Human-readable name of a type.
@@ -606,6 +921,12 @@ impl Program {
                 let elems: Vec<String> = self.tuples[t as usize].iter().map(|&e| self.ty_name(e)).collect();
                 format!("({})", elems.join(", "))
             }
+            Ty::Array(a) => {
+                let (e, n) = self.arrays[a as usize];
+                format!("[{}; {}]", self.ty_name(e), n)
+            }
+            Ty::Slice(s) => format!("[{}]", self.ty_name(self.slices[s as usize])),
+            Ty::Boxed(b) => format!("Box[{}]", self.ty_name(self.boxes[b as usize])),
             t => t.name().to_string(),
         }
     }
@@ -630,7 +951,17 @@ pub fn place_of(e: &Expr) -> Option<Place> {
         ExprKind::Static(s) => Some(Place { root: Root::Static(*s), path: Vec::new() }),
         ExprKind::Field(base, i) => {
             let mut p = place_of(base)?;
-            p.path.push(*i);
+            p.path.push(Proj::Field(*i));
+            Some(p)
+        }
+        ExprKind::Index(base, idx) => {
+            let mut p = place_of(base)?;
+            p.path.push(Proj::Index(idx.clone(), e.loc));
+            Some(p)
+        }
+        ExprKind::Deref(base) => {
+            let mut p = place_of(base)?;
+            p.path.push(Proj::Deref);
             Some(p)
         }
         _ => None,
@@ -643,6 +974,355 @@ impl Place {
         self.root == other.root && {
             let n = self.path.len().min(other.path.len());
             self.path[..n] == other.path[..n]
+        }
+    }
+}
+
+/// Whether `e` reads, moves, borrows or assigns a place overlapping
+/// `place`.
+pub fn mentions(e: &Expr, place: &Place) -> bool {
+    if let Some(p) = place_of(e) {
+        return p.overlaps(place)
+            || p.path.iter().any(|pr| matches!(pr, Proj::Index(i, _) if mentions(i, place)));
+    }
+    let direct = match &e.kind {
+        ExprKind::Take(p) | ExprKind::Move(p) => p.overlaps(place),
+        ExprKind::Call(_, args) | ExprKind::Intrinsic(_, args) => args.iter().any(|a| match a {
+            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => p.overlaps(place),
+            _ => false,
+        }),
+        ExprKind::ForEach { src: IterSrc::Elems(p, _), .. } => p.overlaps(place),
+        ExprKind::If(_, t, el) => {
+            block_mentions(t, place) || el.as_ref().is_some_and(|b| block_mentions(b, place))
+        }
+        ExprKind::Block(b) | ExprKind::Loop(_, b) | ExprKind::While(_, _, b) => block_mentions(b, place),
+        ExprKind::For { body, .. } | ExprKind::ForEach { body, .. } => block_mentions(body, place),
+        _ => false,
+    };
+    if direct {
+        return true;
+    }
+    let mut found = false;
+    e.for_each_child(&mut |c| found = found || mentions(c, place));
+    found
+}
+
+/// Whether a statement of `b` assigns or binds a place overlapping `place`
+/// (expressions are covered by `mentions`).
+fn block_mentions(b: &Block, place: &Place) -> bool {
+    b.stmts.iter().any(|s| match s {
+        Stmt::Assign(p, _) | Stmt::CompoundAssign(p, _, _, _) | Stmt::LetRef(_, p) => p.overlaps(place),
+        Stmt::Defer(d) => {
+            block_mentions(d, place)
+                || d.stmts.iter().any(|s| stmt_exprs_mention(s, place))
+                || d.tail.as_ref().is_some_and(|t| mentions(t, place))
+        }
+        _ => false,
+    })
+}
+
+fn stmt_exprs_mention(s: &Stmt, place: &Place) -> bool {
+    let mut found = false;
+    s.for_each_expr(&mut |e| found = found || mentions(e, place));
+    found
+}
+
+/// Generic traversal of the direct sub-expressions of IR nodes, in
+/// evaluation order (index expressions of places included). Passes that
+/// only need to visit every expression use these instead of matching
+/// every kind.
+impl Expr {
+    pub fn for_each_child(&self, f: &mut dyn FnMut(&Expr)) {
+        use ExprKind as K;
+        match &self.kind {
+            K::Int(_)
+            | K::Float(_)
+            | K::FloatLit(_)
+            | K::Bool(_)
+            | K::Str(_)
+            | K::Unit
+            | K::Local(_)
+            | K::Static(_)
+            | K::Char(_)
+            | K::Continue(_)
+            | K::Break(_, None)
+            | K::Return(None) => {}
+            K::Take(p) | K::Move(p) => p.for_each_index(f),
+            K::Temp(x)
+            | K::Deref(x)
+            | K::Field(x, _)
+            | K::Unary(_, x)
+            | K::Convert(_, x)
+            | K::Exit(x)
+            | K::Tag(x, _)
+            | K::FromTag(_, x)
+            | K::Repeat(x, _)
+            | K::Break(_, Some(x))
+            | K::Return(Some(x)) => f(x),
+            K::Index(a, b) | K::Binary(_, a, b) => {
+                f(a);
+                f(b);
+            }
+            K::Struct(_, fs) | K::Variant(_, _, fs) => fs.iter().for_each(|(_, x)| f(x)),
+            K::Tuple(xs) | K::Array(xs) | K::FloatCall(_, xs) | K::StrCall(_, xs) => {
+                xs.iter().for_each(&mut *f)
+            }
+            K::Slice { base, lo, hi, .. } => {
+                f(base);
+                if let Some(x) = lo {
+                    f(x);
+                }
+                if let Some(x) = hi {
+                    f(x);
+                }
+            }
+            K::If(c, t, e) => {
+                f(c);
+                t.for_each_expr(f);
+                if let Some(e) = e {
+                    e.for_each_expr(f);
+                }
+            }
+            K::Block(b) | K::Loop(_, b) => b.for_each_expr(f),
+            K::While(_, c, b) => {
+                f(c);
+                b.for_each_expr(f);
+            }
+            K::For { start, end, body, .. } => {
+                f(start);
+                f(end);
+                body.for_each_expr(f);
+            }
+            K::ForEach { src, body, .. } => {
+                src.for_each_expr(f);
+                body.for_each_expr(f);
+            }
+            K::Call(_, args) | K::Intrinsic(_, args) => args.iter().for_each(|a| a.for_each_expr(f)),
+            K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
+                parts.iter().for_each(|p| p.for_each_expr(f))
+            }
+            K::Is(x, _, _) => f(x),
+            K::Match { scrutinee, arms, .. } => {
+                f(scrutinee);
+                for a in arms {
+                    if let Some(g) = &a.guard {
+                        f(g);
+                    }
+                    f(&a.body);
+                }
+            }
+        }
+    }
+
+    pub fn for_each_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        use ExprKind as K;
+        match &mut self.kind {
+            K::Int(_)
+            | K::Float(_)
+            | K::FloatLit(_)
+            | K::Bool(_)
+            | K::Str(_)
+            | K::Unit
+            | K::Local(_)
+            | K::Static(_)
+            | K::Char(_)
+            | K::Continue(_)
+            | K::Break(_, None)
+            | K::Return(None) => {}
+            K::Take(p) | K::Move(p) => p.for_each_index_mut(f),
+            K::Temp(x)
+            | K::Deref(x)
+            | K::Field(x, _)
+            | K::Unary(_, x)
+            | K::Convert(_, x)
+            | K::Exit(x)
+            | K::Tag(x, _)
+            | K::FromTag(_, x)
+            | K::Repeat(x, _)
+            | K::Break(_, Some(x))
+            | K::Return(Some(x)) => f(x),
+            K::Index(a, b) | K::Binary(_, a, b) => {
+                f(a);
+                f(b);
+            }
+            K::Struct(_, fs) | K::Variant(_, _, fs) => fs.iter_mut().for_each(|(_, x)| f(x)),
+            K::Tuple(xs) | K::Array(xs) | K::FloatCall(_, xs) | K::StrCall(_, xs) => {
+                xs.iter_mut().for_each(&mut *f)
+            }
+            K::Slice { base, lo, hi, .. } => {
+                f(base);
+                if let Some(x) = lo {
+                    f(x);
+                }
+                if let Some(x) = hi {
+                    f(x);
+                }
+            }
+            K::If(c, t, e) => {
+                f(c);
+                t.for_each_expr_mut(f);
+                if let Some(e) = e {
+                    e.for_each_expr_mut(f);
+                }
+            }
+            K::Block(b) | K::Loop(_, b) => b.for_each_expr_mut(f),
+            K::While(_, c, b) => {
+                f(c);
+                b.for_each_expr_mut(f);
+            }
+            K::For { start, end, body, .. } => {
+                f(start);
+                f(end);
+                body.for_each_expr_mut(f);
+            }
+            K::ForEach { src, body, .. } => {
+                src.for_each_expr_mut(f);
+                body.for_each_expr_mut(f);
+            }
+            K::Call(_, args) | K::Intrinsic(_, args) => args.iter_mut().for_each(|a| a.for_each_expr_mut(f)),
+            K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
+                parts.iter_mut().for_each(|p| p.for_each_expr_mut(f))
+            }
+            K::Is(x, _, _) => f(x),
+            K::Match { scrutinee, arms, .. } => {
+                f(scrutinee);
+                for a in arms {
+                    if let Some(g) = &mut a.guard {
+                        f(g);
+                    }
+                    f(&mut a.body);
+                }
+            }
+        }
+    }
+}
+
+impl Place {
+    pub fn for_each_index(&self, f: &mut dyn FnMut(&Expr)) {
+        for p in &self.path {
+            if let Proj::Index(i, _) = p {
+                f(i);
+            }
+        }
+    }
+
+    pub fn for_each_index_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        for p in &mut self.path {
+            if let Proj::Index(i, _) = p {
+                f(i);
+            }
+        }
+    }
+}
+
+impl CallArg {
+    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
+        match self {
+            CallArg::Borrow(v) | CallArg::Take(v) | CallArg::MutView(v, _, _) => f(v),
+            CallArg::Mut(p, _) => p.for_each_index(f),
+        }
+    }
+
+    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        match self {
+            CallArg::Borrow(v) | CallArg::Take(v) | CallArg::MutView(v, _, _) => f(v),
+            CallArg::Mut(p, _) => p.for_each_index_mut(f),
+        }
+    }
+}
+
+impl FmtPart {
+    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
+        match self {
+            FmtPart::Text(_) => {}
+            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) => f(v),
+        }
+    }
+
+    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        match self {
+            FmtPart::Text(_) => {}
+            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) => f(v),
+        }
+    }
+
+    pub fn expr(&self) -> Option<&Expr> {
+        match self {
+            FmtPart::Text(_) => None,
+            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) => Some(v),
+        }
+    }
+}
+
+impl IterSrc {
+    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
+        match self {
+            IterSrc::Elems(p, _) => p.for_each_index(f),
+            IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => f(x),
+            IterSrc::Split(a, b) => {
+                f(a);
+                f(b);
+            }
+        }
+    }
+
+    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        match self {
+            IterSrc::Elems(p, _) => p.for_each_index_mut(f),
+            IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => f(x),
+            IterSrc::Split(a, b) => {
+                f(a);
+                f(b);
+            }
+        }
+    }
+}
+
+impl Stmt {
+    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
+        match self {
+            Stmt::Let(_, Some(e)) | Stmt::Expr(e) => f(e),
+            Stmt::Let(_, None) => {}
+            Stmt::LetRef(_, p) => p.for_each_index(f),
+            Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
+                f(e);
+                p.for_each_index(f);
+            }
+            Stmt::Defer(b) => b.for_each_expr(f),
+        }
+    }
+
+    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        match self {
+            Stmt::Let(_, Some(e)) | Stmt::Expr(e) => f(e),
+            Stmt::Let(_, None) => {}
+            Stmt::LetRef(_, p) => p.for_each_index_mut(f),
+            Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
+                f(e);
+                p.for_each_index_mut(f);
+            }
+            Stmt::Defer(b) => b.for_each_expr_mut(f),
+        }
+    }
+}
+
+impl Block {
+    /// The statements' expressions, then the tail.
+    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
+        for s in &self.stmts {
+            s.for_each_expr(f);
+        }
+        if let Some(t) = &self.tail {
+            f(t);
+        }
+    }
+
+    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        for s in &mut self.stmts {
+            s.for_each_expr_mut(f);
+        }
+        if let Some(t) = &mut self.tail {
+            f(t);
         }
     }
 }

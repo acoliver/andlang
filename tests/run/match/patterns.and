@@ -8,7 +8,7 @@
 struct Point { x: i32, y: i32 }
 struct Wrap(i32, bool)
 
-enum Token {
+scoped enum Token {
     Num(i64),
     Op(sym: str, prec: u8),
     Paren(open: bool),

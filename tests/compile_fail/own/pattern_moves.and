@@ -6,8 +6,8 @@
 // expect-error: E0505 at 29:19
 // expect-error: E0505 at 34:18
 // no-other-diagnostics
-struct Name { s: str }
-enum Msg { Text(Name), Quit }
+scoped struct Name { s: str }
+scoped enum Msg { Text(Name), Quit }
 fn consume(take n: Name) {}
 
 fn main() {

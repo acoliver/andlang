@@ -1,0 +1,11 @@
+// spec: types.string, expr.range, err.panic
+// since: v0.06
+// exit: 101
+// stdout: before\n
+// stderr: panic: byte index 2 is not a char boundary\n  at str_boundary.and:9:15\n
+fn main() {
+    println("before")
+    const s = "héllo"
+    const t = s[0..2]
+    println(t)
+}

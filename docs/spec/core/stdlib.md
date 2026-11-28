@@ -62,6 +62,12 @@ target. `a.min(b)` and `a.max(b)` return the other operand when one is NaN
 `to_ascii_lowercase`, `to_ascii_uppercase`, `len_utf8() -> usize`,
 `as u32`, `char.from_u32(u32) -> char?`.
 
+`is_alphabetic` is true for the general categories L* and Nl, `is_numeric`
+for N*, `is_whitespace` for the Unicode `White_Space` property. The tables
+follow the Unicode version of the implementation (stage0: the version of the
+Python `unicodedata` that generated them, recorded in the generated header).
+`to_digit` panics if the radix is not between 2 and 36.
+
 ## `str`
 
 ```andlang
@@ -80,13 +86,18 @@ fn lines(self) -> Lines
 fn trim(self) -> str                           // also trim_start, trim_end
 fn strip_prefix(self, p: str) -> str?
 fn to_string(self) -> String
-fn to_upper(self) -> String                    // also to_lower (ASCII + Unicode simple)
+fn to_upper(self) -> String                    // also to_lower: full Unicode case mapping
 fn parse[T: FromStr](self) -> Result[T, T.Err]
 fn as_ptr(self) -> *u8
 fn eq_ignore_ascii_case(self, o: str) -> bool
 ```
 
 Slicing `s[a..b]` uses byte offsets and panics at non-character boundaries.
+
+`to_upper` and `to_lower` apply the full Unicode case mapping, which may
+change the length (`"Straße".to_upper()` is `"STRASSE"`); `to_lower` maps
+`Σ` to `ς` at the end of a word (the Final_Sigma rule). The result is the
+same as Rust's `to_uppercase`/`to_lowercase` for the same Unicode version.
 
 ## `String`
 

@@ -1,0 +1,43 @@
+// spec: types.string, types.char, std.fmt.spec, lex.literal.interp, types.conv
+// since: v0.06
+// expect-error: E0401 at 25:23
+// expect-error: E0401 at 26:21
+// expect-error: E0401 at 27:19
+// expect-error: E0401 at 28:15
+// expect-error: E0401 at 30:15
+// expect-error: E0703 at 32:15
+// expect-error: E0203 at 34:15
+// expect-error: E0703 at 35:15
+// expect-error: E0503 at 37:5
+// expect-error: E0401 at 39:12
+// expect-error: E0401 at 40:16
+// expect-error: E0410 at 41:15
+// no-other-diagnostics
+// Type errors with `String`, `char` and format specifications.
+struct P { x: i32 }
+
+fn takes_string(s: String) -> usize {
+    s.len()
+}
+
+fn main() {
+    const s = String.from("abc")
+    const n: String = "abc"              // E0401 a literal is a `str`
+    const c: char = "a"                  // E0401 `str` is not `char`
+    const d = 'a' + 1                    // E0401 no arithmetic on char
+    const e = 300 as char                // E0401 only `u8` converts with `as`
+    const v: u32 = 65
+    const f = v as char                  // E0401 only `u8` converts with `as`
+    const p = P { x: 1 }
+    println("{p}")                       // E0703 not Display
+    const x = 5
+    println("{x:z}")                     // E0203 unknown format type
+    println("{s:x}")                     // E0703 hex needs an integer
+    println("{takes_string(s)}")
+    s.push('d')                          // E0503 `s` is not `var`
+    var t = String.new()
+    t.push("str")                        // E0401 push takes a char
+    t.push_str('c')                      // E0401 push_str takes a str
+    const u = s[1]                       // E0410 no integer index
+    println("{n}{c}{d}{e}{f}{u}")
+}

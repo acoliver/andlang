@@ -1,0 +1,107 @@
+// spec: types.string, types.char, lex.literal.interp, lex.literal.string, lex.literal.char
+// since: v0.06
+// stdout-file: strings.out
+// `String` building and methods, `str` methods, `char` methods and
+// conversions, interpolated strings as `String` values, raw and multi-line
+// literals, iteration over chars, bytes, char indices, splits and lines.
+const POEM: str = """
+    first line
+      indented
+    last
+    """
+
+fn greet(name: str) -> String {
+    "hello, {name}!"
+}
+
+fn shout(s: str) -> String {
+    var out = s.to_upper()
+    out.push('!')
+    out
+}
+
+fn main() {
+    var s = String.new()
+    println("empty {s.len()} {s.is_empty()}")
+    s.push_str("abc")
+    s.push('d')
+    s.push('é')
+    println("{s} len {s.len()} last byte {s.byte_at(4)}")
+    const popped = s.pop()
+    println("popped {popped.unwrap()} -> {s}")
+    s.truncate(2)
+    println("truncated {s}")
+    s.clear()
+    println("cleared [{s}] {s.is_empty()}")
+    const g = greet("world")
+    println(g)
+    const c = g.clone()
+    const hw = "hello, world!"
+    println("{c == g} {g == hw} {hw == g} {c.len()}")
+    println(shout("hey"))
+    const t = "  padded text \t"
+    println("[{t.trim()}] [{t.trim_start()}] [{t.trim_end()}]")
+    const path = "src/main.and"
+    const src = "src/"
+    const ext = ".and"
+    const main_ = "main"
+    const x = "x"
+    println("{path.starts_with(src)} {path.ends_with(ext)} {path.contains(main_)} {path.contains(x)}")
+    const slash = "/"
+    const zz = "zz"
+    println("find {path.find(slash).unwrap()} {path.find(zz).is_none()}")
+    if path.strip_prefix(src) is Some(rest) {
+        println("rest {rest}")
+    }
+    const abc = "ABC"
+    const strasse = "Straße"
+    const dz = "ǅ"
+    println("{abc.to_lower()} {strasse.to_upper()} {dz.to_lower()} {dz.to_upper()}")
+    const hello = "Hello"
+    const hello2 = "hELLO"
+    const a = "a"
+    const b = "b"
+    const abd = "abd"
+    println("{hello.eq_ignore_ascii_case(hello2)} {a < b} {abc.to_lower() < abd} {b > a}")
+    println("{path[4..8]} {path[..3]} {path[9..]}")
+    const raw = r"C:\temp\{x}"
+    println(raw)
+    const raw2 = r#"say "hi""#
+    println(raw2)
+    print(POEM)
+    println("")
+    for line in POEM.lines() {
+        println("> [{line}]")
+    }
+    for (i, ch) in "aé€😀".char_indices() {
+        print("{i}:{ch}({ch.len_utf8()}) ")
+    }
+    println("")
+    var total: u32 = 0
+    for b in "AB".bytes() {
+        total += b as u32
+    }
+    println("bytes {total}")
+    for part in "a,b,,c".split(",") {
+        print("[{part}]")
+    }
+    println("")
+    const ch = 'q'
+    println("{ch} {ch as u32} {ch.is_alphabetic()} {ch.is_numeric()} {ch.is_ascii()} {'7'.to_digit(10).unwrap()} {'f'.to_digit(16).unwrap()}")
+    println("{'ß'.is_alphabetic()} {'٣'.is_numeric()} {'\u{2003}'.is_whitespace()} {' '.is_whitespace()} {'x'.is_alphanumeric()}")
+    println("{'a'.to_ascii_uppercase()} {'Z'.to_ascii_lowercase()} {'é'.to_ascii_uppercase()} {'9'.is_ascii_digit()}")
+    const byte: u8 = 65
+    println("{byte as char} {char.from_u32(0x1F600).unwrap()} {char.from_u32(0xD800).is_none()}")
+    const neg = -7
+    println("{42.to_string()} {neg.to_string()} {2.5.to_string()} {x.to_string()}")
+    const n = 255
+    const msg = "n={n:x} pct={0.4567 * 100.0:.1}%"
+    println("{msg} {msg.len()}")
+    var letters = 0
+    for c in "Hello, Wörld!".chars() {
+        if c.is_alphabetic() {
+            letters += 1
+        }
+    }
+    println("letters {letters}")
+}

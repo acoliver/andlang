@@ -1,0 +1,35 @@
+// spec: std.fmt.spec, lex.literal.interp
+// since: v0.06
+// stdout-file: specs.out
+// Format specifications: fill and alignment, sign, `#`, zero padding,
+// width, precision and the `?`, `x`, `X`, `o`, `b` and `e` types, for
+// integers, floats, strings, `bool` and `char`. Expected output is Rust's.
+fn main() {
+    const ab = "ab"
+    const mid = "mid"
+    println("[{ab:05}] [{12:<5}] [{mid:^7}] [{3:*>6}] [{7:+}] [{-3:+05}]")
+    const m1: i8 = -1
+    const five: u8 = 5
+    println("[{255:#x}] [{255:#010x}] [{255:X}] [{8:o}] [{5:#b}] [{m1:x}] [{five:08b}]")
+    const e1: i32 = 1234
+    const e2: u32 = 1200
+    println("[{1234.5:e}] [{0.0:e}] [{1e-7:e}] [{1234.5:.2e}] [{e1:e}] [{e2:e}] [{1250:.1e}] [{1500:.0e}]")
+    println("[{3.14159:.3}] [{2.5:8.2}] [{2.5:<8.2}] [{1.25:+.1}] [{-1.5:08.3}] [{0.5:.0}] [{1.5:.0}] [{0.25:.1}]")
+    const hello = "hello"
+    const h = "h"
+    const q = "a\"b"
+    const x = "x"
+    println("[{hello:.2}] [{h:<5}] [{q:?}] [{x:?}] [{'c':?}] [{'\n':?}]")
+    const e = "é"
+    println("[{true:<5}] [{'x':<5}] [{e:>5}] [{'ü':^5}] [{'q':05}]")
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    println("[{nan}] [{inf:+}] [{-inf:08}] [{15.0:+e}] [{15.0:010.2e}] [{1e100:e}]")
+    const min: i64 = -9223372036854775807 - 1
+    const big: u64 = 123456789012345678
+    println("[{5:#?}] [{8:#o}] [{255:#X}] [{min:x}] [{9.9995:.3e}] [{big:e}]")
+    const f32v: f32 = 2.0
+    println("[{-7:5}] [{7:<05}] [{7:^05}] [{-0.0:e}] [{1.0:?}] [{1.0:.2?}] [{f32v:10.3?}]")
+    const w: u8 = 200
+    println("[{w:>4}] [{w:#06x}] [{-5:^7}] [{0:+}]")
+}

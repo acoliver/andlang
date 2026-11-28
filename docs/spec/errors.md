@@ -67,6 +67,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0611 | Scoped value stored in a non-scoped type, `Unscoped`-bounded container (`Box`, `Rc`, ...) or static | [own.ref.where] |
 | E0612 | `mut ref` return derived from non-`mut` parameters | [own.ref.return] |
 | E0613 | Returned borrow not derived from allowed parameters | [own.ref.return] |
+| E0614 | Borrow stored in a binding outlives what it borrows (a temporary, or a local of an inner block) | [own.ref.where] |
 | E0701 | Unused generic parameter | [gen.decl] |
 | E0702 | Operation not provided by generic bounds | [gen.decl] |
 | E0703 | Type does not implement a required trait (for example `Display` for `{x}` in a string) | [trait.impl] |

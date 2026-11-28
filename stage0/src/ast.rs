@@ -43,6 +43,8 @@ pub enum ItemKind {
 #[derive(Debug)]
 pub struct EnumDecl {
     pub copy: bool,
+    /// `scoped enum`: may hold borrows ([own.scoped]).
+    pub scoped: bool,
     pub name: Ident,
     pub tag_ty: Option<TypeExpr>,
     pub variants: Vec<VariantDecl>,
@@ -69,6 +71,8 @@ pub struct VariantField {
 #[derive(Debug)]
 pub struct StructDecl {
     pub copy: bool,
+    /// `scoped struct`: may hold borrows ([own.scoped]).
+    pub scoped: bool,
     pub name: Ident,
     pub kind: StructKind,
     pub span: Span,
@@ -89,10 +93,13 @@ pub struct FieldDecl {
     pub default: Option<Expr>,
 }
 
-/// An inherent `impl Type { ... }` block ([items.impl]).
+/// An inherent `impl Type { ... }` block ([items.impl]), or
+/// `impl Drop for Type { ... }` (the one trait stage0 implements before
+/// traits arrive in v0.07).
 #[derive(Debug)]
 pub struct ImplDecl {
     pub ty: Ident,
+    pub trait_name: Option<Ident>,
     pub fns: Vec<FnDecl>,
 }
 
@@ -214,6 +221,24 @@ pub enum TypeExpr {
     Generic(Vec<Ident>, Vec<TypeExpr>, Span),
     /// `T?`
     Optional(Box<TypeExpr>, Span),
+    /// `[T; N]`
+    Array(Box<TypeExpr>, ArrayLen, Span),
+    /// `[T]`
+    Slice(Box<TypeExpr>, Span),
+    /// `ref T` / `mut ref T` (in return types, [own.ref.return]).
+    Ref(bool, Box<TypeExpr>, Span),
+    /// `ref(static) T` ([own.ref.where]).
+    StaticRef(Box<TypeExpr>, Span),
+}
+
+/// The length of an array type: a literal or the name of a constant (other
+/// constant expressions are not yet supported by stage0).
+#[derive(Debug, Clone)]
+pub enum ArrayLen {
+    Lit(u64),
+    Name(Ident),
+    /// Reported by the parser as unsupported.
+    Other,
 }
 
 impl TypeExpr {
@@ -223,7 +248,11 @@ impl TypeExpr {
             | TypeExpr::Unit(s)
             | TypeExpr::Tuple(_, s)
             | TypeExpr::Generic(_, _, s)
-            | TypeExpr::Optional(_, s) => *s,
+            | TypeExpr::Optional(_, s)
+            | TypeExpr::Array(_, _, s)
+            | TypeExpr::Slice(_, s)
+            | TypeExpr::Ref(_, _, s)
+            | TypeExpr::StaticRef(_, s) => *s,
         }
     }
 }
@@ -260,6 +289,10 @@ pub enum Stmt {
     },
     /// `place = value` or `place op= value`.
     Assign { place: Expr, op: Option<BinOp>, op_span: Span, value: Expr },
+    /// `ref name = place` / `mut ref name = place` ([stmt.ref]).
+    Ref { mutable: bool, name: Ident, init: Expr, span: Span },
+    /// `defer { ... }` or `defer expr` ([stmt.defer]).
+    Defer { body: Block, span: Span },
     /// An expression statement. `semi` is true when it ended with `;`; the
     /// last expression statement of a block without `;` is the block's value.
     Expr { expr: Expr, semi: bool },
@@ -413,18 +446,33 @@ pub enum ExprKind {
         cond: Box<Expr>,
         body: Block,
     },
-    /// `for var in iter { body }`; `var` is None for `_`.
+    /// `for pat in [mut | take] iter { body }`.
     For {
         label: Option<Ident>,
-        var: Option<Ident>,
+        pat: Box<Pat>,
+        mode: ParamMode,
         iter: Box<Expr>,
         body: Block,
     },
-    /// `a..b` / `a..=b` (both ends required in stage0).
+    /// `a..b`, `a..=b`, `a..`, `..b`, `..`.
     Range {
-        start: Box<Expr>,
-        end: Box<Expr>,
+        start: Option<Box<Expr>>,
+        end: Option<Box<Expr>>,
         inclusive: bool,
+    },
+    /// `'a'`
+    Char(char),
+    /// `[a, b, c]`
+    Array(Vec<Expr>),
+    /// `[value; count]`
+    Repeat {
+        value: Box<Expr>,
+        count: Box<Expr>,
+    },
+    /// `base[index]`, also slicing with a range index.
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
     },
     Break {
         label: Option<Ident>,

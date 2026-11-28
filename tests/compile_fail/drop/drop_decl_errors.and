@@ -1,0 +1,46 @@
+// spec: own.drop, stmt.defer, items.impl
+// since: v0.06
+// expect-error: E0502 at 13:15
+// expect-error: E0401 at 19:15
+// expect-error: E0301 at 29:15
+// expect-error: E0403 at 35:7
+// expect-error: E0460 at 39:17
+// expect-error: E0460 at 44:9
+// no-other-diagnostics
+// Declaration and use errors of `Drop` and `defer`.
+copy struct C { x: i32 }
+
+impl Drop for C {                        // E0502 copy types cannot implement Drop
+    fn drop(mut self) {}
+}
+
+struct R { x: i32 }
+
+impl Drop for R {
+    fn drop(self) {}                     // E0401 drop takes `mut self`
+}
+
+struct S { x: i32 }
+
+impl Drop for S {
+    fn drop(mut self) {}
+}
+
+impl Drop for S {                        // E0301 a second implementation
+    fn drop(mut self) {}
+}
+
+fn main() {
+    var s = S { x: 1 }
+    s.drop()                             // E0403 drop is called by the compiler
+    for i in 0..3 {
+        defer {
+            if i == 1 {
+                break                    // E0460 cannot leave a defer block
+            }
+        }
+    }
+    defer {
+        return                           // E0460
+    }
+}

@@ -156,6 +156,40 @@ and the second-class rules ([own.ref.where]); `scoped struct`.
   `binary_trees` (bench, uses `Box`), `mandelbrot` (bench, writes PBM to
   stdout), `fannkuch_redux` (bench).
 
+**Status: done** (stage0). 174 conformance tests including the 23
+programs, all passing, also under AddressSanitizer and
+UndefinedBehaviorSanitizer, and with debug builds checking that every
+allocation is freed; the generated C is warning-free under strict flags and
+cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
+[`../evals/results/v0.06.md`](../evals/results/v0.06.md). Notes:
+- Destruction is compiled with drop functions per type, drop flags for
+  locals and for the parts of locals that may be moved, and a stack of
+  frames (block scopes with their `defer`s, statement temporaries, loops)
+  that `return`, `break` and `continue` unwind. The drop-order test, the
+  format-spec test and the string test are byte-identical to Rust twins.
+- A new pass computes the origins of borrows (static data, parameters,
+  locals, temporaries) and reports borrowed returns not derived from the
+  parameters (E0613), borrows stored in bindings that outlive what they
+  borrow (E0614, new in the error table), borrows stored through `mut`
+  parameters (E0610), and non-static strings in `ref(static) str` fields
+  (E0611).
+- `to_upper`/`to_lower` use the full Unicode case mapping with the
+  final-sigma rule, and the `char` predicates use tables that
+  `tools/gen_unicode.py` generates from Python's `unicodedata`; the
+  specification now states which properties they follow.
+- `mut ref v = xs[a..b]` binds a mutable view. `mut` slice parameters are
+  passed by value, since the view's length cannot change.
+- `mandelbrot` writes plain PBM (`P1`, text), since stage0 has no byte
+  output yet.
+- Existing tests that stored `str` in ordinary structs and enums now
+  declare them `scoped` (or use `ref(static) str`), as [own.ref.where]
+  requires.
+- Not in stage0 yet (E0200): `ref T` return types (borrowed returns of
+  `str`, slices and scoped types work), `for ... in take`, iterators as
+  values outside `for`, `==` on tuples, arrays, slices, `Option` and
+  `Result`, explicit generic arguments, trait implementations other than
+  `Drop`. E0612 needs `mut ref` returns and is untested.
+
 ## v0.07: generics, traits and collections
 
 **Features:** generic functions, structs, enums and impls with bounds and

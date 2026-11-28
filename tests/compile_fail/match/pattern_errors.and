@@ -11,7 +11,7 @@
 // expect-error: E0401 at 42:9
 // expect-error: E0802 at 45:11
 // no-other-diagnostics
-enum E { A, B(i32), C(x: i32, y: str) }
+scoped enum E { A, B(i32), C(x: i32, y: str) }
 struct P { x: i32, y: i32 }
 
 fn main() {

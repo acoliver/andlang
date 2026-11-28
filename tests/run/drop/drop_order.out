@@ -1,0 +1,99 @@
+-- reverse order
+make 1
+make 2
+using 1 2
+drop 2
+drop 1
+-- partial move
+make 3
+make 4
+moved 4
+drop 4
+drop 3
+-- drop impl on the whole
+make 5
+make 6
+pair 5
+drop pair 5 6
+drop 5
+drop 6
+-- assignment
+make 7
+make 8
+drop 7
+now 8
+drop 8
+-- temporaries
+make 9
+make 10
+id 9 then 10
+drop 10
+drop 9
+make 11
+drop 11
+in if
+-- enums
+make 12
+make 13
+two 12 13
+make 14
+one 14
+drop 14
+empty
+drop 12
+drop 13
+-- arrays and boxes
+make 15
+make 16
+make 17
+make 18
+arr 3 box 18
+make 19
+unboxed 19
+drop 19
+drop 18
+drop 15
+drop 16
+drop 17
+-- returns and loops
+make 10
+make 11
+drop 11
+make 10
+make 11
+drop 10
+picked 10 11
+make 20
+make 30
+iter 30
+drop 30
+make 31
+drop 31
+make 32
+drop 32
+defer in early
+drop 20
+early 2
+make 40
+consume 40
+drop 40
+maybe end true
+make 40
+maybe end false
+drop 40
+make 50
+some 50
+drop 50
+-- defer order
+make 60
+block body 60
+make 61
+defer 2 61
+drop 61
+defer 1
+drop 60
+defer in loop 1
+defer in loop 2
+end
+drop 11
+drop 10

@@ -1,0 +1,11 @@
+// spec: types.string, std.modules, err.panic
+// since: v0.06
+// exit: 101
+// stdout: before\n
+// stderr: panic: byte index 2 is not a char boundary\n  at truncate_boundary.and:9:5\n
+fn main() {
+    println("before")
+    var s = String.from("héllo")
+    s.truncate(2)
+    println(s)
+}

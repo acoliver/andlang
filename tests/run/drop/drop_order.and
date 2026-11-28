@@ -1,0 +1,160 @@
+// spec: own.drop, stmt.defer, mem.box, items.impl
+// since: v0.06
+// stdout-file: drop_order.out
+// Destruction order ([own.drop]), observed through `Drop` impls that print:
+// locals in reverse order, moved values not dropped, conditional moves
+// (drop flags), partial moves out of structs, temporaries at the end of
+// their statement, assignment (new value computed first), enum payloads,
+// array elements in index order, boxes, `return`, `break` and `continue`
+// through scopes, and `defer` before locals. Expected output is Rust's.
+struct N { id: i32 }
+
+impl Drop for N {
+    fn drop(mut self) {
+        println("drop {self.id}")
+    }
+}
+
+struct Pair { a: N, b: N }
+
+impl Drop for Pair {
+    fn drop(mut self) {
+        println("drop pair {self.a.id} {self.b.id}")
+    }
+}
+
+struct Plain { a: N, b: N }
+
+enum Slot { Empty, One(N), Two(N, N) }
+
+fn n(id: i32) -> N {
+    println("make {id}")
+    N { id: id }
+}
+
+fn consume(take x: N) {
+    println("consume {x.id}")
+}
+
+fn id_of(x: N) -> i32 {
+    x.id
+}
+
+fn pick(c: bool) -> N {
+    const a = n(10)
+    const b = n(11)
+    if c {
+        return a
+    }
+    b
+}
+
+fn early(k: i32) -> i32 {
+    const g = n(20)
+    defer { println("defer in early") }
+    for i in 0..4 {
+        const t = n(30 + i)
+        if i == k {
+            return i
+        }
+        if i == 1 {
+            continue
+        }
+        println("iter {t.id}")
+    }
+    -1
+}
+
+fn maybe(c: bool) {
+    const x = n(40)
+    if c {
+        consume(x)
+    }
+    println("maybe end {c}")
+}
+
+fn main() {
+    println("-- reverse order")
+    {
+        const a = n(1)
+        const b = n(2)
+        println("using {a.id} {b.id}")
+    }
+    println("-- partial move")
+    {
+        const p = Plain { a: n(3), b: n(4) }
+        const q = p.b
+        println("moved {q.id}")
+    }
+    println("-- drop impl on the whole")
+    {
+        const p = Pair { a: n(5), b: n(6) }
+        println("pair {p.a.id}")
+    }
+    println("-- assignment")
+    {
+        var v = n(7)
+        v = n(8)
+        println("now {v.id}")
+    }
+    println("-- temporaries")
+    println("id {id_of(n(9))} then {id_of(n(10))}")
+    if id_of(n(11)) == 11 {
+        println("in if")
+    }
+    println("-- enums")
+    {
+        const s = Slot.Two(n(12), n(13))
+        match s {
+            Slot.Two(x, y) => println("two {x.id} {y.id}"),
+            _ => println("other"),
+        }
+        match Slot.One(n(14)) {
+            Slot.One(z) => println("one {z.id}"),
+            _ => {}
+        }
+        const e = Slot.Empty
+        if e is Slot.Empty {
+            println("empty")
+        }
+    }
+    println("-- arrays and boxes")
+    {
+        const arr = [n(15), n(16), n(17)]
+        const bx = Box.new(n(18))
+        println("arr {arr.len()} box {bx.id}")
+        const inner = Box.into_inner(Box.new(n(19)))
+        println("unboxed {inner.id}")
+    }
+    println("-- returns and loops")
+    const r1 = pick(true)
+    const r2 = pick(false)
+    println("picked {r1.id} {r2.id}")
+    println("early {early(2)}")
+    maybe(true)
+    maybe(false)
+    var o: N? = Some(n(50))
+    if o is Some(w) {
+        println("some {w.id}")
+    }
+    o = None
+    println("-- defer order")
+    {
+        const d = n(60)
+        defer { println("defer 1") }
+        defer {
+            const inner = n(61)
+            println("defer 2 {inner.id}")
+        }
+        println("block body {d.id}")
+    }
+    var count = 0
+    while count < 3 {
+        defer { println("defer in loop {count}") }
+        count += 1
+        if count == 2 {
+            break
+        }
+    }
+    println("end")
+}
