@@ -125,7 +125,7 @@ impl<'a> Globals<'a> {
             let params = self.new_params(&imp.generics);
             let mark = self.push_env(&params, None);
             self.resolve_bounds(&params, &imp.generics);
-            let is_drop = matches!(&imp.trait_ref, Some(ast::TypeExpr::Path(p, _)) if p.len() == 1 && p[0].name == "Drop");
+            let is_drop = imp.trait_ref.as_ref().is_some_and(|t| self.names_lang_trait(t, Lang::Drop));
             let self_ty = self.resolve_type(&imp.self_ty, None);
             let trait_ =
                 if is_drop { None } else { imp.trait_ref.as_ref().map(|t| self.impl_bound(t, imp, self_ty)) };

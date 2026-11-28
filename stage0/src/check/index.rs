@@ -60,17 +60,22 @@ impl FnChecker<'_, '_> {
     /// Whether `base[i]` calls the `index` method of a library type (`Map`)
     /// rather than naming an element ([expr.index]).
     pub(super) fn index_hook(&self, base: &ast::Expr) -> bool {
-        let Some(t) = self.simple_type(base) else { return false };
+        self.simple_type(base).is_some_and(|t| self.has_lang_impl(t, Lang::Index))
+    }
+
+    /// Whether `t`, or what it borrows or boxes, has an impl of the lang
+    /// trait `l` (`Index`, `IndexMut`), for any trait arguments.
+    fn has_lang_impl(&self, t: Ty, l: Lang) -> bool {
         let mut t = self.resolve(t);
         while let Some(inner) = self.pointee_of(t) {
             t = self.resolve(inner);
         }
-        let Ty::Struct(s) = t else { return false };
+        let Some(tid) = self.g.lang_trait(l) else { return false };
         let tpl = self.g.nominal_template(t);
-        let Ty::Struct(ts) = tpl else { return false };
-        self.g.list_tpl != Some(ts)
-            && self.g.is_std(self.g.structs[s as usize].decl.name.span)
-            && self.g.methods(tpl).is_some_and(|m| m.contains_key("index"))
+        self.g.impls.iter().any(|imp| {
+            imp.trait_.as_ref().is_some_and(|b| b.trait_id == tid)
+                && self.g.nominal_template(imp.self_ty) == tpl
+        })
     }
 
     /// Whether `e` is a field path into `x[i]`, where `x` is a mutable
@@ -87,13 +92,7 @@ impl FnChecker<'_, '_> {
                 let Some(l) = self.lookup(&id.name) else { return false };
                 let mutable =
                     matches!(self.locals[l].kind, LocalKind::Var | LocalKind::Param(ParamMode::Mut));
-                let t = self.simple_type(base).map(|t| self.resolve(t));
-                mutable
-                    && t.is_some_and(|t| {
-                        self.g
-                            .methods(self.g.nominal_template(t))
-                            .is_some_and(|m| m.contains_key("index_mut"))
-                    })
+                mutable && self.simple_type(base).is_some_and(|t| self.has_lang_impl(t, Lang::IndexMut))
             }
             _ => false,
         }
@@ -109,27 +108,24 @@ impl FnChecker<'_, '_> {
         if matches!(index.kind, A::Range { .. }) || !self.index_hook(base) {
             return None;
         }
-        self.index_method_named(base, index, "index", span)
+        self.index_method_named(base, index, Lang::Index, span)
     }
 
-    /// `base[index]` as a call of the library method `method` (`index`, or
-    /// `index_mut` for an assignment); None (reported) if there is none.
+    /// `base[index]` as a call of the method of the lang trait `l`
+    /// (`Index`, or `IndexMut` for an assignment); None (reported) if the
+    /// type does not implement it.
     pub(super) fn index_method_named(
         &mut self,
         base: &ast::Expr,
         index: &ast::Expr,
-        method: &str,
+        l: Lang,
         span: Span,
     ) -> Option<ir::Expr> {
         let t = self.simple_type(base).map(|t| self.resolve(t));
-        let has = t.is_some_and(|t| {
-            let mut t = t;
-            while let Some(inner) = self.pointee_of(t) {
-                t = self.resolve(inner);
-            }
-            self.g.methods(self.g.nominal_template(t)).is_some_and(|m| m.contains_key(method))
-        });
-        if !has {
+        let method =
+            self.g.lang_trait(l).and_then(|tid| self.g.traits[tid as usize].methods.first().cloned());
+        let has = t.is_some_and(|t| self.has_lang_impl(t, l));
+        let Some((method, _)) = method.filter(|_| has) else {
             let tname = t.map(|t| self.show(t)).unwrap_or_default();
             self.push(
                 Diagnostic::error(
@@ -140,8 +136,8 @@ impl FnChecker<'_, '_> {
                 .with_help("use `get_mut(k)`, or `insert(k, v)` to replace the value"),
             );
             return None;
-        }
-        let name = ast::Ident { name: method.into(), span: index.span };
+        };
+        let name = ast::Ident { name: method, span: index.span };
         let arg = ast::Arg { label: None, mode: ParamMode::Borrow, value: index.clone() };
         Some(self.method_call(base, &name, std::slice::from_ref(&arg), span))
     }

@@ -365,8 +365,9 @@ impl<'a> Globals<'a> {
     /// `impl Drop for T { fn drop(mut self) { ... } }` ([own.drop]).
     pub(super) fn drop_impl(&mut self, imp: &'a ast::ImplDecl, owner: Ty, self_ty: Ty, params: Vec<u32>) {
         let tname = self.ty_name(owner);
+        let method = self.lang_trait(Lang::Drop).and_then(|t| self.traits[t as usize].methods.first());
         let ok = imp.fns.len() == 1
-            && imp.fns[0].name.name == "drop"
+            && method.is_some_and(|(m, _)| imp.fns[0].name.name == *m)
             && imp.fns[0].params.is_empty()
             && imp.fns[0].ret.is_none()
             && matches!(imp.fns[0].self_param, Some((ParamMode::Mut, _)));

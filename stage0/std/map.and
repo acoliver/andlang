@@ -104,12 +104,6 @@ impl[K: Hash + Eq, V] Map[K, V] {
         None
     }
 
-    /// `m[k]`: the value under `k`; panics if there is none ([expr.index]).
-    fn index(self, k: K) -> ref V {
-        const Some(e) = self.find(k, map_hash(k)) else { panic("key not found in the map") }
-        self.entries[e].value
-    }
-
     pub fn get_mut(mut self, k: K) -> mut ref V? {
         if self.find(k, map_hash(k)) is Some(e) {
             return Some(self.entries[e].value)
@@ -192,6 +186,15 @@ impl[K: Hash + Eq, V] Iterable for Map[K, V] {
     type Iter = MapIter[K, V]
     fn iter(self) -> MapIter[K, V] {
         MapIter { items: self.entries[..], pos: 0 }
+    }
+}
+
+/// `m[k]`: the value under `k`; panics if there is none ([expr.index]).
+impl[K: Hash + Eq, V] Index[K] for Map[K, V] {
+    type Output = V
+    fn index(self, k: K) -> ref V {
+        const Some(e) = self.find(k, map_hash(k)) else { panic("key not found in the map") }
+        self.entries[e].value
     }
 }
 

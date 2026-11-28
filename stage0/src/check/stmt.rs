@@ -245,7 +245,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     && !matches!(index.kind, A::Range { .. })
                     && self.index_hook(base) =>
             {
-                let v = self.index_method_named(base, index, "index_mut", e.span)?;
+                let v = self.index_method_named(base, index, Lang::IndexMut, e.span)?;
                 self.hold_mut_ref(v, e.span)
             }
             A::Call { .. } if self.assign_lets.is_some() => {

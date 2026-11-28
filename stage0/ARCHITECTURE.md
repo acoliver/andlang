@@ -111,10 +111,14 @@ unchanged.
      formatting, `Clone`/`Default`/`Hash` and iteration traits, `List`,
      `FmtError` and the function behind `std.mem.take_out`.
 
-   Remaining: `m[k]` finds the library's `index`/`index_mut` methods by
-   name (to become `@lang` traits `Index`/`IndexMut`), and `impl Drop` is
-   recognized by the trait's spelling (`Drop` is not declared in the
-   library yet).
+   - `m[k]` on a library type calls the private lang traits `Index` and
+     `IndexMut` (`Map`, `Arena` implement them), and `impl Drop` names
+     the prelude's lang trait `Drop`; a user trait called `Drop`
+     shadows it like any prelude name.
+
+   No compiler decision is keyed on a library item's spelling any more.
+   `@derive` still reads trait names, since a derive list is written in
+   names.
 3. **`Option` and `Result` are built in.** Their methods are special-cased
    in the checker. They should be library enums like the others, with
    the `?` lowering referring to them through markers.

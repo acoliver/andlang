@@ -17,6 +17,7 @@ pub(super) enum Lang {
     Display,
     Debug,
     Hash,
+    Drop,
     // The iteration protocol ([trait.iter]).
     Iterator,
     Iterable,
@@ -43,6 +44,7 @@ const NAMES: &[(Lang, &str)] = &[
     (Lang::Display, "display"),
     (Lang::Debug, "debug"),
     (Lang::Hash, "hash"),
+    (Lang::Drop, "drop"),
     (Lang::Iterator, "iterator"),
     (Lang::Iterable, "iterable"),
     (Lang::IterableMut, "iterable_mut"),
@@ -130,6 +132,13 @@ impl<'a> Globals<'a> {
             Some(t) => self.traits[t as usize].decl.name.name.clone(),
             None => l.name().to_string(),
         }
+    }
+
+    /// Whether the trait an impl names is the lang trait `l`.
+    pub(super) fn names_lang_trait(&self, t: &ast::TypeExpr, l: Lang) -> bool {
+        let ast::TypeExpr::Path(p, _) = t else { return false };
+        let [name] = p.as_slice() else { return false };
+        matches!(self.items.get(&name.name), Some(Item::Trait(t)) if Some(*t) == self.lang_trait(l))
     }
 
     /// The role of trait `tid`, if it has one.

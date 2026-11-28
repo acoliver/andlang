@@ -80,16 +80,6 @@ impl[T] Arena[T] {
         self.items[i]
     }
 
-    /// `arena[id]` ([expr.index]).
-    fn index(self, id: Id[T]) -> ref T {
-        self.items[self.check(id)]
-    }
-
-    fn index_mut(mut self, id: Id[T]) -> mut ref T {
-        const i = self.check(id)
-        self.items[i]
-    }
-
     pub fn len(self) -> usize {
         self.items.len()
     }
@@ -127,5 +117,21 @@ impl[T] Iterator for ArenaIter[T] {
         self.pos += 1
         const id = Id { index: (self.pos - 1) as! u32, generation: self.generation, of: std.ptr.null[T]() }
         Some((id, self.items[self.pos - 1]))
+    }
+}
+
+/// `arena[id]` ([expr.index]).
+impl[T] Index[Id[T]] for Arena[T] {
+    type Output = T
+    fn index(self, id: Id[T]) -> ref T {
+        self.items[self.check(id)]
+    }
+}
+
+impl[T] IndexMut[Id[T]] for Arena[T] {
+    type Output = T
+    fn index_mut(mut self, id: Id[T]) -> mut ref T {
+        const i = self.check(id)
+        self.items[i]
     }
 }

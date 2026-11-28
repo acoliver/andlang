@@ -120,6 +120,27 @@ fn mem_take_out[T: Default](mut place: T) -> T {
 
 /// The iteration protocol ([trait.iter]): `for x in coll` calls
 /// `coll.iter()` and then `next` until it returns `None`.
+/// A destructor, run when a value is destroyed ([own.drop]).
+@lang("drop")
+pub trait Drop {
+    fn drop(mut self)
+}
+
+/// `a[k]` on a library type ([expr.index]). Private: implementing it for
+/// user types is [full].
+@lang("index")
+trait Index[K] {
+    type Output
+    fn index(self, k: K) -> ref Self.Output
+}
+
+/// `a[k] = v` and `mut` borrows of `a[k]`.
+@lang("index_mut")
+trait IndexMut[K] {
+    type Output
+    fn index_mut(mut self, k: K) -> mut ref Self.Output
+}
+
 @lang("iterator")
 pub trait Iterator {
     type Item
