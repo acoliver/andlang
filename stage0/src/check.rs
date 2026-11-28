@@ -12,6 +12,7 @@
 use crate::ast::{self, BinOp, CastKind, ExprKind as A, ItemKind, ParamMode, StrPiece, UnOp};
 use crate::consteval::{self, EvalError, Value};
 use crate::diag::{Diagnostic, Diagnostics};
+use crate::exhaust;
 use crate::ir::{
     self, Builtin, CallArg, Conversion, FloatFn, FloatTy, FmtPart, IntTy, Loc, LocalId, LocalKind, LoopId, Ty,
 };
@@ -37,6 +38,8 @@ pub fn check(
         static_state: Vec::new(),
         tuples: Vec::new(),
         tuple_ids: HashMap::new(),
+        enums: Vec::new(),
+        enum_ids: HashMap::new(),
         diags: Diagnostics::default(),
     };
 
@@ -46,6 +49,7 @@ pub fn check(
             ItemKind::Const(c) => &c.name,
             ItemKind::Struct(s) => &s.name,
             ItemKind::Static(s) => &s.name,
+            ItemKind::Enum(e) => &e.name,
             ItemKind::Impl(_) => continue,
         };
         if g.items.contains_key(&name.name) {
@@ -85,6 +89,20 @@ pub fn check(
                 g.statics.push(s);
                 g.static_state.push(ConstState::Pending);
                 Item::Static(g.statics.len() - 1)
+            }
+            ItemKind::Enum(e) => {
+                g.enums.push(EnumInfo {
+                    decl: Some(e),
+                    name: e.name.name.clone(),
+                    copy: e.copy,
+                    generic: None,
+                    tag_ty: IntTy::U8,
+                    explicit_tag: e.tag_ty.is_some(),
+                    variants: Vec::new(),
+                    methods: HashMap::new(),
+                    tag_state: Vec::new(),
+                });
+                Item::Enum(g.enums.len() as u32 - 1)
             }
             ItemKind::Impl(_) => unreachable!(),
         };
@@ -127,6 +145,9 @@ pub fn check(
         g.structs[sid].defaults = fields.iter().map(|_| ConstState::Pending).collect();
         g.structs[sid].fields = fields;
     }
+    for eid in 0..g.enums.len() {
+        g.resolve_enum(eid);
+    }
     for sid in 0..g.structs.len() {
         let decl = g.structs[sid].decl;
         if decl.copy {
@@ -148,7 +169,7 @@ pub fn check(
                 }
             }
         }
-        if g.contains(Ty::Struct(sid as u32), sid as u32, &mut Vec::new()) {
+        if g.contains(Ty::Struct(sid as u32), Ty::Struct(sid as u32), &mut Vec::new()) {
             g.diags.push(
                 Diagnostic::error(
                     "E0411",
@@ -168,15 +189,59 @@ pub fn check(
             }
         }
     }
+    for eid in 0..g.enums.len() {
+        let Some(decl) = g.enums[eid].decl else { continue };
+        if decl.copy {
+            for v in 0..g.enums[eid].variants.len() {
+                for f in 0..g.enums[eid].variants[v].fields.len() {
+                    let field = &g.enums[eid].variants[v].fields[f];
+                    if g.is_copy(field.ty) {
+                        continue;
+                    }
+                    let (span, vname, tname) =
+                        (field.span, g.enums[eid].variants[v].name.clone(), g.ty_name(field.ty));
+                    g.diags.push(
+                        Diagnostic::error(
+                            "E0501",
+                            span,
+                            format!(
+                                "`{}` is a `copy enum`, but its variant `{}` has a field of the non-copy type `{}`",
+                                decl.name.name, vname, tname
+                            ),
+                        )
+                        .with_help(format!("declare `{}` as `copy`, or remove `copy` here", tname)),
+                    );
+                }
+            }
+        }
+        if g.contains(Ty::Enum(eid as u32), Ty::Enum(eid as u32), &mut Vec::new()) {
+            g.diags.push(
+                Diagnostic::error(
+                    "E0411",
+                    decl.name.span,
+                    format!("the enum `{}` contains itself, so it would have infinite size", decl.name.name),
+                )
+                .with_help(
+                    "store the inner value behind a pointer such as `Box` (from v0.06), or use an index",
+                ),
+            );
+            for v in &mut g.enums[eid].variants {
+                for f in &mut v.fields {
+                    f.ty = Ty::Error;
+                }
+            }
+        }
+    }
 
     // Inherent impl blocks: methods and associated functions.
     for item in &file.items {
         let ItemKind::Impl(imp) = &item.kind else { continue };
         let owner = match g.items.get(&imp.ty.name) {
-            Some(Item::Struct(s)) => *s,
+            Some(Item::Struct(s)) => Ty::Struct(*s),
+            Some(Item::Enum(e)) => Ty::Enum(*e),
             _ => {
                 let builtin = IntTy::from_name(&imp.ty.name).is_some()
-                    || matches!(imp.ty.name.as_str(), "f32" | "f64" | "bool" | "str");
+                    || matches!(imp.ty.name.as_str(), "f32" | "f64" | "bool" | "str" | "Option" | "Result");
                 let d = if builtin {
                     Diagnostic::error(
                         "E0710",
@@ -195,25 +260,27 @@ pub fn check(
             }
         };
         for f in &imp.fns {
-            let sinfo = &g.structs[owner as usize];
-            if sinfo.methods.contains_key(&f.name.name) {
-                let msg = format!(
-                    "`{}` already has a method or function named `{}`",
-                    sinfo.decl.name.name, f.name.name
-                );
+            let tname = g.ty_name(owner);
+            let is_variant = match owner {
+                Ty::Enum(e) => g.enums[e as usize].variants.iter().any(|v| v.name == f.name.name),
+                _ => false,
+            };
+            if g.methods(owner).is_some_and(|m| m.contains_key(&f.name.name)) || is_variant {
+                let what = if is_variant { "a variant" } else { "a method or function" };
+                let msg = format!("`{}` already has {} named `{}`", tname, what, f.name.name);
                 g.diags.push(Diagnostic::error("E0301", f.name.span, msg));
                 continue;
             }
             g.fns.push(FnInfo { decl: f, owner: Some(owner) });
             let idx = g.fns.len() - 1;
-            g.structs[owner as usize].methods.insert(f.name.name.clone(), idx);
+            g.methods_mut(owner).insert(f.name.name.clone(), idx);
         }
     }
 
     // Signatures first: calls may refer to functions declared later.
     for i in 0..g.fns.len() {
         let FnInfo { decl: f, owner } = g.fns[i];
-        let self_ty = owner.map(Ty::Struct);
+        let self_ty = owner;
         let mut params: Vec<SigParam> = Vec::new();
         if let (Some((mode, span)), Some(t)) = (f.self_param, self_ty) {
             params.push(SigParam { name: "self".into(), mode, ty: t, span });
@@ -237,12 +304,35 @@ pub fn check(
     let main = match g.items.get("main") {
         Some(&Item::Fn(i)) => {
             let m = g.fns[i].decl;
-            if !m.params.is_empty() || !matches!(g.sigs[i].ret, Ty::Unit | Ty::Error) {
-                g.diags.push(Diagnostic::error(
-                    "E0004",
-                    m.sig_span,
-                    "`main` must have the signature `fn main()`",
+            // `fn main()` or `fn main() -> Result[(), E]` with a
+            // displayable `E` ([items.fn]).
+            let mut not_display = None;
+            let ret_ok = match g.sigs[i].ret {
+                Ty::Unit | Ty::Error => true,
+                Ty::Enum(e) => match &g.enums[e as usize].generic {
+                    Some((ir::Generic::Result, args)) if args[0] == Ty::Unit => {
+                        if !matches!(args[1], Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Error) {
+                            not_display = Some(args[1]);
+                        }
+                        true
+                    }
+                    _ => false,
+                },
+                _ => false,
+            };
+            if let (Some(t), Some(ret)) = (not_display, m.ret.as_ref()) {
+                let name = g.ty_name(t);
+                let msg =
+                    format!("`main` returns `Result[(), {}]`, but `{}` cannot be displayed", name, name);
+                g.diags.push(Diagnostic::error("E0703", ret.span(), msg).with_help(
+                    "the error of `main` is printed as `error: {e}`; use a displayable type such as `str`",
                 ));
+            }
+            if !m.params.is_empty() || !ret_ok {
+                g.diags.push(
+                    Diagnostic::error("E0004", m.sig_span, "`main` must have the signature `fn main()`")
+                        .with_help("or `fn main() -> Result[(), E]` where `E` can be displayed"),
+                );
             }
             Some(i)
         }
@@ -266,6 +356,11 @@ pub fn check(
             g.field_default(sid as u32, f);
         }
     }
+    for eid in 0..g.enums.len() {
+        if g.enums[eid].decl.is_some() {
+            g.enum_tags(eid);
+        }
+    }
 
     let mut fns = Vec::new();
     for i in 0..g.fns.len() {
@@ -273,7 +368,7 @@ pub fn check(
         let ret = g.sigs[i].ret;
         let params = g.sigs[i].params.clone();
         let mut c = FnChecker::new(&mut g, ret, false);
-        c.self_ty = owner.map(Ty::Struct);
+        c.self_ty = owner;
         c.scopes.push(Vec::new());
         let mut param_ids = Vec::new();
         for p in &params {
@@ -282,7 +377,7 @@ pub fn check(
         }
         let body = match &f.body {
             Some(b) => {
-                let body = c.block(b);
+                let body = c.block_hint(b, Some(ret));
                 c.check_body_type(&body, b.span, &f.name.name);
                 body
             }
@@ -292,7 +387,7 @@ pub fn check(
             }
         };
         let name = match owner {
-            Some(o) => format!("{}.{}", c.g.structs[o as usize].decl.name.name, f.name.name),
+            Some(o) => format!("{}.{}", c.g.ty_name(o), f.name.name),
             None => f.name.name.clone(),
         };
         let mut func = ir::Function { name, params: param_ids, ret, locals: Vec::new(), body, loops: 0 };
@@ -319,6 +414,35 @@ pub fn check(
             ir::StaticDef { name: g.statics[i].name.name.clone(), ty: *ty, value: v.clone() }
         })
         .collect();
+    let enums = (0..g.enums.len())
+        .map(|e| {
+            let info = &g.enums[e];
+            let concrete = g.concrete(Ty::Enum(e as u32));
+            ir::EnumDef {
+                name: g.ty_name(Ty::Enum(e as u32)),
+                copy: concrete && g.is_copy(Ty::Enum(e as u32)),
+                tag_ty: info.tag_ty,
+                variants: info
+                    .variants
+                    .iter()
+                    .map(|v| ir::VariantDef {
+                        name: v.name.clone(),
+                        tag: v.tag,
+                        fields: v
+                            .fields
+                            .iter()
+                            .enumerate()
+                            .map(|(i, f)| ir::FieldDef {
+                                name: f.name.clone().unwrap_or_else(|| i.to_string()),
+                                ty: f.ty,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+                generic: info.generic.clone(),
+            }
+        })
+        .collect();
     let program = ir::Program {
         package: package.to_string(),
         module: module.to_string(),
@@ -327,6 +451,7 @@ pub fn check(
         main: main.unwrap(),
         structs,
         tuples: g.tuples,
+        enums,
         statics,
     };
     (Some(program), g.diags)
@@ -338,6 +463,7 @@ enum Item {
     Const(usize),
     Struct(u32),
     Static(usize),
+    Enum(u32),
 }
 
 #[derive(Clone)]
@@ -358,8 +484,38 @@ struct Sig {
 #[derive(Clone, Copy)]
 struct FnInfo<'a> {
     decl: &'a ast::FnDecl,
-    /// The struct of an `impl` block.
-    owner: Option<u32>,
+    /// The type of an `impl` block.
+    owner: Option<Ty>,
+}
+
+struct VFieldInfo {
+    /// Named payload fields (`Circle(radius: f64)`).
+    name: Option<String>,
+    ty: Ty,
+    span: Span,
+}
+
+struct VariantInfo<'a> {
+    name: String,
+    span: Span,
+    fields: Vec<VFieldInfo>,
+    tag: i128,
+    tag_expr: Option<&'a ast::Expr>,
+}
+
+/// A user enum, or an instance of `Option`/`Result` (`decl` is None).
+struct EnumInfo<'a> {
+    decl: Option<&'a ast::EnumDecl>,
+    name: String,
+    /// Declared `copy` (instances: computed from the arguments).
+    copy: bool,
+    generic: Option<(ir::Generic, Vec<Ty>)>,
+    tag_ty: IntTy,
+    /// Declared with a tag type (`enum E: u8`).
+    explicit_tag: bool,
+    variants: Vec<VariantInfo<'a>>,
+    methods: HashMap<String, usize>,
+    tag_state: Vec<ConstState>,
 }
 
 struct FieldInfo<'a> {
@@ -400,6 +556,9 @@ struct Globals<'a> {
     /// resolved.
     tuples: Vec<Vec<Ty>>,
     tuple_ids: HashMap<Vec<Ty>, u32>,
+    enums: Vec<EnumInfo<'a>>,
+    /// Interned `Option`/`Result` instances.
+    enum_ids: HashMap<(ir::Generic, Vec<Ty>), u32>,
     diags: Diagnostics,
 }
 
@@ -410,9 +569,203 @@ enum ConstKind {
     Const,
     Static,
     Default,
+    Tag,
 }
 
 impl<'a> Globals<'a> {
+    /// The `Option`/`Result` instance with these type arguments.
+    fn instance(&mut self, g: ir::Generic, args: Vec<Ty>) -> Ty {
+        if let Some(&id) = self.enum_ids.get(&(g, args.clone())) {
+            return Ty::Enum(id);
+        }
+        let v = |name: &str, tag: i128, fields: Vec<Ty>| VariantInfo {
+            name: name.into(),
+            span: Span::new(0, 0),
+            fields: fields
+                .into_iter()
+                .map(|ty| VFieldInfo { name: None, ty, span: Span::new(0, 0) })
+                .collect(),
+            tag,
+            tag_expr: None,
+        };
+        let variants = match g {
+            ir::Generic::Option => vec![v("None", 0, vec![]), v("Some", 1, vec![args[0]])],
+            ir::Generic::Result => vec![v("Ok", 0, vec![args[0]]), v("Err", 1, vec![args[1]])],
+        };
+        let id = self.enums.len() as u32;
+        self.enums.push(EnumInfo {
+            decl: None,
+            name: generic_name(g).into(),
+            copy: false,
+            generic: Some((g, args.clone())),
+            tag_ty: IntTy::U8,
+            explicit_tag: false,
+            variants,
+            methods: HashMap::new(),
+            tag_state: Vec::new(),
+        });
+        self.enum_ids.insert((g, args), id);
+        Ty::Enum(id)
+    }
+
+    /// Whether a type contains no inference variables or errors.
+    fn concrete(&self, t: Ty) -> bool {
+        match t {
+            Ty::Infer(_) | Ty::Error => false,
+            Ty::Tuple(id) => self.tuples[id as usize].iter().all(|&e| self.concrete(e)),
+            Ty::Enum(e) => self.enums[e as usize]
+                .generic
+                .as_ref()
+                .is_none_or(|(_, args)| args.iter().all(|&a| self.concrete(a))),
+            _ => true,
+        }
+    }
+
+    fn methods(&self, t: Ty) -> Option<&HashMap<String, usize>> {
+        match t {
+            Ty::Struct(s) => Some(&self.structs[s as usize].methods),
+            Ty::Enum(e) => Some(&self.enums[e as usize].methods),
+            _ => None,
+        }
+    }
+
+    fn methods_mut(&mut self, t: Ty) -> &mut HashMap<String, usize> {
+        match t {
+            Ty::Struct(s) => &mut self.structs[s as usize].methods,
+            Ty::Enum(e) => &mut self.enums[e as usize].methods,
+            _ => unreachable!("methods of a non-nominal type"),
+        }
+    }
+
+    /// Resolves the tag type and variant fields of user enum `eid`.
+    fn resolve_enum(&mut self, eid: usize) {
+        let decl = self.enums[eid].decl.unwrap();
+        let self_ty = Some(Ty::Enum(eid as u32));
+        if let Some(t) = &decl.tag_ty {
+            match self.resolve_type(t, None) {
+                Ty::Int(it) => self.enums[eid].tag_ty = it,
+                Ty::Error => {}
+                other => {
+                    let msg = format!(
+                        "the tag type of an enum must be an integer type, not `{}`",
+                        self.ty_name(other)
+                    );
+                    self.diags.push(Diagnostic::error("E0401", t.span(), msg));
+                }
+            }
+        } else {
+            let n = decl.variants.len();
+            self.enums[eid].tag_ty = if n <= 256 {
+                IntTy::U8
+            } else if n <= 65536 {
+                IntTy::U16
+            } else {
+                IntTy::U32
+            };
+        }
+        let mut variants: Vec<VariantInfo<'a>> = Vec::new();
+        for v in &decl.variants {
+            if variants.iter().any(|x| x.name == v.name.name) {
+                self.diags.push(Diagnostic::error(
+                    "E0301",
+                    v.name.span,
+                    format!("the variant `{}` is defined more than once", v.name.name),
+                ));
+                continue;
+            }
+            let mut fields: Vec<VFieldInfo> = Vec::new();
+            for f in v.fields.iter().flatten() {
+                if let Some(n) = &f.name {
+                    if fields.iter().any(|x| x.name.as_deref() == Some(n.name.as_str())) {
+                        self.diags.push(Diagnostic::error(
+                            "E0412",
+                            n.span,
+                            format!("the field `{}` is declared more than once", n.name),
+                        ));
+                        continue;
+                    }
+                }
+                let ty = self.resolve_type(&f.ty, self_ty);
+                let span = f.name.as_ref().map(|n| n.span).unwrap_or(f.ty.span());
+                fields.push(VFieldInfo { name: f.name.as_ref().map(|n| n.name.clone()), ty, span });
+            }
+            variants.push(VariantInfo {
+                name: v.name.name.clone(),
+                span: v.name.span,
+                fields,
+                tag: 0,
+                tag_expr: v.tag.as_ref(),
+            });
+        }
+        self.enums[eid].tag_state = variants.iter().map(|_| ConstState::Pending).collect();
+        self.enums[eid].variants = variants;
+    }
+
+    /// Computes the tags of user enum `eid` ([items.enum]).
+    fn enum_tags(&mut self, eid: usize) {
+        let info = &self.enums[eid];
+        let (explicit, tag_ty, ename) = (info.explicit_tag, info.tag_ty, info.name.clone());
+        let payloads = info.variants.iter().any(|v| !v.fields.is_empty());
+        let mut next: i128 = 0;
+        let mut seen: Vec<(i128, String)> = Vec::new();
+        for v in 0..self.enums[eid].variants.len() {
+            let (vname, vspan, texpr) = {
+                let x = &self.enums[eid].variants[v];
+                (x.name.clone(), x.span, x.tag_expr)
+            };
+            let tag = match texpr {
+                Some(e) if !explicit || payloads => {
+                    let help = if payloads {
+                        "tag values are only allowed in enums without payloads".to_string()
+                    } else {
+                        format!("give the enum a tag type: `enum {}: u8 {{ ... }}`", ename)
+                    };
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E0414",
+                            e.span,
+                            format!("the variant `{}` has an explicit tag value", vname),
+                        )
+                        .with_help(help),
+                    );
+                    next
+                }
+                Some(e) => {
+                    let id = ast::Ident { name: vname.clone(), span: vspan };
+                    match self.eval_item(ConstKind::Tag, eid << 16 | v, &id, None, e, Some(Ty::Int(tag_ty))) {
+                        Some((_, Value::Int(x))) => x,
+                        _ => next,
+                    }
+                }
+                None => {
+                    if next > tag_ty.max() {
+                        self.diags.push(Diagnostic::error(
+                            "E0105",
+                            vspan,
+                            format!(
+                                "the tag `{}` of the variant `{}` does not fit in `{}`",
+                                next,
+                                vname,
+                                tag_ty.name()
+                            ),
+                        ));
+                    }
+                    next
+                }
+            };
+            if let Some((_, other)) = seen.iter().find(|(t, _)| *t == tag) {
+                self.diags.push(Diagnostic::error(
+                    "E0413",
+                    vspan,
+                    format!("the variants `{}` and `{}` both have the tag {}", other, vname, tag),
+                ));
+            }
+            seen.push((tag, vname));
+            self.enums[eid].variants[v].tag = tag;
+            next = tag + 1;
+        }
+    }
+
     fn intern_tuple(&mut self, elems: Vec<Ty>) -> Ty {
         if let Some(&id) = self.tuple_ids.get(&elems) {
             return Ty::Tuple(id);
@@ -426,6 +779,10 @@ impl<'a> Globals<'a> {
     fn is_copy(&self, t: Ty) -> bool {
         match t {
             Ty::Struct(s) => self.structs[s as usize].decl.copy,
+            Ty::Enum(e) => match &self.enums[e as usize].generic {
+                Some((_, args)) => args.iter().all(|&a| self.is_copy(a)),
+                None => self.enums[e as usize].copy,
+            },
             Ty::Tuple(t) => self.tuples[t as usize].iter().all(|&e| self.is_copy(e)),
             _ => true,
         }
@@ -434,6 +791,13 @@ impl<'a> Globals<'a> {
     fn ty_name(&self, t: Ty) -> String {
         match t {
             Ty::Struct(s) => self.structs[s as usize].decl.name.name.clone(),
+            Ty::Enum(e) => match &self.enums[e as usize].generic {
+                Some((g, args)) => {
+                    let args: Vec<String> = args.iter().map(|&a| self.ty_name(a)).collect();
+                    format!("{}[{}]", generic_name(*g), args.join(", "))
+                }
+                None => self.enums[e as usize].name.clone(),
+            },
             Ty::Tuple(t) => {
                 let elems: Vec<String> = self.tuples[t as usize].iter().map(|&e| self.ty_name(e)).collect();
                 format!("({})", elems.join(", "))
@@ -442,29 +806,66 @@ impl<'a> Globals<'a> {
         }
     }
 
-    /// Whether a value of type `t` contains (by value) the struct `target`.
-    fn contains(&self, t: Ty, target: u32, seen: &mut Vec<u32>) -> bool {
-        match t {
-            Ty::Struct(s) => {
-                if seen.contains(&s) {
-                    return s == target;
-                }
-                seen.push(s);
-                self.structs[s as usize].fields.iter().any(|f| {
-                    matches!(f.ty, Ty::Struct(x) if x == target) || self.contains(f.ty, target, seen)
-                })
+    /// Whether a value of type `t` contains (by value) a value of the
+    /// struct or enum type `target`.
+    fn contains(&self, t: Ty, target: Ty, seen: &mut Vec<Ty>) -> bool {
+        let children: Vec<Ty> = match t {
+            Ty::Struct(s) => self.structs[s as usize].fields.iter().map(|f| f.ty).collect(),
+            Ty::Enum(e) => {
+                self.enums[e as usize].variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty)).collect()
             }
-            Ty::Tuple(id) => self.tuples[id as usize]
-                .clone()
-                .into_iter()
-                .any(|e| matches!(e, Ty::Struct(x) if x == target) || self.contains(e, target, seen)),
-            _ => false,
+            Ty::Tuple(id) => self.tuples[id as usize].clone(),
+            _ => return false,
+        };
+        if seen.contains(&t) {
+            return false;
         }
+        seen.push(t);
+        children.into_iter().any(|c| c == target || self.contains(c, target, seen))
     }
 
     fn resolve_type(&mut self, t: &ast::TypeExpr, self_ty: Option<Ty>) -> Ty {
         match t {
             ast::TypeExpr::Unit(_) => Ty::Unit,
+            ast::TypeExpr::Optional(inner, _) => {
+                let t = self.resolve_type(inner, self_ty);
+                self.instance(ir::Generic::Option, vec![t])
+            }
+            ast::TypeExpr::Generic(path, args, span) => {
+                let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
+                let tys: Vec<Ty> = args.iter().map(|a| self.resolve_type(a, self_ty)).collect();
+                let (g, n) = match name.as_slice() {
+                    ["Option"] => (ir::Generic::Option, 1),
+                    ["Result"] => (ir::Generic::Result, 2),
+                    [n] if self.items.contains_key(*n) => {
+                        self.diags.push(Diagnostic::error("E0401", *span, format!("`{}` is not generic", n)));
+                        return Ty::Error;
+                    }
+                    _ => {
+                        let d = Diagnostic::error(
+                            "E0200",
+                            *span,
+                            format!("the generic type `{}` is not yet supported by stage0", name.join(".")),
+                        )
+                        .with_help("stage0 supports `Option[T]` (or `T?`) and `Result[T, E]`; user generics arrive in v0.07");
+                        self.diags.push(d);
+                        return Ty::Error;
+                    }
+                };
+                if tys.len() != n {
+                    let msg = format!(
+                        "`{}` takes {} type argument{} but {} {} given",
+                        name[0],
+                        n,
+                        if n == 1 { "" } else { "s" },
+                        tys.len(),
+                        if tys.len() == 1 { "was" } else { "were" }
+                    );
+                    self.diags.push(Diagnostic::error("E0402", *span, msg));
+                    return Ty::Error;
+                }
+                self.instance(g, tys)
+            }
             ast::TypeExpr::Tuple(elems, _) => {
                 let tys = elems.iter().map(|e| self.resolve_type(e, self_ty)).collect();
                 self.intern_tuple(tys)
@@ -509,8 +910,19 @@ impl<'a> Globals<'a> {
                         }
                         _ => {}
                     }
-                    if let Some(Item::Struct(s)) = self.items.get(name) {
-                        return Ty::Struct(*s);
+                    match self.items.get(name) {
+                        Some(Item::Struct(s)) => return Ty::Struct(*s),
+                        Some(Item::Enum(e)) => return Ty::Enum(*e),
+                        _ => {}
+                    }
+                    if name == "Option" || name == "Result" {
+                        let args = if name == "Option" { "T" } else { "T, E" };
+                        self.diags.push(Diagnostic::error(
+                            "E0402",
+                            *span,
+                            format!("`{}` needs type arguments: `{}[{}]`", name, name, args),
+                        ));
+                        return Ty::Error;
                     }
                 }
                 let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
@@ -549,6 +961,7 @@ impl<'a> Globals<'a> {
             ConstKind::Const => &mut self.const_state[i],
             ConstKind::Static => &mut self.static_state[i],
             ConstKind::Default => &mut self.structs[i >> 16].defaults[i & 0xffff],
+            ConstKind::Tag => &mut self.enums[i >> 16].tag_state[i & 0xffff],
         }
     }
 
@@ -566,6 +979,7 @@ impl<'a> Globals<'a> {
             ConstKind::Const => format!("the constant `{}`", name.name),
             ConstKind::Static => format!("the static `{}`", name.name),
             ConstKind::Default => format!("the default of the field `{}`", name.name),
+            ConstKind::Tag => format!("the tag of the variant `{}`", name.name),
         };
         match self.state(kind, i) {
             ConstState::Done(t, v) => return Some((*t, v.clone())),
@@ -650,6 +1064,7 @@ struct LocalInfo {
     ty: Ty,
     kind: LocalKind,
     decl: Span,
+    pattern: bool,
 }
 
 struct LoopCtx {
@@ -673,6 +1088,66 @@ struct FnChecker<'g, 'a> {
     const_ctx: bool,
     /// The type of the enclosing `impl` block (`Self`).
     self_ty: Option<Ty>,
+    /// Names bound by `is` tests whose scope has ended (for E0310).
+    cond_names: Vec<String>,
+    /// Types of `None`-like values already reported as not inferred
+    /// (E0404), so the local they initialize is not reported again.
+    uninferred: Vec<Ty>,
+}
+
+/// The names a pattern binds: name, local and type.
+type Binds = Vec<(String, LocalId, Ty)>;
+
+/// The names a pattern binds (those of its first alternative, for `|`).
+fn ast_pat_names<'a>(p: &'a ast::Pat, out: &mut Vec<&'a ast::Ident>) {
+    match p {
+        ast::Pat::Bind { name, sub, .. } => {
+            out.push(name);
+            if let Some(s) = sub {
+                ast_pat_names(s, out);
+            }
+        }
+        ast::Pat::Tuple(ps, _) => ps.iter().for_each(|p| ast_pat_names(p, out)),
+        ast::Pat::Variant { fields: Some(fs), .. } | ast::Pat::Struct { fields: fs, .. } => {
+            fs.iter().for_each(|f| ast_pat_names(&f.pat, out))
+        }
+        ast::Pat::Or(alts, _) => {
+            if let Some(first) = alts.first() {
+                ast_pat_names(first, out)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The view of the checker's types that the exhaustiveness check needs.
+struct PatTypes<'x, 'g, 'a> {
+    c: &'x FnChecker<'g, 'a>,
+}
+
+impl exhaust::Types for PatTypes<'_, '_, '_> {
+    fn shape(&self, t: Ty) -> exhaust::Shape {
+        match self.c.resolve(t) {
+            Ty::Enum(e) => exhaust::Shape::Variants(self.c.g.enums[e as usize].variants.len()),
+            Ty::Bool => exhaust::Shape::Bool,
+            Ty::Struct(_) | Ty::Tuple(_) | Ty::Unit => exhaust::Shape::Single,
+            Ty::Int(it) => exhaust::Shape::Ints(it.min(), it.max()),
+            _ => exhaust::Shape::Infinite,
+        }
+    }
+
+    fn fields(&self, t: Ty, c: &exhaust::Ctor) -> Vec<Ty> {
+        match (self.c.resolve(t), c) {
+            (Ty::Enum(e), exhaust::Ctor::Variant(v)) => {
+                self.c.g.enums[e as usize].variants[*v as usize].fields.iter().map(|f| f.ty).collect()
+            }
+            (Ty::Tuple(id), exhaust::Ctor::Single) => self.c.g.tuples[id as usize].clone(),
+            (Ty::Struct(s), exhaust::Ctor::Single) => {
+                self.c.g.structs[s as usize].fields.iter().map(|f| f.ty).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
 }
 
 fn error_expr(loc: Loc) -> ir::Expr {
@@ -711,6 +1186,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ret,
             const_ctx,
             self_ty: None,
+            cond_names: Vec::new(),
+            uninferred: Vec::new(),
         }
     }
 
@@ -867,12 +1344,22 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     fn declare(&mut self, name: &str, decl: Span, ty: Ty, kind: LocalKind) -> LocalId {
         let id = self.locals.len();
-        self.locals.push(LocalInfo { name: name.to_string(), ty, kind, decl });
+        self.locals.push(LocalInfo { name: name.to_string(), ty, kind, decl, pattern: false });
         self.scopes.last_mut().unwrap().push(id);
         id
     }
 
     fn unknown_name(&mut self, id: &ast::Ident) {
+        if self.cond_names.contains(&id.name) {
+            let d = Diagnostic::error(
+                "E0310",
+                id.span,
+                format!("`{}` is bound by an `is` test and is not in scope here", id.name),
+            )
+            .with_help("`is` bindings are visible only in the rest of an `&&` chain and the block it guards");
+            self.push(d);
+            return;
+        }
         let mut d = Diagnostic::error("E0305", id.span, format!("unknown name `{}`", id.name));
         if let Some(s) = self.suggest(&id.name) {
             d = d.with_help(format!("a similar name exists: `{}`", s));
@@ -898,6 +1385,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     // ---------------------------------------------------------------- blocks
 
     fn block(&mut self, b: &ast::Block) -> ir::Block {
+        self.block_hint(b, None)
+    }
+
+    /// A block whose value is expected to have type `hint` (which guides
+    /// `.Variant` and `None` in its tail).
+    fn block_hint(&mut self, b: &ast::Block, hint: Option<Ty>) -> ir::Block {
         self.scopes.push(Vec::new());
         let mut stmts = Vec::new();
         let mut tail = None;
@@ -906,7 +1399,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         for (i, s) in b.stmts.iter().enumerate() {
             if let ast::Stmt::Expr { expr, semi: false } = s {
                 if i + 1 == n {
-                    let e = self.expr(expr);
+                    let e = self.expr_hint(expr, hint);
                     tail = Some(Box::new(e));
                     continue;
                 }
@@ -971,20 +1464,36 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<ir::Stmt>) {
         match s {
             // The value of an expression statement is discarded.
-            ast::Stmt::Expr { expr, .. } => out.push(ir::Stmt::Expr(self.expr(expr))),
-            ast::Stmt::Bind { mutable, pat, ty, init, span } => {
+            ast::Stmt::Expr { expr, .. } => {
+                let e = self.expr(expr);
+                if matches!(self.generic_of(e.ty), Some((_, ir::Generic::Result, _))) {
+                    self.push(
+                        Diagnostic::warning(
+                            "W1001",
+                            expr.span,
+                            "this `Result` is ignored; its error is lost",
+                        )
+                        .with_help(
+                            "handle it with `match` or `?`, or discard it explicitly: `const _ = ...`",
+                        ),
+                    );
+                }
+                out.push(ir::Stmt::Expr(e));
+            }
+            ast::Stmt::Bind { mutable, pat, ty, init, else_, span } => {
                 let self_ty = self.self_ty;
                 let annotated = ty.as_ref().map(|t| self.g.resolve_type(t, self_ty));
                 let init = init.as_ref().map(|e| {
-                    let v = self.expr(e);
+                    let v = self.expr_hint(e, annotated);
                     if let Some(t) = annotated {
                         self.coerce(v.ty, t, e.span, "expected");
                     }
                     v
                 });
                 let kind = if *mutable { LocalKind::Var } else { LocalKind::Const };
-                match pat {
-                    ast::Pat::Name(name) => {
+                match (&**pat, else_) {
+                    // A single name is always a new binding ([pat.forms]).
+                    (ast::Pat::Bind { name, sub: None, .. }, None) => {
                         if !mutable && init.is_none() {
                             self.push(
                                 Diagnostic::error(
@@ -1003,35 +1512,25 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         let id = self.declare(&name.name, name.span, local_ty, kind);
                         out.push(ir::Stmt::Let(id, init));
                     }
-                    ast::Pat::Wild(_) => match init {
+                    (ast::Pat::Wild(_), None) => match init {
                         Some(e) => out.push(ir::Stmt::Expr(e)),
                         None => self.err("E0503", *span, "a `_` binding needs an initializer"),
                     },
-                    ast::Pat::Tuple(..) => {
+                    _ => {
                         let Some(init) = init else {
-                            self.err("E0503", *span, "a destructuring binding needs an initializer");
+                            self.err("E0503", *span, "a binding with a pattern needs an initializer");
                             return;
                         };
-                        let ty = annotated.unwrap_or(init.ty);
-                        // Destructure directly from a place, so `(a, _)`
-                        // moves only what it binds; otherwise through a
-                        // hidden local.
-                        let src = match ir::place_of(&init) {
-                            Some(_) => init,
-                            None => {
-                                let loc = init.loc;
-                                let tmp = self.declare("(tuple)", loc.span, ty, LocalKind::Const);
-                                out.push(ir::Stmt::Let(tmp, Some(init)));
-                                ir::Expr { kind: ir::ExprKind::Local(tmp), ty, loc }
-                            }
-                        };
-                        self.destructure(pat, src, kind, out);
+                        self.pattern_binding(pat, init, kind, else_.as_ref(), out);
                     }
                 }
             }
             ast::Stmt::Assign { place, op, op_span, value } => {
-                let value_ir = self.expr(value);
-                let Some((p, pty)) = self.mutable_place(place, "assign to") else { return };
+                let Some((p, pty)) = self.mutable_place(place, "assign to") else {
+                    self.expr(value);
+                    return;
+                };
+                let value_ir = self.expr_hint(value, if op.is_none() { Some(pty) } else { None });
                 match op {
                     None => {
                         self.coerce(value_ir.ty, pty, value.span, "expected");
@@ -1042,50 +1541,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         self.binary_types(*op, pty, value_ir.ty, *op_span);
                         out.push(ir::Stmt::CompoundAssign(p, *op, value_ir, loc));
                     }
-                }
-            }
-        }
-    }
-
-    /// Binds the names of a tuple pattern to the fields of `src` (a place
-    /// expression).
-    fn destructure(&mut self, pat: &ast::Pat, src: ir::Expr, kind: LocalKind, out: &mut Vec<ir::Stmt>) {
-        match pat {
-            ast::Pat::Name(name) => {
-                let id = self.declare(&name.name, name.span, src.ty, kind);
-                out.push(ir::Stmt::Let(id, Some(src)));
-            }
-            ast::Pat::Wild(_) => {}
-            ast::Pat::Tuple(elems, span) => {
-                let t = self.resolve(src.ty);
-                let tys = match t {
-                    Ty::Tuple(id) => self.g.tuples[id as usize].clone(),
-                    Ty::Error => vec![Ty::Error; elems.len()],
-                    _ => {
-                        let msg =
-                            format!("this pattern needs a tuple, but the value has type `{}`", self.show(t));
-                        self.err("E0401", *span, msg);
-                        vec![Ty::Error; elems.len()]
-                    }
-                };
-                if tys.len() != elems.len() {
-                    let msg = format!(
-                        "this pattern has {} elements, but the tuple `{}` has {}",
-                        elems.len(),
-                        self.show(t),
-                        tys.len()
-                    );
-                    self.err("E0401", *span, msg);
-                    return;
-                }
-                for (i, (p, ty)) in elems.iter().zip(tys).enumerate() {
-                    let loc = src.loc;
-                    let field = ir::Expr {
-                        kind: ir::ExprKind::Field(Box::new(clone_place_expr(&src)), i as u32),
-                        ty,
-                        loc,
-                    };
-                    self.destructure(p, field, kind, out);
                 }
             }
         }
@@ -1218,6 +1673,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     self.err("E0200", e.span, "this standard library item is not yet supported by stage0");
                     return error_expr(loc);
                 }
+                if let Some(eid) = self.enum_name(base) {
+                    return self.enum_path(eid, name, None, e.span);
+                }
                 if let Some(sid) = self.type_name(base) {
                     let tname = self.g.structs[sid as usize].decl.name.name.clone();
                     let msg = if self.g.structs[sid as usize].methods.contains_key(&name.name) {
@@ -1247,6 +1705,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 ir::Expr { kind: ir::ExprKind::Tuple(vals), ty, loc }
             }
             A::StructLit { path, fields, base } => self.struct_lit(path, fields, base.as_deref(), e.span),
+            A::InferredVariant(name) => self.inferred_variant(name, None, None, e.span),
+            A::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, None, e.span),
+            A::Is { expr, pat } => self.is_expr(expr, pat, false, e.span),
+            A::Try(inner) => self.try_expr(inner, e.span),
             A::Call { callee, args } => self.call(callee, args, e.span),
             A::Unary { op, operand } => self.unary(*op, operand, e.span),
             A::Binary { op, op_span, lhs, rhs } => {
@@ -1256,7 +1718,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 ir::Expr { kind: ir::ExprKind::Binary(*op, Box::new(l), Box::new(r)), ty, loc }
             }
             A::Cast { kind, expr, ty } => self.cast(*kind, expr, ty, e.span),
-            A::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref(), e.span),
+            A::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref(), None, e.span),
             A::Block(b) => {
                 let block = self.block(b);
                 let ty = block.ty;
@@ -1271,10 +1733,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 ir::Expr { kind: ir::ExprKind::Loop(id, body), ty, loc }
             }
             A::While { label, cond, body } => {
-                let c = self.condition(cond);
+                self.scopes.push(Vec::new());
+                let c = self.cond(cond);
                 let id = self.enter_loop(label, false);
                 let body = self.loop_body(body);
                 self.loops.pop();
+                self.pop_cond_scope();
                 ir::Expr { kind: ir::ExprKind::While(id, Box::new(c), body), ty: Ty::Unit, loc }
             }
             A::For { label, var, iter, body } => self.for_loop(label, var.as_ref(), iter, body, loc),
@@ -1289,7 +1753,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     }
                     return error_expr(loc);
                 };
-                let v = value.as_ref().map(|v| self.expr(v));
+                let bt = self.loops[i].break_ty;
+                let v = value.as_ref().map(|v| self.expr_hint(v, Some(bt)));
                 if self.loops[i].is_loop {
                     let bt = self.loops[i].break_ty;
                     match &v {
@@ -1323,8 +1788,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     self.err("E1004", e.span, "not a constant expression: `return`");
                     return error_expr(loc);
                 }
-                let v = value.as_ref().map(|v| self.expr(v));
                 let ret = self.ret;
+                let v = value.as_ref().map(|v| self.expr_hint(v, Some(ret)));
                 match &v {
                     Some(x) => {
                         self.coerce(x.ty, ret, value.as_ref().unwrap().span, "the function returns");
@@ -1352,7 +1817,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 return self.struct_name_value(sid, id.span, loc);
             }
         }
+        if self.prelude_variant(&id.name).is_some() {
+            return self.prelude_ctor(id, None, None, id.span);
+        }
         match self.g.items.get(&id.name).copied() {
+            Some(Item::Enum(e)) => {
+                let name = self.g.enums[e as usize].name.clone();
+                self.push(
+                    Diagnostic::error("E0401", id.span, format!("`{}` is an enum type, not a value", name))
+                        .with_help(format!("name a variant: `{}.Variant`", name)),
+                );
+                error_expr(loc)
+            }
             Some(Item::Const(i)) => match self.g.eval_const(i) {
                 Some((ty, v)) => self.value_expr(ty, v, loc),
                 None => error_expr(loc),
@@ -1433,6 +1909,102 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
+    /// If `e` names an enum type, returns it (`Color` in `Color.Red`).
+    fn enum_name(&self, e: &ast::Expr) -> Option<u32> {
+        let A::Name(id) = &e.kind else { return None };
+        if self.lookup(&id.name).is_some() {
+            return None;
+        }
+        if id.name == "Self" {
+            if let Some(Ty::Enum(x)) = self.self_ty {
+                return Some(x);
+            }
+        }
+        match self.g.items.get(&id.name) {
+            Some(Item::Enum(x)) => Some(*x),
+            _ => None,
+        }
+    }
+
+    /// An expression whose type is expected to be `hint`: the expected type
+    /// determines the enum of `.Variant` and the instance of `None`,
+    /// `Some(x)`, `Ok(x)` and `Err(e)` ([types.infer]).
+    fn expr_hint(&mut self, e: &ast::Expr, hint: Option<Ty>) -> ir::Expr {
+        if hint.is_none() {
+            return self.expr(e);
+        }
+        match &e.kind {
+            A::Paren(inner) => self.expr_hint(inner, hint),
+            A::InferredVariant(name) => self.inferred_variant(name, None, hint, e.span),
+            A::Name(id) if self.prelude_variant(&id.name).is_some() => {
+                self.prelude_ctor(id, None, hint, e.span)
+            }
+            A::Call { callee, args } => match &callee.kind {
+                A::InferredVariant(name) => self.inferred_variant(name, Some(args), hint, e.span),
+                A::Name(id) if self.prelude_variant(&id.name).is_some() => {
+                    self.prelude_ctor(id, Some(args), hint, e.span)
+                }
+                _ => self.expr(e),
+            },
+            A::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, hint, e.span),
+            A::Tuple(elems) => {
+                // An expected tuple type gives each element its hint.
+                let hints = match hint.map(|h| self.resolve(h)) {
+                    Some(Ty::Tuple(id)) if self.g.tuples[id as usize].len() == elems.len() => {
+                        self.g.tuples[id as usize].clone()
+                    }
+                    _ => return self.expr(e),
+                };
+                let vals: Vec<ir::Expr> =
+                    elems.iter().zip(hints).map(|(x, h)| self.expr_hint(x, Some(h))).collect();
+                let ty = self.g.intern_tuple(vals.iter().map(|v| v.ty).collect());
+                ir::Expr { kind: ir::ExprKind::Tuple(vals), ty, loc: self.loc(e.span) }
+            }
+            A::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref(), hint, e.span),
+            A::Block(b) => {
+                let block = self.block_hint(b, hint);
+                let ty = block.ty;
+                ir::Expr { kind: ir::ExprKind::Block(block), ty, loc: self.loc(e.span) }
+            }
+            _ => self.expr(e),
+        }
+    }
+
+    /// `None`, `Some(x)`, `Ok(x)`, `Err(e)`.
+    fn prelude_ctor(
+        &mut self,
+        id: &ast::Ident,
+        args: Option<&[ast::Arg]>,
+        hint: Option<Ty>,
+        span: Span,
+    ) -> ir::Expr {
+        let (g, v) = self.prelude_variant(&id.name).unwrap();
+        if hint.map(|h| self.resolve(h)) == Some(Ty::Error) {
+            self.skip_args(args);
+            return error_expr(self.loc(span));
+        }
+        let eid = self.generic_instance(g, hint);
+        self.variant_value(eid, v, args, span)
+    }
+
+    /// The condition of `if`/`while` (or a match guard): `is` tests in it,
+    /// also as operands of `&&`, bind names in the current scope
+    /// ([expr.is]).
+    fn cond(&mut self, e: &ast::Expr) -> ir::Expr {
+        match &e.kind {
+            A::Paren(inner) => self.cond(inner),
+            A::Is { expr, pat } => self.is_expr(expr, pat, true, e.span),
+            A::Binary { op: BinOp::And, op_span, lhs, rhs } => {
+                let loc = self.loc(e.span);
+                let l = self.cond(lhs);
+                let r = self.cond(rhs);
+                let ty = self.binary_types(BinOp::And, l.ty, r.ty, *op_span);
+                ir::Expr { kind: ir::ExprKind::Binary(BinOp::And, Box::new(l), Box::new(r)), ty, loc }
+            }
+            _ => self.condition(e),
+        }
+    }
+
     /// A struct name used as a value: the value of a unit struct.
     fn struct_name_value(&mut self, sid: u32, span: Span, loc: Loc) -> ir::Expr {
         let info = &self.g.structs[sid as usize];
@@ -1468,6 +2040,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Value::Bool(b) => ir::ExprKind::Bool(b),
             Value::Str(s) => ir::ExprKind::Str(s),
             Value::Unit => ir::ExprKind::Unit,
+            Value::Variant(v, vals) => {
+                let Ty::Enum(eid) = ty else { unreachable!("variant constant of a non-enum type") };
+                let tys: Vec<Ty> = self.variant_fields(eid, v).into_iter().map(|(_, t)| t).collect();
+                let fields = vals
+                    .into_iter()
+                    .zip(tys)
+                    .enumerate()
+                    .map(|(i, (x, t))| (i as u32, self.value_expr(t, x, loc)))
+                    .collect();
+                ir::ExprKind::Variant(eid, v, fields)
+            }
             Value::Agg(vals) => match ty {
                 Ty::Struct(sid) => {
                     let tys: Vec<Ty> = self.g.structs[sid as usize].fields.iter().map(|f| f.ty).collect();
@@ -1609,8 +2192,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let mut out: Vec<(u32, ir::Expr)> = Vec::new();
         let mut ok = true;
         for f in fields {
+            let fty = decl_fields.iter().find(|(n, _)| *n == f.name.name).map(|x| x.1);
             let value = match &f.value {
-                Some(v) => self.expr(v),
+                Some(v) => self.expr_hint(v, fty),
                 None => {
                     let floc = self.loc(f.name.span);
                     self.name(&f.name, floc)
@@ -2046,6 +2630,41 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             _ => {}
         }
         let src = self.resolve(v.ty);
+        if let (Ty::Enum(eid), Ty::Int(t)) = (src, target_ty) {
+            if self.c_like(eid) {
+                let e = &self.g.enums[eid as usize];
+                let tag_ty = e.tag_ty;
+                let tags = e.variants.iter().map(|v| v.tag).collect();
+                let tag = ir::Expr { kind: ir::ExprKind::Tag(Box::new(v), tags), ty: Ty::Int(tag_ty), loc };
+                if tag_ty == t {
+                    return tag;
+                }
+                if !wrapping && !tag_ty.converts_losslessly_to(t) {
+                    let msg = format!(
+                        "the tags of `{}` are `{}`, which cannot be converted to `{}` without possible loss",
+                        self.show(src),
+                        tag_ty.name(),
+                        t.name()
+                    );
+                    self.push(Diagnostic::error("E0420", span, msg).with_help("use `as!` to wrap"));
+                    return error_expr(loc);
+                }
+                let conv = if wrapping { Conversion::Wrapping } else { Conversion::Lossless };
+                return ir::Expr { kind: ir::ExprKind::Convert(conv, Box::new(tag)), ty: target_ty, loc };
+            }
+            let name = self.show(src);
+            self.push(
+                Diagnostic::error(
+                    "E0401",
+                    span,
+                    format!("cannot convert `{}` to `{}` with `as`", name, t.name()),
+                )
+                .with_help(
+                    "only enums with a tag type and no payloads convert to integers: `enum E: u8 { ... }`",
+                ),
+            );
+            return error_expr(loc);
+        }
         let lossless = match (src, target_ty) {
             (Ty::Error, _) | (_, Ty::Error) => return error_expr(loc),
             (Ty::Never, _) => return v,
@@ -2099,11 +2718,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         cond: &ast::Expr,
         then: &ast::Block,
         else_: Option<&ast::Expr>,
+        hint: Option<Ty>,
         span: Span,
     ) -> ir::Expr {
         let loc = self.loc(span);
-        let c = self.condition(cond);
-        let then_b = self.block(then);
+        self.scopes.push(Vec::new());
+        let c = self.cond(cond);
+        let then_b = self.block_hint(then, hint);
+        self.pop_cond_scope();
+        let hint = hint.or(Some(then_b.ty));
         let Some(else_e) = else_ else {
             let tt = self.resolve(then_b.ty);
             if !matches!(tt, Ty::Unit | Ty::Never | Ty::Error) && !self.unify(then_b.ty, Ty::Unit) {
@@ -2119,9 +2742,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             return ir::Expr { kind: ir::ExprKind::If(Box::new(c), then_b, None), ty: Ty::Unit, loc };
         };
         let else_b = match &else_e.kind {
-            A::Block(b) => self.block(b),
+            A::Block(b) => self.block_hint(b, hint),
             _ => {
-                let e = self.expr(else_e);
+                let e = self.expr_hint(else_e, hint);
                 let ty = e.ty;
                 ir::Block { stmts: Vec::new(), tail: Some(Box::new(e)), ty }
             }
@@ -2145,6 +2768,28 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     fn call(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
         let loc = self.loc(span);
+        match &callee.kind {
+            A::InferredVariant(name) => return self.inferred_variant(name, Some(args), None, span),
+            A::Name(id) if self.prelude_variant(&id.name).is_some() => {
+                return self.prelude_ctor(id, Some(args), None, span);
+            }
+            A::Field { base, name } => {
+                if let Some(eid) = self.enum_name(base) {
+                    return self.enum_path(eid, name, Some(args), span);
+                }
+            }
+            A::Name(id)
+                if matches!(
+                    id.name.as_str(),
+                    "panic" | "assert" | "assert_eq" | "assert_ne" | "unreachable" | "todo"
+                ) && self.lookup(&id.name).is_none()
+                    && !self.g.items.contains_key(&id.name)
+                    && !self.const_ctx =>
+            {
+                return self.panic_builtin(&id.name, args, span);
+            }
+            _ => {}
+        }
         if self.const_ctx {
             if let A::Name(id) = &callee.kind {
                 if let Some(Item::Struct(sid)) = self.g.items.get(&id.name).copied() {
@@ -2380,8 +3025,52 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             };
             return self.float_call(v, name, args, span);
         }
+        if self.resolve(rt) == Ty::Str {
+            let v = match recv {
+                Recv::Place(p, _) => {
+                    let rloc = self.loc(base.span);
+                    self.place_expr(&p, rloc)
+                }
+                Recv::Value(v) => v,
+            };
+            return self.str_call(v, name, args, span);
+        }
+        if self.generic_of(rt).is_some() {
+            let v = match recv {
+                Recv::Place(p, _) => {
+                    let rloc = self.loc(base.span);
+                    self.place_expr(&p, rloc)
+                }
+                Recv::Value(v) => v,
+            };
+            return self.prelude_method(v, name, args, span);
+        }
         let method = match self.resolve(rt) {
             Ty::Error => None,
+            Ty::Enum(eid) => {
+                let tname = self.show(rt);
+                match self.g.enums[eid as usize].methods.get(&name.name).copied() {
+                    Some(idx) if self.g.sigs[idx].has_self => Some(idx),
+                    Some(_) => {
+                        self.push(
+                            Diagnostic::error(
+                                "E0403",
+                                name.span,
+                                format!(
+                                    "`{}` is an associated function of `{}`, not a method",
+                                    name.name, tname
+                                ),
+                            )
+                            .with_help(format!("call it as `{}.{}(...)`", tname, name.name)),
+                        );
+                        None
+                    }
+                    None => {
+                        self.err("E0403", name.span, format!("`{}` has no method `{}`", tname, name.name));
+                        None
+                    }
+                }
+            }
             Ty::Struct(sid) => {
                 let info = &self.g.structs[sid as usize];
                 let tname = info.decl.name.name.clone();
@@ -2470,6 +3159,44 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// `x.sqrt()`, `a.min(b)`, ...: the built-in float methods.
+    /// `s.len()`, `s.is_empty()`, `s.byte_at(i)`.
+    fn str_call(&mut self, recv: ir::Expr, name: &ast::Ident, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let (f, arity, ty) = match name.name.as_str() {
+            "len" => (ir::StrFn::Len, 0, Ty::Int(IntTy::Usize)),
+            "is_empty" => (ir::StrFn::IsEmpty, 0, Ty::Bool),
+            "byte_at" => (ir::StrFn::ByteAt, 1, Ty::Int(IntTy::U8)),
+            _ => {
+                self.skip_args(Some(args));
+                self.push(
+                    Diagnostic::error("E0403", name.span, format!("`str` has no method `{}`", name.name))
+                        .with_help(
+                            "stage0 supports `len`, `is_empty` and `byte_at`; the rest arrive in v0.06",
+                        ),
+                );
+                return error_expr(loc);
+            }
+        };
+        if args.len() != arity {
+            self.skip_args(Some(args));
+            let s = if arity == 1 { "" } else { "s" };
+            let w = if args.len() == 1 { "was" } else { "were" };
+            let msg = format!("`{}` takes {} argument{} but {} {} given", name.name, arity, s, args.len(), w);
+            self.err("E0402", span, msg);
+            return error_expr(loc);
+        }
+        let mut xs = vec![recv];
+        for a in args {
+            let usize_ty = Ty::Int(IntTy::Usize);
+            let v = self.expr_hint(&a.value, Some(usize_ty));
+            if !self.coerce(v.ty, usize_ty, a.value.span, "expected") {
+                return error_expr(loc);
+            }
+            xs.push(v);
+        }
+        ir::Expr { kind: ir::ExprKind::StrCall(f, xs), ty, loc }
+    }
+
     fn float_call(&mut self, recv: ir::Expr, name: &ast::Ident, args: &[ast::Arg], span: Span) -> ir::Expr {
         let loc = self.loc(span);
         let Some(f) = FloatFn::from_name(&name.name) else {
@@ -2656,7 +3383,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     ok = false;
                 }
                 (mode, _) => {
-                    let v = self.expr(&a.value);
+                    let v = self.expr_hint(&a.value, Some(p.ty));
                     if !self.coerce(v.ty, p.ty, a.value.span, "expected") {
                         ok = false;
                     }
@@ -2777,6 +3504,1412 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         Some(vec![FmtPart::Value(v)])
     }
 
+    // ---------------------------------------------------------------- enums
+
+    /// The prelude variants `Some`, `None`, `Ok` and `Err` named without a
+    /// type, unless a local or an item of the module shadows them.
+    fn prelude_variant(&self, name: &str) -> Option<(ir::Generic, u32)> {
+        if self.lookup(name).is_some() || self.g.items.contains_key(name) {
+            return None;
+        }
+        match name {
+            "None" => Some((ir::Generic::Option, 0)),
+            "Some" => Some((ir::Generic::Option, 1)),
+            "Ok" => Some((ir::Generic::Result, 0)),
+            "Err" => Some((ir::Generic::Result, 1)),
+            _ => None,
+        }
+    }
+
+    /// The instance of `Option`/`Result` named by the expected type, or a
+    /// new one with unknown type arguments.
+    fn generic_instance(&mut self, g: ir::Generic, hint: Option<Ty>) -> u32 {
+        if let Some(h) = hint {
+            if let Ty::Enum(e) = self.resolve(h) {
+                if matches!(&self.g.enums[e as usize].generic, Some((x, _)) if *x == g) {
+                    return e;
+                }
+            }
+        }
+        let n = match g {
+            ir::Generic::Option => 1,
+            ir::Generic::Result => 2,
+        };
+        let args = (0..n).map(|_| self.fresh(Class::Any)).collect();
+        let Ty::Enum(e) = self.g.instance(g, args) else { unreachable!() };
+        e
+    }
+
+    fn generic_of(&self, t: Ty) -> Option<(u32, ir::Generic, Vec<Ty>)> {
+        match self.resolve(t) {
+            Ty::Enum(e) => self.g.enums[e as usize].generic.clone().map(|(g, args)| (e, g, args)),
+            _ => None,
+        }
+    }
+
+    fn variant_index(&self, eid: u32, name: &str) -> Option<u32> {
+        self.g.enums[eid as usize].variants.iter().position(|v| v.name == name).map(|i| i as u32)
+    }
+
+    /// `Color.Red`, or `Some` for the prelude enums.
+    fn variant_name(&self, eid: u32, v: u32) -> String {
+        let e = &self.g.enums[eid as usize];
+        let vn = &e.variants[v as usize].name;
+        if e.generic.is_some() {
+            vn.clone()
+        } else {
+            format!("{}.{}", e.name, vn)
+        }
+    }
+
+    fn variant_fields(&self, eid: u32, v: u32) -> Vec<(Option<String>, Ty)> {
+        self.g.enums[eid as usize].variants[v as usize]
+            .fields
+            .iter()
+            .map(|f| (f.name.clone(), f.ty))
+            .collect()
+    }
+
+    fn skip_args(&mut self, args: Option<&[ast::Arg]>) {
+        for a in args.unwrap_or(&[]) {
+            self.expr(&a.value);
+        }
+    }
+
+    /// A value of variant `v` of enum `eid`; `args` is None when the variant
+    /// is named without a call (`Color.Red`). Payload fields are given in
+    /// order, or all by name ([items.enum]).
+    fn variant_value(&mut self, eid: u32, v: u32, args: Option<&[ast::Arg]>, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let vname = self.variant_name(eid, v);
+        let fields = self.variant_fields(eid, v);
+        let ty = Ty::Enum(eid);
+        let Some(args) = args else {
+            if fields.is_empty() {
+                return ir::Expr { kind: ir::ExprKind::Variant(eid, v, Vec::new()), ty, loc };
+            }
+            self.push(
+                Diagnostic::error(
+                    "E0200",
+                    span,
+                    format!("using the constructor `{}` as a value is not yet supported by stage0", vname),
+                )
+                .with_help(format!("give its fields: `{}(...)`", vname)),
+            );
+            return error_expr(loc);
+        };
+        if fields.is_empty() {
+            self.skip_args(Some(args));
+            self.push(
+                Diagnostic::error("E0402", span, format!("`{}` has no fields", vname))
+                    .with_help(format!("write `{}` without parentheses", vname)),
+            );
+            return error_expr(loc);
+        }
+        if args.len() != fields.len() {
+            self.skip_args(Some(args));
+            let s = if fields.len() == 1 { "" } else { "s" };
+            let w = if args.len() == 1 { "was" } else { "were" };
+            let msg = format!("`{}` has {} field{} but {} {} given", vname, fields.len(), s, args.len(), w);
+            self.err("E0402", span, msg);
+            return error_expr(loc);
+        }
+        let labeled = args.iter().any(|a| a.label.is_some());
+        let mut out: Vec<(u32, ir::Expr)> = Vec::new();
+        let mut ok = true;
+        for (k, a) in args.iter().enumerate() {
+            let idx = match &a.label {
+                None if labeled => {
+                    self.err("E0430", a.value.span, "label every field of the variant, or none");
+                    self.expr(&a.value);
+                    ok = false;
+                    continue;
+                }
+                None => k,
+                Some(l) => match fields.iter().position(|(n, _)| n.as_deref() == Some(l.name.as_str())) {
+                    Some(i) => i,
+                    None => {
+                        self.err("E0430", l.span, format!("`{}` has no field named `{}`", vname, l.name));
+                        self.expr(&a.value);
+                        ok = false;
+                        continue;
+                    }
+                },
+            };
+            if out.iter().any(|(j, _)| *j == idx as u32) {
+                let fname = fields[idx].0.clone().unwrap_or_else(|| idx.to_string());
+                self.err("E0412", a.value.span, format!("the field `{}` is given more than once", fname));
+                self.expr(&a.value);
+                ok = false;
+                continue;
+            }
+            if a.mode == ParamMode::Mut {
+                self.err(
+                    "E0504",
+                    a.value.span,
+                    "unexpected `mut` marker: constructors take their fields by value",
+                );
+                ok = false;
+            }
+            let fty = fields[idx].1;
+            let val = self.expr_hint(&a.value, Some(fty));
+            ok &= self.coerce(val.ty, fty, a.value.span, "expected");
+            out.push((idx as u32, val));
+        }
+        if !ok {
+            return error_expr(loc);
+        }
+        ir::Expr { kind: ir::ExprKind::Variant(eid, v, out), ty, loc }
+    }
+
+    /// `.Variant` and `.Variant(args)`: the enum is the expected type.
+    fn inferred_variant(
+        &mut self,
+        name: &ast::Ident,
+        args: Option<&[ast::Arg]>,
+        hint: Option<Ty>,
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        let eid = match hint.map(|h| self.resolve(h)) {
+            Some(Ty::Enum(e)) => e,
+            Some(Ty::Error) => {
+                self.skip_args(args);
+                return error_expr(loc);
+            }
+            other => {
+                let msg = match other {
+                    Some(t) if !matches!(t, Ty::Infer(_)) => {
+                        format!(
+                            "`.{}` needs an enum here, but the expected type is `{}`",
+                            name.name,
+                            self.show(t)
+                        )
+                    }
+                    _ => format!("the enum of `.{}` cannot be inferred here", name.name),
+                };
+                self.push(
+                    Diagnostic::error("E0404", span, msg)
+                        .with_help(format!("name the enum: `Type.{}`", name.name)),
+                );
+                self.skip_args(args);
+                return error_expr(loc);
+            }
+        };
+        let Some(v) = self.variant_index(eid, &name.name) else {
+            let t = self.show(Ty::Enum(eid));
+            self.err("E0403", name.span, format!("`{}` has no variant `{}`", t, name.name));
+            self.skip_args(args);
+            return error_expr(loc);
+        };
+        self.variant_value(eid, v, args, span)
+    }
+
+    /// `Type.name` and `Type.name(args)` where `Type` is an enum: a variant,
+    /// an associated function, or the built-in `from_tag`.
+    fn enum_path(&mut self, eid: u32, name: &ast::Ident, args: Option<&[ast::Arg]>, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        if let Some(v) = self.variant_index(eid, &name.name) {
+            return self.variant_value(eid, v, args, span);
+        }
+        let tname = self.show(Ty::Enum(eid));
+        let method = self.g.enums[eid as usize].methods.get(&name.name).copied();
+        match (method, args) {
+            (Some(idx), Some(args)) => return self.user_call(idx, None, args, span),
+            (Some(_), None) => {
+                let msg = format!(
+                    "using `{}.{}` as a value is not yet supported by stage0; call it",
+                    tname, name.name
+                );
+                self.err("E0200", name.span, msg);
+                return error_expr(loc);
+            }
+            (None, Some(args)) if name.name == "from_tag" => return self.tag_conversion(eid, args, span),
+            _ => {}
+        }
+        self.skip_args(args);
+        self.err(
+            "E0403",
+            name.span,
+            format!("`{}` has no variant or associated function `{}`", tname, name.name),
+        );
+        error_expr(loc)
+    }
+
+    /// Whether enum `eid` is C-like with an explicit tag type: it converts
+    /// to its tag with `as` and back with `from_tag` ([items.enum]).
+    fn c_like(&self, eid: u32) -> bool {
+        let e = &self.g.enums[eid as usize];
+        e.explicit_tag && e.variants.iter().all(|v| v.fields.is_empty())
+    }
+
+    fn tag_conversion(&mut self, eid: u32, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let tname = self.show(Ty::Enum(eid));
+        if !self.c_like(eid) {
+            self.skip_args(Some(args));
+            self.push(
+                Diagnostic::error(
+                    "E0403",
+                    span,
+                    format!("`{}` has no associated function `from_tag`", tname),
+                )
+                .with_help(
+                    "`from_tag` exists for enums with a tag type and no payloads: `enum E: u8 { ... }`",
+                ),
+            );
+            return error_expr(loc);
+        }
+        if args.len() != 1 {
+            self.skip_args(Some(args));
+            self.err(
+                "E0402",
+                span,
+                format!("`{}.from_tag` takes 1 argument but {} were given", tname, args.len()),
+            );
+            return error_expr(loc);
+        }
+        let tag_ty = Ty::Int(self.g.enums[eid as usize].tag_ty);
+        let x = self.expr_hint(&args[0].value, Some(tag_ty));
+        if !self.coerce(x.ty, tag_ty, args[0].value.span, "expected") {
+            return error_expr(loc);
+        }
+        let ty = self.g.instance(ir::Generic::Option, vec![Ty::Enum(eid)]);
+        ir::Expr { kind: ir::ExprKind::FromTag(eid, Box::new(x)), ty, loc }
+    }
+
+    // ------------------------------------------------------------- patterns
+
+    /// Declares a local bound by a pattern.
+    fn declare_pat(&mut self, name: &str, decl: Span, ty: Ty, kind: LocalKind) -> LocalId {
+        let id = self.declare(name, decl, ty, kind);
+        self.locals[id].pattern = true;
+        id
+    }
+
+    /// Pops a scope of `is` bindings; their names are remembered so that a
+    /// use out of scope is reported as E0310.
+    fn pop_cond_scope(&mut self) {
+        for id in self.scopes.pop().unwrap() {
+            if self.locals[id].pattern {
+                self.cond_names.push(self.locals[id].name.clone());
+            }
+        }
+    }
+
+    /// The binding `name` of a pattern. In the second and later
+    /// alternatives of an or-pattern (`or` is the first alternative's
+    /// bindings) it is the same local.
+    fn bind_name(
+        &mut self,
+        name: &ast::Ident,
+        t: Ty,
+        kind: LocalKind,
+        b: &mut Binds,
+        or: Option<&Binds>,
+    ) -> LocalId {
+        if let Some(first) = or {
+            if let Some(&(_, id, ft)) = first.iter().find(|(n, _, _)| *n == name.name) {
+                if !self.unify(ft, t) {
+                    let msg = format!(
+                        "`{}` has type `{}` in the first alternative and `{}` in this one",
+                        name.name,
+                        self.show(ft),
+                        self.show(t)
+                    );
+                    self.err("E0810", name.span, msg);
+                }
+                b.push((name.name.clone(), id, t));
+                return id;
+            }
+            self.err(
+                "E0810",
+                name.span,
+                format!("`{}` is not bound in the first alternative of the pattern", name.name),
+            );
+        } else if b.iter().any(|(n, _, _)| *n == name.name) {
+            self.err(
+                "E0301",
+                name.span,
+                format!("the name `{}` is bound more than once in this pattern", name.name),
+            );
+        }
+        let id = self.declare_pat(&name.name, name.span, t, kind);
+        b.push((name.name.clone(), id, t));
+        id
+    }
+
+    fn pat_mismatch(&mut self, span: Span, what: &str, t: Ty) {
+        let msg = format!(
+            "mismatched types: this pattern matches {}, but the value has type `{}`",
+            what,
+            self.show(t)
+        );
+        self.err("E0401", span, msg);
+    }
+
+    /// Checks that an integer pattern value fits the matched type.
+    fn pat_int_fits(&mut self, v: i128, t: Ty, span: Span) {
+        if let Ty::Int(it) = self.resolve(t) {
+            if v < it.min() || v > it.max() {
+                let msg = format!("the literal `{}` does not fit in `{}`", v, it.name());
+                self.err("E0105", span, msg);
+            }
+        }
+    }
+
+    /// A pattern for a compile-time value (a constant named in a pattern).
+    fn value_pat(&mut self, t: Ty, v: Value, span: Span) -> ir::Pat {
+        match v {
+            Value::Int(i) => ir::Pat::Int(i),
+            Value::Bool(b) => ir::Pat::Bool(b),
+            Value::Str(s) => ir::Pat::Str(s),
+            Value::Unit => ir::Pat::Wild,
+            Value::Float(_) => {
+                self.err(
+                    "E0811",
+                    span,
+                    "float constants cannot be used as patterns; compare in a guard instead",
+                );
+                ir::Pat::Wild
+            }
+            Value::Agg(vals) => match self.resolve(t) {
+                Ty::Struct(sid) => {
+                    let tys: Vec<Ty> = self.g.structs[sid as usize].fields.iter().map(|f| f.ty).collect();
+                    let fs = vals.into_iter().zip(tys).enumerate();
+                    ir::Pat::Struct(
+                        sid,
+                        fs.map(|(i, (v, t))| (i as u32, self.value_pat(t, v, span))).collect(),
+                    )
+                }
+                Ty::Tuple(id) => {
+                    let tys = self.g.tuples[id as usize].clone();
+                    ir::Pat::Tuple(
+                        vals.into_iter().zip(tys).map(|(v, t)| self.value_pat(t, v, span)).collect(),
+                    )
+                }
+                _ => ir::Pat::Wild,
+            },
+            Value::Variant(var, vals) => match self.resolve(t) {
+                Ty::Enum(eid) => {
+                    let tys: Vec<Ty> = self.variant_fields(eid, var).into_iter().map(|(_, t)| t).collect();
+                    let fs = vals.into_iter().zip(tys).enumerate();
+                    ir::Pat::Variant(
+                        eid,
+                        var,
+                        fs.map(|(i, (v, t))| (i as u32, self.value_pat(t, v, span))).collect(),
+                    )
+                }
+                _ => ir::Pat::Wild,
+            },
+        }
+    }
+
+    /// Field patterns of a variant or struct pattern against the declared
+    /// fields (`(name, type)`). Fields not mentioned need `..` (E0813).
+    #[allow(clippy::too_many_arguments)]
+    fn field_pats(
+        &mut self,
+        what: &str,
+        decl: &[(Option<String>, Ty)],
+        fields: &[ast::FieldPat],
+        rest: bool,
+        span: Span,
+        kind: LocalKind,
+        b: &mut Binds,
+        or: Option<&Binds>,
+    ) -> Vec<(u32, ir::Pat)> {
+        let mut out: Vec<(u32, ir::Pat)> = Vec::new();
+        let mut positional = 0usize;
+        for fp in fields {
+            let idx = match &fp.name {
+                Some(n) => match decl.iter().position(|(dn, _)| dn.as_deref() == Some(n.name.as_str())) {
+                    Some(i) => i,
+                    None => {
+                        self.err("E0403", n.span, format!("`{}` has no field `{}`", what, n.name));
+                        continue;
+                    }
+                },
+                None => {
+                    positional += 1;
+                    if positional > decl.len() {
+                        let s = if decl.len() == 1 { "" } else { "s" };
+                        let msg =
+                            format!("`{}` has {} field{}, but the pattern has more", what, decl.len(), s);
+                        self.err("E0402", fp.pat.span(), msg);
+                        continue;
+                    }
+                    positional - 1
+                }
+            };
+            if out.iter().any(|(j, _)| *j == idx as u32) {
+                let fname = decl[idx].0.clone().unwrap_or_else(|| idx.to_string());
+                self.err("E0412", fp.pat.span(), format!("the field `{}` is matched more than once", fname));
+                continue;
+            }
+            let p = self.pat(&fp.pat, decl[idx].1, kind, b, or);
+            out.push((idx as u32, p));
+        }
+        if !rest {
+            let missing: Vec<String> = (0..decl.len())
+                .filter(|i| !out.iter().any(|(j, _)| *j as usize == *i))
+                .map(|i| format!("`{}`", decl[i].0.clone().unwrap_or_else(|| i.to_string())))
+                .collect();
+            if !missing.is_empty() {
+                let s = if missing.len() == 1 { "" } else { "s" };
+                self.push(
+                    Diagnostic::error(
+                        "E0813",
+                        span,
+                        format!(
+                            "the pattern of `{}` does not mention the field{} {}",
+                            what,
+                            s,
+                            missing.join(", ")
+                        ),
+                    )
+                    .with_help("match them too, or end the pattern with `..` to ignore the rest"),
+                );
+            }
+        }
+        out
+    }
+
+    /// Checks pattern `p` against a value of type `t`, declaring its
+    /// bindings in the current scope ([pat.forms]). Plain bindings get
+    /// `kind`; `var x` is always a `var` binding.
+    fn pat(&mut self, p: &ast::Pat, t: Ty, kind: LocalKind, b: &mut Binds, or: Option<&Binds>) -> ir::Pat {
+        let start = b.len();
+        let errors = self.g.diags.error_count();
+        let out = self.pat_inner(p, t, kind, b, or);
+        // A pattern with an error may stop before declaring its names; they
+        // are still declared, with the error type, so that uses of them in
+        // the arm do not report unknown names.
+        let compound = matches!(p, ast::Pat::Variant { .. } | ast::Pat::Struct { .. } | ast::Pat::Tuple(..));
+        if compound && (self.g.diags.error_count() != errors || self.resolve(t) == Ty::Error) {
+            let mut names = Vec::new();
+            ast_pat_names(p, &mut names);
+            for name in names {
+                // A name that is a constant or unit variant binds nothing.
+                let value = self.prelude_variant(&name.name).is_some()
+                    || matches!(self.g.items.get(&name.name), Some(Item::Const(_) | Item::Struct(_)));
+                if value || b[start..].iter().any(|(n, _, _)| *n == name.name) {
+                    continue;
+                }
+                let id = match or.and_then(|f| f.iter().find(|(n, _, _)| *n == name.name)) {
+                    Some(&(_, id, _)) => id,
+                    None if or.is_some() => continue,
+                    None => self.declare_pat(&name.name, name.span, Ty::Error, kind),
+                };
+                b.push((name.name.clone(), id, Ty::Error));
+            }
+        }
+        out
+    }
+
+    fn pat_inner(
+        &mut self,
+        p: &ast::Pat,
+        t: Ty,
+        kind: LocalKind,
+        b: &mut Binds,
+        or: Option<&Binds>,
+    ) -> ir::Pat {
+        match p {
+            ast::Pat::Wild(_) => ir::Pat::Wild,
+            ast::Pat::Unit(span) => {
+                if !self.unify(t, Ty::Unit) {
+                    self.pat_mismatch(*span, "`()`", t);
+                }
+                ir::Pat::Wild
+            }
+            ast::Pat::Bind { name, var, sub, span } => {
+                if !var && sub.is_none() {
+                    if let Some(p) = self.name_pat(name, t, *span) {
+                        return p;
+                    }
+                }
+                let sub = sub.as_ref().map(|s| Box::new(self.pat(s, t, kind, b, or)));
+                let k = if *var { LocalKind::Var } else { kind };
+                let id = self.bind_name(name, t, k, b, or);
+                ir::Pat::Bind(id, sub)
+            }
+            ast::Pat::Lit(e) => {
+                let v = self.expr(e);
+                match v.kind {
+                    ir::ExprKind::Float(_) | ir::ExprKind::FloatLit(_) => {
+                        self.push(
+                            Diagnostic::error("E0811", e.span, "float literals cannot be used as patterns")
+                                .with_help("compare in a guard instead: `x if x == 1.5 => ...`"),
+                        );
+                        ir::Pat::Wild
+                    }
+                    _ if v.ty == Ty::Error => ir::Pat::Wild,
+                    kind => {
+                        if !self.unify(v.ty, t) {
+                            let what = format!("`{}`", self.show(v.ty));
+                            self.pat_mismatch(e.span, &what, t);
+                            return ir::Pat::Wild;
+                        }
+                        match kind {
+                            ir::ExprKind::Int(i) => {
+                                self.pat_int_fits(i, t, e.span);
+                                ir::Pat::Int(i)
+                            }
+                            ir::ExprKind::Bool(x) => ir::Pat::Bool(x),
+                            ir::ExprKind::Str(s) => ir::Pat::Str(s),
+                            _ => ir::Pat::Wild,
+                        }
+                    }
+                }
+            }
+            ast::Pat::Range { lo, hi, inclusive, span } => {
+                let mut ends = Vec::new();
+                for e in std::iter::once(lo).chain(hi.as_ref()) {
+                    let v = self.expr(e);
+                    match v.kind {
+                        ir::ExprKind::Int(i) => {
+                            if !self.unify(v.ty, t) {
+                                let what = format!("`{}`", self.show(v.ty));
+                                self.pat_mismatch(e.span, &what, t);
+                                return ir::Pat::Wild;
+                            }
+                            self.pat_int_fits(i, t, e.span);
+                            ends.push(i);
+                        }
+                        ir::ExprKind::Float(_) | ir::ExprKind::FloatLit(_) => {
+                            self.err("E0811", e.span, "float ranges cannot be used as patterns; use a guard");
+                            return ir::Pat::Wild;
+                        }
+                        _ => {
+                            self.err("E0401", e.span, "range patterns need integer bounds");
+                            return ir::Pat::Wild;
+                        }
+                    }
+                }
+                let it = match self.resolve(t) {
+                    Ty::Int(it) => it,
+                    Ty::Error => return ir::Pat::Wild,
+                    _ => {
+                        self.unify(t, Ty::Int(IntTy::I64));
+                        IntTy::I64
+                    }
+                };
+                let lo_v = ends[0];
+                let hi_v = match (ends.get(1), inclusive) {
+                    (Some(&h), true) => h,
+                    (Some(&h), false) => h - 1,
+                    (None, _) => it.max(),
+                };
+                if lo_v > hi_v {
+                    self.err("E0812", *span, "this range pattern is empty: no value is in it");
+                    return ir::Pat::Wild;
+                }
+                ir::Pat::Range(lo_v, hi_v)
+            }
+            ast::Pat::Tuple(elems, span) => {
+                let tys = match self.resolve(t) {
+                    Ty::Tuple(id) => self.g.tuples[id as usize].clone(),
+                    Ty::Error => vec![Ty::Error; elems.len()],
+                    Ty::Infer(_) if self.class_of(t) == Some(Class::Any) => {
+                        let tys: Vec<Ty> = elems.iter().map(|_| self.fresh(Class::Any)).collect();
+                        let tt = self.g.intern_tuple(tys.clone());
+                        self.unify(t, tt);
+                        tys
+                    }
+                    _ => {
+                        self.pat_mismatch(*span, "a tuple", t);
+                        vec![Ty::Error; elems.len()]
+                    }
+                };
+                if tys.len() != elems.len() {
+                    let msg = format!(
+                        "this pattern has {} elements, but the tuple `{}` has {}",
+                        elems.len(),
+                        self.show(t),
+                        tys.len()
+                    );
+                    self.err("E0401", *span, msg);
+                    return ir::Pat::Wild;
+                }
+                ir::Pat::Tuple(elems.iter().zip(tys).map(|(p, et)| self.pat(p, et, kind, b, or)).collect())
+            }
+            ast::Pat::Or(alts, _) => {
+                let start = b.len();
+                let mut out = vec![self.pat(&alts[0], t, kind, b, or)];
+                let first: Binds = b[start..].to_vec();
+                for alt in &alts[1..] {
+                    let mut bs = Vec::new();
+                    out.push(self.pat(alt, t, kind, &mut bs, Some(&first)));
+                    for (n, _, _) in &first {
+                        if !bs.iter().any(|(m, _, _)| m == n) {
+                            let msg =
+                                format!("`{}` is bound in the first alternative but not in this one", n);
+                            self.push(
+                                Diagnostic::error("E0810", alt.span(), msg)
+                                    .with_help("every alternative of `|` must bind the same names"),
+                            );
+                        }
+                    }
+                }
+                ir::Pat::Or(out)
+            }
+            ast::Pat::Struct { path, fields, rest, span } => {
+                let sid = match path.as_slice() {
+                    [id] if id.name == "Self" => match self.self_ty {
+                        Some(Ty::Struct(s)) => Some(s),
+                        _ => None,
+                    },
+                    [id] => match self.g.items.get(&id.name) {
+                        Some(Item::Struct(s)) => Some(*s),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(sid) = sid else {
+                    let names: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
+                    self.err("E0305", *span, format!("unknown struct `{}`", names.join(".")));
+                    return ir::Pat::Wild;
+                };
+                let info = &self.g.structs[sid as usize];
+                let tname = info.decl.name.name.clone();
+                if !matches!(info.decl.kind, ast::StructKind::Named(_)) {
+                    self.push(
+                        Diagnostic::error("E0403", *span, format!("`{}` has no named fields", tname))
+                            .with_help(format!("match a tuple struct as `{}(...)`", tname)),
+                    );
+                    return ir::Pat::Wild;
+                }
+                let decl: Vec<(Option<String>, Ty)> =
+                    info.fields.iter().map(|f| (Some(f.name.clone()), f.ty)).collect();
+                if !self.unify(t, Ty::Struct(sid)) {
+                    self.pat_mismatch(*span, &format!("`{}`", tname), t);
+                    return ir::Pat::Wild;
+                }
+                let fs = self.field_pats(&tname, &decl, fields, *rest, *span, kind, b, or);
+                ir::Pat::Struct(sid, fs)
+            }
+            ast::Pat::Variant { path, dot, name, fields, rest, span } => {
+                self.variant_pat(path, *dot, name, fields.as_deref(), *rest, *span, t, kind, b, or)
+            }
+        }
+    }
+
+    /// A bare name in a pattern that names a constant, a unit struct or a
+    /// prelude variant matches that value; otherwise it is a binding.
+    fn name_pat(&mut self, name: &ast::Ident, t: Ty, span: Span) -> Option<ir::Pat> {
+        if self.prelude_variant(&name.name).is_some() {
+            let mut b = Vec::new();
+            return Some(self.variant_pat(
+                &[],
+                false,
+                name,
+                None,
+                false,
+                span,
+                t,
+                LocalKind::Const,
+                &mut b,
+                None,
+            ));
+        }
+        match self.g.items.get(&name.name).copied() {
+            Some(Item::Const(i)) => {
+                let (ct, v) = self.g.eval_const(i)?;
+                if !self.unify(ct, t) {
+                    let what = format!("the constant `{}` of type `{}`", name.name, self.show(ct));
+                    self.pat_mismatch(span, &what, t);
+                    return Some(ir::Pat::Wild);
+                }
+                Some(self.value_pat(ct, v, span))
+            }
+            Some(Item::Struct(sid))
+                if matches!(self.g.structs[sid as usize].decl.kind, ast::StructKind::Unit) =>
+            {
+                if !self.unify(t, Ty::Struct(sid)) {
+                    self.pat_mismatch(span, &format!("`{}`", name.name), t);
+                }
+                Some(ir::Pat::Struct(sid, Vec::new()))
+            }
+            _ => None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn variant_pat(
+        &mut self,
+        path: &[ast::Ident],
+        dot: bool,
+        name: &ast::Ident,
+        fields: Option<&[ast::FieldPat]>,
+        rest: bool,
+        span: Span,
+        t: Ty,
+        kind: LocalKind,
+        b: &mut Binds,
+        or: Option<&Binds>,
+    ) -> ir::Pat {
+        let eid = if dot {
+            match self.resolve(t) {
+                Ty::Enum(e) => e,
+                Ty::Error => return ir::Pat::Wild,
+                other => {
+                    let msg = if matches!(other, Ty::Infer(_)) {
+                        format!("the enum of `.{}` cannot be inferred here", name.name)
+                    } else {
+                        format!(
+                            "`.{}` matches an enum, but the value has type `{}`",
+                            name.name,
+                            self.show(other)
+                        )
+                    };
+                    self.push(
+                        Diagnostic::error("E0404", span, msg)
+                            .with_help(format!("name the enum: `Type.{}`", name.name)),
+                    );
+                    return ir::Pat::Wild;
+                }
+            }
+        } else if path.is_empty() {
+            // `Meters(m)`: a tuple struct; `Some(x)`: a prelude variant.
+            if let Some(Item::Struct(sid)) = self.g.items.get(&name.name).copied() {
+                return self.tuple_struct_pat(sid, fields, rest, span, t, kind, b, or);
+            }
+            match self.prelude_variant(&name.name) {
+                Some(_) if self.resolve(t) == Ty::Error => return ir::Pat::Wild,
+                Some((g, _)) => {
+                    let e = self.generic_instance(g, Some(t));
+                    if !self.unify(t, Ty::Enum(e)) {
+                        let what = format!("`{}`", generic_name(g));
+                        self.pat_mismatch(span, &what, t);
+                        return ir::Pat::Wild;
+                    }
+                    e
+                }
+                None => {
+                    self.err("E0305", name.span, format!("unknown variant or tuple struct `{}`", name.name));
+                    return ir::Pat::Wild;
+                }
+            }
+        } else {
+            let found = match path {
+                [id] if id.name == "Self" => match self.self_ty {
+                    Some(Ty::Enum(e)) => Some(e),
+                    _ => None,
+                },
+                [id] => match self.g.items.get(&id.name) {
+                    Some(Item::Enum(e)) => Some(*e),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(e) = found else {
+                let names: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
+                self.err("E0305", path[0].span, format!("unknown enum `{}`", names.join(".")));
+                return ir::Pat::Wild;
+            };
+            e
+        };
+        let Some(v) = self.variant_index(eid, &name.name) else {
+            let tname = self.show(Ty::Enum(eid));
+            self.err("E0403", name.span, format!("`{}` has no variant `{}`", tname, name.name));
+            return ir::Pat::Wild;
+        };
+        let vname = self.variant_name(eid, v);
+        if !self.unify(t, Ty::Enum(eid)) {
+            let what = format!("`{}`", self.show(Ty::Enum(eid)));
+            self.pat_mismatch(span, &what, t);
+            return ir::Pat::Wild;
+        }
+        let decl = self.variant_fields(eid, v);
+        let fs = match fields {
+            None if decl.is_empty() => Vec::new(),
+            None => {
+                self.push(
+                    Diagnostic::error("E0813", span, format!("the variant `{}` has fields", vname))
+                        .with_help(format!("match them, or write `{}(..)` to ignore them", vname)),
+                );
+                Vec::new()
+            }
+            Some(_) if decl.is_empty() => {
+                self.push(
+                    Diagnostic::error("E0402", span, format!("`{}` has no fields", vname))
+                        .with_help(format!("write `{}` without parentheses", vname)),
+                );
+                Vec::new()
+            }
+            Some(fs) => self.field_pats(&vname, &decl, fs, rest, span, kind, b, or),
+        };
+        ir::Pat::Variant(eid, v, fs)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tuple_struct_pat(
+        &mut self,
+        sid: u32,
+        fields: Option<&[ast::FieldPat]>,
+        rest: bool,
+        span: Span,
+        t: Ty,
+        kind: LocalKind,
+        b: &mut Binds,
+        or: Option<&Binds>,
+    ) -> ir::Pat {
+        let info = &self.g.structs[sid as usize];
+        let tname = info.decl.name.name.clone();
+        if !matches!(info.decl.kind, ast::StructKind::Tuple(_)) {
+            self.push(
+                Diagnostic::error("E0403", span, format!("`{}` is not a tuple struct", tname))
+                    .with_help(format!("match its fields as `{} {{ ... }}`", tname)),
+            );
+            return ir::Pat::Wild;
+        }
+        let decl: Vec<(Option<String>, Ty)> = info.fields.iter().map(|f| (None, f.ty)).collect();
+        if !self.unify(t, Ty::Struct(sid)) {
+            self.pat_mismatch(span, &format!("`{}`", tname), t);
+            return ir::Pat::Wild;
+        }
+        let fs = self.field_pats(&tname, &decl, fields.unwrap_or(&[]), rest, span, kind, b, or);
+        ir::Pat::Struct(sid, fs)
+    }
+
+    /// Exhaustiveness ([pat.exhaustive]) and unreachable arms of a match on
+    /// a value of type `t` (`what` is "match" or "binding").
+    fn check_arms(&mut self, arms: &[(ir::Pat, bool)], spans: &[Span], t: Ty, at: Span, what: &str) {
+        if self.resolve(t) == Ty::Error {
+            return;
+        }
+        let (unreachable, missing) = {
+            let ctx = PatTypes { c: self };
+            let rows: Vec<(exhaust::DPat, bool)> =
+                arms.iter().map(|(p, guard)| (exhaust::lower(p, t, &ctx), *guard)).collect();
+            let r = exhaust::check(&rows, t, &ctx);
+            let missing: Vec<String> = r.missing.iter().map(|w| self.witness(w, t)).collect();
+            (r.unreachable, missing)
+        };
+        for i in unreachable {
+            if i < spans.len() {
+                self.push(
+                    Diagnostic::warning("W0801", spans[i], "unreachable match arm")
+                        .with_help("the arms before it match every value this one matches"),
+                );
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let list = match missing.len() {
+            1 => format!("`{}` is", missing[0]),
+            n => {
+                let quoted: Vec<String> = missing.iter().map(|m| format!("`{}`", m)).collect();
+                format!("{} and {} are", quoted[..n - 1].join(", "), quoted[n - 1])
+            }
+        };
+        if what == "match" {
+            self.push(
+                Diagnostic::error("E0801", at, format!("non-exhaustive match: {} not covered", list))
+                    .with_help("add arms for them, or a `_ => ...` arm for every other value"),
+            );
+        } else {
+            self.push(
+                Diagnostic::error(
+                    "E0802",
+                    at,
+                    format!("refutable pattern in a binding: {} not covered", list),
+                )
+                .with_help("add `else { ... }` that leaves the block (`const ... else`), or use `match`"),
+            );
+        }
+    }
+
+    /// A value that no arm matches, as source text.
+    fn witness(&self, w: &exhaust::DPat, t: Ty) -> String {
+        use exhaust::{Ctor, DPat};
+        let DPat::Ctor(c, args) = w else { return "_".into() };
+        let t = self.resolve(t);
+        let list = |me: &Self, tys: &[Ty]| -> Vec<String> {
+            args.iter().zip(tys).map(|(a, &ft)| me.witness(a, ft)).collect()
+        };
+        match (c, t) {
+            (Ctor::Variant(v), Ty::Enum(e)) => {
+                let name = self.variant_name(e, *v);
+                let tys: Vec<Ty> = self.variant_fields(e, *v).into_iter().map(|(_, t)| t).collect();
+                if tys.is_empty() {
+                    name
+                } else {
+                    format!("{}({})", name, list(self, &tys).join(", "))
+                }
+            }
+            (Ctor::Bool(b), _) => b.to_string(),
+            (Ctor::Range(a, b), _) => {
+                let it = match t {
+                    Ty::Int(it) => it,
+                    _ => IntTy::I64,
+                };
+                // Witnesses are written as patterns: bounds are literals.
+                let show = |v: i128| v.to_string();
+                if *a == it.min() && *b == it.max() {
+                    "_".into()
+                } else if a == b {
+                    show(*a)
+                } else if *b == it.max() {
+                    format!("{}..", show(*a))
+                } else {
+                    format!("{}..={}", show(*a), show(*b))
+                }
+            }
+            (Ctor::Single, Ty::Tuple(id)) => {
+                format!("({})", list(self, &self.g.tuples[id as usize]).join(", "))
+            }
+            (Ctor::Single, Ty::Struct(sid)) => {
+                let info = &self.g.structs[sid as usize];
+                let tys: Vec<Ty> = info.fields.iter().map(|f| f.ty).collect();
+                let parts = list(self, &tys);
+                match info.decl.kind {
+                    ast::StructKind::Unit => info.decl.name.name.clone(),
+                    ast::StructKind::Tuple(_) => format!("{}({})", info.decl.name.name, parts.join(", ")),
+                    ast::StructKind::Named(_) => {
+                        let named: Vec<String> = parts
+                            .iter()
+                            .zip(&info.fields)
+                            .filter(|(p, _)| *p != "_")
+                            .map(|(p, f)| format!("{}: {}", f.name, p))
+                            .collect();
+                        if named.is_empty() {
+                            format!("{} {{ .. }}", info.decl.name.name)
+                        } else {
+                            format!("{} {{ {}, .. }}", info.decl.name.name, named.join(", "))
+                        }
+                    }
+                }
+            }
+            (Ctor::Single, _) => "()".into(),
+            (Ctor::Str(s), _) => format!("{:?}", s),
+            _ => "_".into(),
+        }
+    }
+
+    fn match_expr(
+        &mut self,
+        scrut: &ast::Expr,
+        arms: &[ast::MatchArm],
+        hint: Option<Ty>,
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        let s = self.expr(scrut);
+        let st = s.ty;
+        let mut out = Vec::new();
+        let mut ty: Option<Ty> = None;
+        let mut pat_errors = false;
+        for arm in arms {
+            self.scopes.push(Vec::new());
+            let before = self.g.diags.error_count();
+            let pat = self.pat(&arm.pat, st, LocalKind::Const, &mut Vec::new(), None);
+            pat_errors |= self.g.diags.error_count() != before;
+            let guard = arm.guard.as_ref().map(|g| self.cond(g));
+            let body = self.expr_hint(&arm.body, ty.or(hint));
+            self.scopes.pop();
+            if self.resolve(body.ty) != Ty::Never {
+                match ty {
+                    None => ty = Some(body.ty),
+                    Some(t) => {
+                        if !self.unify(body.ty, t) {
+                            let msg = format!(
+                                "`match` arms have different types: `{}` and `{}`",
+                                self.show(t),
+                                self.show(body.ty)
+                            );
+                            self.err("E0401", arm.body.span, msg);
+                        }
+                    }
+                }
+            }
+            out.push(ir::Arm { pat, guard, body });
+        }
+        let rows: Vec<(ir::Pat, bool)> = out.iter().map(|a| (a.pat.clone(), a.guard.is_some())).collect();
+        let spans: Vec<Span> = arms.iter().map(|a| a.pat.span()).collect();
+        if !pat_errors {
+            self.check_arms(&rows, &spans, st, scrut.span, "match");
+        }
+        let ty = ty.unwrap_or(Ty::Never);
+        ir::Expr { kind: ir::ExprKind::Match { scrutinee: Box::new(s), arms: out, moves: false }, ty, loc }
+    }
+
+    /// `expr is pattern` ([expr.is]). In a condition (`if`, `while`, and the
+    /// operands of `&&` there) the bindings stay in scope for the rest of
+    /// the condition and the guarded block; elsewhere they bind nothing
+    /// usable.
+    fn is_expr(&mut self, e: &ast::Expr, p: &ast::Pat, in_cond: bool, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let v = self.expr(e);
+        if !in_cond {
+            self.scopes.push(Vec::new());
+        }
+        let pat = self.pat(p, v.ty, LocalKind::Const, &mut Vec::new(), None);
+        if !in_cond {
+            self.pop_cond_scope();
+        }
+        ir::Expr { kind: ir::ExprKind::Is(Box::new(v), pat, false), ty: Ty::Bool, loc }
+    }
+
+    /// A binding statement with a pattern other than a single name:
+    /// destructuring, or `const pattern = value else { ... }`
+    /// ([stmt.bind]).
+    fn pattern_binding(
+        &mut self,
+        pat: &ast::Pat,
+        init: ir::Expr,
+        kind: LocalKind,
+        else_: Option<&ast::Block>,
+        out: &mut Vec<ir::Stmt>,
+    ) {
+        let loc = init.loc;
+        let ty = init.ty;
+        // The `else` block is checked before the pattern declares its
+        // names: they are not bound there.
+        let else_b = else_.map(|b| {
+            let blk = self.block(b);
+            if self.resolve(blk.ty) != Ty::Never {
+                let end = Span::new(b.span.end.saturating_sub(1), b.span.end);
+                self.push(
+                    Diagnostic::error(
+                        "E0520",
+                        end,
+                        "the `else` block of `const ... else` must not finish normally",
+                    )
+                    .with_help("end it with `return`, `break`, `continue` or a panic"),
+                );
+            }
+            blk
+        });
+        let errors = self.g.diags.error_count();
+        let p = self.pat(pat, ty, kind, &mut Vec::new(), None);
+        // A pattern with errors would give misleading witnesses.
+        if else_b.is_none() && self.g.diags.error_count() == errors {
+            self.check_arms(&[(p.clone(), false)], &[], ty, pat.span(), "binding");
+        }
+        let is = ir::Expr { kind: ir::ExprKind::Is(Box::new(init), p, true), ty: Ty::Bool, loc };
+        match else_b {
+            None => out.push(ir::Stmt::Expr(is)),
+            Some(b) => {
+                let not = ir::Expr { kind: ir::ExprKind::Unary(UnOp::Not, Box::new(is)), ty: Ty::Bool, loc };
+                let e = ir::Expr { kind: ir::ExprKind::If(Box::new(not), b, None), ty: Ty::Unit, loc };
+                out.push(ir::Stmt::Expr(e));
+            }
+        }
+    }
+
+    // ------------------------------------------------- Option, Result, panic
+
+    /// Whether values of `t` can be shown with `Debug` in a panic message.
+    fn debuggable(&self, t: Ty) -> bool {
+        matches!(self.resolve(t), Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str)
+            || matches!(self.class_of(t), Some(Class::Int | Class::Float | Class::Num))
+    }
+
+    fn panic_expr(&self, parts: Vec<FmtPart>, loc: Loc) -> ir::Expr {
+        ir::Expr { kind: ir::ExprKind::Panic(parts), ty: Ty::Never, loc }
+    }
+
+    fn local_expr(&self, id: LocalId, loc: Loc) -> ir::Expr {
+        ir::Expr { kind: ir::ExprKind::Local(id), ty: self.locals[id].ty, loc }
+    }
+
+    /// The pattern `Variant(x)` of a payload variant, binding the payload to
+    /// a hidden local.
+    fn payload_arm(&mut self, eid: u32, v: u32, ty: Ty, loc: Loc) -> (ir::Pat, LocalId) {
+        let id = self.declare_pat("(payload)", loc.span, ty, LocalKind::Const);
+        (ir::Pat::Variant(eid, v, vec![(0, ir::Pat::Bind(id, None))]), id)
+    }
+
+    /// `expr?` ([expr.try]).
+    fn try_expr(&mut self, inner: &ast::Expr, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        if self.const_ctx {
+            self.err("E1004", span, "not a constant expression: `?`");
+            return error_expr(loc);
+        }
+        let v = self.expr(inner);
+        if self.resolve(v.ty) == Ty::Error {
+            return error_expr(loc);
+        }
+        let Some((eid, g, args)) = self.generic_of(v.ty) else {
+            let msg =
+                format!("`?` needs an `Option` or a `Result`, but the value has type `{}`", self.show(v.ty));
+            self.err("E0401", span, msg);
+            return error_expr(loc);
+        };
+        let ret = self.ret;
+        let reid = match self.generic_of(ret) {
+            Some((r, rg, rargs)) if rg == g => {
+                if g == ir::Generic::Result && !self.unify(rargs[1], args[1]) {
+                    let msg = format!(
+                        "`?` would return the error type `{}`, but the function's error type is `{}`",
+                        self.show(args[1]),
+                        self.show(rargs[1])
+                    );
+                    self.push(Diagnostic::error("E0450", span, msg).with_help(
+                        "convert the error with `match`; conversion through `From` arrives with traits (v0.07)",
+                    ));
+                    return error_expr(loc);
+                }
+                r
+            }
+            _ => {
+                let (early, want) = match g {
+                    ir::Generic::Option => ("`None`", "an `Option` (`T?`)"),
+                    ir::Generic::Result => ("an `Err`", "a `Result`"),
+                };
+                let msg = format!(
+                    "`?` returns {} early, but the function returns `{}`, not {}",
+                    early,
+                    self.show(ret),
+                    want
+                );
+                self.push(
+                    Diagnostic::error("E0450", span, msg)
+                        .with_help("change the function's return type, or handle the value with `match`"),
+                );
+                return error_expr(loc);
+            }
+        };
+        let val_ty = args[0];
+        let (ok_v, bad_v) = match g {
+            ir::Generic::Option => (1, 0),
+            ir::Generic::Result => (0, 1),
+        };
+        let (ok_pat, ok_id) = self.payload_arm(eid, ok_v, val_ty, loc);
+        let ok_arm = ir::Arm { pat: ok_pat, guard: None, body: self.local_expr(ok_id, loc) };
+        let bad_arm = match g {
+            ir::Generic::Option => {
+                let none =
+                    ir::Expr { kind: ir::ExprKind::Variant(reid, 0, Vec::new()), ty: Ty::Enum(reid), loc };
+                let ret = ir::Expr { kind: ir::ExprKind::Return(Some(Box::new(none))), ty: Ty::Never, loc };
+                ir::Arm { pat: ir::Pat::Variant(eid, bad_v, Vec::new()), guard: None, body: ret }
+            }
+            ir::Generic::Result => {
+                let (pat, err_id) = self.payload_arm(eid, bad_v, args[1], loc);
+                let e = self.local_expr(err_id, loc);
+                let err =
+                    ir::Expr { kind: ir::ExprKind::Variant(reid, 1, vec![(0, e)]), ty: Ty::Enum(reid), loc };
+                let ret = ir::Expr { kind: ir::ExprKind::Return(Some(Box::new(err))), ty: Ty::Never, loc };
+                ir::Arm { pat, guard: None, body: ret }
+            }
+        };
+        let arms = vec![ok_arm, bad_arm];
+        ir::Expr { kind: ir::ExprKind::Match { scrutinee: Box::new(v), arms, moves: true }, ty: val_ty, loc }
+    }
+
+    /// Methods of `Option` and `Result` ([types.option], [types.result]).
+    fn prelude_method(
+        &mut self,
+        recv: ir::Expr,
+        name: &ast::Ident,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        let (eid, g, targs) = self.generic_of(recv.ty).unwrap();
+        let tname = self.show(recv.ty);
+        let arity = match name.name.as_str() {
+            "unwrap" | "is_some" | "is_none" | "is_ok" | "is_err" => 0,
+            "expect" | "unwrap_or" => 1,
+            _ => usize::MAX,
+        };
+        let valid = match g {
+            ir::Generic::Option => !matches!(name.name.as_str(), "is_ok" | "is_err"),
+            ir::Generic::Result => !matches!(name.name.as_str(), "is_some" | "is_none"),
+        };
+        if arity == usize::MAX || !valid {
+            self.skip_args(Some(args));
+            let help = match g {
+                ir::Generic::Option => {
+                    "stage0 supports `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none`"
+                }
+                ir::Generic::Result => {
+                    "stage0 supports `unwrap`, `expect`, `unwrap_or`, `is_ok` and `is_err`"
+                }
+            };
+            self.push(
+                Diagnostic::error("E0403", name.span, format!("`{}` has no method `{}`", tname, name.name))
+                    .with_help(help),
+            );
+            return error_expr(loc);
+        }
+        if args.len() != arity {
+            self.skip_args(Some(args));
+            let s = if arity == 1 { "" } else { "s" };
+            let w = if args.len() == 1 { "was" } else { "were" };
+            let msg = format!("`{}` takes {} argument{} but {} {} given", name.name, arity, s, args.len(), w);
+            self.err("E0402", span, msg);
+            return error_expr(loc);
+        }
+        let (some_v, none_v) = match g {
+            ir::Generic::Option => (1, 0),
+            ir::Generic::Result => (0, 1),
+        };
+        let none_pat =
+            |n: usize| ir::Pat::Variant(eid, none_v, (0..n).map(|i| (i as u32, ir::Pat::Wild)).collect());
+        let bad_fields = if g == ir::Generic::Result { 1 } else { 0 };
+        match name.name.as_str() {
+            "is_some" | "is_ok" | "is_none" | "is_err" => {
+                let pat = if matches!(name.name.as_str(), "is_some" | "is_ok") {
+                    ir::Pat::Variant(eid, some_v, vec![(0, ir::Pat::Wild)])
+                } else {
+                    none_pat(bad_fields)
+                };
+                return ir::Expr { kind: ir::ExprKind::Is(Box::new(recv), pat, false), ty: Ty::Bool, loc };
+            }
+            _ => {}
+        }
+        let val_ty = targs[0];
+        let mut stmts = Vec::new();
+        // The argument of `expect` and `unwrap_or` is evaluated before the
+        // receiver is examined, like any argument of a call.
+        let scrut = if name.name == "unwrap" {
+            recv
+        } else {
+            let r = self.declare("(receiver)", loc.span, recv.ty, LocalKind::Const);
+            stmts.push(ir::Stmt::Let(r, Some(recv)));
+            self.local_expr(r, loc)
+        };
+        let (pat, id) = self.payload_arm(eid, some_v, val_ty, loc);
+        let ok_arm = ir::Arm { pat, guard: None, body: self.local_expr(id, loc) };
+        let mut msg: Vec<FmtPart> = Vec::new();
+        let bad_arm = match name.name.as_str() {
+            "unwrap_or" => {
+                let d = self.expr_hint(&args[0].value, Some(val_ty));
+                self.coerce(d.ty, val_ty, args[0].value.span, "expected");
+                let dl = self.declare("(default)", loc.span, val_ty, LocalKind::Const);
+                stmts.push(ir::Stmt::Let(dl, Some(d)));
+                ir::Arm { pat: none_pat(bad_fields), guard: None, body: self.local_expr(dl, loc) }
+            }
+            _ => {
+                if name.name == "expect" {
+                    let Some(parts) = self.format_parts(&args[0].value) else { return error_expr(loc) };
+                    for p in parts {
+                        match p {
+                            FmtPart::Value(v) => {
+                                let (vty, vloc) = (v.ty, v.loc);
+                                let l = self.declare("(message)", vloc.span, vty, LocalKind::Const);
+                                stmts.push(ir::Stmt::Let(l, Some(v)));
+                                msg.push(FmtPart::Value(self.local_expr(l, vloc)));
+                            }
+                            other => msg.push(other),
+                        }
+                    }
+                } else {
+                    let text = match g {
+                        ir::Generic::Option => "called `unwrap` on `None`",
+                        ir::Generic::Result => "called `unwrap` on `Err`",
+                    };
+                    msg.push(FmtPart::Text(text.into()));
+                }
+                if g == ir::Generic::Result && self.debuggable(targs[1]) {
+                    let (pat, e) = self.payload_arm(eid, none_v, targs[1], loc);
+                    msg.push(FmtPart::Text(": ".into()));
+                    msg.push(FmtPart::Debug(self.local_expr(e, loc)));
+                    ir::Arm { pat, guard: None, body: self.panic_expr(msg, loc) }
+                } else {
+                    ir::Arm { pat: none_pat(bad_fields), guard: None, body: self.panic_expr(msg, loc) }
+                }
+            }
+        };
+        let m = ir::Expr {
+            kind: ir::ExprKind::Match {
+                scrutinee: Box::new(scrut),
+                arms: vec![ok_arm, bad_arm],
+                moves: true,
+            },
+            ty: val_ty,
+            loc,
+        };
+        if stmts.is_empty() {
+            return m;
+        }
+        let block = ir::Block { stmts, tail: Some(Box::new(m)), ty: val_ty };
+        ir::Expr { kind: ir::ExprKind::Block(block), ty: val_ty, loc }
+    }
+
+    /// `panic`, `assert`, `assert_eq`, `assert_ne`, `unreachable`, `todo`
+    /// ([err.panic]).
+    fn panic_builtin(&mut self, name: &str, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let arity = match name {
+            "panic" | "assert" => 1,
+            "assert_eq" | "assert_ne" => 2,
+            _ => 0,
+        };
+        if args.len() != arity {
+            self.skip_args(Some(args));
+            let s = if arity == 1 { "" } else { "s" };
+            let w = if args.len() == 1 { "was" } else { "were" };
+            let msg = format!("`{}` takes {} argument{} but {} {} given", name, arity, s, args.len(), w);
+            self.err("E0402", span, msg);
+            return error_expr(loc);
+        }
+        let src = |me: &Self, e: &ast::Expr| me.g.src.text[e.span.start..e.span.end].to_string();
+        let unit_if = |cond: ir::Expr, then: ir::Expr| {
+            let b = ir::Block { stmts: Vec::new(), tail: Some(Box::new(then)), ty: Ty::Never };
+            ir::Expr { kind: ir::ExprKind::If(Box::new(cond), b, None), ty: Ty::Unit, loc }
+        };
+        match name {
+            "panic" => match self.format_parts(&args[0].value) {
+                Some(parts) => self.panic_expr(parts, loc),
+                None => error_expr(loc),
+            },
+            "unreachable" => self.panic_expr(vec![FmtPart::Text("entered unreachable code".into())], loc),
+            "todo" => self.panic_expr(vec![FmtPart::Text("not yet implemented".into())], loc),
+            "assert" => {
+                let c = self.condition(&args[0].value);
+                let msg = format!("assertion failed: `{}`", src(self, &args[0].value));
+                let not = ir::Expr { kind: ir::ExprKind::Unary(UnOp::Not, Box::new(c)), ty: Ty::Bool, loc };
+                let p = self.panic_expr(vec![FmtPart::Text(msg)], loc);
+                unit_if(not, p)
+            }
+            _ => {
+                let eq = name == "assert_eq";
+                let a = self.expr(&args[0].value);
+                let b = self.expr_hint(&args[1].value, Some(a.ty));
+                let op_span = args[0].value.span.to(args[1].value.span);
+                if self.binary_types(BinOp::Eq, a.ty, b.ty, op_span) == Ty::Error {
+                    return error_expr(loc);
+                }
+                let (at, bt) = (a.ty, b.ty);
+                let l = self.declare("(left)", loc.span, at, LocalKind::Const);
+                let r = self.declare("(right)", loc.span, bt, LocalKind::Const);
+                let (sa, sb) = (src(self, &args[0].value), src(self, &args[1].value));
+                let (op, msg) = if eq {
+                    let msg = vec![
+                        FmtPart::Text(format!("assertion failed: `{} == {}`: left is ", sa, sb)),
+                        FmtPart::Debug(self.local_expr(l, loc)),
+                        FmtPart::Text(", right is ".into()),
+                        FmtPart::Debug(self.local_expr(r, loc)),
+                    ];
+                    (BinOp::Ne, msg)
+                } else {
+                    let msg = vec![
+                        FmtPart::Text(format!("assertion failed: `{} != {}`: both are ", sa, sb)),
+                        FmtPart::Debug(self.local_expr(l, loc)),
+                    ];
+                    (BinOp::Eq, msg)
+                };
+                let (le, re) = (self.local_expr(l, loc), self.local_expr(r, loc));
+                let cond = ir::Expr {
+                    kind: ir::ExprKind::Binary(op, Box::new(le), Box::new(re)),
+                    ty: Ty::Bool,
+                    loc,
+                };
+                let p = self.panic_expr(msg, loc);
+                let stmts = vec![ir::Stmt::Let(l, Some(a)), ir::Stmt::Let(r, Some(b))];
+                let tail = unit_if(cond, p);
+                let block = ir::Block { stmts, tail: Some(Box::new(tail)), ty: Ty::Unit };
+                ir::Expr { kind: ir::ExprKind::Block(block), ty: Ty::Unit, loc }
+            }
+        }
+    }
+
     // ------------------------------------------------------------ finishing
 
     /// Resolves every inference variable in the function (unconstrained
@@ -2791,7 +4924,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let mut locals = Vec::new();
         for i in 0..self.locals.len() {
             let ty = self.final_ty(self.locals[i].ty);
-            if let Ty::Infer(_) = ty {
+            let uninferred = std::mem::take(&mut self.uninferred);
+            let reported = uninferred.iter().any(|&u| self.final_ty(u) == ty);
+            self.uninferred = uninferred;
+            if !self.g.concrete(ty) && ty != Ty::Error && !self.contains_error(ty) && !reported {
                 let name = self.locals[i].name.clone();
                 let decl = self.locals[i].decl;
                 self.push(
@@ -2800,7 +4936,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 );
             }
             let l = &self.locals[i];
-            locals.push(ir::Local { name: l.name.clone(), ty, kind: l.kind, decl: l.decl });
+            locals.push(ir::Local {
+                name: l.name.clone(),
+                ty,
+                kind: l.kind,
+                decl: l.decl,
+                pattern: l.pattern,
+            });
         }
         f.locals = locals;
     }
@@ -2812,6 +4954,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.g.tuples[id as usize].clone().into_iter().map(|e| self.final_ty(e)).collect();
             return self.g.intern_tuple(elems);
         }
+        if let Some((_, g, args)) = self.generic_of(r) {
+            let args: Vec<Ty> = args.into_iter().map(|a| self.final_ty(a)).collect();
+            return self.g.instance(g, args);
+        }
         if let Ty::Infer(v) = r {
             let d = match self.vars[v as usize].class {
                 Class::Int | Class::Num => Ty::Int(IntTy::I64),
@@ -2822,6 +4968,59 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             return d;
         }
         r
+    }
+
+    /// Whether a type contains an error type (already reported).
+    fn contains_error(&self, t: Ty) -> bool {
+        match self.resolve(t) {
+            Ty::Error => true,
+            Ty::Tuple(id) => self.g.tuples[id as usize].iter().any(|&e| self.contains_error(e)),
+            Ty::Enum(e) => self.g.enums[e as usize]
+                .generic
+                .as_ref()
+                .is_some_and(|(_, a)| a.iter().any(|&x| self.contains_error(x))),
+            _ => false,
+        }
+    }
+
+    /// Resolves the types in a pattern; `t` is the type of the value it
+    /// matches. Enum indices follow the final instances of `Option` and
+    /// `Result`.
+    fn zonk_pat(&mut self, p: &mut ir::Pat, t: Ty) {
+        let t = self.final_ty(t);
+        match p {
+            ir::Pat::Variant(eid, v, fs) => {
+                if let Ty::Enum(n) = t {
+                    *eid = n;
+                }
+                let tys: Vec<Ty> =
+                    self.g.enums[*eid as usize].variants[*v as usize].fields.iter().map(|f| f.ty).collect();
+                for (i, sp) in fs {
+                    self.zonk_pat(sp, tys[*i as usize]);
+                }
+            }
+            ir::Pat::Struct(sid, fs) => {
+                let tys: Vec<Ty> = self.g.structs[*sid as usize].fields.iter().map(|f| f.ty).collect();
+                for (i, sp) in fs {
+                    self.zonk_pat(sp, tys[*i as usize]);
+                }
+            }
+            ir::Pat::Tuple(ps) => {
+                if let Ty::Tuple(id) = t {
+                    let tys = self.g.tuples[id as usize].clone();
+                    for (sp, et) in ps.iter_mut().zip(tys) {
+                        self.zonk_pat(sp, et);
+                    }
+                }
+            }
+            ir::Pat::Bind(_, Some(sub)) => self.zonk_pat(sub, t),
+            ir::Pat::Or(ps) => {
+                for sp in ps {
+                    self.zonk_pat(sp, t);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn zonk_block(&mut self, b: &mut ir::Block) {
@@ -2921,20 +5120,61 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     }
                 }
             }
-            ir::ExprKind::Field(b, _) => self.zonk(b),
+            ir::ExprKind::Field(b, _) | ir::ExprKind::Tag(b, _) | ir::ExprKind::FromTag(_, b) => self.zonk(b),
+            ir::ExprKind::Variant(eid, _, fs) => {
+                match e.ty {
+                    Ty::Enum(n) => *eid = n,
+                    Ty::Error => {}
+                    _ => unreachable!("variant of a non-enum type"),
+                }
+                if !self.g.concrete(e.ty) && !self.contains_error(e.ty) {
+                    self.uninferred.push(e.ty);
+                    let msg = format!("the type of this `{}` cannot be inferred", self.show(e.ty));
+                    self.push(
+                        Diagnostic::error("E0404", e.loc.span, msg)
+                            .with_help("add a type annotation: `const x: T? = None`"),
+                    );
+                }
+                for (_, v) in fs {
+                    self.zonk(v);
+                }
+            }
+            ir::ExprKind::Match { scrutinee, arms, .. } => {
+                self.zonk(scrutinee);
+                let st = scrutinee.ty;
+                for a in arms {
+                    self.zonk_pat(&mut a.pat, st);
+                    if let Some(g) = &mut a.guard {
+                        self.zonk(g);
+                    }
+                    self.zonk(&mut a.body);
+                }
+            }
+            ir::ExprKind::Is(x, p, _) => {
+                self.zonk(x);
+                let st = x.ty;
+                self.zonk_pat(p, st);
+            }
+            ir::ExprKind::Panic(parts) => {
+                for p in parts {
+                    if let FmtPart::Value(v) | FmtPart::Debug(v) = p {
+                        self.zonk(v);
+                    }
+                }
+            }
             ir::ExprKind::Struct(_, fs) => {
                 for (_, v) in fs {
                     self.zonk(v);
                 }
             }
-            ir::ExprKind::Tuple(xs) | ir::ExprKind::FloatCall(_, xs) => {
+            ir::ExprKind::Tuple(xs) | ir::ExprKind::FloatCall(_, xs) | ir::ExprKind::StrCall(_, xs) => {
                 for v in xs {
                     self.zonk(v);
                 }
             }
             ir::ExprKind::Print(_, parts) => {
                 for p in parts {
-                    if let FmtPart::Value(v) = p {
+                    if let FmtPart::Value(v) | FmtPart::Debug(v) = p {
                         self.zonk(v);
                     }
                 }
@@ -2978,13 +5218,30 @@ fn mentions(e: &ir::Expr, place: &ir::Place) -> bool {
         K::For { start, end, body, .. } => mentions(start, place) || mentions(end, place) || block(body),
         K::Break(_, Some(v)) | K::Return(Some(v)) => mentions(v, place),
         K::Struct(_, fs) => fs.iter().any(|(_, v)| mentions(v, place)),
-        K::Tuple(xs) | K::FloatCall(_, xs) => xs.iter().any(|v| mentions(v, place)),
+        K::Tuple(xs) | K::FloatCall(_, xs) | K::StrCall(_, xs) => xs.iter().any(|v| mentions(v, place)),
         K::Call(_, args) => args.iter().any(|a| match a {
             CallArg::Borrow(v) | CallArg::Take(v) => mentions(v, place),
             CallArg::Mut(p, _) => p.overlaps(place),
         }),
-        K::Print(_, parts) => parts.iter().any(|p| matches!(p, FmtPart::Value(v) if mentions(v, place))),
+        K::Print(_, parts) | K::Panic(parts) => {
+            parts.iter().any(|p| matches!(p, FmtPart::Value(v) | FmtPart::Debug(v) if mentions(v, place)))
+        }
+        K::Variant(_, _, fs) => fs.iter().any(|(_, v)| mentions(v, place)),
+        K::Tag(x, _) | K::FromTag(_, x) | K::Is(x, _, _) => mentions(x, place),
+        K::Match { scrutinee, arms, .. } => {
+            mentions(scrutinee, place)
+                || arms
+                    .iter()
+                    .any(|a| a.guard.as_ref().is_some_and(|g| mentions(g, place)) || mentions(&a.body, place))
+        }
         _ => false,
+    }
+}
+
+fn generic_name(g: ir::Generic) -> &'static str {
+    match g {
+        ir::Generic::Option => "Option",
+        ir::Generic::Result => "Result",
     }
 }
 

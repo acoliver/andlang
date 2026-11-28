@@ -1,0 +1,9 @@
+// spec: err.exit, items.fn
+// since: v0.05
+// expect-error: E0703 at 7:14
+// no-other-diagnostics
+struct Code { n: i32 }
+
+fn main() -> Result[(), Code] {          // E0703 Code is not Display
+    Ok(())
+}

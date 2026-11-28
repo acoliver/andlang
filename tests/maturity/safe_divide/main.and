@@ -1,0 +1,186 @@
+// spec: types.option, types.result, expr.try, items.enum, stmt.bind, err.exit
+// since: v0.05
+// stdout-file: expected.out
+// Maturity program `safe_divide`: integer parsing and division that never
+// panic. Failures are enums carried in `Result`, converted between error
+// types with `match`, and propagated with `?`; `Option` covers the
+// "no answer" cases. `main` itself returns a `Result`.
+copy enum DivError { ByZero, Overflow }
+
+copy enum ParseError {
+    Empty,
+    BadDigit(pos: usize, byte: u8),
+    TooLarge,
+}
+
+copy enum CalcError {
+    Parse(arg: u8, err: ParseError),
+    Div(DivError),
+}
+
+const I64_MIN: i64 = -9223372036854775808
+
+fn safe_div(a: i64, b: i64) -> Result[i64, DivError] {
+    if b == 0 {
+        return Err(.ByZero)
+    }
+    if a == I64_MIN && b == -1 {
+        return Err(.Overflow)
+    }
+    Ok(a / b)
+}
+
+/// Parses an optionally negative decimal integer. Digits accumulate as a
+/// negative number so that the most negative `i64` parses too.
+fn parse_int(s: str) -> Result[i64, ParseError] {
+    if s.is_empty() {
+        return Err(.Empty)
+    }
+    const negative = s.byte_at(0) == b'-'
+    var i: usize = if negative { 1 } else { 0 }
+    if i == s.len() {
+        return Err(.Empty)
+    }
+    var acc: i64 = 0
+    while i < s.len() {
+        const b = s.byte_at(i)
+        const d = match b {
+            b'0'..=b'9' => (b - b'0') as i64,
+            _ => return Err(.BadDigit(i, b)),
+        }
+        if acc < (I64_MIN + d) / 10 {
+            return Err(.TooLarge)
+        }
+        acc = acc * 10 - d
+        i += 1
+    }
+    if negative {
+        return Ok(acc)
+    }
+    if acc == I64_MIN {
+        return Err(.TooLarge)
+    }
+    Ok(-acc)
+}
+
+fn divide(a: str, b: str) -> Result[i64, CalcError] {
+    const x = match parse_int(a) {
+        Ok(v) => v,
+        Err(e) => return Err(.Parse(1, e)),
+    }
+    const y = match parse_int(b) {
+        Ok(v) => v,
+        Err(e) => return Err(.Parse(2, e)),
+    }
+    match safe_div(x, y) {
+        Ok(q) => Ok(q),
+        Err(e) => Err(.Div(e)),
+    }
+}
+
+/// `a / b` only when it divides exactly.
+fn exact(a: i64, b: i64) -> i64? {
+    const Ok(q) = safe_div(a, b) else { return None }
+    if q * b == a { Some(q) } else { None }
+}
+
+/// The integer square root, for non-negative numbers.
+fn isqrt(n: i64) -> i64? {
+    if n < 0 {
+        return None
+    }
+    var r: i64 = 0
+    while (r + 1) * (r + 1) <= n {
+        r += 1
+    }
+    Some(r)
+}
+
+/// sqrt(a / b), when the division is exact and the result is non-negative.
+fn root_of_ratio(a: i64, b: i64) -> i64? {
+    const q = exact(a, b)?
+    const r = isqrt(q)?
+    Some(r)
+}
+
+/// Sums the quotients; the first failure stops the computation.
+fn sum_quotients(a: str, b: str, c: str, d: str) -> Result[i64, CalcError] {
+    const first = divide(a, b)?
+    const second = divide(c, d)?
+    Ok(first + second)
+}
+
+fn show_error(e: CalcError) {
+    match e {
+        .Parse(arg, .Empty) => println("  argument {arg} is empty"),
+        .Parse(arg, .BadDigit(pos, byte)) => println("  argument {arg}: bad byte {byte} at {pos}"),
+        .Parse(arg, .TooLarge) => println("  argument {arg} does not fit in i64"),
+        .Div(.ByZero) => println("  division by zero"),
+        .Div(.Overflow) => println("  the quotient overflows i64"),
+    }
+}
+
+fn run(a: str, b: str) {
+    match divide(a, b) {
+        Ok(q) => println("{a} / {b} = {q}"),
+        Err(e) => {
+            println("{a} / {b} failed:")
+            show_error(e)
+        },
+    }
+}
+
+fn show_option(label: str, v: i64?) {
+    if v is Some(x) {
+        println("{label}: {x}")
+    } else {
+        println("{label}: none")
+    }
+}
+
+fn main() -> Result[(), str] {
+    run("84", "2")
+    run("-7", "2")
+    run("7", "-2")
+    run("0", "5")
+    run("9223372036854775807", "-1")
+    run("-9223372036854775808", "-1")
+    run("-9223372036854775808", "1")
+    run("9223372036854775808", "1")
+    run("12", "0")
+    run("", "3")
+    run("-", "3")
+    run("4", "1x")
+    run("1000000000000", "-250")
+    show_option("exact 84/4", exact(84, 4))
+    show_option("exact 85/4", exact(85, 4))
+    show_option("exact 1/0", exact(1, 0))
+    show_option("isqrt 99", isqrt(99))
+    show_option("isqrt -1", isqrt(-1))
+    show_option("root 200/2", root_of_ratio(200, 2))
+    show_option("root -200/2", root_of_ratio(-200, 2))
+    show_option("root 201/2", root_of_ratio(201, 2))
+    match sum_quotients("10", "2", "9", "3") {
+        Ok(s) => println("sum: {s}"),
+        Err(e) => show_error(e),
+    }
+    match sum_quotients("10", "2", "9", "zero") {
+        Ok(s) => println("sum: {s}"),
+        Err(e) => show_error(e),
+    }
+    var total: i64 = 0
+    var failures = 0
+    for n in -500..500 {
+        match safe_div(1000000 + n * 37, n % 13) {
+            Ok(q) => { total += q }
+            Err(_) => { failures += 1 }
+        }
+    }
+    println("total {total}, failures {failures}")
+    const checked = sum_quotients("100", "4", "6", "3")
+    if checked.is_err() {
+        return Err("self-check failed")
+    }
+    println("self-check {checked.unwrap()}")
+    Ok(())
+}

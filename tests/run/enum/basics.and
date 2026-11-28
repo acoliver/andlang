@@ -1,0 +1,77 @@
+// spec: items.enum, types.enum, expr.construct, own.copy
+// since: v0.05
+// stdout-file: basics.out
+// Payload variants (positional and named fields), unit variants, methods
+// on enums, copy enums, and enum values in constants and statics.
+enum Shape {
+    Circle(radius: f64),
+    Rect(w: f64, h: f64),
+    Empty,
+}
+
+impl Shape {
+    fn square(side: f64) -> Shape {
+        Shape.Rect(w: side, h: side)
+    }
+
+    fn area(self) -> f64 {
+        match self {
+            .Circle(r) => 3.0 * r * r,
+            .Rect(w, h) => w * h,
+            .Empty => 0.0,
+        }
+    }
+
+    fn name(self) -> str {
+        match self {
+            .Circle(..) => "circle",
+            .Rect(..) => "rect",
+            .Empty => "empty",
+        }
+    }
+}
+
+copy enum Dir { North, East, South, West }
+
+impl Dir {
+    fn turn_right(self) -> Dir {
+        match self {
+            .North => .East,
+            .East => .South,
+            .South => .West,
+            .West => .North,
+        }
+    }
+}
+
+const START: Dir = Dir.West
+static UNIT: Shape = Shape.Circle(radius: 1.0)
+
+fn describe(s: Shape) {
+    println("{s.name()} {s.area()}")
+}
+
+fn main() {
+    describe(Shape.Circle(2.0))
+    describe(Shape.Rect(h: 4.0, w: 0.5))
+    describe(Shape.square(3.0))
+    describe(Shape.Empty)
+    describe(UNIT)
+    var d = START
+    var i = 0
+    while i < 5 {
+        const next = d.turn_right()
+        const same = d
+        d = next
+        match same {
+            .North => print("N"),
+            .East => print("E"),
+            .South => print("S"),
+            .West => print("W"),
+        }
+        i += 1
+    }
+    println("")
+    const s: Shape = .Rect(w: 2.0, h: 2.5)
+    println("{s.area()}")
+}

@@ -1,0 +1,26 @@
+// spec: expr.is, stmt.bind
+// since: v0.05
+// expect-error: E0310 at 14:19
+// expect-error: E0310 at 16:15
+// expect-error: E0310 at 18:19
+// expect-error: E0310 at 21:15
+// expect-error: E0520 at 24:5
+// expect-error: E0404 at 25:15
+// no-other-diagnostics
+fn get() -> i32? { None }
+
+fn main() {
+    if get() is Some(q) || true {
+        println("{q}")                   // E0310 q not bound with ||
+    }
+    println("{q}")                       // E0310 out of scope after if
+    if !(get() is Some(w)) {
+        println("{w}")                   // E0310 under negation
+    }
+    const flag = get() is Some(k)
+    println("{k}")                       // E0310 not a condition
+    const Some(z) = get() else {
+        println("none")                  // E0520 else must diverge
+    }
+    const a = .A                         // E0404 enum unknown
+}

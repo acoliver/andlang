@@ -1,0 +1,10 @@
+// spec: err.panic
+// since: v0.05
+// exit: 101
+// stdout: before\n
+// stderr: panic: not yet implemented\n  at todo.and:8:5\n
+fn main() {
+    println("before")
+    todo()
+    println("not reached")
+}

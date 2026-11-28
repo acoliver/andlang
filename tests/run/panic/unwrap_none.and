@@ -1,0 +1,11 @@
+// spec: err.panic, types.option
+// since: v0.05
+// exit: 101
+// stdout: before\n
+// stderr: panic: called `unwrap` on `None`\n  at unwrap_none.and:9:15\n
+fn main() {
+    println("before")
+    const x: i32? = None
+    const v = x.unwrap()
+    println("not reached")
+}

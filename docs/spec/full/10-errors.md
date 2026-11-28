@@ -60,6 +60,27 @@ Destructors and `defer` blocks do **not** run. Panics cannot be caught.
 A stack overflow prints `panic: stack overflow` with no location (the
 faulting frame is not reliably known) and exits with 101.
 
+The messages of the built-in panics are:
+
+| Raised by | Message |
+|---|---|
+| `panic(msg)` | `msg` (an interpolated string is formatted first) |
+| `assert(cond)` | ``assertion failed: `cond` `` (the source text of `cond`) |
+| `assert_eq(a, b)` | ``assertion failed: `a == b`: left is A, right is B`` |
+| `assert_ne(a, b)` | ``assertion failed: `a != b`: both are A`` |
+| `unreachable()` | `entered unreachable code` |
+| `todo()` | `not yet implemented` |
+| `x.unwrap()` on `None` | ``called `unwrap` on `None` `` |
+| `x.unwrap()` on `Err(e)` | ``called `unwrap` on `Err`: E`` |
+| `x.expect(msg)` on `None` | `msg` |
+| `x.expect(msg)` on `Err(e)` | `msg: E` |
+| `xs[i]`, `s.byte_at(i)` out of range | `index out of bounds: the len is L but the index is I` |
+
+Here `a` and `b` are the source text of the arguments, and A, B and E are
+the values formatted with `Debug` (strings in quotes, with `\"`, `\\`,
+`\n`, `\r`, `\t` and `\u{..}` escapes). When the error type does not
+implement `Debug`, the `: E` part is omitted.
+
 ## 10.3 Process exit [err.exit] [core]
 
 - Returning from `main` normally exits with status 0 after destroying

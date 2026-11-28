@@ -1,0 +1,11 @@
+// spec: err.panic
+// since: v0.05
+// exit: 101
+// stdout: before\n
+// stderr: panic: assertion failed: `s != s`: both are "tab\\there \\"q\\" \\\\\\\\"\n  at assert_ne_strs.and:9:5\n
+fn main() {
+    println("before")
+    const s = "tab\there \"q\" \\\\"
+    assert_ne(s, s)
+    println("not reached")
+}

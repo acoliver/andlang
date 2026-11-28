@@ -1,0 +1,229 @@
+// spec: items.enum, expr.match, pat.forms, expr.is, types.result, expr.try, types.string
+// since: v0.05
+// stdout-file: expected.out
+// Maturity program `calculator`: tokenizes and evaluates integer
+// expressions from hard-coded strings. A lexer struct walks the string's
+// bytes and produces tokens on demand (arrays arrive in v0.06); a
+// recursive-descent parser evaluates `+ - * / %`, unary minus and
+// parentheses with the usual precedence. Errors are an enum carried in a
+// `Result` and propagated with `?`.
+copy enum Token {
+    Num(i64),
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    LParen,
+    RParen,
+    End,
+}
+
+copy enum CalcError {
+    BadChar(pos: usize, byte: u8),
+    Unexpected(pos: usize, found: Token),
+    DivByZero(pos: usize),
+}
+
+struct Lexer {
+    src: str,
+    pos: usize,
+}
+
+impl Lexer {
+    fn new(src: str) -> Lexer {
+        Lexer { src, pos: 0 }
+    }
+
+    /// The next token and the byte offset where it starts.
+    fn next(mut self) -> Result[(Token, usize), CalcError] {
+        while self.pos < self.src.len() && self.src.byte_at(self.pos) == b' ' {
+            self.pos += 1
+        }
+        const start = self.pos
+        if start >= self.src.len() {
+            return Ok((.End, start))
+        }
+        const b = self.src.byte_at(start)
+        self.pos += 1
+        const tok: Token = match b {
+            b'+' => .Plus,
+            b'-' => .Minus,
+            b'*' => .Star,
+            b'/' => .Slash,
+            b'%' => .Percent,
+            b'(' => .LParen,
+            b')' => .RParen,
+            b'0'..=b'9' => {
+                var n = (b - b'0') as i64
+                while self.pos < self.src.len() && self.src.byte_at(self.pos) is b'0'..=b'9' {
+                    n = n * 10 + (self.src.byte_at(self.pos) - b'0') as i64
+                    self.pos += 1
+                }
+                .Num(n)
+            },
+            _ => return Err(.BadChar(start, b)),
+        }
+        Ok((tok, start))
+    }
+}
+
+/// One token of lookahead over the lexer.
+struct Parser {
+    lexer: Lexer,
+    tok: Token,
+    pos: usize,
+}
+
+impl Parser {
+    fn new(src: str) -> Result[Parser, CalcError] {
+        var lexer = Lexer.new(src)
+        const (tok, pos) = lexer.next()?
+        Ok(Parser { lexer, tok, pos })
+    }
+
+    fn bump(mut self) -> Result[(), CalcError] {
+        const (tok, pos) = self.lexer.next()?
+        self.tok = tok
+        self.pos = pos
+        Ok(())
+    }
+
+    // expr = term { ("+" | "-") term }
+    fn expr(mut self) -> Result[i64, CalcError] {
+        var value = self.term()?
+        loop {
+            match self.tok {
+                .Plus => {
+                    self.bump()?
+                    value = value + self.term()?
+                },
+                .Minus => {
+                    self.bump()?
+                    value = value - self.term()?
+                },
+                _ => return Ok(value),
+            }
+        }
+    }
+
+    // term = unary { ("*" | "/" | "%") unary }
+    fn term(mut self) -> Result[i64, CalcError] {
+        var value = self.unary()?
+        while self.tok is .Star | .Slash | .Percent {
+            const op = self.tok
+            const op_pos = self.pos
+            self.bump()?
+            const rhs = self.unary()?
+            value = match op {
+                .Star => value * rhs,
+                _ if rhs == 0 => return Err(.DivByZero(op_pos)),
+                .Slash => value / rhs,
+                _ => value % rhs,
+            }
+        }
+        Ok(value)
+    }
+
+    // unary = "-" unary | primary
+    fn unary(mut self) -> Result[i64, CalcError] {
+        if self.tok is .Minus {
+            self.bump()?
+            return Ok(-self.unary()?)
+        }
+        self.primary()
+    }
+
+    // primary = number | "(" expr ")"
+    fn primary(mut self) -> Result[i64, CalcError] {
+        match self.tok {
+            .Num(n) => {
+                self.bump()?
+                Ok(n)
+            },
+            .LParen => {
+                self.bump()?
+                const v = self.expr()?
+                if !(self.tok is .RParen) {
+                    return Err(.Unexpected(self.pos, self.tok))
+                }
+                self.bump()?
+                Ok(v)
+            },
+            other => Err(.Unexpected(self.pos, other)),
+        }
+    }
+}
+
+fn evaluate(src: str) -> Result[i64, CalcError] {
+    var p = Parser.new(src)?
+    const v = p.expr()?
+    if !(p.tok is .End) {
+        return Err(.Unexpected(p.pos, p.tok))
+    }
+    Ok(v)
+}
+
+fn token_name(t: Token) -> str {
+    match t {
+        .Num(_) => "number",
+        .Plus => "`+`",
+        .Minus => "`-`",
+        .Star => "`*`",
+        .Slash => "`/`",
+        .Percent => "`%`",
+        .LParen => "`(`",
+        .RParen => "`)`",
+        .End => "end of input",
+    }
+}
+
+fn print_tokens(src: str) {
+    var lexer = Lexer.new(src)
+    print("tokens:")
+    loop {
+        match lexer.next() {
+            Ok((.End, _)) => break,
+            Ok((.Num(n), at)) => print(" {n}@{at}"),
+            Ok((t, at)) => print(" {token_name(t)}@{at}"),
+            Err(_) => {
+                print(" <error>")
+                break
+            },
+        }
+    }
+    println("")
+}
+
+fn run(src: str) {
+    match evaluate(src) {
+        Ok(v) => println("{src} = {v}"),
+        Err(.BadChar(pos, byte)) => println("{src} : error at {pos}: unexpected byte {byte}"),
+        Err(.Unexpected(pos, found)) => println("{src} : error at {pos}: unexpected {token_name(found)}"),
+        Err(.DivByZero(pos)) => println("{src} : error at {pos}: division by zero"),
+    }
+}
+
+fn main() {
+    print_tokens("12 + (3*45) % -6")
+    run("42")
+    run("1 + 2 * 3")
+    run("(1 + 2) * 3")
+    run("2 * 3 + 4 * 5 - 6 / 2")
+    run("100 / 7 % 5")
+    run("-(4 - 10) * 2")
+    run("8 - - 2")
+    run("-7 / 2")
+    run("-7 % 3")
+    run("2 * (3 + 4) * (5 - 1)")
+    run("((((1))))")
+    run("1000000 * 1000000 - 1")
+    run("7 / (3 - 3)")
+    run("5 % 0")
+    run("12 + x")
+    run("(1 + 2")
+    run("1 2")
+    run("")
+    run("3 + * 4")
+    run(")")
+}

@@ -62,6 +62,14 @@ prints `0.30000000000000004`, `1e21` prints `1000000000000000000000`,
 `100.0` prints `100`, `-0.0` prints `-0`, and the special values print
 `inf`, `-inf` and `NaN`. This is exactly Rust's `{}` output.
 
+`{x:?}` (Debug) of the primitive types: integers and `bool` print as with
+Display; a float prints its Display form followed by `.0` when that form
+has no fractional digits (`1.0`, `-0.0`, `1000000000000000000000.0`;
+unlike Rust, never in exponent form); a `str` prints in double quotes with
+`\"`, `\\`, `\n`, `\r` and `\t` escapes, other control characters
+(U+0000 to U+001F and U+007F) as `\u{..}` with lowercase hex digits, and
+every other character as itself.
+
 ## 16.4 Determinism [std.determinism] [core]
 
 - `Map` and `Set` iterate in insertion order, so program output does not

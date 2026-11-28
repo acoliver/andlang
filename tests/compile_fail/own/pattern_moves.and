@@ -1,0 +1,35 @@
+// spec: own.move, pat.bind
+// since: v0.05
+// expect-error: E0530 at 16:29
+// expect-error: E0531 at 21:19
+// expect-error: E0506 at 26:19
+// expect-error: E0505 at 29:19
+// expect-error: E0505 at 34:18
+// no-other-diagnostics
+struct Name { s: str }
+enum Msg { Text(Name), Quit }
+fn consume(take n: Name) {}
+
+fn main() {
+    var m = Msg.Text(Name { s: "hi" })
+    match m {
+        .Text(n) => consume(n),          // E0530 n borrows m.0
+        .Quit => {},
+    }
+    var m2 = Msg.Text(Name { s: "yo" })
+    match m2 {
+        .Text(var n) => {},              // E0531 var on borrowed part
+        .Quit => {},
+    }
+    const pair = (Name { s: "a" }, Name { s: "b" })
+    const (a, b) = pair
+    const again = pair                   // E0506 partially moved
+    const o: Name? = Some(Name { s: "z" })
+    const inner = o.unwrap()
+    const twice = o                      // E0505 moved by unwrap
+    match take m {
+        .Text(n) => consume(n),
+        .Quit => {},
+    }
+    const gone = m                       // E0505 moved by match take
+}

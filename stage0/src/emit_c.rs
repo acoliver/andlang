@@ -15,8 +15,8 @@
 
 use crate::consteval::Value;
 use crate::ir::{
-    place_of, BinOp, Block, CallArg, Conversion, Expr, ExprKind, FloatFn, FloatTy, FmtPart, Function, IntTy,
-    LocalId, LocalKind, ParamMode, Place, Program, Root, Stmt, Ty, UnOp,
+    place_of, Arm, BinOp, Block, CallArg, Conversion, Expr, ExprKind, FloatFn, FloatTy, FmtPart, Function,
+    IntTy, LocalId, LocalKind, ParamMode, Pat, Place, Program, Root, Stmt, StrFn, Ty, UnOp,
 };
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -114,6 +114,17 @@ fn c_type(p: &Program, t: Ty) -> Option<String> {
         Ty::Str => Some("and_str".into()),
         Ty::Struct(s) => Some(struct_c_name(p, s)),
         Ty::Tuple(t) => Some(format!("and_{}_{}_tuple{}", sanitize(&p.package), sanitize(&p.module), t)),
+        Ty::Enum(e) => {
+            let (pkg, m) = (sanitize(&p.package), sanitize(&p.module));
+            Some(match p.enums[e as usize].generic {
+                // Instances of `Option`/`Result` are numbered.
+                Some(_) => format!("and_{}_{}_enum{}", pkg, m, e),
+                None => {
+                    let name = &p.enums[e as usize].name;
+                    format!("and_{}_{}_E{}{}", pkg, m, name.len(), sanitize(name))
+                }
+            })
+        }
         Ty::Unit | Ty::Never => None,
         Ty::Infer(_) | Ty::Error => unreachable!("unresolved type reached the C emitter"),
     }
@@ -125,8 +136,27 @@ fn is_concrete(p: &Program, t: Ty) -> bool {
     match t {
         Ty::Infer(_) | Ty::Error => false,
         Ty::Tuple(id) => p.tuples[id as usize].iter().all(|&e| is_concrete(p, e)),
+        Ty::Enum(e) => p.enums[e as usize]
+            .generic
+            .as_ref()
+            .is_none_or(|(_, args)| args.iter().all(|&a| is_concrete(p, a))),
         _ => true,
     }
+}
+
+/// The C type of an enum's tag.
+fn tag_c_type(p: &Program, e: u32) -> &'static str {
+    c_int_type(p.enums[e as usize].tag_ty)
+}
+
+/// The type of field `i` of variant `v` of enum `e`.
+fn variant_field_ty(p: &Program, e: u32, v: u32, i: u32) -> Ty {
+    p.enums[e as usize].variants[v as usize].fields[i as usize].ty
+}
+
+/// Whether variant `v` of enum `e` has a payload member in the C union.
+fn has_payload(p: &Program, e: u32, v: u32) -> bool {
+    p.enums[e as usize].variants[v as usize].fields.iter().any(|f| c_type(p, f.ty).is_some())
 }
 
 /// A C constant initializer for a compile-time value (statics).
@@ -150,6 +180,23 @@ fn c_init(p: &Program, t: Ty, v: &Value, strings: &HashMap<String, usize>) -> Op
                 "{ 0 }".to_string()
             } else {
                 format!("{{ {} }}", parts.join(", "))
+            }
+        }
+        (Ty::Enum(e), Value::Variant(v, vals)) => {
+            let tag =
+                c_int_literal(p.enums[e as usize].variants[*v as usize].tag, p.enums[e as usize].tag_ty);
+            let fields: Vec<String> = vals
+                .iter()
+                .enumerate()
+                .filter_map(|(i, x)| {
+                    c_init(p, variant_field_ty(p, e, *v, i as u32), x, strings)
+                        .map(|c| format!(".f{} = {}", i, c))
+                })
+                .collect();
+            if fields.is_empty() {
+                format!("{{ .tag = {} }}", tag)
+            } else {
+                format!("{{ .tag = {}, .u.v{} = {{ {} }} }}", tag, v, fields.join(", "))
             }
         }
         (t, v) => unreachable!("constant {:?} of type {:?}", v, t),
@@ -305,6 +352,235 @@ impl<'a> FnEmitter<'a> {
         }
     }
 
+    fn label(&mut self) -> String {
+        self.tmp += 1;
+        format!("m{}", self.tmp)
+    }
+
+    /// A statement for a match that no arm matched: a compiler bug, since
+    /// matches are checked to be exhaustive.
+    fn internal_panic(&self, line: u32, col: u32) -> String {
+        format!("and_panic(\"internal compiler error: no match arm matched\", AND_FILE, {}, {});", line, col)
+    }
+
+    /// Emits code that tests `val` (a C expression without side effects, of
+    /// type `ty`) against `pat`, jumping to `fail` if it does not match and
+    /// assigning the pattern's bindings otherwise. Returns whether a jump
+    /// to `fail` was emitted.
+    fn pat_code(&mut self, pat: &Pat, val: &str, ty: Ty, fail: &str) -> bool {
+        let test = |me: &mut Self, cond: String| {
+            me.line(&format!("if (!({})) goto {};", cond, fail));
+            true
+        };
+        match pat {
+            Pat::Wild => false,
+            Pat::Bind(id, sub) => {
+                let f = match sub {
+                    Some(sub) => self.pat_code(sub, val, ty, fail),
+                    None => false,
+                };
+                if c_type(self.prog, ty).is_some() {
+                    let name = self.local_name(*id);
+                    self.line(&format!("{} = {};", name, val));
+                }
+                f
+            }
+            Pat::Int(i) => {
+                let lit = c_int_literal(*i, int_ty(ty));
+                test(self, format!("{} == {}", val, lit))
+            }
+            Pat::Range(lo, hi) => {
+                let it = int_ty(ty);
+                let mut conds = Vec::new();
+                if *lo > it.min() {
+                    conds.push(format!("{} >= {}", val, c_int_literal(*lo, it)));
+                }
+                if *hi < it.max() {
+                    conds.push(format!("{} <= {}", val, c_int_literal(*hi, it)));
+                }
+                if conds.is_empty() {
+                    return false;
+                }
+                test(self, conds.join(" && "))
+            }
+            Pat::Bool(b) => test(self, if *b { val.to_string() } else { format!("!{}", val) }),
+            Pat::Str(st) => {
+                let c = self.str_const(st);
+                test(self, format!("and_str_eq({}, {})", val, c))
+            }
+            Pat::Tuple(ps) => {
+                let mut f = false;
+                for (i, sp) in ps.iter().enumerate() {
+                    let et = self.prog.field_ty(ty, i as u32);
+                    f |= self.pat_code(sp, &format!("{}.f{}", val, i), et, fail);
+                }
+                f
+            }
+            Pat::Struct(sid, fs) => {
+                let mut f = false;
+                for (i, sp) in fs {
+                    let ft = self.prog.structs[*sid as usize].fields[*i as usize].ty;
+                    let name = field_c_name(self.prog, Ty::Struct(*sid), *i);
+                    f |= self.pat_code(sp, &format!("{}.{}", val, name), ft, fail);
+                }
+                f
+            }
+            Pat::Variant(e, v, fs) => {
+                let def = &self.prog.enums[*e as usize];
+                let f = if def.variants.len() > 1 {
+                    let tag = c_int_literal(def.variants[*v as usize].tag, def.tag_ty);
+                    test(self, format!("{}.tag == {}", val, tag))
+                } else {
+                    false
+                };
+                let mut f = f;
+                for (i, sp) in fs {
+                    let ft = variant_field_ty(self.prog, *e, *v, *i);
+                    f |= self.pat_code(sp, &format!("{}.u.v{}.f{}", val, v, i), ft, fail);
+                }
+                f
+            }
+            Pat::Or(alts) => {
+                let ok = self.label();
+                let mut f = false;
+                let mut jumped = false;
+                for (k, alt) in alts.iter().enumerate() {
+                    let last = k + 1 == alts.len();
+                    let next = if last { fail.to_string() } else { self.label() };
+                    self.line("{");
+                    self.indent += 1;
+                    let alt_fails = self.pat_code(alt, val, ty, &next);
+                    if !last {
+                        self.line(&format!("goto {};", ok));
+                        jumped = true;
+                    }
+                    self.indent -= 1;
+                    self.line("}");
+                    if last {
+                        f = alt_fails;
+                    } else if alt_fails {
+                        self.line(&format!("{}: ;", next));
+                    } else {
+                        // This alternative always matches; the rest are
+                        // unreachable.
+                        break;
+                    }
+                }
+                if jumped {
+                    self.line(&format!("{}: ;", ok));
+                }
+                f
+            }
+        }
+    }
+
+    /// The matched value of a `match` or `is`: a place is matched in place.
+    fn scrutinee(&mut self, x: &Expr) -> Option<(String, Ty)> {
+        match place_of(x) {
+            Some(p) => Some(self.lvalue(&p)),
+            None => match self.expr(x) {
+                Val::C(c) => Some((c, x.ty)),
+                Val::Unit => Some((String::new(), x.ty)),
+                Val::Never => None,
+            },
+        }
+    }
+
+    fn match_code(&mut self, e: &Expr, scrut: &Expr, arms: &[Arm]) -> Val {
+        let Some((val, st)) = self.scrutinee(scrut) else { return Val::Never };
+        let result = self.result_var(e.ty);
+        let end = self.label();
+        let mut reaches_end = false;
+        for (k, arm) in arms.iter().enumerate() {
+            let fail = self.label();
+            self.line("{");
+            self.indent += 1;
+            let mut may_fail = self.pat_code(&arm.pat, &val, st, &fail);
+            let mut diverges = false;
+            if let Some(g) = &arm.guard {
+                match self.expr(g) {
+                    Val::C(c) => {
+                        self.line(&format!("if (!{}) goto {};", c, fail));
+                        may_fail = true;
+                    }
+                    _ => diverges = true,
+                }
+            }
+            if !diverges {
+                match self.expr(&arm.body) {
+                    Val::C(c) => {
+                        if let Some(r) = &result {
+                            self.line(&format!("{} = {};", r, c));
+                        }
+                        self.line(&format!("goto {};", end));
+                        reaches_end = true;
+                    }
+                    Val::Unit => {
+                        self.line(&format!("goto {};", end));
+                        reaches_end = true;
+                    }
+                    Val::Never => {}
+                }
+            }
+            self.indent -= 1;
+            self.line("}");
+            if !may_fail {
+                // Later arms are unreachable.
+                break;
+            }
+            if k + 1 == arms.len() {
+                self.line(&format!("{}: {}", fail, self.internal_panic(e.loc.line, e.loc.col)));
+            } else {
+                self.line(&format!("{}: ;", fail));
+            }
+        }
+        if !reaches_end {
+            return Val::Never;
+        }
+        self.line(&format!("{}: ;", end));
+        result.map(Val::C).unwrap_or(Val::Unit)
+    }
+
+    /// Evaluates the values of a formatted message, in order: (type, C
+    /// value, Debug). The whole message is computed before anything is
+    /// written ([lex.literal.interp]), so a panic while computing a value
+    /// writes nothing. None if a value diverges.
+    fn eval_parts(&mut self, parts: &[FmtPart]) -> Option<Vec<(Ty, String, bool)>> {
+        let mut values = Vec::new();
+        for p in parts {
+            match p {
+                FmtPart::Text(s) => values.push((Ty::Str, self.str_const(s), false)),
+                FmtPart::Value(x) | FmtPart::Debug(x) => {
+                    let v = match self.expr(x) {
+                        Val::C(c) => c,
+                        Val::Unit => String::new(),
+                        Val::Never => return None,
+                    };
+                    values.push((x.ty, v, matches!(p, FmtPart::Debug(_))));
+                }
+            }
+        }
+        Some(values)
+    }
+
+    fn write_values(&mut self, stream: &str, values: Vec<(Ty, String, bool)>) {
+        for (ty, v, debug) in values {
+            let call = match (ty, debug) {
+                (Ty::Str, false) => format!("and_write_str({}, {});", stream, v),
+                (Ty::Str, true) => format!("and_write_debug_str({}, {});", stream, v),
+                (Ty::Bool, _) => format!("and_write_bool({}, {});", stream, v),
+                (Ty::Int(t), _) if t.signed() => format!("and_write_i64({}, (int64_t){});", stream, v),
+                (Ty::Int(_), _) => format!("and_write_u64({}, (uint64_t){});", stream, v),
+                (Ty::Float(FloatTy::F64), false) => format!("and_write_f64({}, {});", stream, v),
+                (Ty::Float(FloatTy::F32), false) => format!("and_write_f32({}, {});", stream, v),
+                (Ty::Float(FloatTy::F64), true) => format!("and_write_debug_f64({}, {});", stream, v),
+                (Ty::Float(FloatTy::F32), true) => format!("and_write_debug_f32({}, {});", stream, v),
+                (t, _) => unreachable!("formatting a value of type {:?}", t),
+            };
+            self.line(&call);
+        }
+    }
+
     fn loc_args(&self, e: &Expr) -> String {
         format!("AND_FILE, {}, {}", e.loc.line, e.loc.col)
     }
@@ -327,6 +603,26 @@ impl<'a> FnEmitter<'a> {
 
     fn stmt(&mut self, s: &Stmt) -> Val {
         match s {
+            // A destructuring binding: the pattern always matches.
+            Stmt::Expr(Expr { kind: ExprKind::Is(x, pat, _), loc, .. }) => {
+                let (val, ty) = match place_of(x) {
+                    Some(p) => self.lvalue(&p),
+                    None => (v!(self.expr(x)), x.ty),
+                };
+                let fail = self.label();
+                self.line("{");
+                self.indent += 1;
+                let may_fail = self.pat_code(pat, &val, ty, &fail);
+                self.indent -= 1;
+                self.line("}");
+                if may_fail {
+                    let ok = self.label();
+                    self.line(&format!("goto {};", ok));
+                    self.line(&format!("{}: {}", fail, self.internal_panic(loc.line, loc.col)));
+                    self.line(&format!("{}: ;", ok));
+                }
+                Val::Unit
+            }
             Stmt::Expr(e) => match self.expr(e) {
                 Val::Never => Val::Never,
                 _ => Val::Unit,
@@ -456,6 +752,10 @@ impl<'a> FnEmitter<'a> {
         // A place (a local or static, or a field path into one) is read
         // once, into a temporary ([expr.order]).
         if let Some(p) = place_of(e) {
+            // A unit place (`()` bound by a pattern) has no C variable.
+            if c_type(self.prog, e.ty).is_none() {
+                return Val::Unit;
+            }
             let (lv, ty) = self.lvalue(&p);
             return self.bind(ty, &lv);
         }
@@ -690,39 +990,107 @@ impl<'a> FnEmitter<'a> {
                 self.bind(e.ty, &call)
             }
             ExprKind::Print(builtin, parts) => {
-                // The whole string is formatted before anything is written
-                // ([lex.literal.interp]), so a panic while computing a value
-                // prints nothing of this line.
-                let mut values = Vec::new();
-                for p in parts {
-                    match p {
-                        FmtPart::Text(s) => values.push((Ty::Str, self.str_const(s))),
-                        FmtPart::Value(x) => {
-                            let v = v!(self.expr(x));
-                            values.push((x.ty, v));
-                        }
-                    }
-                }
+                let Some(values) = self.eval_parts(parts) else { return Val::Never };
                 let stream = if builtin.to_stderr() { "AND_STDERR" } else { "AND_STDOUT" };
                 if builtin.to_stderr() {
                     self.line("and_begin_stderr();");
                 }
-                for (ty, v) in values {
-                    let call = match ty {
-                        Ty::Str => format!("and_write_str({}, {});", stream, v),
-                        Ty::Bool => format!("and_write_bool({}, {});", stream, v),
-                        Ty::Int(t) if t.signed() => format!("and_write_i64({}, (int64_t){});", stream, v),
-                        Ty::Int(_) => format!("and_write_u64({}, (uint64_t){});", stream, v),
-                        Ty::Float(FloatTy::F64) => format!("and_write_f64({}, {});", stream, v),
-                        Ty::Float(FloatTy::F32) => format!("and_write_f32({}, {});", stream, v),
-                        _ => unreachable!(),
-                    };
-                    self.line(&call);
-                }
+                self.write_values(stream, values);
                 if builtin.newline() {
                     self.line(&format!("and_write_newline({});", stream));
                 }
                 Val::Unit
+            }
+            ExprKind::Panic(parts) => {
+                let Some(values) = self.eval_parts(parts) else { return Val::Never };
+                self.line("and_panic_begin();");
+                self.write_values("AND_STDERR", values);
+                self.line(&format!("and_panic_end({});", self.loc_args(e)));
+                Val::Never
+            }
+            ExprKind::Variant(eid, v, fields) => {
+                let mut vals = Vec::new();
+                for (i, f) in fields {
+                    match self.expr(f) {
+                        Val::C(c) => vals.push((*i, c)),
+                        Val::Never => return Val::Never,
+                        Val::Unit => {}
+                    }
+                }
+                vals.sort_by_key(|(i, _)| *i);
+                let def = &self.prog.enums[*eid as usize];
+                let tag = c_int_literal(def.variants[*v as usize].tag, def.tag_ty);
+                let ct = c_type(self.prog, e.ty).unwrap();
+                let init = if vals.is_empty() {
+                    format!("({}){{ .tag = {} }}", ct, tag)
+                } else {
+                    let fs: Vec<String> = vals.iter().map(|(i, c)| format!(".f{} = {}", i, c)).collect();
+                    format!("({}){{ .tag = {}, .u.v{} = {{ {} }} }}", ct, tag, v, fs.join(", "))
+                };
+                self.bind(e.ty, &init)
+            }
+            ExprKind::Match { scrutinee, arms, .. } => self.match_code(e, scrutinee, arms),
+            ExprKind::Is(x, pat, _) => {
+                let Some((val, ty)) = self.scrutinee(x) else { return Val::Never };
+                let t = self.temp();
+                let fail = self.label();
+                self.line(&format!("bool {} = false;", t));
+                self.line("{");
+                self.indent += 1;
+                let may_fail = self.pat_code(pat, &val, ty, &fail);
+                self.line(&format!("{} = true;", t));
+                self.indent -= 1;
+                self.line("}");
+                if may_fail {
+                    self.line(&format!("{}: ;", fail));
+                }
+                Val::C(t)
+            }
+            ExprKind::Tag(x, _) => {
+                let v = v!(self.expr(x));
+                self.bind(e.ty, &format!("{}.tag", v))
+            }
+            ExprKind::FromTag(eid, x) => {
+                let v = v!(self.expr(x));
+                let def = &self.prog.enums[*eid as usize];
+                let tag_ty = def.tag_ty;
+                let conds: Vec<String> = def
+                    .variants
+                    .iter()
+                    .map(|var| format!("{} == {}", v, c_int_literal(var.tag, tag_ty)))
+                    .collect();
+                let ot = c_type(self.prog, e.ty).unwrap();
+                let et = c_type(self.prog, Ty::Enum(*eid)).unwrap();
+                let Ty::Enum(oid) = e.ty else { unreachable!() };
+                let odef = &self.prog.enums[oid as usize];
+                let (none, some) = (odef.variants[0].tag, odef.variants[1].tag);
+                let r = self.temp();
+                let cond = if conds.is_empty() { "false".to_string() } else { conds.join(" || ") };
+                self.line(&format!(
+                    "const {} {} = ({}) ? ({}){{ .tag = {}, .u.v1 = {{ .f0 = ({}){{ .tag = {} }} }} }} : ({}){{ .tag = {} }};",
+                    ot,
+                    r,
+                    cond,
+                    ot,
+                    c_int_literal(some, odef.tag_ty),
+                    et,
+                    v,
+                    ot,
+                    c_int_literal(none, odef.tag_ty)
+                ));
+                Val::C(r)
+            }
+            ExprKind::StrCall(f, xs) => {
+                let mut vs = Vec::new();
+                for x in xs {
+                    vs.push(v!(self.expr(x)));
+                }
+                let c = match f {
+                    StrFn::Len => format!("{}.len", vs[0]),
+                    StrFn::IsEmpty => format!("({}.len == 0)", vs[0]),
+                    StrFn::ByteAt => format!("and_str_byte_at({}, {}, {})", vs[0], vs[1], self.loc_args(e)),
+                };
+                self.bind(e.ty, &c)
             }
             ExprKind::FloatCall(f, xs) => {
                 let mut vs = Vec::new();
@@ -780,23 +1148,45 @@ impl<'a> FnEmitter<'a> {
 fn collect_strings<'p>(e: &'p Expr, out: &mut Vec<&'p str>) {
     match &e.kind {
         ExprKind::Str(s) => out.push(s),
-        ExprKind::Print(_, parts) => {
+        ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
             for p in parts {
                 match p {
                     FmtPart::Text(s) => out.push(s),
-                    FmtPart::Value(v) => collect_strings(v, out),
+                    FmtPart::Value(v) | FmtPart::Debug(v) => collect_strings(v, out),
                 }
             }
         }
-        ExprKind::Unary(_, x) | ExprKind::Convert(_, x) | ExprKind::Exit(x) | ExprKind::Field(x, _) => {
-            collect_strings(x, out)
+        ExprKind::Unary(_, x)
+        | ExprKind::Convert(_, x)
+        | ExprKind::Exit(x)
+        | ExprKind::Field(x, _)
+        | ExprKind::Tag(x, _)
+        | ExprKind::FromTag(_, x) => collect_strings(x, out),
+        ExprKind::Variant(_, _, fs) => {
+            for (_, v) in fs {
+                collect_strings(v, out);
+            }
+        }
+        ExprKind::Is(x, p, _) => {
+            collect_strings(x, out);
+            collect_pat_strings(p, out);
+        }
+        ExprKind::Match { scrutinee, arms, .. } => {
+            collect_strings(scrutinee, out);
+            for a in arms {
+                collect_pat_strings(&a.pat, out);
+                if let Some(g) = &a.guard {
+                    collect_strings(g, out);
+                }
+                collect_strings(&a.body, out);
+            }
         }
         ExprKind::Struct(_, fs) => {
             for (_, v) in fs {
                 collect_strings(v, out);
             }
         }
-        ExprKind::Tuple(xs) | ExprKind::FloatCall(_, xs) => {
+        ExprKind::Tuple(xs) | ExprKind::FloatCall(_, xs) | ExprKind::StrCall(_, xs) => {
             for v in xs {
                 collect_strings(v, out);
             }
@@ -828,6 +1218,24 @@ fn collect_strings<'p>(e: &'p Expr, out: &mut Vec<&'p str>) {
                 if let CallArg::Borrow(v) | CallArg::Take(v) = a {
                     collect_strings(v, out);
                 }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_pat_strings<'p>(p: &'p Pat, out: &mut Vec<&'p str>) {
+    match p {
+        Pat::Str(s) => out.push(s),
+        Pat::Bind(_, Some(sub)) => collect_pat_strings(sub, out),
+        Pat::Tuple(ps) | Pat::Or(ps) => {
+            for sp in ps {
+                collect_pat_strings(sp, out);
+            }
+        }
+        Pat::Struct(_, fs) | Pat::Variant(_, _, fs) => {
+            for (_, sp) in fs {
+                collect_pat_strings(sp, out);
             }
         }
         _ => {}
@@ -875,10 +1283,41 @@ fn signature(p: &Program, f: &Function) -> String {
 /// value (source order otherwise, so the output is deterministic).
 fn emit_types(p: &Program, out: &mut String) {
     fn visit(p: &Program, t: Ty, done: &mut Vec<Ty>, out: &mut String) {
-        if done.contains(&t) || !matches!(t, Ty::Struct(_) | Ty::Tuple(_)) || !is_concrete(p, t) {
+        if done.contains(&t) || !matches!(t, Ty::Struct(_) | Ty::Tuple(_) | Ty::Enum(_)) || !is_concrete(p, t)
+        {
             return;
         }
         done.push(t);
+        if let Ty::Enum(e) = t {
+            let def = &p.enums[e as usize];
+            for v in &def.variants {
+                for f in &v.fields {
+                    visit(p, f.ty, done, out);
+                }
+            }
+            // A tagged union: the tag, and a struct per variant with a
+            // payload ([items.enum]).
+            let ct = c_type(p, t).unwrap();
+            let _ = writeln!(out, "typedef struct {} {{", ct);
+            let _ = writeln!(out, "    {} tag;", tag_c_type(p, e));
+            let payloads: Vec<u32> =
+                (0..def.variants.len() as u32).filter(|&v| has_payload(p, e, v)).collect();
+            if !payloads.is_empty() {
+                out.push_str("    union {\n");
+                for v in payloads {
+                    out.push_str("        struct {\n");
+                    for (i, f) in def.variants[v as usize].fields.iter().enumerate() {
+                        if let Some(fc) = c_type(p, f.ty) {
+                            let _ = writeln!(out, "            {} f{};", fc, i);
+                        }
+                    }
+                    let _ = writeln!(out, "        }} v{};", v);
+                }
+                out.push_str("    } u;\n");
+            }
+            let _ = writeln!(out, "}} {};", ct);
+            return;
+        }
         let n = match t {
             Ty::Struct(s) => p.structs[s as usize].fields.len(),
             Ty::Tuple(id) => p.tuples[id as usize].len(),
@@ -906,6 +1345,9 @@ fn emit_types(p: &Program, out: &mut String) {
     let mut done = Vec::new();
     for s in 0..p.structs.len() {
         visit(p, Ty::Struct(s as u32), &mut done, out);
+    }
+    for e in 0..p.enums.len() {
+        visit(p, Ty::Enum(e as u32), &mut done, out);
     }
     for t in 0..p.tuples.len() {
         visit(p, Ty::Tuple(t as u32), &mut done, out);
@@ -966,6 +1408,22 @@ pub fn emit(p: &Program) -> String {
             tmp: 0,
             loop_result: vec![None; f.loops],
         };
+        // An unused parameter (`self` of a method that ignores it) is not
+        // a C warning.
+        for &id in &f.params {
+            if c_type(p, f.locals[id].ty).is_some() {
+                fe.line(&format!("(void){};", fe.local_name(id)));
+            }
+        }
+        // Pattern bindings are assigned where they match, so they are
+        // declared up front, visible wherever their names are.
+        for (id, l) in f.locals.iter().enumerate() {
+            if l.pattern {
+                if let Some(ct) = c_type(p, l.ty) {
+                    fe.line(&format!("{} {};", ct, fe.local_name(id)));
+                }
+            }
+        }
         let v = fe.block(&f.body);
         if let Val::C(c) = v {
             fe.line(&format!("return {};", c));
@@ -977,7 +1435,40 @@ pub fn emit(p: &Program) -> String {
 
     let _ = writeln!(out, "int main(void) {{");
     out.push_str("    and_runtime_init();\n");
-    let _ = writeln!(out, "    {}();", mangle(p, &p.fns[p.main].name));
+    let main_fn = &p.fns[p.main];
+    match main_fn.ret {
+        Ty::Enum(e) => {
+            // `main` returning `Err(e)` prints `error: {e}` and exits with
+            // 1 ([err.exit]).
+            let def = &p.enums[e as usize];
+            let err_ty = def.variants[1].fields[0].ty;
+            let _ = writeln!(
+                out,
+                "    const {} r = {}();",
+                c_type(p, main_fn.ret).unwrap(),
+                mangle(p, &main_fn.name)
+            );
+            let _ = writeln!(out, "    if (r.tag == {}) {{", c_int_literal(def.variants[1].tag, def.tag_ty));
+            out.push_str("        and_begin_stderr();\n");
+            out.push_str("        and_write_bytes(AND_STDERR, \"error: \", 7);\n");
+            let v = "r.u.v1.f0";
+            let w = match err_ty {
+                Ty::Str => format!("and_write_str(AND_STDERR, {});", v),
+                Ty::Bool => format!("and_write_bool(AND_STDERR, {});", v),
+                Ty::Int(t) if t.signed() => format!("and_write_i64(AND_STDERR, (int64_t){});", v),
+                Ty::Int(_) => format!("and_write_u64(AND_STDERR, (uint64_t){});", v),
+                Ty::Float(FloatTy::F64) => format!("and_write_f64(AND_STDERR, {});", v),
+                Ty::Float(FloatTy::F32) => format!("and_write_f32(AND_STDERR, {});", v),
+                _ => unreachable!("checked: the error type of `main` is displayable"),
+            };
+            let _ = writeln!(out, "        {}", w);
+            out.push_str("        and_write_newline(AND_STDERR);\n");
+            out.push_str("        and_exit(1);\n    }\n");
+        }
+        _ => {
+            let _ = writeln!(out, "    {}();", mangle(p, &main_fn.name));
+        }
+    }
     out.push_str("    return and_exit_ok();\n}\n");
     out
 }

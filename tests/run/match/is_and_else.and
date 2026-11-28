@@ -1,0 +1,65 @@
+// spec: expr.is, stmt.bind, types.option
+// since: v0.05
+// stdout-file: is_and_else.out
+// `is` tests with bindings in `if` and `while` conditions and `&&` chains;
+// `is` as a plain bool; `const pattern = value else { diverge }`.
+enum Cmd { Move(dx: i32), Say(str), Stop }
+
+const DIGITS: str = "a1b22c333"
+
+fn parse_digit(b: u8) -> u8? {
+    if b >= b'0' && b <= b'9' { Some(b - b'0') } else { None }
+}
+
+fn sum_digits(s: str) -> u32 {
+    var total: u32 = 0
+    var i: usize = 0
+    while i < s.len() {
+        const Some(d) = parse_digit(s.byte_at(i)) else {
+            i += 1
+            continue
+        }
+        total += d as u32
+        i += 1
+    }
+    total
+}
+
+fn run(c: Cmd) -> str {
+    if c is .Move(dx) && dx > 0 {
+        return "right"
+    } else if c is .Move(dx) && dx < 0 {
+        return "left"
+    }
+    if c is .Say(text) {
+        println("said {text}")
+    }
+    const stopped = c is .Stop
+    if stopped { "stop" } else { "other" }
+}
+
+fn countdown(start: i32) {
+    var cur: i32? = Some(start)
+    while cur is Some(n) && n > 0 {
+        print("{n} ")
+        cur = if n > 1 { Some(n - 1) } else { None }
+    }
+    println("done")
+}
+
+fn main() {
+    println("{sum_digits(DIGITS)}")
+    println(run(Cmd.Move(3)))
+    println(run(Cmd.Move(-3)))
+    println(run(Cmd.Move(0)))
+    println(run(Cmd.Say("hi")))
+    println(run(Cmd.Stop))
+    countdown(4)
+    const Some(x) = parse_digit(b'7') else { return }
+    println("x {x}")
+    const Some(y) = parse_digit(b'?') else {
+        println("not a digit")
+        return
+    }
+    println("unreachable {y}")
+}

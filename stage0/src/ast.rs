@@ -35,6 +35,33 @@ pub enum ItemKind {
     Struct(StructDecl),
     Impl(ImplDecl),
     Static(StaticDecl),
+    Enum(EnumDecl),
+}
+
+/// `[copy] enum Name[: Tag] { Variant, Variant(T, name: U), Variant = 3 }`
+/// ([items.enum]).
+#[derive(Debug)]
+pub struct EnumDecl {
+    pub copy: bool,
+    pub name: Ident,
+    pub tag_ty: Option<TypeExpr>,
+    pub variants: Vec<VariantDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub struct VariantDecl {
+    pub name: Ident,
+    /// None for a variant without payload.
+    pub fields: Option<Vec<VariantField>>,
+    /// Explicit tag value (`Red = 1`).
+    pub tag: Option<Expr>,
+}
+
+#[derive(Debug)]
+pub struct VariantField {
+    pub name: Option<Ident>,
+    pub ty: TypeExpr,
 }
 
 /// `[copy] struct Name { ... }`, `struct Name(T, U)` or `struct Name`
@@ -77,22 +104,73 @@ pub struct StaticDecl {
     pub value: Expr,
 }
 
-/// Binding patterns of `const`/`var` ([pat]): stage0 supports names, `_`
-/// and tuples of these.
+/// Patterns ([gram.pat], [pat.forms]).
 #[derive(Debug)]
 pub enum Pat {
-    Name(Ident),
     Wild(Span),
+    /// `x`, `var x` or `x @ sub`. A bare name may also resolve to a
+    /// constant or a unit variant (`None`); the checker decides.
+    Bind {
+        name: Ident,
+        var: bool,
+        sub: Option<Box<Pat>>,
+        span: Span,
+    },
+    /// A literal: an integer, float, string or `true`/`false` expression,
+    /// possibly negated.
+    Lit(Expr),
+    /// `lo..hi`, `lo..=hi` or `lo..`.
+    Range {
+        lo: Expr,
+        hi: Option<Expr>,
+        inclusive: bool,
+        span: Span,
+    },
     Tuple(Vec<Pat>, Span),
+    Unit(Span),
+    /// `Type.Variant`, `Type.Variant(...)`, `.Variant(...)` (`dot`) or
+    /// `Some(x)`. `path` is the qualifier before the variant name.
+    Variant {
+        path: Vec<Ident>,
+        dot: bool,
+        name: Ident,
+        fields: Option<Vec<FieldPat>>,
+        rest: bool,
+        span: Span,
+    },
+    /// `Point { x, y: 0, .. }`
+    Struct {
+        path: Vec<Ident>,
+        fields: Vec<FieldPat>,
+        rest: bool,
+        span: Span,
+    },
+    Or(Vec<Pat>, Span),
 }
 
 impl Pat {
     pub fn span(&self) -> Span {
         match self {
-            Pat::Name(i) => i.span,
-            Pat::Wild(s) | Pat::Tuple(_, s) => *s,
+            Pat::Lit(e) => e.span,
+            Pat::Wild(s)
+            | Pat::Unit(s)
+            | Pat::Tuple(_, s)
+            | Pat::Or(_, s)
+            | Pat::Bind { span: s, .. }
+            | Pat::Range { span: s, .. }
+            | Pat::Variant { span: s, .. }
+            | Pat::Struct { span: s, .. } => *s,
         }
     }
+}
+
+/// A field of a variant or struct pattern. Struct fields are always named
+/// (`x` alone is the shorthand for `x: x`); variant fields may be
+/// positional.
+#[derive(Debug)]
+pub struct FieldPat {
+    pub name: Option<Ident>,
+    pub pat: Pat,
 }
 
 #[derive(Debug)]
@@ -132,12 +210,20 @@ pub enum TypeExpr {
     Unit(Span),
     /// `(A, B, ...)`, two or more elements.
     Tuple(Vec<TypeExpr>, Span),
+    /// `Option[T]`, `Result[T, E]`
+    Generic(Vec<Ident>, Vec<TypeExpr>, Span),
+    /// `T?`
+    Optional(Box<TypeExpr>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Path(_, s) | TypeExpr::Unit(s) | TypeExpr::Tuple(_, s) => *s,
+            TypeExpr::Path(_, s)
+            | TypeExpr::Unit(s)
+            | TypeExpr::Tuple(_, s)
+            | TypeExpr::Generic(_, _, s)
+            | TypeExpr::Optional(_, s) => *s,
         }
     }
 }
@@ -162,8 +248,16 @@ pub struct Block {
 
 #[derive(Debug)]
 pub enum Stmt {
-    /// `const x: T = e` / `var x: T = e` (type and initializer optional).
-    Bind { mutable: bool, pat: Pat, ty: Option<TypeExpr>, init: Option<Expr>, span: Span },
+    /// `const x: T = e` / `var x: T = e` (type and initializer optional),
+    /// and `const pat = e else { ... }`.
+    Bind {
+        mutable: bool,
+        pat: Box<Pat>,
+        ty: Option<TypeExpr>,
+        init: Option<Expr>,
+        else_: Option<Block>,
+        span: Span,
+    },
     /// `place = value` or `place op= value`.
     Assign { place: Expr, op: Option<BinOp>, op_span: Span, value: Expr },
     /// An expression statement. `semi` is true when it ended with `;`; the
@@ -356,4 +450,24 @@ pub enum ExprKind {
         index: u32,
         index_span: Span,
     },
+    /// `.Variant`, an enum variant whose type comes from the context.
+    InferredVariant(Ident),
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<MatchArm>,
+    },
+    /// `expr is pattern`
+    Is {
+        expr: Box<Expr>,
+        pat: Box<Pat>,
+    },
+    /// `expr?`
+    Try(Box<Expr>),
+}
+
+#[derive(Debug)]
+pub struct MatchArm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
 }

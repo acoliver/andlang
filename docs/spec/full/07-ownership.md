@@ -33,7 +33,7 @@ temporary that holds it.
 
 A copy type's values are duplicated bit-for-bit whenever they are used by
 value. Copy types: primitives, `()`, raw pointers, `copy struct`/`copy enum`
-types, and tuples/arrays/options of copy types. Copy types have no
+types, and tuples, arrays, options and results of copy types. Copy types have no
 destructor.
 
 ## 7.3 Moves [own.move] [core]

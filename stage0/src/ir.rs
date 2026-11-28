@@ -159,6 +159,10 @@ pub enum Ty {
     /// A tuple type: index into the tuple table (`Program::tuples`), which
     /// interns each distinct list of element types.
     Tuple(u32),
+    /// An enum: index into `Program::enums`. User enums come first; each
+    /// distinct instance of `Option[T]` / `Result[T, E]` is interned there
+    /// too.
+    Enum(u32),
     /// Inference variable; only present while a function is being checked.
     Infer(u32),
     /// Type of an expression that already produced an error; unifies with
@@ -177,6 +181,7 @@ impl Ty {
             Ty::Never => "Never",
             Ty::Struct(_) => "struct",
             Ty::Tuple(_) => "tuple",
+            Ty::Enum(_) => "enum",
             Ty::Infer(_) => "_",
             Ty::Error => "{error}",
         }
@@ -197,6 +202,63 @@ pub struct StructDef {
 pub struct FieldDef {
     pub name: String,
     pub ty: Ty,
+}
+
+/// The prelude generic enums, implemented specially until generics
+/// arrive (v0.07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Generic {
+    /// `enum Option[T] { None, Some(T) }`
+    Option,
+    /// `enum Result[T, E] { Ok(T), Err(E) }`
+    Result,
+}
+
+/// An enum ([items.enum]): a user enum or an `Option`/`Result` instance.
+#[derive(Debug)]
+pub struct EnumDef {
+    pub name: String,
+    pub copy: bool,
+    /// The C type of the tag. Tags are stored as their values.
+    pub tag_ty: IntTy,
+    pub variants: Vec<VariantDef>,
+    /// For `Option`/`Result` instances, the type arguments.
+    pub generic: Option<(Generic, Vec<Ty>)>,
+}
+
+#[derive(Debug)]
+pub struct VariantDef {
+    pub name: String,
+    pub tag: i128,
+    /// Positional fields are named `0`, `1`, ...
+    pub fields: Vec<FieldDef>,
+}
+
+/// A pattern ([pat.forms]), resolved against the type of the value it
+/// matches. Integer values are those of that type.
+#[derive(Debug, Clone)]
+pub enum Pat {
+    Wild,
+    /// Binds the matched value (`x`, `var x`), or `x @ sub`.
+    Bind(LocalId, Option<Box<Pat>>),
+    Int(i128),
+    /// Inclusive bounds.
+    Range(i128, i128),
+    Bool(bool),
+    Str(String),
+    Tuple(Vec<Pat>),
+    /// Struct fields by index; fields not listed are not tested.
+    Struct(u32, Vec<(u32, Pat)>),
+    /// Enum, variant, and payload fields by index.
+    Variant(u32, u32, Vec<(u32, Pat)>),
+    Or(Vec<Pat>),
+}
+
+#[derive(Debug)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
 }
 
 /// A `static` item ([items.static]): a single immutable object.
@@ -234,6 +296,16 @@ pub enum FloatFn {
     Max,
     IsNan,
     IsFinite,
+}
+
+/// Built-in methods of `str` supported by stage0 ([types.string]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrFn {
+    /// `s.len()`: the length in bytes.
+    Len,
+    IsEmpty,
+    /// `s.byte_at(i)`: panics if `i >= s.len()`.
+    ByteAt,
 }
 
 impl FloatFn {
@@ -313,6 +385,9 @@ pub struct Local {
     pub ty: Ty,
     pub kind: LocalKind,
     pub decl: Span,
+    /// Bound by a pattern (`match`, `is`, destructuring): assigned where the
+    /// pattern matches rather than declared by a `Let`.
+    pub pattern: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -332,7 +407,10 @@ pub struct Expr {
 #[derive(Debug)]
 pub enum FmtPart {
     Text(String),
+    /// Formatted with `Display`.
     Value(Expr),
+    /// Formatted with `Debug` (strings quoted and escaped).
+    Debug(Expr),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -394,6 +472,31 @@ pub enum ExprKind {
     Exit(Box<Expr>),
     /// A float method: the receiver, then the arguments.
     FloatCall(FloatFn, Vec<Expr>),
+    /// Enum construction: enum, variant, and the payload values in
+    /// evaluation (source) order with their field indices.
+    Variant(u32, u32, Vec<(u32, Expr)>),
+    /// `match`: arms are tried in order; the checker guarantees that one
+    /// matches. `moves` is true when the scrutinee is consumed even if it
+    /// is a place (`x?`, `x.unwrap()`); otherwise matching a place only
+    /// borrows it ([pat.bind]).
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
+        moves: bool,
+    },
+    /// A method of `str`: the receiver, then the arguments.
+    StrCall(StrFn, Vec<Expr>),
+    /// `expr is pattern`: true if it matches, binding the pattern's names.
+    /// Also the lowering of binding statements with patterns, which move
+    /// the parts they bind (`moves`), as `Match` does.
+    Is(Box<Expr>, Pat, bool),
+    /// The tag of a C-like enum value (`c as u8`), with the tag of each
+    /// variant.
+    Tag(Box<Expr>, Vec<i128>),
+    /// `Enum.from_tag(x)`: `Some` of the variant with tag `x`, else `None`.
+    FromTag(u32, Box<Expr>),
+    /// A panic with its message ([err.panic]).
+    Panic(Vec<FmtPart>),
     Loop(LoopId, Block),
     While(LoopId, Box<Expr>, Block),
     /// `for var in start..end` (or `..=` if inclusive).
@@ -454,6 +557,7 @@ pub struct Program {
     pub structs: Vec<StructDef>,
     pub tuples: Vec<Vec<Ty>>,
     pub statics: Vec<StaticDef>,
+    pub enums: Vec<EnumDef>,
 }
 
 impl Program {
@@ -462,13 +566,19 @@ impl Program {
         match t {
             Ty::Struct(s) => self.structs[s as usize].copy,
             Ty::Tuple(t) => self.tuples[t as usize].iter().all(|&e| self.is_copy(e)),
+            Ty::Enum(e) => self.enums[e as usize].copy,
             _ => true,
         }
     }
 
-    /// Type of field `i` of a struct or tuple type.
+    /// Type of field `i` of a struct or tuple type, or of the enum payload
+    /// field encoded by `variant_field`.
     pub fn field_ty(&self, t: Ty, i: u32) -> Ty {
         match t {
+            Ty::Enum(e) => {
+                let (v, f) = decode_variant_field(i);
+                self.enums[e as usize].variants[v as usize].fields[f as usize].ty
+            }
             Ty::Struct(s) => self.structs[s as usize].fields[i as usize].ty,
             Ty::Tuple(t) => self.tuples[t as usize][i as usize],
             other => unreachable!("field of non-aggregate type {:?}", other),
@@ -491,6 +601,7 @@ impl Program {
     pub fn ty_name(&self, t: Ty) -> String {
         match t {
             Ty::Struct(s) => self.structs[s as usize].name.clone(),
+            Ty::Enum(e) => self.enums[e as usize].name.clone(),
             Ty::Tuple(t) => {
                 let elems: Vec<String> = self.tuples[t as usize].iter().map(|&e| self.ty_name(e)).collect();
                 format!("({})", elems.join(", "))
@@ -498,6 +609,17 @@ impl Program {
             t => t.name().to_string(),
         }
     }
+}
+
+/// Path element for field `f` of the payload of variant `v`: a part of an
+/// enum value in a pattern-bound path ([own.move] tracks moves per path).
+pub fn variant_field(v: u32, f: u32) -> u32 {
+    debug_assert!(v < 0x8000 && f < 0x1_0000);
+    0x8000_0000 | (v << 16) | f
+}
+
+pub fn decode_variant_field(i: u32) -> (u32, u32) {
+    ((i >> 16) & 0x7fff, i & 0xffff)
 }
 
 /// If `e` is a place expression (a local or static, or a field path into

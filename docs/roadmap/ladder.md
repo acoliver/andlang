@@ -112,6 +112,31 @@ operator, `unwrap`/`expect`.
 - Programs: `calculator` (tokenize + evaluate integer expressions from a
   hard-coded string), `traffic_light` (state machine), `safe_divide`.
 
+**Status: done** (stage0). 146 conformance tests including the seventeen
+programs, all passing, also under AddressSanitizer and
+UndefinedBehaviorSanitizer; the generated C is warning-free under strict
+flags and cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
+[`../evals/results/v0.05.md`](../evals/results/v0.05.md). Notes:
+- Exhaustiveness and unreachable arms use Maranget's usefulness algorithm
+  over variants, `bool`, integer ranges (split at the patterns' bounds)
+  and strings. Missing cases are reported as patterns (`E.C(_, false)`,
+  `200..`); guarded arms do not count toward coverage.
+- Enums are tagged unions in C; the tag is the declared tag type for
+  C-like enums. `Option` and `Result` are instances of built-in generic
+  enums, one per payload type, until user generics arrive in v0.07.
+- Pattern bindings borrow the matched place. Moving out of one is E0530,
+  and `var` on a non-copy part is E0531; `match take x` moves. The
+  unwrapping forms (`?`, `unwrap`, `expect`, `unwrap_or`) consume the whole
+  value.
+- The calculator needed to read a string's bytes before arrays and the
+  v0.06 text API exist, so stage0 implements the core-library subset
+  `s.len()`, `s.is_empty()`, `s.byte_at(i)`, and byte literals (`b'0'`).
+- The conformance runner now rejects `// spec:` labels that the
+  specification does not define, which found one stale label.
+- Not in stage0 yet (E0200): `char` literals, patterns in `for`, variant
+  constructors as function values, user generics, the other `Option` and
+  `Result` methods (`map`, `ok_or`, ...).
+
 ## v0.06: memory and text
 
 **Features:** fixed arrays and repeat literals; slice views and slicing;

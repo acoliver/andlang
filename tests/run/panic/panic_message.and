@@ -1,0 +1,11 @@
+// spec: err.panic
+// since: v0.05
+// exit: 101
+// stdout: before\n
+// stderr: panic: custom failure 42\n  at panic_message.and:9:5\n
+fn main() {
+    println("before")
+    const code = 42
+    panic("custom failure {code}")
+    println("not reached")
+}

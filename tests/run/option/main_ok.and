@@ -1,0 +1,7 @@
+// spec: err.exit, items.fn
+// since: v0.05
+// stdout: ok\n
+fn main() -> Result[(), i32] {
+    println("ok")
+    Ok(())
+}

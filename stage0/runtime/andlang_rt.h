@@ -173,7 +173,77 @@ static AND_UNUSED void and_write_float_digits(int s, double v, int max_digits, b
 static AND_UNUSED void and_write_f64(int s, double v) { and_write_float_digits(s, v, 17, false); }
 static AND_UNUSED void and_write_f32(int s, float v) { and_write_float_digits(s, (double)v, 9, true); }
 
+/* Debug of primitives ([std.fmt.spec]). */
+static AND_UNUSED void and_write_debug_f64(int s, double v) {
+    and_write_f64(s, v);
+    if (isfinite(v) && v == trunc(v)) and_write_bytes(s, ".0", 2);
+}
+
+static AND_UNUSED void and_write_debug_f32(int s, float v) {
+    and_write_f32(s, v);
+    if (isfinite(v) && v == truncf(v)) and_write_bytes(s, ".0", 2);
+}
+
+static AND_UNUSED void and_write_debug_str(int s, and_str v) {
+    static const char hex[] = "0123456789abcdef";
+    and_write_bytes(s, "\"", 1);
+    size_t run = 0; /* start of the pending unescaped bytes */
+    for (size_t i = 0; i < v.len; i++) {
+        uint8_t c = v.ptr[i];
+        char esc[8];
+        size_t n = 0;
+        switch (c) {
+        case '"': esc[0] = '\\'; esc[1] = '"'; n = 2; break;
+        case '\\': esc[0] = '\\'; esc[1] = '\\'; n = 2; break;
+        case '\n': esc[0] = '\\'; esc[1] = 'n'; n = 2; break;
+        case '\r': esc[0] = '\\'; esc[1] = 'r'; n = 2; break;
+        case '\t': esc[0] = '\\'; esc[1] = 't'; n = 2; break;
+        default:
+            if (c < 0x20 || c == 0x7f) {
+                esc[0] = '\\'; esc[1] = 'u'; esc[2] = '{';
+                n = 3;
+                if (c >= 0x10) esc[n++] = hex[c >> 4];
+                esc[n++] = hex[c & 15];
+                esc[n++] = '}';
+            }
+        }
+        if (n != 0) {
+            and_write_bytes(s, v.ptr + run, i - run);
+            and_write_bytes(s, esc, n);
+            run = i + 1;
+        }
+    }
+    and_write_bytes(s, v.ptr + run, v.len - run);
+    and_write_bytes(s, "\"", 1);
+}
+
+/* A panic with a formatted message: `and_panic_begin()`, the parts of the
+ * message written to AND_STDERR, then `and_panic_end`. */
+static AND_COLD AND_UNUSED void and_panic_begin(void) {
+    fflush(stdout);
+    and_write_bytes(AND_STDERR, "panic: ", 7);
+}
+
+static AND_NORETURN AND_COLD AND_UNUSED void and_panic_end(const char *file, int line, int col) {
+    fprintf(stderr, "\n  at %s:%d:%d\n", file, line, col);
+    fflush(stderr);
+    exit(101);
+}
+
 /* ---- Strings --------------------------------------------------------- */
+
+/* `s.byte_at(i)` ([types.string]). */
+static AND_UNUSED uint8_t and_str_byte_at(and_str s, size_t i, const char *file, int line, int col) {
+    if (i >= s.len) {
+        and_panic_begin();
+        and_write_bytes(AND_STDERR, "index out of bounds: the len is ", 32);
+        and_write_u64(AND_STDERR, (uint64_t)s.len);
+        and_write_bytes(AND_STDERR, " but the index is ", 18);
+        and_write_u64(AND_STDERR, (uint64_t)i);
+        and_panic_end(file, line, col);
+    }
+    return s.ptr[i];
+}
 
 static AND_UNUSED bool and_str_eq(and_str a, and_str b) {
     return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, a.len) == 0);

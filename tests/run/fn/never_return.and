@@ -1,4 +1,4 @@
-// spec: items.fn, types.never, err.exit
+// spec: items.fn, types.unit, err.exit
 // since: v0.03
 // stdout: checking 5\n
 // exit: 4

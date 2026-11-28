@@ -1,0 +1,56 @@
+// spec: expr.match, pat.exhaustive
+// since: v0.05
+// expect-error: E0801 at 13:11
+// expect-error: E0801 at 20:11
+// expect-error: E0801 at 27:11
+// expect-error: E0801 at 33:11
+// expect-warning: W0801 at 42:9
+// expect-warning: W0801 at 47:9
+// no-other-diagnostics
+enum E { A, B(i32), C(x: i32, y: bool) }
+
+fn missing_variant(e: E) -> i32 {
+    match e {                            // E0801 C not covered
+        .A => 1,
+        .B(n) => n,
+    }
+}
+
+fn missing_bool(e: E) -> i32 {
+    match e {                            // E0801 C(_, false)
+        .A | .B(_) => 0,
+        .C(y: true, ..) => 1,
+    }
+}
+
+fn ints(n: u8) -> i32 {
+    match n {                            // E0801 200..=255
+        0..=199 => 0,
+    }
+}
+
+fn strs(s: str) -> i32 {
+    match s {                            // E0801 _
+        "a" => 1,
+        "b" => 2,
+    }
+}
+
+fn unreachable_arms(e: E, n: u8) -> i32 {
+    const a = match e {
+        _ => 0,
+        .A => 1,                         // W0801
+    }
+    const b = match n {
+        0..=127 => 0,
+        128.. => 1,
+        5 => 2,                          // W0801
+    }
+    const c = match n {
+        x if x > 3 => 0,                 // guard: not counted
+        _ => 1,
+    }
+    a + b + c
+}
+
+fn main() {}

@@ -1,0 +1,44 @@
+// spec: expr.try, types.option, types.result
+// since: v0.05
+// expect-error: E0450 at 19:5
+// expect-error: E0450 at 23:15
+// expect-error: E0450 at 28:15
+// expect-error: E0401 at 34:10
+// expect-warning: W1001 at 38:5
+// expect-error: E0402 at 39:14
+// expect-error: E0401 at 40:26
+// expect-error: E0404 at 41:15
+// expect-error: E0402 at 42:15
+// expect-error: E0403 at 43:21
+// no-other-diagnostics
+fn opt() -> i32? { Some(1) }
+fn res() -> Result[i32, str] { Ok(1) }
+fn other() -> Result[i32, i64] { Ok(2) }
+
+fn plain() -> i32 {
+    opt()?                               // E0450 fn does not return Option
+}
+
+fn mixed() -> i32? {
+    const v = res()?                     // E0450 Result in Option fn
+    Some(v)
+}
+
+fn wrong_err() -> Result[i32, str] {
+    const v = other()?                   // E0450 error types differ
+    Ok(v)
+}
+
+fn not_try() -> i32? {
+    const n = 3
+    Some(n?)                             // E0450 not Option or Result
+}
+
+fn main() {
+    res()                                // W1001 ignored Result
+    const x: Option[i32, i32] = None     // E0402 arity
+    const y: i32? = Some("s")            // E0401 payload type
+    const z = None                       // E0404 cannot infer
+    const w = opt().unwrap(1)            // E0402 arguments
+    const u = opt().frobnicate()         // E0403 no method
+}

@@ -18,6 +18,15 @@
 - In an or-pattern, every alternative must bind the same names with the
   same types (E0810).
 - Float literal patterns are not allowed (E0811); use guards.
+- A range pattern must not be empty (E0812). `a..` extends to the type's
+  maximum.
+- A struct or variant pattern names every field, or ends with `..` (E0813).
+  Variant fields are matched by position or, for named payload fields, by
+  name in any order (`.Circle(radius: r, ..)`).
+- A bare identifier that names a constant, a unit struct or a unit variant
+  in scope (`None`) matches that value; any other identifier is a binding.
+  The pattern of a `const`/`var` statement that is a single identifier is
+  always a new binding.
 - String literal patterns match `str` and `String` by content.
 
 ## 6.2 Refutability [pat.refute] [core]

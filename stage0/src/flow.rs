@@ -12,11 +12,18 @@
 //! struct or tuple being built, a `take` argument, the value of a block) or
 //! only *read* (operands, borrowed arguments, printed values, discarded
 //! expression statements). Consuming a non-copy place moves it.
+//!
+//! Patterns ([pat.bind]): matching a temporary gives its parts to the
+//! bindings. Matching a place with `match` or `is` only borrows it, so a
+//! binding of a non-copy part borrows that part (it cannot be moved out of,
+//! E0530, or bound with `var`, E0531). A binding statement
+//! (`const (a, b) = pair`) moves the parts it binds out of the place; the
+//! built-in unwrapping forms consume the whole value.
 
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::ir::{
-    place_of, BinOp, Block, CallArg, Expr, ExprKind, FmtPart, Function, LocalKind, LoopId, ParamMode, Place,
-    Program, Root, Stmt, Ty,
+    decode_variant_field, place_of, variant_field, BinOp, Block, CallArg, Expr, ExprKind, FmtPart, Function,
+    LocalId, LocalKind, LoopId, ParamMode, Pat, Place, Program, Root, Stmt, Ty,
 };
 use crate::source::{SourceFile, Span};
 
@@ -73,6 +80,7 @@ pub fn check(p: &Program, src: &SourceFile) -> Diagnostics {
             reported: vec![false; f.locals.len()],
             reported_static: vec![false; p.statics.len()],
             loops: vec![LoopAcc::default(); f.loops],
+            borrowed: vec![None; f.locals.len()],
         };
         let mut st = vec![St::Uninit; f.locals.len()];
         for &p in &f.params {
@@ -100,6 +108,49 @@ struct Analyzer<'a> {
     reported: Vec<bool>,
     reported_static: Vec<bool>,
     loops: Vec<LoopAcc>,
+    /// For pattern bindings that borrow a part of a place: the names of
+    /// that part and of the matched place (for messages).
+    borrowed: Vec<Option<(String, String)>>,
+}
+
+/// The bindings of a pattern with their paths relative to the matched
+/// value.
+fn pat_binds(p: &Pat, path: &mut Vec<u32>, out: &mut Vec<(LocalId, Path)>) {
+    match p {
+        Pat::Bind(id, sub) => {
+            out.push((*id, path.clone()));
+            if let Some(sub) = sub {
+                pat_binds(sub, path, out);
+            }
+        }
+        Pat::Tuple(ps) => {
+            for (i, sp) in ps.iter().enumerate() {
+                path.push(i as u32);
+                pat_binds(sp, path, out);
+                path.pop();
+            }
+        }
+        Pat::Struct(_, fs) => {
+            for (i, sp) in fs {
+                path.push(*i);
+                pat_binds(sp, path, out);
+                path.pop();
+            }
+        }
+        Pat::Variant(_, v, fs) => {
+            for (i, sp) in fs {
+                path.push(variant_field(*v, *i));
+                pat_binds(sp, path, out);
+                path.pop();
+            }
+        }
+        Pat::Or(ps) => {
+            for sp in ps {
+                pat_binds(sp, path, out);
+            }
+        }
+        Pat::Wild | Pat::Int(_) | Pat::Range(..) | Pat::Bool(_) | Pat::Str(_) => {}
+    }
 }
 
 impl Analyzer<'_> {
@@ -113,6 +164,11 @@ impl Analyzer<'_> {
             match t {
                 Ty::Struct(sid) => {
                     s = format!("{}.{}", s, self.p.structs[sid as usize].fields[i as usize].name)
+                }
+                Ty::Enum(e) => {
+                    let (v, f) = decode_variant_field(i);
+                    let var = &self.p.enums[e as usize].variants[v as usize];
+                    s = format!("{}.{}", s, var.fields[f as usize].name);
                 }
                 _ => s = format!("{}.{}", s, i),
             }
@@ -202,6 +258,17 @@ impl Analyzer<'_> {
             return;
         }
         let kind = self.f.locals[id].kind;
+        if let Some((part, whole)) = self.borrowed[id].clone() {
+            let name = self.show(place.root, &place.path);
+            let d = Diagnostic::error(
+                "E0530",
+                span,
+                format!("cannot move out of `{}`, which borrows `{}`", name, part),
+            )
+            .with_help(format!("match on `take {}` to move the value into the pattern's bindings", whole));
+            self.report(place.root, d);
+            return;
+        }
         if !explicit {
             if let LocalKind::Param(mode @ (ParamMode::Borrow | ParamMode::Mut)) = kind {
                 let name = self.show(place.root, &place.path);
@@ -346,7 +413,7 @@ impl Analyzer<'_> {
                     self.expr(x, s, true);
                 }
             }
-            ExprKind::FloatCall(_, xs) => {
+            ExprKind::FloatCall(_, xs) | ExprKind::StrCall(_, xs) => {
                 for x in xs {
                     self.expr(x, s, false);
                 }
@@ -381,12 +448,43 @@ impl Analyzer<'_> {
                     }
                 }
             }
-            ExprKind::Print(_, parts) => {
+            ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
                 for p in parts {
-                    if let FmtPart::Value(v) = p {
+                    if let FmtPart::Value(v) | FmtPart::Debug(v) = p {
                         self.expr(v, s, false);
                     }
                 }
+            }
+            ExprKind::Variant(_, _, fields) => {
+                for (_, f) in fields {
+                    self.expr(f, s, true);
+                }
+            }
+            ExprKind::Tag(x, _) | ExprKind::FromTag(_, x) => self.expr(x, s, false),
+            ExprKind::Is(x, pat, moves) => {
+                let src = self.scrutinee(x, *moves, s);
+                self.bind(pat, src.as_ref(), *moves, s);
+            }
+            ExprKind::Match { scrutinee, arms, moves } => {
+                // A moving match (`?`, `unwrap`, `expect`, `unwrap_or`)
+                // consumes the whole value, like a method taking `self`.
+                let src = if *moves {
+                    self.expr(scrutinee, s, true);
+                    None
+                } else {
+                    self.scrutinee(scrutinee, false, s)
+                };
+                let mut out: State = None;
+                for arm in arms {
+                    let mut st = s.clone();
+                    self.bind(&arm.pat, src.as_ref(), *moves, &mut st);
+                    if let Some(g) = &arm.guard {
+                        self.expr(g, &mut st, false);
+                    }
+                    self.expr(&arm.body, &mut st, consume);
+                    out = join(&out, &st);
+                }
+                *s = out;
             }
             ExprKind::Exit(x) => self.expr(x, s, false),
             ExprKind::Return(v) => {
@@ -443,6 +541,69 @@ impl Analyzer<'_> {
         // Code after an expression of type `Never` is unreachable.
         if e.ty == Ty::Never {
             *s = None;
+        }
+    }
+
+    /// Evaluates the value matched by a pattern. Returns its place if it is
+    /// one (its parts are then bound in place); a temporary is consumed.
+    fn scrutinee(&mut self, x: &Expr, moves: bool, s: &mut State) -> Option<Place> {
+        match place_of(x) {
+            Some(p) => {
+                // Moving binds check the parts they move; reading checks
+                // that the value is there.
+                if !moves {
+                    self.use_place(&p, x.loc.span, false, false, s);
+                }
+                Some(p)
+            }
+            None => {
+                self.expr(x, s, true);
+                None
+            }
+        }
+    }
+
+    /// Initializes the bindings of `pat`, which matches `src` (a place) or
+    /// a temporary.
+    fn bind(&mut self, pat: &Pat, src: Option<&Place>, moves: bool, s: &mut State) {
+        let mut binds = Vec::new();
+        pat_binds(pat, &mut Vec::new(), &mut binds);
+        for (id, path) in binds {
+            let ty = self.f.locals[id].ty;
+            if let Some(place) = src {
+                let mut part = place.clone();
+                part.path.extend_from_slice(&path);
+                let span = self.f.locals[id].decl;
+                if moves {
+                    self.use_place(&part, span, true, false, s);
+                } else {
+                    self.use_place(&part, span, false, false, s);
+                    if !self.p.is_copy(ty) {
+                        let of = self.show(part.root, &part.path);
+                        let whole = self.show(place.root, &place.path);
+                        if self.f.locals[id].kind == LocalKind::Var {
+                            let name = self.f.locals[id].name.clone();
+                            let d = Diagnostic::error(
+                                "E0531",
+                                span,
+                                format!(
+                                    "cannot bind `{}` with `var`: it would move `{}` out of a borrowed place",
+                                    name, of
+                                ),
+                            )
+                            .with_help(format!(
+                                "match on `take {}` to move the value, or bind without `var` to borrow it",
+                                whole
+                            ));
+                            self.report(Root::Local(id), d);
+                        }
+                        self.borrowed[id] = Some((of, whole));
+                    }
+                }
+            }
+            if let Some(st) = s {
+                st[id] = St::Init;
+            }
         }
     }
 

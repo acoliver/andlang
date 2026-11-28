@@ -1,0 +1,105 @@
+// spec: items.enum, expr.match, pat.forms, pat.exhaustive, items.impl
+// since: v0.05
+// stdout-file: expected.out
+// Maturity program `traffic_light`: a state machine whose states carry a
+// countdown. Transitions are one `match` over (state, event) pairs; the
+// events come from a fixed pseudo-random sequence (a 31-bit LCG). Prints
+// the first transitions, then how many steps were spent in each state.
+const RED_TIME: u32 = 5
+const GREEN_TIME: u32 = 7
+const YELLOW_TIME: u32 = 2
+const WALK_LIMIT: u32 = 3
+
+copy enum Light {
+    Red(left: u32),
+    Green(left: u32),
+    Yellow(left: u32),
+    Flashing,
+}
+
+copy enum Event { Tick, Button, Fault, Reset }
+
+impl Light {
+    fn step(self, e: Event) -> Light {
+        match (self, e) {
+            (.Flashing, .Reset) => .Red(RED_TIME),
+            (.Flashing, _) => .Flashing,
+            (_, .Fault) => .Flashing,
+            (.Red(n), .Tick) if n > 1 => .Red(n - 1),
+            (.Red(_), .Tick) => .Green(GREEN_TIME),
+            (.Green(n), .Tick) if n > 1 => .Green(n - 1),
+            (.Green(_), .Tick) => .Yellow(YELLOW_TIME),
+            (.Green(n), .Button) if n > WALK_LIMIT => .Green(WALK_LIMIT),
+            (.Yellow(n), .Tick) if n > 1 => .Yellow(n - 1),
+            (.Yellow(_), .Tick) => .Red(RED_TIME),
+            (state, .Button | .Reset) => state,
+        }
+    }
+
+    fn name(self) -> str {
+        match self {
+            .Red(_) => "red",
+            .Green(_) => "green",
+            .Yellow(_) => "yellow",
+            .Flashing => "flashing",
+        }
+    }
+
+    fn left(self) -> u32 {
+        match self {
+            .Red(n) | .Green(n) | .Yellow(n) => n,
+            .Flashing => 0,
+        }
+    }
+}
+
+fn event_name(e: Event) -> str {
+    match e {
+        .Tick => "tick",
+        .Button => "button",
+        .Fault => "fault",
+        .Reset => "reset",
+    }
+}
+
+struct Rng {
+    state: u64,
+}
+
+impl Rng {
+    fn next_event(mut self) -> Event {
+        self.state = (self.state * 1103515245 + 12345) % 2147483648
+        match (self.state >> 16) % 100 {
+            0..=79 => .Tick,
+            80..=89 => .Button,
+            90..=94 => .Fault,
+            _ => .Reset,
+        }
+    }
+}
+
+fn main() {
+    var rng = Rng { state: 2026 }
+    var light = Light.Red(RED_TIME)
+    var counts = (0, 0, 0, 0)
+    var changes = 0
+    for i in 0..100000 {
+        const e = rng.next_event()
+        const next = light.step(e)
+        if i < 40 {
+            println("{i}: {light.name()} {light.left()} + {event_name(e)} -> {next.name()} {next.left()}")
+        }
+        if next.name() != light.name() {
+            changes += 1
+        }
+        light = next
+        match light {
+            .Red(_) => { counts.0 += 1 }
+            .Green(_) => { counts.1 += 1 }
+            .Yellow(_) => { counts.2 += 1 }
+            .Flashing => { counts.3 += 1 }
+        }
+    }
+    println("red {counts.0} green {counts.1} yellow {counts.2} flashing {counts.3}")
+    println("changes {changes}, final {light.name()} {light.left()}")
+}

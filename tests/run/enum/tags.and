@@ -1,0 +1,34 @@
+// spec: items.enum, types.conv
+// since: v0.05
+// stdout-file: tags.out
+// C-like enums with a tag type: implicit tags count up from the previous
+// one, `as` gives the tag, `from_tag` converts back.
+copy enum Level: u8 {
+    Low = 1,
+    Mid,
+    High = 10,
+    Max,
+}
+
+copy enum Plain { A, B, C }
+
+fn show(t: u8) {
+    match Level.from_tag(t) {
+        Some(l) => println("{t} -> {l as u8} ok"),
+        None => println("{t} -> none"),
+    }
+}
+
+fn main() {
+    println("{Level.Low as u8} {Level.Mid as u8} {Level.High as u8} {Level.Max as i32}")
+    for t in 0..13u8 {
+        show(t)
+    }
+    const p = Plain.C
+    const n = match p {
+        .A => 0,
+        .B => 1,
+        .C => 2,
+    }
+    println("plain {n}")
+}

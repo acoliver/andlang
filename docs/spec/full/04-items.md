@@ -114,6 +114,12 @@ copy enum Color: u8 {                     // explicit tag type
 - An enum with an explicit tag type and no payloads ("C-like") supports
   `as` conversion to its tag type and `Color.from_tag(x)` returning
   `Color?`.
+- Tag values: in a C-like enum a variant may give its tag as a constant
+  expression (`Red = 1`); a variant without one has the previous variant's
+  tag plus one, and the first has 0. Tags must be distinct (E0413) and fit
+  the tag type (E0105). An explicit tag value needs an explicit tag type
+  and no payloads in the enum (E0414).
+- A `copy enum` needs every payload field to be copy (E0501).
 - Recursive enums need indirection: `Box[Expr]`, `List[Expr]` (E0411 if a
   type would have infinite size).
 

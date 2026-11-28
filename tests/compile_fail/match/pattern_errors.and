@@ -1,0 +1,47 @@
+// spec: pat.forms, pat.bind, pat.refute
+// since: v0.05
+// expect-error: E0812 at 21:9
+// expect-error: E0811 at 22:9
+// expect-error: E0813 at 26:9
+// expect-error: E0810 at 27:27
+// expect-error: E0810 at 28:17
+// expect-error: E0403 at 32:10
+// expect-error: E0402 at 33:15
+// expect-error: E0403 at 38:16
+// expect-error: E0401 at 42:9
+// expect-error: E0802 at 45:11
+// no-other-diagnostics
+enum E { A, B(i32), C(x: i32, y: str) }
+struct P { x: i32, y: i32 }
+
+fn main() {
+    const e = E.A
+    const n = 4
+    match n {
+        5..3 => {},                      // E0812 empty range
+        1.5 => {},                       // E0811 float pattern
+        _ => {},
+    }
+    match e {
+        .C(x) => {},                     // E0813 missing field y
+        .C(y: s, ..) | .B(s) => {},      // E0810 s differs in type
+        .B(a) | .A => {},                // E0810 a missing in one alternative
+        _ => {},
+    }
+    match e {
+        .D => {},                        // E0403 no variant D
+        .B(1, 2) => {},                  // E0402 too many fields
+        _ => {},
+    }
+    const p = P { x: 1, y: 2 }
+    match p {
+        P { x, z: 3, .. } => {},         // E0403 no field z
+        _ => {},
+    }
+    match n {
+        "five" => {},                    // E0401 str pattern on integer
+        _ => {},
+    }
+    const .B(v) = e                      // E0802 refutable binding
+    const (a, b) = (1, 2)
+}

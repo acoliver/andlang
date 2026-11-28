@@ -19,6 +19,9 @@ pub enum Value {
     Unit,
     /// A struct (fields in declaration order) or tuple value.
     Agg(Vec<Value>),
+    /// An enum value: the variant index and its payload in declaration
+    /// order.
+    Variant(u32, Vec<Value>),
 }
 
 /// Why evaluation failed.
@@ -69,6 +72,17 @@ pub fn eval(e: &Expr) -> R {
             }
             Ok(Value::Agg(vals))
         }
+        ExprKind::Variant(_, v, fields) => {
+            let mut vals = vec![Value::Unit; fields.len()];
+            for (i, f) in fields {
+                vals[*i as usize] = eval(f)?;
+            }
+            Ok(Value::Variant(*v, vals))
+        }
+        ExprKind::Tag(x, tags) => match eval(x)? {
+            Value::Variant(v, _) => Ok(Value::Int(tags[v as usize])),
+            _ => unreachable!("tag of a non-enum constant"),
+        },
         ExprKind::Field(base, i) => match eval(base)? {
             Value::Agg(mut v) => Ok(v.swap_remove(*i as usize)),
             _ => unreachable!("field of a non-aggregate constant"),

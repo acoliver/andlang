@@ -1,0 +1,11 @@
+// spec: err.panic, types.result
+// since: v0.05
+// exit: 101
+// stdout: before\n
+// stderr: panic: load failed: -7\n  at expect_err.and:9:15\n
+fn main() {
+    println("before")
+    const r: Result[i32, i64] = Err(-7)
+    const v = r.expect("load failed")
+    println("not reached")
+}

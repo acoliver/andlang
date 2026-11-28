@@ -1,0 +1,17 @@
+// spec: err.exit, items.fn, expr.try
+// since: v0.05
+// exit: 1
+// stdout: start\nfirst 2\n
+// stderr: error: value 9 is too big\n
+fn check(n: i32) -> Result[i32, str] {
+    if n > 5 { Err("value 9 is too big") } else { Ok(n) }
+}
+
+fn main() -> Result[(), str] {
+    println("start")
+    const a = check(2)?
+    println("first {a}")
+    const b = check(9)?
+    println("not reached {b}")
+    Ok(())
+}

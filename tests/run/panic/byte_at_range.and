@@ -1,0 +1,11 @@
+// spec: err.panic, types.string
+// since: v0.05
+// exit: 101
+// stdout: before\n
+// stderr: panic: index out of bounds: the len is 3 but the index is 3\n  at byte_at_range.and:9:15\n
+fn main() {
+    println("before")
+    const s = "abc"
+    const b = s.byte_at(3)
+    println("not reached")
+}

@@ -1,0 +1,11 @@
+// spec: err.panic, types.result
+// since: v0.05
+// exit: 101
+// stdout: before\n
+// stderr: panic: called `unwrap` on `Err`: "bad\\nline"\n  at unwrap_err.and:9:15\n
+fn main() {
+    println("before")
+    const r: Result[i32, str] = Err("bad\nline")
+    const v = r.unwrap()
+    println("not reached")
+}

@@ -1,0 +1,11 @@
+// spec: err.panic
+// since: v0.05
+// exit: 101
+// stdout: before\n
+// stderr: panic: assertion failed: `a * 2 == 13`: left is 12, right is 13\n  at assert_eq_ints.and:9:5\n
+fn main() {
+    println("before")
+    const a: i32 = 6
+    assert_eq(a * 2, 13)
+    println("not reached")
+}

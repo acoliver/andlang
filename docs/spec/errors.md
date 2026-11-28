@@ -38,6 +38,8 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0410 | String indexed by integer | [types.string] |
 | E0411 | Recursive type has infinite size | [items.enum], [items.struct] |
 | E0412 | Field declared or given more than once | [items.struct] |
+| E0413 | Two variants of an enum have the same tag value | [items.enum] |
+| E0414 | Explicit tag value without a tag type, or in an enum with payloads | [items.enum] |
 | E0420 | Lossy `as` conversion | [types.conv] |
 | E0430 | Argument label does not match parameter | [items.fn] |
 | E0440 | Condition is not `bool` | [expr.if] |
@@ -78,6 +80,8 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0802 | Refutable pattern where irrefutable is required | [pat.refute] |
 | E0810 | Or-pattern alternatives bind different names | [pat.forms] |
 | E0811 | Float literal pattern | [pat.forms] |
+| E0812 | Empty range pattern (`5..=1`, `3..3`) | [pat.forms] |
+| E0813 | Struct or variant pattern does not mention every field (add `..`) | [pat.forms] |
 | E0901 | Unsafe operation outside `unsafe` | [unsafe.ops] |
 | E0910 | Non-FFI-safe type in `extern` signature | [ffi.extern] |
 | E0920 | Unknown attribute | [attr] |

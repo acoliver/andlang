@@ -1,0 +1,13 @@
+// spec: err.panic, types.result
+// since: v0.05
+// exit: 101
+// stdout: before\n
+// stderr: panic: load: no Debug\n  at expect_non_debug.and:12:15\n
+// An enum error has no `Debug` yet, so the `: E` part is omitted.
+copy enum Bad { Oops }
+
+fn main() {
+    println("before")
+    const r: Result[i32, Bad] = Err(.Oops)
+    const v = r.expect("load: no Debug")
+}

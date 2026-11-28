@@ -1,0 +1,18 @@
+// spec: types.string, lex.literal.char
+// since: v0.05
+// expect-error: E0402 at 12:15
+// expect-error: E0402 at 13:15
+// expect-error: E0405 at 14:25
+// expect-error: E0403 at 15:17
+// expect-error: E0401 at 16:20
+// expect-error: E0105 at 17:22
+// no-other-diagnostics
+fn main() {
+    const s = "abc"
+    const a = s.len(1)                   // E0402 no arguments
+    const b = s.byte_at()                // E0402 one argument
+    const c = s.byte_at(-1)              // E0405 index is usize
+    const d = s.chars()                  // E0403 not yet in stage0
+    const e: i32 = s.byte_at(0)          // E0401 u8, not i32
+    const f = b'a' + 300                 // E0105 does not fit in u8
+}

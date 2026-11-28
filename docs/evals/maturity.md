@@ -25,9 +25,9 @@ suite.
 | `vectors` ✓ | v0.04 | copy structs, methods | |
 | `bank_account` ✓ | v0.04 | move structs, `mut self` | |
 | `nbody` ✓ | v0.04 | floats, structs | yes |
-| `calculator` | v0.05 | enums, match, tokenizing | |
-| `traffic_light` | v0.05 | state machines | |
-| `safe_divide` | v0.05 | Option, Result, `?` | |
+| `calculator` ✓ | v0.05 | enums, match, tokenizing | |
+| `traffic_light` ✓ | v0.05 | state machines | |
+| `safe_divide` ✓ | v0.05 | Option, Result, `?` | |
 | `reverse_words` | v0.06 | str, String, slices | |
 | `caesar_cipher` | v0.06 | chars, bytes | |
 | `primes_sieve` | v0.06 | arrays, indexing | yes |
