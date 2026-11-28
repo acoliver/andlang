@@ -118,11 +118,10 @@ impl Analyzer<'_> {
         }
     }
 
-    #[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// The flow of an expression: what it moves, borrows and initializes
+    /// ([own.move], [own.init]).
     pub(super) fn expr_kind(&mut self, e: &mut Expr, s: &mut State, consume: bool) {
-        let span = e.loc.span;
-        let ety = e.ty;
-        match &mut e.kind {
+        match e.kind {
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::FloatLit(_)
@@ -131,6 +130,56 @@ impl Analyzer<'_> {
             | ExprKind::Char(_)
             | ExprKind::FnRef(_)
             | ExprKind::Unit => {}
+            ExprKind::Local(_) | ExprKind::Static(_) => unreachable!("handled as places"),
+            ExprKind::Closure { .. }
+            | ExprKind::CallValue(..)
+            | ExprKind::Format(..)
+            | ExprKind::Intrinsic(..)
+            | ExprKind::FloatCall(..)
+            | ExprKind::StrCall(..)
+            | ExprKind::Call(..)
+            | ExprKind::GenericCall(..)
+            | ExprKind::Print(..)
+            | ExprKind::Panic(..)
+            | ExprKind::Exit(..) => self.call_flow(e, s),
+            ExprKind::Array(..)
+            | ExprKind::Repeat(..)
+            | ExprKind::Slice { .. }
+            | ExprKind::Struct(..)
+            | ExprKind::Tuple(..)
+            | ExprKind::Unary(..)
+            | ExprKind::Convert(..)
+            | ExprKind::Binary(..)
+            | ExprKind::Variant(..)
+            | ExprKind::Tag(..)
+            | ExprKind::FromTag(..) => self.value_flow(e, s),
+            ExprKind::Take(..)
+            | ExprKind::Move(..)
+            | ExprKind::AddrOf(..)
+            | ExprKind::Temp(..)
+            | ExprKind::PtrCast(..)
+            | ExprKind::SizeOf(..)
+            | ExprKind::Field(..)
+            | ExprKind::Index(..)
+            | ExprKind::Deref(..) => self.place_flow(e, s, consume),
+            ExprKind::If(..) | ExprKind::Block(..) | ExprKind::Is(..) | ExprKind::Match { .. } => {
+                self.branch_flow(e, s, consume)
+            }
+            ExprKind::Return(..) | ExprKind::Break(..) | ExprKind::Continue(..) => self.jump_flow(e, s),
+            ExprKind::ForEach { .. } | ExprKind::Loop(..) | ExprKind::While(..) | ExprKind::For { .. } => {
+                self.loop_flow(e, s)
+            }
+        }
+        // Code after an expression of type `Never` is unreachable.
+        if e.ty == Ty::Never {
+            *s = None;
+        }
+    }
+
+    /// Calls, closures and formatting: arguments are evaluated in order.
+    fn call_flow(&mut self, e: &mut Expr, s: &mut State) {
+        let span = e.loc.span;
+        match &mut e.kind {
             // The body runs zero or more times, wherever the closure is
             // called: it sees the captures as they are now, and its own
             // effects on them are not tracked past it.
@@ -154,6 +203,31 @@ impl Analyzer<'_> {
                 self.expr(c, s, false);
                 self.args(args, s);
             }
+            ExprKind::Format(parts) => {
+                for p in parts {
+                    p.for_each_expr_mut(&mut |v| self.expr(v, s, false));
+                }
+            }
+            ExprKind::Intrinsic(_, args) => self.args(args, s),
+            ExprKind::FloatCall(_, xs) | ExprKind::StrCall(_, xs) => {
+                for x in xs {
+                    self.expr(x, s, false);
+                }
+            }
+            ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) => self.args(args, s),
+            ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
+                for p in parts {
+                    p.for_each_expr_mut(&mut |v| self.expr(v, s, false));
+                }
+            }
+            ExprKind::Exit(x) => self.expr(x, s, false),
+            _ => unreachable!("`expr_kind` sends only its own kinds to `call_flow`"),
+        }
+    }
+
+    /// Aggregates and operators: their operands are evaluated in order.
+    fn value_flow(&mut self, e: &mut Expr, s: &mut State) {
+        match &mut e.kind {
             ExprKind::Array(xs) => {
                 for x in xs {
                     self.expr(x, s, true);
@@ -168,42 +242,42 @@ impl Analyzer<'_> {
                     self.expr(b, s, false);
                 }
             }
-            ExprKind::Format(parts) => {
-                for p in parts {
-                    p.for_each_expr_mut(&mut |v| self.expr(v, s, false));
+            ExprKind::Struct(_, fields) => {
+                for (_, f) in fields {
+                    self.expr(f, s, true);
                 }
             }
-            ExprKind::Intrinsic(_, args) => self.args(args, s),
-            ExprKind::ForEach { id, index, var, src, body } => {
-                match src {
-                    IterSrc::Elems(place, _) => {
-                        self.proj_indices(place, s);
-                        let place = place.clone();
-                        self.use_place(&place, span, false, false, s);
-                    }
-                    IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => {
-                        self.expr(x, s, false)
-                    }
-                    IterSrc::Split(a, b) => {
-                        self.expr(a, s, false);
-                        self.expr(b, s, false);
-                    }
+            ExprKind::Tuple(elems) => {
+                for x in elems {
+                    self.expr(x, s, true);
                 }
-                let (var, index) = (*var, *index);
-                let exit = self.iterate(*id, s, |a, head| {
-                    let mut st = head.clone();
-                    if let Some(v) = &mut st {
-                        v[var] = St::Init;
-                        if let Some(i) = index {
-                            v[i] = St::Init;
-                        }
-                    }
-                    a.block(body, &mut st, false);
-                    (st, head.clone())
-                });
-                *s = exit;
             }
-            ExprKind::Local(_) | ExprKind::Static(_) => unreachable!("handled as places"),
+            ExprKind::Unary(_, x) | ExprKind::Convert(_, x) => self.expr(x, s, false),
+            ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => {
+                self.expr(l, s, false);
+                let mut rs = s.clone();
+                self.expr(r, &mut rs, false);
+                *s = join(s, &rs);
+            }
+            ExprKind::Binary(_, l, r) => {
+                self.expr(l, s, false);
+                self.expr(r, s, false);
+            }
+            ExprKind::Variant(_, _, fields) => {
+                for (_, f) in fields {
+                    self.expr(f, s, true);
+                }
+            }
+            ExprKind::Tag(x, _) | ExprKind::FromTag(_, x) => self.expr(x, s, false),
+            _ => unreachable!("`expr_kind` sends only its own kinds to `value_flow`"),
+        }
+    }
+
+    /// Moves, borrows and reads of places and of parts of temporaries.
+    fn place_flow(&mut self, e: &mut Expr, s: &mut State, consume: bool) {
+        let span = e.loc.span;
+        let ety = e.ty;
+        match &mut e.kind {
             ExprKind::Take(place) => {
                 self.proj_indices(place, s);
                 let place = place.clone();
@@ -248,32 +322,13 @@ impl Analyzer<'_> {
                 self.expr(base, s, true);
                 self.temp_part_move(consume, ety, span, what);
             }
-            ExprKind::Struct(_, fields) => {
-                for (_, f) in fields {
-                    self.expr(f, s, true);
-                }
-            }
-            ExprKind::Tuple(elems) => {
-                for x in elems {
-                    self.expr(x, s, true);
-                }
-            }
-            ExprKind::FloatCall(_, xs) | ExprKind::StrCall(_, xs) => {
-                for x in xs {
-                    self.expr(x, s, false);
-                }
-            }
-            ExprKind::Unary(_, x) | ExprKind::Convert(_, x) => self.expr(x, s, false),
-            ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => {
-                self.expr(l, s, false);
-                let mut rs = s.clone();
-                self.expr(r, &mut rs, false);
-                *s = join(s, &rs);
-            }
-            ExprKind::Binary(_, l, r) => {
-                self.expr(l, s, false);
-                self.expr(r, s, false);
-            }
+            _ => unreachable!("`expr_kind` sends only its own kinds to `place_flow`"),
+        }
+    }
+
+    /// `if`, blocks, `is` and `match`: the states of the branches join.
+    fn branch_flow(&mut self, e: &mut Expr, s: &mut State, consume: bool) {
+        match &mut e.kind {
             ExprKind::If(c, t, el) => {
                 let (mut ts, mut es) = self.cond_states(c, s);
                 self.block(t, &mut ts, true);
@@ -283,18 +338,6 @@ impl Analyzer<'_> {
                 *s = join(&ts, &es);
             }
             ExprKind::Block(b) => self.block(b, s, true),
-            ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) => self.args(args, s),
-            ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
-                for p in parts {
-                    p.for_each_expr_mut(&mut |v| self.expr(v, s, false));
-                }
-            }
-            ExprKind::Variant(_, _, fields) => {
-                for (_, f) in fields {
-                    self.expr(f, s, true);
-                }
-            }
-            ExprKind::Tag(x, _) | ExprKind::FromTag(_, x) => self.expr(x, s, false),
             ExprKind::Is(x, pat, moves) => {
                 let src = self.scrutinee(x, *moves, s);
                 self.bind(pat, src.as_ref(), *moves, s);
@@ -322,7 +365,13 @@ impl Analyzer<'_> {
                 }
                 *s = out;
             }
-            ExprKind::Exit(x) => self.expr(x, s, false),
+            _ => unreachable!("`expr_kind` sends only its own kinds to `branch_flow`"),
+        }
+    }
+
+    /// `return`, `break` and `continue`: the state flows to their target.
+    fn jump_flow(&mut self, e: &mut Expr, s: &mut State) {
+        match &mut e.kind {
             ExprKind::Return(v) => {
                 if let Some(v) = v {
                     self.expr(v, s, true);
@@ -344,6 +393,41 @@ impl Analyzer<'_> {
                 self.run_defers(self.loop_defers[id], s);
                 self.loops[id].continues = join(&self.loops[id].continues, s);
                 *s = None;
+            }
+            _ => unreachable!("`expr_kind` sends only its own kinds to `jump_flow`"),
+        }
+    }
+
+    /// Loops: the body runs until the state at its head is stable.
+    fn loop_flow(&mut self, e: &mut Expr, s: &mut State) {
+        let span = e.loc.span;
+        match &mut e.kind {
+            ExprKind::ForEach { id, index, var, src, body } => {
+                match src {
+                    IterSrc::Elems(place, _) => {
+                        self.proj_indices(place, s);
+                        let place = place.clone();
+                        self.use_place(&place, span, false, false, s);
+                    }
+                    IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => {
+                        self.expr(x, s, false)
+                    }
+                    IterSrc::Split(a, b) => {
+                        self.expr(a, s, false);
+                        self.expr(b, s, false);
+                    }
+                }
+                let (var, index) = (*var, *index);
+                let exit = self.iterate(*id, s, |a, head| {
+                    let mut st = head.clone();
+                    // The loop variable, and the counter of `enumerate()`.
+                    for l in std::iter::once(var).chain(index) {
+                        init_local(&mut st, l);
+                    }
+                    a.block(body, &mut st, false);
+                    (st, head.clone())
+                });
+                *s = exit;
             }
             ExprKind::Loop(id, body) => {
                 let exit = self.iterate(*id, s, |a, head| {
@@ -376,10 +460,7 @@ impl Analyzer<'_> {
                 });
                 *s = exit;
             }
-        }
-        // Code after an expression of type `Never` is unreachable.
-        if e.ty == Ty::Never {
-            *s = None;
+            _ => unreachable!("`expr_kind` sends only its own kinds to `loop_flow`"),
         }
     }
 
@@ -547,5 +628,12 @@ impl Analyzer<'_> {
         let exit = join(&normal_exit, &self.loops[id].breaks);
         self.loops[id] = saved;
         exit
+    }
+}
+
+/// Marks local `l` initialized in a reachable state.
+fn init_local(s: &mut State, l: LocalId) {
+    if let Some(v) = s {
+        v[l] = St::Init;
     }
 }
