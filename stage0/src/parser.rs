@@ -299,8 +299,8 @@ impl Parser {
         let mut file = File::default();
         while !self.at_eof() {
             let start = self.pos;
-            match self.item() {
-                Ok(item) => file.items.push(item),
+            match self.items() {
+                Ok(items) => file.items.extend(items),
                 Err(()) => {
                     if self.pos == start {
                         self.bump();
@@ -310,6 +310,89 @@ impl Parser {
             }
         }
         file
+    }
+
+    /// An item, or the functions of an `extern "C" { ... }` block.
+    fn items(&mut self) -> PResult<Vec<Item>> {
+        if self.tok().is_kw(Kw::Extern)
+            && matches!(self.nth(1).kind, TokenKind::Str(_))
+            && self.nth(2).is_punct("{")
+        {
+            return self.extern_block();
+        }
+        Ok(vec![self.item()?])
+    }
+
+    /// `extern "C" { fn name(params) -> T ... }` ([ffi.extern]).
+    fn extern_block(&mut self) -> PResult<Vec<Item>> {
+        self.bump(); // extern
+        let abi_tok = self.bump();
+        let abi = match &abi_tok.kind {
+            TokenKind::Str(lit) => match lit.parts.as_slice() {
+                [StrPart::Text(t)] if lit.kind == StrKind::Plain => t.clone(),
+                _ => String::new(),
+            },
+            _ => unreachable!(),
+        };
+        match abi.as_str() {
+            "C" => {}
+            "system" => {
+                self.error("E0200", abi_tok.span, "the `\"system\"` ABI is not yet supported by stage0");
+                return Err(());
+            }
+            _ => {
+                self.error("E0203", abi_tok.span, "unknown ABI: the core profile supports `extern \"C\"`");
+                return Err(());
+            }
+        }
+        self.bump(); // {
+        let mut items = Vec::new();
+        loop {
+            let t = self.tok().clone();
+            let start = t.span;
+            let mut safe = false;
+            match &t.kind {
+                TokenKind::Punct("}") => {
+                    self.bump();
+                    break;
+                }
+                TokenKind::Punct("@") => {
+                    self.bump();
+                    let name = self.ident("an attribute name")?;
+                    if name.name != "safe" {
+                        let msg = format!("the attribute `@{}` is not yet supported by stage0", name.name);
+                        self.error("E0200", start.to(name.span), &msg);
+                        return Err(());
+                    }
+                    safe = true;
+                }
+                _ => {}
+            }
+            let vis = if self.tok().is_kw(Kw::Pub) {
+                self.bump();
+                Visibility::Pub
+            } else if self.tok().is_kw(Kw::Pkg) {
+                self.bump();
+                Visibility::Pkg
+            } else {
+                Visibility::Private
+            };
+            if self.tok().is_kw(Kw::Static) {
+                return self.unsupported("foreign statics are");
+            }
+            if !self.tok().is_kw(Kw::Fn) {
+                return self.unexpected("`fn` or `}` in an `extern` block");
+            }
+            let mut f = self.fn_decl()?;
+            if let Some(b) = &f.body {
+                self.error("E0203", b.span, "a foreign function has no body; it is defined in C");
+                return Err(());
+            }
+            f.extern_c = true;
+            f.safe = safe;
+            items.push(Item { vis, kind: ItemKind::Fn(f), span: start.to(self.prev_span()) });
+        }
+        Ok(items)
     }
 
     fn item(&mut self) -> PResult<Item> {
@@ -373,7 +456,16 @@ impl Parser {
                 let f = self.fn_decl()?;
                 Ok(Item { vis, kind: ItemKind::Fn(f), span: start.to(self.prev_span()) })
             }
-            TokenKind::Kw(k @ (Kw::Comptime | Kw::Unsafe | Kw::Extern)) => {
+            TokenKind::Kw(Kw::Unsafe) if self.nth(1).is_kw(Kw::Fn) => {
+                self.bump();
+                let mut f = self.fn_decl()?;
+                f.unsafe_ = true;
+                Ok(Item { vis, kind: ItemKind::Fn(f), span: start.to(self.prev_span()) })
+            }
+            TokenKind::Kw(Kw::Extern) => {
+                self.unsupported("exported `extern \"C\"` functions (with `@export`, v0.08) are")
+            }
+            TokenKind::Kw(k @ (Kw::Comptime | Kw::Unsafe)) => {
                 self.unsupported(&format!("`{}` functions and blocks are", k.as_str()))
             }
             TokenKind::Ident(s) if s == "pure" => self.unsupported("`pure` functions are"),
@@ -459,6 +551,9 @@ impl Parser {
                 if p.tok().is_punct("@") {
                     return p.unsupported("parameter attributes are");
                 }
+                if p.tok().is_punct("...") {
+                    return p.unsupported("variadic functions are");
+                }
                 let mode = if p.tok().is_kw(Kw::Mut) {
                     p.bump();
                     ParamMode::Mut
@@ -508,6 +603,8 @@ impl Parser {
                 name,
                 generics,
                 unsafe_: false,
+                extern_c: false,
+                safe: false,
                 params,
                 ret,
                 self_param,
@@ -522,6 +619,8 @@ impl Parser {
                 name,
                 generics,
                 unsafe_: false,
+                extern_c: false,
+                safe: false,
                 params,
                 ret,
                 self_param,

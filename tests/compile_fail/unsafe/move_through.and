@@ -1,0 +1,16 @@
+// spec: unsafe.ptr, own.move
+// since: v0.07
+// expect-error: E0530 at 13:19
+// no-other-diagnostics
+// A non-copy value cannot be moved out through a raw pointer (E0530);
+// `std.ptr.read` does that.
+struct N { s: String }
+
+fn main() {
+    var n = N { s: String.from("a") }
+    const p = std.ptr.addr_of_mut(mut n)
+    unsafe {
+        const s = (*p).s
+
+    }
+}

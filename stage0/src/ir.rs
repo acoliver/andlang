@@ -180,6 +180,8 @@ pub enum Ty {
     Fn(u32),
     /// `ref T` / `mut ref T` ([own.ref]): index into `Program::refs`.
     Ref(u32),
+    /// `*T` / `*mut T` ([unsafe.ptr]): also an index into `Program::refs`.
+    Ptr(u32),
     /// A generic parameter ([gen.decl]); only in templates, which are not
     /// emitted.
     Param(u32),
@@ -205,6 +207,7 @@ impl Ty {
             Ty::Boxed(_) => "Box",
             Ty::Fn(_) => "fn",
             Ty::Ref(_) => "ref",
+            Ty::Ptr(_) => "*",
             Ty::Unit => "()",
             Ty::Never => "Never",
             Ty::Struct(_) => "struct",
@@ -554,6 +557,23 @@ pub enum IterSrc {
 /// Built-in functions and methods of the standard types ([std.modules]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intrinsic {
+    // `std.ptr` and raw pointer methods ([unsafe.ptr])
+    PtrNull,
+    PtrIsNull,
+    PtrAdd,
+    PtrOffset,
+    PtrRead,
+    PtrWrite,
+    PtrCopy,
+    PtrCopyNonoverlapping,
+    /// `std.ptr.addr_of(x)` / `addr_of_mut(mut x)` (the place argument).
+    PtrAddrOf,
+    /// `xs.as_ptr()` / `as_mut_ptr()` of an array, slice, `str` or `String`.
+    AsPtr,
+    // `std.mem` ([mem.manual])
+    MemSwap,
+    MemReplace,
+    MemForget,
     // `String`
     StringNew,
     StringFrom,
@@ -793,6 +813,12 @@ pub enum ExprKind {
     CallValue(Box<Expr>, Vec<CallArg>),
     /// A borrow of a place as a value of type `ref T` (`true`: `mut ref`).
     AddrOf(Place, bool),
+    /// A pointer-like value reinterpreted as another pointer-like type of
+    /// the same representation: pointer casts, `*mut T` to `*T`, and a
+    /// borrow of the value a raw pointer points to ([unsafe.ptr]).
+    PtrCast(Box<Expr>),
+    /// `std.mem.size_of[T]()` (`false`) and `align_of[T]()` (`true`).
+    SizeOf(Ty, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -827,6 +853,9 @@ pub enum FnKind {
     /// A generic function specialized to concrete types; its diagnostics
     /// were reported by the template.
     Instance,
+    /// A foreign function declared in an `extern "C"` block ([ffi.extern]);
+    /// `name` is its C symbol.
+    Extern,
 }
 
 #[derive(Debug)]
@@ -981,7 +1010,7 @@ impl Program {
             },
             Proj::Deref => match t {
                 Ty::Boxed(b) => self.boxes[b as usize],
-                Ty::Ref(r) => self.refs[r as usize].0,
+                Ty::Ref(r) | Ty::Ptr(r) => self.refs[r as usize].0,
                 other => unreachable!("dereference of non-box type {:?}", other),
             },
         }
@@ -1006,6 +1035,10 @@ impl Program {
             Ty::Ref(r) => {
                 let (t, m) = self.refs[r as usize];
                 format!("{}ref {}", if m { "mut " } else { "" }, self.ty_name(t))
+            }
+            Ty::Ptr(r) => {
+                let (t, m) = self.refs[r as usize];
+                format!("*{}{}", if m { "mut " } else { "" }, self.ty_name(t))
             }
             t => t.name().to_string(),
         }
@@ -1144,9 +1177,11 @@ impl Expr {
             | K::Static(_)
             | K::Char(_)
             | K::FnRef(_)
+            | K::SizeOf(..)
             | K::Continue(_)
             | K::Break(_, None)
             | K::Return(None) => {}
+            K::PtrCast(x) => f(x),
             K::Closure { body, .. } => f(body),
             K::CallValue(c, args) => {
                 f(c);
@@ -1234,10 +1269,12 @@ impl Expr {
             | K::Static(_)
             | K::Char(_)
             | K::FnRef(_)
+            | K::SizeOf(..)
             | K::Continue(_)
             | K::Break(_, None)
             | K::Return(None) => {}
             K::Closure { body, .. } => f(body),
+            K::PtrCast(x) => f(x),
             K::CallValue(c, args) => {
                 f(c);
                 args.iter_mut().for_each(|a| a.for_each_expr_mut(f));

@@ -1,0 +1,36 @@
+// spec: unsafe.ops, unsafe.ptr
+// since: v0.07
+// expect-error: E0901 at 25:15
+// expect-error: E0901 at 26:5
+// expect-error: E0901 at 27:17
+// expect-error: E0901 at 28:15
+// expect-error: E0901 at 29:15
+// expect-error: E0901 at 30:5
+// expect-error: E0901 at 31:15
+// expect-error: E0503 at 33:9
+// no-other-diagnostics
+// Unsafe operations outside `unsafe` (E0901), and writing through a `*T`
+// pointer (E0503).
+extern "C" {
+    fn free(p: *mut u8)
+    fn puts(s: *u8) -> i32
+}
+
+unsafe fn danger() -> i32 { 1 }
+
+fn main() {
+    var x = 5
+    const p = std.ptr.addr_of_mut(mut x)
+    const q = std.ptr.addr_of(x)
+    const a = *p
+    *p = 3
+    const r = p.add(1)
+    const n = p as usize
+    const d = danger()
+    free(std.ptr.null[u8]())
+    const v = std.ptr.read(q)
+    unsafe {
+        *q = 4
+        const w = puts(q as *u8)
+    }
+}

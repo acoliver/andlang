@@ -23,6 +23,8 @@ use std::collections::HashMap;
 mod data;
 #[path = "check_gen.rs"]
 mod gen;
+#[path = "check_unsafe.rs"]
+mod unsafe_;
 use gen::{ImplInfo, ParamInfo, TraitInfo};
 
 pub fn check(
@@ -373,7 +375,7 @@ pub fn check(
     let mut i = 0;
     while i < g.fns.len() {
         let FnInfo { decl: f, owner, ref generics, ref inst, .. } = g.fns[i];
-        let kind = g.fns[i].kind();
+        let kind = if f.extern_c { ir::FnKind::Extern } else { g.fns[i].kind() };
         let generics = generics.clone();
         let tys = inst.as_ref().map(|(_, t)| t.clone());
         // A trait method without a default body has nothing to check.
@@ -406,9 +408,14 @@ pub fn check(
         }
         let body = match &f.body {
             Some(b) => {
+                c.unsafe_depth = u32::from(f.unsafe_);
                 let body = c.block_hint(b, Some(ret));
                 c.check_body_type(&body, b.span, &f.name.name);
                 body
+            }
+            None if f.extern_c => {
+                c.check_ffi_sig(f, &params, ret);
+                ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit }
             }
             None => {
                 c.err("E0203", f.sig_span, "expected a function body");
@@ -421,6 +428,10 @@ pub fn check(
         };
         if kind == ir::FnKind::Instance {
             name = format!("{}.g{}", name, i);
+        }
+        if kind == ir::FnKind::Extern {
+            // The C symbol; `@` cannot start an Andlang name.
+            name = format!("@{}", f.name.name);
         }
         let mut func =
             ir::Function { kind, name, params: param_ids, ret, locals: Vec::new(), body, loops: 0 };
@@ -783,7 +794,7 @@ impl<'a> Globals<'a> {
                 let ft = &self.fn_types[f as usize];
                 self.concrete(ft.ret) && ft.params.iter().all(|&(_, t)| self.concrete(t))
             }
-            Ty::Ref(r) => self.concrete(self.refs[r as usize].0),
+            Ty::Ref(r) | Ty::Ptr(r) => self.concrete(self.refs[r as usize].0),
             Ty::Enum(e) => self.enums[e as usize]
                 .generic
                 .as_ref()
@@ -989,13 +1000,22 @@ impl<'a> Globals<'a> {
     }
 
     pub(super) fn intern_ref(&mut self, t: Ty, mutable: bool) -> Ty {
+        Ty::Ref(self.pointer_id(t, mutable))
+    }
+
+    /// `*T` / `*mut T` ([unsafe.ptr]).
+    pub(super) fn intern_ptr(&mut self, t: Ty, mutable: bool) -> Ty {
+        Ty::Ptr(self.pointer_id(t, mutable))
+    }
+
+    fn pointer_id(&mut self, t: Ty, mutable: bool) -> u32 {
         if let Some(&id) = self.ref_ids.get(&(t, mutable)) {
-            return Ty::Ref(id);
+            return id;
         }
         let id = self.refs.len() as u32;
         self.refs.push((t, mutable));
         self.ref_ids.insert((t, mutable), id);
-        Ty::Ref(id)
+        id
     }
 
     fn intern_fn(&mut self, f: ir::FnTy) -> Ty {
@@ -1194,6 +1214,10 @@ impl<'a> Globals<'a> {
                 let (t, m) = self.refs[r as usize];
                 format!("{}ref {}", if m { "mut " } else { "" }, self.ty_name(t))
             }
+            Ty::Ptr(r) => {
+                let (t, m) = self.refs[r as usize];
+                format!("*{}{}", if m { "mut " } else { "" }, self.ty_name(t))
+            }
             t => t.name().to_string(),
         }
     }
@@ -1289,13 +1313,12 @@ impl<'a> Globals<'a> {
                 };
                 self.intern_fn(ir::FnTy { params, ret })
             }
-            ast::TypeExpr::Ptr(_, _, span) => {
-                self.diags.push(Diagnostic::error(
-                    "E0200",
-                    *span,
-                    "raw pointer types are not yet supported by stage0",
-                ));
-                Ty::Error
+            ast::TypeExpr::Ptr(mutable, inner, _) => {
+                let t = self.resolve_type(inner, self_ty);
+                if t == Ty::Error {
+                    return Ty::Error;
+                }
+                self.intern_ptr(t, *mutable)
             }
             ast::TypeExpr::Assoc(_, _, span) => {
                 self.diags.push(Diagnostic::error(
@@ -1653,6 +1676,8 @@ struct FnChecker<'g, 'a> {
     /// declared in each, and the outer locals it captures (`true`:
     /// assigned or mutably borrowed).
     closures: std::cell::RefCell<Vec<ClosureScope>>,
+    /// Nesting depth of `unsafe` blocks; 1 in an `unsafe fn` ([unsafe.ops]).
+    unsafe_depth: u32,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
 }
@@ -1756,6 +1781,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             defer_barrier: None,
             mut_views: Vec::new(),
             closures: std::cell::RefCell::new(Vec::new()),
+            unsafe_depth: 0,
         }
     }
 
@@ -1854,7 +1880,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let (ex, ey) = (self.g.boxes[x as usize], self.g.boxes[y as usize]);
                 self.unify(ex, ey)
             }
-            (Ty::Ref(x), Ty::Ref(y)) => {
+            (Ty::Ref(x), Ty::Ref(y)) | (Ty::Ptr(x), Ty::Ptr(y)) => {
                 let ((tx, mx), (ty, my)) = (self.g.refs[x as usize], self.g.refs[y as usize]);
                 mx == my && self.unify(tx, ty)
             }
@@ -1907,6 +1933,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Ty::Ref(r) => {
                 let (t, m) = self.g.refs[r as usize];
                 format!("{}ref {}", if m { "mut " } else { "" }, self.show(t))
+            }
+            Ty::Ptr(r) => {
+                let (t, m) = self.g.refs[r as usize];
+                format!("*{}{}", if m { "mut " } else { "" }, self.show(t))
             }
             t => self.g.ty_name(t),
         }
@@ -2193,6 +2223,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     }
                 }
             }
+            A::Unary { op: UnOp::Deref, operand } => self.deref_place_of(operand, e.span),
             A::Field { base, name } => {
                 let (mut p, mut t) = self.place(base)?;
                 self.deref_place(&mut p, &mut t);
@@ -2281,7 +2312,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         for pr in &p.path {
             let rt = self.resolve(t);
             match (pr, rt) {
-                (ir::Proj::Deref, Ty::Ref(r)) => return self.g.refs[r as usize].1,
+                (ir::Proj::Deref, Ty::Ref(r) | Ty::Ptr(r)) => return self.g.refs[r as usize].1,
                 (ir::Proj::Index(..), Ty::Slice(_)) => {
                     return matches!(self.locals[l].kind, LocalKind::Param(ParamMode::Mut))
                         || self.mut_views.contains(&l)
@@ -2291,7 +2322,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
                 (ir::Proj::Field(i), Ty::Tuple(id)) => t = self.g.tuples[id as usize][*i as usize],
                 (ir::Proj::Index(..), _) => t = self.elem_of(rt).unwrap_or(Ty::Error),
-                (ir::Proj::Deref, _) => t = self.pointee_of(rt).unwrap_or(Ty::Error),
+                (ir::Proj::Deref, _) => t = self.deref_target(rt).unwrap_or(Ty::Error),
                 _ => t = Ty::Error,
             }
         }
@@ -2352,6 +2383,21 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     return None;
                 }
             }
+            // Through a raw pointer, mutability is the pointer's.
+            if let (ir::Proj::Deref, Ty::Ptr(r)) = (pr, rt) {
+                if self.g.refs[r as usize].1 {
+                    return Some((p, ty));
+                }
+                self.push(
+                    Diagnostic::error(
+                        code,
+                        e.span,
+                        format!("cannot {} {}: it is reached through a `*T` pointer", verb, what),
+                    )
+                    .with_help("use a `*mut T` pointer to modify what it points to"),
+                );
+                return None;
+            }
             // Through a borrow, mutability is the borrow's ([own.ref]).
             if let (ir::Proj::Deref, Ty::Ref(r)) = (pr, rt) {
                 if self.g.refs[r as usize].1 {
@@ -2374,7 +2420,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     _ => Ty::Error,
                 },
                 (ir::Proj::Index(..), _) => self.elem_of(rt).unwrap_or(Ty::Error),
-                (ir::Proj::Deref, _) => self.pointee_of(rt).unwrap_or(Ty::Error),
+                (ir::Proj::Deref, _) => self.deref_target(rt).unwrap_or(Ty::Error),
             };
         }
         // The elements of a mutable view.
@@ -2479,10 +2525,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 error_expr(self.loc(e.span))
             }
             A::Closure { params, ret, body } => self.closure(params, ret.as_ref(), body, None, e.span),
-            A::Unsafe(_) => {
-                self.err("E0200", e.span, "`unsafe` blocks are not yet supported by stage0");
-                error_expr(self.loc(e.span))
-            }
+            A::Unsafe(b) => self.unsafe_block(b, None, e.span),
             A::Call { callee, args } => self.call(callee, args, e.span),
             A::Unary { op, operand } => self.unary(*op, operand, e.span),
             A::Binary { op, op_span, lhs, rhs } => {
@@ -2750,8 +2793,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let loc = v.loc;
                 ir::Expr { kind: ir::ExprKind::AddrOf(p, mutable), ty: hint.unwrap(), loc }
             }
-            _ => v,
+            _ => {
+                let span = v.loc.span;
+                self.coerce_pointer(v, hint.unwrap(), span).0
+            }
         }
+    }
+
+    /// `unsafe { ... }` ([unsafe.ops]).
+    fn unsafe_block(&mut self, b: &ast::Block, hint: Option<Ty>, span: Span) -> ir::Expr {
+        self.unsafe_depth += 1;
+        let block = self.block_hint(b, hint);
+        self.unsafe_depth -= 1;
+        let ty = block.ty;
+        ir::Expr { kind: ir::ExprKind::Block(block), ty, loc: self.loc(span) }
     }
 
     fn expr_hint_inner(&mut self, e: &ast::Expr, hint: Option<Ty>) -> ir::Expr {
@@ -2760,6 +2815,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         match &e.kind {
             A::Paren(inner) => self.expr_hint(inner, hint),
+            A::Unsafe(b) => self.unsafe_block(b, hint, e.span),
             A::InferredVariant(name) => self.inferred_variant(name, None, hint, e.span),
             A::Name(id) if self.prelude_variant(&id.name).is_some() => {
                 self.prelude_ctor(id, None, hint, e.span)
@@ -3268,9 +3324,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         let loc = self.loc(span);
         if op == UnOp::Deref {
-            self.expr(operand);
-            self.err("E0200", span, "raw pointer dereference is not yet supported by stage0");
-            return error_expr(loc);
+            return self.deref_expr(operand, span);
         }
         let v = self.expr(operand);
         let ok = match op {
@@ -3436,6 +3490,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let loc = self.loc(span);
         let mut v = self.expr(inner);
         let target_ty = self.g.resolve_type(target, self.self_ty);
+        if matches!(self.resolve(v.ty), Ty::Ptr(_)) || matches!(target_ty, Ty::Ptr(_)) {
+            return self.pointer_cast(v, target_ty, kind, span);
+        }
         if kind == CastKind::Checked {
             self.err("E0200", span, "`as?` is not yet supported by stage0 (it needs optional types)");
             return error_expr(loc);
@@ -3615,6 +3672,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     fn call(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
         let loc = self.loc(span);
+        if let Some(e) = self.std_generic_call(callee, args, span) {
+            return e;
+        }
         match &callee.kind {
             A::Instantiate { base, args: targs } => {
                 if let A::Name(id) = &base.kind {
@@ -3846,6 +3906,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.lookup(&id.name).is_some() || matches!(self.g.items.get(&id.name), Some(Item::Static(_)))
             }
             A::Field { base, .. } | A::TupleField { base, .. } => self.is_place_expr(base),
+            A::Unary { op: UnOp::Deref, operand } => self.is_place_expr(operand),
             A::Index { base, index } => !matches!(index.kind, A::Range { .. }) && self.is_place_expr(base),
             _ => false,
         }
@@ -4277,7 +4338,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     e = ir::ExprKind::Index(base, idx.clone());
                 }
                 ir::Proj::Deref => {
-                    t = self.pointee_of(t).unwrap_or(Ty::Error);
+                    t = self.deref_target(t).unwrap_or(Ty::Error);
                     e = ir::ExprKind::Deref(base);
                 }
             }
@@ -4311,6 +4372,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     ) -> ir::Expr {
         let loc = self.loc(span);
         let name = self.g.fns[idx].decl.name.name.clone();
+        let decl = self.g.fns[idx].decl;
+        if decl.unsafe_ || (decl.extern_c && !decl.safe) {
+            let what = if decl.extern_c { "foreign" } else { "unsafe" };
+            self.require_unsafe(span, &format!("calling the {} function `{}`", what, name));
+        }
         let generic = !self.g.fns[idx].generics.is_empty() && self.g.fns[idx].inst.is_none();
         let (tys, sig) = if generic {
             let tys = self.fresh_args(idx, known);
@@ -4550,7 +4616,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     continue;
                 }
                 ir::Proj::Deref => {
-                    t = self.pointee_of(t).unwrap_or(Ty::Error);
+                    if let Some((inner, _)) = self.ptr_parts(t) {
+                        s = format!("(*{})", s);
+                        t = inner;
+                    } else {
+                        t = self.pointee_of(t).unwrap_or(Ty::Error);
+                    }
                     continue;
                 }
             };
@@ -4566,6 +4637,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
                 _ => s = format!("{}.{}", s, i),
             }
+        }
+        // `*p` rather than `(*p)` when nothing follows the dereference.
+        if s.starts_with("(*")
+            && s.ends_with(')')
+            && s[1..].find(['(', ')']).is_some_and(|k| k + 2 == s.len())
+        {
+            s = s[1..s.len() - 1].to_string();
         }
         s
     }
@@ -6087,6 +6165,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let t = self.final_ty(t);
                 return self.g.intern_ref(t, m);
             }
+            Ty::Ptr(r) => {
+                let (t, m) = self.g.refs[r as usize];
+                let t = self.final_ty(t);
+                return self.g.intern_ptr(t, m);
+            }
             Ty::Fn(f) => {
                 let ft = self.g.fn_types[f as usize].clone();
                 let params = ft.params.iter().map(|&(m, t)| (m, self.final_ty(t))).collect();
@@ -6115,7 +6198,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Ty::Array(a) => self.contains_error(self.g.arrays[a as usize].0),
             Ty::Slice(s) => self.contains_error(self.g.slices[s as usize]),
             Ty::Boxed(b) => self.contains_error(self.g.boxes[b as usize]),
-            Ty::Ref(r) => self.contains_error(self.g.refs[r as usize].0),
+            Ty::Ref(r) | Ty::Ptr(r) => self.contains_error(self.g.refs[r as usize].0),
             Ty::Fn(f) => {
                 let ft = &self.g.fn_types[f as usize];
                 self.contains_error(ft.ret) || ft.params.iter().any(|&(_, t)| self.contains_error(t))
@@ -6353,7 +6436,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             | ir::ExprKind::Tag(b, _)
             | ir::ExprKind::FromTag(_, b)
             | ir::ExprKind::Temp(b)
+            | ir::ExprKind::PtrCast(b)
             | ir::ExprKind::Deref(b) => self.zonk(b),
+            ir::ExprKind::SizeOf(t, _) => *t = self.final_ty(*t),
             ir::ExprKind::Index(b, i) => {
                 self.zonk(b);
                 self.zonk(i);

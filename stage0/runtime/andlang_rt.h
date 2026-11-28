@@ -320,10 +320,42 @@ static AND_UNUSED void and_free(void *p) {
     free(p);
 }
 
+/* The C allocator as declared by `extern "C"` blocks ([ffi.extern]):
+ * unchanged behaviour (NULL on failure), counted in debug builds. */
+static AND_UNUSED void *and_c_malloc(size_t n) {
+    void *p = malloc(n);
+    if (p != NULL) AND_COUNT(1);
+    return p;
+}
+
+static AND_UNUSED void *and_c_calloc(size_t n, size_t size) {
+    void *p = calloc(n, size);
+    if (p != NULL) AND_COUNT(1);
+    return p;
+}
+
+static AND_UNUSED void *and_c_realloc(void *old, size_t n) {
+    void *p = realloc(old, n);
+    if (old == NULL && p != NULL) AND_COUNT(1);
+    if (old != NULL && p == NULL && n == 0) AND_COUNT(-1);
+    return p;
+}
+
+static AND_UNUSED void and_c_free(void *p) {
+    if (p != NULL) AND_COUNT(-1);
+    free(p);
+}
+
+/* The assembler name of a C symbol (`_name` on Mach-O). */
+#define AND_XSTR(x) #x
+#define AND_STR(x) AND_XSTR(x)
+#define AND_SYM(name) AND_STR(__USER_LABEL_PREFIX__) name
+
 static AND_UNUSED void and_check_allocs(void) {
 #ifdef AND_COUNT_ALLOCS
     if (and_live_allocs != 0) {
-        fprintf(stderr, "internal compiler error: %ld allocations were not freed\n", and_live_allocs);
+        fprintf(stderr, "error: %ld heap allocations were not freed at exit (checked in debug builds)\n",
+                and_live_allocs);
         exit(102);
     }
 #endif

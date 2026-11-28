@@ -198,9 +198,17 @@ impl Analyzer<'_> {
                 Proj::Field(i) => s = self.show_field(&s, t, *i),
                 Proj::Index(..) => s = format!("{}[_]", s),
                 Proj::Deref if matches!(t, Ty::Ref(_)) => {}
+                Proj::Deref if matches!(t, Ty::Ptr(_)) => s = format!("(*{})", s),
                 Proj::Deref => s = format!("{}.get()", s),
             }
             t = self.p.proj_ty(t, pr);
+        }
+        // `*p` rather than `(*p)` when nothing follows the dereference.
+        if s.starts_with("(*")
+            && s.ends_with(')')
+            && s[1..].find(['(', ')']).is_some_and(|k| k + 2 == s.len())
+        {
+            s = s[1..s.len() - 1].to_string();
         }
         s
     }
@@ -349,18 +357,26 @@ impl Analyzer<'_> {
         if !place.is_fields_only() {
             let name = self.show_place(place);
             let through_box = place.path.iter().any(|p| matches!(p, Proj::Deref));
-            let through_ref = {
-                let (mut t, mut r) =
-                    (self.p.place_ty(self.f, &Place { root: place.root, path: Vec::new() }), false);
+            let (through_ref, through_ptr) = {
+                let (mut t, mut r, mut q) =
+                    (self.p.place_ty(self.f, &Place { root: place.root, path: Vec::new() }), false, false);
                 for pr in &place.path {
-                    if matches!((pr, t), (Proj::Deref, Ty::Ref(_))) {
-                        r = true;
+                    match (pr, t) {
+                        (Proj::Deref, Ty::Ref(_)) => r = true,
+                        (Proj::Deref, Ty::Ptr(_)) => q = true,
+                        _ => {}
                     }
                     t = self.p.proj_ty(t, pr);
                 }
-                r
+                (r, q)
             };
-            let (msg, help) = if through_ref {
+            let (msg, help) = if through_ptr {
+                (
+                    format!("cannot move out of `{}`, which is reached through a raw pointer", name),
+                    "move it out with `std.ptr.read(p)`, which leaves the memory to be overwritten"
+                        .to_string(),
+                )
+            } else if through_ref {
                 (
                     format!("cannot move out of `{}`, which is reached through a borrow", name),
                     "copy or `.clone()` the value, or borrow it where it is needed".to_string(),
@@ -721,6 +737,8 @@ impl Analyzer<'_> {
                 self.use_place(&place, span, false, false, s);
             }
             ExprKind::Temp(x) => self.expr_kind(x, s, false),
+            ExprKind::PtrCast(x) => self.expr(x, s, false),
+            ExprKind::SizeOf(..) => {}
             // The base of a field of a temporary is itself a temporary.
             // A field of an element or of what a temporary points to: only
             // the field is used.
@@ -739,6 +757,8 @@ impl Analyzer<'_> {
             ExprKind::Deref(base) => {
                 let what = if matches!(base.ty, Ty::Ref(_)) {
                     "a value reached through a borrow"
+                } else if matches!(base.ty, Ty::Ptr(_)) {
+                    "a value reached through a raw pointer (use `std.ptr.read`)"
                 } else {
                     "the contents of a temporary `Box`"
                 };

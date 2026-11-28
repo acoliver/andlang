@@ -1,0 +1,21 @@
+// spec: ffi.extern
+// since: v0.07
+// expect-error: E0910 at 14:21
+// expect-error: E0910 at 15:24
+// expect-error: E0910 at 16:28
+// expect-error: E0910 at 17:19
+// expect-error: E0910 at 18:8
+// expect-error: E0910 at 18:22
+// no-other-diagnostics
+// Foreign function signatures use FFI-safe types, by value (E0910).
+struct S { a: i32 }
+
+extern "C" {
+    fn takes_str(s: str) -> i32
+    fn takes_struct(s: S)
+    fn returns_string() -> String
+    fn by_mut(mut x: i32)
+    fn generic[T](x: T)
+}
+
+fn main() {}

@@ -99,6 +99,14 @@ impl FnChecker<'_, '_> {
         }
     }
 
+    /// The target of a `Deref` projection: a box, a borrow or a raw pointer.
+    pub(super) fn deref_target(&self, t: Ty) -> Option<Ty> {
+        match self.resolve(t) {
+            Ty::Ptr(r) => Some(self.g.refs[r as usize].0),
+            _ => self.pointee_of(t),
+        }
+    }
+
     /// A borrow read as the value it borrows (operands, formatting, and
     /// where the borrowed type is expected).
     pub(super) fn deref_value(&mut self, e: ir::Expr) -> ir::Expr {
@@ -141,6 +149,10 @@ impl FnChecker<'_, '_> {
     ) -> (ir::Expr, bool) {
         if self.resolve(e.ty) == Ty::String && self.resolve(expected) == Ty::Str {
             return (self.as_str(e), true);
+        }
+        let (e, converted) = self.coerce_pointer(e, expected, span);
+        if converted {
+            return (e, true);
         }
         let (at, et) = (self.resolve(e.ty), self.resolve(expected));
         // A place where a borrow of it is expected is borrowed ([own.ref]).
@@ -875,6 +887,11 @@ impl FnChecker<'_, '_> {
     /// `String.new()`, `String.from(s)`, `String.with_capacity(n)`,
     /// `Box.new(v)`, `Box.into_inner(b)`, `char.from_u32(v)`.
     pub(super) fn std_path_call(&mut self, path: &[&str], args: &[ast::Arg], span: Span) -> Option<ir::Expr> {
+        if path.first() == Some(&"std") && self.lookup("std").is_none() {
+            if let Some(e) = self.std_unsafe_path(path, args, span) {
+                return Some(e);
+            }
+        }
         let loc = self.loc(span);
         // (intrinsic, parameters with their modes, result type if known)
         type PathSig = (In, Vec<(ParamMode, Option<Ty>)>, Option<Ty>);
@@ -1001,9 +1018,16 @@ impl FnChecker<'_, '_> {
                 "truncate" => (In::StringTruncate, ParamMode::Mut, vec![USIZE], Ty::Unit),
                 "pop" => (In::StringPop, ParamMode::Mut, vec![], opt(self, Ty::Char)),
                 "clone" => (In::StringClone, ParamMode::Borrow, vec![], Ty::String),
+                "as_ptr" => {
+                    (In::AsPtr, ParamMode::Borrow, vec![], self.g.intern_ptr(Ty::Int(IntTy::U8), false))
+                }
                 _ => return self.str_method_on(recv, base, m, args, span, true),
             },
+            Ty::Str if m == "as_ptr" => {
+                (In::AsPtr, ParamMode::Borrow, vec![], self.g.intern_ptr(Ty::Int(IntTy::U8), false))
+            }
             Ty::Str => return self.str_method_on(recv, base, m, args, span, false),
+            Ty::Ptr(_) => self.ptr_sig(m, rt, name.span)?,
             Ty::Formatter => match m {
                 "write_str" => {
                     let fmt_error = match self.g.items.get("FmtError") {
@@ -1078,6 +1102,8 @@ impl FnChecker<'_, '_> {
                     "swap" => (In::SliceSwap, ParamMode::Mut, vec![USIZE, USIZE], Ty::Unit),
                     "reverse" => (In::SliceReverse, ParamMode::Mut, vec![], Ty::Unit),
                     "fill" => (In::SliceFill, ParamMode::Mut, vec![et], Ty::Unit),
+                    "as_ptr" => (In::AsPtr, ParamMode::Borrow, vec![], self.g.intern_ptr(et, false)),
+                    "as_mut_ptr" => (In::AsPtr, ParamMode::Mut, vec![], self.g.intern_ptr(et, true)),
                     _ => return None,
                 }
             }

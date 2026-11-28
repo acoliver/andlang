@@ -305,6 +305,9 @@ pub struct FnDecl {
     pub generics: Vec<GenericParam>,
     /// `unsafe fn` ([unsafe.ops]).
     pub unsafe_: bool,
+    /// Declared in an `extern "C"` block ([ffi.extern]); `safe`: `@safe`.
+    pub extern_c: bool,
+    pub safe: bool,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     /// `self`, `mut self` or `take self` as the first parameter.

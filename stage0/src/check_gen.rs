@@ -196,6 +196,11 @@ impl<'a> Globals<'a> {
                 let t = self.subst(t, map);
                 self.intern_ref(t, m)
             }
+            Ty::Ptr(r) => {
+                let (t, m) = self.refs[r as usize];
+                let t = self.subst(t, map);
+                self.intern_ptr(t, m)
+            }
             Ty::Fn(f) => {
                 let ft = self.fn_types[f as usize].clone();
                 let params = ft.params.iter().map(|&(m, t)| (m, self.subst(t, map))).collect();
@@ -234,7 +239,7 @@ impl<'a> Globals<'a> {
             Ty::Array(a) => self.has_params(self.arrays[a as usize].0),
             Ty::Slice(s) => self.has_params(self.slices[s as usize]),
             Ty::Boxed(b) => self.has_params(self.boxes[b as usize]),
-            Ty::Ref(r) => self.has_params(self.refs[r as usize].0),
+            Ty::Ref(r) | Ty::Ptr(r) => self.has_params(self.refs[r as usize].0),
             Ty::Fn(f) => {
                 let ft = &self.fn_types[f as usize];
                 self.has_params(ft.ret) || ft.params.iter().any(|&(_, t)| self.has_params(t))
@@ -342,7 +347,7 @@ impl<'a> Globals<'a> {
             (Ty::Boxed(a), Ty::Boxed(b)) => {
                 self.match_ty(self.boxes[a as usize], self.boxes[b as usize], params, out)
             }
-            (Ty::Ref(a), Ty::Ref(b)) => {
+            (Ty::Ref(a), Ty::Ref(b)) | (Ty::Ptr(a), Ty::Ptr(b)) => {
                 let ((x, m), (y, n)) = (self.refs[a as usize], self.refs[b as usize]);
                 m == n && self.match_ty(x, y, params, out)
             }
@@ -654,7 +659,7 @@ impl<'a> Globals<'a> {
             Ty::Array(a) => self.param_in(self.arrays[a as usize].0, p),
             Ty::Slice(s) => self.param_in(self.slices[s as usize], p),
             Ty::Boxed(b) => self.param_in(self.boxes[b as usize], p),
-            Ty::Ref(r) => self.param_in(self.refs[r as usize].0, p),
+            Ty::Ref(r) | Ty::Ptr(r) => self.param_in(self.refs[r as usize].0, p),
             Ty::Fn(f) => {
                 let ft = &self.fn_types[f as usize];
                 self.param_in(ft.ret, p) || ft.params.iter().any(|&(_, t)| self.param_in(t, p))
@@ -1637,7 +1642,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Ty::Array(a) => self.has_infer(self.g.arrays[a as usize].0),
             Ty::Slice(s) => self.has_infer(self.g.slices[s as usize]),
             Ty::Boxed(b) => self.has_infer(self.g.boxes[b as usize]),
-            Ty::Ref(r) => self.has_infer(self.g.refs[r as usize].0),
+            Ty::Ref(r) | Ty::Ptr(r) => self.has_infer(self.g.refs[r as usize].0),
             Ty::Fn(f) => {
                 let ft = self.g.fn_types[f as usize].clone();
                 self.has_infer(ft.ret) || ft.params.iter().any(|&(_, t)| self.has_infer(t))

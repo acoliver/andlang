@@ -49,6 +49,15 @@ pub fn sanitize(name: &str) -> String {
 /// `and_<pkg>_<module>_<len><Type>_<m>`: the length prefix starts with a
 /// digit, which no free function name does, so the two never collide.
 fn mangle(p: &Program, name: &str) -> String {
+    // A foreign function ([ffi.extern]). The C allocator goes through the
+    // runtime, which counts allocations in debug builds.
+    if let Some(c) = name.strip_prefix('@') {
+        return if matches!(c, "malloc" | "calloc" | "realloc" | "free") {
+            format!("and_c_{}", c)
+        } else {
+            format!("and_ext_{}", sanitize(c))
+        };
+    }
     let local = match name.split_once('.') {
         Some((ty, m)) => format!("{}{}_{}", ty.len(), sanitize(ty), sanitize(m)),
         None => sanitize(name),
@@ -174,7 +183,9 @@ fn c_type(p: &Program, t: Ty) -> Option<String> {
             }
         }),
         Ty::Fn(f) => Some(format!("{}_fn{}", prefix(p), f)),
-        Ty::Ref(r) => Some(format!("{} *", c_type(p, p.refs[r as usize].0).unwrap_or_else(|| "char".into()))),
+        Ty::Ref(r) | Ty::Ptr(r) => {
+            Some(format!("{} *", c_type(p, p.refs[r as usize].0).unwrap_or_else(|| "char".into())))
+        }
         Ty::Unit | Ty::Never => None,
         Ty::Param(_) | Ty::Infer(_) | Ty::Error => unreachable!("unresolved type reached the C emitter"),
     }
@@ -191,7 +202,7 @@ fn is_concrete(p: &Program, t: Ty) -> bool {
         Ty::Array(a) => is_concrete(p, p.arrays[a as usize].0),
         Ty::Slice(s) => is_concrete(p, p.slices[s as usize]),
         Ty::Boxed(b) => is_concrete(p, p.boxes[b as usize]),
-        Ty::Ref(r) => is_concrete(p, p.refs[r as usize].0),
+        Ty::Ref(r) | Ty::Ptr(r) => is_concrete(p, p.refs[r as usize].0),
         Ty::Fn(f) => {
             let ft = &p.fn_types[f as usize];
             is_concrete(p, ft.ret) && ft.params.iter().all(|&(_, t)| is_concrete(p, t))
@@ -2078,6 +2089,17 @@ impl<'a> FnEmitter<'a> {
             ExprKind::Closure { params, body, captures, locals } => {
                 self.closure(e, params, body, captures, *locals)
             }
+            ExprKind::PtrCast(x) => {
+                let v = v!(self.expr(x));
+                let ct = c_type(self.prog, e.ty).unwrap();
+                self.bind(e.ty, &format!("(({}){})", ct, v))
+            }
+            ExprKind::SizeOf(t, align) => Val::C(match (c_type(self.prog, *t), align) {
+                (Some(ct), false) => format!("((size_t)sizeof({}))", ct),
+                (Some(ct), true) => format!("((size_t)_Alignof({}))", ct),
+                (None, false) => "((size_t)0)".into(),
+                (None, true) => "((size_t)1)".into(),
+            }),
             ExprKind::AddrOf(pl, _) => {
                 if c_type(self.prog, self.prog.place_ty(self.func, pl)).is_none() {
                     return self.bind(e.ty, "(char *)\"\"");
@@ -2450,6 +2472,25 @@ impl<'a> FnEmitter<'a> {
     }
 
     fn intrinsic(&mut self, e: &Expr, f: In, args: &[CallArg]) -> Val {
+        if f == In::AsPtr {
+            // The data pointer of the receiver itself, not of a copy.
+            let ct = c_type(self.prog, e.ty).unwrap();
+            let ptr = match &args[0] {
+                CallArg::Borrow(recv) if matches!(recv.ty, Ty::Str | Ty::String) => {
+                    format!("{}.ptr", v!(self.expr(recv)))
+                }
+                CallArg::Borrow(recv) => match self.seq_view(recv) {
+                    Some((ptr, _)) => ptr,
+                    None => return Val::Never,
+                },
+                CallArg::Mut(pl, _) => {
+                    let (lv, t) = lv!(self.lvalue(pl));
+                    self.seq_parts(&lv, t).0
+                }
+                CallArg::Take(_) | CallArg::MutView(..) => unreachable!(),
+            };
+            return self.bind(e.ty, &format!("(({}){})", ct, ptr));
+        }
         let la = self.loc_args(e);
         // Sequence receivers are viewed in place.
         if matches!(f, In::SliceLen | In::SliceIsEmpty | In::SliceContains) {
@@ -2537,7 +2578,58 @@ impl<'a> FnEmitter<'a> {
             let none = me.opt(e.ty, None);
             me.bind(e.ty, &format!("{} ? {} : {}", ok, some, none))
         };
+        let pointee = |me: &Self, t: Ty| match t {
+            Ty::Ptr(r) => c_type(me.prog, me.prog.refs[r as usize].0),
+            _ => None,
+        };
         let c = match f {
+            In::PtrNull => format!("(({})NULL)", c_type(self.prog, e.ty).unwrap()),
+            In::PtrIsNull => format!("({} == NULL)", vs[0]),
+            In::PtrAdd | In::PtrOffset => format!("({} + {})", vs[0], vs[1]),
+            In::PtrAddrOf => vs[0].clone(),
+            In::PtrRead => {
+                if c_type(self.prog, e.ty).is_none() {
+                    return Val::Unit;
+                }
+                format!("*{}", vs[0])
+            }
+            In::PtrWrite => {
+                if pointee(self, recv_ty).is_some() {
+                    self.line(&format!("*{} = {};", vs[0], vs[1]));
+                }
+                return Val::Unit;
+            }
+            In::PtrCopy | In::PtrCopyNonoverlapping => {
+                if let Some(ct) = pointee(self, recv_ty) {
+                    let func = if f == In::PtrCopy { "memmove" } else { "memcpy" };
+                    self.line(&format!("{}({}, {}, {} * sizeof({}));", func, vs[1], vs[0], vs[2], ct));
+                }
+                return Val::Unit;
+            }
+            In::MemSwap => {
+                if let Some(ct) = c_type(self.prog, recv_ty) {
+                    let t = self.temp();
+                    self.line(&format!(
+                        "{{ {} {} = *{}; *{} = *{}; *{} = {}; }}",
+                        ct, t, vs[0], vs[0], vs[1], vs[1], t
+                    ));
+                }
+                return Val::Unit;
+            }
+            In::MemReplace => {
+                let Some(ct) = c_type(self.prog, recv_ty) else { return Val::Unit };
+                let t = self.temp();
+                self.line(&format!("{} {} = *{};", ct, t, vs[0]));
+                self.line(&format!("*{} = {};", vs[0], vs[1]));
+                return Val::C(t);
+            }
+            In::MemForget => {
+                if !vs[0].is_empty() {
+                    self.line(&format!("(void){};", vs[0]));
+                }
+                return Val::Unit;
+            }
+            In::AsPtr => unreachable!("handled above"),
             In::StringNew => "and_string_new()".to_string(),
             In::StringFrom => format!("and_string_from({})", vs[0]),
             In::StringWithCapacity => format!("and_string_with_capacity({})", vs[0]),
@@ -3200,6 +3292,27 @@ fn live_fns(p: &Program) -> Vec<bool> {
     live
 }
 
+/// The declaration of a foreign function, under a name that cannot clash
+/// with the C library's own declarations (which may differ in pointer
+/// types); the assembler label binds it to the C symbol ([ffi.extern]).
+fn extern_decl(p: &Program, f: &Function) -> Option<String> {
+    let sym = &f.name[1..];
+    if matches!(sym, "malloc" | "calloc" | "realloc" | "free") {
+        return None;
+    }
+    let ret = match f.ret {
+        Ty::Never => "AND_NORETURN void".to_string(),
+        t => c_type(p, t).unwrap_or_else(|| "void".into()),
+    };
+    let params: Vec<String> = f
+        .params
+        .iter()
+        .filter_map(|&id| c_type(p, f.locals[id].ty).map(|ct| format!("{} l{}", ct, id)))
+        .collect();
+    let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
+    Some(format!("extern {} {}({}) __asm__(AND_SYM(\"{}\"));", ret, mangle(p, &f.name), params, sym))
+}
+
 pub fn emit(p: &Program) -> String {
     let live = live_fns(p);
     let mut head = String::new();
@@ -3238,6 +3351,9 @@ pub fn emit(p: &Program) -> String {
     let lifted = RefCell::new(Lifted::default());
     let mut bodies = String::new();
     for f in p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f) {
+        if f.kind == crate::ir::FnKind::Extern {
+            continue;
+        }
         let mut fe = FnEmitter {
             prog: p,
             func: f,
@@ -3369,6 +3485,12 @@ pub fn emit(p: &Program) -> String {
             writeln!(out, "static AND_UNUSED void {}_drop{}({} *p);", prefix(p), i, c_type(p, t).unwrap());
     }
     for f in p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f) {
+        if f.kind == crate::ir::FnKind::Extern {
+            if let Some(d) = extern_decl(p, f) {
+                let _ = writeln!(out, "{}", d);
+            }
+            continue;
+        }
         let _ = writeln!(out, "{};", signature(p, f));
     }
     out.push_str(&lifted.protos);

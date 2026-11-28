@@ -245,3 +245,30 @@ struct Output { status: ExitStatus, stdout: String, stderr: String }
 `swap(mut a: T, mut b: T)`, `replace(mut place: T, take v: T) -> T`,
 `take_out(mut place: T) -> T where T: Default`, `forget(take v: T)`.
 `Option[T]` also has `take_out(mut self) -> T?`, which leaves `None`.
+`forget` gives up ownership without running the value's destructor.
+
+## `std.ptr`
+
+Raw pointer helpers ([unsafe.ptr]). Functions marked *unsafe* need an
+`unsafe` block (E0901).
+
+```andlang-api
+fn null[T]() -> *mut T                 // coerces to *T
+fn addr_of(x: T) -> *T                 // pointer to a place, no borrow
+fn addr_of_mut(mut x: T) -> *mut T
+unsafe fn read(p: *T) -> T             // moves the value out (bitwise)
+unsafe fn write(p: *mut T, take v: T)  // stores without destroying the old value
+unsafe fn copy(src: *T, dst: *mut T, count: usize)               // may overlap
+unsafe fn copy_nonoverlapping(src: *T, dst: *mut T, count: usize)
+```
+
+Methods of `*T` and `*mut T`: `is_null(self) -> bool`, and, unsafe,
+`add(self, n: usize) -> Self` and `offset(self, n: isize) -> Self` (in units
+of `T`). `xs.as_ptr()` / `xs.as_mut_ptr()` on arrays and slices, and
+`s.as_ptr() -> *u8` on `str` and `String`, give the data pointer.
+
+`*p` is a place: reading a copy value, assigning (`*p = v` destroys the old
+value first, like any assignment) and borrowing (`ref x = *p`) are allowed in
+`unsafe` code; moving a non-copy value out uses `std.ptr.read`. A `*mut T`
+coerces to `*T`; `as` converts between pointer types (safe) and between
+pointers and `usize`/`isize` (unsafe).
