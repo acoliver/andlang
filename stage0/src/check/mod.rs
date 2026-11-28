@@ -285,6 +285,9 @@ struct LocalInfo {
     kind: LocalKind,
     decl: Span,
     pattern: bool,
+    /// A temporary the checker introduced (a borrow held across an
+    /// assignment, a method call or a match); not a name the user wrote.
+    hidden: bool,
 }
 
 struct LoopCtx {

@@ -3,10 +3,12 @@
 
 /// A handle to a value in an `Arena[T]` (core/stdlib.md, [mem.arena]): the
 /// value's index and the arena's generation. It is a copy type, so it can
-/// be stored anywhere.
+/// be stored anywhere. `of` is always null: it records the element type,
+/// which a generic parameter must be used for ([gen.decl]).
 pub copy struct Id[T] {
     index: u32
     generation: u32
+    of: *mut T
 }
 
 impl[T] Id[T] {
@@ -26,7 +28,7 @@ impl[T] Eq for Id[T] {}
 
 impl[T] Clone for Id[T] {
     fn clone(self) -> Id[T] {
-        Id { index: self.index, generation: self.generation }
+        Id { index: self.index, generation: self.generation, of: self.of }
     }
 }
 
@@ -59,7 +61,7 @@ impl[T] Arena[T] {
     pub fn add(mut self, take v: T) -> Id[T] {
         const index = self.items.len()
         self.items.push(v)
-        Id { index: index as! u32, generation: self.generation }
+        Id { index: index as! u32, generation: self.generation, of: std.ptr.null[T]() }
     }
 
     fn check(self, id: Id[T]) -> usize {
@@ -123,6 +125,7 @@ impl[T] Iterator for ArenaIter[T] {
             return None
         }
         self.pos += 1
-        Some((Id { index: (self.pos - 1) as! u32, generation: self.generation }, self.items[self.pos - 1]))
+        const id = Id { index: (self.pos - 1) as! u32, generation: self.generation, of: std.ptr.null[T]() }
+        Some((id, self.items[self.pos - 1]))
     }
 }

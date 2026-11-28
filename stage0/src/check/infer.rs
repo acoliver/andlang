@@ -233,9 +233,24 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     pub(super) fn declare(&mut self, name: &str, decl: Span, ty: Ty, kind: LocalKind) -> LocalId {
         let id = self.locals.len();
-        self.locals.push(LocalInfo { name: name.to_string(), ty, kind, decl, pattern: false });
+        self.locals.push(LocalInfo { name: name.to_string(), ty, kind, decl, pattern: false, hidden: false });
         self.scopes.last_mut().unwrap().push(id);
         id
+    }
+
+    /// A hidden local holding the borrow `v`, and the statement that binds
+    /// it. It is in no scope: nothing can name it.
+    pub(super) fn hold(&mut self, v: ir::Expr, span: Span) -> (LocalId, ir::Stmt) {
+        let id = self.locals.len();
+        self.locals.push(LocalInfo {
+            name: "(recv)".to_string(),
+            ty: v.ty,
+            kind: LocalKind::Const,
+            decl: span,
+            pattern: false,
+            hidden: true,
+        });
+        (id, ir::Stmt::Let(id, Some(v)))
     }
 
     pub(super) fn unknown_name(&mut self, id: &ast::Ident) {

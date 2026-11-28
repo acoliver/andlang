@@ -825,10 +825,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let (mut v, held) = if matches!(v.kind, ir::ExprKind::Local(_)) {
             (v, None)
         } else {
-            let tmp = self.declare("(recv)", span, v.ty, LocalKind::Const);
-            self.scopes.last_mut().unwrap().pop();
-            let local = ir::Expr { kind: ir::ExprKind::Local(tmp), ty: v.ty, loc: v.loc };
-            (local, Some(ir::Stmt::Let(tmp, Some(v))))
+            let (ty, loc) = (v.ty, v.loc);
+            let (tmp, stmt) = self.hold(v, span);
+            (ir::Expr { kind: ir::ExprKind::Local(tmp), ty, loc }, Some(stmt))
         };
         while matches!(self.resolve(v.ty), Ty::Ref(_)) {
             v = self.deref_value(v);

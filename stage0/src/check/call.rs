@@ -332,9 +332,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             {
                 let Ty::Ref(r) = self.resolve(v.ty) else { unreachable!() };
                 let inner = self.g.refs[r as usize].0;
-                let tmp = self.declare("(recv)", base.span, v.ty, LocalKind::Const);
-                self.scopes.last_mut().unwrap().pop();
-                self.recv_let.push(ir::Stmt::Let(tmp, Some(v)));
+                let (tmp, stmt) = self.hold(v, base.span);
+                self.recv_let.push(stmt);
                 Recv::Place(ir::Place { root: ir::Root::Local(tmp), path: vec![ir::Proj::Deref] }, inner)
             }
             Recv::Value(v) if matches!(self.resolve(v.ty), Ty::Ref(_)) => {
@@ -577,7 +576,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     self.capture(l, true);
                     Recv::Place(p, t)
                 }
-                Recv::Place(p, t) if matches!(p.root, ir::Root::Local(l) if self.locals[l].name == "(recv)") => {
+                Recv::Place(p, t) if matches!(p.root, ir::Root::Local(l) if self.locals[l].hidden) => {
                     Recv::Place(p, t)
                 }
                 Recv::Place(..) => {

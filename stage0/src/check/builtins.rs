@@ -391,7 +391,7 @@ impl FnChecker<'_, '_> {
         let mut out = Vec::new();
         match (mode, recv) {
             // Reached through a hidden `mut ref` local (`arena[id].s`).
-            (ParamMode::Mut, Recv::Place(p, t)) if matches!(p.root, ir::Root::Local(l) if self.locals[l].name == "(recv)") =>
+            (ParamMode::Mut, Recv::Place(p, t)) if matches!(p.root, ir::Root::Local(l) if self.locals[l].hidden) =>
             {
                 let (mut p, mut t) = (p, t);
                 self.deref_place(&mut p, &mut t);

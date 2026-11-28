@@ -100,21 +100,29 @@ unchanged.
 
    Name resolution, inference and lowering still happen in one walk over
    each function. Separating them into passes is the remaining work.
-2. **Name-based special cases:**
-   - hidden temporaries are named `"(recv)"`;
-   - `Id` is copy because of its name;
+2. **Name-based special cases.** Already removed:
+   - hidden temporaries carry a `hidden` flag, not a magic name;
+   - `Id[T]` is copy because its fields are (a null `*mut T` marker uses
+     `T`, as [gen.decl] requires), not because of its name, and std
+     structs get no E0701 exemption.
+
+   Remaining:
    - the `index`/`index_mut` hooks are found by method name;
    - `std.mem.take_out` is routed to a prelude function by name;
-   - `List`'s layout is found as "the std struct named List".
+   - `List`'s layout is found as "the std struct named List";
+   - std traits (`Drop`, `Iterable`, `Display`, ...) are looked up by
+     name.
 
-   Each becomes a `LocalKind`, an attribute on the library item, or a
-   field in the IR.
+   Each remaining item becomes a `@lang("...")` marker in the library
+   source, read into a table of lang items.
 3. **`Option` and `Result` are built in.** Their methods are special-cased
    in the checker. They should be library enums like the others, with
    the `?` lowering referring to them through markers.
 4. **A borrow nested inside a pattern** has no IR form (`Pat::Deref`), so
    `Some(.Arr(x))` on a `ref Json?` is rejected.
-5. **Instances are re-checked** against concrete types rather than
+5. **Diagnostics in library code** are reported at the end of the user's
+   file, without the library's file name or source line.
+6. **Instances are re-checked** against concrete types rather than
    substituted. This is simple and gives good diagnostics, but it ties
    the checker to the emitter's needs. It will be revisited when the
    checker is split.

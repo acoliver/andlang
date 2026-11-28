@@ -446,13 +446,12 @@ impl<'a> Globals<'a> {
     pub(super) fn is_copy_with(&self, t: Ty, params_copy: bool) -> bool {
         let all = |args: &[Ty]| args.iter().all(|&a| self.is_copy_with(a, params_copy));
         match t {
-            // An instance of a `copy` generic type is copy if its arguments
-            // are ([own.copy]).
+            // An instance of a `copy` struct is copy if all its fields are
+            // ([own.copy], [items.struct]): `Pair[A, B]` if `A` and `B` are,
+            // `Id[T]` (whose fields are integers and a pointer) always.
             Ty::Struct(s) => {
                 let info = &self.structs[s as usize];
-                // The library's handles (`Id[T]`) are copy whatever `T` is.
-                let phantom = self.is_std(info.decl.name.span) && info.decl.name.name == "Id";
-                info.decl.copy && (phantom || info.generic.as_ref().is_none_or(|(_, a)| all(a)))
+                info.decl.copy && info.fields.iter().all(|f| self.is_copy_with(f.ty, params_copy))
             }
             Ty::Enum(e) => match &self.enums[e as usize].generic {
                 Some((ir::Generic::User(tpl), args)) => self.enums[*tpl as usize].copy && all(args),

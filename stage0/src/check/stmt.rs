@@ -297,9 +297,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         match t {
             Ty::Ref(r) if self.g.refs[r as usize].1 => {
                 let inner = self.g.refs[r as usize].0;
-                let tmp = self.declare("(recv)", span, v.ty, LocalKind::Const);
-                self.scopes.last_mut().unwrap().pop();
-                self.assign_lets.as_mut().unwrap().push(ir::Stmt::Let(tmp, Some(v)));
+                let (tmp, stmt) = self.hold(v, span);
+                self.assign_lets.as_mut().unwrap().push(stmt);
                 Some((ir::Place { root: ir::Root::Local(tmp), path: vec![ir::Proj::Deref] }, inner))
             }
             Ty::Error => None,
