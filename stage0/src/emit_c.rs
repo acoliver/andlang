@@ -61,7 +61,12 @@ fn prefix(p: &Program) -> String {
 }
 
 fn struct_c_name(p: &Program, s: u32) -> String {
-    let name = &p.structs[s as usize].name;
+    let def = &p.structs[s as usize];
+    let name = &def.name;
+    if def.instance {
+        // Instances are numbered: their names contain type arguments.
+        return format!("{}_struct{}", prefix(p), s);
+    }
     format!("{}_T{}{}", prefix(p), name.len(), sanitize(name))
 }
 
@@ -146,6 +151,7 @@ fn c_type(p: &Program, t: Ty) -> Option<String> {
         Ty::Str => Some("and_str".into()),
         Ty::Char => Some("uint32_t".into()),
         Ty::String => Some("and_string".into()),
+        Ty::Formatter => Some("and_out".into()),
         Ty::Struct(s) => Some(struct_c_name(p, s)),
         Ty::Tuple(t) => Some(format!("{}_tuple{}", prefix(p), t)),
         Ty::Array(a) => {
@@ -168,7 +174,7 @@ fn c_type(p: &Program, t: Ty) -> Option<String> {
             }
         }),
         Ty::Unit | Ty::Never => None,
-        Ty::Infer(_) | Ty::Error => unreachable!("unresolved type reached the C emitter"),
+        Ty::Param(_) | Ty::Infer(_) | Ty::Error => unreachable!("unresolved type reached the C emitter"),
     }
 }
 
@@ -176,7 +182,9 @@ fn c_type(p: &Program, t: Ty) -> Option<String> {
 /// the type tables created during inference may not).
 fn is_concrete(p: &Program, t: Ty) -> bool {
     match t {
-        Ty::Infer(_) | Ty::Error => false,
+        Ty::Param(_) | Ty::Infer(_) | Ty::Error => false,
+        Ty::Struct(s) if p.structs[s as usize].template => false,
+        Ty::Enum(e) if p.enums[e as usize].template => false,
         Ty::Tuple(id) => p.tuples[id as usize].iter().all(|&e| is_concrete(p, e)),
         Ty::Array(a) => is_concrete(p, p.arrays[a as usize].0),
         Ty::Slice(s) => is_concrete(p, p.slices[s as usize]),
@@ -417,6 +425,8 @@ enum Mode {
     Display,
     Debug,
     Spec(FmtSpec),
+    /// A user `fmt` function.
+    User(usize),
 }
 
 struct FnEmitter<'a> {
@@ -1176,6 +1186,7 @@ impl<'a> FnEmitter<'a> {
                 FmtPart::Value(x) => (x, Mode::Display),
                 FmtPart::Debug(x) => (x, Mode::Debug),
                 FmtPart::Spec(x, s) => (x, Mode::Spec(*s)),
+                FmtPart::User(x, f, _) => (x, Mode::User(*f)),
             };
             let v = match self.expr(x) {
                 Val::C(c) => c,
@@ -1189,6 +1200,14 @@ impl<'a> FnEmitter<'a> {
 
     fn write_values(&mut self, out: &str, values: Vec<(Ty, String, Mode)>) {
         for (ty, v, mode) in values {
+            if let Mode::User(f) = mode {
+                // `fmt(self, mut f: Formatter)`: the formatter by pointer.
+                let o = self.temp();
+                let name = mangle(self.prog, &self.prog.fns[f].name);
+                let arg = if c_type(self.prog, ty).is_some() { format!("{}, ", v) } else { String::new() };
+                self.line(&format!("{{ and_out {} = {}; (void){}({}&{}); }}", o, out, name, arg, o));
+                continue;
+            }
             let call = match (ty, mode) {
                 (_, Mode::Spec(s)) => {
                     let f = c_fmt(&s);
@@ -1226,6 +1245,20 @@ impl<'a> FnEmitter<'a> {
             };
             self.line(&call);
         }
+    }
+
+    /// A message with user `fmt` parts is formatted into a string first:
+    /// user code may panic, and the message is written whole or not at all
+    /// ([lex.literal.interp]). The string is the message's only part.
+    fn buffer_user_parts(&mut self, values: Vec<(Ty, String, Mode)>) -> Vec<(Ty, String, Mode)> {
+        if !values.iter().any(|(_, _, m)| matches!(m, Mode::User(_))) {
+            return values;
+        }
+        let t = self.temp();
+        self.line(&format!("and_string {} = and_string_new();", t));
+        self.write_values(&format!("((and_out){{0, &{}}})", t), values);
+        self.register_temp(TempDrop { val: t.clone(), ty: Ty::String, except: Except::None });
+        vec![(Ty::String, t, Mode::Display)]
     }
 
     fn loc_args(&self, e: &Expr) -> String {
@@ -1686,6 +1719,7 @@ impl<'a> FnEmitter<'a> {
                     (UnOp::Neg, _) => format!("and_neg_{}({}, {})", int_ty(e.ty).name(), v, self.loc_args(e)),
                     (UnOp::Not, _) => format!("!{}", v),
                     (UnOp::BitNot, _) => format!("({})~{}", c_int_type(int_ty(e.ty)), v),
+                    (UnOp::Deref, _) => unreachable!("raw pointers are not yet supported"),
                 };
                 self.bind(e.ty, &c)
             }
@@ -1876,6 +1910,7 @@ impl<'a> FnEmitter<'a> {
                 }
                 Val::Never
             }
+            ExprKind::GenericCall(..) => unreachable!("generic calls are only in templates"),
             ExprKind::Call(target, args) => {
                 let callee = &self.prog.fns[*target];
                 let mut cargs = Vec::new();
@@ -1920,6 +1955,7 @@ impl<'a> FnEmitter<'a> {
             ExprKind::Print(builtin, parts) => {
                 let Some(values) = self.eval_parts(parts) else { return Val::Never };
                 let stream = if builtin.to_stderr() { "AND_STDERR" } else { "AND_STDOUT" };
+                let values = self.buffer_user_parts(values);
                 if builtin.to_stderr() {
                     self.line("and_begin_stderr();");
                 }
@@ -1931,6 +1967,7 @@ impl<'a> FnEmitter<'a> {
             }
             ExprKind::Panic(parts) => {
                 let Some(values) = self.eval_parts(parts) else { return Val::Never };
+                let values = self.buffer_user_parts(values);
                 self.line("and_panic_begin();");
                 self.write_values("AND_STDERR", values);
                 self.line(&format!("and_panic_end({});", self.loc_args(e)));
@@ -2273,6 +2310,16 @@ impl<'a> FnEmitter<'a> {
                 format!("{} == 0x110000U ? {} : {}", c, none, some)
             }
             In::StringClone => format!("and_string_clone({})", vs[0]),
+            In::FormatterWriteStr => {
+                self.line(&format!("and_write_str(*{}, {});", vs[0], vs[1]));
+                let Ty::Enum(r) = e.ty else { unreachable!() };
+                let def = &self.prog.enums[r as usize];
+                format!(
+                    "({}){{ .tag = {} }}",
+                    c_type(self.prog, e.ty).unwrap(),
+                    c_int_literal(def.variants[0].tag, def.tag_ty)
+                )
+            }
             In::StartsWith => format!("and_str_starts_with({}, {})", vs[0], vs[1]),
             In::EndsWith => format!("and_str_ends_with({}, {})", vs[0], vs[1]),
             In::Contains => format!("and_str_contains({}, {})", vs[0], vs[1]),
@@ -2822,13 +2869,46 @@ fn main_error_write(err_ty: Ty, v: &str) -> String {
     }
 }
 
+/// The functions to emit: those reachable from `main` and the `Drop`
+/// implementations. Templates are never reachable: calls in emitted code
+/// go to instances.
+fn live_fns(p: &Program) -> Vec<bool> {
+    let mut live = vec![false; p.fns.len()];
+    let mut work = vec![p.main];
+    work.extend(p.structs.iter().filter_map(|s| s.drop_fn));
+    work.extend(p.enums.iter().filter_map(|e| e.drop_fn));
+    while let Some(i) = work.pop() {
+        if live[i] || p.fns[i].kind == crate::ir::FnKind::Template {
+            continue;
+        }
+        live[i] = true;
+        p.fns[i].body.for_each_expr(&mut |e| calls(e, &mut work));
+    }
+    fn calls(e: &Expr, out: &mut Vec<usize>) {
+        match &e.kind {
+            ExprKind::Call(t, _) => out.push(*t),
+            ExprKind::Print(_, parts) | ExprKind::Panic(parts) | ExprKind::Format(parts) => {
+                for p in parts {
+                    if let FmtPart::User(_, f, _) = p {
+                        out.push(*f);
+                    }
+                }
+            }
+            _ => {}
+        }
+        e.for_each_child(&mut |c| calls(c, out));
+    }
+    live
+}
+
 pub fn emit(p: &Program) -> String {
+    let live = live_fns(p);
     let mut head = String::new();
     let _ = writeln!(head, "static const char AND_FILE[] = {};", c_string(p.file_name.as_bytes()));
 
     // String constants, deduplicated in order of first use.
     let mut all = Vec::new();
-    for f in &p.fns {
+    for f in p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f) {
         collect_block_strings(&f.body, &mut all);
     }
     let mut strings: HashMap<String, usize> = HashMap::new();
@@ -2857,7 +2937,7 @@ pub fn emit(p: &Program) -> String {
 
     let glue = RefCell::new(Glue::default());
     let mut bodies = String::new();
-    for f in &p.fns {
+    for f in p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f) {
         let mut fe = FnEmitter {
             prog: p,
             func: f,
@@ -2948,7 +3028,7 @@ pub fn emit(p: &Program) -> String {
         let _ =
             writeln!(out, "static AND_UNUSED void {}_drop{}({} *p);", prefix(p), i, c_type(p, t).unwrap());
     }
-    for f in &p.fns {
+    for f in p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f) {
         let _ = writeln!(out, "{};", signature(p, f));
     }
     out.push('\n');

@@ -1,0 +1,67 @@
+// The standard prelude ([std.prelude]), compiled with every program by
+// stage0. User items with the same names shadow these.
+
+pub copy enum Ordering { Less, Equal, Greater }
+
+impl Ordering {
+    pub fn reverse(self) -> Ordering {
+        match self {
+            .Less => .Greater,
+            .Equal => .Equal,
+            .Greater => .Less,
+        }
+    }
+
+    pub fn is_lt(self) -> bool { self is .Less }
+    pub fn is_le(self) -> bool { !(self is .Greater) }
+    pub fn is_gt(self) -> bool { self is .Greater }
+    pub fn is_ge(self) -> bool { !(self is .Less) }
+    pub fn is_eq(self) -> bool { self is .Equal }
+    pub fn is_ne(self) -> bool { !(self is .Equal) }
+
+    /// `a.cmp(b).then(c.cmp(d))`: lexicographic comparison.
+    pub fn then(self, other: Ordering) -> Ordering {
+        match self {
+            .Equal => other,
+            _ => self,
+        }
+    }
+}
+
+/// The error of a `fmt` implementation ([trait.builtin]).
+pub copy struct FmtError
+
+pub trait Display {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError]
+}
+
+pub trait Debug {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError]
+}
+
+pub trait PartialEq {
+    fn eq(self, other: Self) -> bool
+    fn ne(self, other: Self) -> bool { !self.eq(other) }
+}
+
+pub trait Eq: PartialEq {}
+
+pub trait PartialOrd: PartialEq {
+    fn partial_cmp(self, other: Self) -> Ordering?
+    fn lt(self, other: Self) -> bool { self.partial_cmp(other) is Some(.Less) }
+    fn le(self, other: Self) -> bool { self.partial_cmp(other) is Some(.Less | .Equal) }
+    fn gt(self, other: Self) -> bool { self.partial_cmp(other) is Some(.Greater) }
+    fn ge(self, other: Self) -> bool { self.partial_cmp(other) is Some(.Greater | .Equal) }
+}
+
+pub trait Ord: Eq + PartialOrd {
+    fn cmp(self, other: Self) -> Ordering
+}
+
+pub trait Clone {
+    fn clone(self) -> Self
+}
+
+pub trait Default {
+    fn default() -> Self
+}

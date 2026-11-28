@@ -36,12 +36,36 @@ pub enum ItemKind {
     Impl(ImplDecl),
     Static(StaticDecl),
     Enum(EnumDecl),
+    Trait(TraitDecl),
+}
+
+/// A generic parameter and its bounds ([gen.decl]); bounds from a `where`
+/// clause are added to the parameter's own.
+#[derive(Debug, Clone)]
+pub struct GenericParam {
+    pub name: Ident,
+    pub bounds: Vec<TypeExpr>,
+}
+
+/// `trait Name[T]: Super { fn m(self); type Item }` ([trait.decl]).
+#[derive(Debug)]
+pub struct TraitDecl {
+    pub name: Ident,
+    pub generics: Vec<GenericParam>,
+    pub supers: Vec<TypeExpr>,
+    pub fns: Vec<FnDecl>,
+    /// Associated types with their bounds.
+    pub assoc: Vec<(Ident, Vec<TypeExpr>)>,
+    pub span: Span,
 }
 
 /// `[copy] enum Name[: Tag] { Variant, Variant(T, name: U), Variant = 3 }`
 /// ([items.enum]).
 #[derive(Debug)]
 pub struct EnumDecl {
+    pub generics: Vec<GenericParam>,
+    /// `@derive(...)` ([trait.derive]).
+    pub derives: Vec<Ident>,
     pub copy: bool,
     /// `scoped enum`: may hold borrows ([own.scoped]).
     pub scoped: bool,
@@ -70,6 +94,9 @@ pub struct VariantField {
 /// ([items.struct]).
 #[derive(Debug)]
 pub struct StructDecl {
+    pub generics: Vec<GenericParam>,
+    /// `@derive(...)` ([trait.derive]).
+    pub derives: Vec<Ident>,
     pub copy: bool,
     /// `scoped struct`: may hold borrows ([own.scoped]).
     pub scoped: bool,
@@ -98,9 +125,15 @@ pub struct FieldDecl {
 /// traits arrive in v0.07).
 #[derive(Debug)]
 pub struct ImplDecl {
-    pub ty: Ident,
-    pub trait_name: Option<Ident>,
+    pub generics: Vec<GenericParam>,
+    /// The implemented trait (`impl Trait for T`), or None for an inherent
+    /// impl.
+    pub trait_ref: Option<TypeExpr>,
+    pub self_ty: TypeExpr,
     pub fns: Vec<FnDecl>,
+    /// `type Item = T` ([trait.decl]).
+    pub assoc: Vec<(Ident, TypeExpr)>,
+    pub span: Span,
 }
 
 /// `static NAME: T = expr` ([items.static]).
@@ -229,6 +262,12 @@ pub enum TypeExpr {
     Ref(bool, Box<TypeExpr>, Span),
     /// `ref(static) T` ([own.ref.where]).
     StaticRef(Box<TypeExpr>, Span),
+    /// `fn(A, mut B) -> R` ([types.fn]).
+    Fn(Vec<(ParamMode, TypeExpr)>, Option<Box<TypeExpr>>, Span),
+    /// `*T` / `*mut T` ([types.ptr]).
+    Ptr(bool, Box<TypeExpr>, Span),
+    /// `Item = T` in the arguments of a bound (`Iterator[Item = T]`).
+    Assoc(Ident, Box<TypeExpr>, Span),
 }
 
 /// The length of an array type: a literal or the name of a constant (other
@@ -252,7 +291,10 @@ impl TypeExpr {
             | TypeExpr::Array(_, _, s)
             | TypeExpr::Slice(_, s)
             | TypeExpr::Ref(_, _, s)
-            | TypeExpr::StaticRef(_, s) => *s,
+            | TypeExpr::StaticRef(_, s)
+            | TypeExpr::Fn(_, _, s)
+            | TypeExpr::Ptr(_, _, s)
+            | TypeExpr::Assoc(_, _, s) => *s,
         }
     }
 }
@@ -260,6 +302,9 @@ impl TypeExpr {
 #[derive(Debug)]
 pub struct FnDecl {
     pub name: Ident,
+    pub generics: Vec<GenericParam>,
+    /// `unsafe fn` ([unsafe.ops]).
+    pub unsafe_: bool,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     /// `self`, `mut self` or `take self` as the first parameter.
@@ -267,6 +312,9 @@ pub struct FnDecl {
     pub body: Option<Block>,
     /// Span of the signature, from `fn` to the end of the return type.
     pub sig_span: Span,
+    /// `where` bounds on names that are not the function's own parameters
+    /// (in a method: the impl's parameters).
+    pub outer_bounds: Vec<GenericParam>,
 }
 
 #[derive(Debug)]
@@ -316,6 +364,8 @@ pub enum UnOp {
     Neg,
     Not,
     BitNot,
+    /// `*p`, dereferencing a raw pointer ([unsafe.ops]).
+    Deref,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -511,6 +561,27 @@ pub enum ExprKind {
     },
     /// `expr?`
     Try(Box<Expr>),
+    /// `x => e`, `(a, b: T) -> R => e` ([expr.closure]).
+    Closure {
+        params: Vec<ClosureParam>,
+        ret: Option<TypeExpr>,
+        body: Box<Expr>,
+    },
+    /// `a[b, c]`: explicit generic arguments (an index has one argument;
+    /// `a[b]` is `Index`, resolved by name resolution, [gen.explicit]).
+    Instantiate {
+        base: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    /// `unsafe { ... }` ([unsafe.ops]).
+    Unsafe(Block),
+}
+
+#[derive(Debug)]
+pub struct ClosureParam {
+    pub mode: ParamMode,
+    pub name: Ident,
+    pub ty: Option<TypeExpr>,
 }
 
 #[derive(Debug)]

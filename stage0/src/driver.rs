@@ -38,6 +38,9 @@ pub fn unit_name(path: &str) -> String {
     Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "main".into())
 }
 
+/// The standard prelude, compiled with every program ([std.prelude]).
+pub const PRELUDE: &str = concat!(include_str!("../std/prelude.and"), include_str!("../std/primitives.and"));
+
 pub struct Compiled {
     pub c_source: Option<String>,
     pub diags: Diagnostics,
@@ -51,11 +54,24 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
     if diags.has_errors() {
         return Compiled { c_source: None, diags };
     }
-    let (ast, pdiags) = parser::parse(tokens);
+    let (mut ast, pdiags) = parser::parse(tokens);
     diags.extend(pdiags);
     if syntax_only || diags.has_errors() {
         return Compiled { c_source: None, diags };
     }
+    // The prelude is parsed with spans after the user's text, and checked
+    // against a source that appends it, so the user's lines and columns
+    // are unchanged and spans tell user code from standard code.
+    let std_base = file.text.len() + 1;
+    let (mut ptoks, pl) = lexer::lex(PRELUDE);
+    for t in &mut ptoks {
+        t.span = Span::new(t.span.start + std_base, t.span.end + std_base);
+    }
+    let (prelude, pp) = parser::parse(ptoks);
+    assert!(!pl.has_errors() && !pp.has_errors(), "the prelude does not parse: {:?} {:?}", pl, pp);
+    ast.items.extend(prelude.items);
+    let combined = SourceFile::new(file.display_path.clone(), format!("{}\n{}", file.text, PRELUDE));
+    let file = &combined;
     let name = unit_name(&file.display_path);
     // Panic locations use the path relative to the package root; for a
     // single-file program the package root is the file's directory.
@@ -63,7 +79,7 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| file.display_path.clone());
-    let (mut program, cdiags) = check::check(&ast, file, &name, &name, &file_name);
+    let (mut program, cdiags) = check::check(&ast, file, &name, &name, &file_name, std_base);
     diags.extend(cdiags);
     if let Some(p) = &mut program {
         let fdiags = flow::check(p, file);

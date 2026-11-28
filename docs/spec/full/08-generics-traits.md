@@ -26,6 +26,11 @@ impl[K: Hash + Eq, V] Map[K, V] {
   instantiation. Using an operation not provided by the bounds is an error at
   the definition (E0702), never at instantiation. This is what makes
   per-function checking and separate compilation possible.
+- In generic code a type parameter is never a copy type ([own.copy]), even
+  if it is instantiated with one: a value of type `T` is moved, borrowed, or
+  duplicated with `.clone()` (bound `Clone`). So `fn first(self) -> A
+  { self.a }` is an error (E0530) in `impl[A, B] Pair[A, B]`; write `take
+  self`, or return `ref A`.
 
 ## 8.2 Explicit instantiation [gen.explicit] [core]
 

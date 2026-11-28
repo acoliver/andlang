@@ -1,0 +1,10 @@
+// spec: trait.impl
+// since: v0.07
+// expect-error: E0711 at 8:18
+// no-other-diagnostics
+// An impl must define every trait method without a default (E0711).
+struct S { x: i32 }
+
+impl Display for S {}
+
+fn main() {}

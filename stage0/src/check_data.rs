@@ -256,15 +256,29 @@ impl FnChecker<'_, '_> {
         let float = matches!(t, Ty::Float(_)) || class == Some(Class::Float);
         let any = matches!(t, Ty::Never | Ty::Error);
         let display = int || float || any || matches!(t, Ty::Bool | Ty::Str | Ty::String | Ty::Char);
+        // A user type or a generic parameter formats with its `Display`
+        // or `Debug` implementation ([trait.builtin]).
+        if !display && (spec.is_none() || spec == Some("?")) {
+            let tr = if spec.is_none() { super::gen::DISPLAY } else { super::gen::DEBUG };
+            if let Some(f) = self.user_fmt(t, tr) {
+                return Some(FmtPart::User(v, f, vec![t]));
+            }
+        }
         let Some(text) = spec else {
             if !display {
                 let msg = format!(
                     "`{}` does not implement `Display`, so it cannot be formatted with `{{}}`",
                     self.show(v.ty)
                 );
-                self.push(Diagnostic::error("E0703", span, msg).with_help(
-                    "format the fields instead, for example `{p.x}`; implementing `Display` arrives with traits (v0.07)",
-                ));
+                if matches!(t, Ty::Param(_)) {
+                    self.push(
+                        Diagnostic::error("E0702", span, msg).with_help("add the bound: `[T: Display]`"),
+                    );
+                } else {
+                    self.push(Diagnostic::error("E0703", span, msg).with_help(
+                        "implement `Display` for the type, or format its fields, for example `{p.x}`",
+                    ));
+                }
                 return None;
             }
             return Some(FmtPart::Value(v));
@@ -931,6 +945,17 @@ impl FnChecker<'_, '_> {
                 _ => return self.str_method_on(recv, base, m, args, span, true),
             },
             Ty::Str => return self.str_method_on(recv, base, m, args, span, false),
+            Ty::Formatter => match m {
+                "write_str" => {
+                    let fmt_error = match self.g.items.get("FmtError") {
+                        Some(Item::Struct(s)) => Ty::Struct(*s),
+                        _ => Ty::Error,
+                    };
+                    let r = self.g.instance(ir::Generic::Result, vec![Ty::Unit, fmt_error]);
+                    (In::FormatterWriteStr, ParamMode::Mut, vec![Ty::Str], r)
+                }
+                _ => return None,
+            },
             Ty::Char => match m {
                 "is_alphabetic" => (In::IsAlphabetic, ParamMode::Borrow, vec![], Ty::Bool),
                 "is_numeric" => (In::IsNumeric, ParamMode::Borrow, vec![], Ty::Bool),

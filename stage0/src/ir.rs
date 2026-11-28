@@ -167,12 +167,18 @@ pub enum Ty {
     Char,
     /// The owned, growable string ([types.string]).
     String,
+    /// `std.fmt.Formatter`, the sink a `fmt` implementation writes to
+    /// ([trait.builtin]); always borrowed.
+    Formatter,
     /// `[T; N]`: index into `Program::arrays`.
     Array(u32),
     /// `[T]`, a borrowed view: index into `Program::slices`.
     Slice(u32),
     /// `Box[T]`: index into `Program::boxes`.
     Boxed(u32),
+    /// A generic parameter ([gen.decl]); only in templates, which are not
+    /// emitted.
+    Param(u32),
     /// Inference variable; only present while a function is being checked.
     Infer(u32),
     /// Type of an expression that already produced an error; unifies with
@@ -189,6 +195,7 @@ impl Ty {
             Ty::Str => "str",
             Ty::Char => "char",
             Ty::String => "String",
+            Ty::Formatter => "Formatter",
             Ty::Array(_) => "array",
             Ty::Slice(_) => "slice",
             Ty::Boxed(_) => "Box",
@@ -198,6 +205,7 @@ impl Ty {
             Ty::Tuple(_) => "tuple",
             Ty::Enum(_) => "enum",
             Ty::Infer(_) => "_",
+            Ty::Param(_) => "type parameter",
             Ty::Error => "{error}",
         }
     }
@@ -207,6 +215,11 @@ impl Ty {
 #[derive(Debug)]
 pub struct StructDef {
     pub name: String,
+    /// A generic struct's definition (its fields mention parameters); only
+    /// its instances are emitted.
+    pub template: bool,
+    /// An instance of a generic struct.
+    pub instance: bool,
     pub copy: bool,
     /// `scoped struct` ([own.scoped]).
     pub scoped: bool,
@@ -233,12 +246,16 @@ pub enum Generic {
     Option,
     /// `enum Result[T, E] { Ok(T), Err(E) }`
     Result,
+    /// A user generic enum: its template (index into `enums`).
+    User(u32),
 }
 
 /// An enum ([items.enum]): a user enum or an `Option`/`Result` instance.
 #[derive(Debug)]
 pub struct EnumDef {
     pub name: String,
+    /// A generic enum's definition; only its instances are emitted.
+    pub template: bool,
     pub copy: bool,
     /// `scoped enum` ([own.scoped]).
     pub scoped: bool,
@@ -491,6 +508,10 @@ pub enum FmtPart {
     Debug(Expr),
     /// Formatted with a format specification ([std.fmt.spec]).
     Spec(Expr, FmtSpec),
+    /// Formatted by a user `Display.fmt` or `Debug.fmt` implementation:
+    /// the function, and (in a template, until resolved) the type
+    /// arguments of the trait method it stands for.
+    User(Expr, usize, Vec<Ty>),
 }
 
 /// `[[fill]align][sign][#][0][width][.precision][type]` ([std.fmt.spec]).
@@ -603,6 +624,8 @@ pub enum Intrinsic {
     // `Box`
     BoxNew,
     BoxIntoInner,
+    /// `f.write_str(s)` on a `Formatter`.
+    FormatterWriteStr,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -700,6 +723,9 @@ pub enum ExprKind {
     Block(Block),
     /// Call a user function (index into `Program::fns`).
     Call(usize, Vec<CallArg>),
+    /// A call of a generic function whose type arguments mention generic
+    /// parameters; only in templates.
+    GenericCall(usize, Vec<Ty>, Vec<CallArg>),
     /// A printing built-in with its (already formatted) pieces.
     Print(Builtin, Vec<FmtPart>),
     /// `std.process.exit(code)`.
@@ -770,8 +796,20 @@ pub struct Block {
     pub ty: Ty,
 }
 
+/// How a function relates to generics ([gen.compile]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FnKind {
+    Normal,
+    /// A generic function checked with opaque parameters; not emitted.
+    Template,
+    /// A generic function specialized to concrete types; its diagnostics
+    /// were reported by the template.
+    Instance,
+}
+
 #[derive(Debug)]
 pub struct Function {
+    pub kind: FnKind,
     pub name: String,
     /// Parameters, in order; each is a local.
     pub params: Vec<LocalId>,
@@ -812,7 +850,8 @@ impl Program {
             Ty::Tuple(t) => self.tuples[t as usize].iter().all(|&e| self.is_copy(e)),
             Ty::Enum(e) => self.enums[e as usize].copy,
             Ty::Array(a) => self.is_copy(self.arrays[a as usize].0),
-            Ty::String | Ty::Boxed(_) => false,
+            // Generic code treats a parameter as non-copy ([gen.decl]).
+            Ty::String | Ty::Boxed(_) | Ty::Param(_) => false,
             _ => true,
         }
     }
@@ -987,10 +1026,12 @@ pub fn mentions(e: &Expr, place: &Place) -> bool {
     }
     let direct = match &e.kind {
         ExprKind::Take(p) | ExprKind::Move(p) => p.overlaps(place),
-        ExprKind::Call(_, args) | ExprKind::Intrinsic(_, args) => args.iter().any(|a| match a {
-            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => p.overlaps(place),
-            _ => false,
-        }),
+        ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::Intrinsic(_, args) => {
+            args.iter().any(|a| match a {
+                CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => p.overlaps(place),
+                _ => false,
+            })
+        }
         ExprKind::ForEach { src: IterSrc::Elems(p, _), .. } => p.overlaps(place),
         ExprKind::If(_, t, el) => {
             block_mentions(t, place) || el.as_ref().is_some_and(|b| block_mentions(b, place))
@@ -1097,7 +1138,9 @@ impl Expr {
                 src.for_each_expr(f);
                 body.for_each_expr(f);
             }
-            K::Call(_, args) | K::Intrinsic(_, args) => args.iter().for_each(|a| a.for_each_expr(f)),
+            K::Call(_, args) | K::GenericCall(_, _, args) | K::Intrinsic(_, args) => {
+                args.iter().for_each(|a| a.for_each_expr(f))
+            }
             K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
                 parts.iter().for_each(|p| p.for_each_expr(f))
             }
@@ -1179,7 +1222,9 @@ impl Expr {
                 src.for_each_expr_mut(f);
                 body.for_each_expr_mut(f);
             }
-            K::Call(_, args) | K::Intrinsic(_, args) => args.iter_mut().for_each(|a| a.for_each_expr_mut(f)),
+            K::Call(_, args) | K::GenericCall(_, _, args) | K::Intrinsic(_, args) => {
+                args.iter_mut().for_each(|a| a.for_each_expr_mut(f))
+            }
             K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
                 parts.iter_mut().for_each(|p| p.for_each_expr_mut(f))
             }
@@ -1235,21 +1280,21 @@ impl FmtPart {
     pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
         match self {
             FmtPart::Text(_) => {}
-            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) => f(v),
+            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) | FmtPart::User(v, _, _) => f(v),
         }
     }
 
     pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
         match self {
             FmtPart::Text(_) => {}
-            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) => f(v),
+            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) | FmtPart::User(v, _, _) => f(v),
         }
     }
 
     pub fn expr(&self) -> Option<&Expr> {
         match self {
             FmtPart::Text(_) => None,
-            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) => Some(v),
+            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) | FmtPart::User(v, _, _) => Some(v),
         }
     }
 }

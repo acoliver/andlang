@@ -314,9 +314,50 @@ impl Parser {
 
     fn item(&mut self) -> PResult<Item> {
         let start = self.tok().span;
-        if self.tok().is_punct("@") {
-            return self.unsupported("attributes are");
+        let derives = self.attributes()?;
+        let mut item = self.item_inner(start)?;
+        if let Some((d, span)) = derives {
+            match &mut item.kind {
+                ItemKind::Struct(s) => s.derives = d,
+                ItemKind::Enum(e) => e.derives = d,
+                _ => {
+                    self.error("E0203", span, "`@derive` applies only to structs and enums");
+                    return Err(());
+                }
+            }
         }
+        Ok(item)
+    }
+
+    /// `@derive(A, B)` before an item ([trait.derive]); other attributes are
+    /// not yet supported. Returns the derived traits and the span of the
+    /// attribute.
+    fn attributes(&mut self) -> PResult<Option<(Vec<Ident>, Span)>> {
+        let mut derives: Option<(Vec<Ident>, Span)> = None;
+        while self.tok().is_punct("@") {
+            let at = self.bump().span;
+            let name = self.ident("an attribute name")?;
+            if name.name != "derive" {
+                let msg = format!("the attribute `@{}` is not yet supported by stage0", name.name);
+                self.error("E0200", at.to(name.span), &msg);
+                return Err(());
+            }
+            self.expect_punct("(")?;
+            let mut names = Vec::new();
+            while !self.tok().is_punct(")") {
+                names.push(self.ident("a trait name")?);
+                if !self.eat_punct(",") && !self.tok().is_punct(")") {
+                    return self.unexpected("`,` or `)`");
+                }
+            }
+            let close = self.bump().span;
+            let entry = derives.get_or_insert((Vec::new(), at.to(close)));
+            entry.0.extend(names);
+        }
+        Ok(derives)
+    }
+
+    fn item_inner(&mut self, start: Span) -> PResult<Item> {
         let vis = if self.tok().is_kw(Kw::Pub) {
             self.bump();
             Visibility::Pub
@@ -393,7 +434,10 @@ impl Parser {
                 let e = self.enum_decl(false, false)?;
                 Ok(Item { vis, kind: ItemKind::Enum(e), span: start.to(self.prev_span()) })
             }
-            TokenKind::Kw(Kw::Trait) => self.unsupported("traits are"),
+            TokenKind::Kw(Kw::Trait) => {
+                let t = self.trait_decl()?;
+                Ok(Item { vis, kind: ItemKind::Trait(t), span: start.to(self.prev_span()) })
+            }
             TokenKind::Kw(Kw::Const) => {
                 let c = self.const_decl()?;
                 Ok(Item { vis, kind: ItemKind::Const(c), span: start.to(self.prev_span()) })
@@ -406,9 +450,7 @@ impl Parser {
     fn fn_decl(&mut self) -> PResult<FnDecl> {
         let fn_span = self.bump().span; // fn
         let name = self.ident("a function name")?;
-        if self.tok().is_punct("[") {
-            return self.unsupported("generic functions are");
-        }
+        let mut generics = self.generics()?;
         self.expect_punct("(")?;
         let mut params = Vec::new();
         let mut self_param = None;
@@ -454,20 +496,39 @@ impl Parser {
         self.bump(); // )
         let ret = if self.eat_punct("->") { Some(self.type_expr()?) } else { None };
         let sig_span = fn_span.to(self.prev_span());
-        let t = self.tok();
-        if t.is_kw(Kw::Where) {
-            return self.unsupported("`where` clauses are");
-        }
+        let mut outer_bounds = Vec::new();
+        self.where_clause_outer(&mut generics, Some(&mut outer_bounds))?;
+        let t = self.tok().clone();
         if t.is_ident("requires") || t.is_ident("ensures") {
             return self.unsupported("contracts are");
         }
         if t.is_punct("{") {
             let body = self.block()?;
-            return Ok(FnDecl { name, params, ret, self_param, body: Some(body), sig_span });
+            return Ok(FnDecl {
+                name,
+                generics,
+                unsafe_: false,
+                params,
+                ret,
+                self_param,
+                body: Some(body),
+                sig_span,
+                outer_bounds,
+            });
         }
-        if t.is_punct(";") || t.nl_before || matches!(t.kind, TokenKind::Eof) {
+        if t.is_punct(";") || t.nl_before || t.is_punct("}") || matches!(t.kind, TokenKind::Eof) {
             self.eat_punct(";");
-            return Ok(FnDecl { name, params, ret, self_param, body: None, sig_span });
+            return Ok(FnDecl {
+                name,
+                generics,
+                unsafe_: false,
+                params,
+                ret,
+                self_param,
+                body: None,
+                sig_span,
+                outer_bounds,
+            });
         }
         self.unexpected("`{` to start the function body")
     }
@@ -476,12 +537,8 @@ impl Parser {
     fn struct_decl(&mut self, copy: bool, scoped: bool) -> PResult<StructDecl> {
         let kw = self.bump(); // struct
         let name = self.ident("a struct name")?;
-        if self.tok().is_punct("[") {
-            return self.unsupported("generic structs are");
-        }
-        if self.tok().is_kw(Kw::Where) {
-            return self.unsupported("`where` clauses are");
-        }
+        let mut generics = self.generics()?;
+        self.where_clause(&mut generics)?;
         let t = self.tok().clone();
         let kind = if t.is_punct("{") && !t.nl_before {
             self.bump();
@@ -532,20 +589,24 @@ impl Parser {
         if self.tok().is_ident("invariant") {
             return self.unsupported("struct invariants are");
         }
-        Ok(StructDecl { copy, scoped, name, kind, span: kw.span.to(self.prev_span()) })
+        Ok(StructDecl {
+            generics,
+            derives: Vec::new(),
+            copy,
+            scoped,
+            name,
+            kind,
+            span: kw.span.to(self.prev_span()),
+        })
     }
 
     /// [gram.item] `enum_decl`, after `copy`.
     fn enum_decl(&mut self, copy: bool, scoped: bool) -> PResult<EnumDecl> {
         let kw = self.bump(); // enum
         let name = self.ident("an enum name")?;
-        if self.tok().is_punct("[") {
-            return self.unsupported("generic enums are");
-        }
+        let mut generics = self.generics()?;
         let tag_ty = if self.eat_punct(":") { Some(self.type_expr()?) } else { None };
-        if self.tok().is_kw(Kw::Where) {
-            return self.unsupported("`where` clauses are");
-        }
+        self.where_clause(&mut generics)?;
         if !self.tok().is_punct("{") {
             return self.unexpected("`{` to start the enum body");
         }
@@ -605,36 +666,134 @@ impl Parser {
         if self.tok().is_ident("invariant") {
             return self.unsupported("enum invariants are");
         }
-        Ok(EnumDecl { copy, scoped, name, tag_ty, variants, span: kw.span.to(self.prev_span()) })
+        Ok(EnumDecl {
+            generics,
+            derives: Vec::new(),
+            copy,
+            scoped,
+            name,
+            tag_ty,
+            variants,
+            span: kw.span.to(self.prev_span()),
+        })
     }
 
-    /// [gram.item] `impl_block` (inherent impls only in stage0).
-    fn impl_decl(&mut self) -> PResult<ImplDecl> {
-        self.bump(); // impl
-        if self.tok().is_punct("[") {
-            return self.unsupported("generic impl blocks are");
+    /// `[T, U: Ord + Clone]` after a name ([gen.decl]).
+    fn generics(&mut self) -> PResult<Vec<GenericParam>> {
+        let mut out = Vec::new();
+        if !self.tok().is_punct("[") || self.tok().nl_before {
+            return Ok(out);
         }
-        let mut ty = match &self.tok().kind {
-            TokenKind::Ident(_) => self.ident("a type name")?,
-            _ => return self.unsupported("impl blocks for this kind of type are"),
-        };
-        let mut trait_name = None;
-        if self.tok().is_kw(Kw::For) {
-            if ty.name != "Drop" {
-                return self.unsupported("trait implementations other than `Drop` are");
+        self.bump();
+        while !self.tok().is_punct("]") {
+            if self.tok().is_kw(Kw::Comptime) {
+                return self.unsupported("`comptime` generic parameters are");
             }
+            let name = self.ident("a generic parameter name")?;
+            let bounds = if self.eat_punct(":") { self.bounds()? } else { Vec::new() };
+            out.push(GenericParam { name, bounds });
+            if !self.eat_punct(",") && !self.tok().is_punct("]") {
+                return self.unexpected("`,` or `]`");
+            }
+        }
+        let close = self.bump().span;
+        if out.is_empty() {
+            self.error("E0203", close, "expected at least one generic parameter");
+            return Err(());
+        }
+        Ok(out)
+    }
+
+    /// `A + B[X] + C`.
+    fn bounds(&mut self) -> PResult<Vec<TypeExpr>> {
+        let mut out = vec![self.type_expr()?];
+        while self.eat_punct("+") {
+            out.push(self.type_expr()?);
+        }
+        Ok(out)
+    }
+
+    /// `where T: A + B, U: C`: adds the bounds to the named parameters.
+    fn where_clause(&mut self, generics: &mut [GenericParam]) -> PResult<()> {
+        self.where_clause_outer(generics, None)
+    }
+
+    /// `outer`: where a function's bounds on other names go.
+    fn where_clause_outer(
+        &mut self,
+        generics: &mut [GenericParam],
+        mut outer: Option<&mut Vec<GenericParam>>,
+    ) -> PResult<()> {
+        if !self.tok().is_kw(Kw::Where) {
+            return Ok(());
+        }
+        self.bump();
+        loop {
+            let name = self.ident("a generic parameter name")?;
+            self.expect_punct(":")?;
+            let bounds = self.bounds()?;
+            match generics.iter_mut().find(|g| g.name.name == name.name) {
+                Some(g) => g.bounds.extend(bounds),
+                None if outer.is_some() => outer.as_mut().unwrap().push(GenericParam { name, bounds }),
+                None => {
+                    let msg = format!("`{}` is not a generic parameter of this item", name.name);
+                    self.error("E0305", name.span, &msg);
+                    return Err(());
+                }
+            }
+            if !self.eat_punct(",") {
+                return Ok(());
+            }
+            if self.tok().is_punct("{") {
+                return Ok(());
+            }
+        }
+    }
+
+    /// After `impl`, whether `[...]` is the self type (a slice) rather than
+    /// generic parameters ([gram.ambiguity]).
+    fn impl_bracket_is_self_type(&self) -> bool {
+        let mut depth = 0usize;
+        let mut i = self.pos;
+        while i < self.toks.len() {
+            match &self.toks[i].kind {
+                TokenKind::Punct("[") => depth += 1,
+                TokenKind::Punct("]") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self
+                            .toks
+                            .get(i + 1)
+                            .is_some_and(|t| t.is_punct("{") || t.is_kw(Kw::For) || t.is_kw(Kw::Where));
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// [gram.item] `impl_block`: `impl[T: B] Trait[A] for Type[T] where ... { ... }`.
+    fn impl_decl(&mut self) -> PResult<ImplDecl> {
+        let kw = self.bump(); // impl
+        let mut generics = if self.tok().is_punct("[") && !self.impl_bracket_is_self_type() {
+            self.generics()?
+        } else {
+            Vec::new()
+        };
+        let first = self.type_expr()?;
+        let (trait_ref, self_ty) = if self.tok().is_kw(Kw::For) {
             self.bump();
-            trait_name = Some(ty);
-            ty = match &self.tok().kind {
-                TokenKind::Ident(_) => self.ident("a type name")?,
-                _ => return self.unsupported("impl blocks for this kind of type are"),
-            };
-        }
-        if self.tok().is_punct(".") || self.tok().is_punct("[") {
-            return self.unsupported("impl blocks for this kind of type are");
-        }
+            (Some(first), self.type_expr()?)
+        } else {
+            (None, first)
+        };
+        self.where_clause(&mut generics)?;
         self.expect_punct("{")?;
         let mut fns = Vec::new();
+        let mut assoc = Vec::new();
         loop {
             let t = self.tok().clone();
             match &t.kind {
@@ -647,8 +806,21 @@ impl Parser {
                     self.bump();
                 }
                 TokenKind::Kw(Kw::Fn) => fns.push(self.fn_decl()?),
-                TokenKind::Kw(Kw::Type) => return self.unsupported("associated types are"),
+                TokenKind::Kw(Kw::Type) => {
+                    self.bump();
+                    let name = self.ident("an associated type name")?;
+                    self.expect_punct("=")?;
+                    let ty = self.type_expr()?;
+                    self.end_of_statement()?;
+                    assoc.push((name, ty));
+                }
                 TokenKind::Kw(Kw::Const) => return self.unsupported("associated constants are"),
+                TokenKind::Kw(Kw::Unsafe) if self.nth(1).is_kw(Kw::Fn) => {
+                    self.bump();
+                    let mut f = self.fn_decl()?;
+                    f.unsafe_ = true;
+                    fns.push(f);
+                }
                 TokenKind::Kw(k @ (Kw::Comptime | Kw::Unsafe | Kw::Extern)) => {
                     return self.unsupported(&format!("`{}` functions are", k.as_str()))
                 }
@@ -656,7 +828,43 @@ impl Parser {
                 _ => return self.unexpected("`fn` or `}` in an impl block"),
             }
         }
-        Ok(ImplDecl { ty, trait_name, fns })
+        Ok(ImplDecl { generics, trait_ref, self_ty, fns, assoc, span: kw.span.to(self.prev_span()) })
+    }
+
+    /// [gram.item] `trait_decl` ([trait.decl]).
+    fn trait_decl(&mut self) -> PResult<TraitDecl> {
+        let kw = self.bump(); // trait
+        let name = self.ident("a trait name")?;
+        let mut generics = self.generics()?;
+        let supers = if self.eat_punct(":") { self.bounds()? } else { Vec::new() };
+        self.where_clause(&mut generics)?;
+        self.expect_punct("{")?;
+        let mut fns = Vec::new();
+        let mut assoc = Vec::new();
+        loop {
+            let t = self.tok().clone();
+            match &t.kind {
+                TokenKind::Punct("}") => {
+                    self.bump();
+                    break;
+                }
+                TokenKind::Kw(Kw::Fn) => fns.push(self.fn_decl()?),
+                TokenKind::Kw(Kw::Type) => {
+                    self.bump();
+                    let n = self.ident("an associated type name")?;
+                    let bounds = if self.eat_punct(":") { self.bounds()? } else { Vec::new() };
+                    self.end_of_statement()?;
+                    assoc.push((n, bounds));
+                }
+                TokenKind::Kw(Kw::Const) => return self.unsupported("associated constants are"),
+                TokenKind::Punct("@") => return self.unsupported("attributes are"),
+                TokenKind::Kw(Kw::Unsafe | Kw::Comptime) => {
+                    return self.unsupported("`unsafe` and `comptime` trait methods are")
+                }
+                _ => return self.unexpected("`fn`, `type` or `}` in a trait"),
+            }
+        }
+        Ok(TraitDecl { name, generics, supers, fns, assoc, span: kw.span.to(self.prev_span()) })
     }
 
     /// `static NAME: T = expr` ([items.static]).
@@ -720,7 +928,15 @@ impl Parser {
                     self.bump();
                     let mut args = Vec::new();
                     while !self.tok().is_punct("]") {
-                        args.push(self.type_expr()?);
+                        if matches!(self.tok().kind, TokenKind::Ident(_)) && self.nth(1).is_punct("=") {
+                            let n = self.ident("an associated type name")?;
+                            self.bump(); // =
+                            let t = self.type_expr()?;
+                            let span = n.span.to(t.span());
+                            args.push(TypeExpr::Assoc(n, Box::new(t), span));
+                        } else {
+                            args.push(self.type_expr()?);
+                        }
                         if !self.eat_punct(",") && !self.tok().is_punct("]") {
                             return self.unexpected("`,` or `]`");
                         }
@@ -791,8 +1007,40 @@ impl Parser {
                 let close = self.expect_punct("]")?;
                 Ok(TypeExpr::Slice(Box::new(elem), open.to(close)))
             }
-            TokenKind::Punct("*") => self.unsupported("raw pointer types are"),
-            TokenKind::Kw(Kw::Fn) => self.unsupported("function types are"),
+            TokenKind::Punct("*") => {
+                let star = self.bump().span;
+                let mutable = self.tok().is_kw(Kw::Mut);
+                if mutable {
+                    self.bump();
+                }
+                let inner = self.base_type()?;
+                let span = star.to(inner.span());
+                Ok(TypeExpr::Ptr(mutable, Box::new(inner), span))
+            }
+            TokenKind::Kw(Kw::Fn) => {
+                let kw = self.bump().span;
+                self.expect_punct("(")?;
+                let mut params = Vec::new();
+                while !self.tok().is_punct(")") {
+                    let mode = if self.tok().is_kw(Kw::Mut) {
+                        self.bump();
+                        ParamMode::Mut
+                    } else if self.tok().is_kw(Kw::Take) {
+                        self.bump();
+                        ParamMode::Take
+                    } else {
+                        ParamMode::Borrow
+                    };
+                    params.push((mode, self.type_expr()?));
+                    if !self.eat_punct(",") && !self.tok().is_punct(")") {
+                        return self.unexpected("`,` or `)`");
+                    }
+                }
+                let close = self.bump().span;
+                let ret = if self.eat_punct("->") { Some(Box::new(self.type_expr()?)) } else { None };
+                let end = ret.as_ref().map(|r| r.span()).unwrap_or(close);
+                Ok(TypeExpr::Fn(params, ret, kw.to(end)))
+            }
             TokenKind::Kw(Kw::Ref) | TokenKind::Kw(Kw::Mut)
                 if t.is_kw(Kw::Ref) || self.nth(1).is_kw(Kw::Ref) =>
             {
@@ -1267,7 +1515,8 @@ impl Parser {
             TokenKind::Kw(Kw::Take) if self.nth(2).is_punct("=>") => {
                 return self.unsupported("`take` closures are");
             }
-            TokenKind::Ident(_) if self.nth(1).is_punct("=>") => return self.unsupported("closures are"),
+            TokenKind::Ident(_) if self.nth(1).is_punct("=>") => return self.closure(),
+            TokenKind::Punct("(") if self.parens_then_arrow(self.pos + 1) => return self.closure(),
             TokenKind::Punct(op @ (".." | "..=")) => {
                 let inclusive = *op == "..=";
                 self.bump();
@@ -1576,7 +1825,7 @@ impl Parser {
             TokenKind::Punct("-") => UnOp::Neg,
             TokenKind::Punct("!") => UnOp::Not,
             TokenKind::Punct("~") => UnOp::BitNot,
-            TokenKind::Punct("*") => return self.unsupported("pointer dereference is"),
+            TokenKind::Punct("*") => UnOp::Deref,
             TokenKind::Kw(Kw::Take) => {
                 self.bump();
                 let operand = self.unary()?;
@@ -1646,7 +1895,20 @@ impl Parser {
                     // `Map[K, V]`: explicit generic arguments, the other
                     // reading of the index-or-instantiate node ([gram.ambiguity]).
                     if self.tok().is_punct(",") {
-                        return self.unsupported("explicit generic arguments are");
+                        let mut args = vec![index];
+                        self.with_no_struct(false, |p| {
+                            while p.eat_punct(",") {
+                                if p.tok().is_punct("]") {
+                                    break;
+                                }
+                                args.push(p.expr_no_assign()?);
+                            }
+                            Ok(())
+                        })?;
+                        let close = self.expect_punct("]")?;
+                        let span = e.span.to(close);
+                        e = Expr { kind: ExprKind::Instantiate { base: Box::new(e), args }, span };
+                        continue;
                     }
                     let close = self.expect_punct("]")?;
                     let span = e.span.to(close);
@@ -1946,12 +2208,6 @@ impl Parser {
                     let close = self.bump().span;
                     return Ok(Expr { kind: ExprKind::Unit, span: t.span.to(close) });
                 }
-                if matches!(self.tok().kind, TokenKind::Ident(_))
-                    && (self.nth(1).is_punct(",") || self.nth(1).is_punct(")"))
-                    && self.closure_after_parens()
-                {
-                    return self.unsupported("closures are");
-                }
                 let inner = self.with_no_struct(false, |p| p.expr_no_assign())?;
                 if self.tok().is_punct(",") {
                     let mut elems = vec![inner];
@@ -1997,7 +2253,13 @@ impl Parser {
             TokenKind::Kw(Kw::Match) => self.match_expr(),
             TokenKind::Kw(Kw::Loop | Kw::While | Kw::For) => self.block_like(),
             TokenKind::Kw(Kw::Return | Kw::Break | Kw::Continue) => self.jump(),
-            TokenKind::Kw(Kw::Unsafe) => self.unsupported("`unsafe` blocks are"),
+            TokenKind::Kw(Kw::Unsafe) if self.nth(1).is_punct("{") => {
+                self.bump();
+                let b = self.block()?;
+                let span = t.span.to(b.span);
+                Ok(Expr { kind: ExprKind::Unsafe(b), span })
+            }
+            TokenKind::Kw(Kw::Unsafe) => self.unexpected("`{` after `unsafe`"),
             TokenKind::Kw(Kw::Comptime) => self.unsupported("`comptime` is"),
             TokenKind::Kw(Kw::Asm) => self.unsupported("inline assembly is"),
             TokenKind::Kw(Kw::SelfValue | Kw::SelfType) => {
@@ -2046,9 +2308,45 @@ impl Parser {
     /// After `(` with an identifier next: scans to the matching `)` and
     /// reports whether `=>` follows (a closure parameter list,
     /// [gram.ambiguity]).
-    fn closure_after_parens(&self) -> bool {
+    /// A closure: `x => e` or `(a, mut b: T) -> R => e` ([expr.closure]).
+    fn closure(&mut self) -> PResult<Expr> {
+        let start = self.tok().span;
+        let mut params = Vec::new();
+        if self.eat_punct("(") {
+            while !self.tok().is_punct(")") {
+                let mode = if self.tok().is_kw(Kw::Mut) {
+                    self.bump();
+                    ParamMode::Mut
+                } else if self.tok().is_kw(Kw::Take) {
+                    self.bump();
+                    ParamMode::Take
+                } else {
+                    ParamMode::Borrow
+                };
+                let name = self.ident("a closure parameter")?;
+                let ty = if self.eat_punct(":") { Some(self.type_expr()?) } else { None };
+                params.push(ClosureParam { mode, name, ty });
+                if !self.eat_punct(",") && !self.tok().is_punct(")") {
+                    return self.unexpected("`,` or `)`");
+                }
+            }
+            self.bump();
+        } else {
+            let name = self.ident("a closure parameter")?;
+            params.push(ClosureParam { mode: ParamMode::Borrow, name, ty: None });
+        }
+        let ret = if self.eat_punct("->") { Some(self.type_expr()?) } else { None };
+        self.expect_punct("=>")?;
+        let body = self.with_no_struct(false, |p| p.expr_no_assign())?;
+        let span = start.to(body.span);
+        Ok(Expr { kind: ExprKind::Closure { params, ret, body: Box::new(body) }, span })
+    }
+
+    /// Whether the parenthesized list whose contents start at token `i` is
+    /// followed by `=>` or `->` (a closure parameter list).
+    fn parens_then_arrow(&self, start: usize) -> bool {
         let mut depth = 1usize;
-        let mut i = self.pos;
+        let mut i = start;
         while i < self.toks.len() {
             match &self.toks[i].kind {
                 TokenKind::Punct("(") => depth += 1,
@@ -2203,7 +2501,7 @@ mod tests {
     #[test]
     fn unsupported_is_reported_once_and_recovered() {
         let (f, codes) =
-            parse_src("fn main() {\n    const x = *p\n    println(\"ok\")\n}\ntrait T {}\nfn other() {}\n");
+            parse_src("fn main() {\n    lock m { }\n    println(\"ok\")\n}\ntype A = i32\nfn other() {}\n");
         assert_eq!(codes, vec!["E0200", "E0200"]);
         assert_eq!(f.items.len(), 2);
     }

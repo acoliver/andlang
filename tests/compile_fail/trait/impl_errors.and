@@ -1,0 +1,42 @@
+// spec: trait.impl, gen.decl
+// since: v0.07
+// expect-error: E0711 at 19:16
+// expect-error: E0712 at 23:8
+// expect-error: E0714 at 30:16
+// expect-error: E0701 at 34:9
+// expect-error: E0710 at 38:6
+// no-other-diagnostics
+// Impl rules: missing methods, methods not in the trait, overlapping impls,
+// unused impl parameters, inherent impls of foreign types.
+trait Named {
+    fn name(self) -> str
+    fn shout(self) -> str { "!" }
+}
+
+struct A { x: i32 }
+struct B[T] { t: T }
+
+impl Named for A {}                                 // E0711 missing `name`
+
+impl Named for i32 {
+    fn name(self) -> str { "i32" }
+    fn whisper(self) -> str { "." }                 // E0712 not in the trait
+}
+
+impl[T] Named for B[T] {
+    fn name(self) -> str { "b" }
+}
+
+impl Named for B[i64] {                             // E0714 overlaps B[T]
+    fn name(self) -> str { "b64" }
+}
+
+impl[T, U] B[T] {                                   // E0701 U unused
+    fn get(take self) -> T { self.t }
+}
+
+impl i64 {                                          // E0710 foreign type
+    fn twice(self) -> i64 { self * 2 }
+}
+
+fn main() {}

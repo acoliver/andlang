@@ -78,16 +78,20 @@ fn join(a: &State, b: &State) -> State {
 
 pub fn check(p: &mut Program, src: &SourceFile) -> Diagnostics {
     let mut diags = Diagnostics::default();
+    // An instance repeats its template's checks: its diagnostics would be
+    // duplicates. It is still analyzed, for the moves it makes.
+    let mut discarded = Diagnostics::default();
     for i in 0..p.fns.len() {
         let empty = Block { stmts: Vec::new(), tail: None, ty: Ty::Unit };
         let mut body = std::mem::replace(&mut p.fns[i].body, empty);
         {
             let f = &p.fns[i];
+            let out = if f.kind == crate::ir::FnKind::Instance { &mut discarded } else { &mut diags };
             let mut a = Analyzer {
                 p,
                 f,
                 src,
-                diags: &mut diags,
+                diags: out,
                 quiet: 0,
                 reported: vec![false; f.locals.len()],
                 reported_static: vec![false; p.statics.len()],
@@ -684,7 +688,7 @@ impl Analyzer<'_> {
                 *s = join(&ts, s);
             }
             ExprKind::Block(b) => self.block(b, s, true),
-            ExprKind::Call(_, args) => self.args(args, s),
+            ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) => self.args(args, s),
             ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
                 for p in parts {
                     p.for_each_expr_mut(&mut |v| self.expr(v, s, false));

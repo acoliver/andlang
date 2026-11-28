@@ -1,0 +1,1314 @@
+//! Generics and traits for the checker ([gen.decl], [trait.decl],
+//! [trait.impl]): generic parameters, the trait and impl tables, instances
+//! of generic items, trait method lookup and bound checks.
+//!
+//! Stage0 specializes generics per concrete type ([gen.compile]). A generic
+//! function's body is checked once with its parameters as opaque types
+//! (`Ty::Param`), which admit only the operations their bounds provide
+//! (E0702). That check reports the diagnostics, and its IR is a template
+//! that is never emitted. Each instance is checked again from the AST with
+//! the parameters replaced by concrete types; those checks cannot fail
+//! where the template passed, so they report nothing, and their IR is what
+//! code generation sees.
+
+use super::*;
+
+pub(super) struct ParamInfo {
+    pub name: String,
+    pub bounds: Vec<Bound>,
+}
+
+/// `Trait` or `Trait[A, B]` as a bound or an implemented trait.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Bound {
+    pub trait_id: u32,
+    pub args: Vec<Ty>,
+}
+
+pub(super) struct TraitInfo<'a> {
+    pub decl: &'a ast::TraitDecl,
+    /// `Self`, a parameter bounded by the trait itself.
+    pub self_param: u32,
+    /// The trait's own generic parameters.
+    pub params: Vec<u32>,
+    pub supers: Vec<Bound>,
+    /// Methods in declaration order: name and function (with a body for a
+    /// default method).
+    pub methods: Vec<(String, usize)>,
+}
+
+pub(super) struct ImplInfo {
+    pub params: Vec<u32>,
+    pub trait_: Option<Bound>,
+    /// The implementing type; may mention `params`.
+    pub self_ty: Ty,
+    pub methods: HashMap<String, usize>,
+}
+
+/// Built-in traits the compiler knows by name ([trait.builtin]).
+pub(super) const DISPLAY: &str = "Display";
+pub(super) const DEBUG: &str = "Debug";
+
+impl<'a> Globals<'a> {
+    pub(super) fn is_std(&self, span: Span) -> bool {
+        span.start >= self.std_base
+    }
+
+    /// Creates the parameters of a generic item (bounds are resolved later,
+    /// once every trait is known).
+    pub(super) fn new_params(&mut self, gs: &[ast::GenericParam]) -> Vec<u32> {
+        let mut out = Vec::new();
+        for g in gs {
+            if out.iter().any(|&p: &u32| self.params[p as usize].name == g.name.name) {
+                self.diags.push(Diagnostic::error(
+                    "E0301",
+                    g.name.span,
+                    format!("the generic parameter `{}` is declared more than once", g.name.name),
+                ));
+                continue;
+            }
+            self.params.push(ParamInfo { name: g.name.name.clone(), bounds: Vec::new() });
+            out.push(self.params.len() as u32 - 1);
+        }
+        out
+    }
+
+    /// Resolves the bounds of parameters created by `new_params` for `gs`.
+    /// The parameters must be in scope (`env`).
+    pub(super) fn resolve_bounds(&mut self, params: &[u32], gs: &[ast::GenericParam]) {
+        for (&p, g) in params.iter().zip(gs) {
+            let mut bounds = Vec::new();
+            for b in &g.bounds {
+                if let Some(b) = self.resolve_bound(b) {
+                    bounds.push(b);
+                }
+            }
+            self.params[p as usize].bounds = bounds;
+        }
+    }
+
+    /// `Ord`, `PartialEq[T]`: a trait reference.
+    pub(super) fn resolve_bound(&mut self, t: &ast::TypeExpr) -> Option<Bound> {
+        let (path, args, span) = match t {
+            ast::TypeExpr::Path(p, s) => (p, &[][..], *s),
+            ast::TypeExpr::Generic(p, a, s) => (p, &a[..], *s),
+            other => {
+                self.diags.push(Diagnostic::error("E0401", other.span(), "expected a trait"));
+                return None;
+            }
+        };
+        let name = path.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(".");
+        let tid = match self.items.get(&name) {
+            Some(Item::Trait(t)) => *t,
+            Some(_) => {
+                self.diags.push(Diagnostic::error("E0401", span, format!("`{}` is not a trait", name)));
+                return None;
+            }
+            None => {
+                self.diags.push(Diagnostic::error("E0305", span, format!("unknown trait `{}`", name)));
+                return None;
+            }
+        };
+        if args.iter().any(|a| matches!(a, ast::TypeExpr::Assoc(..))) {
+            self.diags.push(Diagnostic::error(
+                "E0200",
+                span,
+                "associated type constraints (`Item = T`) are not yet supported by stage0",
+            ));
+            return None;
+        }
+        let want = self.traits[tid as usize].params.len();
+        if args.len() != want {
+            let msg =
+                format!("the trait `{}` takes {} type argument(s) but {} were given", name, want, args.len());
+            self.diags.push(Diagnostic::error("E0402", span, msg));
+            return None;
+        }
+        let args = args.iter().map(|a| self.resolve_type(a, None)).collect();
+        Some(Bound { trait_id: tid, args })
+    }
+
+    /// Brings `params` into scope for type resolution (with `tys` as their
+    /// meaning: the parameters themselves for a template, concrete types
+    /// for an instance).
+    pub(super) fn push_env(&mut self, params: &[u32], tys: Option<&[Ty]>) -> usize {
+        let mark = self.env.len();
+        for (k, &p) in params.iter().enumerate() {
+            let t = match tys {
+                Some(ts) => ts[k],
+                None => Ty::Param(p),
+            };
+            self.env.push((self.params[p as usize].name.clone(), t));
+        }
+        mark
+    }
+
+    pub(super) fn pop_env(&mut self, mark: usize) {
+        self.env.truncate(mark);
+    }
+
+    pub(super) fn env_lookup(&self, name: &str) -> Option<Ty> {
+        self.env.iter().rev().find(|(n, _)| n == name).map(|(_, t)| *t)
+    }
+
+    pub(super) fn trait_name(&self, b: &Bound) -> String {
+        let name = self.traits[b.trait_id as usize].decl.name.name.clone();
+        if b.args.is_empty() {
+            return name;
+        }
+        let args: Vec<String> = b.args.iter().map(|&a| self.ty_name(a)).collect();
+        format!("{}[{}]", name, args.join(", "))
+    }
+
+    pub(super) fn trait_id(&self, name: &str) -> Option<u32> {
+        self.std_traits.get(name).copied()
+    }
+
+    // ---------------------------------------------------------- instances
+
+    /// The type with parameters replaced as `map` says.
+    pub(super) fn subst(&mut self, t: Ty, map: &[(u32, Ty)]) -> Ty {
+        if map.is_empty() {
+            return t;
+        }
+        match t {
+            Ty::Param(p) => map.iter().find(|(q, _)| *q == p).map(|(_, t)| *t).unwrap_or(t),
+            Ty::Tuple(id) => {
+                let elems: Vec<Ty> = self.tuples[id as usize].clone();
+                let elems = elems.into_iter().map(|e| self.subst(e, map)).collect();
+                self.intern_tuple(elems)
+            }
+            Ty::Array(a) => {
+                let (e, n) = self.arrays[a as usize];
+                let e = self.subst(e, map);
+                self.intern_array(e, n)
+            }
+            Ty::Slice(s) => {
+                let e = self.subst(self.slices[s as usize], map);
+                self.intern_slice(e)
+            }
+            Ty::Boxed(b) => {
+                let e = self.subst(self.boxes[b as usize], map);
+                self.intern_box(e)
+            }
+            Ty::Enum(e) => match self.enums[e as usize].generic.clone() {
+                Some((g @ (ir::Generic::Option | ir::Generic::Result), args)) => {
+                    let args = args.into_iter().map(|a| self.subst(a, map)).collect();
+                    self.instance(g, args)
+                }
+                _ => match self.nominal_args(t) {
+                    Some((Ty::Enum(tpl), args)) => {
+                        let args = args.into_iter().map(|a| self.subst(a, map)).collect();
+                        self.enum_instance(tpl, args)
+                    }
+                    _ => t,
+                },
+            },
+            Ty::Struct(_) => match self.nominal_args(t) {
+                Some((Ty::Struct(tpl), args)) => {
+                    let args = args.into_iter().map(|a| self.subst(a, map)).collect();
+                    self.struct_instance(tpl, args)
+                }
+                _ => t,
+            },
+            _ => t,
+        }
+    }
+
+    /// Whether `t` mentions a generic parameter.
+    pub(super) fn has_params(&self, t: Ty) -> bool {
+        match t {
+            Ty::Param(_) => true,
+            Ty::Tuple(id) => self.tuples[id as usize].iter().any(|&e| self.has_params(e)),
+            Ty::Array(a) => self.has_params(self.arrays[a as usize].0),
+            Ty::Slice(s) => self.has_params(self.slices[s as usize]),
+            Ty::Boxed(b) => self.has_params(self.boxes[b as usize]),
+            Ty::Enum(_) | Ty::Struct(_) => self.type_args(t).1.iter().any(|&x| self.has_params(x)),
+            _ => false,
+        }
+    }
+
+    /// A type's constructor and arguments: (template or `Option`/`Result`
+    /// marker, args); for non-generic types the type and no arguments.
+    pub(super) fn type_args(&self, t: Ty) -> (Ty, Vec<Ty>) {
+        if let Ty::Enum(e) = t {
+            if let Some((g @ (ir::Generic::Option | ir::Generic::Result), args)) =
+                &self.enums[e as usize].generic
+            {
+                let marker = if *g == ir::Generic::Option { Ty::Unit } else { Ty::Never };
+                return (marker, args.clone());
+            }
+        }
+        self.nominal_args(t).unwrap_or((t, Vec::new()))
+    }
+
+    /// The instance of generic struct `tpl` with these arguments.
+    pub(super) fn struct_instance(&mut self, tpl: u32, args: Vec<Ty>) -> Ty {
+        let own: Vec<Ty> = self.structs[tpl as usize].params.iter().map(|&p| Ty::Param(p)).collect();
+        if args == own {
+            return Ty::Struct(tpl);
+        }
+        if let Some(&id) = self.struct_ids.get(&(tpl, args.clone())) {
+            return Ty::Struct(id);
+        }
+        self.resolve_struct(tpl as usize);
+        let id = self.structs.len() as u32;
+        let decl = self.structs[tpl as usize].decl;
+        self.structs.push(StructInfo {
+            decl,
+            fields: Vec::new(),
+            methods: HashMap::new(),
+            defaults: Vec::new(),
+            drop_fn: None,
+            params: Vec::new(),
+            generic: Some((tpl, args.clone())),
+            state: 2,
+        });
+        self.struct_ids.insert((tpl, args.clone()), id);
+        let map: Vec<(u32, Ty)> = self.structs[tpl as usize].params.iter().copied().zip(args).collect();
+        let n = self.structs[tpl as usize].fields.len();
+        let mut fields = Vec::new();
+        for i in 0..n {
+            let f = &self.structs[tpl as usize].fields[i];
+            let (name, ty, span, default, static_ref) =
+                (f.name.clone(), f.ty, f.span, f.default, f.static_ref);
+            let ty = self.subst(ty, &map);
+            fields.push(FieldInfo { name, ty, span, default, static_ref });
+        }
+        self.structs[id as usize].defaults = fields.iter().map(|_| ConstState::Pending).collect();
+        self.structs[id as usize].fields = fields;
+        self.structs[id as usize].drop_fn = self.structs[tpl as usize].drop_fn;
+        Ty::Struct(id)
+    }
+
+    /// The template of a struct or enum instance, or the type itself.
+    pub(super) fn nominal_template(&self, t: Ty) -> Ty {
+        match t {
+            Ty::Struct(s) => match &self.structs[s as usize].generic {
+                Some((tpl, _)) => Ty::Struct(*tpl),
+                None => t,
+            },
+            Ty::Enum(e) => match &self.enums[e as usize].generic {
+                Some((ir::Generic::User(tpl), _)) => Ty::Enum(*tpl),
+                _ => t,
+            },
+            _ => t,
+        }
+    }
+
+    /// Matches `pat` (which may mention `params`) against `t`, binding the
+    /// parameters.
+    pub(super) fn match_ty(&self, pat: Ty, t: Ty, params: &[u32], out: &mut Vec<(u32, Ty)>) -> bool {
+        if let Ty::Param(p) = pat {
+            if params.contains(&p) {
+                if let Some((_, b)) = out.iter().find(|(q, _)| *q == p) {
+                    return *b == t;
+                }
+                out.push((p, t));
+                return true;
+            }
+        }
+        if pat == t {
+            return true;
+        }
+        match (pat, t) {
+            (Ty::Tuple(a), Ty::Tuple(b)) => {
+                let (xs, ys) = (&self.tuples[a as usize], &self.tuples[b as usize]);
+                xs.len() == ys.len() && xs.iter().zip(ys).all(|(&x, &y)| self.match_ty(x, y, params, out))
+            }
+            (Ty::Array(a), Ty::Array(b)) => {
+                let ((x, n), (y, m)) = (self.arrays[a as usize], self.arrays[b as usize]);
+                n == m && self.match_ty(x, y, params, out)
+            }
+            (Ty::Slice(a), Ty::Slice(b)) => {
+                self.match_ty(self.slices[a as usize], self.slices[b as usize], params, out)
+            }
+            (Ty::Boxed(a), Ty::Boxed(b)) => {
+                self.match_ty(self.boxes[a as usize], self.boxes[b as usize], params, out)
+            }
+            (Ty::Enum(_), Ty::Enum(_)) | (Ty::Struct(_), Ty::Struct(_)) => {
+                let ((c, xs), (d, ys)) = (self.type_args(pat), self.type_args(t));
+                c == d
+                    && !xs.is_empty()
+                    && xs.iter().zip(&ys).all(|(&x, &y)| self.match_ty(x, y, params, out))
+            }
+            _ => false,
+        }
+    }
+
+    // ----------------------------------------------------------- traits
+
+    /// The traits a bound implies: itself and its supertraits, transitively.
+    pub(super) fn bound_closure(&self, b: &Bound, out: &mut Vec<Bound>) {
+        if out.contains(b) {
+            return;
+        }
+        out.push(b.clone());
+        let supers = self.traits[b.trait_id as usize].supers.clone();
+        for s in &supers {
+            self.bound_closure(s, out);
+        }
+    }
+
+    /// Whether `t` implements `b` ([trait.impl]). Parameters implement what
+    /// their bounds imply; primitives implement the built-in traits;
+    /// tuples, arrays, `Option` and `Result` implement the comparison and
+    /// formatting traits structurally.
+    pub(super) fn implements(&mut self, t: Ty, b: &Bound) -> bool {
+        let tname = self.traits[b.trait_id as usize].decl.name.name.clone();
+        let std_trait = self.std_traits.get(&tname) == Some(&b.trait_id);
+        match t {
+            Ty::Error | Ty::Never => return true,
+            Ty::Param(p) => {
+                let mut all = Vec::new();
+                for pb in self.params[p as usize].bounds.clone() {
+                    self.bound_closure(&pb, &mut all);
+                }
+                return all.contains(b);
+            }
+            _ => {}
+        }
+        if std_trait {
+            if let Some(r) = self.builtin_impl(t, &tname) {
+                return r;
+            }
+        }
+        self.find_impl(t, b).is_some()
+    }
+
+    /// Built-in implementations of the standard traits for the types that
+    /// have no `impl` blocks. None for user types.
+    fn builtin_impl(&mut self, t: Ty, tr: &str) -> Option<bool> {
+        let cmp = matches!(tr, "PartialEq" | "Eq" | "PartialOrd" | "Ord");
+        let elems: Vec<Ty> = match t {
+            Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Str | Ty::String => {
+                return Some(
+                    matches!(
+                        tr,
+                        "PartialEq"
+                            | "Eq"
+                            | "PartialOrd"
+                            | "Ord"
+                            | "Clone"
+                            | "Display"
+                            | "Debug"
+                            | "Hash"
+                            | "Default"
+                    ) && !(t == Ty::Str && tr == "Default"),
+                );
+            }
+            Ty::Float(_) => {
+                return Some(matches!(
+                    tr,
+                    "PartialEq" | "PartialOrd" | "Clone" | "Display" | "Debug" | "Default"
+                ));
+            }
+            Ty::Unit => return Some(cmp || matches!(tr, "Clone" | "Debug" | "Default" | "Hash")),
+            Ty::Tuple(id) => self.tuples[id as usize].clone(),
+            Ty::Array(a) => vec![self.arrays[a as usize].0],
+            Ty::Slice(s) => vec![self.slices[s as usize]],
+            Ty::Boxed(b) => vec![self.boxes[b as usize]],
+            Ty::Enum(e) => match self.enums[e as usize].generic.clone() {
+                Some((ir::Generic::Option | ir::Generic::Result, args)) => {
+                    if tr == "Default" {
+                        return Some(matches!(
+                            self.enums[e as usize].generic,
+                            Some((ir::Generic::Option, _))
+                        ));
+                    }
+                    args
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if !(cmp || matches!(tr, "Clone" | "Debug" | "Hash")) {
+            return Some(false);
+        }
+        let tid = self.std_traits[tr];
+        let b = Bound { trait_id: tid, args: Vec::new() };
+        Some(elems.into_iter().all(|e| self.implements(e, &b)))
+    }
+
+    /// The impl of `b` for `t`, with the bindings of its parameters.
+    pub(super) fn find_impl(&mut self, t: Ty, b: &Bound) -> Option<(usize, Vec<(u32, Ty)>)> {
+        for i in 0..self.impls.len() {
+            let Some(ib) = self.impls[i].trait_.clone() else { continue };
+            if ib.trait_id != b.trait_id {
+                continue;
+            }
+            let mut binds = Vec::new();
+            let params = self.impls[i].params.clone();
+            if !self.match_ty(self.impls[i].self_ty, t, &params, &mut binds) {
+                continue;
+            }
+            let args: Vec<Ty> = ib.args.iter().map(|&a| self.subst(a, &binds)).collect();
+            if args != b.args {
+                continue;
+            }
+            // The impl applies if its parameters satisfy their bounds.
+            let mut ok = true;
+            for &p in &params {
+                let Some(&(_, pt)) = binds.iter().find(|(q, _)| *q == p) else { continue };
+                for pb in self.params[p as usize].bounds.clone() {
+                    let pb = Bound {
+                        trait_id: pb.trait_id,
+                        args: pb.args.iter().map(|&a| self.subst(a, &binds)).collect(),
+                    };
+                    if !self.implements(pt, &pb) {
+                        ok = false;
+                    }
+                }
+            }
+            if ok {
+                return Some((i, binds));
+            }
+        }
+        None
+    }
+}
+
+impl<'a> Globals<'a> {
+    /// Trait bounds of `Self` and supertraits, and the trait methods as
+    /// functions generic over `Self` ([trait.decl]).
+    pub(super) fn register_traits(&mut self) {
+        for tid in 0..self.traits.len() {
+            let decl = self.traits[tid].decl;
+            let self_param = self.traits[tid].self_param;
+            let tparams = self.traits[tid].params.clone();
+            let self_bound =
+                Bound { trait_id: tid as u32, args: tparams.iter().map(|&p| Ty::Param(p)).collect() };
+            self.params[self_param as usize].bounds = vec![self_bound];
+            let mut scope = vec![self_param];
+            scope.extend(&tparams);
+            let mark = self.push_env(&scope, None);
+            self.resolve_bounds(&tparams, &decl.generics);
+            let mut supers = Vec::new();
+            for s in &decl.supers {
+                if let Some(b) = self.resolve_bound(s) {
+                    supers.push(b);
+                }
+            }
+            self.traits[tid].supers = supers;
+            self.pop_env(mark);
+            if let Some((n, _)) = decl.assoc.first() {
+                self.diags.push(Diagnostic::error(
+                    "E0200",
+                    n.span,
+                    "associated types are not yet supported by stage0",
+                ));
+            }
+            for f in &decl.fns {
+                if self.traits[tid].methods.iter().any(|(n, _)| *n == f.name.name) {
+                    let msg =
+                        format!("the trait `{}` declares `{}` more than once", decl.name.name, f.name.name);
+                    self.diags.push(Diagnostic::error("E0301", f.name.span, msg));
+                    continue;
+                }
+                let own = self.new_params(&f.generics);
+                let mut generics = scope.clone();
+                generics.extend(&own);
+                let mut info = FnInfo::new(f, Some(Ty::Param(self_param)), generics);
+                info.trait_ = Some(tid as u32);
+                self.fns.push(info);
+                let idx = self.fns.len() - 1;
+                self.traits[tid].methods.push((f.name.name.clone(), idx));
+            }
+        }
+    }
+
+    /// The bounds of the generic parameters of functions, structs and enums.
+    pub(super) fn resolve_item_bounds(&mut self) {
+        for i in 0..self.fns.len() {
+            self.resolve_fn_bounds(i);
+        }
+        for s in 0..self.structs.len() {
+            let params = self.structs[s].params.clone();
+            let decl = self.structs[s].decl;
+            let mark = self.push_env(&params, None);
+            self.resolve_bounds(&params, &decl.generics);
+            self.pop_env(mark);
+        }
+        for e in 0..self.enums.len() {
+            let Some(decl) = self.enums[e].decl else { continue };
+            let params = self.enums[e].params.clone();
+            let mark = self.push_env(&params, None);
+            self.resolve_bounds(&params, &decl.generics);
+            self.pop_env(mark);
+        }
+    }
+
+    /// The bounds of a function's own generic parameters (the last ones).
+    fn resolve_fn_bounds(&mut self, i: usize) {
+        let decl = self.fns[i].decl;
+        let generics = self.fns[i].generics.clone();
+        let own = &generics[generics.len() - decl.generics.len()..];
+        let mark = self.push_env(&generics, None);
+        self.resolve_bounds(own, &decl.generics);
+        for b in &decl.outer_bounds {
+            let d = if matches!(self.env_lookup(&b.name.name), Some(Ty::Param(_))) {
+                Diagnostic::error(
+                    "E0200",
+                    b.name.span,
+                    format!("a `where` bound on the impl's parameter `{}` for one method is not yet supported by stage0", b.name.name),
+                )
+                .with_help(format!("put the method in its own impl block: `impl[{}: ...] ...`", b.name.name))
+            } else {
+                Diagnostic::error(
+                    "E0305",
+                    b.name.span,
+                    format!("`{}` is not a generic parameter of this item", b.name.name),
+                )
+            };
+            self.diags.push(d);
+        }
+        self.pop_env(mark);
+    }
+
+    /// Impl blocks ([items.impl], [trait.impl]): inherent methods go to the
+    /// type; trait impls are recorded for lookup.
+    pub(super) fn register_impls(&mut self, file: &'a ast::File) {
+        for item in &file.items {
+            let ast::ItemKind::Impl(imp) = &item.kind else { continue };
+            let std = self.is_std(imp.span);
+            let params = self.new_params(&imp.generics);
+            let mark = self.push_env(&params, None);
+            self.resolve_bounds(&params, &imp.generics);
+            let is_drop = matches!(&imp.trait_ref, Some(ast::TypeExpr::Path(p, _)) if p.len() == 1 && p[0].name == "Drop");
+            let self_ty = self.resolve_type(&imp.self_ty, None);
+            let trait_ = if is_drop { None } else { imp.trait_ref.as_ref().map(|t| self.resolve_bound(t)) };
+            self.pop_env(mark);
+            if self_ty == Ty::Error || matches!(trait_, Some(None)) {
+                continue;
+            }
+            for (&p, gp) in params.iter().zip(&imp.generics) {
+                let in_trait = trait_
+                    .as_ref()
+                    .and_then(|t| t.as_ref())
+                    .is_some_and(|b| b.args.iter().any(|&a| self.mentions_param(a, p)));
+                if !self.mentions_param(self_ty, p) && !in_trait {
+                    let msg =
+                        format!("the generic parameter `{}` is not used by the impl's type", gp.name.name);
+                    self.diags.push(Diagnostic::error("E0701", gp.name.span, msg));
+                }
+            }
+            let tspan = imp.self_ty.span();
+            if is_drop {
+                let owner = self.nominal_template(self_ty);
+                if !matches!(owner, Ty::Struct(_) | Ty::Enum(_)) || !params.is_empty() {
+                    self.diags.push(Diagnostic::error(
+                        "E0200",
+                        tspan,
+                        "stage0 supports `impl Drop` only for non-generic structs and enums",
+                    ));
+                    continue;
+                }
+                self.drop_impl(imp, owner);
+                continue;
+            }
+            match trait_ {
+                None => self.inherent_impl(imp, params, self_ty, std),
+                Some(Some(b)) => self.trait_impl(imp, params, self_ty, b, std),
+                Some(None) => unreachable!(),
+            }
+        }
+    }
+
+    fn mentions_param(&self, t: Ty, p: u32) -> bool {
+        self.param_in(t, p)
+    }
+
+    pub(super) fn param_in(&self, t: Ty, p: u32) -> bool {
+        match t {
+            Ty::Param(q) => q == p,
+            Ty::Tuple(id) => self.tuples[id as usize].iter().any(|&e| self.param_in(e, p)),
+            Ty::Array(a) => self.param_in(self.arrays[a as usize].0, p),
+            Ty::Slice(s) => self.param_in(self.slices[s as usize], p),
+            Ty::Boxed(b) => self.param_in(self.boxes[b as usize], p),
+            Ty::Enum(_) | Ty::Struct(_) => self.type_args(t).1.iter().any(|&x| self.param_in(x, p)),
+            _ => false,
+        }
+    }
+
+    /// Whether a type belongs to the standard library or is built in, so a
+    /// package cannot add inherent methods to it (E0710).
+    fn foreign_type(&self, t: Ty) -> bool {
+        match self.nominal_template(t) {
+            Ty::Struct(s) => self.is_std(self.structs[s as usize].decl.name.span),
+            Ty::Enum(e) => match self.enums[e as usize].decl {
+                Some(d) => self.is_std(d.name.span),
+                None => true,
+            },
+            _ => true,
+        }
+    }
+
+    fn inherent_impl(&mut self, imp: &'a ast::ImplDecl, params: Vec<u32>, self_ty: Ty, std: bool) {
+        let owner = self.nominal_template(self_ty);
+        let tspan = imp.self_ty.span();
+        if !std && self.foreign_type(self_ty) {
+            let tname = self.ty_name(self_ty);
+            self.diags.push(
+                Diagnostic::error(
+                    "E0710",
+                    tspan,
+                    format!("cannot define methods on `{}`, which belongs to the standard library", tname),
+                )
+                .with_help("define a function, or wrap the value in a struct of this package"),
+            );
+            return;
+        }
+        if !matches!(owner, Ty::Struct(_) | Ty::Enum(_)) {
+            self.diags.push(Diagnostic::error(
+                "E0200",
+                tspan,
+                "stage0 supports inherent methods only on structs and enums",
+            ));
+            return;
+        }
+        for f in &imp.fns {
+            let tname = self.ty_name(owner);
+            let is_variant = match owner {
+                Ty::Enum(e) => self.enums[e as usize].variants.iter().any(|v| v.name == f.name.name),
+                _ => false,
+            };
+            if self.methods(owner).is_some_and(|m| m.contains_key(&f.name.name)) || is_variant {
+                let what = if is_variant { "a variant" } else { "a method or function" };
+                let msg = format!("`{}` already has {} named `{}`", tname, what, f.name.name);
+                self.diags.push(Diagnostic::error("E0301", f.name.span, msg));
+                continue;
+            }
+            let own = self.new_params(&f.generics);
+            let mut generics = params.clone();
+            generics.extend(&own);
+            self.fns.push(FnInfo::new(f, Some(self_ty), generics));
+            let idx = self.fns.len() - 1;
+            self.resolve_fn_bounds(idx);
+            self.methods_mut(owner).insert(f.name.name.clone(), idx);
+        }
+    }
+
+    fn trait_impl(&mut self, imp: &'a ast::ImplDecl, params: Vec<u32>, self_ty: Ty, b: Bound, std: bool) {
+        let tid = b.trait_id as usize;
+        let tname = self.trait_name(&b);
+        let tspan = imp.self_ty.span();
+        let trait_std = self.is_std(self.traits[tid].decl.name.span);
+        if !std && trait_std && self.foreign_type(self_ty) {
+            let msg = format!(
+                "cannot implement `{}` for `{}`: both belong to the standard library",
+                tname,
+                self.ty_name(self_ty)
+            );
+            self.diags.push(
+                Diagnostic::error("E0713", tspan, msg).with_help(
+                    "implement the trait for a type of this package, or define a trait of your own",
+                ),
+            );
+            return;
+        }
+        // Overlap: another impl of the trait that could apply to the same type.
+        for j in 0..self.impls.len() {
+            let Some(other) = self.impls[j].trait_.clone() else { continue };
+            if other.trait_id != b.trait_id {
+                continue;
+            }
+            let oparams = self.impls[j].params.clone();
+            let mut all = params.clone();
+            all.extend(&oparams);
+            if self.unifiable(self.impls[j].self_ty, self_ty, &all) {
+                let msg =
+                    format!("conflicting implementations of `{}` for `{}`", tname, self.ty_name(self_ty));
+                self.diags.push(Diagnostic::error("E0714", tspan, msg).with_help(
+                    "two impls of a trait may not apply to the same type; there is no specialization",
+                ));
+                return;
+            }
+        }
+        let mut methods = HashMap::new();
+        for f in &imp.fns {
+            let Some(&(_, decl_fn)) = self.traits[tid].methods.iter().find(|(n, _)| *n == f.name.name) else {
+                let msg = format!("`{}` is not a method of the trait `{}`", f.name.name, tname);
+                self.diags.push(Diagnostic::error("E0712", f.name.span, msg));
+                continue;
+            };
+            if methods.contains_key(&f.name.name) {
+                let msg = format!("`{}` is defined more than once in this impl", f.name.name);
+                self.diags.push(Diagnostic::error("E0301", f.name.span, msg));
+                continue;
+            }
+            let own = self.new_params(&f.generics);
+            let mut generics = params.clone();
+            generics.extend(&own);
+            self.fns.push(FnInfo::new(f, Some(self_ty), generics));
+            let idx = self.fns.len() - 1;
+            self.resolve_fn_bounds(idx);
+            methods.insert(f.name.name.clone(), idx);
+            let _ = decl_fn;
+        }
+        let missing: Vec<String> = self.traits[tid]
+            .methods
+            .iter()
+            .filter(|(n, f)| !methods.contains_key(n) && self.fns[*f].decl.body.is_none())
+            .map(|(n, _)| format!("`{}`", n))
+            .collect();
+        if !missing.is_empty() {
+            let msg = format!(
+                "the impl of `{}` for `{}` is missing {}",
+                tname,
+                self.ty_name(self_ty),
+                missing.join(", ")
+            );
+            self.diags.push(Diagnostic::error("E0711", tspan, msg));
+        }
+        if let Some((n, _)) = imp.assoc.first() {
+            self.diags.push(Diagnostic::error(
+                "E0200",
+                n.span,
+                "associated types are not yet supported by stage0",
+            ));
+        }
+        self.impls.push(ImplInfo { params, trait_: Some(b), self_ty, methods });
+    }
+
+    /// Whether two types with parameters (wildcards) can be equal.
+    fn unifiable(&self, a: Ty, b: Ty, params: &[u32]) -> bool {
+        if matches!(a, Ty::Param(p) if params.contains(&p))
+            || matches!(b, Ty::Param(p) if params.contains(&p))
+        {
+            return true;
+        }
+        if a == b {
+            return true;
+        }
+        let pairs: Vec<(Ty, Ty)> = match (a, b) {
+            (Ty::Tuple(x), Ty::Tuple(y)) => {
+                let (xs, ys) = (&self.tuples[x as usize], &self.tuples[y as usize]);
+                if xs.len() != ys.len() {
+                    return false;
+                }
+                xs.iter().copied().zip(ys.iter().copied()).collect()
+            }
+            (Ty::Array(x), Ty::Array(y)) => {
+                let ((ex, nx), (ey, ny)) = (self.arrays[x as usize], self.arrays[y as usize]);
+                if nx != ny {
+                    return false;
+                }
+                vec![(ex, ey)]
+            }
+            (Ty::Slice(x), Ty::Slice(y)) => vec![(self.slices[x as usize], self.slices[y as usize])],
+            (Ty::Boxed(x), Ty::Boxed(y)) => vec![(self.boxes[x as usize], self.boxes[y as usize])],
+            (Ty::Enum(_), Ty::Enum(_)) | (Ty::Struct(_), Ty::Struct(_)) => {
+                let ((c, xs), (d, ys)) = (self.type_args(a), self.type_args(b));
+                if c != d || xs.is_empty() {
+                    return false;
+                }
+                xs.into_iter().zip(ys).collect()
+            }
+            _ => return false,
+        };
+        pairs.into_iter().all(|(x, y)| self.unifiable(x, y, params))
+    }
+
+    /// The signature of function `i` (pushed to `sigs`, which runs parallel
+    /// to `fns`).
+    pub(super) fn compute_sig(&mut self, i: usize) {
+        let f = self.fns[i].decl;
+        let generics = self.fns[i].generics.clone();
+        let tys = self.fns[i].inst.as_ref().map(|(_, t)| t.clone());
+        let mark = self.push_env(&generics, tys.as_deref());
+        let self_ty = self.fns[i].owner;
+        let mut params: Vec<SigParam> = Vec::new();
+        if let (Some((mode, span)), Some(t)) = (f.self_param, self_ty) {
+            params.push(SigParam { name: "self".into(), mode, ty: t, span });
+        }
+        for p in &f.params {
+            if params.iter().any(|q| q.name == p.name.name) {
+                self.diags.push(Diagnostic::error(
+                    "E0301",
+                    p.name.span,
+                    format!("the parameter `{}` is declared more than once", p.name.name),
+                ));
+            }
+            let ty = self.resolve_type(&p.ty, self_ty);
+            params.push(SigParam { name: p.name.name.clone(), mode: p.mode, ty, span: p.name.span });
+        }
+        let ret = f.ret.as_ref().map(|t| self.resolve_type(t, self_ty)).unwrap_or(Ty::Unit);
+        self.pop_env(mark);
+        let has_self = f.self_param.is_some() && self_ty.is_some();
+        if self.sigs.len() == i {
+            self.sigs.push(Sig { params, ret, has_self });
+        } else {
+            self.sigs[i] = Sig { params, ret, has_self };
+        }
+    }
+
+    /// The function to call for generic function `idx` with these types for
+    /// its generic parameters. A trait method dispatches to the impl for the
+    /// `Self` type; a generic function is specialized.
+    pub(super) fn instantiate(&mut self, idx: usize, tys: Vec<Ty>, span: Span) -> usize {
+        if let Some(tid) = self.fns[idx].trait_ {
+            let np = self.traits[tid as usize].params.len();
+            let b = Bound { trait_id: tid, args: tys[1..1 + np].to_vec() };
+            let name = self.fns[idx].decl.name.name.clone();
+            if let Some((imp, binds)) = self.find_impl(tys[0], &b) {
+                if let Some(&m) = self.impls[imp].methods.get(&name) {
+                    let mut mtys: Vec<Ty> = self.impls[imp]
+                        .params
+                        .iter()
+                        .map(|p| binds.iter().find(|(q, _)| q == p).map(|(_, t)| *t).unwrap_or(Ty::Error))
+                        .collect();
+                    mtys.extend_from_slice(&tys[1 + np..]);
+                    return self.instantiate(m, mtys, span);
+                }
+            }
+            // No impl method: the trait's default body, or nothing to call.
+            if self.fns[idx].decl.body.is_none() {
+                let msg = format!(
+                    "stage0 cannot call `{}.{}` for `{}`: the type has no implementation it can call",
+                    self.traits[tid as usize].decl.name.name,
+                    name,
+                    self.ty_name(tys[0])
+                );
+                // Reported even from an instance (`sticky`): the template
+                // could not see it.
+                self.diags.push(Diagnostic::error("E0200", span, msg));
+                return idx;
+            }
+        }
+        if self.fns[idx].generics.is_empty() {
+            return idx;
+        }
+        if let Some(&i) = self.fn_instances.get(&(idx, tys.clone())) {
+            return i;
+        }
+        let generics = self.fns[idx].generics.clone();
+        let map: Vec<(u32, Ty)> = generics.iter().copied().zip(tys.iter().copied()).collect();
+        let owner = self.fns[idx].owner.map(|o| self.subst(o, &map));
+        let mut info = self.fns[idx].clone();
+        info.owner = owner;
+        info.inst = Some((idx, tys.clone()));
+        info.trait_ = None;
+        self.fns.push(info);
+        let i = self.fns.len() - 1;
+        self.fn_instances.insert((idx, tys), i);
+        self.compute_sig(i);
+        i
+    }
+}
+
+impl<'a> Globals<'a> {
+    /// The field types of struct template or plain struct `sid` (once; an
+    /// instance gets its fields by substitution, `struct_instance`).
+    pub(super) fn resolve_struct(&mut self, sid: usize) {
+        if self.structs[sid].state != 0 || self.structs[sid].generic.is_some() {
+            return;
+        }
+        self.structs[sid].state = 1;
+        let decl = self.structs[sid].decl;
+        let params = self.structs[sid].params.clone();
+        let mark = self.push_env(&params, None);
+        let self_ty = Some(Ty::Struct(sid as u32));
+        let mut fields: Vec<FieldInfo> = Vec::new();
+        match &decl.kind {
+            ast::StructKind::Named(fs) => {
+                for f in fs {
+                    if fields.iter().any(|x| x.name == f.name.name) {
+                        self.diags.push(Diagnostic::error(
+                            "E0412",
+                            f.name.span,
+                            format!("the field `{}` is declared more than once", f.name.name),
+                        ));
+                        continue;
+                    }
+                    let (ty, static_ref) = self.field_type(&f.ty, self_ty);
+                    fields.push(FieldInfo {
+                        name: f.name.name.clone(),
+                        ty,
+                        span: f.name.span,
+                        default: f.default.as_ref(),
+                        static_ref,
+                    });
+                }
+            }
+            ast::StructKind::Tuple(ts) => {
+                for (i, t) in ts.iter().enumerate() {
+                    let (ty, static_ref) = self.field_type(t, self_ty);
+                    fields.push(FieldInfo {
+                        name: i.to_string(),
+                        ty,
+                        span: t.span(),
+                        default: None,
+                        static_ref,
+                    });
+                }
+            }
+            ast::StructKind::Unit => {}
+        }
+        self.pop_env(mark);
+        for (&p, gp) in params.iter().zip(&decl.generics) {
+            if !fields.iter().any(|f| self.param_in(f.ty, p)) {
+                let msg =
+                    format!("the generic parameter `{}` is not used by `{}`", gp.name.name, decl.name.name);
+                self.diags.push(
+                    Diagnostic::error("E0701", gp.name.span, msg)
+                        .with_help("use it in a field, or remove it"),
+                );
+            }
+        }
+        self.structs[sid].defaults = fields.iter().map(|_| ConstState::Pending).collect();
+        self.structs[sid].fields = fields;
+        self.structs[sid].state = 2;
+    }
+
+    /// The template and arguments of a generic nominal type: an instance's,
+    /// or a template's own parameters (a template stands for itself applied
+    /// to its parameters).
+    pub(super) fn nominal_args(&self, t: Ty) -> Option<(Ty, Vec<Ty>)> {
+        match t {
+            Ty::Struct(s) => {
+                let info = &self.structs[s as usize];
+                match &info.generic {
+                    Some((tpl, args)) => Some((Ty::Struct(*tpl), args.clone())),
+                    None if !info.params.is_empty() => {
+                        Some((t, info.params.iter().map(|&p| Ty::Param(p)).collect()))
+                    }
+                    None => None,
+                }
+            }
+            Ty::Enum(e) => {
+                let info = &self.enums[e as usize];
+                match &info.generic {
+                    Some((ir::Generic::User(tpl), args)) => Some((Ty::Enum(*tpl), args.clone())),
+                    None if !info.params.is_empty() => {
+                        Some((t, info.params.iter().map(|&p| Ty::Param(p)).collect()))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The instance of user generic enum `tpl` with these arguments.
+    pub(super) fn enum_instance(&mut self, tpl: u32, args: Vec<Ty>) -> Ty {
+        let own: Vec<Ty> = self.enums[tpl as usize].params.iter().map(|&p| Ty::Param(p)).collect();
+        if args == own {
+            return Ty::Enum(tpl);
+        }
+        let key = (ir::Generic::User(tpl), args.clone());
+        if let Some(&id) = self.enum_ids.get(&key) {
+            return Ty::Enum(id);
+        }
+        if !self.enums[tpl as usize].resolved {
+            self.resolve_enum(tpl as usize);
+        }
+        let map: Vec<(u32, Ty)> =
+            self.enums[tpl as usize].params.iter().copied().zip(args.iter().copied()).collect();
+        let id = self.enums.len() as u32;
+        let t = &self.enums[tpl as usize];
+        let (decl, name, copy, tag_ty, explicit_tag, drop_fn) =
+            (t.decl, t.name.clone(), t.copy, t.tag_ty, t.explicit_tag, t.drop_fn);
+        type Field = (Option<String>, Ty, Span, bool);
+        let vinfo: Vec<(String, Span, i128, Vec<Field>)> = t
+            .variants
+            .iter()
+            .map(|v| {
+                (
+                    v.name.clone(),
+                    v.span,
+                    v.tag,
+                    v.fields.iter().map(|f| (f.name.clone(), f.ty, f.span, f.static_ref)).collect(),
+                )
+            })
+            .collect();
+        self.enum_ids.insert(key, id);
+        self.enums.push(EnumInfo {
+            params: Vec::new(),
+            resolved: true,
+            decl,
+            name,
+            copy,
+            generic: Some((ir::Generic::User(tpl), args)),
+            tag_ty,
+            explicit_tag,
+            variants: Vec::new(),
+            methods: HashMap::new(),
+            tag_state: Vec::new(),
+            drop_fn,
+        });
+        let mut variants = Vec::new();
+        for (vname, span, tag, fields) in vinfo {
+            let fields = fields
+                .into_iter()
+                .map(|(name, ty, span, static_ref)| VFieldInfo {
+                    name,
+                    ty: self.subst(ty, &map),
+                    span,
+                    static_ref,
+                })
+                .collect();
+            variants.push(VariantInfo { name: vname, span, fields, tag, tag_expr: None });
+        }
+        self.enums[id as usize].variants = variants;
+        Ty::Enum(id)
+    }
+}
+
+impl<'g, 'a> FnChecker<'g, 'a> {
+    /// The bounds of generic function `f`'s parameters hold for `tys`
+    /// (E0703 otherwise, [trait.impl]).
+    pub(super) fn check_call_bounds(&mut self, f: usize, tys: &[Ty], span: Span) -> bool {
+        let generics = self.g.fns[f].generics.clone();
+        let map: Vec<(u32, Ty)> = generics.iter().copied().zip(tys.iter().copied()).collect();
+        let fname = self.g.fns[f].decl.name.name.clone();
+        for (&p, &t) in generics.iter().zip(tys) {
+            for b in self.g.params[p as usize].bounds.clone() {
+                let b = Bound {
+                    trait_id: b.trait_id,
+                    args: b.args.iter().map(|&a| self.g.subst(a, &map)).collect(),
+                };
+                if !self.g.implements(t, &b) {
+                    let pname = self.g.params[p as usize].name.clone();
+                    let msg = format!(
+                        "the type `{}` does not implement `{}`, which `{}` requires of `{}`",
+                        self.g.ty_name(t),
+                        self.g.trait_name(&b),
+                        fname,
+                        pname
+                    );
+                    self.push(Diagnostic::error("E0703", span, msg));
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Fresh inference variables for the generic parameters of function
+    /// `f`, except those already known (`known`, from the receiver's type).
+    pub(super) fn fresh_args(&mut self, f: usize, known: &[(u32, Ty)]) -> Vec<Ty> {
+        let generics = self.g.fns[f].generics.clone();
+        generics
+            .iter()
+            .map(|p| match known.iter().find(|(q, _)| q == p) {
+                Some((_, t)) => *t,
+                None => self.fresh(Class::Any),
+            })
+            .collect()
+    }
+
+    /// Function `f`'s signature with its generic parameters replaced.
+    pub(super) fn sig_for(&mut self, f: usize, tys: &[Ty]) -> Sig {
+        let generics = self.g.fns[f].generics.clone();
+        let map: Vec<(u32, Ty)> = generics.iter().copied().zip(tys.iter().copied()).collect();
+        let sig = self.g.sigs[f].clone();
+        Sig {
+            params: sig.params.into_iter().map(|p| SigParam { ty: self.g.subst(p.ty, &map), ..p }).collect(),
+            ret: self.g.subst(sig.ret, &map),
+            has_self: sig.has_self,
+        }
+    }
+}
+
+impl<'g, 'a> FnChecker<'g, 'a> {
+    /// A trait method for a receiver of type `rt` ([trait.scope]): from the
+    /// bounds of a parameter type, or from an impl that applies to the
+    /// type. Returns the trait method (generic over `Self`) and the known
+    /// generic arguments (`Self` and the trait's parameters).
+    pub(super) fn trait_method(&mut self, rt: Ty, name: &str) -> Option<(usize, Vec<(u32, Ty)>)> {
+        let rt = self.resolve(rt);
+        let mut cands: Vec<Bound> = Vec::new();
+        match rt {
+            Ty::Param(p) => {
+                for b in self.g.params[p as usize].bounds.clone() {
+                    self.g.bound_closure(&b, &mut cands);
+                }
+            }
+            Ty::Infer(_) | Ty::Error => return None,
+            _ => {
+                for i in 0..self.g.impls.len() {
+                    let Some(b) = self.g.impls[i].trait_.clone() else { continue };
+                    let params = self.g.impls[i].params.clone();
+                    let mut binds = Vec::new();
+                    if self.g.match_ty(self.g.impls[i].self_ty, rt, &params, &mut binds) {
+                        let b = Bound {
+                            trait_id: b.trait_id,
+                            args: b.args.iter().map(|&a| self.g.subst(a, &binds)).collect(),
+                        };
+                        let mut all = Vec::new();
+                        self.g.bound_closure(&b, &mut all);
+                        for x in all {
+                            if !cands.contains(&x) {
+                                cands.push(x);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut found: Vec<(usize, Bound)> = Vec::new();
+        for b in cands {
+            let t = &self.g.traits[b.trait_id as usize];
+            if let Some(&(_, f)) = t.methods.iter().find(|(n, _)| n == name) {
+                found.push((f, b));
+            }
+        }
+        match found.len() {
+            0 => None,
+            1 => {
+                let (f, b) = found.pop().unwrap();
+                let t = &self.g.traits[b.trait_id as usize];
+                let mut known = vec![(t.self_param, rt)];
+                known.extend(t.params.iter().copied().zip(b.args.iter().copied()));
+                Some((f, known))
+            }
+            _ => {
+                let names: Vec<String> =
+                    found.iter().map(|(_, b)| format!("`{}`", self.g.trait_name(b))).collect();
+                let msg =
+                    format!("the method `{}` is ambiguous: it is provided by {}", name, names.join(" and "));
+                self.push(Diagnostic::error("E0720", Span::new(0, 0), msg));
+                None
+            }
+        }
+    }
+}
+
+impl<'g, 'a> FnChecker<'g, 'a> {
+    /// A use of a generic struct or enum by its bare name (`Pair { .. }`,
+    /// `Tree.Leaf`, a pattern): an instance whose arguments are inferred.
+    /// Other types are returned as they are.
+    pub(super) fn fresh_nominal(&mut self, t: Ty) -> Ty {
+        let params = match t {
+            Ty::Struct(s) if self.g.structs[s as usize].generic.is_none() => {
+                self.g.structs[s as usize].params.clone()
+            }
+            Ty::Enum(e) if self.g.enums[e as usize].generic.is_none() => {
+                self.g.enums[e as usize].params.clone()
+            }
+            _ => return t,
+        };
+        // Inside the generic item itself, the bare name means the item with
+        // its own parameters (`Self`).
+        if params.is_empty()
+            || self.g.env.iter().any(|(_, x)| matches!(x, Ty::Param(p) if params.contains(p)))
+        {
+            return t;
+        }
+        let args: Vec<Ty> = params.iter().map(|_| self.fresh(Class::Any)).collect();
+        match t {
+            Ty::Struct(s) => self.g.struct_instance(s, args),
+            Ty::Enum(e) => self.g.enum_instance(e, args),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Unifies two instances of the same generic struct or enum.
+    pub(super) fn unify_nominal(&mut self, a: Ty, b: Ty) -> bool {
+        let ((c, xs), (d, ys)) = (self.g.type_args(a), self.g.type_args(b));
+        if c != d || xs.is_empty() || xs.len() != ys.len() {
+            return false;
+        }
+        xs.into_iter().zip(ys).all(|(x, y)| self.unify(x, y))
+    }
+
+    /// The instance with inference variables in its arguments replaced by
+    /// their final types.
+    pub(super) fn final_nominal(&mut self, t: Ty) -> Ty {
+        let (c, args) = self.g.type_args(t);
+        if args.is_empty() {
+            return t;
+        }
+        let args: Vec<Ty> = args.into_iter().map(|a| self.final_ty(a)).collect();
+        match c {
+            Ty::Struct(s) => self.g.struct_instance(s, args),
+            Ty::Enum(e) => self.g.enum_instance(e, args),
+            _ => t,
+        }
+    }
+}
+
+impl<'g, 'a> FnChecker<'g, 'a> {
+    /// The `fmt` method of the prelude trait `tr` (`Display` or `Debug`) if
+    /// `t` implements it.
+    pub(super) fn user_fmt(&mut self, t: Ty, tr: &str) -> Option<usize> {
+        let tid = self.g.trait_id(tr)?;
+        if matches!(t, Ty::Infer(_)) {
+            return None;
+        }
+        if !self.g.implements(t, &Bound { trait_id: tid, args: Vec::new() }) {
+            return None;
+        }
+        self.g.traits[tid as usize].methods.iter().find(|(n, _)| n == "fmt").map(|(_, f)| *f)
+    }
+
+    /// Resolves the user formatting parts of a message once their types are
+    /// known.
+    pub(super) fn zonk_fmt_parts(&mut self, parts: &mut [FmtPart], span: Span) {
+        for p in parts {
+            if let FmtPart::User(_, f, tys) = p {
+                for t in tys.iter_mut() {
+                    *t = self.final_ty(*t);
+                }
+                if !tys.is_empty() && !tys.iter().any(|&t| self.g.has_params(t) || self.contains_error(t)) {
+                    *f = self.g.instantiate(*f, std::mem::take(tys), span);
+                }
+            }
+        }
+    }
+}
+
+impl<'g, 'a> FnChecker<'g, 'a> {
+    /// A comparison of values of a user type or a generic parameter: a call
+    /// of the `PartialEq` or `PartialOrd` method ([expr.op], [trait.builtin]).
+    /// None if the operands are not such a type.
+    pub(super) fn user_comparison(
+        &mut self,
+        op: ast::BinOp,
+        l: ir::Expr,
+        r: ir::Expr,
+        span: Span,
+    ) -> Result<ir::Expr, Box<(ir::Expr, ir::Expr)>> {
+        let lt = self.resolve(l.ty);
+        if !matches!(lt, Ty::Struct(_) | Ty::Enum(_) | Ty::Param(_) | Ty::Tuple(_)) || !op.is_comparison() {
+            return Err(Box::new((l, r)));
+        }
+        // `Option`/`Result` and tuples of primitives keep their built-in
+        // comparisons where stage0 has them.
+        if self.generic_of(lt).is_some() || matches!(lt, Ty::Tuple(_)) {
+            return Err(Box::new((l, r)));
+        }
+        let (tr, m) = match op {
+            ast::BinOp::Eq => ("PartialEq", "eq"),
+            ast::BinOp::Ne => ("PartialEq", "ne"),
+            ast::BinOp::Lt => ("PartialOrd", "lt"),
+            ast::BinOp::Le => ("PartialOrd", "le"),
+            ast::BinOp::Gt => ("PartialOrd", "gt"),
+            _ => ("PartialOrd", "ge"),
+        };
+        let loc = self.loc(span);
+        let Some(tid) = self.g.trait_id(tr) else { return Err(Box::new((l, r))) };
+        if !self.g.implements(lt, &Bound { trait_id: tid, args: Vec::new() }) {
+            let msg =
+                format!("the operator `{}` needs `{}` to implement `{}`", op.symbol(), self.show(lt), tr);
+            let code = if matches!(lt, Ty::Param(_)) { "E0702" } else { "E0405" };
+            self.push(Diagnostic::error(code, span, msg).with_help(if matches!(lt, Ty::Param(_)) {
+                format!("add the bound: `[T: {}]`", tr)
+            } else {
+                format!("implement `{}` for the type, or derive it: `@derive({})`", tr, tr)
+            }));
+            return Ok(error_expr(loc));
+        }
+        if !self.unify(l.ty, r.ty) {
+            let msg = format!("mismatched types: `{}` compared with `{}`", self.show(l.ty), self.show(r.ty));
+            self.err("E0401", r.loc.span, msg);
+            return Ok(error_expr(loc));
+        }
+        let f = self.g.traits[tid as usize].methods.iter().find(|(n, _)| n == m).map(|(_, f)| *f).unwrap();
+        let self_param = self.g.traits[tid as usize].self_param;
+        let tys = vec![lt];
+        let _ = self_param;
+        let args = vec![ir::CallArg::Borrow(l), ir::CallArg::Borrow(r)];
+        Ok(ir::Expr { kind: ir::ExprKind::GenericCall(f, tys, args), ty: Ty::Bool, loc })
+    }
+}

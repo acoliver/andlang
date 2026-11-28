@@ -37,7 +37,8 @@ type Origins = BTreeSet<Origin>;
 
 pub fn check(p: &Program) -> Diagnostics {
     let mut diags = Diagnostics::default();
-    for f in &p.fns {
+    // Instances repeat their templates' checks.
+    for f in p.fns.iter().filter(|f| f.kind != crate::ir::FnKind::Instance) {
         let mut a = Analyzer {
             p,
             f,
@@ -183,7 +184,7 @@ impl Analyzer<'_> {
                     o.extend(self.arg(a));
                 }
             }
-            ExprKind::Call(target, args) => {
+            ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
                 let callee = &self.p.fns[*target];
                 let has_self = callee.params.first().is_some_and(|&id| callee.locals[id].name == "self");
                 for (k, a) in args.iter().enumerate() {
