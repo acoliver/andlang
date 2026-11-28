@@ -273,7 +273,9 @@ impl Analyzer<'_> {
     /// A use of `place`: consumed (moved if not copy) or only read.
     /// `explicit` is `take place`, which moves even copy values. Returns
     /// whether the use moved the value.
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// A use of `place`: consumed (moved if not copy) or only read.
+    /// `explicit` is `take place`, which moves even copy values. Returns
+    /// whether the use moved the value.
     pub(super) fn use_place(
         &mut self,
         place: &Place,
@@ -302,7 +304,27 @@ impl Analyzer<'_> {
             }
         };
         let path = place.field_prefix();
-        match &st[id] {
+        if !self.readable(place, id, &path, &st[id], span) || !moves {
+            return false;
+        }
+        if let Some(d) = self.move_error(place, id, &path, span, explicit) {
+            self.report(place.root, d);
+            return false;
+        }
+        let moved = match &st[id] {
+            St::Moved(m) => m.clone(),
+            _ => Vec::new(),
+        };
+        let mut moved: Vec<(Path, Span)> = moved.into_iter().filter(|(p, _)| !is_prefix(&path, p)).collect();
+        moved.push((path, span));
+        st[id] = St::Moved(normalize(moved));
+        true
+    }
+
+    /// Whether `place` (`path` into local `id`, in state `state`) can be
+    /// read: E0510 if unassigned, E0505/E0506 if it or a part was moved.
+    fn readable(&mut self, place: &Place, id: LocalId, path: &[u32], state: &St, span: Span) -> bool {
+        match state {
             St::Init => {}
             St::Uninit => {
                 let local = &self.f.locals[id];
@@ -316,7 +338,7 @@ impl Analyzer<'_> {
                 return false;
             }
             St::Moved(m) => {
-                if let Some((p, at)) = m.iter().find(|(p, _)| is_prefix(p, &path)) {
+                if let Some((p, at)) = m.iter().find(|(p, _)| is_prefix(p, path)) {
                     let (what, at) = (self.show(place.root, p), *at);
                     let msg = format!("use of moved value `{}`", self.show_place(place));
                     let help = format!(
@@ -327,7 +349,7 @@ impl Analyzer<'_> {
                     self.report(place.root, Diagnostic::error("E0505", span, msg).with_help(help));
                     return false;
                 }
-                if let Some((p, at)) = m.iter().find(|(p, _)| is_prefix(&path, p)) {
+                if let Some((p, at)) = m.iter().find(|(p, _)| is_prefix(path, p)) {
                     let (part, at) = (self.show(place.root, p), *at);
                     let msg = format!("use of partially moved value `{}`", self.show_place(place));
                     let help = format!("`{}` was moved on line {}", part, self.line_of(at));
@@ -336,9 +358,18 @@ impl Analyzer<'_> {
                 }
             }
         }
-        if !moves {
-            return false;
-        }
+        true
+    }
+
+    /// Why `place` cannot be moved from, if it cannot ([own.move]).
+    fn move_error(
+        &self,
+        place: &Place,
+        id: LocalId,
+        path: &[u32],
+        span: Span,
+        explicit: bool,
+    ) -> Option<Diagnostic> {
         if self.captured.iter().any(|c| c.contains(&id)) {
             let name = self.show_place(place);
             let d = Diagnostic::error(
@@ -347,8 +378,7 @@ impl Analyzer<'_> {
                 format!("cannot move `{}` out of the closure's environment", name),
             )
             .with_help("a closure borrows what it captures ([expr.closure]); give the closure a `take` parameter instead");
-            self.report(place.root, d);
-            return false;
+            return Some(d);
         }
         if let Some((f, at)) = self.frozen[id].clone() {
             let name = self.show_place(place);
@@ -358,49 +388,10 @@ impl Analyzer<'_> {
                 format!("cannot move `{}` while the closure `{}` borrows it", name, f),
             )
             .with_help(format!("the closure is bound on line {} and may still be called", self.line_of(at)));
-            self.report(place.root, d);
-            return false;
+            return Some(d);
         }
         if !place.is_fields_only() {
-            let name = self.show_place(place);
-            let through_box = place.path.iter().any(|p| matches!(p, Proj::Deref));
-            let (through_ref, through_ptr) = {
-                let (mut t, mut r, mut q) =
-                    (self.p.place_ty(self.f, &Place { root: place.root, path: Vec::new() }), false, false);
-                for pr in &place.path {
-                    match (pr, t) {
-                        (Proj::Deref, Ty::Ref(_)) => r = true,
-                        (Proj::Deref, Ty::Ptr(_)) => q = true,
-                        _ => {}
-                    }
-                    t = self.p.proj_ty(t, pr);
-                }
-                (r, q)
-            };
-            let (msg, help) = if through_ptr {
-                (
-                    format!("cannot move out of `{}`, which is reached through a raw pointer", name),
-                    "move it out with `std.ptr.read(p)`, which leaves the memory to be overwritten"
-                        .to_string(),
-                )
-            } else if through_ref {
-                (
-                    format!("cannot move out of `{}`, which is reached through a borrow", name),
-                    "copy or `.clone()` the value, or borrow it where it is needed".to_string(),
-                )
-            } else if through_box {
-                (
-                    format!("cannot move out of `{}`, the contents of a `Box`", name),
-                    "move the whole box, or use `Box.into_inner(take b)`".to_string(),
-                )
-            } else {
-                (
-                    format!("cannot move out of `{}`, an element reached through an index", name),
-                    "borrow it with `ref x = ...`, or swap or replace the element".to_string(),
-                )
-            };
-            self.report(place.root, Diagnostic::error("E0530", span, msg).with_help(help));
-            return false;
+            return Some(self.move_through_projection(place, span));
         }
         let kind = self.f.locals[id].kind;
         if let LocalKind::Ref(_) = kind {
@@ -412,8 +403,7 @@ impl Analyzer<'_> {
                 format!("cannot move out of `{}`: `{}` is a `ref` binding", name, local),
             )
             .with_help("a `ref` binding borrows its place; move out of the place itself, or copy the value");
-            self.report(place.root, d);
-            return false;
+            return Some(d);
         }
         if let Some((part, whole)) = self.borrowed[id].clone() {
             let name = self.show_place(place);
@@ -423,33 +413,29 @@ impl Analyzer<'_> {
                 format!("cannot move out of `{}`, which borrows `{}`", name, part),
             )
             .with_help(format!("match on `take {}` to move the value into the pattern's bindings", whole));
-            self.report(place.root, d);
-            return false;
+            return Some(d);
         }
-        if !explicit {
-            if let LocalKind::Param(mode @ (ParamMode::Borrow | ParamMode::Mut)) = kind {
-                let name = self.show_place(place);
-                let local = &self.f.locals[id].name;
-                let (msg, help) = if local == "self" {
-                    (
-                        format!("cannot move out of `{}`: `self` is borrowed", name),
-                        "declare the method with `take self` to consume the value".to_string(),
-                    )
-                } else {
-                    let how = if mode == ParamMode::Mut { "mutably borrowed" } else { "borrowed" };
-                    (
-                        format!("cannot move out of `{}`, which is {} from the caller", name, how),
-                        format!("declare the parameter `take {}` to receive ownership", local),
-                    )
-                };
-                self.report(place.root, Diagnostic::error("E0530", span, msg).with_help(help));
-                return false;
-            }
+        if let (false, LocalKind::Param(mode @ (ParamMode::Borrow | ParamMode::Mut))) = (explicit, kind) {
+            let name = self.show_place(place);
+            let local = &self.f.locals[id].name;
+            let (msg, help) = if local == "self" {
+                (
+                    format!("cannot move out of `{}`: `self` is borrowed", name),
+                    "declare the method with `take self` to consume the value".to_string(),
+                )
+            } else {
+                let how = if mode == ParamMode::Mut { "mutably borrowed" } else { "borrowed" };
+                (
+                    format!("cannot move out of `{}`, which is {} from the caller", name, how),
+                    format!("declare the parameter `take {}` to receive ownership", local),
+                )
+            };
+            return Some(Diagnostic::error("E0530", span, msg).with_help(help));
         }
         // Moving a part out of a value whose type has a destructor would
         // leave `drop` a partial value ([own.move]).
         let mut t = self.f.locals[id].ty;
-        for &i in &path {
+        for &i in path {
             if self.p.has_drop_impl(t) {
                 let d = Diagnostic::error(
                     "E0532",
@@ -461,19 +447,52 @@ impl Analyzer<'_> {
                     ),
                 )
                 .with_help("move the whole value, or replace the field instead of moving it");
-                self.report(place.root, d);
-                return false;
+                return Some(d);
             }
             t = self.p.field_ty(t, i);
         }
-        let moved = match &st[id] {
-            St::Moved(m) => m.clone(),
-            _ => Vec::new(),
+        None
+    }
+
+    /// E0530 for moving out through a pointer, a borrow, a box or an index.
+    fn move_through_projection(&self, place: &Place, span: Span) -> Diagnostic {
+        let name = self.show_place(place);
+        let through_box = place.path.iter().any(|p| matches!(p, Proj::Deref));
+        let (through_ref, through_ptr) = {
+            let (mut t, mut r, mut q) =
+                (self.p.place_ty(self.f, &Place { root: place.root, path: Vec::new() }), false, false);
+            for pr in &place.path {
+                match (pr, t) {
+                    (Proj::Deref, Ty::Ref(_)) => r = true,
+                    (Proj::Deref, Ty::Ptr(_)) => q = true,
+                    _ => {}
+                }
+                t = self.p.proj_ty(t, pr);
+            }
+            (r, q)
         };
-        let mut moved: Vec<(Path, Span)> = moved.into_iter().filter(|(p, _)| !is_prefix(&path, p)).collect();
-        moved.push((path, span));
-        st[id] = St::Moved(normalize(moved));
-        true
+        let (msg, help) = if through_ptr {
+            (
+                format!("cannot move out of `{}`, which is reached through a raw pointer", name),
+                "move it out with `std.ptr.read(p)`, which leaves the memory to be overwritten".to_string(),
+            )
+        } else if through_ref {
+            (
+                format!("cannot move out of `{}`, which is reached through a borrow", name),
+                "copy or `.clone()` the value, or borrow it where it is needed".to_string(),
+            )
+        } else if through_box {
+            (
+                format!("cannot move out of `{}`, the contents of a `Box`", name),
+                "move the whole box, or use `Box.into_inner(take b)`".to_string(),
+            )
+        } else {
+            (
+                format!("cannot move out of `{}`, an element reached through an index", name),
+                "borrow it with `ref x = ...`, or swap or replace the element".to_string(),
+            )
+        };
+        Diagnostic::error("E0530", span, msg).with_help(help)
     }
 
     /// An assignment to `place` (after its value has been evaluated).

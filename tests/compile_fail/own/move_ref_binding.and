@@ -1,0 +1,14 @@
+// spec: own.move, own.ref
+// since: v0.07
+// expect-error: E0530 at 13:23
+// no-other-diagnostics
+// A `ref` binding borrows its place, so moving out of it is E0530.
+fn consume(take s: String) -> usize {
+    s.len()
+}
+
+fn main() {
+    var s = String.from("text")
+    ref r = s
+    println("{consume(r)}")
+}
