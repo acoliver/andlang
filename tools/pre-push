@@ -1,0 +1,6 @@
+#!/bin/sh
+# The fast CI checks, run before every push (install: tools/install-hooks).
+set -e
+cargo fmt --check
+cargo clippy --all-targets -q -- -D warnings
+cargo test -q --test size_limits
