@@ -98,8 +98,12 @@ unchanged.
    - `finish` zonks and builds the IR;
    - `mod.rs` holds the shared types.
 
-   Name resolution, inference and lowering still happen in one walk over
-   each function. Separating them into passes is the remaining work.
+   At the program level the phases are explicit: `check::check` in
+   `program.rs` reads as the list of them (collect items, resolve types
+   and their rules, impls, signatures, `main`, constants, function
+   bodies, lowering into `ir::Program`). Within a function, name
+   resolution, inference and lowering still happen in one walk.
+   Separating them into passes is the remaining work.
 2. **Name-based special cases.** Already removed:
    - hidden temporaries carry a `hidden` flag, not a magic name;
    - `Id[T]` is copy because its fields are (a null `*mut T` marker uses
