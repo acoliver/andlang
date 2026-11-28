@@ -34,6 +34,7 @@ mod globals;
 mod impls;
 mod index;
 mod infer;
+mod lang;
 mod ops;
 mod option;
 mod pat;
@@ -42,6 +43,7 @@ mod program;
 mod stmt;
 mod unsafe_;
 use gen::{ImplInfo, ParamInfo, TraitInfo};
+use lang::Lang;
 pub use program::check;
 
 /// `T = i64, U = bool` for messages about an instance.
@@ -197,7 +199,8 @@ struct Globals<'a> {
     impls: Vec<ImplInfo>,
     /// The prelude's traits by name; the compiler gives some of them
     /// meaning ([trait.builtin]).
-    std_traits: HashMap<String, u32>,
+    /// The library items marked `@lang` ([attr.lang]).
+    lang: HashMap<Lang, Item>,
     /// Methods of `[T]` written in the standard library (core/stdlib.md).
     slice_methods: HashMap<String, usize>,
     /// Where the prelude's spans start.

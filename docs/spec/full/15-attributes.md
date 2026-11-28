@@ -36,6 +36,7 @@ variant, parameter, statement or block. Unknown attributes are errors
 | `@naked` | fn | function body is only inline assembly [hw.asm] | full |
 | `@stable(version = "N")` | package | tier-2 stable ABI [abi.stable] | full |
 | `@frozen` | type | fixed layout under `@stable` [abi.stable] | full |
+| `@lang("name")` | item, in the standard library only | an item the language rules refer to [attr.lang] | core |
 | `@safety_doc_only("reason")` | unsafe fn | safety condition not expressible as a contract [contract.safety] | core |
 | `@assume_contracts` | fn | optimizer may assume contracts (unsafe) [contract.check] | full |
 
@@ -44,6 +45,16 @@ variant, parameter, statement or block. Unknown attributes are errors
 Inside an `@unchecked` function or block, `+ - *` and shifts on integers do
 not panic on overflow; they wrap (shift counts are masked). This is defined
 behavior. It does not disable bounds checks.
+
+### `@lang` [attr.lang] [core]
+
+`@lang("name")` marks a standard-library item that the language's own rules
+refer to, so that an implementation finds it by its role and not by its
+spelling. Examples are the traits behind `for` ([trait.iter]), comparison
+operators and formatting, `Drop`, the indexing traits ([expr.index]) and
+`List`. Only the standard library may use it. Elsewhere it is an error
+(E0920). Which names exist is an agreement between the library and the
+compiler, not part of the language.
 
 ### `@fast_math` [attr.fast_math] [full]
 

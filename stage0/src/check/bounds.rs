@@ -28,8 +28,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
                 if !self.g.implements(t, &b) {
                     let pname = self.g.params[p as usize].name.clone();
-                    // The library's helper behind `std.mem.take_out`.
-                    let fname = if fname == "mem_take_out" { "std.mem.take_out" } else { fname.as_str() };
+                    // A library function behind a `std` path is named by
+                    // the path.
+                    let fname = match self.g.fn_lang(f) {
+                        Some(l @ Lang::MemTakeOut) => l.name(),
+                        _ => fname.as_str(),
+                    };
                     let msg = format!(
                         "the type `{}` does not implement `{}`, which `{}` requires of `{}`",
                         self.g.ty_name(t),
@@ -234,10 +238,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 }
 
 impl<'g, 'a> FnChecker<'g, 'a> {
-    /// The `fmt` method of the prelude trait `tr` (`Display` or `Debug`) if
-    /// `t` implements it.
-    pub(super) fn user_fmt(&mut self, t: Ty, tr: &str) -> Option<usize> {
-        let tid = self.g.trait_id(tr)?;
+    /// The `fmt` method of the formatting trait `tr` (`Display` or `Debug`)
+    /// if `t` implements it.
+    pub(super) fn user_fmt(&mut self, t: Ty, tr: Lang) -> Option<usize> {
+        let tid = self.g.lang_trait(tr)?;
         if matches!(self.resolve(t), Ty::Infer(_)) {
             return None;
         }
@@ -283,16 +287,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if self.generic_of(lt).is_some() || matches!(lt, Ty::Tuple(_)) {
             return Err(Box::new((l, r)));
         }
-        let (tr, m) = match op {
-            ast::BinOp::Eq => ("PartialEq", "eq"),
-            ast::BinOp::Ne => ("PartialEq", "ne"),
-            ast::BinOp::Lt => ("PartialOrd", "lt"),
-            ast::BinOp::Le => ("PartialOrd", "le"),
-            ast::BinOp::Gt => ("PartialOrd", "gt"),
-            _ => ("PartialOrd", "ge"),
+        let (role, m) = match op {
+            ast::BinOp::Eq => (Lang::PartialEq, "eq"),
+            ast::BinOp::Ne => (Lang::PartialEq, "ne"),
+            ast::BinOp::Lt => (Lang::PartialOrd, "lt"),
+            ast::BinOp::Le => (Lang::PartialOrd, "le"),
+            ast::BinOp::Gt => (Lang::PartialOrd, "gt"),
+            _ => (Lang::PartialOrd, "ge"),
         };
         let loc = self.loc(span);
-        let Some(tid) = self.g.trait_id(tr) else { return Err(Box::new((l, r))) };
+        let Some(tid) = self.g.lang_trait(role) else { return Err(Box::new((l, r))) };
+        let tr = self.g.traits[tid as usize].decl.name.name.clone();
         if !self.may_implement(lt, &Bound { trait_id: tid, args: Vec::new() }) {
             let msg =
                 format!("the operator `{}` needs `{}` to implement `{}`", op.symbol(), self.show(lt), tr);

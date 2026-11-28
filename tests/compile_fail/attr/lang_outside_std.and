@@ -1,0 +1,13 @@
+// spec: attr.lang
+// since: v0.07
+// expect-error: E0920 at 7:1
+// no-other-diagnostics
+// `@lang` marks the items the language rules refer to, and only the
+// standard library may use it (E0920).
+@lang("list")
+struct Mine { x: i32 }
+
+fn main() {
+    const m = Mine { x: 1 }
+    println("{m.x}")
+}

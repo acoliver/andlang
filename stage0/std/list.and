@@ -5,6 +5,7 @@
 /// compiler indexes, slices and iterates a `List` through its first two
 /// fields like a slice: `ptr` points at `cap` slots, of which the first
 /// `len` hold values.
+@lang("list")
 pub struct List[T] {
     ptr: *mut T
     len: usize

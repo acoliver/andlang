@@ -50,10 +50,6 @@ pub(super) struct ImplInfo {
     pub methods: HashMap<String, usize>,
 }
 
-/// Built-in traits the compiler knows by name ([trait.builtin]).
-pub(super) const DISPLAY: &str = "Display";
-pub(super) const DEBUG: &str = "Debug";
-
 impl<'a> Globals<'a> {
     pub(super) fn is_std(&self, span: Span) -> bool {
         span.start >= self.std_base
@@ -322,10 +318,6 @@ impl<'a> Globals<'a> {
             return name;
         }
         format!("{}[{}]", name, args.join(", "))
-    }
-
-    pub(super) fn trait_id(&self, name: &str) -> Option<u32> {
-        self.std_traits.get(name).copied()
     }
 
     // ---------------------------------------------------------- instances
@@ -602,8 +594,7 @@ impl<'a> Globals<'a> {
     /// tuples, arrays, `Option` and `Result` implement the comparison and
     /// formatting traits structurally.
     pub(super) fn implements(&mut self, t: Ty, b: &Bound) -> bool {
-        let tname = self.traits[b.trait_id as usize].decl.name.name.clone();
-        let std_trait = self.std_traits.get(&tname) == Some(&b.trait_id);
+        let role = self.trait_lang(b.trait_id);
         match t {
             Ty::Error | Ty::Never => return true,
             Ty::Param(p) => {
@@ -615,53 +606,37 @@ impl<'a> Globals<'a> {
             }
             _ => {}
         }
-        if std_trait {
-            if let Some(r) = self.builtin_impl(t, &tname) {
-                return r;
-            }
+        if let Some(r) = role.and_then(|l| self.builtin_impl(t, l)) {
+            return r;
         }
         self.find_impl(t, b).is_some()
     }
 
     /// Built-in implementations of the standard traits for the types that
     /// have no `impl` blocks. None for user types.
-    pub(super) fn builtin_impl(&mut self, t: Ty, tr: &str) -> Option<bool> {
-        let cmp = matches!(tr, "PartialEq" | "Eq" | "PartialOrd" | "Ord");
+    pub(super) fn builtin_impl(&mut self, t: Ty, tr: Lang) -> Option<bool> {
+        use Lang as L;
+        let cmp = matches!(tr, L::PartialEq | L::Eq | L::PartialOrd | L::Ord);
         let elems: Vec<Ty> = match t {
             Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Str | Ty::String => {
-                return Some(
-                    matches!(
-                        tr,
-                        "PartialEq"
-                            | "Eq"
-                            | "PartialOrd"
-                            | "Ord"
-                            | "Clone"
-                            | "Display"
-                            | "Debug"
-                            | "Hash"
-                            | "Default"
-                    ) && !(t == Ty::Str && tr == "Default"),
-                );
+                let fmt = matches!(tr, L::Clone | L::Display | L::Debug | L::Hash);
+                return Some(cmp || fmt || (tr == L::Default && t != Ty::Str));
             }
             Ty::Float(_) => {
                 return Some(matches!(
                     tr,
-                    "PartialEq" | "PartialOrd" | "Clone" | "Display" | "Debug" | "Default"
+                    L::PartialEq | L::PartialOrd | L::Clone | L::Display | L::Debug | L::Default
                 ));
             }
-            Ty::Unit => return Some(cmp || matches!(tr, "Clone" | "Debug" | "Default" | "Hash")),
+            Ty::Unit => return Some(cmp || matches!(tr, L::Clone | L::Debug | L::Default | L::Hash)),
             Ty::Tuple(id) => self.tuples[id as usize].clone(),
             Ty::Array(a) => vec![self.arrays[a as usize].0],
             Ty::Slice(s) => vec![self.slices[s as usize]],
             Ty::Boxed(b) => vec![self.boxes[b as usize]],
             Ty::Enum(e) => match self.enums[e as usize].generic.clone() {
-                Some((ir::Generic::Option | ir::Generic::Result, args)) => {
-                    if tr == "Default" {
-                        return Some(matches!(
-                            self.enums[e as usize].generic,
-                            Some((ir::Generic::Option, _))
-                        ));
+                Some((g @ (ir::Generic::Option | ir::Generic::Result), args)) => {
+                    if tr == L::Default {
+                        return Some(g == ir::Generic::Option);
                     }
                     args
                 }
@@ -669,10 +644,10 @@ impl<'a> Globals<'a> {
             },
             _ => return None,
         };
-        if !(cmp || matches!(tr, "Clone" | "Debug" | "Hash")) {
+        if !(cmp || matches!(tr, L::Clone | L::Debug | L::Hash)) {
             return Some(false);
         }
-        let tid = self.std_traits[tr];
+        let tid = self.lang_trait(tr)?;
         let b = Bound { trait_id: tid, args: Vec::new() };
         Some(elems.into_iter().all(|e| self.implements(e, &b)))
     }

@@ -172,7 +172,8 @@ impl<'a> Globals<'a> {
                     ));
                     continue;
                 }
-                let Some(tid) = self.trait_id(&d.name) else { continue };
+                let Some(role) = Lang::derivable(&d.name) else { continue };
+                let Some(tid) = self.lang_trait(role) else { continue };
                 let fields: Vec<(String, Ty)> = match t {
                     Ty::Struct(s) => self.structs[s as usize]
                         .fields
@@ -181,7 +182,7 @@ impl<'a> Globals<'a> {
                         .collect(),
                     Ty::Enum(e) => {
                         let vs = &self.enums[e as usize].variants;
-                        if d.name == "Default" && vs.first().is_some_and(|v| !v.fields.is_empty()) {
+                        if role == Lang::Default && vs.first().is_some_and(|v| !v.fields.is_empty()) {
                             let msg = format!(
                                 "cannot derive `Default` for `{}`: its first variant `{}` has a payload",
                                 tname, vs[0].name

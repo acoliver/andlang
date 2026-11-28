@@ -154,10 +154,7 @@ impl FnChecker<'_, '_> {
             Ty::Ptr(_) => self.ptr_sig(m, rt, name.span)?,
             Ty::Formatter => match m {
                 "write_str" => {
-                    let fmt_error = match self.g.items.get("FmtError") {
-                        Some(Item::Struct(s)) => Ty::Struct(*s),
-                        _ => Ty::Error,
-                    };
+                    let fmt_error = self.g.lang_struct(Lang::FmtError).map_or(Ty::Error, Ty::Struct);
                     let r = self.g.instance(ir::Generic::Result, vec![Ty::Unit, fmt_error]);
                     (In::FormatterWriteStr, ParamMode::Mut, vec![Ty::Str], r)
                 }

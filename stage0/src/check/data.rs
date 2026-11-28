@@ -335,7 +335,7 @@ impl FnChecker<'_, '_> {
         // A user type or a generic parameter formats with its `Display`
         // or `Debug` implementation ([trait.builtin]).
         if !display && (spec.is_none() || spec == Some("?")) {
-            let tr = if spec.is_none() { super::gen::DISPLAY } else { super::gen::DEBUG };
+            let tr = if spec.is_none() { Lang::Display } else { Lang::Debug };
             if let Some(f) = self.user_fmt(t, tr) {
                 return Some(FmtPart::User(v, f, vec![t]));
             }

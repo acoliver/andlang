@@ -281,12 +281,8 @@ impl FnChecker<'_, '_> {
             ["std", "mem", "realloc"] => (In::MemRealloc, vec![P::Ptr, P::Val(Some(USIZE))], true),
             ["std", "mem", "free"] => (In::MemFree, vec![P::Ptr], true),
             ["std", "mem", "take_out"] => {
-                // Written in the prelude (`mem_take_out`).
-                let items = if self.g.in_std { &self.g.items } else { &self.g.other_items };
-                if let Some(Item::Fn(f)) = items.get("mem_take_out").copied() {
-                    return Some(self.user_call_known(f, &[], None, args, span));
-                }
-                return None;
+                let f = self.g.lang_fn(Lang::MemTakeOut)?;
+                return Some(self.user_call_known(f, &[], None, args, span));
             }
             ["std", "ptr" | "mem", ..] => {
                 let msg = format!("`{}` is not in stage0's standard library", path.join("."));
@@ -500,9 +496,9 @@ impl FnChecker<'_, '_> {
 }
 
 impl FnChecker<'_, '_> {
-    /// The trait method `name` of `t` if it is the standard trait `tr`'s.
-    fn std_trait_method(&mut self, t: Ty, name: &str, tr: &str) -> Option<(usize, Vec<(u32, Ty)>)> {
-        let tid = self.g.trait_id(tr)?;
+    /// The trait method `name` of `t` if it is the lang trait `tr`'s.
+    fn std_trait_method(&mut self, t: Ty, name: &str, tr: Lang) -> Option<(usize, Vec<(u32, Ty)>)> {
+        let tid = self.g.lang_trait(tr)?;
         let (f, known) = self.trait_method(t, name, None)?;
         (self.g.fns[f].trait_ == Some(tid)).then_some((f, known))
     }
@@ -535,11 +531,12 @@ impl FnChecker<'_, '_> {
             Recv::Value(v) => v.ty,
         });
         let (method, tr) = match mode {
-            ParamMode::Borrow => ("iter", "Iterable"),
-            ParamMode::Mut => ("iter_mut", "IterableMut"),
-            ParamMode::Take => ("into_iter", "IntoIterator"),
+            ParamMode::Borrow => ("iter", Lang::Iterable),
+            ParamMode::Mut => ("iter_mut", Lang::IterableMut),
+            ParamMode::Take => ("into_iter", Lang::IntoIterator),
         };
-        let is_iterator = mode != ParamMode::Mut && self.std_trait_method(rt, "next", "Iterator").is_some();
+        let is_iterator =
+            mode != ParamMode::Mut && self.std_trait_method(rt, "next", Lang::Iterator).is_some();
         let init = if let Some((f, known)) = self.std_trait_method(rt, method, tr) {
             self.user_call_known(f, &known, Some((recv, span)), &[], span)
         } else if is_iterator {
@@ -552,7 +549,11 @@ impl FnChecker<'_, '_> {
             let msg = format!("cannot iterate over `{}` with `for`", self.show(rt));
             let help = match mode {
                 ParamMode::Borrow => "implement `Iterable` (or `Iterator`) for the type".to_string(),
-                _ => format!("`for ... in {}` needs an implementation of `{}`", mode_kw(mode), tr),
+                _ => format!(
+                    "`for ... in {}` needs an implementation of `{}`",
+                    mode_kw(mode),
+                    self.g.lang_trait_name(tr)
+                ),
             };
             self.push(Diagnostic::error("E0401", span, msg).with_help(help));
             return error_expr(loc);
@@ -573,12 +574,13 @@ impl FnChecker<'_, '_> {
         } else {
             None
         };
-        let Some((nf, nknown)) = self.std_trait_method(it_ty, "next", "Iterator") else {
+        let Some((nf, nknown)) = self.std_trait_method(it_ty, "next", Lang::Iterator) else {
             let msg = format!("`{}` does not implement `Iterator`", self.show(it_ty));
-            self.push(
-                Diagnostic::error("E0703", span, msg)
-                    .with_help(format!("the `{}` of an `{}` implementation must be an iterator", method, tr)),
-            );
+            self.push(Diagnostic::error("E0703", span, msg).with_help(format!(
+                "the `{}` of an `{}` implementation must be an iterator",
+                method,
+                self.g.lang_trait_name(tr)
+            )));
             return error_expr(loc);
         };
         let next = self.user_call_known(

@@ -72,7 +72,7 @@ cc → executable    (driver.rs runs the phases, the C compiler and the cache)
 |---|---|---|
 | `source`, `diag` | — | spans, diagnostics, error codes |
 | `lexer` | text → tokens | [lex.*] |
-| `parser`, `ast` | tokens → AST | [gram.*] |
+| `parser/`, `ast` | tokens → AST | [gram.*] |
 | `derive` | AST → Andlang text | [trait.derive] |
 | `check/` | AST → `ir::Program` | names, types, inference, generics, traits, lowering |
 | `consteval` | const AST → values | [ct.const] |
@@ -106,22 +106,23 @@ unchanged.
      `T`, as [gen.decl] requires), not because of its name, and std
      structs get no E0701 exemption.
 
-   Remaining:
-   - the `index`/`index_mut` hooks are found by method name;
-   - `std.mem.take_out` is routed to a prelude function by name;
-   - `List`'s layout is found as "the std struct named List";
-   - std traits (`Drop`, `Iterable`, `Display`, ...) are looked up by
-     name.
+   - library items the compiler relies on are marked `@lang("...")`
+     ([attr.lang]) and found through `check/lang.rs`: the comparison,
+     formatting, `Clone`/`Default`/`Hash` and iteration traits, `List`,
+     `FmtError` and the function behind `std.mem.take_out`.
 
-   Each remaining item becomes a `@lang("...")` marker in the library
-   source, read into a table of lang items.
+   Remaining: `m[k]` finds the library's `index`/`index_mut` methods by
+   name (to become `@lang` traits `Index`/`IndexMut`), and `impl Drop` is
+   recognized by the trait's spelling (`Drop` is not declared in the
+   library yet).
 3. **`Option` and `Result` are built in.** Their methods are special-cased
    in the checker. They should be library enums like the others, with
    the `?` lowering referring to them through markers.
 4. **A borrow nested inside a pattern** has no IR form (`Pat::Deref`), so
    `Some(.Arr(x))` on a `ref Json?` is rejected.
-5. **Diagnostics in library code** are reported at the end of the user's
-   file, without the library's file name or source line.
+5. **Locations in library code** are reported in the user's file: a
+   diagnostic at its end, and a library panic location with the line
+   counted from the start of the user's file.
 6. **Instances are re-checked** against concrete types rather than
    substituted. This is simple and gives good diagnostics, but it ties
    the checker to the emitter's needs. It will be revisited when the

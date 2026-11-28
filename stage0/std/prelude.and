@@ -65,23 +65,29 @@ impl Debug for Ordering {
 }
 
 /// The error of a `fmt` implementation ([trait.builtin]).
+@lang("fmt_error")
 pub copy struct FmtError
 
+@lang("display")
 pub trait Display {
     fn fmt(self, mut f: Formatter) -> Result[(), FmtError]
 }
 
+@lang("debug")
 pub trait Debug {
     fn fmt(self, mut f: Formatter) -> Result[(), FmtError]
 }
 
+@lang("partial_eq")
 pub trait PartialEq {
     fn eq(self, other: Self) -> bool
     fn ne(self, other: Self) -> bool { !self.eq(other) }
 }
 
+@lang("eq")
 pub trait Eq: PartialEq {}
 
+@lang("partial_ord")
 pub trait PartialOrd: PartialEq {
     fn partial_cmp(self, other: Self) -> Ordering?
     fn lt(self, other: Self) -> bool { self.partial_cmp(other) is Some(.Less) }
@@ -90,31 +96,37 @@ pub trait PartialOrd: PartialEq {
     fn ge(self, other: Self) -> bool { self.partial_cmp(other) is Some(.Greater | .Equal) }
 }
 
+@lang("ord")
 pub trait Ord: Eq + PartialOrd {
     fn cmp(self, other: Self) -> Ordering
 }
 
+@lang("clone")
 pub trait Clone {
     fn clone(self) -> Self
 }
 
+@lang("default")
 pub trait Default {
     fn default() -> Self
 }
 
 /// `std.mem.take_out(mut place)`: moves the value out, leaving
 /// `T.default()` in its place.
+@lang("std.mem.take_out")
 fn mem_take_out[T: Default](mut place: T) -> T {
     std.mem.replace(mut place, T.default())
 }
 
 /// The iteration protocol ([trait.iter]): `for x in coll` calls
 /// `coll.iter()` and then `next` until it returns `None`.
+@lang("iterator")
 pub trait Iterator {
     type Item
     fn next(mut self) -> Self.Item?
 }
 
+@lang("iterable")
 pub trait Iterable {
     type Item
     type Iter: Iterator[Item = Self.Item]
@@ -122,6 +134,7 @@ pub trait Iterable {
 }
 
 /// `for x in mut coll`.
+@lang("iterable_mut")
 pub trait IterableMut {
     type Item
     type Iter: Iterator[Item = Self.Item]
@@ -129,6 +142,7 @@ pub trait IterableMut {
 }
 
 /// `for x in take coll`.
+@lang("into_iterator")
 pub trait IntoIterator {
     type Item
     type Iter: Iterator[Item = Self.Item]
@@ -175,6 +189,7 @@ impl Hasher {
 
 /// Hashing for `Map` and `Set` keys: equal values must feed the hasher the
 /// same data.
+@lang("hash")
 pub trait Hash {
     fn hash(self, mut h: Hasher)
 }

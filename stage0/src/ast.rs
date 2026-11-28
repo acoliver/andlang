@@ -26,6 +26,8 @@ pub struct Item {
     pub vis: Visibility,
     pub kind: ItemKind,
     pub span: Span,
+    /// `@lang("name")` ([attr.lang]).
+    pub lang: Option<Ident>,
 }
 
 #[derive(Debug, Clone)]

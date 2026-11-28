@@ -18,7 +18,7 @@ pub fn check(
         hidden_ok: false,
         hidden: Vec::new(),
         impls: Vec::new(),
-        std_traits: HashMap::new(),
+        lang: HashMap::new(),
         slice_methods: HashMap::new(),
         std_base,
         struct_ids: HashMap::new(),
@@ -103,9 +103,6 @@ pub fn check(
                     generic: None,
                     state: 0,
                 });
-                if s.name.name == "List" && g.is_std(s.name.span) {
-                    g.list_tpl = Some(g.structs.len() as u32 - 1);
-                }
                 Item::Struct(g.structs.len() as u32 - 1)
             }
             ItemKind::Static(s) => {
@@ -163,13 +160,11 @@ pub fn check(
                     supers: Vec::new(),
                     methods: Vec::new(),
                 });
-                if g.is_std(t.name.span) {
-                    g.std_traits.insert(t.name.name.clone(), tid);
-                }
                 Item::Trait(tid)
             }
             ItemKind::Impl(_) => unreachable!(),
         };
+        g.register_lang(item, entry);
         if std_item {
             g.other_items.insert(name.name.clone(), entry);
             // A private library item is not visible to user code.
@@ -180,6 +175,7 @@ pub fn check(
             g.items.insert(name.name.clone(), entry);
         }
     }
+    g.list_tpl = g.lang_struct(Lang::List);
     g.register_traits();
     g.set_view(false);
     g.resolve_item_bounds();

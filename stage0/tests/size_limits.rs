@@ -24,7 +24,6 @@ const AND_FN_LIMIT: usize = 60;
 /// number when a file shrinks; remove the entry once it is under the limit.
 const OVERSIZED: &[(&str, usize)] = &[
     ("src/emit_c.rs", 3600),
-    ("src/parser.rs", 2620),
     ("src/ir.rs", 1517),
     ("src/lexer.rs", 1108),
     ("src/flow.rs", 1048),
