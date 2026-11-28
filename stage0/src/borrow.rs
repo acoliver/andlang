@@ -251,7 +251,6 @@ impl Analyzer<'_> {
     }
 
     /// The origins of the value read from a place of a scoped type.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn read_place(&self, p: &Place) -> Origins {
         let mut o = Origins::new();
         match p.root {
@@ -262,11 +261,9 @@ impl Analyzer<'_> {
                 // A `ref(static) str` field of a non-scoped value.
                 let mut t = self.f.locals[id].ty;
                 for pr in &p.path {
-                    if let Proj::Field(i) = pr {
-                        if self.static_ref(t, *i) {
-                            o.insert(Origin::Static);
-                            return o;
-                        }
+                    if matches!(pr, Proj::Field(i) if self.static_ref(t, *i)) {
+                        o.insert(Origin::Static);
+                        return o;
                     }
                     t = self.p.proj_ty(t, pr);
                 }
@@ -304,7 +301,6 @@ impl Analyzer<'_> {
         }
     }
 
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn stmt(&mut self, s: &Stmt, depth: u32) {
         match s {
             Stmt::Let(id, init) => {
@@ -334,27 +330,7 @@ impl Analyzer<'_> {
                 let o = self.value(e);
                 self.check_static_field(p, &o, e.loc.span);
                 if let Root::Local(id) = p.root {
-                    match self.f.locals[id].kind {
-                        LocalKind::Param(ParamMode::Mut) => {
-                            if o.iter().any(|x| !matches!(x, Origin::Static)) {
-                                let name = self.f.locals[id].name.clone();
-                                self.error(
-                                    "E0610",
-                                    e.loc.span,
-                                    format!("this borrow is stored in `{}`, which outlives the call", name),
-                                    "a `mut` parameter belongs to the caller; it can only hold borrows of static data",
-                                );
-                            }
-                        }
-                        _ => {
-                            self.stored(&o, id, e.loc.span);
-                            if self.alias[id] {
-                                // Through a `mut ref`: the named place.
-                            } else {
-                                self.add(id, &o);
-                            }
-                        }
-                    }
+                    self.assign_local(id, &o, e.loc.span);
                 }
             }
             Stmt::Expr(e) => self.expr(e, depth),
@@ -610,6 +586,27 @@ impl Analyzer<'_> {
             _ => {}
         }
         e.for_each_child(&mut |c| self.expr(c, depth));
+    }
+
+    /// A borrow with origins `o` assigned into local `id` (or a part of it).
+    fn assign_local(&mut self, id: LocalId, o: &Origins, span: Span) {
+        if self.f.locals[id].kind == LocalKind::Param(ParamMode::Mut) {
+            if o.iter().any(|x| !matches!(x, Origin::Static)) {
+                let name = self.f.locals[id].name.clone();
+                self.error(
+                    "E0610",
+                    span,
+                    format!("this borrow is stored in `{}`, which outlives the call", name),
+                    "a `mut` parameter belongs to the caller; it can only hold borrows of static data",
+                );
+            }
+            return;
+        }
+        self.stored(o, id, span);
+        // Through a `mut ref` the named place holds it, not the binding.
+        if !self.alias[id] {
+            self.add(id, o);
+        }
     }
 
     /// Pattern bindings take the origins of the matched value; bindings

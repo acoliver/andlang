@@ -144,7 +144,6 @@ impl FnChecker<'_, '_> {
 
     /// `e` used where `expected` is required: also accepts a `String` where
     /// a `str` is expected, by borrowing it ([types.conv]).
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn coerce_expr(
         &mut self,
         e: ir::Expr,
@@ -163,28 +162,8 @@ impl FnChecker<'_, '_> {
         // A place where a borrow of it is expected is borrowed ([own.ref]).
         if let (Ty::Ref(r), false) = (et, matches!(at, Ty::Ref(_) | Ty::Never | Ty::Error)) {
             let (inner, mutable) = self.g.refs[r as usize];
-            if let Some(p) = ir::place_of(&e) {
-                if self.unify(at, inner) {
-                    if mutable && !self.place_is_mutable(&p) {
-                        let n = self.place_name(&p);
-                        self.push(
-                            Diagnostic::error(
-                                "E0604",
-                                span,
-                                format!("cannot borrow `{}` as `mut ref`: it is not mutable", n),
-                            )
-                            .with_help("declare it with `var`, or take it as a `mut` parameter"),
-                        );
-                        return (e, false);
-                    }
-                    let loc = e.loc;
-                    return (ir::Expr { kind: ir::ExprKind::AddrOf(p, mutable), ty: expected, loc }, true);
-                }
-            } else if self.unify(at, inner) {
-                let d = Diagnostic::error("E0614", span, "a borrow of a temporary value cannot be kept")
-                    .with_help("bind the value first: `const v = ...`, then borrow `v`");
-                self.push(d);
-                return (e, false);
+            if self.unify(at, inner) {
+                return self.borrow_for(e, expected, mutable, span);
             }
         }
         // A borrow where the borrowed type is expected is read through.
@@ -196,6 +175,31 @@ impl FnChecker<'_, '_> {
         }
         let ok = self.coerce(e.ty, expected, span, what);
         (e, ok)
+    }
+
+    /// `e` (of the borrowed type) where `expected`, a borrow, is wanted: a
+    /// place is borrowed; a temporary cannot be (E0614).
+    fn borrow_for(&mut self, e: ir::Expr, expected: Ty, mutable: bool, span: Span) -> (ir::Expr, bool) {
+        let Some(p) = ir::place_of(&e) else {
+            let d = Diagnostic::error("E0614", span, "a borrow of a temporary value cannot be kept")
+                .with_help("bind the value first: `const v = ...`, then borrow `v`");
+            self.push(d);
+            return (e, false);
+        };
+        if mutable && !self.place_is_mutable(&p) {
+            let n = self.place_name(&p);
+            self.push(
+                Diagnostic::error(
+                    "E0604",
+                    span,
+                    format!("cannot borrow `{}` as `mut ref`: it is not mutable", n),
+                )
+                .with_help("declare it with `var`, or take it as a `mut` parameter"),
+            );
+            return (e, false);
+        }
+        let loc = e.loc;
+        (ir::Expr { kind: ir::ExprKind::AddrOf(p, mutable), ty: expected, loc }, true)
     }
 
     pub(super) fn as_str(&mut self, e: ir::Expr) -> ir::Expr {

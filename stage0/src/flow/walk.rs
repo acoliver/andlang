@@ -451,7 +451,27 @@ impl Analyzer<'_> {
 
     /// Initializes the bindings of `pat`, which matches `src` (a place) or
     /// a temporary.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
+    /// A non-copy binding that borrows `part` of the matched place
+    /// `whole`: `var` would move it out (E0531).
+    fn borrowing_bind(&mut self, id: LocalId, part: &Place, whole: &Place) {
+        let of = self.show_place(part);
+        let whole = self.show_place(whole);
+        if self.f.locals[id].kind == LocalKind::Var {
+            let name = self.f.locals[id].name.clone();
+            let d = Diagnostic::error(
+                "E0531",
+                self.f.locals[id].decl,
+                format!("cannot bind `{}` with `var`: it would move `{}` out of a borrowed place", name, of),
+            )
+            .with_help(format!(
+                "match on `take {}` to move the value, or bind without `var` to borrow it",
+                whole
+            ));
+            self.report(Root::Local(id), d);
+        }
+        self.borrowed[id] = Some((of, whole));
+    }
+
     pub(super) fn bind(&mut self, pat: &Pat, src: Option<&Place>, moves: bool, s: &mut State) {
         let mut binds = Vec::new();
         pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
@@ -466,31 +486,9 @@ impl Analyzer<'_> {
                 let mut part = place.clone();
                 part.path.extend(path.iter().map(|&i| Proj::Field(i)));
                 let span = self.f.locals[id].decl;
-                if moves {
-                    self.use_place(&part, span, true, false, s);
-                } else {
-                    self.use_place(&part, span, false, false, s);
-                    if !self.p.is_copy(ty) {
-                        let of = self.show_place(&part);
-                        let whole = self.show_place(place);
-                        if self.f.locals[id].kind == LocalKind::Var {
-                            let name = self.f.locals[id].name.clone();
-                            let d = Diagnostic::error(
-                                "E0531",
-                                span,
-                                format!(
-                                    "cannot bind `{}` with `var`: it would move `{}` out of a borrowed place",
-                                    name, of
-                                ),
-                            )
-                            .with_help(format!(
-                                "match on `take {}` to move the value, or bind without `var` to borrow it",
-                                whole
-                            ));
-                            self.report(Root::Local(id), d);
-                        }
-                        self.borrowed[id] = Some((of, whole));
-                    }
+                self.use_place(&part, span, moves, false, s);
+                if !moves && !self.p.is_copy(ty) {
+                    self.borrowing_bind(id, &part, place);
                 }
             }
             if let Some(st) = s {

@@ -6,7 +6,6 @@ use super::*;
 impl<'a> Globals<'a> {
     /// Trait bounds of `Self` and supertraits, and the trait methods as
     /// functions generic over `Self` ([trait.decl]).
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn register_traits(&mut self) {
         for tid in 0..self.traits.len() {
             self.set_view(self.is_std(self.traits[tid].decl.name.span));
@@ -23,20 +22,10 @@ impl<'a> Globals<'a> {
             self.resolve_bounds(&tparams[..declared], &decl.generics);
             for (k, (_, bounds)) in decl.assoc.iter().enumerate() {
                 let Some(&(_, ap)) = self.traits[tid].assoc.get(k) else { continue };
-                let mut bs = Vec::new();
-                for b in bounds {
-                    if let Some(b) = self.resolve_bound(b) {
-                        bs.push(b);
-                    }
-                }
+                let bs = bounds.iter().filter_map(|b| self.resolve_bound(b)).collect();
                 self.params[ap as usize].bounds = bs;
             }
-            let mut supers = Vec::new();
-            for s in &decl.supers {
-                if let Some(b) = self.resolve_bound(s) {
-                    supers.push(b);
-                }
-            }
+            let supers = decl.supers.iter().filter_map(|s| self.resolve_bound(s)).collect();
             self.traits[tid].supers = supers;
             self.pop_env(mark);
             for f in &decl.fns {

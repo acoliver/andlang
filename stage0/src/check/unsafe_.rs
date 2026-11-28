@@ -97,7 +97,6 @@ impl FnChecker<'_, '_> {
     /// Coercions of pointer values: `*mut T` to `*T`, and the value a raw
     /// pointer points to (`*p.add(i)`) where a borrow of it is expected.
     /// Returns the expression and whether it was converted.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn coerce_pointer(&mut self, e: ir::Expr, expected: Ty, span: Span) -> (ir::Expr, bool) {
         let et = self.resolve(expected);
         if let (Some((a, true)), Ty::Ptr(r)) = (self.ptr_parts(e.ty), et) {
@@ -107,26 +106,20 @@ impl FnChecker<'_, '_> {
             }
             return (e, false);
         }
-        if let (ir::ExprKind::Deref(inner), Ty::Ref(r)) = (&e.kind, et) {
-            if let Some((pointee, pm)) = self.ptr_parts(inner.ty) {
-                let (want, mutable) = self.g.refs[r as usize];
-                if self.unify(pointee, want) {
-                    if mutable && !pm {
-                        self.push(
-                            Diagnostic::error(
-                                "E0604",
-                                span,
-                                "cannot borrow through a `*T` pointer as `mut ref`",
-                            )
-                            .with_help("use a `*mut T` pointer"),
-                        );
-                    }
-                    let ir::ExprKind::Deref(inner) = e.kind else { unreachable!() };
-                    return (self.ptr_cast(*inner, expected), true);
-                }
-            }
+        let (ir::ExprKind::Deref(inner), Ty::Ref(r)) = (&e.kind, et) else { return (e, false) };
+        let Some((pointee, pm)) = self.ptr_parts(inner.ty) else { return (e, false) };
+        let (want, mutable) = self.g.refs[r as usize];
+        if !self.unify(pointee, want) {
+            return (e, false);
         }
-        (e, false)
+        if mutable && !pm {
+            self.push(
+                Diagnostic::error("E0604", span, "cannot borrow through a `*T` pointer as `mut ref`")
+                    .with_help("use a `*mut T` pointer"),
+            );
+        }
+        let ir::ExprKind::Deref(inner) = e.kind else { unreachable!() };
+        (self.ptr_cast(*inner, expected), true)
     }
 
     /// `v as T` where either side is a raw pointer ([types.conv]).

@@ -5,7 +5,6 @@ use super::*;
 impl Parser {
     // ----------------------------------------------------------- statements
 
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn block(&mut self) -> PResult<Block> {
         let open = self.expect_punct("{")?;
         let mut stmts = Vec::new();
@@ -26,18 +25,22 @@ impl Parser {
                 let start = p.pos;
                 match p.statement() {
                     Ok(s) => stmts.push(s),
-                    Err(()) => {
-                        if p.pos == start && !p.tok().is_punct("}") {
-                            p.bump();
-                        }
-                        p.skip_statement();
-                    }
+                    Err(()) => p.recover_statement(start),
                 }
             }
             Ok(())
         })?;
         let close = self.bump().span;
         Ok(Block { stmts, span: open.to(close) })
+    }
+
+    /// After a statement failed to parse at `start`: skip to the next one,
+    /// always making progress.
+    fn recover_statement(&mut self, start: usize) {
+        if self.pos == start && !self.tok().is_punct("}") {
+            self.bump();
+        }
+        self.skip_statement();
     }
 
     pub(super) fn statement(&mut self) -> PResult<Stmt> {

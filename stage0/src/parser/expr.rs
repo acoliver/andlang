@@ -454,8 +454,18 @@ impl Parser {
         Err(())
     }
 
+    /// `..base` at the end of a struct literal.
+    fn struct_base(&mut self) -> PResult<Expr> {
+        self.bump(); // ..
+        let base = self.expr_no_assign()?;
+        self.eat_punct(",");
+        if !self.tok().is_punct("}") {
+            return self.unexpected("`}` after the `..` base expression");
+        }
+        Ok(base)
+    }
+
     /// `Path { field: value, shorthand, ..base }` ([gram.expr] `struct_lit`).
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn struct_lit(&mut self, path_expr: Expr) -> PResult<Expr> {
         fn path_of(e: Expr, out: &mut Vec<Ident>) -> bool {
             match e.kind {
@@ -486,12 +496,7 @@ impl Parser {
                     break;
                 }
                 if t.is_punct("..") {
-                    p.bump();
-                    base = Some(Box::new(p.expr_no_assign()?));
-                    p.eat_punct(",");
-                    if !p.tok().is_punct("}") {
-                        return p.unexpected("`}` after the `..` base expression");
-                    }
+                    base = Some(Box::new(p.struct_base()?));
                     break;
                 }
                 let name = p.ident("a field name")?;

@@ -660,8 +660,24 @@ impl<'a> Globals<'a> {
         (args == b.args).then_some((i, binds))
     }
 
+    /// Whether the types bound to `params` satisfy the parameters' bounds.
+    /// Every bound is checked (checking may create instances).
+    fn params_satisfied(&mut self, params: &[u32], binds: &[(u32, Ty)]) -> bool {
+        let mut ok = true;
+        for &p in params {
+            let Some(&(_, pt)) = binds.iter().find(|(q, _)| *q == p) else { continue };
+            for pb in self.params[p as usize].bounds.clone() {
+                let pb = Bound {
+                    trait_id: pb.trait_id,
+                    args: pb.args.iter().map(|&a| self.subst(a, binds)).collect(),
+                };
+                ok &= self.implements(pt, &pb);
+            }
+        }
+        ok
+    }
+
     /// The impl of `b`'s trait for `t` with `b`'s declared arguments.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn find_impl_declared(&mut self, t: Ty, b: &Bound) -> Option<(usize, Vec<(u32, Ty)>)> {
         let declared = self.traits[b.trait_id as usize].declared;
         for i in 0..self.impls.len() {
@@ -679,20 +695,7 @@ impl<'a> Globals<'a> {
                 continue;
             }
             // The impl applies if its parameters satisfy their bounds.
-            let mut ok = true;
-            for &p in &params {
-                let Some(&(_, pt)) = binds.iter().find(|(q, _)| *q == p) else { continue };
-                for pb in self.params[p as usize].bounds.clone() {
-                    let pb = Bound {
-                        trait_id: pb.trait_id,
-                        args: pb.args.iter().map(|&a| self.subst(a, &binds)).collect(),
-                    };
-                    if !self.implements(pt, &pb) {
-                        ok = false;
-                    }
-                }
-            }
-            if ok {
+            if self.params_satisfied(&params, &binds) {
                 return Some((i, binds));
             }
         }

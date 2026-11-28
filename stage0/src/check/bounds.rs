@@ -6,7 +6,6 @@ use super::*;
 impl<'g, 'a> FnChecker<'g, 'a> {
     /// The bounds of generic function `f`'s parameters hold for `tys`
     /// (E0703 otherwise, [trait.impl]).
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn check_call_bounds(&mut self, f: usize, tys: &[Ty], span: Span) -> bool {
         let generics = self.g.fns[f].generics.clone();
         let map: Vec<(u32, Ty)> = generics.iter().copied().zip(tys.iter().copied()).collect();
@@ -18,13 +17,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     args: b.args.iter().map(|&a| self.g.subst(a, &map)).collect(),
                 };
                 let declared = self.g.traits[b.trait_id as usize].declared;
-                if declared < b.args.len() {
-                    if let Some(actual) = self.g.impl_args(self.resolve(t), &b) {
-                        let ok = (declared..b.args.len()).all(|k| self.unify(b.args[k], actual[k]));
-                        if ok {
-                            continue;
-                        }
-                    }
+                if declared < b.args.len() && self.assoc_args_fit(t, &b, declared) {
+                    continue;
                 }
                 if !self.g.implements(t, &b) {
                     let pname = self.g.params[p as usize].name.clone();
@@ -53,7 +47,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// of the argument types' impls (`I.Item` for `I = Counter` is
     /// `Counter`'s `Item`): unified as soon as the arguments are known, so
     /// the result type is known too.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn unify_assoc_args(&mut self, f: usize, tys: &[Ty]) {
         let generics = self.g.fns[f].generics.clone();
         let map: Vec<(u32, Ty)> = generics.iter().copied().zip(tys.iter().copied()).collect();
@@ -71,13 +64,19 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 if matches!(t, Ty::Infer(_)) {
                     continue;
                 }
-                if let Some(actual) = self.g.impl_args(t, &b) {
-                    for (&want, &have) in b.args[declared..].iter().zip(&actual[declared..]) {
-                        self.unify(want, have);
-                    }
+                let Some(actual) = self.g.impl_args(t, &b) else { continue };
+                for (&want, &have) in b.args[declared..].iter().zip(&actual[declared..]) {
+                    self.unify(want, have);
                 }
             }
         }
+    }
+
+    /// Whether `t`'s impl of `b`'s trait gives the associated types `b`
+    /// names after its `declared` arguments, unifying them.
+    fn assoc_args_fit(&mut self, t: Ty, b: &Bound, declared: usize) -> bool {
+        let Some(actual) = self.g.impl_args(self.resolve(t), b) else { return false };
+        (declared..b.args.len()).all(|k| self.unify(b.args[k], actual[k]))
     }
 
     /// Fresh inference variables for the generic parameters of function

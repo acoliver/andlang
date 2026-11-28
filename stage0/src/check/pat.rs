@@ -781,7 +781,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
+    /// The type of a `match` so far, joined with an arm's (E0401 if they
+    /// differ).
+    fn join_arm(&mut self, ty: Option<Ty>, body: &ir::Expr, span: Span) -> Ty {
+        let Some(t) = ty else { return body.ty };
+        if !self.unify(body.ty, t) {
+            let msg =
+                format!("`match` arms have different types: `{}` and `{}`", self.show(t), self.show(body.ty));
+            self.err("E0401", span, msg);
+        }
+        t
+    }
+
     pub(super) fn match_expr(
         &mut self,
         scrut: &ast::Expr,
@@ -805,19 +816,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             let body = self.expr_hint(&arm.body, ty.or(hint));
             self.scopes.pop();
             if self.resolve(body.ty) != Ty::Never {
-                match ty {
-                    None => ty = Some(body.ty),
-                    Some(t) => {
-                        if !self.unify(body.ty, t) {
-                            let msg = format!(
-                                "`match` arms have different types: `{}` and `{}`",
-                                self.show(t),
-                                self.show(body.ty)
-                            );
-                            self.err("E0401", arm.body.span, msg);
-                        }
-                    }
-                }
+                ty = Some(self.join_arm(ty, &body, arm.body.span));
             }
             out.push(ir::Arm { pat, guard, body });
         }

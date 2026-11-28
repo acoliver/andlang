@@ -160,7 +160,6 @@ impl Parser {
 
     /// The rest of a variant pattern after its name: an optional
     /// parenthesized list of (possibly named) field patterns and `..`.
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn variant_pat(
         &mut self,
         path: Vec<Ident>,
@@ -178,12 +177,7 @@ impl Parser {
         self.with_no_struct(false, |p| {
             while !p.tok().is_punct(")") {
                 if p.tok().is_punct("..") {
-                    p.bump();
-                    rest = true;
-                    p.eat_punct(",");
-                    if !p.tok().is_punct(")") {
-                        return p.unexpected("`)` after `..`");
-                    }
+                    rest = p.rest_pat(")")?;
                     break;
                 }
                 let fname = if matches!(p.tok().kind, TokenKind::Ident(_)) && p.nth(1).is_punct(":") {
@@ -205,8 +199,17 @@ impl Parser {
         Ok(Pat::Variant { path, dot, name, fields: Some(fields), rest, span: start.to(close) })
     }
 
+    /// `..` ending a field list, which must be followed by `close`.
+    fn rest_pat(&mut self, close: &str) -> PResult<bool> {
+        self.bump(); // ..
+        self.eat_punct(",");
+        if !self.tok().is_punct(close) {
+            return self.unexpected(&format!("`{}` after `..`", close));
+        }
+        Ok(true)
+    }
+
     /// `Path { field, field: pattern, .. }`
-    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn struct_pat(&mut self, path: Vec<Ident>, start: Span) -> PResult<Pat> {
         self.bump(); // {
         let mut fields = Vec::new();
@@ -218,12 +221,7 @@ impl Parser {
                     break;
                 }
                 if t.is_punct("..") {
-                    p.bump();
-                    rest = true;
-                    p.eat_punct(",");
-                    if !p.tok().is_punct("}") {
-                        return p.unexpected("`}` after `..`");
-                    }
+                    rest = p.rest_pat("}")?;
                     break;
                 }
                 let is_var = p.tok().is_kw(Kw::Var);
