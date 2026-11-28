@@ -82,7 +82,12 @@ pub trait Ord: Eq + PartialOrd {               // supertraits
 - A trait declares methods (with optional default bodies), associated types
   and associated constants.
 - `Self` is the implementing type.
-- Associated types are referenced as `Self.Item` or `T.Item`.
+- Associated types are referenced as `Self.Item` or `T.Item`. An impl gives
+  each of the trait's associated types (`type Item = i32`; a missing one is
+  E0711, one the trait does not declare is E0712).
+- A bound may fix an associated type: `I: Iterator[Item = i64]`. A bound
+  that leaves it open (`I: Iterator`) makes `I.Item` an unknown type in
+  the item's body; at a call it is the argument type's `Item`.
 
 ## 8.6 Implementations [trait.impl] [core]
 

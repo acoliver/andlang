@@ -1,0 +1,39 @@
+// spec: trait.decl, trait.impl, trait.iter, gen.decl
+// since: v0.07
+// stdout: 1 2\n6 -1\n10\n
+// Associated types: given by an impl, named as `I.Item` in a generic
+// signature (inferred from the argument's impl), or fixed by a bound.
+struct Counter { n: i32, limit: i32 }
+
+impl Iterator for Counter {
+    type Item = i32
+    fn next(mut self) -> i32? {
+        if self.n >= self.limit { return None }
+        self.n += 1
+        Some(self.n)
+    }
+}
+
+fn first_two[I: Iterator](mut it: I) -> (I.Item?, I.Item?) {
+    const a = it.next()
+    const b = it.next()
+    (a, b)
+}
+
+fn total[I: Iterator[Item = i32]](mut it: I) -> i32 {
+    var s = 0
+    while it.next() is Some(x) {
+        s += x
+    }
+    s
+}
+
+fn main() {
+    var c = Counter { n: 0, limit: 3 }
+    println("{c.next().unwrap()} {c.next().unwrap()}")
+    var d = Counter { n: 5, limit: 6 }
+    const (a, b) = first_two(mut d)
+    println("{a.unwrap_or(-1)} {b.unwrap_or(-1)}")
+    var e = Counter { n: 0, limit: 4 }
+    println("{total(mut e)}")
+}

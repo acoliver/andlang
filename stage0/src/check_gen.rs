@@ -29,8 +29,13 @@ pub(super) struct TraitInfo<'a> {
     pub decl: &'a ast::TraitDecl,
     /// `Self`, a parameter bounded by the trait itself.
     pub self_param: u32,
-    /// The trait's own generic parameters.
+    /// The trait's generic parameters: the declared ones, then one per
+    /// associated type.
     pub params: Vec<u32>,
+    /// How many of `params` are declared (`trait T[A, B]`).
+    pub declared: usize,
+    /// The associated types and their parameters.
+    pub assoc: Vec<(String, u32)>,
     pub supers: Vec<Bound>,
     /// Methods in declaration order: name and function (with a body for a
     /// default method).
@@ -79,11 +84,72 @@ impl<'a> Globals<'a> {
         for (&p, g) in params.iter().zip(gs) {
             let mut bounds = Vec::new();
             for b in &g.bounds {
+                let first = self.hidden.len();
                 if let Some(b) = self.resolve_bound(b) {
                     bounds.push(b);
                 }
+                // Name the parameters of open associated types `T.Item`.
+                for k in first..self.hidden.len() {
+                    let h = self.hidden[k] as usize;
+                    let assoc = self.params[h].name.rsplit('.').next().unwrap_or("").to_string();
+                    self.params[h].name = format!("{}.{}", g.name.name, assoc);
+                }
             }
             self.params[p as usize].bounds = bounds;
+        }
+    }
+
+    /// The associated type `name` of type `t` (`T.Item`, `Self.Iter`):
+    /// from a parameter's bounds, or from the impl that applies to `t`.
+    pub(super) fn assoc_type(&mut self, t: Ty, name: &ast::Ident, span: Span) -> Ty {
+        let mut found: Vec<Ty> = Vec::new();
+        match t {
+            Ty::Param(p) => {
+                let mut all = Vec::new();
+                for b in self.params[p as usize].bounds.clone() {
+                    self.bound_closure(&b, &mut all);
+                }
+                for b in all {
+                    let tr = &self.traits[b.trait_id as usize];
+                    if let Some(k) = tr.assoc.iter().position(|(n, _)| *n == name.name) {
+                        found.push(b.args[tr.declared + k]);
+                    }
+                }
+            }
+            Ty::Error => return Ty::Error,
+            _ => {
+                for i in 0..self.impls.len() {
+                    let Some(b) = self.impls[i].trait_.clone() else { continue };
+                    let tr = &self.traits[b.trait_id as usize];
+                    let Some(k) = tr.assoc.iter().position(|(n, _)| *n == name.name) else { continue };
+                    let at = b.args[tr.declared + k];
+                    let params = self.impls[i].params.clone();
+                    let mut binds = Vec::new();
+                    if self.match_ty(self.impls[i].self_ty, t, &params, &mut binds) {
+                        found.push(self.subst(at, &binds));
+                    }
+                }
+            }
+        }
+        found.dedup();
+        match found.as_slice() {
+            [one] => *one,
+            [] => {
+                let msg = format!("`{}` has no associated type `{}`", self.ty_name(t), name.name);
+                self.diags.push(Diagnostic::error("E0305", span, msg));
+                Ty::Error
+            }
+            _ => {
+                let msg = format!(
+                    "the associated type `{}.{}` is ambiguous: several traits of `{}` define `{}`",
+                    self.ty_name(t),
+                    name.name,
+                    self.ty_name(t),
+                    name.name
+                );
+                self.diags.push(Diagnostic::error("E0720", span, msg));
+                Ty::Error
+            }
         }
     }
 
@@ -109,23 +175,98 @@ impl<'a> Globals<'a> {
                 return None;
             }
         };
-        if args.iter().any(|a| matches!(a, ast::TypeExpr::Assoc(..))) {
-            self.diags.push(Diagnostic::error(
-                "E0200",
-                span,
-                "associated type constraints (`Item = T`) are not yet supported by stage0",
-            ));
-            return None;
-        }
-        let want = self.traits[tid as usize].params.len();
-        if args.len() != want {
-            let msg =
-                format!("the trait `{}` takes {} type argument(s) but {} were given", name, want, args.len());
+        let (positional, named): (Vec<&ast::TypeExpr>, Vec<&ast::TypeExpr>) =
+            args.iter().partition(|a| !matches!(a, ast::TypeExpr::Assoc(..)));
+        let want = self.traits[tid as usize].declared;
+        if positional.len() != want {
+            let msg = format!(
+                "the trait `{}` takes {} type argument(s) but {} were given",
+                name,
+                want,
+                positional.len()
+            );
             self.diags.push(Diagnostic::error("E0402", span, msg));
             return None;
         }
-        let args = args.iter().map(|a| self.resolve_type(a, None)).collect();
-        Some(Bound { trait_id: tid, args })
+        let mut out: Vec<Ty> = positional.iter().map(|a| self.resolve_type(a, None)).collect();
+        let assoc = self.traits[tid as usize].assoc.clone();
+        let mut given: Vec<Option<Ty>> = vec![None; assoc.len()];
+        for a in named {
+            let ast::TypeExpr::Assoc(n, t, s) = a else { unreachable!() };
+            match assoc.iter().position(|(m, _)| *m == n.name) {
+                Some(k) => given[k] = Some(self.resolve_type(t, None)),
+                None => {
+                    let msg = format!("the trait `{}` has no associated type `{}`", name, n.name);
+                    self.diags.push(Diagnostic::error("E0305", *s, msg));
+                    return None;
+                }
+            }
+        }
+        // Open associated types: parameters of the bounded item.
+        let mut map: Vec<(u32, Ty)> = Vec::new();
+        for (k, (an, ap)) in assoc.iter().enumerate() {
+            let t = match given[k] {
+                Some(t) => t,
+                None if self.hidden_ok => {
+                    self.params.push(ParamInfo { name: format!("{}.{}", name, an), bounds: Vec::new() });
+                    let h = self.params.len() as u32 - 1;
+                    self.hidden.push(h);
+                    Ty::Param(h)
+                }
+                None => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E0200",
+                            span,
+                            format!(
+                                "stage0 needs the associated type `{}` of `{}` given here: `{}[{} = T]`",
+                                an, name, name, an
+                            ),
+                        )
+                        .with_help("only the bounds of a function's own parameters may leave it open"),
+                    );
+                    Ty::Error
+                }
+            };
+            map.push((*ap, t));
+            out.push(t);
+        }
+        // An open associated type has the bounds the trait declares for it.
+        for (k, (_, ap)) in assoc.iter().enumerate() {
+            if let Ty::Param(h) = out[want + k] {
+                if given[k].is_none() && self.hidden.contains(&h) {
+                    let bs: Vec<Bound> = self.params[*ap as usize].bounds.clone();
+                    let bs = bs
+                        .into_iter()
+                        .map(|b| Bound {
+                            trait_id: b.trait_id,
+                            args: b.args.iter().map(|&x| self.subst(x, &map)).collect(),
+                        })
+                        .collect();
+                    self.params[h as usize].bounds = bs;
+                }
+            }
+        }
+        Some(Bound { trait_id: tid, args: out })
+    }
+
+    /// The type arguments of `t`'s implementation of trait `b`, matching
+    /// only the declared arguments (the associated types are the impl's).
+    pub(super) fn impl_args(&mut self, t: Ty, b: &Bound) -> Option<Vec<Ty>> {
+        let declared = self.traits[b.trait_id as usize].declared;
+        if let Ty::Param(p) = t {
+            let mut all = Vec::new();
+            for pb in self.params[p as usize].bounds.clone() {
+                self.bound_closure(&pb, &mut all);
+            }
+            return all
+                .into_iter()
+                .find(|x| x.trait_id == b.trait_id && x.args[..declared] == b.args[..declared])
+                .map(|x| x.args);
+        }
+        let (i, binds) = self.find_impl_declared(t, b)?;
+        let ib = self.impls[i].trait_.clone().unwrap();
+        Some(ib.args.iter().map(|&a| self.subst(a, &binds)).collect())
     }
 
     /// Brings `params` into scope for type resolution (with `tys` as their
@@ -152,11 +293,18 @@ impl<'a> Globals<'a> {
     }
 
     pub(super) fn trait_name(&self, b: &Bound) -> String {
-        let name = self.traits[b.trait_id as usize].decl.name.name.clone();
-        if b.args.is_empty() {
+        let tr = &self.traits[b.trait_id as usize];
+        let name = tr.decl.name.name.clone();
+        let mut args: Vec<String> = b.args[..tr.declared].iter().map(|&a| self.ty_name(a)).collect();
+        for (k, (an, _)) in tr.assoc.iter().enumerate() {
+            let t = b.args[tr.declared + k];
+            if !matches!(t, Ty::Param(h) if self.hidden.contains(&h)) {
+                args.push(format!("{} = {}", an, self.ty_name(t)));
+            }
+        }
+        if args.is_empty() {
             return name;
         }
-        let args: Vec<String> = b.args.iter().map(|&a| self.ty_name(a)).collect();
         format!("{}[{}]", name, args.join(", "))
     }
 
@@ -466,6 +614,15 @@ impl<'a> Globals<'a> {
 
     /// The impl of `b` for `t`, with the bindings of its parameters.
     pub(super) fn find_impl(&mut self, t: Ty, b: &Bound) -> Option<(usize, Vec<(u32, Ty)>)> {
+        let (i, binds) = self.find_impl_declared(t, b)?;
+        let ib = self.impls[i].trait_.clone().unwrap();
+        let args: Vec<Ty> = ib.args.iter().map(|&a| self.subst(a, &binds)).collect();
+        (args == b.args).then_some((i, binds))
+    }
+
+    /// The impl of `b`'s trait for `t` with `b`'s declared arguments.
+    pub(super) fn find_impl_declared(&mut self, t: Ty, b: &Bound) -> Option<(usize, Vec<(u32, Ty)>)> {
+        let declared = self.traits[b.trait_id as usize].declared;
         for i in 0..self.impls.len() {
             let Some(ib) = self.impls[i].trait_.clone() else { continue };
             if ib.trait_id != b.trait_id {
@@ -477,7 +634,7 @@ impl<'a> Globals<'a> {
                 continue;
             }
             let args: Vec<Ty> = ib.args.iter().map(|&a| self.subst(a, &binds)).collect();
-            if args != b.args {
+            if args[..declared] != b.args[..declared] {
                 continue;
             }
             // The impl applies if its parameters satisfy their bounds.
@@ -516,7 +673,18 @@ impl<'a> Globals<'a> {
             let mut scope = vec![self_param];
             scope.extend(&tparams);
             let mark = self.push_env(&scope, None);
-            self.resolve_bounds(&tparams, &decl.generics);
+            let declared = self.traits[tid].declared;
+            self.resolve_bounds(&tparams[..declared], &decl.generics);
+            for (k, (_, bounds)) in decl.assoc.iter().enumerate() {
+                let Some(&(_, ap)) = self.traits[tid].assoc.get(k) else { continue };
+                let mut bs = Vec::new();
+                for b in bounds {
+                    if let Some(b) = self.resolve_bound(b) {
+                        bs.push(b);
+                    }
+                }
+                self.params[ap as usize].bounds = bs;
+            }
             let mut supers = Vec::new();
             for s in &decl.supers {
                 if let Some(b) = self.resolve_bound(s) {
@@ -525,13 +693,6 @@ impl<'a> Globals<'a> {
             }
             self.traits[tid].supers = supers;
             self.pop_env(mark);
-            if let Some((n, _)) = decl.assoc.first() {
-                self.diags.push(Diagnostic::error(
-                    "E0200",
-                    n.span,
-                    "associated types are not yet supported by stage0",
-                ));
-            }
             for f in &decl.fns {
                 if self.traits[tid].methods.iter().any(|(n, _)| *n == f.name.name) {
                     let msg =
@@ -576,9 +737,14 @@ impl<'a> Globals<'a> {
     fn resolve_fn_bounds(&mut self, i: usize) {
         let decl = self.fns[i].decl;
         let generics = self.fns[i].generics.clone();
-        let own = &generics[generics.len() - decl.generics.len()..];
+        let own = generics[generics.len() - decl.generics.len()..].to_vec();
         let mark = self.push_env(&generics, None);
-        self.resolve_bounds(own, &decl.generics);
+        self.hidden_ok = true;
+        let first = self.hidden.len();
+        self.resolve_bounds(&own, &decl.generics);
+        self.hidden_ok = false;
+        let new_hidden: Vec<u32> = self.hidden[first..].to_vec();
+        self.fns[i].generics.extend(new_hidden);
         for b in &decl.outer_bounds {
             let d = if matches!(self.env_lookup(&b.name.name), Some(Ty::Param(_))) {
                 Diagnostic::error(
@@ -610,7 +776,8 @@ impl<'a> Globals<'a> {
             self.resolve_bounds(&params, &imp.generics);
             let is_drop = matches!(&imp.trait_ref, Some(ast::TypeExpr::Path(p, _)) if p.len() == 1 && p[0].name == "Drop");
             let self_ty = self.resolve_type(&imp.self_ty, None);
-            let trait_ = if is_drop { None } else { imp.trait_ref.as_ref().map(|t| self.resolve_bound(t)) };
+            let trait_ =
+                if is_drop { None } else { imp.trait_ref.as_ref().map(|t| self.impl_bound(t, imp, self_ty)) };
             self.pop_env(mark);
             if self_ty == Ty::Error || matches!(trait_, Some(None)) {
                 continue;
@@ -646,6 +813,49 @@ impl<'a> Globals<'a> {
                 Some(None) => unreachable!(),
             }
         }
+    }
+
+    /// The trait of `impl Trait for T`, with the associated types the impl
+    /// gives (`type Item = i32`).
+    fn impl_bound(&mut self, t: &ast::TypeExpr, imp: &'a ast::ImplDecl, self_ty: Ty) -> Option<Bound> {
+        // The associated types come from the impl body, not the bound.
+        self.hidden_ok = true;
+        let first = self.hidden.len();
+        let b = self.resolve_bound(t);
+        self.hidden_ok = false;
+        self.hidden.truncate(first);
+        let mut b = b?;
+        let tr = &self.traits[b.trait_id as usize];
+        let (declared, assoc, tname) = (tr.declared, tr.assoc.clone(), tr.decl.name.name.clone());
+        let mut given = vec![false; assoc.len()];
+        for (n, te) in &imp.assoc {
+            match assoc.iter().position(|(m, _)| *m == n.name) {
+                Some(k) if !given[k] => {
+                    given[k] = true;
+                    b.args[declared + k] = self.resolve_type(te, Some(self_ty));
+                }
+                Some(_) => {
+                    let msg = format!("the associated type `{}` is given more than once", n.name);
+                    self.diags.push(Diagnostic::error("E0301", n.span, msg));
+                }
+                None => {
+                    let msg = format!("`{}` is not an associated type of the trait `{}`", n.name, tname);
+                    self.diags.push(Diagnostic::error("E0712", n.span, msg));
+                }
+            }
+        }
+        let missing: Vec<String> = assoc
+            .iter()
+            .zip(&given)
+            .filter(|(_, g)| !**g)
+            .map(|((n, _), _)| format!("`type {}`", n))
+            .collect();
+        if !missing.is_empty() {
+            let msg = format!("the impl of `{}` is missing {}", tname, missing.join(", "));
+            self.diags.push(Diagnostic::error("E0711", imp.self_ty.span(), msg));
+            return None;
+        }
+        Some(b)
     }
 
     fn mentions_param(&self, t: Ty, p: u32) -> bool {
@@ -799,13 +1009,6 @@ impl<'a> Globals<'a> {
             );
             self.diags.push(Diagnostic::error("E0711", tspan, msg));
         }
-        if let Some((n, _)) = imp.assoc.first() {
-            self.diags.push(Diagnostic::error(
-                "E0200",
-                n.span,
-                "associated types are not yet supported by stage0",
-            ));
-        }
         self.impls.push(ImplInfo { params, trait_: Some(b), self_ty, methods });
     }
 
@@ -889,7 +1092,7 @@ impl<'a> Globals<'a> {
             let np = self.traits[tid as usize].params.len();
             let b = Bound { trait_id: tid, args: tys[1..1 + np].to_vec() };
             let name = self.fns[idx].decl.name.name.clone();
-            if let Some((imp, binds)) = self.find_impl(tys[0], &b) {
+            if let Some((imp, binds)) = self.find_impl_declared(tys[0], &b) {
                 if let Some(&m) = self.impls[imp].methods.get(&name) {
                     let mut mtys: Vec<Ty> = self.impls[imp]
                         .params
@@ -1106,6 +1309,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     trait_id: b.trait_id,
                     args: b.args.iter().map(|&a| self.g.subst(a, &map)).collect(),
                 };
+                let declared = self.g.traits[b.trait_id as usize].declared;
+                if declared < b.args.len() {
+                    if let Some(actual) = self.g.impl_args(self.resolve(t), &b) {
+                        let ok = (declared..b.args.len()).all(|k| self.unify(b.args[k], actual[k]));
+                        if ok {
+                            continue;
+                        }
+                    }
+                }
                 if !self.g.implements(t, &b) {
                     let pname = self.g.params[p as usize].name.clone();
                     let msg = format!(
@@ -1121,6 +1333,36 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
         }
         true
+    }
+
+    /// The associated types in the bounds of generic function `f` are those
+    /// of the argument types' impls (`I.Item` for `I = Counter` is
+    /// `Counter`'s `Item`): unified as soon as the arguments are known, so
+    /// the result type is known too.
+    pub(super) fn unify_assoc_args(&mut self, f: usize, tys: &[Ty]) {
+        let generics = self.g.fns[f].generics.clone();
+        let map: Vec<(u32, Ty)> = generics.iter().copied().zip(tys.iter().copied()).collect();
+        for (&p, &t) in generics.iter().zip(tys) {
+            for b in self.g.params[p as usize].bounds.clone() {
+                let declared = self.g.traits[b.trait_id as usize].declared;
+                if declared == b.args.len() {
+                    continue;
+                }
+                let b = Bound {
+                    trait_id: b.trait_id,
+                    args: b.args.iter().map(|&a| self.g.subst(a, &map)).collect(),
+                };
+                let t = self.resolve(t);
+                if matches!(t, Ty::Infer(_)) {
+                    continue;
+                }
+                if let Some(actual) = self.g.impl_args(t, &b) {
+                    for (&want, &have) in b.args[declared..].iter().zip(&actual[declared..]) {
+                        self.unify(want, have);
+                    }
+                }
+            }
+        }
     }
 
     /// Fresh inference variables for the generic parameters of function

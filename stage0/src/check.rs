@@ -39,6 +39,8 @@ pub fn check(
         params: Vec::new(),
         env: Vec::new(),
         traits: Vec::new(),
+        hidden_ok: false,
+        hidden: Vec::new(),
         impls: Vec::new(),
         std_traits: HashMap::new(),
         std_base,
@@ -149,12 +151,32 @@ pub fn check(
             ItemKind::Trait(t) => {
                 g.params.push(ParamInfo { name: "Self".into(), bounds: Vec::new() });
                 let self_param = g.params.len() as u32 - 1;
-                let params = g.new_params(&t.generics);
+                let mut params = g.new_params(&t.generics);
+                let declared = params.len();
+                // Associated types are parameters of the trait that each
+                // impl fixes ([trait.decl]); `Self.Item` names one.
+                let mut assoc = Vec::new();
+                for (n, _) in &t.assoc {
+                    if assoc.iter().any(|(m, _): &(String, u32)| *m == n.name) {
+                        g.diags.push(Diagnostic::error(
+                            "E0301",
+                            n.span,
+                            format!("the associated type `{}` is declared more than once", n.name),
+                        ));
+                        continue;
+                    }
+                    g.params.push(ParamInfo { name: format!("Self.{}", n.name), bounds: Vec::new() });
+                    let p = g.params.len() as u32 - 1;
+                    assoc.push((n.name.clone(), p));
+                    params.push(p);
+                }
                 let tid = g.traits.len() as u32;
                 g.traits.push(TraitInfo {
                     decl: t,
                     self_param,
                     params,
+                    declared,
+                    assoc,
                     supers: Vec::new(),
                     methods: Vec::new(),
                 });
@@ -688,6 +710,11 @@ struct Globals<'a> {
     /// for (themselves in a template, concrete types in an instance).
     env: Vec<(String, Ty)>,
     traits: Vec<TraitInfo<'a>>,
+    /// Where bounds that leave a trait's associated types open may create
+    /// parameters for them (`hidden`): a function's own bounds. Elsewhere
+    /// the associated types must be given (`Iterator[Item = T]`).
+    hidden_ok: bool,
+    hidden: Vec<u32>,
     impls: Vec<ImplInfo>,
     /// The prelude's traits by name; the compiler gives some of them
     /// meaning ([trait.builtin]).
@@ -1499,6 +1526,15 @@ impl<'a> Globals<'a> {
                             format!("`{}` needs type arguments: `{}[{}]`", name, name, args),
                         ));
                         return Ty::Error;
+                    }
+                }
+                if path.len() == 2 {
+                    let base = match path[0].name.as_str() {
+                        "Self" => self_ty.or_else(|| self.env_lookup("Self")),
+                        n => self.env_lookup(n),
+                    };
+                    if let Some(b) = base {
+                        return self.assoc_type(b, &path[1], *span);
                     }
                 }
                 let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
@@ -4409,6 +4445,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             return error_expr(loc);
         }
         if generic {
+            self.unify_assoc_args(idx, &tys);
             return ir::Expr { kind: ir::ExprKind::GenericCall(idx, tys, out), ty: ret, loc };
         }
         ir::Expr { kind: ir::ExprKind::Call(idx, out), ty: ret, loc }

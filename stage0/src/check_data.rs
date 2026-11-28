@@ -73,6 +73,12 @@ pub(super) fn parse_spec(s: &str) -> Option<FmtSpec> {
     (i == cs.len()).then_some(spec)
 }
 
+/// The source of a `for` loop: built in, or the iteration protocol.
+pub(super) enum Src {
+    Builtin((IterSrc, Ty, bool, Option<ir::Stmt>)),
+    Proto(Recv),
+}
+
 impl FnChecker<'_, '_> {
     /// Element type of an array or slice type.
     pub(super) fn elem_of(&self, t: Ty) -> Option<Ty> {
@@ -611,14 +617,6 @@ impl FnChecker<'_, '_> {
         body: &ast::Block,
         loc: Loc,
     ) -> ir::Expr {
-        if mode == ParamMode::Take {
-            self.err(
-                "E0200",
-                iter.span,
-                "`for ... in take` is not yet supported by stage0 (it needs `List`, v0.07)",
-            );
-            return error_expr(loc);
-        }
         if let A::Range { start: Some(start), end: Some(end), inclusive } = &iter.kind {
             if mode == ParamMode::Mut {
                 self.err("E0504", iter.span, "unexpected `mut`: a range yields values, not places");
@@ -642,7 +640,10 @@ impl FnChecker<'_, '_> {
             }
         }
         let (src, elem, is_ref, init) = match self.iter_source(source, mode) {
-            Some(x) => x,
+            Some(Src::Builtin((a, b, c, d))) => (a, b, c, d),
+            Some(Src::Proto(recv)) => {
+                return self.protocol_for(label, pat, mode, recv, source, enumerate, body, loc);
+            }
             None => return error_expr(loc),
         };
         let char_indices = matches!(src, IterSrc::CharIndices(_));
@@ -695,7 +696,13 @@ impl FnChecker<'_, '_> {
     /// A loop variable bound by a pattern: a name binds directly; any other
     /// pattern binds a hidden variable, destructured at the start of the
     /// body.
-    fn loop_var(&mut self, p: &ast::Pat, ty: Ty, kind: LocalKind, prelude: &mut Vec<ir::Stmt>) -> LocalId {
+    pub(super) fn loop_var(
+        &mut self,
+        p: &ast::Pat,
+        ty: Ty,
+        kind: LocalKind,
+        prelude: &mut Vec<ir::Stmt>,
+    ) -> LocalId {
         match p {
             ast::Pat::Bind { name, var: false, sub: None, .. } if self.name_is_binding(&name.name) => {
                 self.declare(&name.name, name.span, ty, kind)
@@ -724,11 +731,26 @@ impl FnChecker<'_, '_> {
 
     /// The source of a `for` loop that is not a range: (source, element
     /// type, whether the variable borrows the element).
-    fn iter_source(
-        &mut self,
-        e: &ast::Expr,
-        mode: ParamMode,
-    ) -> Option<(IterSrc, Ty, bool, Option<ir::Stmt>)> {
+    fn iter_source(&mut self, e: &ast::Expr, mode: ParamMode) -> Option<Src> {
+        if mode == ParamMode::Take {
+            // `for x in take coll`: the collection is moved into the loop
+            // (an explicit `take` for a `var`, which stays usable after a
+            // new assignment; any other binding is simply moved).
+            let is_var = matches!(&e.kind, A::Name(id) if self.lookup(&id.name).is_some_and(|l| self.locals[l].kind == LocalKind::Var));
+            let v = if is_var { self.take(e, self.loc(e.span)) } else { self.expr(e) };
+            if self.resolve(v.ty) == Ty::Error {
+                return None;
+            }
+            if self.elem_of(v.ty).is_some() || matches!(self.resolve(v.ty), Ty::Str | Ty::String) {
+                self.err(
+                    "E0200",
+                    e.span,
+                    "`for ... in take` over an array, slice or string is not yet supported by stage0",
+                );
+                return None;
+            }
+            return Some(Src::Proto(Recv::Value(v)));
+        }
         if let A::Call { callee, args } = &e.kind {
             if let A::Field { base, name } = &callee.kind {
                 let which = name.name.as_str();
@@ -755,7 +777,7 @@ impl FnChecker<'_, '_> {
                             );
                             return None;
                         }
-                        return Some(match which {
+                        return Some(Src::Builtin(match which {
                             "chars" => (IterSrc::Chars(s), Ty::Char, false, None),
                             "bytes" => (IterSrc::Bytes(s), Ty::Int(IntTy::U8), false, None),
                             "char_indices" => (IterSrc::CharIndices(s), Ty::Char, false, None),
@@ -769,7 +791,7 @@ impl FnChecker<'_, '_> {
                                 }
                                 (IterSrc::Split(s, Box::new(sep)), Ty::Str, false, None)
                             }
-                        });
+                        }));
                     }
                     if rt == Ty::Error {
                         return None;
@@ -786,9 +808,12 @@ impl FnChecker<'_, '_> {
             };
             self.deref_place(&mut p, &mut t);
             let Some(et) = self.elem_of(t) else {
-                return self.not_iterable(t, e.span);
+                if matches!(self.resolve(t), Ty::Str | Ty::String | Ty::Error) {
+                    return self.not_iterable(t, e.span);
+                }
+                return Some(Src::Proto(Recv::Place(p, t)));
             };
-            return Some((IterSrc::Elems(p, mode == ParamMode::Mut), et, true, None));
+            return Some(Src::Builtin((IterSrc::Elems(p, mode == ParamMode::Mut), et, true, None)));
         }
         if mode == ParamMode::Mut {
             if let A::Index { .. } = &e.kind {
@@ -811,22 +836,25 @@ impl FnChecker<'_, '_> {
             return None;
         }
         let Some(et) = self.elem_of(t) else {
-            return self.not_iterable(t, e.span);
+            if matches!(t, Ty::Str | Ty::String) {
+                return self.not_iterable(t, e.span);
+            }
+            return Some(Src::Proto(Recv::Value(v)));
         };
         let hidden = self.declare("(iterable)", e.span, v.ty, LocalKind::Const);
         self.scopes.last_mut().unwrap().pop();
-        Some((
+        Some(Src::Builtin((
             IterSrc::Elems(ir::Place::local(hidden), false),
             et,
             true,
             Some(ir::Stmt::Let(hidden, Some(v))),
-        ))
+        )))
     }
 
     fn not_iterable<T>(&mut self, t: Ty, span: Span) -> Option<T> {
         let msg = format!("cannot iterate over `{}` with `for`", self.show(t));
         self.push(Diagnostic::error("E0401", span, msg).with_help(
-            "stage0 iterates over ranges, arrays, slices and the `chars()`, `bytes()`, `char_indices()`, `split(sep)` and `lines()` of strings",
+            "`for` iterates over ranges, arrays, slices, the `chars()`, `bytes()`, `char_indices()`, `split(sep)` and `lines()` of strings, and types that implement `Iterable` or `Iterator`",
         ));
         None
     }

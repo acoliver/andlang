@@ -101,3 +101,30 @@ pub trait Clone {
 pub trait Default {
     fn default() -> Self
 }
+
+/// The iteration protocol ([trait.iter]): `for x in coll` calls
+/// `coll.iter()` and then `next` until it returns `None`.
+pub trait Iterator {
+    type Item
+    fn next(mut self) -> Self.Item?
+}
+
+pub trait Iterable {
+    type Item
+    type Iter: Iterator[Item = Self.Item]
+    fn iter(self) -> Self.Iter
+}
+
+/// `for x in mut coll`.
+pub trait IterableMut {
+    type Item
+    type Iter: Iterator[Item = Self.Item]
+    fn iter_mut(mut self) -> Self.Iter
+}
+
+/// `for x in take coll`.
+pub trait IntoIterator {
+    type Item
+    type Iter: Iterator[Item = Self.Item]
+    fn into_iter(take self) -> Self.Iter
+}

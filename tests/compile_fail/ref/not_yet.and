@@ -2,8 +2,8 @@
 // since: v0.06
 // expect-error: E0200 at 11:19
 // no-other-diagnostics
-// Valid forms stage0 does not support yet (E0200): consuming `for` loops
-// (which need the iteration protocol).
+// Valid forms stage0 does not support yet (E0200): a consuming `for` loop
+// over an array (types with an `IntoIterator` impl are supported).
 struct P { x: i32 }
 
 fn main() {

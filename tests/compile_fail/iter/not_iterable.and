@@ -1,0 +1,31 @@
+// spec: trait.iter
+// since: v0.07
+// expect-error: E0401 at 23:14
+// expect-error: E0401 at 27:18
+// expect-error: E0703 at 30:15
+// no-other-diagnostics
+// `for` needs an `Iterable` (or an `Iterator`), `IterableMut` for `mut`,
+// and the associated types a bound fixes must match (E0703).
+struct Plain { n: i32 }
+
+struct Counter { n: i32 }
+
+impl Iterator for Counter {
+    type Item = i32
+    fn next(mut self) -> i32? { None }
+}
+
+fn sum[I: Iterator[Item = i64]](mut it: I) -> i64 {
+    0
+}
+
+fn main() {
+    for x in (Plain { n: 1 }) {
+        println("{x}")
+    }
+    var c = Counter { n: 0 }
+    for x in mut c {
+        println("{x}")
+    }
+    const s = sum(mut c)
+}

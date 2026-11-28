@@ -1,0 +1,76 @@
+// spec: trait.iter, trait.decl, trait.impl, gen.decl, expr.loop
+// since: v0.07
+// stdout-file: protocol.out
+// The iteration protocol: `for` over an `Iterator`, over an `Iterable`
+// (whose iterator borrows the collection), with `enumerate()`, `take`,
+// labels, and through generic functions bounded by the traits, with and
+// without the associated type given.
+struct Counter { n: i32, limit: i32 }
+
+impl Iterator for Counter {
+    type Item = i32
+    fn next(mut self) -> i32? {
+        if self.n >= self.limit { return None }
+        self.n += 1
+        Some(self.n)
+    }
+}
+
+struct Bag { items: [i64; 4], used: usize }
+
+scoped struct BagIter { items: [i64], pos: usize }
+
+impl Iterator for BagIter {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        if self.pos >= self.items.len() { return None }
+        self.pos += 1
+        Some(self.items[self.pos - 1])
+    }
+}
+
+impl Iterable for Bag {
+    type Item = i64
+    type Iter = BagIter
+    fn iter(self) -> BagIter {
+        BagIter { items: self.items[..self.used], pos: 0 }
+    }
+}
+
+fn sum_all[C: Iterable[Item = i64]](c: C) -> i64 {
+    var s = 0
+    for x in c {
+        s += x
+    }
+    s
+}
+
+fn count[I: Iterator](take it: I) -> usize {
+    var n = 0
+    for _ in take it {
+        n += 1
+    }
+    n
+}
+
+fn main() {
+    for x in (Counter { n: 0, limit: 3 }) {
+        print("{x} ")
+    }
+    println("")
+    const bag = Bag { items: [10, 20, 30, 40], used: 3 }
+    for (i, v) in bag.enumerate() {
+        if i == 1 { continue }
+        print("{i}:{v} ")
+    }
+    println("")
+    println("{sum_all(bag)} {count(Counter { n: 2, limit: 7 })}")
+    outer: for a in (Counter { n: 0, limit: 3 }) {
+        for b in (Counter { n: 0, limit: 3 }) {
+            if b > a { continue outer }
+            if a == 3 { break outer }
+            print("{a}{b} ")
+        }
+    }
+    println("")
+}

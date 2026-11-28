@@ -1,0 +1,26 @@
+// spec: trait.decl, trait.impl, trait.iter
+// since: v0.07
+// expect-error: E0711 at 12:19
+// expect-error: E0712 at 18:10
+// expect-error: E0305 at 22:29
+// no-other-diagnostics
+// Associated types: an impl must give each one (E0711) and only those of
+// the trait (E0712); naming one that does not exist is E0305.
+struct A { n: i32 }
+struct B { n: i32 }
+
+impl Iterator for A {
+    fn next(mut self) -> i32? { None }
+}
+
+impl Iterator for B {
+    type Item = i32
+    type Extra = bool
+    fn next(mut self) -> i32? { None }
+}
+
+fn f[I: Iterator](it: I) -> I.Missing {
+    0
+}
+
+fn main() {}
