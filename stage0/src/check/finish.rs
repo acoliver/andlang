@@ -204,9 +204,68 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         b.ty = self.final_ty(b.ty);
     }
 
-    #[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// Replaces inference variables in `e` with their final types and
+    /// checks what needed them: literal ranges, generic calls ([types.infer]).
     pub(super) fn zonk(&mut self, e: &mut ir::Expr) {
         e.ty = self.final_ty(e.ty);
+        match &mut e.kind {
+            ir::ExprKind::Int(..) | ir::ExprKind::FloatLit(..) => self.zonk_literal(e),
+            ir::ExprKind::Unary(..)
+            | ir::ExprKind::Binary(..)
+            | ir::ExprKind::Convert(..)
+            | ir::ExprKind::Exit(..)
+            | ir::ExprKind::If(..)
+            | ir::ExprKind::Block(..)
+            | ir::ExprKind::Loop(..)
+            | ir::ExprKind::While(..)
+            | ir::ExprKind::For { .. } => self.zonk_control(e),
+            ir::ExprKind::GenericCall(..)
+            | ir::ExprKind::Closure { .. }
+            | ir::ExprKind::CallValue(..)
+            | ir::ExprKind::Call(..)
+            | ir::ExprKind::Intrinsic(..)
+            | ir::ExprKind::Format(..)
+            | ir::ExprKind::Panic(..)
+            | ir::ExprKind::Tuple(..)
+            | ir::ExprKind::FloatCall(..)
+            | ir::ExprKind::StrCall(..)
+            | ir::ExprKind::Print(..) => self.zonk_call(e),
+            ir::ExprKind::Array(..)
+            | ir::ExprKind::Repeat(..)
+            | ir::ExprKind::Slice { .. }
+            | ir::ExprKind::ForEach { .. }
+            | ir::ExprKind::Field(..)
+            | ir::ExprKind::Tag(..)
+            | ir::ExprKind::FromTag(..)
+            | ir::ExprKind::Temp(..)
+            | ir::ExprKind::PtrCast(..)
+            | ir::ExprKind::Deref(..)
+            | ir::ExprKind::SizeOf(..)
+            | ir::ExprKind::Index(..)
+            | ir::ExprKind::Move(..)
+            | ir::ExprKind::Take(..)
+            | ir::ExprKind::AddrOf(..)
+            | ir::ExprKind::Struct(..) => self.zonk_data(e),
+            ir::ExprKind::Variant(..) | ir::ExprKind::Match { .. } | ir::ExprKind::Is(..) => {
+                self.zonk_enum(e)
+            }
+            ir::ExprKind::Break(_, Some(v)) | ir::ExprKind::Return(Some(v)) => self.zonk(v),
+            ir::ExprKind::FnRef(_) => {}
+            ir::ExprKind::Float(_)
+            | ir::ExprKind::Char(_)
+            | ir::ExprKind::Bool(_)
+            | ir::ExprKind::Str(_)
+            | ir::ExprKind::Unit
+            | ir::ExprKind::Local(_)
+            | ir::ExprKind::Static(_)
+            | ir::ExprKind::Break(_, None)
+            | ir::ExprKind::Return(None)
+            | ir::ExprKind::Continue(_) => {}
+        }
+    }
+
+    /// Integer and float literals: their final type must hold them.
+    fn zonk_literal(&mut self, e: &mut ir::Expr) {
         match &mut e.kind {
             ir::ExprKind::Int(v) => {
                 if let Ty::Int(t) = e.ty {
@@ -241,20 +300,22 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     }
                 }
             }
+            _ => unreachable!("`zonk` sends only its own kinds to `zonk_literal`"),
+        }
+    }
+
+    /// Operators, blocks, branches and loops.
+    fn zonk_control(&mut self, e: &mut ir::Expr) {
+        match &mut e.kind {
             ir::ExprKind::Unary(op, x) => {
                 self.zonk(x);
-                if *op == UnOp::Neg {
-                    if let Ty::Int(t) = e.ty {
-                        if !t.signed() {
-                            self.push(Diagnostic::error(
-                                "E0405",
-                                e.loc.span,
-                                format!(
-                                    "the operator `-` is not defined for the unsigned type `{}`",
-                                    t.name()
-                                ),
-                            ));
-                        }
+                if let (UnOp::Neg, Ty::Int(t)) = (*op, e.ty) {
+                    if !t.signed() {
+                        self.push(Diagnostic::error(
+                            "E0405",
+                            e.loc.span,
+                            format!("the operator `-` is not defined for the unsigned type `{}`", t.name()),
+                        ));
                     }
                 }
             }
@@ -280,7 +341,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.zonk(end);
                 self.zonk_block(body);
             }
-            ir::ExprKind::Break(_, Some(v)) | ir::ExprKind::Return(Some(v)) => self.zonk(v),
+            _ => unreachable!("`zonk` sends only its own kinds to `zonk_control`"),
+        }
+    }
+
+    /// Calls; a generic call becomes a call of its instance ([gen.compile]).
+    fn zonk_call(&mut self, e: &mut ir::Expr) {
+        match &mut e.kind {
             ir::ExprKind::GenericCall(f, tys, args) => {
                 for a in args.iter_mut() {
                     self.zonk_arg(a);
@@ -303,7 +370,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
             }
             ir::ExprKind::Closure { body, .. } => self.zonk(body),
-            ir::ExprKind::FnRef(_) => {}
             ir::ExprKind::CallValue(c, args) => {
                 self.zonk(c);
                 for a in args {
@@ -315,6 +381,36 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     self.zonk_arg(a);
                 }
             }
+            ir::ExprKind::Format(parts) => {
+                for p in parts.iter_mut() {
+                    p.for_each_expr_mut(&mut |v| self.zonk(v));
+                }
+                self.zonk_fmt_parts(parts, e.loc.span);
+            }
+            ir::ExprKind::Panic(parts) => {
+                for p in parts.iter_mut() {
+                    p.for_each_expr_mut(&mut |v| self.zonk(v));
+                }
+                self.zonk_fmt_parts(parts, e.loc.span);
+            }
+            ir::ExprKind::Tuple(xs) | ir::ExprKind::FloatCall(_, xs) | ir::ExprKind::StrCall(_, xs) => {
+                for v in xs {
+                    self.zonk(v);
+                }
+            }
+            ir::ExprKind::Print(_, parts) => {
+                for p in parts.iter_mut() {
+                    p.for_each_expr_mut(&mut |v| self.zonk(v));
+                }
+                self.zonk_fmt_parts(parts, e.loc.span);
+            }
+            _ => unreachable!("`zonk` sends only its own kinds to `zonk_call`"),
+        }
+    }
+
+    /// Places, aggregates, slices and `for` sources.
+    fn zonk_data(&mut self, e: &mut ir::Expr) {
+        match &mut e.kind {
             ir::ExprKind::Array(xs) => {
                 for v in xs {
                     self.zonk(v);
@@ -326,12 +422,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 for b in [lo, hi].into_iter().flatten() {
                     self.zonk(b);
                 }
-            }
-            ir::ExprKind::Format(parts) => {
-                for p in parts.iter_mut() {
-                    p.for_each_expr_mut(&mut |v| self.zonk(v));
-                }
-                self.zonk_fmt_parts(parts, e.loc.span);
             }
             ir::ExprKind::ForEach { src, body, .. } => {
                 match src {
@@ -359,6 +449,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.zonk(i);
             }
             ir::ExprKind::Move(p) | ir::ExprKind::Take(p) | ir::ExprKind::AddrOf(p, _) => self.zonk_place(p),
+            ir::ExprKind::Struct(_, fs) => {
+                for (_, v) in fs {
+                    self.zonk(v);
+                }
+            }
+            _ => unreachable!("`zonk` sends only its own kinds to `zonk_data`"),
+        }
+    }
+
+    /// Variants, `match` and `is`.
+    fn zonk_enum(&mut self, e: &mut ir::Expr) {
+        match &mut e.kind {
             ir::ExprKind::Variant(eid, _, fs) => {
                 match e.ty {
                     Ty::Enum(n) => *eid = n,
@@ -393,38 +495,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let st = x.ty;
                 self.zonk_pat(p, st);
             }
-            ir::ExprKind::Panic(parts) => {
-                for p in parts.iter_mut() {
-                    p.for_each_expr_mut(&mut |v| self.zonk(v));
-                }
-                self.zonk_fmt_parts(parts, e.loc.span);
-            }
-            ir::ExprKind::Struct(_, fs) => {
-                for (_, v) in fs {
-                    self.zonk(v);
-                }
-            }
-            ir::ExprKind::Tuple(xs) | ir::ExprKind::FloatCall(_, xs) | ir::ExprKind::StrCall(_, xs) => {
-                for v in xs {
-                    self.zonk(v);
-                }
-            }
-            ir::ExprKind::Print(_, parts) => {
-                for p in parts.iter_mut() {
-                    p.for_each_expr_mut(&mut |v| self.zonk(v));
-                }
-                self.zonk_fmt_parts(parts, e.loc.span);
-            }
-            ir::ExprKind::Float(_)
-            | ir::ExprKind::Char(_)
-            | ir::ExprKind::Bool(_)
-            | ir::ExprKind::Str(_)
-            | ir::ExprKind::Unit
-            | ir::ExprKind::Local(_)
-            | ir::ExprKind::Static(_)
-            | ir::ExprKind::Break(_, None)
-            | ir::ExprKind::Return(None)
-            | ir::ExprKind::Continue(_) => {}
+            _ => unreachable!("`zonk` sends only its own kinds to `zonk_enum`"),
         }
     }
 }
