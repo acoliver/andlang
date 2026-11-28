@@ -1572,8 +1572,7 @@ impl<'a> FnEmitter<'a> {
                 child.line(&format!("(void){};", child.local_name(p)));
             }
         }
-        for id in locals.0..locals.1 {
-            let l = &func.locals[id];
+        for (id, l) in func.locals.iter().enumerate().take(locals.1).skip(locals.0) {
             if l.pattern {
                 if let Some(ct) = c_type(prog, l.ty) {
                     child.line(&format!("{} {};", ct, child.local_name(id)));
@@ -1582,9 +1581,9 @@ impl<'a> FnEmitter<'a> {
         }
         let mut moved = Vec::new();
         collect_moved_paths(prog, func, body, &mut moved);
-        for id in locals.0..locals.1 {
+        for (id, l) in func.locals.iter().enumerate().take(locals.1).skip(locals.0) {
             if child.owned(id) {
-                let init = matches!(func.locals[id].kind, LocalKind::Param(_));
+                let init = matches!(l.kind, LocalKind::Param(_));
                 child.line(&format!("bool {} = {};", child.flag(id), init));
             }
         }

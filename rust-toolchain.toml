@@ -1,0 +1,6 @@
+# The same Rust for local work and CI, so a new stable release cannot turn
+# CI red on its own (new clippy lints). Bump deliberately.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
