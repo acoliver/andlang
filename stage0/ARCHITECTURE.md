@@ -89,10 +89,10 @@ cleanup plan, in order. Each one lands as its own commit, with the suite
 unchanged.
 
 1. **The checker is split by file but not by phase.** `check/` is now
-   23 files, each under 1,000 lines:
+   25 files, each under 1,000 lines:
    - `program`, `globals`, `gen` and `impls` hold the program-wide tables;
    - `infer` holds `FnChecker`'s state and unification;
-   - `stmt`, `expr`, `ops`, `data`, `call`, `args`, `enums`, `pat`,
+   - `stmt`, `expr`, `ops`, `data`, `call`, `args`, `enums`, `pat`, `matching`,
      `option`, `index`, `for_loop`, `builtins`, `bounds`, `paths`,
      `closure` and `unsafe_` hold per-construct checking;
    - `finish` zonks and builds the IR;

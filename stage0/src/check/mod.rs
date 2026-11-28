@@ -35,6 +35,7 @@ mod impls;
 mod index;
 mod infer;
 mod lang;
+mod matching;
 mod ops;
 mod option;
 mod pat;

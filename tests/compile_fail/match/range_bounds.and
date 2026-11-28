@@ -1,0 +1,14 @@
+// spec: pat.forms
+// since: v0.07
+// expect-error: E0401 at 10:9
+// no-other-diagnostics
+// The ends of a range pattern are integer or char literals; `bool` ends
+// are E0401.
+fn main() {
+    const b = true
+    const r = match b {
+        false..=true => 1,
+        _ => 0,
+    }
+    println("{r}")
+}
