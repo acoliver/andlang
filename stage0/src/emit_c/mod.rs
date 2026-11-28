@@ -720,7 +720,7 @@ pub(super) fn collect_strings(e: &Expr, out: &mut Vec<String>) {
 pub(super) fn collect_pat_strings(p: &Pat, out: &mut Vec<String>) {
     match p {
         Pat::Str(s) => out.push(s.clone()),
-        Pat::Bind(_, Some(sub)) => collect_pat_strings(sub, out),
+        Pat::Bind(_, Some(sub)) | Pat::Deref(sub) => collect_pat_strings(sub, out),
         Pat::Tuple(ps) | Pat::Or(ps) => {
             for sp in ps {
                 collect_pat_strings(sp, out);

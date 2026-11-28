@@ -248,9 +248,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
 - `Arena` never removes values, so its handles' generation is always 0,
   and a handle that is out of range panics. `m[k] = v` on a `Map` is
   E0503 (use `get_mut` or `insert`).
-- A pattern that reaches a borrow nested inside another pattern
-  (`Some(.Num(n))` against a `ref Json?`) is E0404. A match on a
-  borrowed value itself works.
+- Patterns match through borrows, also nested ones (`Some(.Num(n))`
+  against a `ref Json?`; added after the v0.07 release, stage0's
+  `Pat::Deref`).
 - `enumerate()` gives a value only for list and slice iterators; on
   other iterators it works only as the iterable of a `for`. Tuples do not
   implement `Hash`.

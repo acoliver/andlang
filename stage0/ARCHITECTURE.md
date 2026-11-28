@@ -19,7 +19,7 @@ source text
   │ derive         `@derive` → Andlang source text → lexer → parser
   ▼                (derived code obeys exactly the rules handwritten code does)
 AST of user code + derived code + standard library (std/*.and)
-  │ check          names, types, generics, traits → typed IR (ir.rs)
+  │ check          names, types, generics, traits → typed IR (ir/)
   ▼
 typed IR           every expression has a resolved type and a source location;
   │                surface sugar (`for`, methods, closures, `?`) is lowered
@@ -130,8 +130,10 @@ unchanged.
    location ([err.panic]), and a library function cannot do that until
    the language has a way to pass the caller's location, which needs a
    spec decision.
-4. **A borrow nested inside a pattern** has no IR form (`Pat::Deref`), so
-   `Some(.Arr(x))` on a `ref Json?` is rejected.
+4. **The law of exclusivity** ([own.excl]) is not checked: mutating a
+   collection while a borrow into it is live is accepted. It is planned
+   for v0.2 in the ladder. Returned borrows ([own.ref.return]) are
+   checked, including borrows into a collection's buffer.
 5. **Locations in library code** are reported in the user's file: a
    diagnostic at its end, and a library panic location with the line
    counted from the start of the user's file.

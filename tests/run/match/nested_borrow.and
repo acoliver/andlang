@@ -1,0 +1,44 @@
+// spec: pat.bind, pat.forms, own.ref
+// since: v0.07
+// stdout-file: nested_borrow.out
+// A pattern that tests a value matches what a borrow points to, also when
+// the borrow is nested in another pattern (`Some(.Arr(a))` on `ref Json?`);
+// its bindings borrow ([pat.bind]).
+enum Json { Null, Num(f64), Arr(List[Json]), Str(String) }
+
+fn describe(j: ref Json?) -> String {
+    match j {
+        Some(.Arr(a)) => String.from("array of {a.len()}"),
+        Some(.Num(n)) => String.from("number {n}"),
+        Some(.Str(s)) => String.from("string {s}"),
+        Some(.Null) => String.from("null"),
+        None => String.from("nothing"),
+    }
+}
+
+fn main() {
+    var xs = List[Json].new()
+    xs.push(Json.Arr(List[Json].new()))
+    xs.push(Json.Num(2.5))
+    println("{describe(xs.first())}")
+    println("{describe(xs.get(1))}")
+    println("{describe(xs.get(9))}")
+    var ys = List[Json].new()
+    ys.push(Json.Str(String.from("hi")))
+    ys.push(Json.Null)
+    if ys.first() is Some(.Str(s)) {
+        println("is {s} {s.len()}")
+    }
+    const pair = (xs.get(1), 3)
+    match pair {
+        (Some(.Num(n)), k) => println("{n} {k}"),
+        _ => println("other"),
+    }
+    var count = 0
+    for j in ys.iter() {
+        if j is .Null {
+            count += 1
+        }
+    }
+    println("nulls {count}")
+}

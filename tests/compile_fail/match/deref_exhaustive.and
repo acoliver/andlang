@@ -1,0 +1,16 @@
+// spec: pat.exhaustive, pat.bind
+// since: v0.07
+// expect-error: E0801 at 10:11
+// no-other-diagnostics
+// Matching through a borrow is checked for exhaustiveness on what the
+// borrow points to (E0801).
+enum Json { Null, Num(f64), Str(String) }
+
+fn kind(j: ref Json?) -> i32 {
+    match j {
+        Some(.Num(_)) => 1,
+        None => 0,
+    }
+}
+
+fn main() {}

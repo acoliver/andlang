@@ -240,8 +240,42 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         out
     }
 
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// Whether `p` looks at the matched value (a literal, range, variant,
+    /// struct or tuple), so that on a borrow it matches what the borrow
+    /// points to. A binding, `_` and `|` take the borrow itself.
+    fn tests_value(&self, p: &ast::Pat) -> bool {
+        match p {
+            ast::Pat::Wild(_) | ast::Pat::Or(..) => false,
+            ast::Pat::Bind { name, var, sub, .. } => {
+                !var && sub.is_none()
+                    && (self.prelude_variant(&name.name).is_some()
+                        || matches!(self.g.items.get(&name.name), Some(Item::Const(_) | Item::Struct(_))))
+            }
+            _ => true,
+        }
+    }
+
+    /// A pattern that tests a value matches, on a borrow, what the borrow
+    /// points to ([pat.bind]).
     pub(super) fn pat_inner(
+        &mut self,
+        p: &ast::Pat,
+        t: Ty,
+        kind: LocalKind,
+        b: &mut Binds,
+        or: Option<&Binds>,
+    ) -> ir::Pat {
+        if let Ty::Ref(r) = self.resolve(t) {
+            if self.tests_value(p) {
+                let inner = self.g.refs[r as usize].0;
+                return ir::Pat::Deref(Box::new(self.pat_inner(p, inner, kind, b, or)));
+            }
+        }
+        self.pat_form(p, t, kind, b, or)
+    }
+
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    fn pat_form(
         &mut self,
         p: &ast::Pat,
         t: Ty,
@@ -739,6 +773,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     }
                 }
             }
+            // A borrow is matched by the pattern for what it points to.
+            (Ctor::Single, Ty::Ref(r)) => self.witness(&args[0], self.g.refs[r as usize].0),
             (Ctor::Single, _) => "()".into(),
             (Ctor::Str(s), _) => format!("{:?}", s),
             _ => "_".into(),

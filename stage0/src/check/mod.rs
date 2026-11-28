@@ -381,7 +381,7 @@ impl exhaust::Types for PatTypes<'_, '_, '_> {
         match self.c.resolve(t) {
             Ty::Enum(e) => exhaust::Shape::Variants(self.c.g.enums[e as usize].variants.len()),
             Ty::Bool => exhaust::Shape::Bool,
-            Ty::Struct(_) | Ty::Tuple(_) | Ty::Unit => exhaust::Shape::Single,
+            Ty::Struct(_) | Ty::Tuple(_) | Ty::Unit | Ty::Ref(_) => exhaust::Shape::Single,
             Ty::Int(it) => exhaust::Shape::Ints(it.min(), it.max()),
             _ => exhaust::Shape::Infinite,
         }
@@ -396,6 +396,7 @@ impl exhaust::Types for PatTypes<'_, '_, '_> {
             (Ty::Struct(s), exhaust::Ctor::Single) => {
                 self.c.g.structs[s as usize].fields.iter().map(|f| f.ty).collect()
             }
+            (Ty::Ref(r), exhaust::Ctor::Single) => vec![self.c.g.refs[r as usize].0],
             _ => Vec::new(),
         }
     }

@@ -82,6 +82,11 @@ pub fn lower(p: &Pat, t: Ty, tys: &dyn Types) -> DPat {
         Pat::Struct(_, fs) => fields(Ctor::Single, fs),
         Pat::Variant(_, v, fs) => fields(Ctor::Variant(*v), fs),
         Pat::Or(ps) => DPat::Or(ps.iter().map(|p| lower(p, t, tys)).collect()),
+        // A borrow has one constructor, whose field is what it points to.
+        Pat::Deref(p) => {
+            let fts = tys.fields(t, &Ctor::Single);
+            DPat::Ctor(Ctor::Single, vec![lower(p, fts[0], tys)])
+        }
     }
 }
 

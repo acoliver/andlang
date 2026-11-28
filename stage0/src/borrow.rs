@@ -616,15 +616,18 @@ impl Analyzer<'_> {
     /// that borrow parts of a place stand for that place.
     fn bind_pat(&mut self, x: &Expr, pat: &crate::ir::Pat, moves: bool, depth: u32) {
         let mut binds = Vec::new();
-        crate::flow::pat_binds(pat, &mut Vec::new(), &mut binds);
+        crate::flow::pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
         let place = place_of(x);
         let mut o = if self.scoped(x.ty) { self.value(x) } else { Origins::new() };
         if let (Some(p), false) = (&place, moves) {
             o.extend(self.place_origins(p));
         }
-        for (id, _) in binds {
+        for (id, _, through) in binds {
             self.depth[id] = depth;
-            if place.is_some() && !moves && !self.p.is_copy(self.f.locals[id].ty) {
+            // Beneath a `Deref` a binding borrows what the matched borrow
+            // points to, so it has that borrow's origins.
+            let borrows = (place.is_some() && !moves) || through;
+            if borrows && !self.p.is_copy(self.f.locals[id].ty) {
                 self.alias[id] = true;
             }
             if self.scoped(self.f.locals[id].ty) || self.alias[id] {
@@ -655,7 +658,9 @@ fn can_lend(p: &Program, t: Ty) -> bool {
         }
         seen.push(t);
         match t {
-            Ty::String | Ty::Array(_) | Ty::Boxed(_) => true,
+            // Storage behind a raw pointer (a `List`'s buffer) can be lent
+            // as well as storage inside the value.
+            Ty::String | Ty::Array(_) | Ty::Boxed(_) | Ty::Ptr(_) => true,
             Ty::Struct(s) => p.structs[s as usize].fields.iter().any(|f| go(p, f.ty, seen)),
             Ty::Tuple(id) => p.tuples[id as usize].iter().any(|&e| go(p, e, seen)),
             Ty::Enum(e) => {

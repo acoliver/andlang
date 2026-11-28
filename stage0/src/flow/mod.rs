@@ -149,41 +149,38 @@ struct Analyzer<'a> {
 }
 
 /// The bindings of a pattern with their paths relative to the matched
-/// value.
+/// value. Bindings beneath a `Deref` are reached through a borrow: their
+/// path ends at the borrow, and they never own what they bind.
 pub fn pat_binds(p: &Pat, path: &mut Vec<u32>, out: &mut Vec<(LocalId, Path)>) {
+    let mut all = Vec::new();
+    pat_binds_ref(p, path, false, &mut all);
+    out.extend(all.into_iter().filter(|b| !b.2).map(|(id, path, _)| (id, path)));
+}
+
+/// All bindings of a pattern: (binding, path, reached through a borrow).
+pub fn pat_binds_ref(p: &Pat, path: &mut Vec<u32>, through: bool, out: &mut Vec<(LocalId, Path, bool)>) {
+    // Past a borrow the path stays at the borrow.
+    let sub = |sp: &Pat, step: u32, path: &mut Vec<u32>, out: &mut Vec<(LocalId, Path, bool)>| {
+        if through {
+            pat_binds_ref(sp, path, through, out);
+        } else {
+            path.push(step);
+            pat_binds_ref(sp, path, through, out);
+            path.pop();
+        }
+    };
     match p {
-        Pat::Bind(id, sub) => {
-            out.push((*id, path.clone()));
-            if let Some(sub) = sub {
-                pat_binds(sub, path, out);
+        Pat::Bind(id, s) => {
+            out.push((*id, path.clone(), through));
+            if let Some(s) = s {
+                pat_binds_ref(s, path, through, out);
             }
         }
-        Pat::Tuple(ps) => {
-            for (i, sp) in ps.iter().enumerate() {
-                path.push(i as u32);
-                pat_binds(sp, path, out);
-                path.pop();
-            }
-        }
-        Pat::Struct(_, fs) => {
-            for (i, sp) in fs {
-                path.push(*i);
-                pat_binds(sp, path, out);
-                path.pop();
-            }
-        }
-        Pat::Variant(_, v, fs) => {
-            for (i, sp) in fs {
-                path.push(variant_field(*v, *i));
-                pat_binds(sp, path, out);
-                path.pop();
-            }
-        }
-        Pat::Or(ps) => {
-            for sp in ps {
-                pat_binds(sp, path, out);
-            }
-        }
+        Pat::Tuple(ps) => ps.iter().enumerate().for_each(|(i, sp)| sub(sp, i as u32, path, out)),
+        Pat::Struct(_, fs) => fs.iter().for_each(|(i, sp)| sub(sp, *i, path, out)),
+        Pat::Variant(_, v, fs) => fs.iter().for_each(|(i, sp)| sub(sp, variant_field(*v, *i), path, out)),
+        Pat::Or(ps) => ps.iter().for_each(|sp| pat_binds_ref(sp, path, through, out)),
+        Pat::Deref(sp) => pat_binds_ref(sp, path, true, out),
         Pat::Wild | Pat::Int(_) | Pat::Range(..) | Pat::Bool(_) | Pat::Str(_) => {}
     }
 }

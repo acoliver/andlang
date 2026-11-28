@@ -454,9 +454,14 @@ impl Analyzer<'_> {
     #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn bind(&mut self, pat: &Pat, src: Option<&Place>, moves: bool, s: &mut State) {
         let mut binds = Vec::new();
-        pat_binds(pat, &mut Vec::new(), &mut binds);
-        for (id, path) in binds {
+        pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
+        for (id, path, through) in binds {
             let ty = self.f.locals[id].ty;
+            // Beneath a borrow nothing moves ([pat.bind]).
+            let moves = moves && !through;
+            if through && !self.p.is_copy(ty) {
+                self.through_borrow(id, src);
+            }
             if let Some(place) = src {
                 let mut part = place.clone();
                 part.path.extend(path.iter().map(|&i| Proj::Field(i)));
@@ -491,6 +496,25 @@ impl Analyzer<'_> {
             if let Some(st) = s {
                 st[id] = St::Init;
             }
+        }
+    }
+
+    /// A binding beneath a `Deref` pattern borrows what the matched borrow
+    /// points to: `var` cannot bind a non-copy part of it (E0531).
+    fn through_borrow(&mut self, id: LocalId, src: Option<&Place>) {
+        let of = match src {
+            Some(place) => format!("a value borrowed by `{}`", self.show_place(place)),
+            None => "a borrowed value".to_string(),
+        };
+        if self.f.locals[id].kind == LocalKind::Var {
+            let name = self.f.locals[id].name.clone();
+            let d = Diagnostic::error(
+                "E0531",
+                self.f.locals[id].decl,
+                format!("cannot bind `{}` with `var`: it would move out of {}", name, of),
+            )
+            .with_help("bind without `var` to borrow it, or `.clone()` it");
+            self.report(Root::Local(id), d);
         }
     }
 

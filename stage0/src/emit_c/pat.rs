@@ -92,6 +92,13 @@ impl<'a> FnEmitter<'a> {
                 }
                 f
             }
+            Pat::Deref(sp) => {
+                let inner = match ty {
+                    Ty::Ref(r) => self.prog.refs[r as usize].0,
+                    other => unreachable!("deref pattern on {:?}", other),
+                };
+                self.pat_code(sp, &format!("(*{})", val), inner, fail)
+            }
             Pat::Or(alts) => {
                 let ok = self.label();
                 let mut f = false;

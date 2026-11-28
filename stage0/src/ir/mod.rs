@@ -309,6 +309,9 @@ pub enum Pat {
     /// Enum, variant, and payload fields by index.
     Variant(u32, u32, Vec<(u32, Pat)>),
     Or(Vec<Pat>),
+    /// Matches what a borrow points to ([pat.bind]: bindings beneath it
+    /// borrow).
+    Deref(Box<Pat>),
 }
 
 #[derive(Debug, Clone)]

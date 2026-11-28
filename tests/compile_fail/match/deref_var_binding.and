@@ -1,0 +1,16 @@
+// spec: pat.bind
+// since: v0.07
+// expect-error: E0531 at 10:27
+// no-other-diagnostics
+// Beneath a borrow a binding borrows; `var` would move the part out of the
+// borrowed value (E0531).
+enum Json { Null, Str(String) }
+
+fn len_of(j: ref Json?) -> usize {
+    if j is Some(.Str(var s)) {
+        return s.len()
+    }
+    0
+}
+
+fn main() {}

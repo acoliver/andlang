@@ -1,0 +1,30 @@
+// spec: own.ref.return
+// since: v0.07
+// expect-error: E0613 at 12:5
+// expect-error: E0613 at 18:5
+// expect-error: E0613 at 24:5
+// no-other-diagnostics
+// A borrow returned by a collection's method borrows the collection: it
+// cannot be returned when the collection is a local (E0613).
+fn first_of_local() -> ref String? {
+    var xs = List[String].new()
+    xs.push(String.from("a"))
+    xs.first()
+}
+
+fn get_of_local() -> ref String {
+    var xs = List[String].new()
+    xs.push(String.from("a"))
+    xs.get(0).unwrap()
+}
+
+fn through_pattern() -> ref String {
+    var m: Map[i32, String] = Map.new()
+    m.insert(1, String.from("x"))
+    match m.get(1) {
+        Some(s) => s,
+        None => panic("absent"),
+    }
+}
+
+fn main() {}

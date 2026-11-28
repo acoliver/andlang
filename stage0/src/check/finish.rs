@@ -150,6 +150,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
             }
             ir::Pat::Bind(_, Some(sub)) => self.zonk_pat(sub, t),
+            ir::Pat::Deref(sub) => {
+                if let Ty::Ref(r) = t {
+                    let inner = self.g.refs[r as usize].0;
+                    self.zonk_pat(sub, inner);
+                }
+            }
             ir::Pat::Or(ps) => {
                 for sp in ps {
                     self.zonk_pat(sp, t);
