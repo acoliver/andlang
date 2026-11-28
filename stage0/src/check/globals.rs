@@ -11,6 +11,11 @@ impl<'a> Globals<'a> {
         if let Some(&id) = self.enum_ids.get(&(g, args.clone())) {
             return Ty::Enum(id);
         }
+        // The variants are the library declaration's, in its order.
+        let names: Vec<String> = match self.builtin_enum_decl(g) {
+            Some(d) => d.variants.iter().map(|v| v.name.name.clone()).collect(),
+            None => vec![String::new(); 2],
+        };
         let v = |name: &str, tag: i128, fields: Vec<Ty>| VariantInfo {
             name: name.into(),
             span: Span::new(0, 0),
@@ -22,8 +27,8 @@ impl<'a> Globals<'a> {
             tag_expr: None,
         };
         let variants = match g {
-            ir::Generic::Option => vec![v("None", 0, vec![]), v("Some", 1, vec![args[0]])],
-            ir::Generic::Result => vec![v("Ok", 0, vec![args[0]]), v("Err", 1, vec![args[1]])],
+            ir::Generic::Option => vec![v(&names[0], 0, vec![]), v(&names[1], 1, vec![args[0]])],
+            ir::Generic::Result => vec![v(&names[0], 0, vec![args[0]]), v(&names[1], 1, vec![args[1]])],
             ir::Generic::User(_) => unreachable!("handled by enum_instance"),
         };
         let id = self.enums.len() as u32;
@@ -31,7 +36,7 @@ impl<'a> Globals<'a> {
             params: Vec::new(),
             resolved: true,
             decl: None,
-            name: generic_name(g).into(),
+            name: self.generic_name(g),
             copy: false,
             generic: Some((g, args.clone())),
             tag_ty: IntTy::U8,
@@ -481,10 +486,7 @@ impl<'a> Globals<'a> {
             Ty::Enum(e) => match &self.enums[e as usize].generic {
                 Some((g, args)) => {
                     let args: Vec<String> = args.iter().map(|&a| self.ty_name(a)).collect();
-                    let base = match g {
-                        ir::Generic::User(tpl) => self.enums[*tpl as usize].name.clone(),
-                        _ => generic_name(*g).to_string(),
-                    };
+                    let base = self.generic_name(*g);
                     format!("{}[{}]", base, args.join(", "))
                 }
                 None => self.enums[e as usize].name.clone(),
@@ -676,16 +678,12 @@ impl<'a> Globals<'a> {
                         };
                     }
                 }
-                let (g, n) = match name.as_slice() {
-                    ["Option"] => (ir::Generic::Option, 1),
-                    ["Result"] => (ir::Generic::Result, 2),
+                match name.as_slice() {
                     [n] if self.items.contains_key(*n) => {
                         self.diags.push(Diagnostic::error("E0401", *span, format!("`{}` is not generic", n)));
-                        return Ty::Error;
                     }
                     [n] => {
                         self.diags.push(Diagnostic::error("E0305", *span, format!("unknown type `{}`", n)));
-                        return Ty::Error;
                     }
                     _ => {
                         let d = Diagnostic::error(
@@ -695,22 +693,9 @@ impl<'a> Globals<'a> {
                         )
                         .with_help("stage0 has no modules yet; name the type without a path");
                         self.diags.push(d);
-                        return Ty::Error;
                     }
-                };
-                if tys.len() != n {
-                    let msg = format!(
-                        "`{}` takes {} type argument{} but {} {} given",
-                        name[0],
-                        n,
-                        if n == 1 { "" } else { "s" },
-                        tys.len(),
-                        if tys.len() == 1 { "was" } else { "were" }
-                    );
-                    self.diags.push(Diagnostic::error("E0402", *span, msg));
-                    return Ty::Error;
                 }
-                self.instance(g, tys)
+                Ty::Error
             }
             ast::TypeExpr::Tuple(elems, _) => {
                 let tys = elems.iter().map(|e| self.resolve_type(e, self_ty)).collect();
@@ -785,15 +770,6 @@ impl<'a> Globals<'a> {
                             return Ty::Error;
                         }
                         _ => {}
-                    }
-                    if name == "Option" || name == "Result" {
-                        let args = if name == "Option" { "T" } else { "T, E" };
-                        self.diags.push(Diagnostic::error(
-                            "E0402",
-                            *span,
-                            format!("`{}` needs type arguments: `{}[{}]`", name, name, args),
-                        ));
-                        return Ty::Error;
                     }
                 }
                 if path.len() == 2 {

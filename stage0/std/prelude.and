@@ -1,6 +1,14 @@
 // The standard prelude ([std.prelude]), compiled with every program by
 // stage0. User items with the same names shadow these.
 
+/// `T?`: a value or nothing ([types.option]).
+@lang("option")
+pub enum Option[T] { None, Some(T) }
+
+/// A value or an error ([err.result]).
+@lang("result")
+pub enum Result[T, E] { Ok(T), Err(E) }
+
 pub copy enum Ordering { Less, Equal, Greater }
 
 impl Ordering {

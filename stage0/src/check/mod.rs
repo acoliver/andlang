@@ -442,13 +442,6 @@ fn not_scoped_field(span: Span, kind: &str, owner: &str, field: &str, ty: &str) 
     )
 }
 
-fn generic_name(g: ir::Generic) -> &'static str {
-    match g {
-        ir::Generic::Option => "Option",
-        ir::Generic::Result | ir::Generic::User(_) => "Result",
-    }
-}
-
 /// Copies a place expression (a local or static with fields).
 fn clone_place_expr(e: &ir::Expr) -> ir::Expr {
     let kind = match &e.kind {

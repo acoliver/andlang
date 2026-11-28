@@ -11,13 +11,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if self.lookup(name).is_some() || self.g.items.contains_key(name) {
             return None;
         }
-        match name {
-            "None" => Some((ir::Generic::Option, 0)),
-            "Some" => Some((ir::Generic::Option, 1)),
-            "Ok" => Some((ir::Generic::Result, 0)),
-            "Err" => Some((ir::Generic::Result, 1)),
-            _ => None,
-        }
+        [ir::Generic::Option, ir::Generic::Result].into_iter().find_map(|g| {
+            let d = self.g.builtin_enum_decl(g)?;
+            d.variants.iter().position(|v| v.name.name == name).map(|i| (g, i as u32))
+        })
     }
 
     /// The instance of `Option`/`Result` named by the expected type, or a

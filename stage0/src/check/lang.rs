@@ -27,6 +27,8 @@ pub(super) enum Lang {
     Index,
     IndexMut,
     // Types.
+    Option,
+    Result,
     List,
     FmtError,
     // Functions behind `std` paths (stage0 has no modules).
@@ -51,6 +53,8 @@ const NAMES: &[(Lang, &str)] = &[
     (Lang::IntoIterator, "into_iterator"),
     (Lang::Index, "index"),
     (Lang::IndexMut, "index_mut"),
+    (Lang::Option, "option"),
+    (Lang::Result, "result"),
     (Lang::List, "list"),
     (Lang::FmtError, "fmt_error"),
     (Lang::MemTakeOut, "std.mem.take_out"),
@@ -116,6 +120,43 @@ impl<'a> Globals<'a> {
         match self.lang.get(&l) {
             Some(Item::Struct(s)) => Some(*s),
             _ => None,
+        }
+    }
+
+    pub(super) fn lang_enum(&self, l: Lang) -> Option<u32> {
+        match self.lang.get(&l) {
+            Some(Item::Enum(e)) => Some(*e),
+            _ => None,
+        }
+    }
+
+    /// The library declaration of `Option` or `Result`, whose instances are
+    /// `ir::Generic::Option` / `Result`.
+    pub(super) fn builtin_enum_decl(&self, g: ir::Generic) -> Option<&'a ast::EnumDecl> {
+        let l = match g {
+            ir::Generic::Option => Lang::Option,
+            ir::Generic::Result => Lang::Result,
+            ir::Generic::User(_) => return None,
+        };
+        self.enums[self.lang_enum(l)? as usize].decl
+    }
+
+    /// The role an enum template has as `Option` or `Result`.
+    pub(super) fn builtin_role(&self, tpl: u32) -> Option<ir::Generic> {
+        if self.lang_enum(Lang::Option) == Some(tpl) {
+            Some(ir::Generic::Option)
+        } else if self.lang_enum(Lang::Result) == Some(tpl) {
+            Some(ir::Generic::Result)
+        } else {
+            None
+        }
+    }
+
+    /// The name `Option` / `Result` is declared with.
+    pub(super) fn generic_name(&self, g: ir::Generic) -> String {
+        match g {
+            ir::Generic::User(tpl) => self.enums[tpl as usize].name.clone(),
+            _ => self.builtin_enum_decl(g).map_or_else(String::new, |d| d.name.name.clone()),
         }
     }
 

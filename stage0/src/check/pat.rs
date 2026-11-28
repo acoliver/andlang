@@ -525,7 +525,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 Some((g, _)) => {
                     let e = self.generic_instance(g, Some(t));
                     if !self.unify(t, Ty::Enum(e)) {
-                        let what = format!("`{}`", generic_name(g));
+                        let what = format!("`{}`", self.g.generic_name(g));
                         self.pat_mismatch(span, &what, t);
                         return ir::Pat::Wild;
                     }

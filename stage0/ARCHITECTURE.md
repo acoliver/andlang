@@ -119,9 +119,17 @@ unchanged.
    No compiler decision is keyed on a library item's spelling any more.
    `@derive` still reads trait names, since a derive list is written in
    names.
-3. **`Option` and `Result` are built in.** Their methods are special-cased
-   in the checker. They should be library enums like the others, with
-   the `?` lowering referring to them through markers.
+3. **`Option` and `Result` methods are built in.** The two enums are now
+   declared in the prelude (`@lang("option")`, `@lang("result")`). The
+   type names, variant names and order come from those declarations,
+   and a user item may shadow them like any prelude name. Their
+   instances still have their own table (`ir::Generic::Option`/`Result`),
+   because `T?` and `?` refer to them. The methods `unwrap`, `expect`,
+   `unwrap_or`, `is_some`/`is_none`/`is_ok`/`is_err` and `take_out` are
+   still checked in `check/option.rs`. They panic at the caller's
+   location ([err.panic]), and a library function cannot do that until
+   the language has a way to pass the caller's location, which needs a
+   spec decision.
 4. **A borrow nested inside a pattern** has no IR form (`Pat::Deref`), so
    `Some(.Arr(x))` on a `ref Json?` is rejected.
 5. **Locations in library code** are reported in the user's file: a

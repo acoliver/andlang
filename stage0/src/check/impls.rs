@@ -603,6 +603,11 @@ impl<'a> Globals<'a> {
 
     /// The instance of user generic enum `tpl` with these arguments.
     pub(super) fn enum_instance(&mut self, tpl: u32, args: Vec<Ty>) -> Ty {
+        // `Option[T]` and `Result[T, E]` are declared in the library and
+        // have their own instance table, since `T?` and `?` refer to them.
+        if let Some(g) = self.builtin_role(tpl) {
+            return self.instance(g, args);
+        }
         let own: Vec<Ty> = self.enums[tpl as usize].params.iter().map(|&p| Ty::Param(p)).collect();
         if args == own {
             return Ty::Enum(tpl);
