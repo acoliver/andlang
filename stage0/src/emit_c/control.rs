@@ -141,86 +141,17 @@ impl<'a> FnEmitter<'a> {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// A call of a compiler-provided operation ([ir::Intrinsic]).
     pub(super) fn intrinsic(&mut self, e: &Expr, f: In, args: &[CallArg]) -> Val {
         if f == In::AsPtr {
-            // The data pointer of the receiver itself, not of a copy.
-            let ct = c_type(self.prog, e.ty).unwrap();
-            let ptr = match &args[0] {
-                CallArg::Borrow(recv) if matches!(recv.ty, Ty::Str | Ty::String) => {
-                    format!("{}.ptr", v!(self.expr(recv)))
-                }
-                CallArg::Borrow(recv) => match self.seq_view(recv) {
-                    Some((ptr, _)) => ptr,
-                    None => return Val::Never,
-                },
-                CallArg::Mut(pl, _) => {
-                    let (lv, t) = lv!(self.lvalue(pl));
-                    self.seq_parts(&lv, t).0
-                }
-                CallArg::Take(_) | CallArg::MutView(..) => unreachable!(),
-            };
-            return self.bind(e.ty, &format!("(({}){})", ct, ptr));
+            return self.as_ptr(e, args);
         }
-        let la = self.loc_args(e);
         // Sequence receivers are viewed in place.
         if matches!(f, In::SliceLen | In::SliceIsEmpty | In::SliceContains) {
-            let CallArg::Borrow(recv) = &args[0] else { unreachable!() };
-            let Some((ptr, len)) = self.seq_view(recv) else { return Val::Never };
-            return match f {
-                In::SliceLen => self.bind(e.ty, &len),
-                In::SliceIsEmpty => self.bind(e.ty, &format!("({} == 0)", len)),
-                _ => {
-                    let CallArg::Borrow(x) = &args[1] else { unreachable!() };
-                    let v = v!(self.expr(x));
-                    let (r, i) = (self.temp(), self.temp());
-                    let eq = match x.ty {
-                        Ty::Str => format!("and_str_eq({}[{}], {})", ptr, i, v),
-                        _ => format!("{}[{}] == {}", ptr, i, v),
-                    };
-                    self.line(&format!("bool {} = false;", r));
-                    self.line(&format!(
-                        "for (size_t {} = 0; {} < {}; {}++) if ({}) {{ {} = true; break; }}",
-                        i, i, len, i, eq, r
-                    ));
-                    Val::C(r)
-                }
-            };
+            return self.slice_query(e, f, args);
         }
         if matches!(f, In::SliceSwap | In::SliceReverse | In::SliceFill) {
-            let CallArg::Mut(p, _) = &args[0] else { unreachable!() };
-            let (lv, t) = lv!(self.lvalue(p));
-            let (ptr, len) = self.seq_parts(&lv, t);
-            let et = c_type(self.prog, self.elem_ty(t)).unwrap();
-            let rest: Vec<String> = match args[1..].iter().map(|a| self.arg(a)).collect::<Option<Vec<_>>>() {
-                Some(v) => v,
-                None => return Val::Never,
-            };
-            let (pt, n) = (self.temp(), self.temp());
-            self.line(&format!("{} *{} = {};", et, pt, ptr));
-            self.line(&format!("const size_t {} = {};", n, len));
-            match f {
-                In::SliceSwap => {
-                    let (a, b, x) = (self.temp(), self.temp(), self.temp());
-                    self.line(&format!("const size_t {} = and_index({}, {}, {});", a, rest[0], n, la));
-                    self.line(&format!("const size_t {} = and_index({}, {}, {});", b, rest[1], n, la));
-                    self.line(&format!(
-                        "const {} {} = {}[{}]; {}[{}] = {}[{}]; {}[{}] = {};",
-                        et, x, pt, a, pt, a, pt, b, pt, b, x
-                    ));
-                }
-                In::SliceReverse => {
-                    let (i, x) = (self.temp(), self.temp());
-                    self.line(&format!(
-                        "for (size_t {i} = 0; {i} < {n} / 2; {i}++) {{ const {et} {x} = {pt}[{i}]; {pt}[{i}] = {pt}[{n} - 1 - {i}]; {pt}[{n} - 1 - {i}] = {x}; }}"
-                    ));
-                }
-                _ => {
-                    let i = self.temp();
-                    self.line(&format!("for (size_t {i} = 0; {i} < {n}; {i}++) {pt}[{i}] = {};", rest[0]));
-                }
-            }
-            return Val::Unit;
+            return self.slice_update(e, f, args);
         }
         let mut vs = Vec::new();
         for a in args {
@@ -229,30 +160,137 @@ impl<'a> FnEmitter<'a> {
                 None => return Val::Never,
             }
         }
-        let recv_ty = match args.first() {
+        if matches!(f, In::IsAlphabetic | In::IsNumeric | In::IsAlphanumeric | In::ToUpper | In::ToLower) {
+            self.glue.borrow_mut().unicode = true;
+        }
+        // Each family claims its own operations.
+        let found = self
+            .ptr_intrinsic(e, f, args, &vs)
+            .or_else(|| self.int_intrinsic(e, f, args, &vs))
+            .or_else(|| self.text_intrinsic(e, f, &vs))
+            .or_else(|| self.char_intrinsic(e, f, &vs))
+            .or_else(|| self.boxed_intrinsic(e, f, &vs));
+        found.unwrap_or_else(|| unreachable!("intrinsic {:?} has no emitter", f))
+    }
+
+    /// `as_ptr`: the data pointer of the receiver itself, not of a copy.
+    fn as_ptr(&mut self, e: &Expr, args: &[CallArg]) -> Val {
+        // The data pointer of the receiver itself, not of a copy.
+        let ct = c_type(self.prog, e.ty).unwrap();
+        let ptr = match &args[0] {
+            CallArg::Borrow(recv) if matches!(recv.ty, Ty::Str | Ty::String) => {
+                format!("{}.ptr", v!(self.expr(recv)))
+            }
+            CallArg::Borrow(recv) => match self.seq_view(recv) {
+                Some((ptr, _)) => ptr,
+                None => return Val::Never,
+            },
+            CallArg::Mut(pl, _) => {
+                let (lv, t) = lv!(self.lvalue(pl));
+                self.seq_parts(&lv, t).0
+            }
+            CallArg::Take(_) | CallArg::MutView(..) => unreachable!(),
+        };
+        self.bind(e.ty, &format!("(({}){})", ct, ptr))
+    }
+
+    /// `len`, `is_empty` and `contains` of a sequence, viewed in place.
+    fn slice_query(&mut self, e: &Expr, f: In, args: &[CallArg]) -> Val {
+        let CallArg::Borrow(recv) = &args[0] else { unreachable!() };
+        let Some((ptr, len)) = self.seq_view(recv) else { return Val::Never };
+        match f {
+            In::SliceLen => self.bind(e.ty, &len),
+            In::SliceIsEmpty => self.bind(e.ty, &format!("({} == 0)", len)),
+            _ => {
+                let CallArg::Borrow(x) = &args[1] else { unreachable!() };
+                let v = v!(self.expr(x));
+                let (r, i) = (self.temp(), self.temp());
+                let eq = match x.ty {
+                    Ty::Str => format!("and_str_eq({}[{}], {})", ptr, i, v),
+                    _ => format!("{}[{}] == {}", ptr, i, v),
+                };
+                self.line(&format!("bool {} = false;", r));
+                self.line(&format!(
+                    "for (size_t {} = 0; {} < {}; {}++) if ({}) {{ {} = true; break; }}",
+                    i, i, len, i, eq, r
+                ));
+                Val::C(r)
+            }
+        }
+    }
+
+    /// `swap`, `reverse` and `fill` of a sequence, in place.
+    fn slice_update(&mut self, e: &Expr, f: In, args: &[CallArg]) -> Val {
+        let la = self.loc_args(e);
+        let CallArg::Mut(p, _) = &args[0] else { unreachable!() };
+        let (lv, t) = lv!(self.lvalue(p));
+        let (ptr, len) = self.seq_parts(&lv, t);
+        let et = c_type(self.prog, self.elem_ty(t)).unwrap();
+        let rest: Vec<String> = match args[1..].iter().map(|a| self.arg(a)).collect::<Option<Vec<_>>>() {
+            Some(v) => v,
+            None => return Val::Never,
+        };
+        let (pt, n) = (self.temp(), self.temp());
+        self.line(&format!("{} *{} = {};", et, pt, ptr));
+        self.line(&format!("const size_t {} = {};", n, len));
+        match f {
+            In::SliceSwap => {
+                let (a, b, x) = (self.temp(), self.temp(), self.temp());
+                self.line(&format!("const size_t {} = and_index({}, {}, {});", a, rest[0], n, la));
+                self.line(&format!("const size_t {} = and_index({}, {}, {});", b, rest[1], n, la));
+                self.line(&format!(
+                    "const {} {} = {}[{}]; {}[{}] = {}[{}]; {}[{}] = {};",
+                    et, x, pt, a, pt, a, pt, b, pt, b, x
+                ));
+            }
+            In::SliceReverse => {
+                let (i, x) = (self.temp(), self.temp());
+                self.line(&format!(
+                    "for (size_t {i} = 0; {i} < {n} / 2; {i}++) {{ const {et} {x} = {pt}[{i}]; {pt}[{i}] = {pt}[{n} - 1 - {i}]; {pt}[{n} - 1 - {i}] = {x}; }}"
+                ));
+            }
+            _ => {
+                let i = self.temp();
+                self.line(&format!("for (size_t {i} = 0; {i} < {n}; {i}++) {pt}[{i}] = {};", rest[0]));
+            }
+        }
+        Val::Unit
+    }
+
+    /// The type of an intrinsic's receiver (its first argument).
+    fn recv_ty(&self, args: &[CallArg]) -> Ty {
+        match args.first() {
             Some(CallArg::Borrow(v) | CallArg::Take(v)) => v.ty,
             Some(CallArg::Mut(p, _)) => self.prog.place_ty(self.func, p),
             Some(CallArg::MutView(v, _, _)) => v.ty,
             None => Ty::Unit,
-        };
-        let sfx = |t: Ty| int_ty(t).name();
-        let fsfx = |t: Ty| if t == Ty::Float(FloatTy::F32) { "f" } else { "" };
-        if matches!(f, In::IsAlphabetic | In::IsNumeric | In::IsAlphanumeric | In::ToUpper | In::ToLower) {
-            self.glue.borrow_mut().unicode = true;
         }
-        let checked = |me: &mut Self, name: &str, args: String| -> Val {
-            let r = me.temp();
-            me.line(&format!("{} {};", c_type(me.prog, recv_ty).unwrap(), r));
-            let ok = me.temp();
-            me.line(&format!("const bool {} = and_{}_{}({}, &{});", ok, name, sfx(recv_ty), args, r));
-            let some = me.opt(e.ty, Some(&r));
-            let none = me.opt(e.ty, None);
-            me.bind(e.ty, &format!("{} ? {} : {}", ok, some, none))
-        };
-        let pointee = |me: &Self, t: Ty| match t {
-            Ty::Ptr(r) => c_type(me.prog, me.prog.refs[r as usize].0),
+    }
+
+    /// `checked_*` arithmetic: the operation's C helper writes the result
+    /// and reports overflow; the value is an option ([types.int]).
+    fn checked(&mut self, e: &Expr, recv_ty: Ty, name: &str, args: String) -> Val {
+        let r = self.temp();
+        self.line(&format!("{} {};", c_type(self.prog, recv_ty).unwrap(), r));
+        let ok = self.temp();
+        self.line(&format!("const bool {} = and_{}_{}({}, &{});", ok, name, int_sfx(recv_ty), args, r));
+        let some = self.opt(e.ty, Some(&r));
+        let none = self.opt(e.ty, None);
+        self.bind(e.ty, &format!("{} ? {} : {}", ok, some, none))
+    }
+
+    /// The C type a raw pointer type points to.
+    fn pointee(&self, t: Ty) -> Option<String> {
+        match t {
+            Ty::Ptr(r) => c_type(self.prog, self.prog.refs[r as usize].0),
             _ => None,
-        };
+        }
+    }
+
+    /// Raw pointers and `std.mem` ([unsafe.ptr], [mem.manual]). None if `f` is not one of them.
+    fn ptr_intrinsic(&mut self, e: &Expr, f: In, args: &[CallArg], vs: &[String]) -> Option<Val> {
+        let recv_ty = self.recv_ty(args);
+        let la = self.loc_args(e);
         let c = match f {
             In::PtrNull => format!("(({})NULL)", c_type(self.prog, e.ty).unwrap()),
             In::PtrIsNull => format!("({} == NULL)", vs[0]),
@@ -260,22 +298,22 @@ impl<'a> FnEmitter<'a> {
             In::PtrAddrOf => vs[0].clone(),
             In::PtrRead => {
                 if c_type(self.prog, e.ty).is_none() {
-                    return Val::Unit;
+                    return Some(Val::Unit);
                 }
                 format!("*{}", vs[0])
             }
             In::PtrWrite => {
-                if pointee(self, recv_ty).is_some() {
+                if self.pointee(recv_ty).is_some() {
                     self.line(&format!("*{} = {};", vs[0], vs[1]));
                 }
-                return Val::Unit;
+                return Some(Val::Unit);
             }
             In::PtrCopy | In::PtrCopyNonoverlapping => {
-                if let Some(ct) = pointee(self, recv_ty) {
+                if let Some(ct) = self.pointee(recv_ty) {
                     let func = if f == In::PtrCopy { "memmove" } else { "memcpy" };
                     self.line(&format!("{}({}, {}, {} * sizeof({}));", func, vs[1], vs[0], vs[2], ct));
                 }
-                return Val::Unit;
+                return Some(Val::Unit);
             }
             In::MemSwap => {
                 if let Some(ct) = c_type(self.prog, recv_ty) {
@@ -285,33 +323,101 @@ impl<'a> FnEmitter<'a> {
                         ct, t, vs[0], vs[0], vs[1], vs[1], t
                     ));
                 }
-                return Val::Unit;
+                return Some(Val::Unit);
             }
             In::MemReplace => {
-                let Some(ct) = c_type(self.prog, recv_ty) else { return Val::Unit };
+                let Some(ct) = c_type(self.prog, recv_ty) else { return Some(Val::Unit) };
                 let t = self.temp();
                 self.line(&format!("{} {} = *{};", ct, t, vs[0]));
                 self.line(&format!("*{} = {};", vs[0], vs[1]));
-                return Val::C(t);
+                return Some(Val::C(t));
             }
             In::MemAlloc | In::MemRealloc => {
                 let ct = c_type(self.prog, e.ty).unwrap();
-                let et = pointee(self, e.ty);
+                let et = self.pointee(e.ty);
                 let size = et.map(|t| format!("sizeof({})", t)).unwrap_or_else(|| "0".into());
                 let (old, n) = if f == In::MemAlloc { ("NULL", &vs[0]) } else { (vs[0].as_str(), &vs[1]) };
                 format!("({})and_mem_realloc({}, {}, {}, {})", ct, old, n, size, la)
             }
             In::MemFree => {
                 self.line(&format!("and_free({});", vs[0]));
-                return Val::Unit;
+                return Some(Val::Unit);
             }
             In::MemForget => {
                 if !vs[0].is_empty() {
                     self.line(&format!("(void){};", vs[0]));
                 }
-                return Val::Unit;
+                return Some(Val::Unit);
             }
-            In::AsPtr => unreachable!("handled above"),
+            _ => return None,
+        };
+        Some(self.bind(e.ty, &c))
+    }
+
+    /// Integer and float methods ([types.int]). None if `f` is not one of them.
+    fn int_intrinsic(&mut self, e: &Expr, f: In, args: &[CallArg], vs: &[String]) -> Option<Val> {
+        let recv_ty = self.recv_ty(args);
+        let la = self.loc_args(e);
+        let c = match f {
+            In::IntAbs => format!("and_abs_{}({}, {})", int_sfx(recv_ty), vs[0], la),
+            In::IntPow => format!("and_pow_{}({}, {}, {})", int_sfx(recv_ty), vs[0], vs[1], la),
+            In::IntMin => format!("({} < {} ? {} : {})", vs[0], vs[1], vs[0], vs[1]),
+            In::IntMax => format!("({} > {} ? {} : {})", vs[0], vs[1], vs[0], vs[1]),
+            In::WrappingAdd => format!("and_wrapping_add_{}({}, {})", int_sfx(recv_ty), vs[0], vs[1]),
+            In::WrappingSub => format!("and_wrapping_sub_{}({}, {})", int_sfx(recv_ty), vs[0], vs[1]),
+            In::WrappingMul => format!("and_wrapping_mul_{}({}, {})", int_sfx(recv_ty), vs[0], vs[1]),
+            In::WrappingNeg => format!("and_wrapping_neg_{}({})", int_sfx(recv_ty), vs[0]),
+            In::WrappingShl => format!("and_wrapping_shl_{}({}, {})", int_sfx(recv_ty), vs[0], vs[1]),
+            In::WrappingShr => format!("and_wrapping_shr_{}({}, {})", int_sfx(recv_ty), vs[0], vs[1]),
+            In::CheckedAdd => {
+                return Some(self.checked(e, recv_ty, "checked_add", format!("{}, {}", vs[0], vs[1])))
+            }
+            In::CheckedSub => {
+                return Some(self.checked(e, recv_ty, "checked_sub", format!("{}, {}", vs[0], vs[1])))
+            }
+            In::CheckedMul => {
+                return Some(self.checked(e, recv_ty, "checked_mul", format!("{}, {}", vs[0], vs[1])))
+            }
+            In::CheckedDiv => {
+                return Some(self.checked(e, recv_ty, "checked_div", format!("{}, {}", vs[0], vs[1])))
+            }
+            In::CheckedRem => {
+                return Some(self.checked(e, recv_ty, "checked_rem", format!("{}, {}", vs[0], vs[1])))
+            }
+            In::CheckedNeg => return Some(self.checked(e, recv_ty, "checked_neg", vs[0].clone())),
+            In::CheckedShl => {
+                return Some(self.checked(e, recv_ty, "checked_shl", format!("{}, {}", vs[0], vs[1])))
+            }
+            In::SaturatingAdd => format!("and_saturating_add_{}({}, {})", int_sfx(recv_ty), vs[0], vs[1]),
+            In::SaturatingSub => format!("and_saturating_sub_{}({}, {})", int_sfx(recv_ty), vs[0], vs[1]),
+            In::SaturatingMul => format!("and_saturating_mul_{}({}, {})", int_sfx(recv_ty), vs[0], vs[1]),
+            In::CountOnes => format!("and_count_ones_{}({})", int_sfx(recv_ty), vs[0]),
+            In::LeadingZeros => format!("and_leading_zeros_{}({})", int_sfx(recv_ty), vs[0]),
+            In::TrailingZeros => format!("and_trailing_zeros_{}({})", int_sfx(recv_ty), vs[0]),
+            In::IntToString | In::FloatToString => {
+                let r = self.temp();
+                self.line(&format!("and_string {} = and_string_new();", r));
+                let out = format!("((and_out){{0, &{}}})", r);
+                let w = match recv_ty {
+                    Ty::Int(t) if t.signed() => format!("and_write_i64({}, (int64_t){});", out, vs[0]),
+                    Ty::Int(_) => format!("and_write_u64({}, (uint64_t){});", out, vs[0]),
+                    Ty::Float(FloatTy::F32) => format!("and_write_f32({}, {});", out, vs[0]),
+                    _ => format!("and_write_f64({}, {});", out, vs[0]),
+                };
+                self.line(&w);
+                return Some(Val::C(r));
+            }
+            In::Powi => format!("and_powi{}({}, {})", float_sfx(recv_ty), vs[0], vs[1]),
+            In::Powf => format!("pow{}({}, {})", float_sfx(recv_ty), vs[0], vs[1]),
+            _ => return None,
+        };
+        Some(self.bind(e.ty, &c))
+    }
+
+    /// `String` and `str` methods, and the formatter ([types.string]). None if `f` is not one of them.
+    fn text_intrinsic(&mut self, e: &Expr, f: In, vs: &[String]) -> Option<Val> {
+        let la = self.loc_args(e);
+        let c = match f {
             In::StringNew => "and_string_new()".to_string(),
             In::StringFrom => format!("and_string_from({})", vs[0]),
             In::StringWithCapacity => format!("and_string_with_capacity({})", vs[0]),
@@ -366,6 +472,15 @@ impl<'a> FnEmitter<'a> {
             In::ToUpper => format!("and_str_map_case({}, true)", vs[0]),
             In::ToLower => format!("and_str_map_case({}, false)", vs[0]),
             In::EqIgnoreAsciiCase => format!("and_str_eq_ignore_ascii_case({}, {})", vs[0], vs[1]),
+            _ => return None,
+        };
+        Some(self.bind(e.ty, &c))
+    }
+
+    /// `char` methods ([types.char]). None if `f` is not one of them.
+    fn char_intrinsic(&mut self, e: &Expr, f: In, vs: &[String]) -> Option<Val> {
+        let la = self.loc_args(e);
+        let c = match f {
             In::IsAlphabetic => format!("and_char_is_alphabetic({})", vs[0]),
             In::IsNumeric => format!("and_char_is_numeric({})", vs[0]),
             In::IsAlphanumeric => format!("and_char_is_alphanumeric({})", vs[0]),
@@ -393,44 +508,14 @@ impl<'a> FnEmitter<'a> {
                 let none = self.opt(e.ty, None);
                 format!("{} == 0x110000U ? {} : {}", r, none, some)
             }
-            In::IntAbs => format!("and_abs_{}({}, {})", sfx(recv_ty), vs[0], la),
-            In::IntPow => format!("and_pow_{}({}, {}, {})", sfx(recv_ty), vs[0], vs[1], la),
-            In::IntMin => format!("({} < {} ? {} : {})", vs[0], vs[1], vs[0], vs[1]),
-            In::IntMax => format!("({} > {} ? {} : {})", vs[0], vs[1], vs[0], vs[1]),
-            In::WrappingAdd => format!("and_wrapping_add_{}({}, {})", sfx(recv_ty), vs[0], vs[1]),
-            In::WrappingSub => format!("and_wrapping_sub_{}({}, {})", sfx(recv_ty), vs[0], vs[1]),
-            In::WrappingMul => format!("and_wrapping_mul_{}({}, {})", sfx(recv_ty), vs[0], vs[1]),
-            In::WrappingNeg => format!("and_wrapping_neg_{}({})", sfx(recv_ty), vs[0]),
-            In::WrappingShl => format!("and_wrapping_shl_{}({}, {})", sfx(recv_ty), vs[0], vs[1]),
-            In::WrappingShr => format!("and_wrapping_shr_{}({}, {})", sfx(recv_ty), vs[0], vs[1]),
-            In::CheckedAdd => return checked(self, "checked_add", format!("{}, {}", vs[0], vs[1])),
-            In::CheckedSub => return checked(self, "checked_sub", format!("{}, {}", vs[0], vs[1])),
-            In::CheckedMul => return checked(self, "checked_mul", format!("{}, {}", vs[0], vs[1])),
-            In::CheckedDiv => return checked(self, "checked_div", format!("{}, {}", vs[0], vs[1])),
-            In::CheckedRem => return checked(self, "checked_rem", format!("{}, {}", vs[0], vs[1])),
-            In::CheckedNeg => return checked(self, "checked_neg", vs[0].clone()),
-            In::CheckedShl => return checked(self, "checked_shl", format!("{}, {}", vs[0], vs[1])),
-            In::SaturatingAdd => format!("and_saturating_add_{}({}, {})", sfx(recv_ty), vs[0], vs[1]),
-            In::SaturatingSub => format!("and_saturating_sub_{}({}, {})", sfx(recv_ty), vs[0], vs[1]),
-            In::SaturatingMul => format!("and_saturating_mul_{}({}, {})", sfx(recv_ty), vs[0], vs[1]),
-            In::CountOnes => format!("and_count_ones_{}({})", sfx(recv_ty), vs[0]),
-            In::LeadingZeros => format!("and_leading_zeros_{}({})", sfx(recv_ty), vs[0]),
-            In::TrailingZeros => format!("and_trailing_zeros_{}({})", sfx(recv_ty), vs[0]),
-            In::IntToString | In::FloatToString => {
-                let r = self.temp();
-                self.line(&format!("and_string {} = and_string_new();", r));
-                let out = format!("((and_out){{0, &{}}})", r);
-                let w = match recv_ty {
-                    Ty::Int(t) if t.signed() => format!("and_write_i64({}, (int64_t){});", out, vs[0]),
-                    Ty::Int(_) => format!("and_write_u64({}, (uint64_t){});", out, vs[0]),
-                    Ty::Float(FloatTy::F32) => format!("and_write_f32({}, {});", out, vs[0]),
-                    _ => format!("and_write_f64({}, {});", out, vs[0]),
-                };
-                self.line(&w);
-                return Val::C(r);
-            }
-            In::Powi => format!("and_powi{}({}, {})", fsfx(recv_ty), vs[0], vs[1]),
-            In::Powf => format!("pow{}({}, {})", fsfx(recv_ty), vs[0], vs[1]),
+            _ => return None,
+        };
+        Some(self.bind(e.ty, &c))
+    }
+
+    /// `Box.new` and `Box.into_inner` ([mem.box]). None if `f` is not one of them.
+    fn boxed_intrinsic(&mut self, e: &Expr, f: In, vs: &[String]) -> Option<Val> {
+        match f {
             In::BoxNew => {
                 let inner = match e.ty {
                     Ty::Boxed(b) => self.prog.boxes[b as usize],
@@ -445,28 +530,20 @@ impl<'a> FnEmitter<'a> {
                     }
                     None => self.line(&format!("{} {} = ({})and_alloc(1);", bt, t, bt)),
                 }
-                return Val::C(t);
+                Some(Val::C(t))
             }
             In::BoxIntoInner => {
                 let Some(ct) = c_type(self.prog, e.ty) else {
                     self.line(&format!("and_free({});", vs[0]));
-                    return Val::Unit;
+                    return Some(Val::Unit);
                 };
                 let t = self.temp();
                 self.line(&format!("{} {} = *{};", ct, t, vs[0]));
                 self.line(&format!("and_free({});", vs[0]));
-                return Val::C(t);
+                Some(Val::C(t))
             }
-            In::SliceLen
-            | In::SliceIsEmpty
-            | In::SliceContains
-            | In::SliceSwap
-            | In::SliceReverse
-            | In::SliceFill => {
-                unreachable!("handled above")
-            }
-        };
-        self.bind(e.ty, &c)
+            _ => None,
+        }
     }
 
     #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
@@ -588,5 +665,19 @@ impl<'a> FnEmitter<'a> {
         self.line(&format!("brk{}: ;", l));
         self.frames.pop();
         Val::Unit
+    }
+}
+
+/// The C suffix of an integer type's runtime helpers (`i32`, `u8`, ...).
+fn int_sfx(t: Ty) -> &'static str {
+    int_ty(t).name()
+}
+
+/// The C math suffix of a float type: `f` for `f32`.
+fn float_sfx(t: Ty) -> &'static str {
+    if t == Ty::Float(FloatTy::F32) {
+        "f"
+    } else {
+        ""
     }
 }
