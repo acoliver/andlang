@@ -363,6 +363,13 @@ static AND_UNUSED void and_check_allocs(void) {
 
 #define AND_LOC const char *file, int line, int col
 
+/* `std.mem.alloc` / `std.mem.realloc`: room for `n` values of `size`
+ * bytes ([mem.manual]). */
+static AND_UNUSED void *and_mem_realloc(void *old, size_t n, size_t size, AND_LOC) {
+    if (size != 0 && n > SIZE_MAX / size) and_panic("capacity overflow", file, line, col);
+    return and_realloc(old, n * size);
+}
+
 /* ---- Bounds checks ([expr.index], [err.panic]) ------------------------ */
 
 static AND_NORETURN AND_COLD AND_UNUSED void and_panic_index(size_t i, size_t len, AND_LOC) {

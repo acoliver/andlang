@@ -29,7 +29,7 @@ uphold the invariants in [`A-undefined-behavior.md`](A-undefined-behavior.md).
 - `xs.as_ptr()`, `xs.as_mut_ptr()`, `s.as_ptr()` give pointers to slice and
   string data.
 - `p.is_null()`, `std.ptr.null[T]()`, `std.ptr.read`, `std.ptr.write`,
-  `std.ptr.copy` and `std.ptr.copy_nonoverlapping`; the full list is in
+  `std.ptr.copy_overlapping` and `std.ptr.copy_nonoverlapping`; the full list is in
   [core/stdlib.md](../core/stdlib.md).
 
 ## 12.3 Foreign functions [ffi.extern] [core]

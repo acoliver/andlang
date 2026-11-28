@@ -10,8 +10,8 @@ use crate::ast::{self, ItemKind, StructKind};
 use crate::source::Span;
 use std::fmt::Write as _;
 
-/// The traits stage0 derives (`Hash` arrives with `Map`).
-pub const DERIVABLE: &[&str] = &["PartialEq", "Eq", "PartialOrd", "Ord", "Clone", "Default", "Debug"];
+/// The traits stage0 derives.
+pub const DERIVABLE: &[&str] = &["PartialEq", "Eq", "PartialOrd", "Ord", "Clone", "Default", "Debug", "Hash"];
 
 /// One generated impl: its text range in the generated source, and the
 /// derived trait's name in the attribute.
@@ -92,6 +92,7 @@ pub fn generate(file: &ast::File, text: &str) -> (String, Vec<Derived>) {
                 "Clone" => clone(&name.name, &shape),
                 "Default" => default(&name.name, &shape),
                 "Debug" => debug(&name.name, &shape),
+                "Hash" => hash(&shape),
                 _ => unreachable!(),
             };
             let _ = writeln!(out, "{} {{\n{}}}", header, body);
@@ -282,6 +283,32 @@ fn construct(
         }
         StructKind::Unit => name.to_string(),
     }
+}
+
+/// The fields in declaration order; for an enum, the variant index first.
+fn hash(shape: &Shape) -> String {
+    let mut s = String::from("    fn hash(self, mut h: Hasher) {\n");
+    match shape {
+        Shape::Struct(_, fields) => {
+            for (i, f) in fields.iter().enumerate() {
+                let _ = writeln!(s, "        {}.hash(mut h)", access("self", f, i));
+            }
+        }
+        Shape::Enum(vs) => {
+            s.push_str("        match self {\n");
+            for (k, v) in vs.iter().enumerate() {
+                let _ = writeln!(s, "            {} => {{", variant_pat(v, "a"));
+                let _ = writeln!(s, "                h.write_u64({})", k);
+                for i in 0..v.fields.len() {
+                    let _ = writeln!(s, "                a{}.hash(mut h)", i);
+                }
+                s.push_str("            }\n");
+            }
+            s.push_str("        }\n");
+        }
+    }
+    s.push_str("    }\n");
+    s
 }
 
 fn clone(name: &str, shape: &Shape) -> String {

@@ -59,6 +59,21 @@ impl<'a> Globals<'a> {
         span.start >= self.std_base
     }
 
+    /// Resolves names as the code at `span` sees them (the library or the
+    /// user's program); returns the previous view for `set_view`.
+    pub(super) fn view_for(&mut self, span: Span) -> bool {
+        let prev = self.in_std;
+        self.set_view(self.is_std(span));
+        prev
+    }
+
+    pub(super) fn set_view(&mut self, std: bool) {
+        if self.in_std != std {
+            std::mem::swap(&mut self.items, &mut self.other_items);
+            self.in_std = std;
+        }
+    }
+
     /// Creates the parameters of a generic item (bounds are resolved later,
     /// once every trait is known).
     pub(super) fn new_params(&mut self, gs: &[ast::GenericParam]) -> Vec<u32> {
@@ -450,6 +465,48 @@ impl<'a> Globals<'a> {
         Ty::Struct(id)
     }
 
+    /// The element type of a `List` type.
+    pub(super) fn list_elem(&self, t: Ty) -> Option<Ty> {
+        let Ty::Struct(s) = t else { return None };
+        if Some(self.nominal_template(t)) != self.list_tpl.map(Ty::Struct) {
+            return None;
+        }
+        match self.structs[s as usize].fields.first()?.ty {
+            Ty::Ptr(r) => Some(self.refs[r as usize].0),
+            _ => None,
+        }
+    }
+
+    /// The drop functions of the instances of generic structs with a
+    /// generic `Drop` impl, from struct `*next` on (instances are created
+    /// while functions are checked, so this runs as part of the worklist).
+    pub(super) fn instance_drops(&mut self, next: &mut usize) {
+        while *next < self.structs.len() {
+            let s = *next;
+            *next += 1;
+            let Some((tpl, _)) = self.structs[s].generic.clone() else { continue };
+            let t = Ty::Struct(s as u32);
+            if !self.concrete(t) || self.has_params(t) {
+                continue;
+            }
+            let Some((_, f, self_ty, params)) = self.generic_drops.iter().find(|(x, ..)| *x == tpl).cloned()
+            else {
+                continue;
+            };
+            let mut binds = Vec::new();
+            if !self.match_ty(self_ty, t, &params, &mut binds) {
+                continue;
+            }
+            let tys: Vec<Ty> = params
+                .iter()
+                .map(|p| binds.iter().find(|(q, _)| q == p).map(|(_, t)| *t).unwrap_or(Ty::Error))
+                .collect();
+            let span = self.structs[s].decl.name.span;
+            let d = self.instantiate(f, tys, span);
+            self.structs[s].drop_fn = Some(d);
+        }
+    }
+
     /// The template of a struct or enum instance, or the type itself.
     pub(super) fn nominal_template(&self, t: Ty) -> Ty {
         match t {
@@ -478,6 +535,13 @@ impl<'a> Globals<'a> {
             }
         }
         if pat == t {
+            // The parameters in an identical type match themselves (a
+            // method of `List[T]` called on `self` binds `T` to `T`).
+            for &p in params {
+                if self.param_in(t, p) && !out.iter().any(|(q, _)| *q == p) {
+                    out.push((p, Ty::Param(p)));
+                }
+            }
             return true;
         }
         match (pat, t) {
@@ -664,6 +728,7 @@ impl<'a> Globals<'a> {
     /// functions generic over `Self` ([trait.decl]).
     pub(super) fn register_traits(&mut self) {
         for tid in 0..self.traits.len() {
+            self.set_view(self.is_std(self.traits[tid].decl.name.span));
             let decl = self.traits[tid].decl;
             let self_param = self.traits[tid].self_param;
             let tparams = self.traits[tid].params.clone();
@@ -715,22 +780,26 @@ impl<'a> Globals<'a> {
     /// The bounds of the generic parameters of functions, structs and enums.
     pub(super) fn resolve_item_bounds(&mut self) {
         for i in 0..self.fns.len() {
+            self.set_view(self.is_std(self.fns[i].decl.name.span));
             self.resolve_fn_bounds(i);
         }
         for s in 0..self.structs.len() {
             let params = self.structs[s].params.clone();
             let decl = self.structs[s].decl;
+            self.set_view(self.is_std(decl.name.span));
             let mark = self.push_env(&params, None);
             self.resolve_bounds(&params, &decl.generics);
             self.pop_env(mark);
         }
         for e in 0..self.enums.len() {
             let Some(decl) = self.enums[e].decl else { continue };
+            self.set_view(self.is_std(decl.name.span));
             let params = self.enums[e].params.clone();
             let mark = self.push_env(&params, None);
             self.resolve_bounds(&params, &decl.generics);
             self.pop_env(mark);
         }
+        self.set_view(false);
     }
 
     /// The bounds of a function's own generic parameters (the last ones).
@@ -770,6 +839,7 @@ impl<'a> Globals<'a> {
     pub(super) fn register_impls(&mut self, file: &'a ast::File) {
         for item in &file.items {
             let ast::ItemKind::Impl(imp) = &item.kind else { continue };
+            self.set_view(self.is_std(imp.span));
             let std = self.is_std(imp.span);
             let params = self.new_params(&imp.generics);
             let mark = self.push_env(&params, None);
@@ -796,15 +866,20 @@ impl<'a> Globals<'a> {
             let tspan = imp.self_ty.span();
             if is_drop {
                 let owner = self.nominal_template(self_ty);
-                if !matches!(owner, Ty::Struct(_) | Ty::Enum(_)) || !params.is_empty() {
+                let ok = match owner {
+                    Ty::Struct(_) => true,
+                    Ty::Enum(_) => params.is_empty(),
+                    _ => false,
+                };
+                if !ok {
                     self.diags.push(Diagnostic::error(
                         "E0200",
                         tspan,
-                        "stage0 supports `impl Drop` only for non-generic structs and enums",
+                        "stage0 supports `impl Drop` only for structs and non-generic enums",
                     ));
                     continue;
                 }
-                self.drop_impl(imp, owner);
+                self.drop_impl(imp, owner, self_ty, params);
                 continue;
             }
             match trait_ {
@@ -907,7 +982,9 @@ impl<'a> Globals<'a> {
             );
             return;
         }
-        if !matches!(owner, Ty::Struct(_) | Ty::Enum(_)) {
+        let methods_allowed =
+            matches!(owner, Ty::Struct(_) | Ty::Enum(_)) || (std && matches!(owner, Ty::Slice(_)));
+        if !methods_allowed {
             self.diags.push(Diagnostic::error(
                 "E0200",
                 tspan,
@@ -1054,6 +1131,12 @@ impl<'a> Globals<'a> {
     /// The signature of function `i` (pushed to `sigs`, which runs parallel
     /// to `fns`).
     pub(super) fn compute_sig(&mut self, i: usize) {
+        let prev = self.view_for(self.fns[i].decl.name.span);
+        self.compute_sig_inner(i);
+        self.set_view(prev);
+    }
+
+    fn compute_sig_inner(&mut self, i: usize) {
         let f = self.fns[i].decl;
         let generics = self.fns[i].generics.clone();
         let tys = self.fns[i].inst.as_ref().map(|(_, t)| t.clone());
@@ -1142,6 +1225,12 @@ impl<'a> Globals<'a> {
     /// The field types of struct template or plain struct `sid` (once; an
     /// instance gets its fields by substitution, `struct_instance`).
     pub(super) fn resolve_struct(&mut self, sid: usize) {
+        let prev = self.view_for(self.structs[sid].decl.name.span);
+        self.resolve_struct_inner(sid);
+        self.set_view(prev);
+    }
+
+    fn resolve_struct_inner(&mut self, sid: usize) {
         if self.structs[sid].state != 0 || self.structs[sid].generic.is_some() {
             return;
         }
@@ -1320,6 +1409,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
                 if !self.g.implements(t, &b) {
                     let pname = self.g.params[p as usize].name.clone();
+                    // The library's helper behind `std.mem.take_out`.
+                    let fname = if fname == "mem_take_out" { "std.mem.take_out" } else { fname.as_str() };
                     let msg = format!(
                         "the type `{}` does not implement `{}`, which `{}` requires of `{}`",
                         self.g.ty_name(t),
@@ -1806,14 +1897,6 @@ impl<'a> Globals<'a> {
         for (t, derives) in work {
             let tname = self.ty_name(t);
             for d in derives {
-                if d.name == "Hash" {
-                    self.diags.push(Diagnostic::error(
-                        "E0200",
-                        d.span,
-                        "deriving `Hash` is not yet supported by stage0",
-                    ));
-                    continue;
-                }
                 if !crate::derive::DERIVABLE.contains(&d.name.as_str()) {
                     let msg = format!("`{}` cannot be derived", d.name);
                     self.diags.push(Diagnostic::error("E0715", d.span, msg).with_help(
@@ -1899,6 +1982,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     pub(super) fn may_implement(&mut self, t: Ty, b: &Bound) -> bool {
         let r = self.resolve(t);
         if !self.has_infer(r) {
+            // Variables bound inside the type's arguments are substituted.
+            let r = self.final_ty(r);
             return self.g.implements(r, b);
         }
         match r {

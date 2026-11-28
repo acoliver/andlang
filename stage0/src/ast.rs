@@ -9,7 +9,7 @@ pub struct Ident {
     pub span: Span,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct File {
     pub items: Vec<Item>,
 }
@@ -21,14 +21,14 @@ pub enum Visibility {
     Pub,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Item {
     pub vis: Visibility,
     pub kind: ItemKind,
     pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum ItemKind {
     Fn(FnDecl),
     Const(ConstDecl),
@@ -48,7 +48,7 @@ pub struct GenericParam {
 }
 
 /// `trait Name[T]: Super { fn m(self); type Item }` ([trait.decl]).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TraitDecl {
     pub name: Ident,
     pub generics: Vec<GenericParam>,
@@ -61,7 +61,7 @@ pub struct TraitDecl {
 
 /// `[copy] enum Name[: Tag] { Variant, Variant(T, name: U), Variant = 3 }`
 /// ([items.enum]).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct EnumDecl {
     pub generics: Vec<GenericParam>,
     /// `@derive(...)` ([trait.derive]).
@@ -75,7 +75,7 @@ pub struct EnumDecl {
     pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct VariantDecl {
     pub name: Ident,
     /// None for a variant without payload.
@@ -84,7 +84,7 @@ pub struct VariantDecl {
     pub tag: Option<Expr>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct VariantField {
     pub name: Option<Ident>,
     pub ty: TypeExpr,
@@ -92,7 +92,7 @@ pub struct VariantField {
 
 /// `[copy] struct Name { ... }`, `struct Name(T, U)` or `struct Name`
 /// ([items.struct]).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct StructDecl {
     pub generics: Vec<GenericParam>,
     /// `@derive(...)` ([trait.derive]).
@@ -105,14 +105,14 @@ pub struct StructDecl {
     pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum StructKind {
     Named(Vec<FieldDecl>),
     Tuple(Vec<TypeExpr>),
     Unit,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FieldDecl {
     pub name: Ident,
     pub ty: TypeExpr,
@@ -123,7 +123,7 @@ pub struct FieldDecl {
 /// An inherent `impl Type { ... }` block ([items.impl]), or
 /// `impl Drop for Type { ... }` (the one trait stage0 implements before
 /// traits arrive in v0.07).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ImplDecl {
     pub generics: Vec<GenericParam>,
     /// The implemented trait (`impl Trait for T`), or None for an inherent
@@ -137,7 +137,7 @@ pub struct ImplDecl {
 }
 
 /// `static NAME: T = expr` ([items.static]).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct StaticDecl {
     pub name: Ident,
     pub ty: TypeExpr,
@@ -145,7 +145,7 @@ pub struct StaticDecl {
 }
 
 /// Patterns ([gram.pat], [pat.forms]).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Pat {
     Wild(Span),
     /// `x`, `var x` or `x @ sub`. A bare name may also resolve to a
@@ -207,13 +207,13 @@ impl Pat {
 /// A field of a variant or struct pattern. Struct fields are always named
 /// (`x` alone is the shorthand for `x: x`); variant fields may be
 /// positional.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FieldPat {
     pub name: Option<Ident>,
     pub pat: Pat,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FieldInit {
     pub name: Ident,
     /// None for the shorthand `Point { x, y }`.
@@ -221,7 +221,7 @@ pub struct FieldInit {
 }
 
 /// Module-level `const NAME: T = expr` ([items.const]).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ConstDecl {
     pub name: Ident,
     pub ty: Option<TypeExpr>,
@@ -235,7 +235,7 @@ pub enum ParamMode {
     Take,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Param {
     pub mode: ParamMode,
     pub name: Ident,
@@ -299,7 +299,7 @@ impl TypeExpr {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FnDecl {
     pub name: Ident,
     pub generics: Vec<GenericParam>,
@@ -320,13 +320,13 @@ pub struct FnDecl {
     pub outer_bounds: Vec<GenericParam>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
     pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Stmt {
     /// `const x: T = e` / `var x: T = e` (type and initializer optional),
     /// and `const pat = e else { ... }`.
@@ -349,13 +349,13 @@ pub enum Stmt {
     Expr { expr: Expr, semi: bool },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Arg {
     pub label: Option<Ident>,
     pub mode: ParamMode,
@@ -437,13 +437,13 @@ pub enum CastKind {
     Wrapping,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum StrPiece {
     Text(String),
     Interp { expr: Box<Expr>, spec: Option<String> },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum ExprKind {
     Int {
         digits: String,
@@ -580,14 +580,14 @@ pub enum ExprKind {
     Unsafe(Block),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ClosureParam {
     pub mode: ParamMode,
     pub name: Ident,
     pub ty: Option<TypeExpr>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MatchArm {
     pub pat: Pat,
     pub guard: Option<Expr>,

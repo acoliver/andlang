@@ -85,6 +85,7 @@ impl FnChecker<'_, '_> {
         match self.resolve(t) {
             Ty::Array(a) => Some(self.g.arrays[a as usize].0),
             Ty::Slice(s) => Some(self.g.slices[s as usize]),
+            t @ Ty::Struct(_) => self.g.list_elem(t),
             _ => None,
         }
     }
@@ -402,6 +403,9 @@ impl FnChecker<'_, '_> {
     /// `base[index]` and slicing `base[a..b]`.
     pub(super) fn index_expr(&mut self, base: &ast::Expr, index: &ast::Expr, span: Span) -> ir::Expr {
         let loc = self.loc(span);
+        if let Some(e) = self.index_method(base, index, span) {
+            return self.deref_value(e);
+        }
         let b = self.expr(base);
         let b = self.auto_deref(b);
         if let A::Range { start, end, inclusive } = &index.kind {
@@ -430,6 +434,54 @@ impl FnChecker<'_, '_> {
         ir::Expr { kind: ir::ExprKind::Index(Box::new(b), Box::new(i)), ty: et, loc }
     }
 
+    /// The type of a variable or a field path of one, without checking it.
+    fn simple_type(&self, e: &ast::Expr) -> Option<Ty> {
+        match &e.kind {
+            A::Name(id) => self.lookup(&id.name).map(|l| self.locals[l].ty),
+            A::Paren(b) => self.simple_type(b),
+            A::Field { base, name } => {
+                let mut t = self.resolve(self.simple_type(base)?);
+                while let Some(inner) = self.pointee_of(t) {
+                    t = self.resolve(inner);
+                }
+                let Ty::Struct(s) = t else { return None };
+                self.g.structs[s as usize].fields.iter().find(|f| f.name == name.name).map(|f| f.ty)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `base[i]` calls the `index` method of a library type (`Map`)
+    /// rather than naming an element ([expr.index]).
+    pub(super) fn index_hook(&self, base: &ast::Expr) -> bool {
+        let Some(t) = self.simple_type(base) else { return false };
+        let mut t = self.resolve(t);
+        while let Some(inner) = self.pointee_of(t) {
+            t = self.resolve(inner);
+        }
+        let Ty::Struct(s) = t else { return false };
+        let tpl = self.g.nominal_template(t);
+        let Ty::Struct(ts) = tpl else { return false };
+        self.g.list_tpl != Some(ts)
+            && self.g.is_std(self.g.structs[s as usize].decl.name.span)
+            && self.g.methods(tpl).is_some_and(|m| m.contains_key("index"))
+    }
+
+    /// `m[k]` through the `index` method: the borrow it returns.
+    pub(super) fn index_method(
+        &mut self,
+        base: &ast::Expr,
+        index: &ast::Expr,
+        span: Span,
+    ) -> Option<ir::Expr> {
+        if matches!(index.kind, A::Range { .. }) || !self.index_hook(base) {
+            return None;
+        }
+        let name = ast::Ident { name: "index".into(), span: index.span };
+        let arg = ast::Arg { label: None, mode: ParamMode::Borrow, value: index.clone() };
+        Some(self.method_call(base, &name, std::slice::from_ref(&arg), span))
+    }
+
     fn slice_of(
         &mut self,
         b: ir::Expr,
@@ -447,6 +499,10 @@ impl FnChecker<'_, '_> {
                 self.g.intern_slice(e)
             }
             t @ Ty::Slice(_) => t,
+            t @ Ty::Struct(_) if self.g.list_elem(t).is_some() => {
+                let e = self.g.list_elem(t).unwrap();
+                self.g.intern_slice(e)
+            }
             other => {
                 let msg = format!("the type `{}` cannot be sliced", self.show(other));
                 self.err("E0405", span, msg);
@@ -741,7 +797,8 @@ impl FnChecker<'_, '_> {
             if self.resolve(v.ty) == Ty::Error {
                 return None;
             }
-            if self.elem_of(v.ty).is_some() || matches!(self.resolve(v.ty), Ty::Str | Ty::String) {
+            let rt = self.resolve(v.ty);
+            if matches!(rt, Ty::Array(_) | Ty::Slice(_) | Ty::Str | Ty::String) {
                 self.err(
                     "E0200",
                     e.span,

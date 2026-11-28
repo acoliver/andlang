@@ -102,6 +102,12 @@ pub trait Default {
     fn default() -> Self
 }
 
+/// `std.mem.take_out(mut place)`: moves the value out, leaving
+/// `T.default()` in its place.
+fn mem_take_out[T: Default](mut place: T) -> T {
+    std.mem.replace(mut place, T.default())
+}
+
 /// The iteration protocol ([trait.iter]): `for x in coll` calls
 /// `coll.iter()` and then `next` until it returns `None`.
 pub trait Iterator {
@@ -127,4 +133,48 @@ pub trait IntoIterator {
     type Item
     type Iter: Iterator[Item = Self.Item]
     fn into_iter(take self) -> Self.Iter
+}
+
+/// A hash function's state (`std.hash`): 64-bit FNV-1a. It is
+/// the same in every run, so programs are reproducible; `Map` and `Set`
+/// iterate in insertion order whatever the hashes are ([std.determinism]).
+pub struct Hasher {
+    state: u64
+}
+
+impl Hasher {
+    pub fn new() -> Hasher {
+        Hasher { state: 14695981039346656037 }
+    }
+
+    pub fn write_u8(mut self, b: u8) {
+        self.state = (self.state ^ (b as u64)).wrapping_mul(1099511628211)
+    }
+
+    pub fn write_u64(mut self, v: u64) {
+        var x = v
+        for _ in 0..8 {
+            self.write_u8(x as! u8)
+            x = x >> 8
+        }
+    }
+
+    /// The bytes, then a terminator, so `("ab", "c")` and `("a", "bc")`
+    /// hash differently.
+    pub fn write_str(mut self, s: str) {
+        for b in s.bytes() {
+            self.write_u8(b)
+        }
+        self.write_u8(255)
+    }
+
+    pub fn finish(self) -> u64 {
+        self.state
+    }
+}
+
+/// Hashing for `Map` and `Set` keys: equal values must feed the hasher the
+/// same data.
+pub trait Hash {
+    fn hash(self, mut h: Hasher)
 }

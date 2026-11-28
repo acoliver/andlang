@@ -1,0 +1,564 @@
+
+// ------------------------------------------------------------------ List
+
+/// A growable array of `T` on the heap (core/stdlib.md, `List[T]`). The
+/// compiler indexes, slices and iterates a `List` through its first two
+/// fields like a slice: `ptr` points at `cap` slots, of which the first
+/// `len` hold values.
+pub struct List[T] {
+    ptr: *mut T
+    len: usize
+    cap: usize
+}
+
+impl[T] List[T] {
+    pub fn new() -> List[T] {
+        List { ptr: std.ptr.null[T](), len: 0, cap: 0 }
+    }
+
+    pub fn with_capacity(n: usize) -> List[T] {
+        var l: List[T] = List.new()
+        l.reserve(n)
+        l
+    }
+
+    pub fn len(self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    /// Room for at least `n` more values without reallocating.
+    pub fn reserve(mut self, n: usize) {
+        const want = self.len + n
+        if want <= self.cap {
+            return
+        }
+        var cap = if self.cap == 0 { 4 } else { self.cap * 2 }
+        if cap < want {
+            cap = want
+        }
+        unsafe {
+            self.ptr = std.mem.realloc(self.ptr, cap)
+        }
+        self.cap = cap
+    }
+
+    pub fn push(mut self, take v: T) {
+        if self.len == self.cap {
+            self.reserve(1)
+        }
+        unsafe {
+            std.ptr.write(self.ptr.add(self.len), v)
+        }
+        self.len += 1
+    }
+
+    pub fn pop(mut self) -> T? {
+        if self.len == 0 {
+            return None
+        }
+        self.len -= 1
+        unsafe { Some(std.ptr.read(self.ptr.add(self.len))) }
+    }
+
+    pub fn insert(mut self, i: usize, take v: T) {
+        if i > self.len {
+            panic("insertion index (is {i}) should be <= len (is {self.len})")
+        }
+        if self.len == self.cap {
+            self.reserve(1)
+        }
+        unsafe {
+            const p = self.ptr.add(i)
+            std.ptr.copy_overlapping(p, p.add(1), self.len - i)
+            std.ptr.write(p, v)
+        }
+        self.len += 1
+    }
+
+    pub fn remove(mut self, i: usize) -> T {
+        if i >= self.len {
+            panic("removal index (is {i}) should be < len (is {self.len})")
+        }
+        unsafe {
+            const p = self.ptr.add(i)
+            const v = std.ptr.read(p)
+            std.ptr.copy_overlapping(p.add(1), p, self.len - i - 1)
+            self.len -= 1
+            v
+        }
+    }
+
+    pub fn swap_remove(mut self, i: usize) -> T {
+        if i >= self.len {
+            panic("swap_remove index (is {i}) should be < len (is {self.len})")
+        }
+        unsafe {
+            const v = std.ptr.read(self.ptr.add(i))
+            self.len -= 1
+            std.ptr.copy_overlapping(self.ptr.add(self.len), self.ptr.add(i), 1)
+            v
+        }
+    }
+
+    pub fn swap(mut self, i: usize, j: usize) {
+        if i >= self.len || j >= self.len {
+            const bad = if i >= self.len { i } else { j }
+            panic("index out of bounds: the len is {self.len} but the index is {bad}")
+        }
+        if i == j {
+            return
+        }
+        unsafe {
+            const a = std.ptr.read(self.ptr.add(i))
+            std.ptr.copy_overlapping(self.ptr.add(j), self.ptr.add(i), 1)
+            std.ptr.write(self.ptr.add(j), a)
+        }
+    }
+
+    pub fn clear(mut self) {
+        self.truncate(0)
+    }
+
+    /// Destroys the values from index `n` on, last first.
+    pub fn truncate(mut self, n: usize) {
+        while self.len > n {
+            self.len -= 1
+            unsafe {
+                std.ptr.read(self.ptr.add(self.len));
+            }
+        }
+    }
+
+    pub fn first(self) -> ref T? {
+        if self.len == 0 {
+            return None
+        }
+        unsafe { Some(*self.ptr) }
+    }
+
+    pub fn last(self) -> ref T? {
+        if self.len == 0 {
+            return None
+        }
+        unsafe { Some(*self.ptr.add(self.len - 1)) }
+    }
+
+    pub fn get(self, i: usize) -> ref T? {
+        if i >= self.len {
+            return None
+        }
+        unsafe { Some(*self.ptr.add(i)) }
+    }
+
+    pub fn get_mut(mut self, i: usize) -> mut ref T? {
+        if i >= self.len {
+            return None
+        }
+        unsafe { Some(*self.ptr.add(i)) }
+    }
+
+    pub fn reverse(mut self) {
+        var i: usize = 0
+        var j = self.len
+        while i + 1 < j {
+            j -= 1
+            self.swap(i, j)
+            i += 1
+        }
+    }
+
+    /// Moves the values of `other` to the end.
+    pub fn extend(mut self, take other: List[T]) {
+        var o = other
+        self.reserve(o.len)
+        unsafe {
+            std.ptr.copy_nonoverlapping(o.ptr, self.ptr.add(self.len), o.len)
+        }
+        self.len += o.len
+        // The values now belong to `self`; `o` frees only its storage.
+        o.len = 0
+    }
+
+    /// A stable sort (merge sort) by `cmp`.
+    pub fn sort_by(mut self, cmp: fn(T, T) -> Ordering) {
+        unsafe {
+            merge_sort(self.ptr, self.len, cmp)
+        }
+    }
+
+    pub fn iter(self) -> ListIter[T] {
+        ListIter { items: self[..], pos: 0 }
+    }
+
+    pub fn enumerate(self) -> Enumerate[ListIter[T]] {
+        Enumerate { inner: ListIter { items: self[..], pos: 0 }, count: 0 }
+    }
+
+    pub fn map[U](self, f: fn(T) -> U) -> List[U] {
+        var out: List[U] = List.with_capacity(self.len)
+        for x in self {
+            out.push(f(x))
+        }
+        out
+    }
+
+    pub fn fold[A](self, take init: A, f: fn(take A, T) -> A) -> A {
+        var acc = init
+        for x in self {
+            acc = f(take acc, x)
+        }
+        acc
+    }
+
+    pub fn any(self, f: fn(T) -> bool) -> bool {
+        for x in self {
+            if f(x) {
+                return true
+            }
+        }
+        false
+    }
+
+    pub fn all(self, f: fn(T) -> bool) -> bool {
+        for x in self {
+            if !f(x) {
+                return false
+            }
+        }
+        true
+    }
+}
+
+impl[T: Default] List[T] {
+    /// Moves out the value at `i`, leaving `T.default()` in its place.
+    pub fn take_out(mut self, i: usize) -> T {
+        if i >= self.len {
+            panic("index out of bounds: the len is {self.len} but the index is {i}")
+        }
+        unsafe {
+            const v = std.ptr.read(self.ptr.add(i))
+            std.ptr.write(self.ptr.add(i), T.default())
+            v
+        }
+    }
+}
+
+impl[T: PartialEq] List[T] {
+    pub fn contains(self, v: T) -> bool {
+        for x in self {
+            if x == v {
+                return true
+            }
+        }
+        false
+    }
+}
+
+impl[T: Ord] List[T] {
+    pub fn sort(mut self) {
+        self.sort_by((a, b) => a.cmp(b))
+    }
+}
+
+impl[T: Clone] List[T] {
+    pub fn filter(self, f: fn(T) -> bool) -> List[T] {
+        var out: List[T] = List.new()
+        for x in self {
+            if f(x) {
+                out.push(x.clone())
+            }
+        }
+        out
+    }
+}
+
+impl[T: Display] List[T] {
+    pub fn join(self, sep: str) -> String {
+        var s = String.new()
+        for (i, x) in self.enumerate() {
+            if i > 0 {
+                s.push_str(sep)
+            }
+            s.push_str("{x}")
+        }
+        s
+    }
+}
+
+impl[T: Clone] Clone for List[T] {
+    fn clone(self) -> List[T] {
+        var out: List[T] = List.with_capacity(self.len)
+        for x in self {
+            out.push(x.clone())
+        }
+        out
+    }
+}
+
+impl[T: PartialEq] PartialEq for List[T] {
+    fn eq(self, other: List[T]) -> bool {
+        if self.len != other.len {
+            return false
+        }
+        for (i, x) in self.enumerate() {
+            if x != other[i] {
+                return false
+            }
+        }
+        true
+    }
+}
+
+impl[T: Eq] Eq for List[T] {}
+
+impl[T: Debug] Debug for List[T] {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        f.write_str("[")?
+        for (i, x) in self.enumerate() {
+            if i > 0 {
+                f.write_str(", ")?
+            }
+            f.write_str("{x:?}")?
+        }
+        f.write_str("]")
+    }
+}
+
+impl[T] Drop for List[T] {
+    fn drop(mut self) {
+        self.truncate(0)
+        unsafe {
+            std.mem.free(self.ptr)
+        }
+    }
+}
+
+/// The iterator of `xs.iter()`: borrows the list's values in order.
+pub scoped struct ListIter[T] {
+    items: [T]
+    pos: usize
+}
+
+impl[T] Iterator for ListIter[T] {
+    type Item = ref T
+    fn next(mut self) -> (ref T)? {
+        if self.pos >= self.items.len() {
+            return None
+        }
+        self.pos += 1
+        Some(self.items[self.pos - 1])
+    }
+}
+
+/// The iterator of `for x in take xs`: moves the values out in order.
+pub struct ListIntoIter[T] {
+    list: List[T]
+    pos: usize
+}
+
+impl[T] Iterator for ListIntoIter[T] {
+    type Item = T
+    fn next(mut self) -> T? {
+        if self.pos >= self.list.len {
+            return None
+        }
+        self.pos += 1
+        unsafe { Some(std.ptr.read(self.list.ptr.add(self.pos - 1))) }
+    }
+}
+
+impl[T] Drop for ListIntoIter[T] {
+    fn drop(mut self) {
+        // The values not yet taken; then `list` frees only its storage.
+        while self.pos < self.list.len {
+            self.pos += 1
+            unsafe {
+                std.ptr.read(self.list.ptr.add(self.pos - 1));
+            }
+        }
+        self.list.len = 0
+    }
+}
+
+impl[T] IntoIterator for List[T] {
+    type Item = T
+    type Iter = ListIntoIter[T]
+    fn into_iter(take self) -> ListIntoIter[T] {
+        ListIntoIter { list: self, pos: 0 }
+    }
+}
+
+/// Sorts the `n` values at `p` by `cmp`, stably (merge sort).
+unsafe fn merge_sort[T](p: *mut T, n: usize, cmp: fn(T, T) -> Ordering) {
+    if n < 2 {
+        return
+    }
+    // Values move between `p` and the buffer bitwise; each ends up exactly
+    // once at `p`.
+    var src = p
+    var dst: *mut T = std.mem.alloc[T](n)
+    const buf = dst
+    var width: usize = 1
+    while width < n {
+        var lo: usize = 0
+        while lo < n {
+            const mid = if lo + width < n { lo + width } else { n }
+            const hi = if lo + 2 * width < n { lo + 2 * width } else { n }
+            var a = lo
+            var b = mid
+            var k = lo
+            while a < mid && b < hi {
+                // Take from the right run only when it is strictly smaller,
+                // which keeps equal values in order.
+                if cmp(*src.add(b), *src.add(a)) is .Less {
+                    std.ptr.copy_nonoverlapping(src.add(b), dst.add(k), 1)
+                    b += 1
+                } else {
+                    std.ptr.copy_nonoverlapping(src.add(a), dst.add(k), 1)
+                    a += 1
+                }
+                k += 1
+            }
+            std.ptr.copy_nonoverlapping(src.add(a), dst.add(k), mid - a)
+            k += mid - a
+            std.ptr.copy_nonoverlapping(src.add(b), dst.add(k), hi - b)
+            lo = hi
+        }
+        const t = src
+        src = dst
+        dst = t
+        width *= 2
+    }
+    if src != p {
+        std.ptr.copy_nonoverlapping(src, p, n)
+    }
+    std.mem.free(buf)
+}
+
+// ------------------------------------------------------------- slices
+
+/// The slice methods written in Andlang (core/stdlib.md, `List[T]`); `len`,
+/// `is_empty`, `contains`, `swap`, `reverse` and `fill` are built in.
+impl[T] [T] {
+    pub fn first(self) -> ref T? {
+        if self.len() == 0 {
+            return None
+        }
+        Some(self[0])
+    }
+
+    pub fn last(self) -> ref T? {
+        if self.len() == 0 {
+            return None
+        }
+        Some(self[self.len() - 1])
+    }
+
+    pub fn get(self, i: usize) -> ref T? {
+        if i >= self.len() {
+            return None
+        }
+        Some(self[i])
+    }
+
+    pub fn iter(self) -> ListIter[T] {
+        ListIter { items: self, pos: 0 }
+    }
+
+    pub fn enumerate(self) -> Enumerate[ListIter[T]] {
+        Enumerate { inner: ListIter { items: self, pos: 0 }, count: 0 }
+    }
+
+    pub fn map[U](self, f: fn(T) -> U) -> List[U] {
+        var out: List[U] = List.with_capacity(self.len())
+        for x in self {
+            out.push(f(x))
+        }
+        out
+    }
+
+    pub fn fold[A](self, take init: A, f: fn(take A, T) -> A) -> A {
+        var acc = init
+        for x in self {
+            acc = f(take acc, x)
+        }
+        acc
+    }
+
+    pub fn any(self, f: fn(T) -> bool) -> bool {
+        for x in self {
+            if f(x) {
+                return true
+            }
+        }
+        false
+    }
+
+    pub fn all(self, f: fn(T) -> bool) -> bool {
+        for x in self {
+            if !f(x) {
+                return false
+            }
+        }
+        true
+    }
+
+    /// A stable sort by `cmp`, through a `mut` view.
+    pub fn sort_by(mut self, cmp: fn(T, T) -> Ordering) {
+        unsafe {
+            merge_sort(self.as_mut_ptr(), self.len(), cmp)
+        }
+    }
+}
+
+impl[T: Ord] [T] {
+    /// The index of `v` in a sorted slice as `Ok`, or as `Err` the index
+    /// where it would be inserted.
+    pub fn binary_search(self, v: T) -> Result[usize, usize] {
+        var lo: usize = 0
+        var hi = self.len()
+        while lo < hi {
+            const mid = lo + (hi - lo) / 2
+            match self[mid].cmp(v) {
+                .Less => { lo = mid + 1 }
+                .Greater => { hi = mid }
+                .Equal => { return Ok(mid) }
+            }
+        }
+        Err(lo)
+    }
+
+    pub fn sort(mut self) {
+        self.sort_by((a, b) => a.cmp(b))
+    }
+}
+
+impl[T: Clone] [T] {
+    /// Clones the values into a new list.
+    pub fn to_list(self) -> List[T] {
+        var out: List[T] = List.with_capacity(self.len())
+        for x in self {
+            out.push(x.clone())
+        }
+        out
+    }
+}
+
+/// The iterator of `xs.enumerate()`: (index, value) pairs.
+pub scoped struct Enumerate[I] {
+    inner: I
+    count: usize
+}
+
+impl[T] Iterator for Enumerate[ListIter[T]] {
+    type Item = (usize, ref T)
+    fn next(mut self) -> (usize, ref T)? {
+        const Some(x) = self.inner.next() else { return None }
+        self.count += 1
+        Some((self.count - 1, x))
+    }
+}

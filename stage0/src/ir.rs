@@ -236,6 +236,9 @@ pub struct StructDef {
     pub drop_fn: Option<usize>,
     /// Tuple structs have fields named `0`, `1`, ...
     pub tuple: bool,
+    /// The standard `List`: indexed and iterated through its first two
+    /// fields (data pointer, length).
+    pub seq: bool,
     pub fields: Vec<FieldDef>,
 }
 
@@ -574,6 +577,9 @@ pub enum Intrinsic {
     MemSwap,
     MemReplace,
     MemForget,
+    MemAlloc,
+    MemRealloc,
+    MemFree,
     // `String`
     StringNew,
     StringFrom,
@@ -869,6 +875,9 @@ pub struct Function {
     pub body: Block,
     /// Number of loops (loop ids are `0..loops`).
     pub loops: usize,
+    /// Defined in the standard library: its panics report the location of
+    /// the user code that called into the library.
+    pub std: bool,
 }
 
 #[derive(Debug)]
@@ -895,6 +904,8 @@ pub struct Program {
     pub fn_types: Vec<FnTy>,
     /// Interned borrow types: the borrowed type, and whether exclusive.
     pub refs: Vec<(Ty, bool)>,
+    /// Source offsets at or after this are in the standard library.
+    pub std_base: usize,
 }
 
 /// A function type: parameter modes and types, and the result type.
@@ -1006,6 +1017,12 @@ impl Program {
             Proj::Index(..) => match t {
                 Ty::Array(a) => self.arrays[a as usize].0,
                 Ty::Slice(s) => self.slices[s as usize],
+                Ty::Struct(s) if self.structs[s as usize].seq => {
+                    match self.structs[s as usize].fields[0].ty {
+                        Ty::Ptr(r) => self.refs[r as usize].0,
+                        other => unreachable!("list data of type {:?}", other),
+                    }
+                }
                 other => unreachable!("index of non-array type {:?}", other),
             },
             Proj::Deref => match t {

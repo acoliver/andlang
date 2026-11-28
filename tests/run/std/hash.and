@@ -1,0 +1,59 @@
+// spec: trait.derive, std.prelude, std.determinism
+// since: v0.07
+// stdout: true true true true\nfalse false false\ntrue true false\n3\n
+// `Hash` for the primitive types and `String`/`str`, and `@derive(Hash)`
+// for structs and enums: equal values hash equally; the field order and
+// enum variant feed the hasher, and a user `impl Hash` that hashes only
+// part of a value works as a `Map` key with a matching `Eq`. (Hash
+// values themselves are not specified.)
+@derive(Hash, PartialEq, Eq)
+enum Shape { Dot, Line(i32), Rect(w: i32, h: i32) }
+
+@derive(Hash, PartialEq, Eq)
+struct P { x: i32, name: String }
+
+@derive(Hash)
+struct Pair { a: String, b: String }
+
+/// Identified by `id` alone.
+struct Tagged { id: i64, note: String }
+
+impl Hash for Tagged {
+    fn hash(self, mut h: Hasher) {
+        h.write_u64(self.id as! u64)
+    }
+}
+
+impl PartialEq for Tagged {
+    fn eq(self, other: Tagged) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for Tagged {}
+
+fn h[T: Hash](v: T) -> u64 {
+    var s = Hasher.new()
+    v.hash(mut s)
+    s.finish()
+}
+
+fn main() {
+    const ab = "ab"
+    const p1 = P { x: 1, name: String.from(ab) }
+    const p2 = P { x: 1, name: String.from("ab") }
+    const split1 = h(Pair { a: String.from("a"), b: String.from("bc") })
+    const split2 = h(Pair { a: String.from("ab"), b: String.from("c") })
+    println("{h(7i32) == h(7i32)} {h(ab) == h(String.from(ab))} {h(p1) == h(p2)} {h(Shape.Rect(w: 1, h: 2)) == h(Shape.Rect(w: 1, h: 2))}")
+    println("{h(Shape.Dot) == h(Shape.Line(0))} {h(Shape.Rect(w: 1, h: 2)) == h(Shape.Rect(w: 2, h: 1))} {split1 == split2}")
+    const a = Tagged { id: 5, note: String.from("first") }
+    const b = Tagged { id: 5, note: String.from("second") }
+    println("{h(a) == h(b)} {a == b} {h(true) == h(false)}")
+    var m: Map[Tagged, i32] = Map.new()
+    m.insert(Tagged { id: 9, note: String.from("x") }, 1)
+    m.insert(Tagged { id: 9, note: String.from("y") }, 2)
+    m.insert(Tagged { id: 9, note: String.from("z") }, 3)
+    if m.get(Tagged { id: 9, note: String.new() }) is Some(v) {
+        println("{v}")
+    }
+}

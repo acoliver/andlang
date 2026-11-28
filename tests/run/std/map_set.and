@@ -1,0 +1,99 @@
+// spec: mem.collections, std.determinism, trait.derive, expr.index, trait.iter
+// since: v0.07
+// stdout-file: map_set.out
+// `Map[K, V]` and `Set[T]`, written in Andlang: insertion-ordered
+// iteration, replacing and removing (the other entries keep their order),
+// `entry_or_insert`, `str` lookups in a `Map[String, V]`, indexing, keys
+// with derived `Hash`, growth to many entries, and values that own memory.
+@derive(Hash, PartialEq, Eq, Debug, Clone)
+struct Pt { x: i32, y: i32 }
+
+@derive(Hash, PartialEq, Eq, Debug)
+enum Key { Name(String), Num(i64), Origin }
+
+fn main() {
+    var m: Map[String, i32] = Map.new()
+    const text = "the cat and the dog and the bird"
+    for w in text.split(" ") {
+        const c = m.entry_or_insert(String.from(w), 0)
+        c += 1
+    }
+    println("{m.len()} {m:?}")
+    const the = "the"
+    const cow = "cow"
+    const and = "and"
+    if m.get(the) is Some(n) {
+        println("the={n} {m.contains_key(the)} {m.contains_key(cow)} [{m[and]}]")
+    }
+    const old = m.insert(String.from("cat"), 10)
+    const fresh = m.insert(String.from("x"), 1).is_none()
+    println("{old.unwrap_or(-1)} {fresh}")
+    println("{m.remove(the).unwrap_or(-1)} {m.remove(the).is_none()} {m.len()}")
+    m.insert(String.from("the"), 4)
+    for (k, v) in m.iter() {
+        print("{k}={v} ")
+    }
+    println("")
+    for k in m.keys() {
+        print("{k} ")
+    }
+    println("")
+    var total = 0
+    for v in m.values() {
+        total += v
+    }
+    println("total={total}")
+    if m.get_mut("dog") is Some(d) {
+        d *= 7
+    }
+    const m2 = m.clone()
+    m.clear()
+    println("{m2:?} {m.len()} {m.is_empty()}")
+
+    var big: Map[u64, u64] = Map.new()
+    for i in 0..100000u64 {
+        big.insert(i * 7919 % 100003, i);
+    }
+    var s: u64 = 0
+    for i in 0..100000u64 {
+        if big.get(i) is Some(v) {
+            s += v
+        }
+    }
+    for i in 0..50000u64 {
+        big.remove(i * 2);
+    }
+    var first: u64 = 0
+    for (k, _) in big {
+        first = k
+        break
+    }
+    println("{big.len()} {s} first={first}")
+
+    var groups: Map[Key, List[String]] = Map.new()
+    groups.insert(Key.Origin, List.new())
+    groups.entry_or_insert(Key.Name(String.from("ann")), List.new()).push(String.from("a1"))
+    groups.entry_or_insert(Key.Num(7), List.new()).push(String.from("n1"))
+    groups.entry_or_insert(Key.Name(String.from("ann")), List.new()).push(String.from("a2"))
+    println("{groups:?}")
+    const dropped = groups.insert(Key.Num(7), List.new())
+    println("{dropped.unwrap().len()} {groups.len()}")
+
+    var ps: Set[Pt] = Set.new()
+    println("{ps.insert(Pt { x: 1, y: 2 })} {ps.insert(Pt { x: 3, y: 4 })} {ps.insert(Pt { x: 1, y: 2 })}")
+    ps.insert(Pt { x: 0, y: 0 })
+    println("{ps.len()} {ps.contains(Pt { x: 3, y: 4 })} {ps.remove(Pt { x: 1, y: 2 })} {ps.remove(Pt { x: 9, y: 9 })} {ps:?}")
+    for p in ps {
+        print("({p.x},{p.y}) ")
+    }
+    println("")
+    var seen: Set[String] = Set.new()
+    var dups = 0
+    for w in "a b a c b a".split(" ") {
+        if !seen.insert(String.from(w)) {
+            dups += 1
+        }
+    }
+    const c = "c"
+    println("{seen:?} dups={dups} {seen.contains(c)} {seen.is_empty()}")
+}

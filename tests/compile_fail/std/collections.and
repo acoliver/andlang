@@ -1,0 +1,27 @@
+// spec: mem.collections, types.slice, std.prelude, trait.derive
+// since: v0.07
+// expect-error: E0703 at 17:30
+// expect-error: E0703 at 18:5
+// expect-error: E0703 at 20:15
+// expect-error: E0503 at 24:5
+// expect-error: E0305 at 25:15
+// expect-error: E0305 at 26:12
+// no-other-diagnostics
+// Errors with the library collections: a key type without `Hash`, a
+// `take_out` of a type without `Default`, sorting through a read-only
+// slice view, and the library's private helpers, which user code cannot
+// name.
+struct Plain { v: i32 }
+
+fn main() {
+    var m: Map[Plain, i32] = Map.new()
+    m.insert(Plain { v: 1 }, 2)
+    var p = Plain { v: 3 }
+    const q = std.mem.take_out(mut p)
+    var xs = List[i32].new()
+    xs.push(2)
+    const view = xs[..]
+    view.sort()
+    const h = map_hash(3)
+    var e: MapEntry[i32, i32]
+}

@@ -1,0 +1,303 @@
+
+// ------------------------------------------------------------- Map, Set
+
+struct MapEntry[K, V] {
+    hash: u64
+    key: K
+    value: V
+}
+
+/// A hash map that iterates in insertion order (core/stdlib.md, `Map[K, V]`;
+/// [std.determinism]). The entries are kept in a `List` in insertion order;
+/// `table` is an open-addressing index into them (linear probing, entry
+/// index + 1, 0 for an empty slot), at most half full.
+pub struct Map[K, V] {
+    entries: List[MapEntry[K, V]]
+    table: List[usize]
+}
+
+fn map_hash[K: Hash](k: K) -> u64 {
+    var h = Hasher.new()
+    k.hash(mut h)
+    h.finish()
+}
+
+impl[K: Hash + Eq, V] Map[K, V] {
+    pub fn new() -> Map[K, V] {
+        Map { entries: List.new(), table: List.new() }
+    }
+
+    pub fn len(self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.entries.len() == 0
+    }
+
+    /// The entry index of `k`, if present.
+    fn find(self, k: K, hash: u64) -> usize? {
+        const n = self.table.len()
+        if n == 0 {
+            return None
+        }
+        var i = (hash as! usize) & (n - 1)
+        loop {
+            const slot = self.table[i]
+            if slot == 0 {
+                return None
+            }
+            const e = slot - 1
+            if self.entries[e].hash == hash && self.entries[e].key == k {
+                return Some(e)
+            }
+            i = (i + 1) & (n - 1)
+        }
+    }
+
+    /// Puts entry `e` into the table (which has room).
+    fn place(mut self, e: usize) {
+        const n = self.table.len()
+        var i = (self.entries[e].hash as! usize) & (n - 1)
+        while self.table[i] != 0 {
+            i = (i + 1) & (n - 1)
+        }
+        self.table[i] = e + 1
+    }
+
+    /// Rebuilds the table with room for `want` entries.
+    fn rebuild(mut self, want: usize) {
+        var n: usize = 8
+        while n < want * 2 {
+            n *= 2
+        }
+        self.table.clear()
+        for _ in 0..n {
+            self.table.push(0)
+        }
+        for e in 0..self.entries.len() {
+            self.place(e)
+        }
+    }
+
+    /// Inserts `v` under `k`; returns the previous value, if any. A new
+    /// key goes to the end of the iteration order; an existing key keeps
+    /// its position.
+    pub fn insert(mut self, take k: K, take v: V) -> V? {
+        const hash = map_hash(k)
+        if self.find(k, hash) is Some(e) {
+            return Some(std.mem.replace(mut self.entries[e].value, v))
+        }
+        self.entries.push(MapEntry { hash: hash, key: k, value: v })
+        if self.entries.len() * 2 > self.table.len() {
+            self.rebuild(self.entries.len())
+        } else {
+            self.place(self.entries.len() - 1)
+        }
+        None
+    }
+
+    pub fn get(self, k: K) -> ref V? {
+        if self.find(k, map_hash(k)) is Some(e) {
+            return Some(self.entries[e].value)
+        }
+        None
+    }
+
+    /// `m[k]`: the value under `k`; panics if there is none ([expr.index]).
+    fn index(self, k: K) -> ref V {
+        const Some(e) = self.find(k, map_hash(k)) else { panic("key not found in the map") }
+        self.entries[e].value
+    }
+
+    pub fn get_mut(mut self, k: K) -> mut ref V? {
+        if self.find(k, map_hash(k)) is Some(e) {
+            return Some(self.entries[e].value)
+        }
+        None
+    }
+
+    pub fn contains_key(self, k: K) -> bool {
+        self.find(k, map_hash(k)) is Some(_)
+    }
+
+    /// Removes `k`, keeping the order of the other entries.
+    pub fn remove(mut self, k: K) -> V? {
+        const Some(e) = self.find(k, map_hash(k)) else { return None }
+        const entry = self.entries.remove(e)
+        self.rebuild(self.entries.len())
+        Some(entry.value)
+    }
+
+    /// The value under `k`, inserting `default` first if there is none.
+    pub fn entry_or_insert(mut self, take k: K, take default: V) -> mut ref V {
+        const hash = map_hash(k)
+        var e = self.entries.len()
+        if self.find(k, hash) is Some(i) {
+            e = i
+        } else {
+            self.entries.push(MapEntry { hash: hash, key: k, value: default })
+            if self.entries.len() * 2 > self.table.len() {
+                self.rebuild(self.entries.len())
+            } else {
+                self.place(e)
+            }
+        }
+        self.entries[e].value
+    }
+
+    pub fn clear(mut self) {
+        self.entries.clear()
+        self.table.clear()
+    }
+
+    pub fn keys(self) -> Keys[K, V] {
+        Keys { items: self.entries[..], pos: 0 }
+    }
+
+    pub fn values(self) -> Values[K, V] {
+        Values { items: self.entries[..], pos: 0 }
+    }
+
+    pub fn iter(self) -> MapIter[K, V] {
+        MapIter { items: self.entries[..], pos: 0 }
+    }
+}
+
+impl[K: Hash + Eq + Clone, V: Clone] Clone for Map[K, V] {
+    fn clone(self) -> Map[K, V] {
+        var out: Map[K, V] = Map.new()
+        for (k, v) in self.iter() {
+            out.insert(k.clone(), v.clone());
+        }
+        out
+    }
+}
+
+impl[K: Hash + Eq + Debug, V: Debug] Debug for Map[K, V] {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        f.write_str("{{")?
+        for (i, e) in self.entries.enumerate() {
+            if i > 0 {
+                f.write_str(", ")?
+            }
+            f.write_str("{e.key:?}: {e.value:?}")?
+        }
+        f.write_str("}}")
+    }
+}
+
+impl[K: Hash + Eq, V] Iterable for Map[K, V] {
+    type Item = (ref K, ref V)
+    type Iter = MapIter[K, V]
+    fn iter(self) -> MapIter[K, V] {
+        MapIter { items: self.entries[..], pos: 0 }
+    }
+}
+
+/// The (key, value) pairs of a map, in insertion order.
+pub scoped struct MapIter[K, V] {
+    items: [MapEntry[K, V]]
+    pos: usize
+}
+
+impl[K, V] Iterator for MapIter[K, V] {
+    type Item = (ref K, ref V)
+    fn next(mut self) -> (ref K, ref V)? {
+        if self.pos >= self.items.len() {
+            return None
+        }
+        self.pos += 1
+        Some((self.items[self.pos - 1].key, self.items[self.pos - 1].value))
+    }
+}
+
+pub scoped struct Keys[K, V] {
+    items: [MapEntry[K, V]]
+    pos: usize
+}
+
+impl[K, V] Iterator for Keys[K, V] {
+    type Item = ref K
+    fn next(mut self) -> (ref K)? {
+        if self.pos >= self.items.len() {
+            return None
+        }
+        self.pos += 1
+        Some(self.items[self.pos - 1].key)
+    }
+}
+
+pub scoped struct Values[K, V] {
+    items: [MapEntry[K, V]]
+    pos: usize
+}
+
+impl[K, V] Iterator for Values[K, V] {
+    type Item = ref V
+    fn next(mut self) -> (ref V)? {
+        if self.pos >= self.items.len() {
+            return None
+        }
+        self.pos += 1
+        Some(self.items[self.pos - 1].value)
+    }
+}
+
+/// A set of values in insertion order (core/stdlib.md, `Set[T]`).
+pub struct Set[T] {
+    map: Map[T, ()]
+}
+
+impl[T: Hash + Eq] Set[T] {
+    pub fn new() -> Set[T] {
+        Set { map: Map.new() }
+    }
+
+    pub fn len(self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.map.len() == 0
+    }
+
+    /// Adds `v`; returns whether it was not already present.
+    pub fn insert(mut self, take v: T) -> bool {
+        self.map.insert(v, ()) is None
+    }
+
+    pub fn contains(self, v: T) -> bool {
+        self.map.contains_key(v)
+    }
+
+    /// Removes `v`; returns whether it was present.
+    pub fn remove(mut self, v: T) -> bool {
+        self.map.remove(v) is Some(_)
+    }
+
+    pub fn iter(self) -> Keys[T, ()] {
+        self.map.keys()
+    }
+}
+
+impl[T: Hash + Eq] Iterable for Set[T] {
+    type Item = ref T
+    type Iter = Keys[T, ()]
+    fn iter(self) -> Keys[T, ()] {
+        self.map.keys()
+    }
+}
+
+impl[T: Hash + Eq + Debug] Debug for Set[T] {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        f.write_str("{{")?
+        for (i, e) in self.map.entries.enumerate() {
+            if i > 0 {
+                f.write_str(", ")?
+            }
+            f.write_str("{e.key:?}")?
+        }
+        f.write_str("}}")
+    }
+}

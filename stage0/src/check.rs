@@ -43,8 +43,13 @@ pub fn check(
         hidden: Vec::new(),
         impls: Vec::new(),
         std_traits: HashMap::new(),
+        slice_methods: HashMap::new(),
         std_base,
         struct_ids: HashMap::new(),
+        list_tpl: None,
+        other_items: HashMap::new(),
+        in_std: false,
+        generic_drops: Vec::new(),
         fn_instances: HashMap::new(),
         src,
         items: HashMap::new(),
@@ -82,11 +87,10 @@ pub fn check(
             ItemKind::Trait(t) => &t.name,
             ItemKind::Impl(_) => continue,
         };
-        // User items shadow the prelude's ([std.prelude]).
-        if g.items.contains_key(&name.name) && g.is_std(name.span) {
-            continue;
-        }
-        if g.items.contains_key(&name.name) {
+        // User items shadow the prelude's ([std.prelude]), for user code;
+        // the library keeps seeing its own items.
+        let std_item = g.is_std(name.span);
+        if !std_item && g.items.contains_key(&name.name) {
             g.diags.push(Diagnostic::error(
                 "E0301",
                 name.span,
@@ -123,6 +127,9 @@ pub fn check(
                     generic: None,
                     state: 0,
                 });
+                if s.name.name == "List" && g.is_std(s.name.span) {
+                    g.list_tpl = Some(g.structs.len() as u32 - 1);
+                }
                 Item::Struct(g.structs.len() as u32 - 1)
             }
             ItemKind::Static(s) => {
@@ -187,9 +194,18 @@ pub fn check(
             }
             ItemKind::Impl(_) => unreachable!(),
         };
-        g.items.insert(name.name.clone(), entry);
+        if std_item {
+            g.other_items.insert(name.name.clone(), entry);
+            // A private library item is not visible to user code.
+            if item.vis != ast::Visibility::Private {
+                g.items.entry(name.name.clone()).or_insert(entry);
+            }
+        } else {
+            g.items.insert(name.name.clone(), entry);
+        }
     }
     g.register_traits();
+    g.set_view(false);
     g.resolve_item_bounds();
 
     // Field types, then the rules that need all of them.
@@ -325,6 +341,7 @@ pub fn check(
     // Impl blocks, then every signature: calls may refer to functions
     // declared later.
     g.register_impls(file);
+    g.set_view(false);
     g.check_derives();
     for i in 0..g.fns.len() {
         g.compute_sig(i);
@@ -395,7 +412,14 @@ pub fn check(
     // functions, which are checked in turn ([gen.compile]).
     let mut fns = Vec::new();
     let mut i = 0;
-    while i < g.fns.len() {
+    let mut next_struct = 0;
+    loop {
+        g.instance_drops(&mut next_struct);
+        if i >= g.fns.len() {
+            break;
+        }
+        let in_std = g.is_std(g.fns[i].decl.name.span);
+        g.set_view(in_std);
         let FnInfo { decl: f, owner, ref generics, ref inst, .. } = g.fns[i];
         let kind = if f.extern_c { ir::FnKind::Extern } else { g.fns[i].kind() };
         let generics = generics.clone();
@@ -410,9 +434,13 @@ pub fn check(
                 locals: Vec::new(),
                 body: ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit },
                 loops: 0,
+                std: false,
             });
             i += 1;
             continue;
+        }
+        if std::env::var("ANDLANG_TRACE").is_ok() {
+            eprintln!("checking {} {:?} {:?}", f.name.name, owner, tys);
         }
         let ret = g.sigs[i].ret;
         let params = g.sigs[i].params.clone();
@@ -455,8 +483,16 @@ pub fn check(
             // The C symbol; `@` cannot start an Andlang name.
             name = format!("@{}", f.name.name);
         }
-        let mut func =
-            ir::Function { kind, name, params: param_ids, ret, locals: Vec::new(), body, loops: 0 };
+        let mut func = ir::Function {
+            kind,
+            name,
+            params: param_ids,
+            ret,
+            locals: Vec::new(),
+            body,
+            loops: 0,
+            std: in_std,
+        };
         c.finish(&mut func);
         g.pop_env(mark);
         if kind == ir::FnKind::Instance {
@@ -483,6 +519,7 @@ pub fn check(
         i += 1;
     }
 
+    g.set_view(false);
     if g.diags.has_errors() {
         return (None, g.diags);
     }
@@ -500,6 +537,8 @@ pub fn check(
             scoped: g.is_scoped(Ty::Struct(i as u32)),
             drop_fn: s.drop_fn,
             tuple: matches!(s.decl.kind, ast::StructKind::Tuple(_)),
+            seq: g.list_tpl.is_some()
+                && g.nominal_template(Ty::Struct(i as u32)) == Ty::Struct(g.list_tpl.unwrap()),
             fields: s
                 .fields
                 .iter()
@@ -561,6 +600,7 @@ pub fn check(
         boxes: g.boxes,
         fn_types: g.fn_types,
         refs: g.refs,
+        std_base: g.std_base,
     };
     (Some(program), g.diags)
 }
@@ -719,10 +759,23 @@ struct Globals<'a> {
     /// The prelude's traits by name; the compiler gives some of them
     /// meaning ([trait.builtin]).
     std_traits: HashMap<String, u32>,
+    /// Methods of `[T]` written in the standard library (core/stdlib.md).
+    slice_methods: HashMap<String, usize>,
     /// Where the prelude's spans start.
     std_base: usize,
     /// Interned instances of generic structs.
     struct_ids: HashMap<(u32, Vec<Ty>), u32>,
+    /// The standard `List` struct: indexed, sliced and iterated like a
+    /// slice (its first two fields are the data pointer and the length).
+    list_tpl: Option<u32>,
+    /// The names as the standard library sees them: user items shadow
+    /// prelude items for user code only ([std.prelude]). `items` holds the
+    /// view of the code being resolved; `other_items` the other one.
+    other_items: HashMap<String, Item>,
+    in_std: bool,
+    /// `impl[..] Drop for S[..]` of generic structs: (template, drop
+    /// function, the impl's type, the impl's parameters).
+    generic_drops: Vec<(u32, usize, Ty, Vec<u32>)>,
     /// Instances of generic functions.
     fn_instances: HashMap<(usize, Vec<Ty>), usize>,
     src: &'a SourceFile,
@@ -838,6 +891,7 @@ impl<'a> Globals<'a> {
         match t {
             Ty::Struct(s) => Some(&self.structs[s as usize].methods),
             Ty::Enum(e) => Some(&self.enums[e as usize].methods),
+            Ty::Slice(_) => Some(&self.slice_methods),
             _ => None,
         }
     }
@@ -846,12 +900,22 @@ impl<'a> Globals<'a> {
         match t {
             Ty::Struct(s) => &mut self.structs[s as usize].methods,
             Ty::Enum(e) => &mut self.enums[e as usize].methods,
+            Ty::Slice(_) => &mut self.slice_methods,
             _ => unreachable!("methods of a non-nominal type"),
         }
     }
 
     /// Resolves the tag type and variant fields of user enum `eid`.
     fn resolve_enum(&mut self, eid: usize) {
+        let prev = match self.enums[eid].decl {
+            Some(d) => self.view_for(d.name.span),
+            None => self.in_std,
+        };
+        self.resolve_enum_view(eid);
+        self.set_view(prev);
+    }
+
+    fn resolve_enum_view(&mut self, eid: usize) {
         if self.enums[eid].resolved {
             return;
         }
@@ -943,6 +1007,15 @@ impl<'a> Globals<'a> {
 
     /// Computes the tags of user enum `eid` ([items.enum]).
     fn enum_tags(&mut self, eid: usize) {
+        let prev = match self.enums[eid].decl {
+            Some(d) => self.view_for(d.name.span),
+            None => self.in_std,
+        };
+        self.enum_tags_view(eid);
+        self.set_view(prev);
+    }
+
+    fn enum_tags_view(&mut self, eid: usize) {
         let info = &self.enums[eid];
         let (explicit, tag_ty, ename) = (info.explicit_tag, info.tag_ty, info.name.clone());
         let payloads = info.variants.iter().any(|v| !v.fields.is_empty());
@@ -1106,7 +1179,7 @@ impl<'a> Globals<'a> {
     }
 
     /// `impl Drop for T { fn drop(mut self) { ... } }` ([own.drop]).
-    fn drop_impl(&mut self, imp: &'a ast::ImplDecl, owner: Ty) {
+    fn drop_impl(&mut self, imp: &'a ast::ImplDecl, owner: Ty, self_ty: Ty, params: Vec<u32>) {
         let tname = self.ty_name(owner);
         let ok = imp.fns.len() == 1
             && imp.fns[0].name.name == "drop"
@@ -1148,8 +1221,12 @@ impl<'a> Globals<'a> {
             ));
             return;
         }
-        self.fns.push(FnInfo::new(&imp.fns[0], Some(owner), Vec::new()));
+        let generic = !params.is_empty();
+        self.fns.push(FnInfo::new(&imp.fns[0], Some(self_ty), params.clone()));
         let idx = self.fns.len() - 1;
+        if let (true, Ty::Struct(s)) = (generic, owner) {
+            self.generic_drops.push((s, idx, self_ty, params));
+        }
         match owner {
             Ty::Struct(s) => self.structs[s as usize].drop_fn = Some(idx),
             Ty::Enum(e) => self.enums[e as usize].drop_fn = Some(idx),
@@ -1419,13 +1496,17 @@ impl<'a> Globals<'a> {
                         self.diags.push(Diagnostic::error("E0401", *span, format!("`{}` is not generic", n)));
                         return Ty::Error;
                     }
+                    [n] => {
+                        self.diags.push(Diagnostic::error("E0305", *span, format!("unknown type `{}`", n)));
+                        return Ty::Error;
+                    }
                     _ => {
                         let d = Diagnostic::error(
                             "E0200",
                             *span,
                             format!("the generic type `{}` is not yet supported by stage0", name.join(".")),
                         )
-                        .with_help("stage0 supports `Option[T]` (or `T?`) and `Result[T, E]`; user generics arrive in v0.07");
+                        .with_help("stage0 has no modules yet; name the type without a path");
                         self.diags.push(d);
                         return Ty::Error;
                     }
@@ -1714,6 +1795,13 @@ struct FnChecker<'g, 'a> {
     closures: std::cell::RefCell<Vec<ClosureScope>>,
     /// Nesting depth of `unsafe` blocks; 1 in an `unsafe fn` ([unsafe.ops]).
     unsafe_depth: u32,
+    /// Checking the arguments of a standard library function: a `str`
+    /// argument is accepted for a borrowed `String` parameter (map keys,
+    /// `Borrow` in core/stdlib.md).
+    std_callee: bool,
+    /// The `Let` of a `mut ref` receiver held in a hidden local while its
+    /// method call is checked (see `method_call`).
+    recv_let: Option<ir::Stmt>,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
 }
@@ -1818,6 +1906,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             mut_views: Vec::new(),
             closures: std::cell::RefCell::new(Vec::new()),
             unsafe_depth: 0,
+            std_callee: false,
+            recv_let: None,
         }
     }
 
@@ -2223,6 +2313,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         out.push(ir::Stmt::Assign(p, value_ir));
                     }
                     Some(op) => {
+                        let value_ir = self.deref_value(value_ir);
                         let loc = self.loc(place.span.to(value.span));
                         self.binary_types(*op, pty, value_ir.ty, *op_span);
                         out.push(ir::Stmt::CompoundAssign(p, *op, value_ir, loc));
@@ -2374,9 +2465,19 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         verb: &str,
         code: &'static str,
     ) -> Option<(ir::Place, Ty)> {
-        let (p, ty) = self.place(e)?;
+        let (mut p, mut ty) = self.place(e)?;
         if let ir::Root::Local(l) = p.root {
             self.capture(l, true);
+            // A `const` holding a `mut ref T` names the borrowed place: an
+            // assignment writes through it ([own.ref]).
+            if p.path.is_empty() && self.locals[l].kind != LocalKind::Var {
+                if let Ty::Ref(r) = self.resolve(ty) {
+                    if self.g.refs[r as usize].1 {
+                        p.path.push(ir::Proj::Deref);
+                        ty = self.g.refs[r as usize].0;
+                    }
+                }
+            }
         }
         let local = match p.root {
             ir::Root::Local(l) => l,
@@ -3486,18 +3587,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         self.require(joined, Class::Num)
                     }
                     BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => self.require(joined, Class::Int),
-                    _ => matches!(
-                        t,
-                        Ty::Int(_)
-                            | Ty::Float(_)
-                            | Ty::Bool
-                            | Ty::Str
-                            | Ty::String
-                            | Ty::Char
-                            | Ty::Infer(_)
-                            | Ty::Never
-                            | Ty::Error
-                    ),
+                    _ => {
+                        matches!(
+                            t,
+                            Ty::Int(_)
+                                | Ty::Float(_)
+                                | Ty::Bool
+                                | Ty::Str
+                                | Ty::String
+                                | Ty::Char
+                                | Ty::Infer(_)
+                                | Ty::Never
+                                | Ty::Error
+                        ) || (matches!(t, Ty::Ptr(_)) && matches!(op, BinOp::Eq | BinOp::Ne))
+                    }
                 };
                 if !defined {
                     return not_defined(self, joined);
@@ -3943,13 +4046,40 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             A::Field { base, .. } | A::TupleField { base, .. } => self.is_place_expr(base),
             A::Unary { op: UnOp::Deref, operand } => self.is_place_expr(operand),
-            A::Index { base, index } => !matches!(index.kind, A::Range { .. }) && self.is_place_expr(base),
+            A::Index { base, index } => {
+                !matches!(index.kind, A::Range { .. }) && self.is_place_expr(base) && !self.index_hook(base)
+            }
             _ => false,
         }
     }
 
     /// `x.m(args)` and `Type.f(args)` ([expr.method]).
     fn method_call(
+        &mut self,
+        base: &ast::Expr,
+        name: &ast::Ident,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        let outer = self.recv_let.take();
+        let e = self.method_call_inner(base, name, args, span);
+        let e = match self.recv_let.take() {
+            // `{ const (recv) = make_ref(); (*recv).m(args) }`
+            Some(stmt) => {
+                let (ty, loc) = (e.ty, e.loc);
+                ir::Expr {
+                    kind: ir::ExprKind::Block(ir::Block { stmts: vec![stmt], tail: Some(Box::new(e)), ty }),
+                    ty,
+                    loc,
+                }
+            }
+            None => e,
+        };
+        self.recv_let = outer;
+        e
+    }
+
+    fn method_call_inner(
         &mut self,
         base: &ast::Expr,
         name: &ast::Ident,
@@ -3991,6 +4121,19 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     t = self.g.refs[r as usize].0;
                 }
                 Recv::Place(p, t)
+            }
+            // A `mut ref` result can receive a `mut self` call: it is held
+            // in a hidden local whose target is the receiver place.
+            Recv::Value(v)
+                if matches!(self.resolve(v.ty), Ty::Ref(r) if self.g.refs[r as usize].1
+                    && !matches!(self.resolve(self.g.refs[r as usize].0), Ty::Ref(_))) =>
+            {
+                let Ty::Ref(r) = self.resolve(v.ty) else { unreachable!() };
+                let inner = self.g.refs[r as usize].0;
+                let tmp = self.declare("(recv)", base.span, v.ty, LocalKind::Const);
+                self.scopes.last_mut().unwrap().pop();
+                self.recv_let = Some(ir::Stmt::Let(tmp, Some(v)));
+                Recv::Place(ir::Place { root: ir::Root::Local(tmp), path: vec![ir::Proj::Deref] }, inner)
             }
             Recv::Value(v) if matches!(self.resolve(v.ty), Ty::Ref(_)) => {
                 let mut v = v;
@@ -4054,6 +4197,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             };
             return self.str_call(v, name, args, span);
         }
+        if name.name == "take_out" && matches!(self.generic_of(rt), Some((_, ir::Generic::Option, _))) {
+            return self.option_take_out(base, args, span);
+        }
         if self.generic_of(rt).is_some() {
             let v = match recv {
                 Recv::Place(p, _) => {
@@ -4068,7 +4214,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         // the impl's parameters.
         let rt_r = self.resolve(rt);
         let mut known = Vec::new();
-        if let Some((_, args_)) = self.g.nominal_args(rt_r) {
+        if let Some((_, args_)) = self.g.nominal_args(rt_r).or_else(|| match rt_r {
+            Ty::Slice(_) => Some((rt_r, Vec::new())),
+            _ => None,
+        }) {
             let tpl = self.g.nominal_template(rt_r);
             if let Some(&f) = self.g.methods(tpl).and_then(|m| m.get(&name.name)) {
                 if let Some(owner) = self.g.fns[f].owner {
@@ -4160,6 +4309,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     }
                 }
             }
+            Ty::Slice(_) if self.g.slice_methods.contains_key(&name.name) => {
+                Some(self.g.slice_methods[&name.name])
+            }
             other => {
                 let msg = format!("the type `{}` has no method `{}`", self.show(other), name.name);
                 self.err("E0403", name.span, msg);
@@ -4200,6 +4352,31 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         // A `mut self` receiver must be a mutable place.
         let recv = if self.g.sigs[idx].params[0].mode == ParamMode::Mut {
             match recv {
+                // A slice method that modifies the elements needs a mutable
+                // view ([types.slice]).
+                Recv::Place(p, t) if matches!(self.resolve(t), Ty::Slice(_)) => {
+                    let ir::Root::Local(l) = p.root else { unreachable!("a slice static") };
+                    let mutable_view = p.path.is_empty()
+                        && (matches!(self.locals[l].kind, LocalKind::Param(ParamMode::Mut))
+                            || self.mut_views.contains(&l));
+                    if !mutable_view {
+                        self.push(
+                            Diagnostic::error(
+                                "E0503",
+                                base.span,
+                                format!("cannot call `{}` on `{}`: slice views are read-only", name.name, self.place_name(&p)),
+                            )
+                            .with_help("bind a mutable view with `mut ref v = xs[..]`, or pass one to a `mut` parameter"),
+                        );
+                        self.skip_args(Some(args));
+                        return error_expr(loc);
+                    }
+                    self.capture(l, true);
+                    Recv::Place(p, t)
+                }
+                Recv::Place(p, t) if matches!(p.root, ir::Root::Local(l) if self.locals[l].name == "(recv)") => {
+                    Recv::Place(p, t)
+                }
                 Recv::Place(..) => {
                     let verb = format!("call `{}` (which takes `mut self`) on", name.name);
                     match self.mutable_place(base, &verb) {
@@ -4441,7 +4618,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
             }
         }
-        if !self.call_args(&name, explicit, args, two_phase, &mut out, span) {
+        self.std_callee = self.g.is_std(decl.name.span);
+        let args_ok = self.call_args(&name, explicit, args, two_phase, &mut out, span);
+        self.std_callee = false;
+        if !args_ok {
             return error_expr(loc);
         }
         if generic {
@@ -4553,6 +4733,24 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
                 (mode, _) => {
                     let v = self.expr_hint(&a.value, Some(p.ty));
+                    let v = if self.std_callee
+                        && mode == ParamMode::Borrow
+                        && self.resolve(p.ty) == Ty::String
+                        && self.resolve(v.ty) == Ty::Str
+                    {
+                        // Looked up as a `String` with the same contents.
+                        let loc = v.loc;
+                        ir::Expr {
+                            kind: ir::ExprKind::Intrinsic(
+                                ir::Intrinsic::StringFrom,
+                                vec![CallArg::Borrow(v)],
+                            ),
+                            ty: Ty::String,
+                            loc,
+                        }
+                    } else {
+                        v
+                    };
                     let (v, good) = self.coerce_expr(v, p.ty, a.value.span, "expected");
                     ok &= good;
                     out.push(if mode == ParamMode::Take { CallArg::Take(v) } else { CallArg::Borrow(v) });
@@ -4697,6 +4895,31 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             return None;
         }
         Some(vec![FmtPart::Value(v)])
+    }
+
+    /// `o.take_out()` moves the value out of an option, leaving `None`
+    /// (core/stdlib.md).
+    fn option_take_out(&mut self, base: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        if !args.is_empty() {
+            self.skip_args(Some(args));
+            self.err("E0402", span, "`take_out` takes 0 arguments");
+            return error_expr(loc);
+        }
+        let Some((p, t)) = self.mutable_place_code(base, "take the value out of", "E0503") else {
+            return error_expr(loc);
+        };
+        let Ty::Enum(eid) = self.resolve(t) else { return error_expr(loc) };
+        let none = ir::Expr { kind: ir::ExprKind::Variant(eid, 0, Vec::new()), ty: t, loc };
+        let arg_loc = self.loc(base.span);
+        ir::Expr {
+            kind: ir::ExprKind::Intrinsic(
+                ir::Intrinsic::MemReplace,
+                vec![CallArg::Mut(p, arg_loc), CallArg::Take(none)],
+            ),
+            ty: t,
+            loc,
+        }
     }
 
     // ---------------------------------------------------------------- enums

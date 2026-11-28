@@ -243,7 +243,13 @@ struct Output { status: ExitStatus, stdout: String, stderr: String }
 
 `size_of[T]() -> usize`, `align_of[T]() -> usize`,
 `swap(mut a: T, mut b: T)`, `replace(mut place: T, take v: T) -> T`,
-`take_out(mut place: T) -> T where T: Default`, `forget(take v: T)`.
+`take_out(mut place: T) -> T where T: Default`, `forget(take v: T)`, and,
+unsafe, `alloc[T](n: usize) -> *mut T` (uninitialized room for `n` values),
+`realloc(p: *mut T, n: usize) -> *mut T` (keeps the first values, moving
+them if needed) and `free(p: *mut T)` (the storage only; the values are not
+destroyed). `alloc` and `realloc` panic when the memory is exhausted or `n`
+times the size overflows (`capacity overflow`); `free` of a null pointer
+does nothing.
 `Option[T]` also has `take_out(mut self) -> T?`, which leaves `None`.
 `forget` gives up ownership without running the value's destructor.
 
@@ -258,7 +264,7 @@ fn addr_of(x: T) -> *T                 // pointer to a place, no borrow
 fn addr_of_mut(mut x: T) -> *mut T
 unsafe fn read(p: *T) -> T             // moves the value out (bitwise)
 unsafe fn write(p: *mut T, take v: T)  // stores without destroying the old value
-unsafe fn copy(src: *T, dst: *mut T, count: usize)               // may overlap
+unsafe fn copy_overlapping(src: *T, dst: *mut T, count: usize)   // may overlap
 unsafe fn copy_nonoverlapping(src: *T, dst: *mut T, count: usize)
 ```
 

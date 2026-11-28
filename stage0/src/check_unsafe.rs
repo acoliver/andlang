@@ -198,7 +198,10 @@ impl FnChecker<'_, '_> {
         };
         let path = path_of(base)?;
         let path: Vec<&str> = path.iter().map(|s| s.as_str()).collect();
-        if !matches!(path.as_slice(), ["std", "ptr", "null"] | ["std", "mem", "size_of" | "align_of"]) {
+        if !matches!(
+            path.as_slice(),
+            ["std", "ptr", "null"] | ["std", "mem", "size_of" | "align_of" | "alloc"]
+        ) {
             return None;
         }
         if self.lookup("std").is_some() {
@@ -210,11 +213,17 @@ impl FnChecker<'_, '_> {
             self.err("E0402", span, format!("`{}` takes one type argument", name));
             return Some(error_expr(loc));
         }
-        if !args.is_empty() {
+        let want = usize::from(path[2] == "alloc");
+        if args.len() != want {
             for a in args {
                 self.expr(&a.value);
             }
-            self.err("E0402", span, format!("`{}` takes no arguments", name));
+            let msg = if want == 0 {
+                format!("`{}` takes no arguments", name)
+            } else {
+                format!("`{}` takes one argument (the number of elements)", name)
+            };
+            self.err("E0402", span, msg);
             return Some(error_expr(loc));
         }
         let t = match super::gen::expr_to_type(&targs[0]) {
@@ -235,6 +244,13 @@ impl FnChecker<'_, '_> {
                 let ty = self.g.intern_ptr(t, true);
                 ir::Expr { kind: ir::ExprKind::Intrinsic(In::PtrNull, Vec::new()), ty, loc }
             }
+            "alloc" => {
+                self.require_unsafe(span, "calling `std.mem.alloc`");
+                let n = self.expr_hint(&args[0].value, Some(USIZE));
+                let (n, _) = self.coerce_expr(n, USIZE, args[0].value.span, "expected");
+                let ty = self.g.intern_ptr(t, true);
+                ir::Expr { kind: ir::ExprKind::Intrinsic(In::MemAlloc, vec![CallArg::Borrow(n)]), ty, loc }
+            }
             m => ir::Expr { kind: ir::ExprKind::SizeOf(t, m == "align_of"), ty: USIZE, loc },
         })
     }
@@ -249,7 +265,9 @@ impl FnChecker<'_, '_> {
         let (f, params, unsafe_): (In, Vec<P>, bool) = match path {
             ["std", "ptr", "read"] => (In::PtrRead, vec![P::Ptr], true),
             ["std", "ptr", "write"] => (In::PtrWrite, vec![P::Ptr, P::Take], true),
-            ["std", "ptr", "copy"] => (In::PtrCopy, vec![P::Ptr, P::Ptr, P::Val(Some(USIZE))], true),
+            ["std", "ptr", "copy_overlapping"] => {
+                (In::PtrCopy, vec![P::Ptr, P::Ptr, P::Val(Some(USIZE))], true)
+            }
             ["std", "ptr", "copy_nonoverlapping"] => {
                 (In::PtrCopyNonoverlapping, vec![P::Ptr, P::Ptr, P::Val(Some(USIZE))], true)
             }
@@ -258,6 +276,16 @@ impl FnChecker<'_, '_> {
             ["std", "mem", "swap"] => (In::MemSwap, vec![P::Mut, P::Mut], false),
             ["std", "mem", "replace"] => (In::MemReplace, vec![P::Mut, P::Take], false),
             ["std", "mem", "forget"] => (In::MemForget, vec![P::Take], false),
+            ["std", "mem", "realloc"] => (In::MemRealloc, vec![P::Ptr, P::Val(Some(USIZE))], true),
+            ["std", "mem", "free"] => (In::MemFree, vec![P::Ptr], true),
+            ["std", "mem", "take_out"] => {
+                // Written in the prelude (`mem_take_out`).
+                let items = if self.g.in_std { &self.g.items } else { &self.g.other_items };
+                if let Some(Item::Fn(f)) = items.get("mem_take_out").copied() {
+                    return Some(self.user_call_known(f, &[], None, args, span));
+                }
+                return None;
+            }
             ["std", "ptr" | "mem", ..] => {
                 let msg = format!("`{}` is not in stage0's standard library", path.join("."));
                 self.err("E0305", span, msg);
@@ -417,6 +445,19 @@ impl FnChecker<'_, '_> {
                 Ty::Unit
             }
             In::MemReplace => tys[0],
+            In::MemRealloc | In::MemFree => {
+                let (t, m) = self.ptr_parts(tys[0]).unwrap();
+                if !m {
+                    let msg = format!("`{}` needs a `*mut T` pointer", name);
+                    self.err("E0401", args[0].value.span, msg);
+                    return Some(error_expr(loc));
+                }
+                if f == In::MemFree {
+                    Ty::Unit
+                } else {
+                    self.g.intern_ptr(t, true)
+                }
+            }
             _ => Ty::Unit,
         };
         Some(ir::Expr { kind: ir::ExprKind::Intrinsic(f, out), ty: ret, loc })

@@ -1,0 +1,111 @@
+// spec: mem.collections, types.slice, expr.index, trait.iter, own.ref.return
+// since: v0.07
+// stdout-file: list.out
+// `List[T]`, written in Andlang on `std.mem.alloc`: growth, insertion and
+// removal, borrowed access, sorting (stable), iteration in every mode,
+// the closure-taking methods, slicing, equality, cloning and formatting.
+// Element destructors run exactly once (the debug build checks for leaks).
+@derive(Clone, Debug, PartialEq)
+struct Item { name: String, qty: i32 }
+
+struct Noisy { id: i32 }
+
+impl Drop for Noisy {
+    fn drop(mut self) {
+        print("drop{self.id} ")
+    }
+}
+
+fn total(xs: [Item]) -> i32 {
+    xs.fold(0, (acc, it) => acc + it.qty)
+}
+
+fn main() {
+    var xs: List[i64] = List.with_capacity(2)
+    for i in 0..12 {
+        xs.push(i * 7 % 11)
+    }
+    println("{xs:?} len={xs.len()}")
+    xs.insert(0, 100)
+    xs.insert(xs.len(), 200)
+    const r = xs.remove(1)
+    const s = xs.swap_remove(0)
+    println("{r} {s} {xs:?}")
+    xs.swap(0, 1)
+    xs.truncate(8)
+    println("{xs:?} pop={xs.pop().unwrap_or(-1)}")
+    println("first={xs.first().unwrap()} last={xs.last().unwrap()} get9={xs.get(9).is_none()}")
+    if xs.get_mut(2) is Some(v) {
+        v *= 10
+    }
+    xs[3] += 1000
+    println("{xs:?} contains(4)={xs.contains(4)} contains(5)={xs.contains(5)}")
+    xs.sort()
+    println("sorted {xs:?}")
+    xs.reverse()
+    println("reversed {xs:?}")
+    var more = List[i64].new()
+    more.push(-1)
+    more.push(-2)
+    xs.extend(more)
+    println("{xs:?} empty={xs.is_empty()}")
+    const sq = xs.map((x) => x * x)
+    const odd = xs.filter((x) => x % 2 != 0)
+    println("{sq:?} {odd:?} any={xs.any((x) => x > 1000)} all={xs.all((x) => x < 1000)}")
+    const joined = odd.join("-")
+    println("join: {joined}")
+    for (i, x) in xs.enumerate() {
+        if i < 3 {
+            print("{i}:{x} ")
+        }
+    }
+    println("")
+    for x in mut xs {
+        x += 1
+    }
+    var sum: i64 = 0
+    for x in xs.iter() {
+        sum += x
+    }
+    println("sum={sum}")
+    const mid = xs[2..5]
+    println("mid={mid.len()} {mid.first().unwrap()} {mid.to_list():?}")
+
+    var items: List[Item] = List.new()
+    items.push(Item { name: String.from("nut"), qty: 7 })
+    items.push(Item { name: String.from("bolt"), qty: 3 })
+    items.push(Item { name: String.from("gear"), qty: 7 })
+    items.push(Item { name: String.from("cog"), qty: 1 })
+    const before = items.clone()
+    items.sort_by((a, b) => b.qty.cmp(a.qty))
+    println("{items:?}")
+    println("equal={before == items} total={total(items[..])}")
+    var labels = items.map((it) => it.name.clone())
+    const first = labels.take_out(0)
+    println("{first} [{labels[0]}] {labels:?}")
+    var names: List[String] = List.new()
+    for it in take items {
+        names.push(it.name)
+    }
+    println("{names:?}")
+    clear_names(mut names)
+    println("{names.len()}")
+
+    var ns: List[Noisy] = List.new()
+    for i in 1..6 {
+        ns.push(Noisy { id: i })
+    }
+    const third = ns.remove(2)
+    println("removed {third.id}")
+    ns.truncate(3)
+    println("| truncated")
+    var it = ns.into_iter()
+    if it.next() is Some(n) {
+        println("took {n.id}")
+    }
+    println("| end")
+}
+
+fn clear_names(mut xs: List[String]) {
+    xs.clear()
+}

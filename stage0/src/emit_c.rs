@@ -599,10 +599,8 @@ impl<'a> FnEmitter<'a> {
                     };
                     let (ptr, len) = self.seq_parts(&s, t);
                     let k = self.temp();
-                    self.line(&format!(
-                        "const size_t {} = and_index({}, {}, AND_FILE, {}, {});",
-                        k, i, len, loc.line, loc.col
-                    ));
+                    let at = self.loc_c(loc);
+                    self.line(&format!("const size_t {} = and_index({}, {}, {});", k, i, len, at));
                     s = format!("{}[{}]", ptr, k);
                     t = self.prog.proj_ty(t, pr);
                 }
@@ -619,6 +617,10 @@ impl<'a> FnEmitter<'a> {
         match t {
             Ty::Array(a) => self.prog.arrays[a as usize].0,
             Ty::Slice(s) => self.prog.slices[s as usize],
+            Ty::Struct(s) => match self.prog.structs[s as usize].fields[0].ty {
+                Ty::Ptr(r) => self.prog.refs[r as usize].0,
+                other => unreachable!("list data of type {:?}", other),
+            },
             other => unreachable!("elements of {:?}", other),
         }
     }
@@ -628,6 +630,10 @@ impl<'a> FnEmitter<'a> {
         match t {
             Ty::Array(a) => (format!("{}.a", lv), format!("(size_t){}", self.prog.arrays[a as usize].1)),
             Ty::Slice(_) => (format!("{}.ptr", lv), format!("{}.len", lv)),
+            Ty::Struct(_) => (
+                format!("{}.{}", lv, field_c_name(self.prog, t, 0)),
+                format!("{}.{}", lv, field_c_name(self.prog, t, 1)),
+            ),
             other => unreachable!("sequence of type {:?}", other),
         }
     }
@@ -640,7 +646,11 @@ impl<'a> FnEmitter<'a> {
             }
         }
         let (lv, t) = self.lvalue(p)?;
-        Some(format!("({} *)&{}", c_type(self.prog, t).unwrap(), lv))
+        match c_type(self.prog, t) {
+            Some(ct) => Some(format!("({} *)&{}", ct, lv)),
+            // A `()` place has no storage; nothing reads the pointer.
+            None => Some("NULL".into()),
+        }
     }
 
     /// A pointer to a value: the place itself, or a copy of a temporary.
@@ -1317,7 +1327,17 @@ impl<'a> FnEmitter<'a> {
     }
 
     fn loc_args(&self, e: &Expr) -> String {
-        format!("AND_FILE, {}, {}", e.loc.line, e.loc.col)
+        self.loc_c(&e.loc)
+    }
+
+    /// The location arguments of a runtime check. In the standard library
+    /// it is the user code's call into the library (`and_caller`).
+    fn loc_c(&self, loc: &crate::ir::Loc) -> String {
+        if self.func.std {
+            "AND_FILE, and_caller.line, and_caller.col".into()
+        } else {
+            format!("AND_FILE, {}, {}", loc.line, loc.col)
+        }
     }
 
     fn str_const(&self, s: &str) -> String {
@@ -1486,7 +1506,7 @@ impl<'a> FnEmitter<'a> {
             Stmt::CompoundAssign(p, op, e, loc) => {
                 let v = v!(self.expr(e));
                 let (place, ty) = lv!(self.lvalue(p));
-                let loc_args = format!("AND_FILE, {}, {}", loc.line, loc.col);
+                let loc_args = self.loc_c(loc);
                 let r = self.binary_op(*op, ty, e.ty, &place, &v, &loc_args);
                 self.line(&format!("{} = {};", place, r));
                 Val::Unit
@@ -1753,10 +1773,8 @@ impl<'a> FnEmitter<'a> {
                     let i = v!(self.expr(idx));
                     let (ptr, len) = self.seq_parts(&lv, *t);
                     let k = self.temp();
-                    self.line(&format!(
-                        "const size_t {} = and_index({}, {}, AND_FILE, {}, {});",
-                        k, i, len, loc.line, loc.col
-                    ));
+                    let at = self.loc_c(loc);
+                    self.line(&format!("const size_t {} = and_index({}, {}, {});", k, i, len, at));
                     lv = format!("{}[{}]", ptr, k);
                 }
                 P::D => lv = format!("(*{})", lv),
@@ -2216,6 +2234,9 @@ impl<'a> FnEmitter<'a> {
                 }
                 let name = mangle(self.prog, &self.prog.fns[*target].name);
                 let call = format!("{}({})", name, cargs.join(", "));
+                if self.prog.fns[*target].std && !self.func.std {
+                    self.line(&format!("and_caller.line = {}; and_caller.col = {};", e.loc.line, e.loc.col));
+                }
                 self.bind(e.ty, &call)
             }
             ExprKind::Print(builtin, parts) => {
@@ -2622,6 +2643,17 @@ impl<'a> FnEmitter<'a> {
                 self.line(&format!("{} {} = *{};", ct, t, vs[0]));
                 self.line(&format!("*{} = {};", vs[0], vs[1]));
                 return Val::C(t);
+            }
+            In::MemAlloc | In::MemRealloc => {
+                let ct = c_type(self.prog, e.ty).unwrap();
+                let et = pointee(self, e.ty);
+                let size = et.map(|t| format!("sizeof({})", t)).unwrap_or_else(|| "0".into());
+                let (old, n) = if f == In::MemAlloc { ("NULL", &vs[0]) } else { (vs[0].as_str(), &vs[1]) };
+                format!("({})and_mem_realloc({}, {}, {}, {})", ct, old, n, size, la)
+            }
+            In::MemFree => {
+                self.line(&format!("and_free({});", vs[0]));
+                return Val::Unit;
             }
             In::MemForget => {
                 if !vs[0].is_empty() {
@@ -3317,6 +3349,7 @@ pub fn emit(p: &Program) -> String {
     let live = live_fns(p);
     let mut head = String::new();
     let _ = writeln!(head, "static const char AND_FILE[] = {};", c_string(p.file_name.as_bytes()));
+    let _ = writeln!(head, "static AND_UNUSED struct {{ int line, col; }} and_caller;");
 
     // String constants, deduplicated in order of first use.
     let mut all = Vec::new();

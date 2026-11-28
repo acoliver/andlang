@@ -260,6 +260,48 @@ impl Display for usize {
 impl Debug for usize {
     fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { f.write_str("{self:?}") }
 }
+impl Hash for i8 {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for i16 {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for i32 {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for i64 {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for isize {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for u8 {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for u16 {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for u32 {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for u64 {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for usize {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as! u64) }
+}
+impl Hash for bool {
+    fn hash(self, mut h: Hasher) { h.write_u64(if self { 1 } else { 0 }) }
+}
+impl Hash for char {
+    fn hash(self, mut h: Hasher) { h.write_u64(self as u64) }
+}
+impl Hash for str {
+    fn hash(self, mut h: Hasher) { h.write_str(self) }
+}
+impl Hash for String {
+    fn hash(self, mut h: Hasher) { h.write_str(self) }
+}
 
 // f32
 impl PartialEq for f32 {

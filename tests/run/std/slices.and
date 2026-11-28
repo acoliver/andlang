@@ -1,0 +1,64 @@
+// spec: types.slice, mem.manual, trait.iter, own.ref.return
+// since: v0.07
+// stdout-file: slices.out
+// The slice methods written in the library (`first`, `last`, `get`,
+// `iter`, `enumerate`, `map`, `fold`, `any`, `all`, `binary_search`,
+// `to_list`, and `sort`/`sort_by` through a `mut` view), `enumerate()` as
+// a value, `std.mem.take_out` and `Option.take_out`.
+fn main() {
+    var xs = List[i64].new()
+    for i in 0..10 {
+        xs.push(i * 3 % 7)
+    }
+    const v = xs[2..5]
+    println("{v.len()} {v.contains(6)} {v.to_list():?} {v.first().unwrap()} {v.last().unwrap()} {v.get(9).is_none()}")
+    println("{v.fold(0, (a, x) => a + x)} {v.any((x) => x > 5)} {v.all((x) => x > 5)} {v.map((x) => x * 2):?}")
+    for x in v.iter() {
+        print("{x} ")
+    }
+    println("")
+    xs.sort()
+    const s = xs[..]
+    println("{xs:?} {s.binary_search(4).unwrap_or(99)} {s.binary_search(7).is_err()}")
+    const missing = s.binary_search(-3)
+    if missing is Err(at) {
+        println("insert at {at}")
+    }
+    var a = [5, 3, 9, 1, 7]
+    mut ref w = a[1..4]
+    w.sort()
+    println("{a[0]} {a[1]} {a[2]} {a[3]} {a[4]}")
+    var ws = [String.from("pear"), String.from("fig"), String.from("apple"), String.from("kiwi")]
+    mut ref all = ws[..]
+    all.sort_by((p, q) => p.len().cmp(q.len()))
+    println("{ws[0]} {ws[1]} {ws[2]} {ws[3]} {ws[..].any((x) => x.len() > 4)}")
+    const empty: [i32; 0] = []
+    println("{empty[..].first().is_none()} {empty[..].binary_search(1).is_err()}")
+
+    var names = List[String].new()
+    names.push(String.from("a"))
+    names.push(String.from("b"))
+    names.push(String.from("c"))
+    var e = names.enumerate()
+    if e.next() is Some((i, n)) {
+        println("first {i} {n}")
+    }
+    for (i, n) in e {
+        print("{i}={n} ")
+    }
+    println("")
+    const arr = [7, 8]
+    for (i, x) in arr[..].enumerate() {
+        print("{i}:{x} ")
+    }
+    println("")
+
+    var t = String.from("hi")
+    const taken = std.mem.take_out(mut t)
+    var count = 41
+    const n = std.mem.take_out(mut count)
+    var o: String? = Some(String.from("boxed"))
+    const p = o.take_out()
+    const q = o.take_out()
+    println("[{t}] {taken} {count} {n} {o.is_none()} {p.unwrap()} {q.is_none()}")
+}

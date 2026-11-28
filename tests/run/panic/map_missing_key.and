@@ -1,0 +1,15 @@
+// spec: expr.index, err.panic
+// since: v0.07
+// exit: 101
+// stdout: 1\n
+// stderr: panic: key not found in the map\n  at map_missing_key.and:13:15\n
+// Indexing a `Map` with an absent key panics; the location is the user's
+// expression, not the library code that detected it.
+fn main() {
+    var m: Map[String, i32] = Map.new()
+    m.insert(String.from("a"), 1)
+    const a = m["a"]
+    println("{a}")
+    const n = m["b"]
+    println("{n}")
+}

@@ -39,7 +39,12 @@ pub fn unit_name(path: &str) -> String {
 }
 
 /// The standard prelude, compiled with every program ([std.prelude]).
-pub const PRELUDE: &str = concat!(include_str!("../std/prelude.and"), include_str!("../std/primitives.and"));
+pub const PRELUDE: &str = concat!(
+    include_str!("../std/prelude.and"),
+    include_str!("../std/primitives.and"),
+    include_str!("../std/list.and"),
+    include_str!("../std/map.and"),
+);
 
 pub struct Compiled {
     pub c_source: Option<String>,

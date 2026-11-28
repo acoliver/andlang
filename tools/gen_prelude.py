@@ -57,6 +57,11 @@ impl Default for {t} {{
     fn default() -> {t} {{ {v} }}
 }}
 """
+HASH = """\
+impl Hash for {t} {{
+    fn hash(self, mut h: Hasher) {{ h.write_u64({v}) }}
+}}
+"""
 FMT = """\
 impl Display for {t} {{
     fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {{ f.write_str("{{self}}") }}
@@ -78,6 +83,12 @@ def gen() -> str:
             out.append(p.format(t=t, v=default))
     for t in INTS:
         add(t, [CMP, EQ, ORD, CLONE, DEFAULT, FMT], "0")
+    for t in INTS:
+        out.append(HASH.format(t=t, v="self as! u64"))
+    out.append(HASH.format(t="bool", v="if self { 1 } else { 0 }"))
+    out.append(HASH.format(t="char", v="self as u64"))
+    out.append("impl Hash for str {\n    fn hash(self, mut h: Hasher) { h.write_str(self) }\n}\n")
+    out.append("impl Hash for String {\n    fn hash(self, mut h: Hasher) { h.write_str(self) }\n}\n")
     for t in FLOATS:
         add(t, [CMP, FLOAT_ORD, CLONE, DEFAULT, FMT], "0.0")
     add("bool", [CMP, EQ, ORD, CLONE, DEFAULT, FMT], "false")

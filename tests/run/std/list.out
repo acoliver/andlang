@@ -1,0 +1,23 @@
+[0, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 0] len=12
+0 100 [200, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 0]
+[7, 200, 3, 10, 6, 2, 9, 5] pop=5
+first=7 last=9 get9=true
+[7, 200, 30, 1010, 6, 2, 9] contains(4)=false contains(5)=false
+sorted [2, 6, 7, 9, 30, 200, 1010]
+reversed [1010, 200, 30, 9, 7, 6, 2]
+[1010, 200, 30, 9, 7, 6, 2, -1, -2] empty=false
+[1020100, 40000, 900, 81, 49, 36, 4, 1, 4] [9, 7, -1] any=true all=false
+join: 9-7--1
+0:1010 1:200 2:30 
+sum=1270
+mid=3 31 [31, 10, 8]
+[Item { name: "nut", qty: 7 }, Item { name: "gear", qty: 7 }, Item { name: "bolt", qty: 3 }, Item { name: "cog", qty: 1 }]
+equal=false total=18
+nut [] ["", "gear", "bolt", "cog"]
+["nut", "gear", "bolt", "cog"]
+0
+removed 3
+drop5 | truncated
+took 1
+drop1 | end
+drop2 drop4 drop3 
