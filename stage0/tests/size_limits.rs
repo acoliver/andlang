@@ -23,11 +23,8 @@ const AND_FN_LIMIT: usize = 60;
 /// Files over `FILE_LIMIT`, with the most lines each may have. Lower the
 /// number when a file shrinks; remove the entry once it is under the limit.
 const OVERSIZED: &[(&str, usize)] = &[
-    ("src/check.rs", 6997),
     ("src/emit_c.rs", 3600),
     ("src/parser.rs", 2620),
-    ("src/check_gen.rs", 2169),
-    ("src/check_data.rs", 1574),
     ("src/ir.rs", 1517),
     ("src/lexer.rs", 1108),
     ("src/flow.rs", 1048),

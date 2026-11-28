@@ -1,0 +1,369 @@
+//! Calls of user functions: generic instantiation at the call and argument passing modes ([fn.params]).
+
+use super::*;
+
+impl<'g, 'a> FnChecker<'g, 'a> {
+    /// A call to a function or method of this module ([expr.call],
+    /// [own.param]). `recv` is the receiver of a method call, which is the
+    /// `self` argument.
+    pub(super) fn user_call(
+        &mut self,
+        idx: usize,
+        recv: Option<(Recv, Span)>,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        self.user_call_known(idx, &[], recv, args, span)
+    }
+
+    /// A call of function `idx`. For a generic function, `known` gives the
+    /// generic parameters the receiver's type determines; the others are
+    /// inferred from the arguments and the expected type ([gen.decl]).
+    pub(super) fn user_call_known(
+        &mut self,
+        idx: usize,
+        known: &[(u32, Ty)],
+        recv: Option<(Recv, Span)>,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        let name = self.g.fns[idx].decl.name.name.clone();
+        let decl = self.g.fns[idx].decl;
+        if decl.unsafe_ || (decl.extern_c && !decl.safe) {
+            let what = if decl.extern_c { "foreign" } else { "unsafe" };
+            self.require_unsafe(span, &format!("calling the {} function `{}`", what, name));
+        }
+        let generic = !self.g.fns[idx].generics.is_empty() && self.g.fns[idx].inst.is_none();
+        let (tys, sig) = if generic {
+            let tys = self.fresh_args(idx, known);
+            let sig = self.sig_for(idx, &tys);
+            (tys, sig)
+        } else {
+            (Vec::new(), self.g.sigs[idx].clone())
+        };
+        let params = sig.params;
+        let ret = sig.ret;
+        let mut out = Vec::new();
+        let two_phase = recv.as_ref().is_some_and(|_| params[0].mode == ParamMode::Mut);
+        let explicit = if recv.is_some() { &params[1..] } else { &params[..] };
+        if let Some((r, rspan)) = recv {
+            let p = &params[0];
+            let rloc = self.loc(rspan);
+            match (p.mode, r) {
+                (ParamMode::Mut, Recv::Place(pl, _)) => out.push(CallArg::Mut(pl, rloc)),
+                (ParamMode::Mut, Recv::Value(_)) => unreachable!("checked by method_call"),
+                (mode, r) => {
+                    let v = match r {
+                        Recv::Place(pl, _) => self.place_expr(&pl, rloc),
+                        Recv::Value(v) => v,
+                    };
+                    out.push(if mode == ParamMode::Take { CallArg::Take(v) } else { CallArg::Borrow(v) });
+                }
+            }
+        }
+        self.std_callee = self.g.is_std(decl.name.span);
+        let args_ok = self.call_args(&name, explicit, args, two_phase, &mut out, span);
+        self.std_callee = false;
+        if !args_ok {
+            return error_expr(loc);
+        }
+        if generic {
+            self.unify_assoc_args(idx, &tys);
+            return ir::Expr { kind: ir::ExprKind::GenericCall(idx, tys, out), ty: ret, loc };
+        }
+        ir::Expr { kind: ir::ExprKind::Call(idx, out), ty: ret, loc }
+    }
+
+    /// Checks the explicit arguments of a call against `explicit` (after
+    /// any receiver already in `out`), including exclusivity within the
+    /// call ([own.excl]). Returns false if an error was reported.
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    pub(super) fn call_args(
+        &mut self,
+        name: &str,
+        explicit: &[SigParam],
+        args: &[ast::Arg],
+        two_phase: bool,
+        out: &mut Vec<CallArg>,
+        span: Span,
+    ) -> bool {
+        if args.len() != explicit.len() {
+            for a in args {
+                self.expr(&a.value);
+            }
+            let s = if explicit.len() == 1 { "" } else { "s" };
+            self.err(
+                "E0402",
+                span,
+                format!(
+                    "`{}` takes {} argument{} but {} {} given",
+                    name,
+                    explicit.len(),
+                    s,
+                    args.len(),
+                    if args.len() == 1 { "was" } else { "were" }
+                ),
+            );
+            return false;
+        }
+        let mut ok = true;
+        for (a, p) in args.iter().zip(explicit) {
+            if let Some(l) = &a.label {
+                if l.name != p.name {
+                    self.push(
+                        Diagnostic::error(
+                            "E0430",
+                            l.span,
+                            format!("argument label `{}` does not match the parameter `{}`", l.name, p.name),
+                        )
+                        .with_help("labels must name the parameters in order"),
+                    );
+                    ok = false;
+                }
+            }
+            match (p.mode, a.mode) {
+                (ParamMode::Mut, ParamMode::Mut)
+                    if self.elem_of(p.ty).is_some()
+                        && matches!(&a.value.kind, A::Index { index, .. } if matches!(index.kind, A::Range { .. })) =>
+                {
+                    match self.mut_view(&a.value, p.ty) {
+                        Some(arg) => out.push(arg),
+                        None => ok = false,
+                    }
+                }
+                (ParamMode::Mut, ParamMode::Mut) => {
+                    let Some((place, lt)) = self.mutable_place(&a.value, "pass as `mut`") else {
+                        ok = false;
+                        continue;
+                    };
+                    if !self.unify(lt, p.ty) {
+                        let msg = format!(
+                            "mismatched types: the parameter `{}` is `mut {}`, but the argument is `{}`",
+                            p.name,
+                            self.show(p.ty),
+                            self.show(lt)
+                        );
+                        self.err("E0401", a.value.span, msg);
+                        ok = false;
+                    }
+                    out.push(CallArg::Mut(place, self.loc(a.value.span)));
+                }
+                (ParamMode::Mut, _) => {
+                    self.expr(&a.value);
+                    self.push(
+                        Diagnostic::error(
+                            "E0504",
+                            a.value.span,
+                            format!(
+                                "`{}` takes `{}` as `mut`; the argument needs the `mut` marker",
+                                name, p.name
+                            ),
+                        )
+                        .with_help("write `mut` before the argument: `f(mut x)`"),
+                    );
+                    ok = false;
+                }
+                (_, ParamMode::Mut) => {
+                    self.expr(&a.value);
+                    self.err(
+                        "E0504",
+                        a.value.span,
+                        format!(
+                            "unexpected `mut` marker: the parameter `{}` of `{}` is not `mut`",
+                            p.name, name
+                        ),
+                    );
+                    ok = false;
+                }
+                (mode, _) => {
+                    let v = self.expr_hint(&a.value, Some(p.ty));
+                    let v = if self.std_callee
+                        && mode == ParamMode::Borrow
+                        && self.resolve(p.ty) == Ty::String
+                        && self.resolve(v.ty) == Ty::Str
+                    {
+                        // Looked up as a `String` with the same contents.
+                        let loc = v.loc;
+                        ir::Expr {
+                            kind: ir::ExprKind::Intrinsic(
+                                ir::Intrinsic::StringFrom,
+                                vec![CallArg::Borrow(v)],
+                            ),
+                            ty: Ty::String,
+                            loc,
+                        }
+                    } else {
+                        v
+                    };
+                    let (v, good) = self.coerce_expr(v, p.ty, a.value.span, "expected");
+                    ok &= good;
+                    out.push(if mode == ParamMode::Take { CallArg::Take(v) } else { CallArg::Borrow(v) });
+                }
+            }
+        }
+        if !ok {
+            return false;
+        }
+        // Exclusivity within one call ([own.excl]): a place passed as `mut`
+        // cannot be used by any other argument; disjoint fields are
+        // different places.
+        for (i, a) in out.iter().enumerate() {
+            let (CallArg::Mut(place, mloc) | CallArg::MutView(_, place, mloc)) = a else { continue };
+            let conflict = out.iter().enumerate().any(|(j, b)| {
+                j != i
+                    && match b {
+                        CallArg::Mut(other, _) | CallArg::MutView(_, other, _) => other.overlaps(place),
+                        // Two-phase borrows: a `mut self` receiver's borrow
+                        // begins after the arguments are evaluated, so
+                        // values computed from it (`v.push(v.len())`) do
+                        // not conflict; a borrowed non-copy place stays
+                        // live during the call and does.
+                        CallArg::Borrow(v) if i == 0 && two_phase => {
+                            ir::place_of(v).is_some_and(|p| p.overlaps(place))
+                                && !self.g.is_copy(self.resolve(v.ty))
+                        }
+                        CallArg::Borrow(v) | CallArg::Take(v) => mentions(v, place),
+                    }
+            });
+            if conflict {
+                let n = self.place_name(place);
+                self.push(
+                    Diagnostic::error(
+                        "E0601",
+                        mloc.span,
+                        format!(
+                            "`{}` is passed as `mut` and also used by another argument of the same call",
+                            n
+                        ),
+                    )
+                    .with_help(format!("copy the value first: `const copy = {}`", n)),
+                );
+                return false;
+            }
+        }
+        // A closure argument that assigns or mutably borrows what it
+        // captures conflicts with every other use of those variables.
+        for (i, a) in out.iter().enumerate() {
+            let CallArg::Borrow(ir::Expr { kind: ir::ExprKind::Closure { captures, .. }, .. }) = a else {
+                continue;
+            };
+            for &(c, mutable) in captures {
+                let place = ir::Place::local(c);
+                let conflict = out.iter().enumerate().any(|(j, b)| {
+                    j != i
+                        && match b {
+                            CallArg::Mut(other, _) | CallArg::MutView(_, other, _) => other.overlaps(&place),
+                            CallArg::Borrow(v) | CallArg::Take(v) => mutable && mentions(v, &place),
+                        }
+                });
+                if conflict {
+                    let n = self.locals[c].name.clone();
+                    let span = match a {
+                        CallArg::Borrow(v) => v.loc.span,
+                        _ => unreachable!(),
+                    };
+                    let msg = if mutable {
+                        format!("the closure modifies `{}`, which another argument of the same call uses", n)
+                    } else {
+                        format!(
+                            "the closure uses `{}`, which another argument of the same call passes as `mut`",
+                            n
+                        )
+                    };
+                    self.push(Diagnostic::error("E0601", span, msg).with_help(
+                        "a closure borrows what it captures for as long as it is alive ([expr.closure])",
+                    ));
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// `x.field.0` for diagnostics.
+    pub(super) fn place_name(&self, p: &ir::Place) -> String {
+        let (mut s, mut t) = match p.root {
+            ir::Root::Local(id) => (self.locals[id].name.clone(), self.locals[id].ty),
+            ir::Root::Static(i) => (self.g.statics[i].name.name.clone(), Ty::Error),
+        };
+        for pr in &p.path {
+            let i = match pr {
+                ir::Proj::Field(i) => *i,
+                ir::Proj::Index(..) => {
+                    s = format!("{}[_]", s);
+                    t = Ty::Error;
+                    continue;
+                }
+                ir::Proj::Deref => {
+                    if let Some((inner, _)) = self.ptr_parts(t) {
+                        s = format!("(*{})", s);
+                        t = inner;
+                    } else {
+                        t = self.pointee_of(t).unwrap_or(Ty::Error);
+                    }
+                    continue;
+                }
+            };
+            match self.resolve(t) {
+                Ty::Struct(sid) => {
+                    let f = &self.g.structs[sid as usize].fields[i as usize];
+                    s = format!("{}.{}", s, f.name);
+                    t = f.ty;
+                }
+                Ty::Tuple(id) => {
+                    s = format!("{}.{}", s, i);
+                    t = self.g.tuples[id as usize][i as usize];
+                }
+                _ => s = format!("{}.{}", s, i),
+            }
+        }
+        // `*p` rather than `(*p)` when nothing follows the dereference.
+        if s.starts_with("(*")
+            && s.ends_with(')')
+            && s[1..].find(['(', ')']).is_some_and(|k| k + 2 == s.len())
+        {
+            s = s[1..s.len() - 1].to_string();
+        }
+        s
+    }
+
+    /// The argument of a print built-in: a `str`, or an interpolated string
+    /// whose values are numbers, `bool` or `str` ([lex.literal.interp]).
+    pub(super) fn format_parts(&mut self, arg: &ast::Expr) -> Option<Vec<FmtPart>> {
+        if let A::Str(pieces) = &arg.kind {
+            return self.interp_parts(pieces);
+        }
+        let v = self.expr(arg);
+        let (v, ok) = self.coerce_expr(v, Ty::Str, arg.span, "expected");
+        if !ok {
+            return None;
+        }
+        Some(vec![FmtPart::Value(v)])
+    }
+
+    /// `o.take_out()` moves the value out of an option, leaving `None`
+    /// (core/stdlib.md).
+    pub(super) fn option_take_out(&mut self, base: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        if !args.is_empty() {
+            self.skip_args(Some(args));
+            self.err("E0402", span, "`take_out` takes 0 arguments");
+            return error_expr(loc);
+        }
+        let Some((p, t)) = self.mutable_place_code(base, "take the value out of", "E0503") else {
+            return error_expr(loc);
+        };
+        let Ty::Enum(eid) = self.resolve(t) else { return error_expr(loc) };
+        let none = ir::Expr { kind: ir::ExprKind::Variant(eid, 0, Vec::new()), ty: t, loc };
+        let arg_loc = self.loc(base.span);
+        ir::Expr {
+            kind: ir::ExprKind::Intrinsic(
+                ir::Intrinsic::MemReplace,
+                vec![CallArg::Mut(p, arg_loc), CallArg::Take(none)],
+            ),
+            ty: t,
+            loc,
+        }
+    }
+}

@@ -1,0 +1,159 @@
+//! Closures and function values ([expr.closure], [types.fn]).
+
+use super::*;
+
+impl<'g, 'a> FnChecker<'g, 'a> {
+    /// A closure ([expr.closure]). Parameter and result types come from the
+    /// annotations, else from the expected function type, else inference.
+    pub(super) fn closure(
+        &mut self,
+        params: &[ast::ClosureParam],
+        ret: Option<&ast::TypeExpr>,
+        body: &ast::Expr,
+        hint: Option<Ty>,
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        let expected = match hint.map(|h| self.resolve(h)) {
+            Some(Ty::Fn(f)) => Some(self.g.fn_types[f as usize].clone()),
+            _ => None,
+        }
+        .filter(|f| f.params.len() == params.len());
+        let start = self.locals.len();
+        self.closures.borrow_mut().push((start, Vec::new()));
+        let saved_ret = self.ret;
+        let saved_loops = std::mem::take(&mut self.loops);
+        let saved_barrier = self.defer_barrier.take();
+        self.scopes.push(Vec::new());
+        let mut ids = Vec::new();
+        let mut pts = Vec::new();
+        for (k, p) in params.iter().enumerate() {
+            let (emode, ety) = match &expected {
+                Some(f) => (Some(f.params[k].0), Some(f.params[k].1)),
+                None => (None, None),
+            };
+            let mode = if p.mode != ParamMode::Borrow { p.mode } else { emode.unwrap_or(ParamMode::Borrow) };
+            if emode.is_some_and(|m| m != mode) {
+                let msg = format!(
+                    "the closure parameter `{}` is `{}` but the expected type `{}` passes it differently",
+                    p.name.name,
+                    mode_name(mode),
+                    self.show(hint.unwrap())
+                );
+                self.err("E0401", p.name.span, msg);
+            }
+            let ty = match &p.ty {
+                Some(t) => {
+                    let st = self.self_ty;
+                    let t = self.g.resolve_type(t, st);
+                    if let Some(e) = ety {
+                        self.coerce(e, t, p.name.span, "the expected function type has");
+                    }
+                    t
+                }
+                None => ety.unwrap_or_else(|| self.fresh(Class::Any)),
+            };
+            ids.push(self.declare(&p.name.name, p.name.span, ty, LocalKind::Param(mode)));
+            pts.push((mode, ty));
+        }
+        let rt = match ret {
+            Some(t) => {
+                let st = self.self_ty;
+                let t = self.g.resolve_type(t, st);
+                if let Some(e) = &expected {
+                    self.coerce(t, e.ret, span, "the expected function type returns");
+                }
+                t
+            }
+            None => expected.as_ref().map(|f| f.ret).unwrap_or_else(|| self.fresh(Class::Any)),
+        };
+        self.ret = rt;
+        let b = self.expr_hint(body, Some(rt));
+        let (b, _) = self.coerce_expr(b, rt, body.span, "the closure returns");
+        self.ret = saved_ret;
+        self.loops = saved_loops;
+        self.defer_barrier = saved_barrier;
+        self.scopes.pop();
+        let (_, captures) = self.closures.borrow_mut().pop().unwrap();
+        let end = self.locals.len();
+        let ty = self.g.intern_fn(ir::FnTy { params: pts, ret: rt });
+        ir::Expr {
+            kind: ir::ExprKind::Closure { params: ids, body: Box::new(b), captures, locals: (start, end) },
+            ty,
+            loc,
+        }
+    }
+
+    /// A function item used as a value ([types.fn]).
+    pub(super) fn fn_value(&mut self, id: &ast::Ident, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let Some(Item::Fn(i)) = self.g.items.get(&id.name).copied() else { unreachable!() };
+        if !self.g.fns[i].generics.is_empty() {
+            let msg =
+                format!("using the generic function `{}` as a value is not yet supported by stage0", id.name);
+            self.push(
+                Diagnostic::error("E0200", span, msg)
+                    .with_help(format!("wrap it in a closure: `x => {}(x)`", id.name)),
+            );
+            return error_expr(loc);
+        }
+        let sig = self.g.sigs[i].clone();
+        let params = sig.params.iter().map(|p| (p.mode, p.ty)).collect();
+        let ty = self.g.intern_fn(ir::FnTy { params, ret: sig.ret });
+        ir::Expr { kind: ir::ExprKind::FnRef(i), ty, loc }
+    }
+
+    /// `f(args)` where `f` is a value of a function type.
+    pub(super) fn call_value(
+        &mut self,
+        callee: ir::Expr,
+        name: &str,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        let ft = match self.resolve(callee.ty) {
+            Ty::Fn(f) => self.g.fn_types[f as usize].clone(),
+            Ty::Error => {
+                for a in args {
+                    self.expr(&a.value);
+                }
+                return error_expr(loc);
+            }
+            t => {
+                for a in args {
+                    self.expr(&a.value);
+                }
+                let msg = format!("`{}` is not a function: its type is `{}`", name, self.show(t));
+                self.err("E0401", callee.loc.span, msg);
+                return error_expr(loc);
+            }
+        };
+        if let Some(l) = args.iter().find_map(|a| a.label.as_ref()) {
+            for a in args {
+                self.expr(&a.value);
+            }
+            self.err("E0430", l.span, "arguments of a function value have no labels");
+            return error_expr(loc);
+        }
+        let explicit: Vec<SigParam> = ft
+            .params
+            .iter()
+            .enumerate()
+            .map(|(k, &(mode, ty))| SigParam { name: format!("#{}", k + 1), mode, ty, span: callee.loc.span })
+            .collect();
+        let mut out = Vec::new();
+        if !self.call_args(name, &explicit, args, false, &mut out, span) {
+            return error_expr(loc);
+        }
+        ir::Expr { kind: ir::ExprKind::CallValue(Box::new(callee), out), ty: ft.ret, loc }
+    }
+}
+
+fn mode_name(m: ParamMode) -> &'static str {
+    match m {
+        ParamMode::Borrow => "borrowed",
+        ParamMode::Mut => "mut",
+        ParamMode::Take => "take",
+    }
+}

@@ -1,0 +1,486 @@
+//! Blocks, statements, bindings and places ([stmt.*], [expr.assign]).
+
+use super::*;
+
+impl<'g, 'a> FnChecker<'g, 'a> {
+    // ---------------------------------------------------------------- blocks
+
+    pub(super) fn block(&mut self, b: &ast::Block) -> ir::Block {
+        self.block_hint(b, None)
+    }
+
+    /// A block whose value is expected to have type `hint` (which guides
+    /// `.Variant` and `None` in its tail).
+    pub(super) fn block_hint(&mut self, b: &ast::Block, hint: Option<Ty>) -> ir::Block {
+        self.scopes.push(Vec::new());
+        let mut stmts = Vec::new();
+        let mut tail = None;
+        let mut diverges = false;
+        let n = b.stmts.len();
+        for (i, s) in b.stmts.iter().enumerate() {
+            if let ast::Stmt::Expr { expr, semi: false } = s {
+                if i + 1 == n {
+                    let e = self.expr_hint(expr, hint);
+                    tail = Some(Box::new(e));
+                    continue;
+                }
+            }
+            let first = stmts.len();
+            self.stmt(s, &mut stmts);
+            for stmt in &stmts[first..] {
+                let ty = match stmt {
+                    ir::Stmt::Let(_, Some(e)) | ir::Stmt::Assign(_, e) | ir::Stmt::Expr(e) => e.ty,
+                    ir::Stmt::CompoundAssign(_, _, e, _) => e.ty,
+                    ir::Stmt::Let(_, None) | ir::Stmt::LetRef(..) | ir::Stmt::Defer(_) => Ty::Unit,
+                };
+                if self.resolve(ty) == Ty::Never {
+                    diverges = true;
+                }
+            }
+        }
+        self.scopes.pop();
+        let ty = match &tail {
+            _ if diverges => Ty::Never,
+            Some(t) => t.ty,
+            None => Ty::Unit,
+        };
+        ir::Block { stmts, tail, ty }
+    }
+
+    /// The body's value is the function's return value ([items.fn]).
+    pub(super) fn check_body_type(&mut self, body: &ir::Block, span: Span, name: &str) {
+        let (bt, rt) = (self.resolve(body.ty), self.resolve(self.ret));
+        if bt == Ty::Never || self.unify(body.ty, self.ret) {
+            return;
+        }
+        let end = Span::new(span.end.saturating_sub(1), span.end);
+        if body.tail.is_none() && bt == Ty::Unit {
+            let d = Diagnostic::error(
+                "E0401",
+                end,
+                format!(
+                    "the function `{}` must return `{}`, but its body ends without a value",
+                    name,
+                    rt.name()
+                ),
+            )
+            .with_help("end the body with an expression (no `;`), or use `return`");
+            self.push(d);
+        } else {
+            let span = body.tail.as_ref().map(|t| t.loc.span).unwrap_or(end);
+            let msg = format!(
+                "mismatched types: the function `{}` returns `{}`, but its body has type `{}`",
+                name,
+                self.show(self.ret),
+                self.show(body.ty)
+            );
+            let mut d = Diagnostic::error("E0401", span, msg);
+            if rt == Ty::Unit {
+                d = d.with_help("the last expression of a body is its value; end it with `;` to discard it");
+            }
+            self.push(d);
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // size debt: split this function
+    pub(super) fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<ir::Stmt>) {
+        match s {
+            // The value of an expression statement is discarded.
+            ast::Stmt::Expr { expr, .. } => {
+                let e = self.expr(expr);
+                if matches!(self.generic_of(e.ty), Some((_, ir::Generic::Result, _))) {
+                    self.push(
+                        Diagnostic::warning(
+                            "W1001",
+                            expr.span,
+                            "this `Result` is ignored; its error is lost",
+                        )
+                        .with_help(
+                            "handle it with `match` or `?`, or discard it explicitly: `const _ = ...`",
+                        ),
+                    );
+                }
+                out.push(ir::Stmt::Expr(e));
+            }
+            ast::Stmt::Bind { mutable, pat, ty, init, else_, span } => {
+                let self_ty = self.self_ty;
+                let annotated = ty.as_ref().map(|t| self.g.resolve_type(t, self_ty));
+                let init = init.as_ref().map(|e| {
+                    let v = self.expr_hint(e, annotated);
+                    match annotated {
+                        Some(t) => self.coerce_expr(v, t, e.span, "expected").0,
+                        None => v,
+                    }
+                });
+                let kind = if *mutable { LocalKind::Var } else { LocalKind::Const };
+                match (&**pat, else_) {
+                    // A single name is always a new binding ([pat.forms]).
+                    (ast::Pat::Bind { name, sub: None, .. }, None) => {
+                        if !mutable && init.is_none() {
+                            self.push(
+                                Diagnostic::error(
+                                    "E0503",
+                                    *span,
+                                    format!("`const` binding `{}` needs an initializer", name.name),
+                                )
+                                .with_help("declare it with `var` to assign it later"),
+                            );
+                        }
+                        let local_ty = match (annotated, &init) {
+                            (Some(t), _) => t,
+                            (None, Some(e)) => e.ty,
+                            (None, None) => self.fresh(Class::Any),
+                        };
+                        let id = self.declare(&name.name, name.span, local_ty, kind);
+                        out.push(ir::Stmt::Let(id, init));
+                    }
+                    (ast::Pat::Wild(_), None) => match init {
+                        Some(e) => out.push(ir::Stmt::Expr(e)),
+                        None => self.err("E0503", *span, "a `_` binding needs an initializer"),
+                    },
+                    _ => {
+                        let Some(init) = init else {
+                            self.err("E0503", *span, "a binding with a pattern needs an initializer");
+                            return;
+                        };
+                        self.pattern_binding(pat, init, kind, else_.as_ref(), out);
+                    }
+                }
+            }
+            ast::Stmt::Ref { mutable, name, init, .. } => self.ref_stmt(*mutable, name, init, out),
+            ast::Stmt::Defer { body, .. } => self.defer_stmt(body, out),
+            ast::Stmt::Assign { place, op, op_span, value } => {
+                self.assign_lets = Some(Vec::new());
+                let target = self.mutable_place(place, "assign to");
+                out.append(&mut self.assign_lets.take().unwrap());
+                let Some((p, pty)) = target else {
+                    self.expr(value);
+                    return;
+                };
+                let value_ir = self.expr_hint(value, if op.is_none() { Some(pty) } else { None });
+                match op {
+                    None => {
+                        let (value_ir, _) = self.coerce_expr(value_ir, pty, value.span, "expected");
+                        out.push(ir::Stmt::Assign(p, value_ir));
+                    }
+                    Some(op) => {
+                        let value_ir = self.deref_value(value_ir);
+                        let loc = self.loc(place.span.to(value.span));
+                        self.binary_types(*op, pty, value_ir.ty, *op_span);
+                        out.push(ir::Stmt::CompoundAssign(p, *op, value_ir, loc));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Resolves a place expression: a name with a path of fields. Returns
+    /// the IR place and its type, or None (reported) if it is not a place.
+    #[allow(clippy::too_many_lines)] // size debt: split this function
+    pub(super) fn place(&mut self, e: &ast::Expr) -> Option<(ir::Place, Ty)> {
+        match &e.kind {
+            A::Paren(inner) => self.place(inner),
+            A::Name(id) => {
+                if let Some(local) = self.lookup(&id.name) {
+                    return Some((
+                        ir::Place { root: ir::Root::Local(local), path: Vec::new() },
+                        self.locals[local].ty,
+                    ));
+                }
+                match self.g.items.get(&id.name).copied() {
+                    Some(Item::Static(i)) => {
+                        let ty = self.g.eval_static(i).map(|(t, _)| t).unwrap_or(Ty::Error);
+                        Some((ir::Place { root: ir::Root::Static(i), path: Vec::new() }, ty))
+                    }
+                    Some(_) => {
+                        self.err("E0503", e.span, format!("`{}` is not a variable", id.name));
+                        None
+                    }
+                    None => {
+                        self.unknown_name(id);
+                        None
+                    }
+                }
+            }
+            A::Unary { op: UnOp::Deref, operand } => self.deref_place_of(operand, e.span),
+            A::Field { base, name } => {
+                let (mut p, mut t) = self.place(base)?;
+                self.deref_place(&mut p, &mut t);
+                let (i, ft) = self.field_index(t, name)?;
+                p.path.push(ir::Proj::Field(i));
+                Some((p, ft))
+            }
+            // `b.get_mut()` names the value inside the box `b` ([mem.box]).
+            A::Call { callee, args }
+                if args.is_empty()
+                    && matches!(&callee.kind, A::Field { name, .. } if name.name == "get_mut") =>
+            {
+                let A::Field { base, .. } = &callee.kind else { unreachable!() };
+                let (mut p, t) = self.place(base)?;
+                match self.resolve(t) {
+                    Ty::Boxed(b) => {
+                        p.path.push(ir::Proj::Deref);
+                        Some((p, self.g.boxes[b as usize]))
+                    }
+                    Ty::Error => None,
+                    _ => {
+                        self.err(
+                            "E0503",
+                            e.span,
+                            "this expression is not a place that can be assigned or passed as `mut`",
+                        );
+                        None
+                    }
+                }
+            }
+            A::TupleField { base, index, index_span } => {
+                let (mut p, mut t) = self.place(base)?;
+                self.deref_place(&mut p, &mut t);
+                let ft = self.tuple_field(t, *index, *index_span)?;
+                p.path.push(ir::Proj::Field(*index));
+                Some((p, ft))
+            }
+            A::Index { base, index }
+                if self.assign_lets.is_some()
+                    && !matches!(index.kind, A::Range { .. })
+                    && self.index_hook(base) =>
+            {
+                let v = self.index_method_named(base, index, "index_mut", e.span)?;
+                self.hold_mut_ref(v, e.span)
+            }
+            A::Call { .. } if self.assign_lets.is_some() => {
+                let v = self.expr(e);
+                self.hold_mut_ref(v, e.span)
+            }
+            A::Index { base, index } if !matches!(index.kind, A::Range { .. }) => {
+                let (mut p, mut t) = self.place(base)?;
+                self.deref_place(&mut p, &mut t);
+                let loc = self.loc(e.span);
+                let i = self.expr_hint(index, Some(Ty::Int(IntTy::Usize)));
+                let rt = self.resolve(t);
+                if matches!(rt, Ty::Str | Ty::String) {
+                    self.push(
+                        Diagnostic::error("E0410", e.span, format!("a `{}` cannot be indexed by an integer", self.show(rt)))
+                            .with_help("use `s.byte_at(i)` for a byte, `s.chars()` for characters, or slice it with a range: `s[a..b]`"),
+                    );
+                    return None;
+                }
+                if rt == Ty::Error {
+                    return None;
+                }
+                let Some(et) = self.elem_of(rt) else {
+                    let msg = format!("the type `{}` cannot be indexed", self.show(rt));
+                    self.err("E0405", e.span, msg);
+                    return None;
+                };
+                if !self.coerce(i.ty, Ty::Int(IntTy::Usize), index.span, "indices have type") {
+                    return None;
+                }
+                p.path.push(ir::Proj::Index(Box::new(i), loc));
+                Some((p, et))
+            }
+            _ => {
+                self.err(
+                    "E0503",
+                    e.span,
+                    "this expression is not a place that can be assigned or passed as `mut`",
+                );
+                None
+            }
+        }
+    }
+
+    /// The target of a `mut ref` value, held in a hidden local for the
+    /// assignment being checked.
+    pub(super) fn hold_mut_ref(&mut self, v: ir::Expr, span: Span) -> Option<(ir::Place, Ty)> {
+        let t = self.resolve(v.ty);
+        match t {
+            Ty::Ref(r) if self.g.refs[r as usize].1 => {
+                let inner = self.g.refs[r as usize].0;
+                let tmp = self.declare("(recv)", span, v.ty, LocalKind::Const);
+                self.scopes.last_mut().unwrap().pop();
+                self.assign_lets.as_mut().unwrap().push(ir::Stmt::Let(tmp, Some(v)));
+                Some((ir::Place { root: ir::Root::Local(tmp), path: vec![ir::Proj::Deref] }, inner))
+            }
+            Ty::Error => None,
+            _ => {
+                let msg = if matches!(t, Ty::Ref(_)) {
+                    "cannot assign through a shared borrow"
+                } else {
+                    "this expression is not a place that can be assigned or passed as `mut`"
+                };
+                self.push(
+                    Diagnostic::error("E0503", span, msg)
+                        .with_help("a call can be assigned through only if it returns a `mut ref`"),
+                );
+                None
+            }
+        }
+    }
+
+    /// A place that may be assigned or passed as `mut`: rooted at a `var`
+    /// binding or a `mut` parameter ([stmt.assign]).
+    pub(super) fn mutable_place(&mut self, e: &ast::Expr, verb: &str) -> Option<(ir::Place, Ty)> {
+        self.mutable_place_code(e, verb, "E0503")
+    }
+
+    /// Whether `p` may be borrowed as `mut ref` (no diagnostics).
+    pub(super) fn place_is_mutable(&self, p: &ir::Place) -> bool {
+        let ir::Root::Local(l) = p.root else { return false };
+        let mut t = self.locals[l].ty;
+        for pr in &p.path {
+            let rt = self.resolve(t);
+            match (pr, rt) {
+                (ir::Proj::Deref, Ty::Ref(r) | Ty::Ptr(r)) => return self.g.refs[r as usize].1,
+                (ir::Proj::Index(..), Ty::Slice(_)) => {
+                    return matches!(self.locals[l].kind, LocalKind::Param(ParamMode::Mut))
+                        || self.mut_views.contains(&l)
+                }
+                (ir::Proj::Field(i), Ty::Struct(sid)) => {
+                    t = self.g.structs[sid as usize].fields[*i as usize].ty
+                }
+                (ir::Proj::Field(i), Ty::Tuple(id)) => t = self.g.tuples[id as usize][*i as usize],
+                (ir::Proj::Index(..), _) => t = self.elem_of(rt).unwrap_or(Ty::Error),
+                (ir::Proj::Deref, _) => t = self.deref_target(rt).unwrap_or(Ty::Error),
+                _ => t = Ty::Error,
+            }
+        }
+        matches!(
+            self.locals[l].kind,
+            LocalKind::Var | LocalKind::Param(ParamMode::Mut) | LocalKind::Ref(true)
+        )
+    }
+
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    pub(super) fn mutable_place_code(
+        &mut self,
+        e: &ast::Expr,
+        verb: &str,
+        code: &'static str,
+    ) -> Option<(ir::Place, Ty)> {
+        let (mut p, mut ty) = self.place(e)?;
+        if let ir::Root::Local(l) = p.root {
+            self.capture(l, true);
+            // A `const` holding a `mut ref T` names the borrowed place: an
+            // assignment writes through it ([own.ref]).
+            if p.path.is_empty() && self.locals[l].kind != LocalKind::Var {
+                if let Ty::Ref(r) = self.resolve(ty) {
+                    if self.g.refs[r as usize].1 {
+                        p.path.push(ir::Proj::Deref);
+                        ty = self.g.refs[r as usize].0;
+                    }
+                }
+            }
+        }
+        let local = match p.root {
+            ir::Root::Local(l) => l,
+            ir::Root::Static(i) => {
+                let name = self.g.statics[i].name.name.clone();
+                self.push(
+                    Diagnostic::error(
+                        code,
+                        e.span,
+                        format!("cannot {} the static `{}`; statics are immutable", verb, name),
+                    )
+                    .with_help("keep the state in a `var` and pass it as `mut`"),
+                );
+                return None;
+            }
+        };
+        let name = self.locals[local].name.clone();
+        let what = format!("`{}`", self.place_name(&p));
+        // `x`, or `x.f` with the binding named separately.
+        let (of, the) = if p.path.is_empty() {
+            (what.clone(), String::new())
+        } else {
+            (what.clone(), format!(" `{}`", name))
+        };
+        // Writing an element through a slice view needs a `mut` view
+        // ([types.slice]).
+        let mut t = self.locals[local].ty;
+        for (k, pr) in p.path.iter().enumerate() {
+            let rt = self.resolve(t);
+            if matches!(pr, ir::Proj::Index(..)) && matches!(rt, Ty::Slice(_)) {
+                let view_is_mut = k == 0
+                    && (matches!(self.locals[local].kind, LocalKind::Param(ParamMode::Mut))
+                        || self.mut_views.contains(&local));
+                let through_mut_param = matches!(self.locals[local].kind, LocalKind::Param(ParamMode::Mut));
+                if !view_is_mut && !through_mut_param {
+                    self.push(
+                        Diagnostic::error(code, e.span, format!("cannot {} {}: slice views are read-only", verb, what))
+                            .with_help("modify the array itself, or pass a mutable view to a `mut` parameter: `f(mut xs[..])`"),
+                    );
+                    return None;
+                }
+            }
+            // Through a raw pointer, mutability is the pointer's.
+            if let (ir::Proj::Deref, Ty::Ptr(r)) = (pr, rt) {
+                if self.g.refs[r as usize].1 {
+                    return Some((p, ty));
+                }
+                self.push(
+                    Diagnostic::error(
+                        code,
+                        e.span,
+                        format!("cannot {} {}: it is reached through a `*T` pointer", verb, what),
+                    )
+                    .with_help("use a `*mut T` pointer to modify what it points to"),
+                );
+                return None;
+            }
+            // Through a borrow, mutability is the borrow's ([own.ref]).
+            if let (ir::Proj::Deref, Ty::Ref(r)) = (pr, rt) {
+                if self.g.refs[r as usize].1 {
+                    return Some((p, ty));
+                }
+                self.push(
+                    Diagnostic::error(
+                        code,
+                        e.span,
+                        format!("cannot {} {}: it is reached through a shared borrow", verb, what),
+                    )
+                    .with_help("the borrow must be a `mut ref` to modify what it names"),
+                );
+                return None;
+            }
+            t = match (pr, rt) {
+                (ir::Proj::Field(i), _) => match rt {
+                    Ty::Struct(sid) => self.g.structs[sid as usize].fields[*i as usize].ty,
+                    Ty::Tuple(id) => self.g.tuples[id as usize][*i as usize],
+                    _ => Ty::Error,
+                },
+                (ir::Proj::Index(..), _) => self.elem_of(rt).unwrap_or(Ty::Error),
+                (ir::Proj::Deref, _) => self.deref_target(rt).unwrap_or(Ty::Error),
+            };
+        }
+        // The elements of a mutable view.
+        if self.mut_views.contains(&local) && matches!(p.path.first(), Some(ir::Proj::Index(..))) {
+            return Some((p, ty));
+        }
+        let (msg, help) = match self.locals[local].kind {
+            LocalKind::Var | LocalKind::Param(ParamMode::Mut) | LocalKind::Ref(true) => return Some((p, ty)),
+            LocalKind::Ref(false) => (
+                format!("cannot {} {}: `{}` is a shared `ref` binding", verb, of, name),
+                format!("bind it with `mut ref {} = ...` to modify the place it names", name),
+            ),
+            LocalKind::Const => (
+                format!("cannot {} {}: the binding{} is `const`", verb, of, the),
+                format!("declare `{}` with `var` to make it mutable", name),
+            ),
+            LocalKind::Param(ParamMode::Borrow) if name == "self" => (
+                format!("cannot {} {}: the method borrows `self` immutably", verb, of),
+                "declare the method with `mut self`".to_string(),
+            ),
+            LocalKind::Param(ParamMode::Borrow) => (
+                format!("cannot {} {}: the parameter{} is borrowed immutably", verb, of, the),
+                format!("declare the parameter as `mut {}` to modify the caller's value", name),
+            ),
+            LocalKind::Param(ParamMode::Take) => (
+                format!("cannot {} {}: `take` parameters are immutable bindings", verb, of),
+                format!("rebind it as mutable: `var {} = {}`", name, name),
+            ),
+        };
+        self.push(Diagnostic::error(code, e.span, msg).with_help(help));
+        None
+    }
+}

@@ -74,7 +74,7 @@ cc → executable    (driver.rs runs the phases, the C compiler and the cache)
 | `lexer` | text → tokens | [lex.*] |
 | `parser`, `ast` | tokens → AST | [gram.*] |
 | `derive` | AST → Andlang text | [trait.derive] |
-| `check` (+ `check_*`) | AST → `ir::Program` | names, types, inference, generics, traits, lowering |
+| `check/` | AST → `ir::Program` | names, types, inference, generics, traits, lowering |
 | `consteval` | const AST → values | [ct.const] |
 | `exhaust` | IR patterns → reports | [pat.exhaustive] |
 | `flow` | IR → IR (annotated) | [own.init], [own.move] |
@@ -88,18 +88,18 @@ The checker is where the structure has slipped. These items are the
 cleanup plan, in order. Each one lands as its own commit, with the suite
 unchanged.
 
-1. **`check.rs` mixes three jobs.** Item collection and type resolution
-   (`Globals`), expression checking with inference (`FnChecker`), and
-   lowering to IR happen in one 7,000-line file. Target modules:
-   - `check/items.rs`: collecting items, resolving declared types, the
-     type tables;
-   - `check/expr.rs`, `check/call.rs`, `check/method.rs`: checking
-     expressions;
-   - `check/pat.rs`: patterns;
-   - `check/infer.rs`: type variables and unification;
-   - `check/finish.rs`: zonking and building the IR program;
-   - the existing `check_data`, `check_gen` and `check_unsafe` moved
-     under `check/`.
+1. **The checker is split by file but not by phase.** `check/` is now
+   23 files, each under 1,000 lines:
+   - `program`, `globals`, `gen` and `impls` hold the program-wide tables;
+   - `infer` holds `FnChecker`'s state and unification;
+   - `stmt`, `expr`, `ops`, `data`, `call`, `args`, `enums`, `pat`,
+     `option`, `index`, `for_loop`, `builtins`, `bounds`, `paths`,
+     `closure` and `unsafe_` hold per-construct checking;
+   - `finish` zonks and builds the IR;
+   - `mod.rs` holds the shared types.
+
+   Name resolution, inference and lowering still happen in one walk over
+   each function. Separating them into passes is the remaining work.
 2. **Name-based special cases:**
    - hidden temporaries are named `"(recv)"`;
    - `Id` is copy because of its name;
