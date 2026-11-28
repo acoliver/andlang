@@ -22,7 +22,7 @@ const AND_FN_LIMIT: usize = 60;
 
 /// Files over `FILE_LIMIT`, with the most lines each may have. Lower the
 /// number when a file shrinks; remove the entry once it is under the limit.
-const OVERSIZED: &[(&str, usize)] = &[("src/lexer.rs", 1108)];
+const OVERSIZED: &[(&str, usize)] = &[];
 
 /// Functions exempted from the clippy size and complexity limits.
 const SIZE_EXEMPTIONS: usize = 70;

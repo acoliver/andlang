@@ -71,7 +71,7 @@ cc → executable    (driver.rs runs the phases, the C compiler and the cache)
 | Module | Input → output | Owns |
 |---|---|---|
 | `source`, `diag` | — | spans, diagnostics, error codes |
-| `lexer` | text → tokens | [lex.*] |
+| `lexer/` | text → tokens | [lex.*] |
 | `parser/`, `ast` | tokens → AST | [gram.*] |
 | `derive` | AST → Andlang text | [trait.derive] |
 | `check/` | AST → `ir::Program` | names, types, inference, generics, traits, lowering |
