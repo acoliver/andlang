@@ -76,7 +76,6 @@ impl<'a> FnEmitter<'a> {
         self.bind(e.ty, &lv)
     }
 
-    #[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     pub(super) fn expr(&mut self, e: &Expr) -> Val {
         // A place (a local or static, or a field path into one) is read
         // once, into a temporary ([expr.order]).
@@ -100,6 +99,49 @@ impl<'a> FnEmitter<'a> {
             ExprKind::Str(s) => Val::C(self.str_const(s)),
             ExprKind::Unit => Val::Unit,
             ExprKind::Local(_) | ExprKind::Static(_) => unreachable!("read as places"),
+            ExprKind::Take(..)
+            | ExprKind::Move(..)
+            | ExprKind::Temp(..)
+            | ExprKind::Struct(..)
+            | ExprKind::Tuple(..) => self.value_expr(e),
+            ExprKind::Array(..) | ExprKind::Repeat(..) => self.array_expr(e),
+            ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Deref(_) => self.part_of_temp(e, false),
+            ExprKind::Slice { base, lo, hi, inclusive } => {
+                self.slice(e, base, lo.as_deref(), hi.as_deref(), *inclusive)
+            }
+            ExprKind::Format(parts) => {
+                let Some(values) = self.eval_parts(parts) else { return Val::Never };
+                let t = self.temp();
+                self.line(&format!("and_string {} = and_string_new();", t));
+                self.write_values(&format!("((and_out){{0, &{}}})", t), values);
+                Val::C(t)
+            }
+            ExprKind::Intrinsic(f, args) => self.intrinsic(e, *f, args),
+            ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Convert(..) => self.operator_expr(e),
+            ExprKind::If(..) | ExprKind::Block(..) | ExprKind::Loop(..) => self.branch_expr(e),
+            ExprKind::While(..) | ExprKind::For { .. } => self.loop_expr(e),
+            ExprKind::ForEach { id, index, var, src, body } => self.for_each(*id, *index, *var, src, body),
+            ExprKind::Break(..) | ExprKind::Continue(..) | ExprKind::Return(..) => self.jump_expr(e),
+            ExprKind::GenericCall(..) => unreachable!("generic calls are only in templates"),
+            ExprKind::Closure { .. }
+            | ExprKind::PtrCast(..)
+            | ExprKind::AddrOf(..)
+            | ExprKind::FnRef(..)
+            | ExprKind::CallValue(..) => self.closure_expr(e),
+            ExprKind::SizeOf(..) | ExprKind::StrCall(..) | ExprKind::FloatCall(..) | ExprKind::Exit(..) => {
+                self.builtin_expr(e)
+            }
+            ExprKind::Call(..) | ExprKind::Print(..) | ExprKind::Panic(..) => self.call_expr(e),
+            ExprKind::Variant(..) | ExprKind::Is(..) | ExprKind::Tag(..) | ExprKind::FromTag(..) => {
+                self.enum_expr(e)
+            }
+            ExprKind::Match { scrutinee, arms, moves } => self.match_code(e, scrutinee, arms, *moves),
+        }
+    }
+
+    /// Moves, temporaries, and struct and tuple values.
+    fn value_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
             ExprKind::Take(p) | ExprKind::Move(p) => {
                 let (lv, ty) = lv!(self.lvalue(p));
                 let v = self.bind(ty, &lv);
@@ -117,7 +159,6 @@ impl<'a> FnEmitter<'a> {
                 self.register_temp(TempDrop { val: t.clone(), ty: x.ty, except: Except::None });
                 Val::C(t)
             }
-            ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Deref(_) => self.part_of_temp(e, false),
             ExprKind::Struct(_, fields) => {
                 // Field values in source order, then the value.
                 let mut vals = Vec::new();
@@ -150,6 +191,13 @@ impl<'a> FnEmitter<'a> {
                 let body = if vals.is_empty() { "0".to_string() } else { vals.join(", ") };
                 self.bind(e.ty, &format!("({}){{ {} }}", ct, body))
             }
+            _ => unreachable!("`expr` sends only its own kinds to `value_expr`"),
+        }
+    }
+
+    /// Array values: element lists and `[v; n]`.
+    fn array_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
             ExprKind::Array(elems) => {
                 let mut vals = Vec::new();
                 for x in elems {
@@ -185,17 +233,13 @@ impl<'a> FnEmitter<'a> {
                 }
                 Val::C(t)
             }
-            ExprKind::Slice { base, lo, hi, inclusive } => {
-                self.slice(e, base, lo.as_deref(), hi.as_deref(), *inclusive)
-            }
-            ExprKind::Format(parts) => {
-                let Some(values) = self.eval_parts(parts) else { return Val::Never };
-                let t = self.temp();
-                self.line(&format!("and_string {} = and_string_new();", t));
-                self.write_values(&format!("((and_out){{0, &{}}})", t), values);
-                Val::C(t)
-            }
-            ExprKind::Intrinsic(f, args) => self.intrinsic(e, *f, args),
+            _ => unreachable!("`expr` sends only its own kinds to `array_expr`"),
+        }
+    }
+
+    /// Unary and binary operators and conversions ([expr.op]).
+    fn operator_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
             ExprKind::Unary(op, x) => {
                 let v = v!(self.expr(x));
                 let c = match (op, e.ty) {
@@ -235,6 +279,13 @@ impl<'a> FnEmitter<'a> {
                 let c = self.convert(*conv, x.ty, e.ty, &v);
                 self.bind(e.ty, &c)
             }
+            _ => unreachable!("`expr` sends only its own kinds to `operator_expr`"),
+        }
+    }
+
+    /// `if`, blocks and `loop`.
+    fn branch_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
             ExprKind::If(cond, then, els) => {
                 // `const P = x else { ... }` binds after the `if`; other
                 // `is` bindings end with it.
@@ -295,6 +346,13 @@ impl<'a> FnEmitter<'a> {
                 }
                 result.map(Val::C).unwrap_or(Val::Unit)
             }
+            _ => unreachable!("`expr` sends only its own kinds to `branch_expr`"),
+        }
+    }
+
+    /// `while` and counted `for` loops.
+    fn loop_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
             ExprKind::While(id, cond, body) => {
                 let l = self.enter_loop(*id);
                 self.line("for (;;) {");
@@ -360,14 +418,18 @@ impl<'a> FnEmitter<'a> {
                 self.frames.pop();
                 Val::Unit
             }
-            ExprKind::ForEach { id, index, var, src, body } => self.for_each(*id, *index, *var, src, body),
+            _ => unreachable!("`expr` sends only its own kinds to `loop_expr`"),
+        }
+    }
+
+    /// `break`, `continue` and `return`, running the frames they leave.
+    fn jump_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
             ExprKind::Break(id, value) => {
                 if let Some(v) = value {
                     let v = v!(self.expr(v));
-                    if let Some(r) = self.loop_result[*id].clone() {
-                        if !v.is_empty() {
-                            self.line(&format!("{} = {};", r, v));
-                        }
+                    if let (Some(r), false) = (self.loop_result[*id].clone(), v.is_empty()) {
+                        self.line(&format!("{} = {};", r, v));
                     }
                 }
                 self.unwind(Some(*id));
@@ -394,7 +456,13 @@ impl<'a> FnEmitter<'a> {
                 }
                 Val::Never
             }
-            ExprKind::GenericCall(..) => unreachable!("generic calls are only in templates"),
+            _ => unreachable!("`expr` sends only its own kinds to `jump_expr`"),
+        }
+    }
+
+    /// Closures, function values and calls through them, borrows and pointer casts.
+    fn closure_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
             ExprKind::Closure { params, body, captures, locals } => {
                 self.closure(e, params, body, captures, *locals)
             }
@@ -403,12 +471,6 @@ impl<'a> FnEmitter<'a> {
                 let ct = c_type(self.prog, e.ty).unwrap();
                 self.bind(e.ty, &format!("(({}){})", ct, v))
             }
-            ExprKind::SizeOf(t, align) => Val::C(match (c_type(self.prog, *t), align) {
-                (Some(ct), false) => format!("((size_t)sizeof({}))", ct),
-                (Some(ct), true) => format!("((size_t)_Alignof({}))", ct),
-                (None, false) => "((size_t)0)".into(),
-                (None, true) => "((size_t)1)".into(),
-            }),
             ExprKind::AddrOf(pl, _) => {
                 if c_type(self.prog, self.prog.place_ty(self.func, pl)).is_none() {
                     return self.bind(e.ty, "(char *)\"\"");
@@ -432,44 +494,11 @@ impl<'a> FnEmitter<'a> {
                 let Ty::Fn(f) = c.ty else { unreachable!("call of a non-function value") };
                 let ft = self.prog.fn_types[f as usize].clone();
                 let mut cargs = vec![format!("{}.env", cv)];
+                let ret_ref = holds_ref(self.prog, ft.ret);
                 for (k, a) in args.iter().enumerate() {
                     let (mode, pty) = ft.params[k];
-                    match a {
-                        CallArg::Borrow(v)
-                            if param_by_pointer(
-                                LocalKind::Param(mode),
-                                pty,
-                                holds_ref(self.prog, ft.ret),
-                            ) =>
-                        {
-                            if c_type(self.prog, pty).is_some() {
-                                cargs.push(v!(self.addr_of(v)));
-                            }
-                        }
-                        CallArg::Borrow(v) | CallArg::Take(v) => {
-                            if let Val::C(c) = self.expr(v) {
-                                cargs.push(c);
-                            } else if v.ty == Ty::Never {
-                                return Val::Never;
-                            }
-                        }
-                        CallArg::Mut(p, _) => {
-                            let pt = self.prog.place_ty(self.func, p);
-                            if c_type(self.prog, pt).is_some() {
-                                if matches!(pt, Ty::Slice(_)) {
-                                    let (lv, _) = lv!(self.lvalue(p));
-                                    cargs.push(lv);
-                                } else {
-                                    cargs.push(lv!(self.pointer(p)));
-                                }
-                            }
-                        }
-                        CallArg::MutView(view, _, _) => {
-                            let v = v!(self.expr(view));
-                            if c_type(self.prog, view.ty).is_some() {
-                                cargs.push(v);
-                            }
-                        }
+                    if let Val::Never = self.call_arg(a, mode, pty, ret_ref, &mut cargs) {
+                        return Val::Never;
                     }
                 }
                 let call = format!("{}.code({})", cv, cargs.join(", "));
@@ -480,47 +509,65 @@ impl<'a> FnEmitter<'a> {
                 }
                 v
             }
+            _ => unreachable!("`expr` sends only its own kinds to `closure_expr`"),
+        }
+    }
+
+    /// Adds argument `a` of a call to `out`, for a parameter passed as
+    /// `mode` with type `pty`; `Val::Never` if evaluating it diverges.
+    fn call_arg(
+        &mut self,
+        a: &CallArg,
+        mode: ParamMode,
+        pty: Ty,
+        ret_ref: bool,
+        out: &mut Vec<String>,
+    ) -> Val {
+        match a {
+            CallArg::Borrow(v) if param_by_pointer(LocalKind::Param(mode), pty, ret_ref) => {
+                if c_type(self.prog, pty).is_some() {
+                    out.push(v!(self.addr_of(v)));
+                }
+            }
+            CallArg::Borrow(v) | CallArg::Take(v) => {
+                if let Val::C(c) = self.expr(v) {
+                    out.push(c);
+                } else if v.ty == Ty::Never {
+                    return Val::Never;
+                }
+            }
+            CallArg::Mut(p, _) => {
+                let pt = self.prog.place_ty(self.func, p);
+                if c_type(self.prog, pt).is_some() {
+                    if matches!(pt, Ty::Slice(_)) {
+                        let (lv, _) = lv!(self.lvalue(p));
+                        out.push(lv);
+                    } else {
+                        out.push(lv!(self.pointer(p)));
+                    }
+                }
+            }
+            CallArg::MutView(view, _, _) => {
+                let v = v!(self.expr(view));
+                if c_type(self.prog, view.ty).is_some() {
+                    out.push(v);
+                }
+            }
+        }
+        Val::Unit
+    }
+
+    /// Calls of functions, printing and panics.
+    fn call_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
             ExprKind::Call(target, args) => {
                 let callee = &self.prog.fns[*target];
                 let mut cargs = Vec::new();
+                let ret_ref = holds_ref(self.prog, callee.ret);
                 for (k, a) in args.iter().enumerate() {
                     let param_ty = callee.locals[callee.params[k]].ty;
-                    match a {
-                        CallArg::Borrow(v)
-                            if param_by_pointer(
-                                LocalKind::Param(ParamMode::Borrow),
-                                param_ty,
-                                holds_ref(self.prog, callee.ret),
-                            ) =>
-                        {
-                            if c_type(self.prog, param_ty).is_some() {
-                                cargs.push(v!(self.addr_of(v)));
-                            }
-                        }
-                        CallArg::Borrow(v) | CallArg::Take(v) => {
-                            if let Val::C(c) = self.expr(v) {
-                                cargs.push(c);
-                            } else if v.ty == Ty::Never {
-                                return Val::Never;
-                            }
-                        }
-                        CallArg::Mut(p, _) => {
-                            let pt = self.prog.place_ty(self.func, p);
-                            if c_type(self.prog, pt).is_some() {
-                                if matches!(pt, Ty::Slice(_)) {
-                                    let (lv, _) = lv!(self.lvalue(p));
-                                    cargs.push(lv);
-                                } else {
-                                    cargs.push(lv!(self.pointer(p)));
-                                }
-                            }
-                        }
-                        CallArg::MutView(view, _, _) => {
-                            let v = v!(self.expr(view));
-                            if c_type(self.prog, view.ty).is_some() {
-                                cargs.push(v);
-                            }
-                        }
+                    if let Val::Never = self.call_arg(a, ParamMode::Borrow, param_ty, ret_ref, &mut cargs) {
+                        return Val::Never;
                     }
                 }
                 let name = mangle(self.prog, &self.prog.fns[*target].name);
@@ -551,6 +598,13 @@ impl<'a> FnEmitter<'a> {
                 self.line(&format!("and_panic_end({});", self.loc_args(e)));
                 Val::Never
             }
+            _ => unreachable!("`expr` sends only its own kinds to `call_expr`"),
+        }
+    }
+
+    /// Variant values, `is`, and tags.
+    fn enum_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
             ExprKind::Variant(eid, v, fields) => {
                 let mut vals = Vec::new();
                 for (i, f) in fields {
@@ -572,7 +626,6 @@ impl<'a> FnEmitter<'a> {
                 };
                 self.bind(e.ty, &init)
             }
-            ExprKind::Match { scrutinee, arms, moves } => self.match_code(e, scrutinee, arms, *moves),
             ExprKind::Is(x, pat, moves) => {
                 let Some((val, ty, place)) = self.scrutinee(x, *moves) else { return Val::Never };
                 let owned = place.is_none() || *moves;
@@ -611,6 +664,19 @@ impl<'a> FnEmitter<'a> {
                 let none = self.opt(e.ty, None);
                 self.bind(e.ty, &format!("({}) ? {} : {}", cond, some, none))
             }
+            _ => unreachable!("`expr` sends only its own kinds to `enum_expr`"),
+        }
+    }
+
+    /// String and float methods, `process.exit` and `size_of`.
+    fn builtin_expr(&mut self, e: &Expr) -> Val {
+        match &e.kind {
+            ExprKind::SizeOf(t, align) => Val::C(match (c_type(self.prog, *t), align) {
+                (Some(ct), false) => format!("((size_t)sizeof({}))", ct),
+                (Some(ct), true) => format!("((size_t)_Alignof({}))", ct),
+                (None, false) => "((size_t)0)".into(),
+                (None, true) => "((size_t)1)".into(),
+            }),
             ExprKind::StrCall(f, xs) => {
                 let mut vs = Vec::new();
                 for x in xs {
@@ -649,6 +715,7 @@ impl<'a> FnEmitter<'a> {
                 self.line(&format!("and_exit({});", c));
                 Val::Never
             }
+            _ => unreachable!("`expr` sends only its own kinds to `builtin_expr`"),
         }
     }
 }

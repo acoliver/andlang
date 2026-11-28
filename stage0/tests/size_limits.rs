@@ -25,7 +25,7 @@ const AND_FN_LIMIT: usize = 60;
 const OVERSIZED: &[(&str, usize)] = &[];
 
 /// Functions exempted from the clippy size and complexity limits.
-const SIZE_EXEMPTIONS: usize = 44;
+const SIZE_EXEMPTIONS: usize = 43;
 
 const SIZE_LINTS: &[&str] = &["too_many_lines", "cognitive_complexity", "excessive_nesting"];
 
