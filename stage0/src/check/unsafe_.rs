@@ -250,42 +250,14 @@ impl FnChecker<'_, '_> {
     }
 
     /// The other `std.ptr` and `std.mem` functions.
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     pub(super) fn std_unsafe_path(
         &mut self,
         path: &[&str],
         args: &[ast::Arg],
         span: Span,
     ) -> Option<ir::Expr> {
-        let (f, params, unsafe_): (In, Vec<P>, bool) = match path {
-            ["std", "ptr", "read"] => (In::PtrRead, vec![P::Ptr], true),
-            ["std", "ptr", "write"] => (In::PtrWrite, vec![P::Ptr, P::Take], true),
-            ["std", "ptr", "copy_overlapping"] => {
-                (In::PtrCopy, vec![P::Ptr, P::Ptr, P::Val(Some(USIZE))], true)
-            }
-            ["std", "ptr", "copy_nonoverlapping"] => {
-                (In::PtrCopyNonoverlapping, vec![P::Ptr, P::Ptr, P::Val(Some(USIZE))], true)
-            }
-            ["std", "ptr", "addr_of"] => (In::PtrAddrOf, vec![P::Place], false),
-            ["std", "ptr", "addr_of_mut"] => (In::PtrAddrOf, vec![P::Mut], false),
-            ["std", "mem", "swap"] => (In::MemSwap, vec![P::Mut, P::Mut], false),
-            ["std", "mem", "replace"] => (In::MemReplace, vec![P::Mut, P::Take], false),
-            ["std", "mem", "forget"] => (In::MemForget, vec![P::Take], false),
-            ["std", "mem", "realloc"] => (In::MemRealloc, vec![P::Ptr, P::Val(Some(USIZE))], true),
-            ["std", "mem", "free"] => (In::MemFree, vec![P::Ptr], true),
-            ["std", "mem", "take_out"] => {
-                let f = self.g.lang_fn(Lang::MemTakeOut)?;
-                return Some(self.user_call_known(f, &[], None, args, span));
-            }
-            ["std", "ptr" | "mem", ..] => {
-                let msg = format!("`{}` is not in stage0's standard library", path.join("."));
-                self.err("E0305", span, msg);
-                for a in args {
-                    self.expr(&a.value);
-                }
-                return Some(error_expr(self.loc(span)));
-            }
-            _ => return None,
+        let Some((f, params, unsafe_)) = unsafe_std_sig(path) else {
+            return self.other_std_path(path, args, span);
         };
         let loc = self.loc(span);
         let name = path.join(".");
@@ -311,93 +283,126 @@ impl FnChecker<'_, '_> {
         let mut out = Vec::new();
         let mut tys = Vec::new();
         for (a, p) in args.iter().zip(&params) {
-            let wants_mut = matches!(p, P::Mut);
-            if (a.mode == ParamMode::Mut) != wants_mut {
-                let msg = if wants_mut {
-                    format!("`{}` modifies this argument: write `mut` before it", name)
-                } else {
-                    "unexpected `mut` marker on an argument".to_string()
-                };
-                self.err("E0504", a.value.span, msg);
+            let Some((arg, t)) = self.unsafe_std_arg(f, a, p, &name, &tys) else {
                 return Some(error_expr(loc));
+            };
+            tys.push(t);
+            out.push(arg);
+        }
+        let Some(ret) = self.unsafe_std_ret(f, path, &tys, args) else {
+            return Some(error_expr(loc));
+        };
+        Some(ir::Expr { kind: ir::ExprKind::Intrinsic(f, out), ty: ret, loc })
+    }
+
+    /// `std.mem.take_out`, written in the library; any other unknown
+    /// `std.ptr`/`std.mem` name is E0305. None if `path` is not in them.
+    fn other_std_path(&mut self, path: &[&str], args: &[ast::Arg], span: Span) -> Option<ir::Expr> {
+        match path {
+            ["std", "mem", "take_out"] => {
+                let f = self.g.lang_fn(Lang::MemTakeOut)?;
+                Some(self.user_call_known(f, &[], None, args, span))
             }
-            let arg_loc = self.loc(a.value.span);
-            match p {
-                P::Place | P::Mut => {
-                    let r = if wants_mut {
-                        self.mutable_place_code(&a.value, "pass as `mut`", "E0503")
-                    } else if self.is_place_expr(&a.value) {
-                        self.place(&a.value)
-                    } else {
-                        self.expr(&a.value);
-                        self.err(
-                            "E0503",
-                            a.value.span,
-                            "`std.ptr.addr_of` needs a place (a variable, field or element)",
-                        );
-                        None
-                    };
-                    let Some((pl, t)) = r else { return Some(error_expr(loc)) };
-                    tys.push(t);
-                    out.push(CallArg::Mut(pl, arg_loc));
-                }
-                P::Ptr => {
-                    let v = self.expr(&a.value);
-                    if self.ptr_parts(v.ty).is_none() {
-                        if self.resolve(v.ty) != Ty::Error {
-                            let msg = format!("expected a raw pointer, found `{}`", self.show(v.ty));
-                            self.err("E0401", a.value.span, msg);
-                        }
-                        return Some(error_expr(loc));
+            ["std", "ptr" | "mem", ..] => {
+                let msg = format!("`{}` is not in stage0's standard library", path.join("."));
+                self.err("E0305", span, msg);
+                self.skip_args(Some(args));
+                Some(error_expr(self.loc(span)))
+            }
+            _ => None,
+        }
+    }
+
+    /// One argument of a `std.ptr`/`std.mem` function, checked against
+    /// its kind of parameter; `tys` holds the earlier arguments' types.
+    fn unsafe_std_arg(
+        &mut self,
+        f: In,
+        a: &ast::Arg,
+        p: &P,
+        name: &str,
+        tys: &[Ty],
+    ) -> Option<(CallArg, Ty)> {
+        let wants_mut = matches!(p, P::Mut);
+        if (a.mode == ParamMode::Mut) != wants_mut {
+            let msg = if wants_mut {
+                format!("`{}` modifies this argument: write `mut` before it", name)
+            } else {
+                "unexpected `mut` marker on an argument".to_string()
+            };
+            self.err("E0504", a.value.span, msg);
+            return None;
+        }
+        let arg_loc = self.loc(a.value.span);
+        match p {
+            P::Place | P::Mut => {
+                let r = if wants_mut {
+                    self.mutable_place_code(&a.value, "pass as `mut`", "E0503")
+                } else if self.is_place_expr(&a.value) {
+                    self.place(&a.value)
+                } else {
+                    self.expr(&a.value);
+                    self.err(
+                        "E0503",
+                        a.value.span,
+                        "`std.ptr.addr_of` needs a place (a variable, field or element)",
+                    );
+                    None
+                };
+                let (pl, t) = r?;
+                Some((CallArg::Mut(pl, arg_loc), t))
+            }
+            P::Ptr => {
+                let v = self.expr(&a.value);
+                if self.ptr_parts(v.ty).is_none() {
+                    if self.resolve(v.ty) != Ty::Error {
+                        let msg = format!("expected a raw pointer, found `{}`", self.show(v.ty));
+                        self.err("E0401", a.value.span, msg);
                     }
-                    tys.push(v.ty);
-                    out.push(CallArg::Borrow(v));
+                    return None;
                 }
-                P::Val(t) => {
-                    let v = self.expr_hint(&a.value, *t);
-                    let v = match t {
-                        Some(t) => {
-                            let (v, ok) = self.coerce_expr(v, *t, a.value.span, "expected");
-                            if !ok {
-                                return Some(error_expr(loc));
-                            }
-                            v
-                        }
-                        None => v,
-                    };
-                    tys.push(v.ty);
-                    out.push(CallArg::Borrow(v));
-                }
-                P::Take => {
-                    // The expected type is the pointee or the place's type.
-                    let hint = match f {
-                        In::PtrWrite => self.ptr_parts(tys[0]).map(|(t, _)| t),
-                        In::MemReplace => Some(tys[0]),
-                        _ => None,
-                    };
-                    let v = self.expr_hint(&a.value, hint);
-                    let v = match hint {
-                        Some(t) => {
-                            let (v, ok) = self.coerce_expr(v, t, a.value.span, "expected");
-                            if !ok {
-                                return Some(error_expr(loc));
-                            }
-                            v
-                        }
-                        None => v,
-                    };
-                    tys.push(v.ty);
-                    out.push(CallArg::Take(v));
-                }
+                let t = v.ty;
+                Some((CallArg::Borrow(v), t))
+            }
+            P::Val(t) => {
+                let v = self.typed_arg(a, *t)?;
+                let t = v.ty;
+                Some((CallArg::Borrow(v), t))
+            }
+            P::Take => {
+                // The expected type is the pointee or the place's type.
+                let hint = match f {
+                    In::PtrWrite => self.ptr_parts(tys[0]).map(|(t, _)| t),
+                    In::MemReplace => Some(tys[0]),
+                    _ => None,
+                };
+                let v = self.typed_arg(a, hint)?;
+                let t = v.ty;
+                Some((CallArg::Take(v), t))
             }
         }
-        let ret = match f {
+    }
+
+    /// An argument checked against `want`, if given (E0401 if it does not
+    /// fit).
+    fn typed_arg(&mut self, a: &ast::Arg, want: Option<Ty>) -> Option<ir::Expr> {
+        let v = self.expr_hint(&a.value, want);
+        let Some(t) = want else { return Some(v) };
+        let (v, ok) = self.coerce_expr(v, t, a.value.span, "expected");
+        ok.then_some(v)
+    }
+
+    /// The result type of a `std.ptr`/`std.mem` function, given its
+    /// arguments' types; None (reported) if they do not fit.
+    fn unsafe_std_ret(&mut self, f: In, path: &[&str], tys: &[Ty], args: &[ast::Arg]) -> Option<Ty> {
+        let name = path.join(".");
+        Some(match f {
             In::PtrRead => self.ptr_parts(tys[0]).unwrap().0,
             In::PtrWrite => {
                 let (_, m) = self.ptr_parts(tys[0]).unwrap();
                 if !m {
                     self.err("E0401", args[0].value.span, "`std.ptr.write` needs a `*mut T` pointer");
-                    return Some(error_expr(loc));
+                    return None;
                 }
                 Ty::Unit
             }
@@ -406,7 +411,7 @@ impl FnChecker<'_, '_> {
                 let (b, m) = self.ptr_parts(tys[1]).unwrap();
                 if !m {
                     self.err("E0401", args[1].value.span, "the destination must be a `*mut T` pointer");
-                    return Some(error_expr(loc));
+                    return None;
                 }
                 if !self.unify(a, b) {
                     let msg = format!(
@@ -415,7 +420,7 @@ impl FnChecker<'_, '_> {
                         self.show(b)
                     );
                     self.err("E0401", args[1].value.span, msg);
-                    return Some(error_expr(loc));
+                    return None;
                 }
                 Ty::Unit
             }
@@ -431,7 +436,7 @@ impl FnChecker<'_, '_> {
                         self.show(tys[1])
                     );
                     self.err("E0401", args[1].value.span, msg);
-                    return Some(error_expr(loc));
+                    return None;
                 }
                 Ty::Unit
             }
@@ -441,7 +446,7 @@ impl FnChecker<'_, '_> {
                 if !m {
                     let msg = format!("`{}` needs a `*mut T` pointer", name);
                     self.err("E0401", args[0].value.span, msg);
-                    return Some(error_expr(loc));
+                    return None;
                 }
                 if f == In::MemFree {
                     Ty::Unit
@@ -450,8 +455,7 @@ impl FnChecker<'_, '_> {
                 }
             }
             _ => Ty::Unit,
-        };
-        Some(ir::Expr { kind: ir::ExprKind::Intrinsic(f, out), ty: ret, loc })
+        })
     }
 
     /// Foreign function signatures use FFI-safe types only (E0910).
@@ -657,4 +661,25 @@ fn mode_kw(m: ParamMode) -> &'static str {
         ParamMode::Mut => "mut",
         ParamMode::Take => "take",
     }
+}
+
+/// The intrinsic, parameter kinds and unsafety of a `std.ptr`/`std.mem`
+/// function ([unsafe.ptr], [mem.manual]).
+fn unsafe_std_sig(path: &[&str]) -> Option<(In, Vec<P>, bool)> {
+    Some(match path {
+        ["std", "ptr", "read"] => (In::PtrRead, vec![P::Ptr], true),
+        ["std", "ptr", "write"] => (In::PtrWrite, vec![P::Ptr, P::Take], true),
+        ["std", "ptr", "copy_overlapping"] => (In::PtrCopy, vec![P::Ptr, P::Ptr, P::Val(Some(USIZE))], true),
+        ["std", "ptr", "copy_nonoverlapping"] => {
+            (In::PtrCopyNonoverlapping, vec![P::Ptr, P::Ptr, P::Val(Some(USIZE))], true)
+        }
+        ["std", "ptr", "addr_of"] => (In::PtrAddrOf, vec![P::Place], false),
+        ["std", "ptr", "addr_of_mut"] => (In::PtrAddrOf, vec![P::Mut], false),
+        ["std", "mem", "swap"] => (In::MemSwap, vec![P::Mut, P::Mut], false),
+        ["std", "mem", "replace"] => (In::MemReplace, vec![P::Mut, P::Take], false),
+        ["std", "mem", "forget"] => (In::MemForget, vec![P::Take], false),
+        ["std", "mem", "realloc"] => (In::MemRealloc, vec![P::Ptr, P::Val(Some(USIZE))], true),
+        ["std", "mem", "free"] => (In::MemFree, vec![P::Ptr], true),
+        _ => return None,
+    })
 }
