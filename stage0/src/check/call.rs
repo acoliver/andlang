@@ -267,7 +267,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         ir::Expr { kind: ir::ExprKind::Block(ir::Block { stmts, tail: Some(Box::new(e)), ty }), ty, loc }
     }
 
-    #[allow(clippy::cognitive_complexity, clippy::too_many_lines)] // size debt: split this function
     pub(super) fn method_call_inner(
         &mut self,
         base: &ast::Expr,
@@ -282,69 +281,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             return self.assoc_call(t, name, args, span);
         }
         // `Ord.cmp(a, b)`: a trait method by path.
-        if let A::Name(id) = &base.kind {
-            if self.lookup(&id.name).is_none() {
-                if let Some(Item::Trait(tid)) = self.g.items.get(&id.name).copied() {
-                    return self.trait_path_call(tid, name, args, span);
-                }
-            }
+        if let Some(tid) = self.trait_named(base) {
+            return self.trait_path_call(tid, name, args, span);
         }
-        let recv = if self.is_place_expr(base) {
-            match self.place(base) {
-                Some((p, t)) => Recv::Place(p, t),
-                None => {
-                    for a in args {
-                        self.expr(&a.value);
-                    }
-                    return error_expr(loc);
-                }
-            }
-        } else if self.mut_index_root(base) {
-            // `arena[id].name.push_str(s)`: the element through `index_mut`.
-            let saved = self.assign_lets.replace(Vec::new());
-            let r = self.place(base);
-            let lets = std::mem::replace(&mut self.assign_lets, saved).unwrap();
-            self.recv_let.extend(lets);
-            match r {
-                Some((p, t)) => Recv::Place(p, t),
-                None => {
-                    self.skip_args(Some(args));
-                    return error_expr(loc);
-                }
-            }
-        } else {
-            Recv::Value(self.expr(base))
+        let Some(recv) = self.receiver(base) else {
+            self.skip_args(Some(args));
+            return error_expr(loc);
         };
-        // Methods of a borrowed value ([expr.method]).
-        let recv = match recv {
-            Recv::Place(mut p, mut t) if matches!(self.resolve(t), Ty::Ref(_)) => {
-                while let Some(Ty::Ref(r)) = Some(self.resolve(t)) {
-                    p.path.push(ir::Proj::Deref);
-                    t = self.g.refs[r as usize].0;
-                }
-                Recv::Place(p, t)
-            }
-            // A `mut ref` result can receive a `mut self` call: it is held
-            // in a hidden local whose target is the receiver place.
-            Recv::Value(v)
-                if matches!(self.resolve(v.ty), Ty::Ref(r) if self.g.refs[r as usize].1
-                    && !matches!(self.resolve(self.g.refs[r as usize].0), Ty::Ref(_))) =>
-            {
-                let Ty::Ref(r) = self.resolve(v.ty) else { unreachable!() };
-                let inner = self.g.refs[r as usize].0;
-                let (tmp, stmt) = self.hold(v, base.span);
-                self.recv_let.push(stmt);
-                Recv::Place(ir::Place { root: ir::Root::Local(tmp), path: vec![ir::Proj::Deref] }, inner)
-            }
-            Recv::Value(v) if matches!(self.resolve(v.ty), Ty::Ref(_)) => {
-                let mut v = v;
-                while matches!(self.resolve(v.ty), Ty::Ref(_)) {
-                    v = self.deref_value(v);
-                }
-                Recv::Value(v)
-            }
-            r => r,
-        };
+        let recv = self.through_borrows(recv, base);
         let mut slot = Some(recv);
         if let Some(e) = self.std_method(&mut slot, base, name, args, span) {
             return e;
@@ -378,43 +322,116 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 return error_expr(self.loc(span));
             }
         }
-        if matches!(self.resolve(rt), Ty::Float(_)) || self.class_of(rt) == Some(Class::Float) {
-            let v = match recv {
-                Recv::Place(p, _) => {
-                    let rloc = self.loc(base.span);
-                    self.place_expr(&p, rloc)
+        let mut slot = Some(recv);
+        if let Some(e) = self.builtin_receiver_call(&mut slot, rt, base, name, args, span) {
+            return e;
+        }
+        let recv = slot.unwrap();
+        let known = self.receiver_binds(rt, name);
+        let Some(idx) = self.user_method(rt, name) else {
+            self.skip_args(Some(args));
+            return error_expr(loc);
+        };
+        self.method_with(idx, known, recv, base, name, args, span)
+    }
+
+    /// The trait a call's base names (`Ord` in `Ord.cmp(a, b)`), unless a
+    /// local shadows it.
+    fn trait_named(&self, base: &ast::Expr) -> Option<u32> {
+        let A::Name(id) = &base.kind else { return None };
+        if self.lookup(&id.name).is_some() {
+            return None;
+        }
+        match self.g.items.get(&id.name).copied() {
+            Some(Item::Trait(tid)) => Some(tid),
+            _ => None,
+        }
+    }
+
+    /// The receiver of a method call: a place, an element reached through
+    /// `index_mut`, or a value. None (reported) if the place is invalid.
+    fn receiver(&mut self, base: &ast::Expr) -> Option<Recv> {
+        if self.is_place_expr(base) {
+            self.place(base).map(|(p, t)| Recv::Place(p, t))
+        } else if self.mut_index_root(base) {
+            // `arena[id].name.push_str(s)`: the element through `index_mut`.
+            let saved = self.assign_lets.replace(Vec::new());
+            let r = self.place(base);
+            let lets = std::mem::replace(&mut self.assign_lets, saved).unwrap();
+            self.recv_let.extend(lets);
+            r.map(|(p, t)| Recv::Place(p, t))
+        } else {
+            Some(Recv::Value(self.expr(base)))
+        }
+    }
+
+    /// Methods of a borrowed value act on what it borrows ([expr.method]).
+    fn through_borrows(&mut self, recv: Recv, base: &ast::Expr) -> Recv {
+        match recv {
+            Recv::Place(mut p, mut t) if matches!(self.resolve(t), Ty::Ref(_)) => {
+                while let Some(Ty::Ref(r)) = Some(self.resolve(t)) {
+                    p.path.push(ir::Proj::Deref);
+                    t = self.g.refs[r as usize].0;
                 }
-                Recv::Value(v) => v,
-            };
-            return self.float_call(v, name, args, span);
+                Recv::Place(p, t)
+            }
+            // A `mut ref` result can receive a `mut self` call: it is held
+            // in a hidden local whose target is the receiver place.
+            Recv::Value(v)
+                if matches!(self.resolve(v.ty), Ty::Ref(r) if self.g.refs[r as usize].1
+                    && !matches!(self.resolve(self.g.refs[r as usize].0), Ty::Ref(_))) =>
+            {
+                let Ty::Ref(r) = self.resolve(v.ty) else { unreachable!() };
+                let inner = self.g.refs[r as usize].0;
+                let (tmp, stmt) = self.hold(v, base.span);
+                self.recv_let.push(stmt);
+                Recv::Place(ir::Place { root: ir::Root::Local(tmp), path: vec![ir::Proj::Deref] }, inner)
+            }
+            Recv::Value(v) if matches!(self.resolve(v.ty), Ty::Ref(_)) => {
+                let mut v = v;
+                while matches!(self.resolve(v.ty), Ty::Ref(_)) {
+                    v = self.deref_value(v);
+                }
+                Recv::Value(v)
+            }
+            r => r,
+        }
+    }
+
+    /// Methods the compiler provides for floats, `str` and the prelude's
+    /// `Option`/`Result`. For any other type, None, leaving the receiver
+    /// in `slot`.
+    fn builtin_receiver_call(
+        &mut self,
+        slot: &mut Option<Recv>,
+        rt: Ty,
+        base: &ast::Expr,
+        name: &ast::Ident,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> Option<ir::Expr> {
+        if matches!(self.resolve(rt), Ty::Float(_)) || self.class_of(rt) == Some(Class::Float) {
+            let v = self.recv_value(slot.take().unwrap(), base);
+            return Some(self.float_call(v, name, args, span));
         }
         if self.resolve(rt) == Ty::Str {
-            let v = match recv {
-                Recv::Place(p, _) => {
-                    let rloc = self.loc(base.span);
-                    self.place_expr(&p, rloc)
-                }
-                Recv::Value(v) => v,
-            };
-            return self.str_call(v, name, args, span);
+            let v = self.recv_value(slot.take().unwrap(), base);
+            return Some(self.str_call(v, name, args, span));
         }
         if name.name == "take_out" && matches!(self.generic_of(rt), Some((_, ir::Generic::Option, _))) {
-            return self.option_take_out(base, args, span);
+            return Some(self.option_take_out(base, args, span));
         }
         if self.generic_of(rt).is_some() {
-            let v = match recv {
-                Recv::Place(p, _) => {
-                    let rloc = self.loc(base.span);
-                    self.place_expr(&p, rloc)
-                }
-                Recv::Value(v) => v,
-            };
-            return self.prelude_method(v, name, args, span);
+            let v = self.recv_value(slot.take().unwrap(), base);
+            return Some(self.prelude_method(v, name, args, span));
         }
-        // A method of a generic type: the receiver's type arguments bind
-        // the impl's parameters.
+        None
+    }
+
+    /// For a method of a generic type: the impl's parameters the
+    /// receiver's type arguments bind.
+    fn receiver_binds(&mut self, rt: Ty, name: &ast::Ident) -> Vec<(u32, Ty)> {
         let rt_r = self.resolve(rt);
-        let mut known = Vec::new();
         if let Some((_, args_)) = self.g.nominal_args(rt_r).or_else(|| match rt_r {
             Ty::Slice(_) => Some((rt_r, Vec::new())),
             _ => None,
@@ -425,91 +442,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     let mut binds = Vec::new();
                     let gens = self.g.fns[f].generics.clone();
                     self.g.match_ty(owner, rt_r, &gens, &mut binds);
-                    known = binds;
+                    return binds;
                 }
                 let _ = args_;
             }
         }
-        let method = match self.g.nominal_template(self.resolve(rt)) {
+        Vec::new()
+    }
+
+    /// The inherent method `name` of `rt`'s type, or None (reported).
+    fn user_method(&mut self, rt: Ty, name: &ast::Ident) -> Option<usize> {
+        match self.g.nominal_template(self.resolve(rt)) {
             Ty::Error => None,
-            Ty::Enum(eid) => {
-                let tname = self.show(rt);
-                match self.g.enums[eid as usize].methods.get(&name.name).copied() {
-                    Some(idx) if self.g.sigs[idx].has_self => Some(idx),
-                    Some(_) => {
-                        self.push(
-                            Diagnostic::error(
-                                "E0403",
-                                name.span,
-                                format!(
-                                    "`{}` is an associated function of `{}`, not a method",
-                                    name.name, tname
-                                ),
-                            )
-                            .with_help(format!("call it as `{}.{}(...)`", tname, name.name)),
-                        );
-                        None
-                    }
-                    None if name.name == "drop" && self.has_drop_impl(rt) => {
-                        self.push(
-                            Diagnostic::error(
-                                "E0403",
-                                name.span,
-                                format!("`drop` of `{}` cannot be called directly", tname),
-                            )
-                            .with_help("the compiler calls `drop` when the value is destroyed ([own.drop])"),
-                        );
-                        None
-                    }
-                    None => {
-                        self.err("E0403", name.span, format!("`{}` has no method `{}`", tname, name.name));
-                        None
-                    }
-                }
-            }
-            Ty::Struct(sid) => {
-                let info = &self.g.structs[sid as usize];
-                let tname = info.decl.name.name.clone();
-                match info.methods.get(&name.name) {
-                    Some(&idx) if self.g.sigs[idx].has_self => Some(idx),
-                    Some(_) => {
-                        self.push(
-                            Diagnostic::error(
-                                "E0403",
-                                name.span,
-                                format!(
-                                    "`{}` is an associated function of `{}`, not a method",
-                                    name.name, tname
-                                ),
-                            )
-                            .with_help(format!("call it as `{}.{}(...)`", tname, name.name)),
-                        );
-                        None
-                    }
-                    None => {
-                        let mut d = Diagnostic::error(
-                            "E0403",
-                            name.span,
-                            format!("`{}` has no method `{}`", tname, name.name),
-                        );
-                        if info.fields.iter().any(|f| f.name == name.name) {
-                            d = d.with_help(format!(
-                                "`{}` is a field; read it without parentheses",
-                                name.name
-                            ));
-                        } else if name.name == "drop" && info.drop_fn.is_some() {
-                            d = Diagnostic::error(
-                                "E0403",
-                                name.span,
-                                format!("`drop` of `{}` cannot be called directly", tname),
-                            )
-                            .with_help("the compiler calls `drop` when the value is destroyed ([own.drop])");
-                        }
-                        self.push(d);
-                        None
-                    }
-                }
-            }
+            Ty::Enum(eid) => self.enum_method(eid, rt, name),
+            Ty::Struct(sid) => self.struct_method(sid, name),
             Ty::Slice(_) if self.g.slice_methods.contains_key(&name.name) => {
                 Some(self.g.slice_methods[&name.name])
             }
@@ -518,14 +464,82 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.err("E0403", name.span, msg);
                 None
             }
-        };
-        let Some(idx) = method else {
-            for a in args {
-                self.expr(&a.value);
+        }
+    }
+
+    /// A method of enum `eid` (E0403 if there is none, or it is an
+    /// associated function or `drop`).
+    fn enum_method(&mut self, eid: u32, rt: Ty, name: &ast::Ident) -> Option<usize> {
+        let tname = self.show(rt);
+        match self.g.enums[eid as usize].methods.get(&name.name).copied() {
+            Some(idx) if self.g.sigs[idx].has_self => Some(idx),
+            Some(_) => {
+                self.push(
+                    Diagnostic::error(
+                        "E0403",
+                        name.span,
+                        format!("`{}` is an associated function of `{}`, not a method", name.name, tname),
+                    )
+                    .with_help(format!("call it as `{}.{}(...)`", tname, name.name)),
+                );
+                None
             }
-            return error_expr(loc);
-        };
-        self.method_with(idx, known, recv, base, name, args, span)
+            None if name.name == "drop" && self.has_drop_impl(rt) => {
+                self.push(
+                    Diagnostic::error(
+                        "E0403",
+                        name.span,
+                        format!("`drop` of `{}` cannot be called directly", tname),
+                    )
+                    .with_help("the compiler calls `drop` when the value is destroyed ([own.drop])"),
+                );
+                None
+            }
+            None => {
+                self.err("E0403", name.span, format!("`{}` has no method `{}`", tname, name.name));
+                None
+            }
+        }
+    }
+
+    /// A method of struct `sid` (E0403 if there is none, or it is an
+    /// associated function, a field or `drop`).
+    fn struct_method(&mut self, sid: u32, name: &ast::Ident) -> Option<usize> {
+        let info = &self.g.structs[sid as usize];
+        let tname = info.decl.name.name.clone();
+        match info.methods.get(&name.name) {
+            Some(&idx) if self.g.sigs[idx].has_self => Some(idx),
+            Some(_) => {
+                self.push(
+                    Diagnostic::error(
+                        "E0403",
+                        name.span,
+                        format!("`{}` is an associated function of `{}`, not a method", name.name, tname),
+                    )
+                    .with_help(format!("call it as `{}.{}(...)`", tname, name.name)),
+                );
+                None
+            }
+            None => {
+                let mut d = Diagnostic::error(
+                    "E0403",
+                    name.span,
+                    format!("`{}` has no method `{}`", tname, name.name),
+                );
+                if info.fields.iter().any(|f| f.name == name.name) {
+                    d = d.with_help(format!("`{}` is a field; read it without parentheses", name.name));
+                } else if name.name == "drop" && info.drop_fn.is_some() {
+                    d = Diagnostic::error(
+                        "E0403",
+                        name.span,
+                        format!("`drop` of `{}` cannot be called directly", tname),
+                    )
+                    .with_help("the compiler calls `drop` when the value is destroyed ([own.drop])");
+                }
+                self.push(d);
+                None
+            }
+        }
     }
 
     /// Calls method `idx` on the receiver; `known` are the generic
