@@ -346,6 +346,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Skips whitespace and comments; returns true if a line break was seen.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn skip_trivia(&mut self) -> bool {
         let mut nl = false;
         loop {
@@ -822,6 +823,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Plain and C strings: escapes, `{{`/`}}`, interpolation.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn quoted_string(&mut self, start: usize, kind: StrKind) -> TokenKind {
         self.bump(); // "
         let mut parts = Vec::new();
@@ -931,6 +933,7 @@ impl<'a> Lexer<'a> {
     /// `"""` multi-line strings: the opening `"""` must end its line; the
     /// first and last line breaks are removed and so is the common leading
     /// indentation of the non-blank lines ([lex.literal.string]).
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn multiline_string(&mut self, start: usize) -> TokenKind {
         self.pos += 3;
         let after_open = self.pos;

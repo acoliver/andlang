@@ -1181,6 +1181,7 @@ fn stmt_exprs_mention(s: &Stmt, place: &Place) -> bool {
 /// only need to visit every expression use these instead of matching
 /// every kind.
 impl Expr {
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub fn for_each_child(&self, f: &mut dyn FnMut(&Expr)) {
         use ExprKind as K;
         match &self.kind {
@@ -1273,6 +1274,7 @@ impl Expr {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub fn for_each_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
         use ExprKind as K;
         match &mut self.kind {

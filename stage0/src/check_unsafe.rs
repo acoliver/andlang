@@ -97,6 +97,7 @@ impl FnChecker<'_, '_> {
     /// Coercions of pointer values: `*mut T` to `*T`, and the value a raw
     /// pointer points to (`*p.add(i)`) where a borrow of it is expected.
     /// Returns the expression and whether it was converted.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn coerce_pointer(&mut self, e: ir::Expr, expected: Ty, span: Span) -> (ir::Expr, bool) {
         let et = self.resolve(expected);
         if let (Some((a, true)), Ty::Ptr(r)) = (self.ptr_parts(e.ty), et) {
@@ -256,6 +257,7 @@ impl FnChecker<'_, '_> {
     }
 
     /// The other `std.ptr` and `std.mem` functions.
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     pub(super) fn std_unsafe_path(
         &mut self,
         path: &[&str],
@@ -515,6 +517,7 @@ impl FnChecker<'_, '_> {
     /// An iterator is iterated directly; `mut` uses `iter_mut` and `take`
     /// `into_iter`. `coll.enumerate()` also counts the elements.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn protocol_for(
         &mut self,
         label: &Option<ast::Ident>,

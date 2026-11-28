@@ -16,3 +16,11 @@ path = "src/main.rs"
 [lib]
 name = "stage0"
 path = "src/lib.rs"
+
+# Size and complexity gate (thresholds in /clippy.toml). CI runs clippy with
+# `-D warnings`. Existing offenders carry `#[allow(...)] // size debt`;
+# tests/size_limits.rs keeps their number and the file sizes from growing.
+[lints.clippy]
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+excessive_nesting = "warn"

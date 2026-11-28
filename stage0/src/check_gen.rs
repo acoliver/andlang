@@ -169,6 +169,7 @@ impl<'a> Globals<'a> {
     }
 
     /// `Ord`, `PartialEq[T]`: a trait reference.
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn resolve_bound(&mut self, t: &ast::TypeExpr) -> Option<Bound> {
         let (path, args, span) = match t {
             ast::TypeExpr::Path(p, s) => (p, &[][..], *s),
@@ -685,6 +686,7 @@ impl<'a> Globals<'a> {
     }
 
     /// The impl of `b`'s trait for `t` with `b`'s declared arguments.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn find_impl_declared(&mut self, t: Ty, b: &Bound) -> Option<(usize, Vec<(u32, Ty)>)> {
         let declared = self.traits[b.trait_id as usize].declared;
         for i in 0..self.impls.len() {
@@ -726,6 +728,7 @@ impl<'a> Globals<'a> {
 impl<'a> Globals<'a> {
     /// Trait bounds of `Self` and supertraits, and the trait methods as
     /// functions generic over `Self` ([trait.decl]).
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn register_traits(&mut self) {
         for tid in 0..self.traits.len() {
             self.set_view(self.is_std(self.traits[tid].decl.name.span));
@@ -1391,6 +1394,7 @@ impl<'a> Globals<'a> {
 impl<'g, 'a> FnChecker<'g, 'a> {
     /// The bounds of generic function `f`'s parameters hold for `tys`
     /// (E0703 otherwise, [trait.impl]).
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn check_call_bounds(&mut self, f: usize, tys: &[Ty], span: Span) -> bool {
         let generics = self.g.fns[f].generics.clone();
         let map: Vec<(u32, Ty)> = generics.iter().copied().zip(tys.iter().copied()).collect();
@@ -1433,6 +1437,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// of the argument types' impls (`I.Item` for `I = Counter` is
     /// `Counter`'s `Item`): unified as soon as the arguments are known, so
     /// the result type is known too.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn unify_assoc_args(&mut self, f: usize, tys: &[Ty]) {
         let generics = self.g.fns[f].generics.clone();
         let map: Vec<(u32, Ty)> = generics.iter().copied().zip(tys.iter().copied()).collect();
@@ -1491,6 +1496,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// type. Returns the trait method (generic over `Self`) and the known
     /// generic arguments (`Self` and the trait's parameters).
     /// `span`: where to report an ambiguity (E0720); None only probes.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn trait_method(
         &mut self,
         rt: Ty,
@@ -1883,6 +1889,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 impl<'a> Globals<'a> {
     /// The rules of `@derive` that need resolved types ([trait.derive]):
     /// the trait must be derivable and every field must implement it.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn check_derives(&mut self) {
         let mut work: Vec<(Ty, Vec<ast::Ident>)> = Vec::new();
         for (i, s) in self.structs.iter().enumerate() {

@@ -21,8 +21,10 @@ jobs:
         run: rustup show && cc --version
       - name: Format
         run: cargo fmt --check
-      - name: Clippy
+      - name: Clippy (including the function size and complexity limits in clippy.toml)
         run: cargo clippy --all-targets -- -D warnings
+      - name: File size limits and size-exemption ratchet
+        run: cargo test --test size_limits
       - name: Build
         run: cargo build
       - name: Tests (unit, conformance, determinism, syntax corpus)

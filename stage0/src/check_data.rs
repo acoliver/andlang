@@ -147,6 +147,7 @@ impl FnChecker<'_, '_> {
 
     /// `e` used where `expected` is required: also accepts a `String` where
     /// a `str` is expected, by borrowing it ([types.conv]).
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     pub(super) fn coerce_expr(
         &mut self,
         e: ir::Expr,
@@ -845,6 +846,7 @@ impl FnChecker<'_, '_> {
 
     /// The source of a `for` loop that is not a range: (source, element
     /// type, whether the variable borrows the element).
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn iter_source(&mut self, e: &ast::Expr, mode: ParamMode) -> Option<Src> {
         if mode == ParamMode::Take {
             // `for x in take coll`: the collection is moved into the loop
@@ -1030,6 +1032,7 @@ impl FnChecker<'_, '_> {
 
     /// `String.new()`, `String.from(s)`, `String.with_capacity(n)`,
     /// `Box.new(v)`, `Box.into_inner(b)`, `char.from_u32(v)`.
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn std_path_call(&mut self, path: &[&str], args: &[ast::Arg], span: Span) -> Option<ir::Expr> {
         if path.first() == Some(&"std") && self.lookup("std").is_none() {
             if let Some(e) = self.std_unsafe_path(path, args, span) {
@@ -1134,6 +1137,7 @@ impl FnChecker<'_, '_> {
 
     /// Methods of the standard types on a receiver of type `rt`. None if
     /// `name` is not one of them (the caller reports it or tries others).
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     pub(super) fn std_method(
         &mut self,
         recv: &mut Option<Recv>,
@@ -1394,6 +1398,7 @@ impl FnChecker<'_, '_> {
 
     /// Checks the arguments of a built-in method and builds the call.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn finish_intrinsic(
         &mut self,
         recv: Recv,

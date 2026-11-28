@@ -274,6 +274,7 @@ impl Analyzer<'_> {
     /// A use of `place`: consumed (moved if not copy) or only read.
     /// `explicit` is `take place`, which moves even copy values. Returns
     /// whether the use moved the value.
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn use_place(&mut self, place: &Place, span: Span, consume: bool, explicit: bool, s: &mut State) -> bool {
         let Some(st) = s else { return false };
         let ty = self.p.place_ty(self.f, place);
@@ -636,6 +637,7 @@ impl Analyzer<'_> {
         }
     }
 
+    #[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn expr_kind(&mut self, e: &mut Expr, s: &mut State, consume: bool) {
         let span = e.loc.span;
         let ety = e.ty;
@@ -968,6 +970,7 @@ impl Analyzer<'_> {
 
     /// Initializes the bindings of `pat`, which matches `src` (a place) or
     /// a temporary.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn bind(&mut self, pat: &Pat, src: Option<&Place>, moves: bool, s: &mut State) {
         let mut binds = Vec::new();
         pat_binds(pat, &mut Vec::new(), &mut binds);

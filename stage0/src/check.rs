@@ -27,6 +27,7 @@ mod gen;
 mod unsafe_;
 use gen::{ImplInfo, ParamInfo, TraitInfo};
 
+#[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
 pub fn check(
     file: &ast::File,
     src: &SourceFile,
@@ -937,6 +938,7 @@ impl<'a> Globals<'a> {
         }
     }
 
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn resolve_enum_inner(&mut self, eid: usize) {
         let decl = self.enums[eid].decl.unwrap();
         let self_ty = Some(Ty::Enum(eid as u32));
@@ -1348,6 +1350,7 @@ impl<'a> Globals<'a> {
         children.into_iter().any(|c| c == target || self.contains(c, target, seen))
     }
 
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn resolve_type(&mut self, t: &ast::TypeExpr, self_ty: Option<Ty>) -> Ty {
         match t {
             ast::TypeExpr::Unit(_) => Ty::Unit,
@@ -2242,6 +2245,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<ir::Stmt>) {
         match s {
             // The value of an expression statement is discarded.
@@ -2335,6 +2339,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     /// Resolves a place expression: a name with a path of fields. Returns
     /// the IR place and its type, or None (reported) if it is not a place.
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn place(&mut self, e: &ast::Expr) -> Option<(ir::Place, Ty)> {
         match &e.kind {
             A::Paren(inner) => self.place(inner),
@@ -2509,6 +2514,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         )
     }
 
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn mutable_place_code(
         &mut self,
         e: &ast::Expr,
@@ -2643,6 +2649,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     // ----------------------------------------------------------- expressions
 
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn expr(&mut self, e: &ast::Expr) -> ir::Expr {
         let loc = self.loc(e.span);
         match &e.kind {
@@ -3236,6 +3243,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// `Name { field: value, shorthand, ..base }` ([items.struct]).
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn struct_lit(
         &mut self,
         path: &[ast::Ident],
@@ -3562,6 +3570,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     /// Type rules of binary operators ([expr.op], [types.int],
     /// [types.float]). Returns the result type.
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn binary_types(&mut self, op: BinOp, l: Ty, r: Ty, op_span: Span) -> Ty {
         let (rl, rr) = (self.resolve(l), self.resolve(r));
         let never = |t: Ty| t == Ty::Never;
@@ -3687,6 +3696,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn cast(&mut self, kind: CastKind, inner: &ast::Expr, target: &ast::TypeExpr, span: Span) -> ir::Expr {
         let loc = self.loc(span);
         let mut v = self.expr(inner);
@@ -3887,6 +3897,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         ir::Expr { kind: ir::ExprKind::If(Box::new(c), then_b, Some(else_b)), ty, loc }
     }
 
+    #[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn call(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
         let loc = self.loc(span);
         if let Some(e) = self.std_generic_call(callee, args, span) {
@@ -4150,6 +4161,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         ir::Expr { kind: ir::ExprKind::Block(ir::Block { stmts, tail: Some(Box::new(e)), ty }), ty, loc }
     }
 
+    #[allow(clippy::cognitive_complexity, clippy::too_many_lines)] // size debt: split this function
     fn method_call_inner(
         &mut self,
         base: &ast::Expr,
@@ -4414,6 +4426,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// Calls method `idx` on the receiver; `known` are the generic
     /// arguments the receiver's type determines.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn method_with(
         &mut self,
         idx: usize,
@@ -4719,6 +4732,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// Checks the explicit arguments of a call against `explicit` (after
     /// any receiver already in `out`), including exclusivity within the
     /// call ([own.excl]). Returns false if an error was reported.
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn call_args(
         &mut self,
         name: &str,
@@ -5086,6 +5100,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// A value of variant `v` of enum `eid`; `args` is None when the variant
     /// is named without a call (`Color.Red`). Payload fields are given in
     /// order, or all by name ([items.enum]).
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn variant_value(&mut self, eid: u32, v: u32, args: Option<&[ast::Arg]>, span: Span) -> ir::Expr {
         let loc = self.loc(span);
         let vname = self.variant_name(eid, v);
@@ -5419,6 +5434,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// Field patterns of a variant or struct pattern against the declared
     /// fields (`(name, type)`). Fields not mentioned need `..` (E0813).
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn field_pats(
         &mut self,
         what: &str,
@@ -5518,6 +5534,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         out
     }
 
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn pat_inner(
         &mut self,
         p: &ast::Pat,
@@ -5757,6 +5774,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn variant_pat(
         &mut self,
         path: &[ast::Ident],
@@ -6014,6 +6032,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn match_expr(
         &mut self,
         scrut: &ast::Expr,
@@ -6283,6 +6302,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// Methods of `Option` and `Result` ([types.option], [types.result]).
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn prelude_method(
         &mut self,
         recv: ir::Expr,
@@ -6688,6 +6708,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         b.ty = self.final_ty(b.ty);
     }
 
+    #[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn zonk(&mut self, e: &mut ir::Expr) {
         e.ty = self.final_ty(e.ty);
         match &mut e.kind {

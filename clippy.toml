@@ -1,0 +1,5 @@
+# Complexity gate for stage0 (lints enabled in stage0/Cargo.toml).
+too-many-lines-threshold = 80
+cognitive-complexity-threshold = 25
+excessive-nesting-threshold = 5
+too-many-arguments-threshold = 7

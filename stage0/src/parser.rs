@@ -440,6 +440,7 @@ impl Parser {
         Ok(derives)
     }
 
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn item_inner(&mut self, start: Span) -> PResult<Item> {
         let vis = if self.tok().is_kw(Kw::Pub) {
             self.bump();
@@ -539,6 +540,7 @@ impl Parser {
         }
     }
 
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn fn_decl(&mut self) -> PResult<FnDecl> {
         let fn_span = self.bump().span; // fn
         let name = self.ident("a function name")?;
@@ -700,6 +702,7 @@ impl Parser {
     }
 
     /// [gram.item] `enum_decl`, after `copy`.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn enum_decl(&mut self, copy: bool, scoped: bool) -> PResult<EnumDecl> {
         let kw = self.bump(); // enum
         let name = self.ident("an enum name")?;
@@ -1008,6 +1011,7 @@ impl Parser {
         Ok(base)
     }
 
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn base_type(&mut self) -> PResult<TypeExpr> {
         let t = self.tok().clone();
         match &t.kind {
@@ -1172,6 +1176,7 @@ impl Parser {
 
     // ----------------------------------------------------------- statements
 
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn block(&mut self) -> PResult<Block> {
         let open = self.expect_punct("{")?;
         let mut stmts = Vec::new();
@@ -1395,6 +1400,7 @@ impl Parser {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn pattern_alt(&mut self) -> PResult<Pat> {
         let t = self.tok().clone();
         if self.starts_literal() {
@@ -1495,6 +1501,7 @@ impl Parser {
 
     /// The rest of a variant pattern after its name: an optional
     /// parenthesized list of (possibly named) field patterns and `..`.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn variant_pat(&mut self, path: Vec<Ident>, dot: bool, name: Ident, start: Span) -> PResult<Pat> {
         if !self.tok().is_punct("(") || self.tok().nl_before {
             let span = start.to(name.span);
@@ -1534,6 +1541,7 @@ impl Parser {
     }
 
     /// `Path { field, field: pattern, .. }`
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn struct_pat(&mut self, path: Vec<Ident>, start: Span) -> PResult<Pat> {
         self.bump(); // {
         let mut fields = Vec::new();
@@ -1833,6 +1841,7 @@ impl Parser {
     }
 
     /// Precedence climbing over [gram.expr] levels 4 to 12.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn binary(&mut self, min_prec: u8) -> PResult<Expr> {
         let mut lhs = self.cast()?;
         loop {
@@ -1940,6 +1949,7 @@ impl Parser {
         Ok(Expr { kind: ExprKind::Unary { op, operand: Box::new(operand) }, span })
     }
 
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn postfix(&mut self) -> PResult<Expr> {
         let mut e = self.primary()?;
         loop {
@@ -2042,6 +2052,7 @@ impl Parser {
     }
 
     /// `Path { field: value, shorthand, ..base }` ([gram.expr] `struct_lit`).
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn struct_lit(&mut self, path_expr: Expr) -> PResult<Expr> {
         fn path_of(e: Expr, out: &mut Vec<Ident>) -> bool {
             match e.kind {
@@ -2256,6 +2267,7 @@ impl Parser {
         Ok(Expr { kind: ExprKind::Block(b), span })
     }
 
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn primary(&mut self) -> PResult<Expr> {
         let t = self.tok().clone();
         match &t.kind {

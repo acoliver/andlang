@@ -251,6 +251,7 @@ impl Analyzer<'_> {
     }
 
     /// The origins of the value read from a place of a scoped type.
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn read_place(&self, p: &Place) -> Origins {
         let mut o = Origins::new();
         match p.root {
@@ -303,6 +304,7 @@ impl Analyzer<'_> {
         }
     }
 
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn stmt(&mut self, s: &Stmt, depth: u32) {
         match s {
             Stmt::Let(id, init) => {
@@ -410,6 +412,7 @@ impl Analyzer<'_> {
         );
     }
 
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn check_return(&mut self, v: &Expr, span: Span) {
         if !self.scoped(self.f.ret) {
             return;
@@ -517,6 +520,7 @@ impl Analyzer<'_> {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn expr(&mut self, e: &Expr, depth: u32) {
         match &e.kind {
             ExprKind::Return(Some(v)) => {

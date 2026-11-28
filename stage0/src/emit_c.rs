@@ -984,6 +984,7 @@ impl<'a> FnEmitter<'a> {
     /// type `ty`) against `pat`, jumping to `fail` if it does not match and
     /// assigning the pattern's bindings otherwise. Returns whether a jump
     /// to `fail` was emitted.
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn pat_code(&mut self, pat: &Pat, val: &str, ty: Ty, fail: &str) -> bool {
         let test = |me: &mut Self, cond: String| {
             me.line(&format!("if (!({})) goto {};", cond, fail));
@@ -1144,6 +1145,7 @@ impl<'a> FnEmitter<'a> {
         }
     }
 
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn match_code(&mut self, e: &Expr, scrut: &Expr, arms: &[Arm], moves: bool) -> Val {
         let Some((val, st, place)) = self.scrutinee(scrut, moves) else { return Val::Never };
         let owned = place.is_none() || moves;
@@ -1408,6 +1410,7 @@ impl<'a> FnEmitter<'a> {
         v
     }
 
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn stmt_inner(&mut self, s: &Stmt) -> Val {
         match s {
             // A destructuring binding: the pattern always matches.
@@ -1517,6 +1520,7 @@ impl<'a> FnEmitter<'a> {
 
     /// A closure value: its environment (pointers to the captured locals)
     /// and a C function lifted from its body ([abi.closure]).
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn closure(
         &mut self,
         e: &Expr,
@@ -1785,6 +1789,7 @@ impl<'a> FnEmitter<'a> {
         self.bind(e.ty, &lv)
     }
 
+    #[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn expr(&mut self, e: &Expr) -> Val {
         // A place (a local or static, or a field path into one) is read
         // once, into a temporary ([expr.order]).
@@ -2491,6 +2496,7 @@ impl<'a> FnEmitter<'a> {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // size debt: split this function
     fn intrinsic(&mut self, e: &Expr, f: In, args: &[CallArg]) -> Val {
         if f == In::AsPtr {
             // The data pointer of the receiver itself, not of a copy.
@@ -2818,6 +2824,7 @@ impl<'a> FnEmitter<'a> {
         self.bind(e.ty, &c)
     }
 
+    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     fn for_each(
         &mut self,
         id: usize,
@@ -3110,6 +3117,7 @@ fn fn_c_parts(p: &Program, f: &crate::ir::FnTy, names: Option<&[String]>) -> (St
 /// definition after the types it contains by value (source order
 /// otherwise, so the output is deterministic). Boxes and slices hold
 /// pointers, which need only the forward declaration.
+#[allow(clippy::too_many_lines)] // size debt: split this function
 fn emit_types(p: &Program, out: &mut String) {
     let mut all = Vec::new();
     all.extend((0..p.structs.len()).map(|s| Ty::Struct(s as u32)));
@@ -3123,6 +3131,7 @@ fn emit_types(p: &Program, out: &mut String) {
         let ct = c_type(p, t).unwrap();
         let _ = writeln!(out, "typedef struct {} {};", ct, ct);
     }
+    #[allow(clippy::excessive_nesting)] // size debt: split this function
     fn visit(p: &Program, t: Ty, done: &mut Vec<Ty>, out: &mut String) {
         if done.contains(&t) || !is_aggregate(p, t) {
             return;
@@ -3344,6 +3353,7 @@ fn extern_decl(p: &Program, f: &Function) -> Option<String> {
     Some(format!("extern {} {}({}) __asm__(AND_SYM(\"{}\"));", ret, mangle(p, &f.name), params, sym))
 }
 
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)] // size debt: split this function
 pub fn emit(p: &Program) -> String {
     let live = live_fns(p);
     let mut head = String::new();
