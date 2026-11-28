@@ -1,0 +1,120 @@
+# stage0 architecture
+
+stage0 is the bootstrap compiler: Rust, std only, emitting one C11
+translation unit. It is thrown away once the self-hosted compiler builds
+itself (v0.1, decision D001), but the self-hosted compiler will be modelled
+on it, so stage0 is held to the same standard. Every phase has one job and
+an explicit input and output. Semantics come from the specification, never
+from special cases on names. The long-term pipeline is in
+[`../docs/design/architecture.md`](../docs/design/architecture.md).
+
+## Pipeline
+
+```
+source text
+  │ lexer          tokens, each with `nl_before` for [lex.semi]
+  ▼
+  │ parser         AST (ast.rs), shaped after the grammar; no name resolution
+  ▼
+  │ derive         `@derive` → Andlang source text → lexer → parser
+  ▼                (derived code obeys exactly the rules handwritten code does)
+AST of user code + derived code + standard library (std/*.and)
+  │ check          names, types, generics, traits → typed IR (ir.rs)
+  ▼
+typed IR           every expression has a resolved type and a source location;
+  │                surface sugar (`for`, methods, closures, `?`) is lowered
+  │ flow           definite initialization and moves; annotates drop flags
+  │ borrow         origins of borrows; returns and stored borrows
+  │ exhaust        match exhaustiveness (called by check, on IR patterns)
+  ▼
+  │ emit_c         C11 text plus the inlined runtime (runtime/andlang_rt.h)
+  ▼
+cc → executable    (driver.rs runs the phases, the C compiler and the cache)
+```
+
+## Rules
+
+1. **One direction.** A phase reads only its input representation and
+   the shared, read-only tables of earlier phases: AST → IR → C. No phase
+   reaches back into the source text or into an earlier phase's internals.
+   The emitter never sees the AST; the checker never formats C.
+2. **The IR is the contract.** After `check`, everything later passes need
+   is explicit in `ir::Program`: types, layouts, which call is which,
+   which local is a hidden temporary, which value is moved. If a later pass
+   needs to know something, `check` records it in the IR. A later pass
+   does not work it out again from names.
+3. **No meaning in names.** The compiler must not give an item special
+   behaviour because of its spelling (`"Id"`, `"index_mut"`, `"(recv)"`,
+   `"mem_take_out"`). A library item the compiler relies on is marked in
+   the library source with an attribute (`@lang("...")`). Compiler-made
+   locals carry a kind (`LocalKind::Hidden`), not a
+   magic name. The standard library is ordinary Andlang. The checker
+   applies the same rules to it as to user code, except for an explicit,
+   documented list of capabilities (private items, phantom parameters).
+4. **Spec first.** Behaviour follows `docs/spec`. Spec section labels
+   (`[own.ref]`) in doc comments tie the code to the rule it implements. A
+   stage0-only limitation is an E0200 diagnostic and a line in the ladder's
+   status, not a silent divergence.
+5. **Small units.** Clippy enforces a function length limit of 80 lines,
+   cognitive complexity 25 and nesting depth 5 (`clippy.toml`).
+   `tests/size_limits.rs` enforces 1,000 lines per file, and 60 lines per
+   function in `std/*.and`. Existing violations are recorded debt. They
+   may only shrink, and new code may not add to them.
+6. **Verified by references.** Behaviour is pinned by the conformance
+   suite (`tests/`), whose expected outputs come from independent programs
+   (Rust, C, Python), never from stage0's own output. Every change keeps
+   the suite passing, also under ASan/UBSan and the debug allocation
+   check.
+
+## Modules and their boundaries
+
+| Module | Input → output | Owns |
+|---|---|---|
+| `source`, `diag` | — | spans, diagnostics, error codes |
+| `lexer` | text → tokens | [lex.*] |
+| `parser`, `ast` | tokens → AST | [gram.*] |
+| `derive` | AST → Andlang text | [trait.derive] |
+| `check` (+ `check_*`) | AST → `ir::Program` | names, types, inference, generics, traits, lowering |
+| `consteval` | const AST → values | [ct.const] |
+| `exhaust` | IR patterns → reports | [pat.exhaustive] |
+| `flow` | IR → IR (annotated) | [own.init], [own.move] |
+| `borrow` | IR → reports | [own.ref.where], [own.ref.return] |
+| `emit_c` | IR → C text | layouts, drop glue, the C ABI |
+| `driver`, `main` | files, flags → executables | the phase order, the build cache |
+
+## Known debt (to be removed, tracked here)
+
+The checker is where the structure has slipped. These items are the
+cleanup plan, in order. Each one lands as its own commit, with the suite
+unchanged.
+
+1. **`check.rs` mixes three jobs.** Item collection and type resolution
+   (`Globals`), expression checking with inference (`FnChecker`), and
+   lowering to IR happen in one 7,000-line file. Target modules:
+   - `check/items.rs`: collecting items, resolving declared types, the
+     type tables;
+   - `check/expr.rs`, `check/call.rs`, `check/method.rs`: checking
+     expressions;
+   - `check/pat.rs`: patterns;
+   - `check/infer.rs`: type variables and unification;
+   - `check/finish.rs`: zonking and building the IR program;
+   - the existing `check_data`, `check_gen` and `check_unsafe` moved
+     under `check/`.
+2. **Name-based special cases:**
+   - hidden temporaries are named `"(recv)"`;
+   - `Id` is copy because of its name;
+   - the `index`/`index_mut` hooks are found by method name;
+   - `std.mem.take_out` is routed to a prelude function by name;
+   - `List`'s layout is found as "the std struct named List".
+
+   Each becomes a `LocalKind`, an attribute on the library item, or a
+   field in the IR.
+3. **`Option` and `Result` are built in.** Their methods are special-cased
+   in the checker. They should be library enums like the others, with
+   the `?` lowering referring to them through markers.
+4. **A borrow nested inside a pattern** has no IR form (`Pat::Deref`), so
+   `Some(.Arr(x))` on a `ref Json?` is rejected.
+5. **Instances are re-checked** against concrete types rather than
+   substituted. This is simple and gives good diagnostics, but it ties
+   the checker to the emitter's needs. It will be revisited when the
+   checker is split.

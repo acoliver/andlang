@@ -1,7 +1,9 @@
 # Compiler and build architecture (long-term)
 
 This document describes where the toolchain is going after v0.1. It is not a
-description of stage0. Stage0's design is in
+description of stage0. Stage0's structure and the rules it follows are in
+[`../../stage0/ARCHITECTURE.md`](../../stage0/ARCHITECTURE.md); its
+original plan is in
 [`../roadmap/v0.01-hello-world.md`](../roadmap/v0.01-hello-world.md).
 
 ## Compilation stages
