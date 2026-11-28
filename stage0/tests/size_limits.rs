@@ -109,6 +109,12 @@ fn size_exemptions_only_decrease() {
     assert!(count == SIZE_EXEMPTIONS, "{count} size exemptions remain: lower SIZE_EXEMPTIONS to {count}");
 }
 
+/// The change in brace depth over a line, and whether it opens a brace.
+fn braces(line: &str) -> (i32, bool) {
+    let open = line.matches('{').count() as i32;
+    (open - line.matches('}').count() as i32, open > 0)
+}
+
 /// Line counts of the `fn` items of Andlang source, by brace depth.
 fn and_functions(text: &str) -> Vec<(usize, String, usize)> {
     let lines: Vec<&str> = text.lines().collect();
@@ -122,16 +128,9 @@ fn and_functions(text: &str) -> Vec<(usize, String, usize)> {
             let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
             let (start, mut depth, mut opened) = (i, 0i32, false);
             while i < lines.len() {
-                for c in lines[i].chars() {
-                    match c {
-                        '{' => {
-                            depth += 1;
-                            opened = true;
-                        }
-                        '}' => depth -= 1,
-                        _ => {}
-                    }
-                }
+                let (delta, opens) = braces(lines[i]);
+                depth += delta;
+                opened |= opens;
                 let continues = lines[i].trim_end().ends_with(['(', ',']);
                 // A trait method without a body ends with its signature.
                 if (opened && depth <= 0) || (!opened && !continues) {
