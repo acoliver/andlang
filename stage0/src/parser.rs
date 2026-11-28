@@ -1060,7 +1060,8 @@ impl Parser {
                     }
                     return self.unsupported("explicit origins are");
                 }
-                let inner = self.type_expr()?;
+                // `ref T?` is `(ref T)?` ([gram.type]).
+                let inner = self.base_type()?;
                 let span = t.span.to(inner.span());
                 Ok(TypeExpr::Ref(mutable, Box::new(inner), span))
             }

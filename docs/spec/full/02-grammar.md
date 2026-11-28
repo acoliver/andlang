@@ -163,9 +163,7 @@ param           = { attribute } self_param
 self_param      = [ param_mode ] "self" ;
 param_mode      = "mut" | "take" ;
 
-return_type     = type
-                | [ "mut" ] "ref" [ origin ] type      (* returns a borrow *)
-                ;
+return_type     = type ;                    (* `ref T` returns a borrow *)
 origin          = "(" origin_name { "," origin_name } ")" ;   (* own.origin, full *)
 origin_name     = identifier | "static" | "self" ;
 ```
@@ -201,12 +199,15 @@ base_type       = type_path
                 | [ extern_abi ] "fn" "(" [ fn_type_params ] ")" [ "->" return_type ]
                 | "dyn" bounds                              (* full *)
                 | "impl" bounds                             (* full *)
-                | [ "mut" ] "ref" [ origin ] type           (* own.ref.where *)
+                | [ "mut" ] "ref" [ origin ] base_type      (* own.ref.where *)
                 ;
 type_path       = ( identifier | "Self" ) { "." identifier } [ generic_args ] ;
 fn_type_params  = fn_type_param { "," fn_type_param } [ "," [ "..." ] ] ;
 fn_type_param   = [ param_mode ] type ;
 ```
+
+`ref` applies to a base type, so `ref T?` is `Option[ref T]` (an optional
+borrow, as returned by `List.get`) and `ref (T?)` borrows an option.
 
 ## 2.8 Structs, enums, traits, impls [gram.decls]
 

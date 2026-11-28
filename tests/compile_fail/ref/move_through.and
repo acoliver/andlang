@@ -1,0 +1,14 @@
+// spec: own.ref, own.move
+// since: v0.07
+// expect-error: E0530 at 13:15
+// no-other-diagnostics
+// A non-copy value cannot be moved out through a borrow (E0530).
+struct Item { name: String, qty: i64 }
+
+fn get(xs: [Item; 2], i: usize) -> ref Item { xs[i] }
+
+fn main() {
+    const items = [Item { name: String.from("a"), qty: 1 }, Item { name: String.from("b"), qty: 2 }]
+    const r = get(items, 0)
+    const n = r.name
+}

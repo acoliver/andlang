@@ -1,0 +1,24 @@
+// spec: own.ref.return
+// since: v0.07
+// expect-error: E0612 at 12:5
+// expect-error: E0613 at 17:5
+// expect-error: E0612 at 21:43
+// no-other-diagnostics
+// A `mut ref` result derives only from `mut` parameters (E0612); a result
+// may not borrow a local (E0613).
+struct Item { name: String, qty: i64 }
+
+fn shared_to_mut(xs: [Item; 2]) -> mut ref Item {
+    xs[0]
+}
+
+fn local_ref() -> ref i64 {
+    const k = 5
+    k
+}
+
+impl Item {
+    fn name_mut(self) -> mut ref String { self.name }
+}
+
+fn main() {}

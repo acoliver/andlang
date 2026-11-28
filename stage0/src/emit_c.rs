@@ -174,6 +174,7 @@ fn c_type(p: &Program, t: Ty) -> Option<String> {
             }
         }),
         Ty::Fn(f) => Some(format!("{}_fn{}", prefix(p), f)),
+        Ty::Ref(r) => Some(format!("{} *", c_type(p, p.refs[r as usize].0).unwrap_or_else(|| "char".into()))),
         Ty::Unit | Ty::Never => None,
         Ty::Param(_) | Ty::Infer(_) | Ty::Error => unreachable!("unresolved type reached the C emitter"),
     }
@@ -190,6 +191,7 @@ fn is_concrete(p: &Program, t: Ty) -> bool {
         Ty::Array(a) => is_concrete(p, p.arrays[a as usize].0),
         Ty::Slice(s) => is_concrete(p, p.slices[s as usize]),
         Ty::Boxed(b) => is_concrete(p, p.boxes[b as usize]),
+        Ty::Ref(r) => is_concrete(p, p.refs[r as usize].0),
         Ty::Fn(f) => {
             let ft = &p.fn_types[f as usize];
             is_concrete(p, ft.ret) && ft.params.iter().all(|&(_, t)| is_concrete(p, t))
@@ -458,6 +460,9 @@ struct FnEmitter<'a> {
     /// Declarations at the top of the C function (closure environments,
     /// which must outlive the C block that creates the closure).
     top: String,
+    /// The function's (or closure's) result may borrow its parameters, so
+    /// borrowed parameters are pointers.
+    ret_borrows: bool,
 }
 
 /// C functions lifted out of the program's functions ([abi.closure]).
@@ -500,8 +505,14 @@ impl<'a> FnEmitter<'a> {
             Some(ct) => {
                 let t = self.temp();
                 // Values that are destroyed or addressed are not `const`.
-                let q = if self.needs_drop(ty) || matches!(ty, Ty::Array(_)) { "" } else { "const " };
-                self.line(&format!("{}{} {} = {};", q, ct, t, init));
+                let constant = !self.needs_drop(ty) && !matches!(ty, Ty::Array(_));
+                if constant && ct.ends_with('*') {
+                    // A constant pointer, not a pointer to constant data.
+                    self.line(&format!("{}const {} = {};", ct, t, init));
+                } else {
+                    let q = if constant { "const " } else { "" };
+                    self.line(&format!("{}{} {} = {};", q, ct, t, init));
+                }
                 Val::C(t)
             }
             None => {
@@ -525,7 +536,9 @@ impl<'a> FnEmitter<'a> {
     /// loop variables, and borrowed array parameters.
     fn is_ptr_local(&self, id: LocalId) -> bool {
         let l = &self.func.locals[id];
-        l.kind == LocalKind::Ref(true) || l.kind == LocalKind::Ref(false) || param_by_pointer(l.kind, l.ty)
+        l.kind == LocalKind::Ref(true)
+            || l.kind == LocalKind::Ref(false)
+            || param_by_pointer(l.kind, l.ty, self.ret_borrows)
     }
 
     /// Whether the local owns its value (and has a drop flag).
@@ -1516,6 +1529,10 @@ impl<'a> FnEmitter<'a> {
             captures: caps.iter().enumerate().map(|(k, &c)| (c, k)).collect(),
             lifted: self.lifted,
             top: String::new(),
+            ret_borrows: match e.ty {
+                Ty::Fn(f) => holds_ref(prog, prog.fn_types[f as usize].ret),
+                _ => false,
+            },
         };
         child.line("void **envp = (void **)env;");
         child.line("(void)envp;");
@@ -2061,6 +2078,13 @@ impl<'a> FnEmitter<'a> {
             ExprKind::Closure { params, body, captures, locals } => {
                 self.closure(e, params, body, captures, *locals)
             }
+            ExprKind::AddrOf(pl, _) => {
+                if c_type(self.prog, self.prog.place_ty(self.func, pl)).is_none() {
+                    return self.bind(e.ty, "(char *)\"\"");
+                }
+                let ptr = lv!(self.pointer(pl));
+                self.bind(e.ty, &ptr)
+            }
             ExprKind::FnRef(f) => {
                 let thunk = format!("{}_thunk{}", prefix(self.prog), f);
                 {
@@ -2080,7 +2104,13 @@ impl<'a> FnEmitter<'a> {
                 for (k, a) in args.iter().enumerate() {
                     let (mode, pty) = ft.params[k];
                     match a {
-                        CallArg::Borrow(v) if param_by_pointer(LocalKind::Param(mode), pty) => {
+                        CallArg::Borrow(v)
+                            if param_by_pointer(
+                                LocalKind::Param(mode),
+                                pty,
+                                holds_ref(self.prog, ft.ret),
+                            ) =>
+                        {
                             if c_type(self.prog, pty).is_some() {
                                 cargs.push(v!(self.addr_of(v)));
                             }
@@ -2125,7 +2155,13 @@ impl<'a> FnEmitter<'a> {
                 for (k, a) in args.iter().enumerate() {
                     let param_ty = callee.locals[callee.params[k]].ty;
                     match a {
-                        CallArg::Borrow(v) if matches!(param_ty, Ty::Array(_)) => {
+                        CallArg::Borrow(v)
+                            if param_by_pointer(
+                                LocalKind::Param(ParamMode::Borrow),
+                                param_ty,
+                                holds_ref(self.prog, callee.ret),
+                            ) =>
+                        {
                             if c_type(self.prog, param_ty).is_some() {
                                 cargs.push(v!(self.addr_of(v)));
                             }
@@ -2861,12 +2897,38 @@ fn collect_moved_paths(p: &Program, f: &Function, e: &Expr, out: &mut Vec<(Local
 /// slice view is passed by value: writing through it writes the elements,
 /// and its length cannot change ([types.slice]), so the callee keeps the
 /// length in a register instead of reloading it after every store.
-fn param_by_pointer(kind: LocalKind, ty: Ty) -> bool {
+/// Whether a parameter is passed as a pointer: `mut` parameters, borrowed
+/// arrays, and every borrowed parameter of a function whose result may
+/// borrow from its parameters (`ret_borrows`), so the borrow points at the
+/// caller's value rather than at a copy ([own.ref.return]).
+fn param_by_pointer(kind: LocalKind, ty: Ty, ret_borrows: bool) -> bool {
     match kind {
         LocalKind::Param(ParamMode::Mut) => !matches!(ty, Ty::Slice(_)),
-        LocalKind::Param(ParamMode::Borrow) => matches!(ty, Ty::Array(_)),
+        LocalKind::Param(ParamMode::Borrow) => matches!(ty, Ty::Array(_)) || ret_borrows,
         _ => false,
     }
+}
+
+/// Whether values of `t` may point into a parameter's storage: a `ref`
+/// borrow or a slice view (of an array field, say).
+fn holds_ref(p: &Program, t: Ty) -> bool {
+    fn go(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> bool {
+        if seen.contains(&t) {
+            return false;
+        }
+        seen.push(t);
+        match t {
+            Ty::Ref(_) | Ty::Slice(_) => true,
+            Ty::Tuple(id) => p.tuples[id as usize].iter().any(|&e| go(p, e, seen)),
+            Ty::Array(a) => go(p, p.arrays[a as usize].0, seen),
+            Ty::Struct(s) => p.structs[s as usize].fields.iter().any(|f| go(p, f.ty, seen)),
+            Ty::Enum(e) => {
+                p.enums[e as usize].variants.iter().any(|v| v.fields.iter().any(|f| go(p, f.ty, seen)))
+            }
+            _ => false,
+        }
+    }
+    go(p, t, &mut Vec::new())
 }
 
 fn signature(p: &Program, f: &Function) -> String {
@@ -2879,7 +2941,7 @@ fn signature(p: &Program, f: &Function) -> String {
         let l = &f.locals[id];
         if let Some(ct) = c_type(p, l.ty) {
             let name = format!("l{}_{}", id, sanitize(&l.name));
-            if param_by_pointer(l.kind, l.ty) {
+            if param_by_pointer(l.kind, l.ty, holds_ref(p, f.ret)) {
                 params.push(format!("{} *{}", ct, name));
             } else {
                 params.push(format!("{} {}", ct, name));
@@ -2912,7 +2974,8 @@ fn fn_c_parts(p: &Program, f: &crate::ir::FnTy, names: Option<&[String]>) -> (St
     let mut params = Vec::new();
     for (k, &(mode, ty)) in f.params.iter().enumerate() {
         if let Some(ct) = c_type(p, ty) {
-            let star = if param_by_pointer(LocalKind::Param(mode), ty) { " *" } else { " " };
+            let star =
+                if param_by_pointer(LocalKind::Param(mode), ty, holds_ref(p, f.ret)) { " *" } else { " " };
             let name = names.map(|n| n[k].clone()).unwrap_or_default();
             params.push(format!("{}{}{}", ct, star, name).trim_end().to_string());
         }
@@ -3190,6 +3253,7 @@ pub fn emit(p: &Program) -> String {
             captures: HashMap::new(),
             lifted: &lifted,
             top: String::new(),
+            ret_borrows: holds_ref(p, f.ret),
         };
         // An unused parameter (`self` of a method that ignores it) is not
         // a C warning.

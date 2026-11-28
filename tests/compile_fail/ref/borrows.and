@@ -1,0 +1,19 @@
+// spec: own.ref, pat.bind
+// since: v0.07
+// expect-error: E0503 at 16:5
+// expect-error: E0604 at 17:29
+// expect-error: E0614 at 18:27
+// no-other-diagnostics
+// Writing through a shared borrow (E0503), a `mut ref` of an immutable
+// place (E0604), and keeping a borrow of a temporary (E0614).
+struct Item { name: String, qty: i64 }
+
+fn get(xs: [Item; 2], i: usize) -> ref Item { xs[i] }
+
+fn main() {
+    const items = [Item { name: String.from("a"), qty: 1 }, Item { name: String.from("b"), qty: 2 }]
+    const r = get(items, 0)
+    r.qty = 5
+    const m: mut ref Item = items[1]
+    const t: ref String = String.from("x")
+}

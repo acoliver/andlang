@@ -178,6 +178,8 @@ pub enum Ty {
     Boxed(u32),
     /// `fn(A, mut B) -> R` ([types.fn]): index into `Program::fn_types`.
     Fn(u32),
+    /// `ref T` / `mut ref T` ([own.ref]): index into `Program::refs`.
+    Ref(u32),
     /// A generic parameter ([gen.decl]); only in templates, which are not
     /// emitted.
     Param(u32),
@@ -202,6 +204,7 @@ impl Ty {
             Ty::Slice(_) => "slice",
             Ty::Boxed(_) => "Box",
             Ty::Fn(_) => "fn",
+            Ty::Ref(_) => "ref",
             Ty::Unit => "()",
             Ty::Never => "Never",
             Ty::Struct(_) => "struct",
@@ -788,6 +791,8 @@ pub enum ExprKind {
     FnRef(usize),
     /// A call of a value of a function type.
     CallValue(Box<Expr>, Vec<CallArg>),
+    /// A borrow of a place as a value of type `ref T` (`true`: `mut ref`).
+    AddrOf(Place, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -859,6 +864,8 @@ pub struct Program {
     pub boxes: Vec<Ty>,
     /// Interned function types.
     pub fn_types: Vec<FnTy>,
+    /// Interned borrow types: the borrowed type, and whether exclusive.
+    pub refs: Vec<(Ty, bool)>,
 }
 
 /// A function type: parameter modes and types, and the result type.
@@ -876,6 +883,8 @@ impl Program {
             Ty::Tuple(t) => self.tuples[t as usize].iter().all(|&e| self.is_copy(e)),
             Ty::Enum(e) => self.enums[e as usize].copy,
             Ty::Array(a) => self.is_copy(self.arrays[a as usize].0),
+            // A shared borrow can be duplicated; an exclusive one cannot.
+            Ty::Ref(r) => !self.refs[r as usize].1,
             // Generic code treats a parameter as non-copy ([gen.decl]).
             Ty::String | Ty::Boxed(_) | Ty::Param(_) => false,
             _ => true,
@@ -972,6 +981,7 @@ impl Program {
             },
             Proj::Deref => match t {
                 Ty::Boxed(b) => self.boxes[b as usize],
+                Ty::Ref(r) => self.refs[r as usize].0,
                 other => unreachable!("dereference of non-box type {:?}", other),
             },
         }
@@ -993,6 +1003,10 @@ impl Program {
             Ty::Slice(s) => format!("[{}]", self.ty_name(self.slices[s as usize])),
             Ty::Boxed(b) => format!("Box[{}]", self.ty_name(self.boxes[b as usize])),
             Ty::Fn(f) => fn_ty_name(&self.fn_types[f as usize], &|t| self.ty_name(t)),
+            Ty::Ref(r) => {
+                let (t, m) = self.refs[r as usize];
+                format!("{}ref {}", if m { "mut " } else { "" }, self.ty_name(t))
+            }
             t => t.name().to_string(),
         }
     }
@@ -1138,7 +1152,7 @@ impl Expr {
                 f(c);
                 args.iter().for_each(|a| a.for_each_expr(f));
             }
-            K::Take(p) | K::Move(p) => p.for_each_index(f),
+            K::Take(p) | K::Move(p) | K::AddrOf(p, _) => p.for_each_index(f),
             K::Temp(x)
             | K::Deref(x)
             | K::Field(x, _)
@@ -1228,7 +1242,7 @@ impl Expr {
                 f(c);
                 args.iter_mut().for_each(|a| a.for_each_expr_mut(f));
             }
-            K::Take(p) | K::Move(p) => p.for_each_index_mut(f),
+            K::Take(p) | K::Move(p) | K::AddrOf(p, _) => p.for_each_index_mut(f),
             K::Temp(x)
             | K::Deref(x)
             | K::Field(x, _)

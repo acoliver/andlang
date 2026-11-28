@@ -197,6 +197,7 @@ impl Analyzer<'_> {
             match pr {
                 Proj::Field(i) => s = self.show_field(&s, t, *i),
                 Proj::Index(..) => s = format!("{}[_]", s),
+                Proj::Deref if matches!(t, Ty::Ref(_)) => {}
                 Proj::Deref => s = format!("{}.get()", s),
             }
             t = self.p.proj_ty(t, pr);
@@ -348,7 +349,23 @@ impl Analyzer<'_> {
         if !place.is_fields_only() {
             let name = self.show_place(place);
             let through_box = place.path.iter().any(|p| matches!(p, Proj::Deref));
-            let (msg, help) = if through_box {
+            let through_ref = {
+                let (mut t, mut r) =
+                    (self.p.place_ty(self.f, &Place { root: place.root, path: Vec::new() }), false);
+                for pr in &place.path {
+                    if matches!((pr, t), (Proj::Deref, Ty::Ref(_))) {
+                        r = true;
+                    }
+                    t = self.p.proj_ty(t, pr);
+                }
+                r
+            };
+            let (msg, help) = if through_ref {
+                (
+                    format!("cannot move out of `{}`, which is reached through a borrow", name),
+                    "copy or `.clone()` the value, or borrow it where it is needed".to_string(),
+                )
+            } else if through_box {
                 (
                     format!("cannot move out of `{}`, the contents of a `Box`", name),
                     "move the whole box, or use `Box.into_inner(take b)`".to_string(),
@@ -697,8 +714,20 @@ impl Analyzer<'_> {
                 let place = place.clone();
                 self.use_place(&place, span, true, false, s);
             }
+            // A borrow reads the place (it must be initialized).
+            ExprKind::AddrOf(place, _) => {
+                self.proj_indices(place, s);
+                let place = place.clone();
+                self.use_place(&place, span, false, false, s);
+            }
             ExprKind::Temp(x) => self.expr_kind(x, s, false),
             // The base of a field of a temporary is itself a temporary.
+            // A field of an element or of what a temporary points to: only
+            // the field is used.
+            ExprKind::Field(base, _) if matches!(base.kind, ExprKind::Index(..) | ExprKind::Deref(_)) => {
+                self.expr_kind(base, s, false);
+                self.temp_part_move(consume, ety, span, "a part of a temporary");
+            }
             ExprKind::Field(base, _) => self.expr(base, s, true),
             // An element or the inside of a temporary (`make()[i]`): the
             // temporary is consumed, the index read.
@@ -708,8 +737,13 @@ impl Analyzer<'_> {
                 self.temp_part_move(consume, ety, span, "an element of a temporary array");
             }
             ExprKind::Deref(base) => {
+                let what = if matches!(base.ty, Ty::Ref(_)) {
+                    "a value reached through a borrow"
+                } else {
+                    "the contents of a temporary `Box`"
+                };
                 self.expr(base, s, true);
-                self.temp_part_move(consume, ety, span, "the contents of a temporary `Box`");
+                self.temp_part_move(consume, ety, span, what);
             }
             ExprKind::Struct(_, fields) => {
                 for (_, f) in fields {

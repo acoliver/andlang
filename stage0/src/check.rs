@@ -62,6 +62,8 @@ pub fn check(
         boxes: Vec::new(),
         fn_types: Vec::new(),
         fn_type_ids: HashMap::new(),
+        refs: Vec::new(),
+        ref_ids: HashMap::new(),
         box_ids: HashMap::new(),
         diags: Diagnostics::default(),
     };
@@ -525,6 +527,7 @@ pub fn check(
         slices: g.slices,
         boxes: g.boxes,
         fn_types: g.fn_types,
+        refs: g.refs,
     };
     (Some(program), g.diags)
 }
@@ -709,6 +712,8 @@ struct Globals<'a> {
     boxes: Vec<Ty>,
     fn_types: Vec<ir::FnTy>,
     fn_type_ids: HashMap<ir::FnTy, u32>,
+    refs: Vec<(Ty, bool)>,
+    ref_ids: HashMap<(Ty, bool), u32>,
     box_ids: HashMap<Ty, u32>,
     diags: Diagnostics,
 }
@@ -778,6 +783,7 @@ impl<'a> Globals<'a> {
                 let ft = &self.fn_types[f as usize];
                 self.concrete(ft.ret) && ft.params.iter().all(|&(_, t)| self.concrete(t))
             }
+            Ty::Ref(r) => self.concrete(self.refs[r as usize].0),
             Ty::Enum(e) => self.enums[e as usize]
                 .generic
                 .as_ref()
@@ -982,6 +988,16 @@ impl<'a> Globals<'a> {
         Ty::Slice(id)
     }
 
+    pub(super) fn intern_ref(&mut self, t: Ty, mutable: bool) -> Ty {
+        if let Some(&id) = self.ref_ids.get(&(t, mutable)) {
+            return Ty::Ref(id);
+        }
+        let id = self.refs.len() as u32;
+        self.refs.push((t, mutable));
+        self.ref_ids.insert((t, mutable), id);
+        Ty::Ref(id)
+    }
+
     fn intern_fn(&mut self, f: ir::FnTy) -> Ty {
         if let Some(&id) = self.fn_type_ids.get(&f) {
             return Ty::Fn(id);
@@ -1005,7 +1021,7 @@ impl<'a> Globals<'a> {
     /// Whether values of `t` hold borrows ([own.scoped.types]).
     fn is_scoped(&self, t: Ty) -> bool {
         match t {
-            Ty::Str | Ty::Slice(_) | Ty::Fn(_) => true,
+            Ty::Str | Ty::Slice(_) | Ty::Fn(_) | Ty::Ref(_) => true,
             // An instance of a generic type is scoped if its arguments are
             // ([own.scoped.types]: aggregates containing scoped values).
             Ty::Struct(s) => {
@@ -1136,6 +1152,7 @@ impl<'a> Globals<'a> {
             Ty::Tuple(t) => all(&self.tuples[t as usize]),
             Ty::Array(a) => self.is_copy_with(self.arrays[a as usize].0, params_copy),
             Ty::Param(_) => params_copy,
+            Ty::Ref(r) => !self.refs[r as usize].1,
             Ty::String | Ty::Boxed(_) => false,
             _ => true,
         }
@@ -1173,6 +1190,10 @@ impl<'a> Globals<'a> {
             Ty::Slice(s) => format!("[{}]", self.ty_name(self.slices[s as usize])),
             Ty::Boxed(b) => format!("Box[{}]", self.ty_name(self.boxes[b as usize])),
             Ty::Fn(f) => ir::fn_ty_name(&self.fn_types[f as usize], &|t| self.ty_name(t)),
+            Ty::Ref(r) => {
+                let (t, m) = self.refs[r as usize];
+                format!("{}ref {}", if m { "mut " } else { "" }, self.ty_name(t))
+            }
             t => t.name().to_string(),
         }
     }
@@ -1253,18 +1274,12 @@ impl<'a> Globals<'a> {
                 }
                 self.intern_slice(e)
             }
-            ast::TypeExpr::Ref(_, _, span) => {
-                self.diags.push(
-                    Diagnostic::error(
-                        "E0200",
-                        *span,
-                        "`ref` types (returning `ref T`) are not yet supported by stage0",
-                    )
-                    .with_help(
-                        "return a copy, an index, or a `str` / `[T]` view, which are borrows themselves",
-                    ),
-                );
-                Ty::Error
+            ast::TypeExpr::Ref(mutable, inner, _) => {
+                let t = self.resolve_type(inner, self_ty);
+                if t == Ty::Error {
+                    return Ty::Error;
+                }
+                self.intern_ref(t, *mutable)
             }
             ast::TypeExpr::Fn(params, ret, _) => {
                 let params = params.iter().map(|(m, t)| (*m, self.resolve_type(t, self_ty))).collect();
@@ -1839,6 +1854,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let (ex, ey) = (self.g.boxes[x as usize], self.g.boxes[y as usize]);
                 self.unify(ex, ey)
             }
+            (Ty::Ref(x), Ty::Ref(y)) => {
+                let ((tx, mx), (ty, my)) = (self.g.refs[x as usize], self.g.refs[y as usize]);
+                mx == my && self.unify(tx, ty)
+            }
             (Ty::Fn(x), Ty::Fn(y)) => {
                 let (fx, fy) = (self.g.fn_types[x as usize].clone(), self.g.fn_types[y as usize].clone());
                 fx.params.len() == fy.params.len()
@@ -1885,6 +1904,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Ty::Slice(s) => format!("[{}]", self.show(self.g.slices[s as usize])),
             Ty::Boxed(b) => format!("Box[{}]", self.show(self.g.boxes[b as usize])),
             Ty::Fn(f) => ir::fn_ty_name(&self.g.fn_types[f as usize].clone(), &|t| self.show(t)),
+            Ty::Ref(r) => {
+                let (t, m) = self.g.refs[r as usize];
+                format!("{}ref {}", if m { "mut " } else { "" }, self.show(t))
+            }
             t => self.g.ty_name(t),
         }
     }
@@ -2251,6 +2274,33 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         self.mutable_place_code(e, verb, "E0503")
     }
 
+    /// Whether `p` may be borrowed as `mut ref` (no diagnostics).
+    pub(super) fn place_is_mutable(&self, p: &ir::Place) -> bool {
+        let ir::Root::Local(l) = p.root else { return false };
+        let mut t = self.locals[l].ty;
+        for pr in &p.path {
+            let rt = self.resolve(t);
+            match (pr, rt) {
+                (ir::Proj::Deref, Ty::Ref(r)) => return self.g.refs[r as usize].1,
+                (ir::Proj::Index(..), Ty::Slice(_)) => {
+                    return matches!(self.locals[l].kind, LocalKind::Param(ParamMode::Mut))
+                        || self.mut_views.contains(&l)
+                }
+                (ir::Proj::Field(i), Ty::Struct(sid)) => {
+                    t = self.g.structs[sid as usize].fields[*i as usize].ty
+                }
+                (ir::Proj::Field(i), Ty::Tuple(id)) => t = self.g.tuples[id as usize][*i as usize],
+                (ir::Proj::Index(..), _) => t = self.elem_of(rt).unwrap_or(Ty::Error),
+                (ir::Proj::Deref, _) => t = self.pointee_of(rt).unwrap_or(Ty::Error),
+                _ => t = Ty::Error,
+            }
+        }
+        matches!(
+            self.locals[l].kind,
+            LocalKind::Var | LocalKind::Param(ParamMode::Mut) | LocalKind::Ref(true)
+        )
+    }
+
     fn mutable_place_code(
         &mut self,
         e: &ast::Expr,
@@ -2302,6 +2352,21 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     return None;
                 }
             }
+            // Through a borrow, mutability is the borrow's ([own.ref]).
+            if let (ir::Proj::Deref, Ty::Ref(r)) = (pr, rt) {
+                if self.g.refs[r as usize].1 {
+                    return Some((p, ty));
+                }
+                self.push(
+                    Diagnostic::error(
+                        code,
+                        e.span,
+                        format!("cannot {} {}: it is reached through a shared borrow", verb, what),
+                    )
+                    .with_help("the borrow must be a `mut ref` to modify what it names"),
+                );
+                return None;
+            }
             t = match (pr, rt) {
                 (ir::Proj::Field(i), _) => match rt {
                     Ty::Struct(sid) => self.g.structs[sid as usize].fields[*i as usize].ty,
@@ -2309,7 +2374,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     _ => Ty::Error,
                 },
                 (ir::Proj::Index(..), _) => self.elem_of(rt).unwrap_or(Ty::Error),
-                (ir::Proj::Deref, _) => self.boxed_of(rt).unwrap_or(Ty::Error),
+                (ir::Proj::Deref, _) => self.pointee_of(rt).unwrap_or(Ty::Error),
             };
         }
         // The elements of a mutable view.
@@ -2422,7 +2487,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             A::Unary { op, operand } => self.unary(*op, operand, e.span),
             A::Binary { op, op_span, lhs, rhs } => {
                 let l = self.expr(lhs);
+                let l = self.deref_value(l);
                 let r = self.expr_hint(rhs, Some(l.ty));
+                let r = self.deref_value(r);
                 let (l, r) = match self.user_comparison(*op, l, r, *op_span) {
                     Ok(call) => return ir::Expr { loc, ..call },
                     Err(lr) => *lr,
@@ -2649,6 +2716,45 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// determines the enum of `.Variant` and the instance of `None`,
     /// `Some(x)`, `Ok(x)` and `Err(e)` ([types.infer]).
     fn expr_hint(&mut self, e: &ast::Expr, hint: Option<Ty>) -> ir::Expr {
+        let v = self.expr_hint_inner(e, hint);
+        self.borrow_hint(v, hint)
+    }
+
+    /// A place where a borrow of its type is expected is borrowed: the
+    /// branches of `if a.len() > b.len() { a } else { b }` returning `ref T`.
+    fn borrow_hint(&mut self, v: ir::Expr, hint: Option<Ty>) -> ir::Expr {
+        let Some(Ty::Ref(r)) = hint.map(|h| self.resolve(h)) else { return v };
+        if matches!(self.resolve(v.ty), Ty::Ref(_) | Ty::Never | Ty::Error) {
+            return v;
+        }
+        let (inner, mutable) = self.g.refs[r as usize];
+        match ir::place_of(&v) {
+            Some(p) if self.unify(v.ty, inner) => {
+                if mutable && !self.place_is_mutable(&p) {
+                    // A shared parameter: the returned borrow's derivation
+                    // is reported by the borrow check (E0612).
+                    let param = matches!(p.root, ir::Root::Local(l)
+                        if self.locals[l].kind == LocalKind::Param(ParamMode::Borrow) && p.path.iter().all(|x| !matches!(x, ir::Proj::Deref)));
+                    if !param {
+                        let n = self.place_name(&p);
+                        self.push(
+                            Diagnostic::error(
+                                "E0604",
+                                v.loc.span,
+                                format!("cannot borrow `{}` as `mut ref`: it is not mutable", n),
+                            )
+                            .with_help("declare it with `var`, or take it as a `mut` parameter"),
+                        );
+                    }
+                }
+                let loc = v.loc;
+                ir::Expr { kind: ir::ExprKind::AddrOf(p, mutable), ty: hint.unwrap(), loc }
+            }
+            _ => v,
+        }
+    }
+
+    fn expr_hint_inner(&mut self, e: &ast::Expr, hint: Option<Ty>) -> ir::Expr {
         if hint.is_none() {
             return self.expr(e);
         }
@@ -3780,6 +3886,24 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         } else {
             Recv::Value(self.expr(base))
         };
+        // Methods of a borrowed value ([expr.method]).
+        let recv = match recv {
+            Recv::Place(mut p, mut t) if matches!(self.resolve(t), Ty::Ref(_)) => {
+                while let Some(Ty::Ref(r)) = Some(self.resolve(t)) {
+                    p.path.push(ir::Proj::Deref);
+                    t = self.g.refs[r as usize].0;
+                }
+                Recv::Place(p, t)
+            }
+            Recv::Value(v) if matches!(self.resolve(v.ty), Ty::Ref(_)) => {
+                let mut v = v;
+                while matches!(self.resolve(v.ty), Ty::Ref(_)) {
+                    v = self.deref_value(v);
+                }
+                Recv::Value(v)
+            }
+            r => r,
+        };
         let mut slot = Some(recv);
         if let Some(e) = self.std_method(&mut slot, base, name, args, span) {
             return e;
@@ -4153,10 +4277,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     e = ir::ExprKind::Index(base, idx.clone());
                 }
                 ir::Proj::Deref => {
-                    t = match self.resolve(t) {
-                        Ty::Boxed(b) => self.g.boxes[b as usize],
-                        _ => Ty::Error,
-                    };
+                    t = self.pointee_of(t).unwrap_or(Ty::Error);
                     e = ir::ExprKind::Deref(base);
                 }
             }
@@ -4428,7 +4549,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     t = Ty::Error;
                     continue;
                 }
-                ir::Proj::Deref => continue,
+                ir::Proj::Deref => {
+                    t = self.pointee_of(t).unwrap_or(Ty::Error);
+                    continue;
+                }
             };
             match self.resolve(t) {
                 Ty::Struct(sid) => {
@@ -4613,7 +4737,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             let fty = fields[idx].1;
             let val = self.expr_hint(&a.value, Some(fty));
-            ok &= self.coerce(val.ty, fty, a.value.span, "expected");
+            let (val, good) = self.coerce_expr(val, fty, a.value.span, "expected");
+            ok &= good;
             out.push((idx as u32, val));
         }
         if !ok {
@@ -5957,6 +6082,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let e = self.final_ty(self.g.boxes[b as usize]);
                 return self.g.intern_box(e);
             }
+            Ty::Ref(r) => {
+                let (t, m) = self.g.refs[r as usize];
+                let t = self.final_ty(t);
+                return self.g.intern_ref(t, m);
+            }
             Ty::Fn(f) => {
                 let ft = self.g.fn_types[f as usize].clone();
                 let params = ft.params.iter().map(|&(m, t)| (m, self.final_ty(t))).collect();
@@ -5985,6 +6115,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Ty::Array(a) => self.contains_error(self.g.arrays[a as usize].0),
             Ty::Slice(s) => self.contains_error(self.g.slices[s as usize]),
             Ty::Boxed(b) => self.contains_error(self.g.boxes[b as usize]),
+            Ty::Ref(r) => self.contains_error(self.g.refs[r as usize].0),
             Ty::Fn(f) => {
                 let ft = &self.g.fn_types[f as usize];
                 self.contains_error(ft.ret) || ft.params.iter().any(|&(_, t)| self.contains_error(t))
@@ -6227,7 +6358,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.zonk(b);
                 self.zonk(i);
             }
-            ir::ExprKind::Move(p) | ir::ExprKind::Take(p) => self.zonk_place(p),
+            ir::ExprKind::Move(p) | ir::ExprKind::Take(p) | ir::ExprKind::AddrOf(p, _) => self.zonk_place(p),
             ir::ExprKind::Variant(eid, _, fs) => {
                 match e.ty {
                     Ty::Enum(n) => *eid = n,

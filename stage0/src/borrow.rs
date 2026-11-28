@@ -187,6 +187,7 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Move(p) | ExprKind::Take(p) => return self.read_place(p),
+            ExprKind::AddrOf(p, _) => return self.place_origins(p),
             ExprKind::Temp(x) | ExprKind::Deref(x) | ExprKind::Index(x, _) => return self.value(x),
             ExprKind::Field(x, i) => {
                 if self.static_ref(x.ty, *i) {
@@ -415,6 +416,27 @@ impl Analyzer<'_> {
         }
         let o = self.value(v);
         let has_self = self.f.params.first().is_some_and(|&id| self.f.locals[id].name == "self");
+        // `-> mut ref T` derives from `mut` parameters only (E0612).
+        if contains_mut_ref(self.p, self.f.ret) {
+            for x in &o {
+                if let Origin::Param(p) = x {
+                    let pl = &self.f.locals[*p];
+                    if pl.kind != LocalKind::Param(ParamMode::Mut) {
+                        let msg = format!(
+                            "this returns a `mut ref` derived from `{}`, which is not borrowed as `mut`",
+                            pl.name
+                        );
+                        let help = if pl.name == "self" {
+                            "declare the method with `mut self`".to_string()
+                        } else {
+                            format!("declare the parameter `mut {}`", pl.name)
+                        };
+                        self.error("E0612", span, msg, &help);
+                        return;
+                    }
+                }
+            }
+        }
         for x in &o {
             let bad = match x {
                 Origin::Static => None,
@@ -641,10 +663,22 @@ fn can_lend(p: &Program, t: Ty) -> bool {
     go(p, t, &mut Vec::new())
 }
 
+/// Whether `t` is or contains an exclusive borrow.
+fn contains_mut_ref(p: &Program, t: Ty) -> bool {
+    match t {
+        Ty::Ref(r) => p.refs[r as usize].1 || contains_mut_ref(p, p.refs[r as usize].0),
+        Ty::Tuple(id) => p.tuples[id as usize].iter().any(|&e| contains_mut_ref(p, e)),
+        Ty::Enum(e) => p.enums[e as usize].generic.as_ref().is_some_and(|_| {
+            p.enums[e as usize].variants.iter().any(|v| v.fields.iter().any(|f| contains_mut_ref(p, f.ty)))
+        }),
+        _ => false,
+    }
+}
+
 /// Whether values of `t` borrow ([own.scoped.types]).
 pub fn is_scoped(p: &Program, t: Ty) -> bool {
     match t {
-        Ty::Str | Ty::Slice(_) | Ty::Fn(_) => true,
+        Ty::Str | Ty::Slice(_) | Ty::Fn(_) | Ty::Ref(_) => true,
         Ty::Struct(s) => p.structs[s as usize].scoped,
         Ty::Enum(e) => {
             let def = &p.enums[e as usize];

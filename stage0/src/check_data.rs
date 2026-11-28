@@ -90,9 +90,32 @@ impl FnChecker<'_, '_> {
         }
     }
 
-    /// Field and method access go through boxes ([mem.box]).
+    /// The type a box or a borrow points to.
+    pub(super) fn pointee_of(&self, t: Ty) -> Option<Ty> {
+        match self.resolve(t) {
+            Ty::Boxed(b) => Some(self.g.boxes[b as usize]),
+            Ty::Ref(r) => Some(self.g.refs[r as usize].0),
+            _ => None,
+        }
+    }
+
+    /// A borrow read as the value it borrows (operands, formatting, and
+    /// where the borrowed type is expected).
+    pub(super) fn deref_value(&mut self, e: ir::Expr) -> ir::Expr {
+        match self.resolve(e.ty) {
+            Ty::Ref(r) => {
+                let inner = self.g.refs[r as usize].0;
+                let loc = e.loc;
+                ir::Expr { kind: ir::ExprKind::Deref(Box::new(e)), ty: inner, loc }
+            }
+            _ => e,
+        }
+    }
+
+    /// Field and method access go through boxes and borrows ([mem.box],
+    /// [expr.method]).
     pub(super) fn auto_deref(&mut self, mut e: ir::Expr) -> ir::Expr {
-        while let Some(inner) = self.boxed_of(e.ty) {
+        while let Some(inner) = self.pointee_of(e.ty) {
             let loc = e.loc;
             e = ir::Expr { kind: ir::ExprKind::Deref(Box::new(e)), ty: inner, loc };
         }
@@ -101,7 +124,7 @@ impl FnChecker<'_, '_> {
 
     /// Adds `Deref` projections while the place holds a box.
     pub(super) fn deref_place(&mut self, p: &mut ir::Place, t: &mut Ty) {
-        while let Some(inner) = self.boxed_of(*t) {
+        while let Some(inner) = self.pointee_of(*t) {
             p.path.push(Proj::Deref);
             *t = inner;
         }
@@ -118,6 +141,41 @@ impl FnChecker<'_, '_> {
     ) -> (ir::Expr, bool) {
         if self.resolve(e.ty) == Ty::String && self.resolve(expected) == Ty::Str {
             return (self.as_str(e), true);
+        }
+        let (at, et) = (self.resolve(e.ty), self.resolve(expected));
+        // A place where a borrow of it is expected is borrowed ([own.ref]).
+        if let (Ty::Ref(r), false) = (et, matches!(at, Ty::Ref(_) | Ty::Never | Ty::Error)) {
+            let (inner, mutable) = self.g.refs[r as usize];
+            if let Some(p) = ir::place_of(&e) {
+                if self.unify(at, inner) {
+                    if mutable && !self.place_is_mutable(&p) {
+                        let n = self.place_name(&p);
+                        self.push(
+                            Diagnostic::error(
+                                "E0604",
+                                span,
+                                format!("cannot borrow `{}` as `mut ref`: it is not mutable", n),
+                            )
+                            .with_help("declare it with `var`, or take it as a `mut` parameter"),
+                        );
+                        return (e, false);
+                    }
+                    let loc = e.loc;
+                    return (ir::Expr { kind: ir::ExprKind::AddrOf(p, mutable), ty: expected, loc }, true);
+                }
+            } else if self.unify(at, inner) {
+                let d = Diagnostic::error("E0614", span, "a borrow of a temporary value cannot be kept")
+                    .with_help("bind the value first: `const v = ...`, then borrow `v`");
+                self.push(d);
+                return (e, false);
+            }
+        }
+        // A borrow where the borrowed type is expected is read through.
+        if let (Ty::Ref(r), false) = (at, matches!(et, Ty::Ref(_) | Ty::Infer(_))) {
+            let inner = self.g.refs[r as usize].0;
+            if self.unify(inner, expected) {
+                return (self.deref_value(e), true);
+            }
         }
         let ok = self.coerce(e.ty, expected, span, what);
         (e, ok)
@@ -250,6 +308,7 @@ impl FnChecker<'_, '_> {
     }
 
     fn fmt_part(&mut self, v: ir::Expr, spec: Option<&str>, span: Span) -> Option<FmtPart> {
+        let v = self.deref_value(v);
         let t = self.resolve(v.ty);
         let class = self.class_of(v.ty);
         let int = matches!(t, Ty::Int(_)) || matches!(class, Some(Class::Int | Class::Num));
