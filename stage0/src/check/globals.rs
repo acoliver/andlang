@@ -535,56 +535,11 @@ impl<'a> Globals<'a> {
         children.into_iter().any(|c| c == target || self.contains(c, target, seen))
     }
 
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// The type a type expression names ([types]).
     pub(super) fn resolve_type(&mut self, t: &ast::TypeExpr, self_ty: Option<Ty>) -> Ty {
         match t {
             ast::TypeExpr::Unit(_) => Ty::Unit,
-            ast::TypeExpr::Array(elem, len, span) => {
-                let e = self.resolve_type(elem, self_ty);
-                let n = match len {
-                    ast::ArrayLen::Lit(n) => *n,
-                    ast::ArrayLen::Name(id) => match self.items.get(&id.name).copied() {
-                        Some(Item::Const(i)) => match self.eval_const(i) {
-                            Some((Ty::Int(_), Value::Int(v))) if v >= 0 && v <= u32::MAX as i128 => v as u64,
-                            Some((Ty::Int(_), Value::Int(_))) => {
-                                self.diags.push(Diagnostic::error(
-                                    "E0105",
-                                    id.span,
-                                    format!("the array length `{}` is out of range", id.name),
-                                ));
-                                return Ty::Error;
-                            }
-                            None => return Ty::Error,
-                            Some((t, _)) => {
-                                let msg = format!(
-                                    "an array length must be an integer constant, but `{}` has type `{}`",
-                                    id.name,
-                                    self.ty_name(t)
-                                );
-                                self.diags.push(Diagnostic::error("E0401", id.span, msg));
-                                return Ty::Error;
-                            }
-                        },
-                        _ => {
-                            self.diags.push(Diagnostic::error(
-                                "E0305",
-                                id.span,
-                                format!("unknown constant `{}`", id.name),
-                            ));
-                            return Ty::Error;
-                        }
-                    },
-                    ast::ArrayLen::Other => return Ty::Error,
-                };
-                if n > u32::MAX as u64 {
-                    self.diags.push(Diagnostic::error("E0105", *span, "the array length is too large"));
-                    return Ty::Error;
-                }
-                if e == Ty::Error {
-                    return Ty::Error;
-                }
-                self.intern_array(e, n)
-            }
+            ast::TypeExpr::Array(elem, len, span) => self.array_type(elem, len, *span, self_ty),
             ast::TypeExpr::Slice(elem, _) => {
                 let e = self.resolve_type(elem, self_ty);
                 if e == Ty::Error {
@@ -634,162 +589,240 @@ impl<'a> Globals<'a> {
                 let t = self.resolve_type(inner, self_ty);
                 self.instance(ir::Generic::Option, vec![t])
             }
-            ast::TypeExpr::Generic(path, args, span) => {
-                let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
-                let tys: Vec<Ty> = args.iter().map(|a| self.resolve_type(a, self_ty)).collect();
-                if name.as_slice() == ["Box"] {
-                    if tys.len() != 1 {
-                        self.diags.push(Diagnostic::error("E0402", *span, "`Box` takes 1 type argument"));
-                        return Ty::Error;
-                    }
-                    if tys[0] == Ty::Error {
-                        return Ty::Error;
-                    }
-                    if self.is_scoped(tys[0]) {
-                        let msg = format!("`Box` cannot hold `{}`, which borrows", self.ty_name(tys[0]));
-                        self.diags.push(Diagnostic::error("E0611", *span, msg).with_help(
-                            "a box owns its contents and may outlive any borrow; box an owned type such as `String`",
-                        ));
-                        return Ty::Error;
-                    }
-                    return self.intern_box(tys[0]);
-                }
-                if let [n] = name.as_slice() {
-                    let params = self.item_params(n);
-                    if !params.is_empty() {
-                        if tys.len() != params.len() {
-                            let msg = format!(
-                                "`{}` takes {} type argument{} but {} {} given",
-                                n,
-                                params.len(),
-                                if params.len() == 1 { "" } else { "s" },
-                                tys.len(),
-                                if tys.len() == 1 { "was" } else { "were" }
-                            );
-                            self.diags.push(Diagnostic::error("E0402", *span, msg));
-                            return Ty::Error;
-                        }
-                        if tys.contains(&Ty::Error) {
-                            return Ty::Error;
-                        }
-                        return match self.items.get(*n).copied() {
-                            Some(Item::Struct(s)) => self.struct_instance(s, tys),
-                            Some(Item::Enum(e)) => self.enum_instance(e, tys),
-                            _ => unreachable!(),
-                        };
-                    }
-                }
-                match name.as_slice() {
-                    [n] if self.items.contains_key(*n) => {
-                        self.diags.push(Diagnostic::error("E0401", *span, format!("`{}` is not generic", n)));
-                    }
-                    [n] => {
-                        self.diags.push(Diagnostic::error("E0305", *span, format!("unknown type `{}`", n)));
-                    }
-                    _ => {
-                        let d = Diagnostic::error(
-                            "E0200",
-                            *span,
-                            format!("the generic type `{}` is not yet supported by stage0", name.join(".")),
-                        )
-                        .with_help("stage0 has no modules yet; name the type without a path");
-                        self.diags.push(d);
-                    }
-                }
-                Ty::Error
-            }
+            ast::TypeExpr::Generic(path, args, span) => self.generic_type(path, args, *span, self_ty),
             ast::TypeExpr::Tuple(elems, _) => {
                 let tys = elems.iter().map(|e| self.resolve_type(e, self_ty)).collect();
                 self.intern_tuple(tys)
             }
-            ast::TypeExpr::Path(path, span) => {
-                if path.len() == 1 {
-                    let name = path[0].name.as_str();
-                    if let Some(t) = self.env_lookup(name) {
-                        return t;
+            ast::TypeExpr::Path(path, span) => self.path_type(path, *span, self_ty),
+        }
+    }
+
+    /// `[T; n]`.
+    fn array_type(
+        &mut self,
+        elem: &ast::TypeExpr,
+        len: &ast::ArrayLen,
+        span: Span,
+        self_ty: Option<Ty>,
+    ) -> Ty {
+        let e = self.resolve_type(elem, self_ty);
+        let Some(n) = self.array_len(len) else { return Ty::Error };
+        if n > u32::MAX as u64 {
+            self.diags.push(Diagnostic::error("E0105", span, "the array length is too large"));
+            return Ty::Error;
+        }
+        if e == Ty::Error {
+            return Ty::Error;
+        }
+        self.intern_array(e, n)
+    }
+
+    /// The length of an array type: a literal or an integer constant
+    /// (E0105, E0401, E0305); None if it is invalid.
+    fn array_len(&mut self, len: &ast::ArrayLen) -> Option<u64> {
+        Some(match len {
+            ast::ArrayLen::Lit(n) => *n,
+            ast::ArrayLen::Name(id) => match self.items.get(&id.name).copied() {
+                Some(Item::Const(i)) => match self.eval_const(i) {
+                    Some((Ty::Int(_), Value::Int(v))) if v >= 0 && v <= u32::MAX as i128 => v as u64,
+                    Some((Ty::Int(_), Value::Int(_))) => {
+                        self.diags.push(Diagnostic::error(
+                            "E0105",
+                            id.span,
+                            format!("the array length `{}` is out of range", id.name),
+                        ));
+                        return None;
                     }
-                    if let Some(it) = IntTy::from_name(name) {
-                        return Ty::Int(it);
+                    None => return None,
+                    Some((t, _)) => {
+                        let msg = format!(
+                            "an array length must be an integer constant, but `{}` has type `{}`",
+                            id.name,
+                            self.ty_name(t)
+                        );
+                        self.diags.push(Diagnostic::error("E0401", id.span, msg));
+                        return None;
                     }
-                    match name {
-                        "f32" => return Ty::Float(FloatTy::F32),
-                        "f64" => return Ty::Float(FloatTy::F64),
-                        "bool" => return Ty::Bool,
-                        "str" => return Ty::Str,
-                        "Never" => return Ty::Never,
-                        "Self" => {
-                            if let Some(t) = self_ty {
-                                return t;
-                            }
-                            self.diags.push(
-                                Diagnostic::error("E0305", *span, "unknown type `Self`")
-                                    .with_help("`Self` names the type of an `impl` block"),
-                            );
-                            return Ty::Error;
-                        }
-                        "i128" | "u128" => {
-                            self.diags.push(Diagnostic::error(
-                                "E0200",
-                                *span,
-                                "128-bit integers are not yet supported by stage0",
-                            ));
-                            return Ty::Error;
-                        }
-                        "String" => return Ty::String,
-                        "Formatter" => return Ty::Formatter,
-                        "char" => return Ty::Char,
-                        "Box" => {
-                            self.diags.push(Diagnostic::error(
-                                "E0402",
-                                *span,
-                                "`Box` needs a type argument: `Box[T]`",
-                            ));
-                            return Ty::Error;
-                        }
-                        _ => {}
-                    }
-                    match self.items.get(name).copied() {
-                        Some(Item::Struct(s)) | Some(Item::Enum(s)) if !self.item_params(name).is_empty() => {
-                            let n = self.item_params(name).len();
-                            let msg = format!(
-                                "`{}` needs {} type argument{}",
-                                name,
-                                n,
-                                if n == 1 { "" } else { "s" }
-                            );
-                            let _ = s;
-                            self.diags.push(Diagnostic::error("E0402", *span, msg));
-                            return Ty::Error;
-                        }
-                        Some(Item::Struct(s)) => return Ty::Struct(s),
-                        Some(Item::Enum(e)) => return Ty::Enum(e),
-                        Some(Item::Trait(_)) => {
-                            let msg = format!("`{}` is a trait, not a type", name);
-                            self.diags.push(Diagnostic::error("E0401", *span, msg).with_help(
-                                "use a generic parameter bounded by the trait: `fn f[T: Trait](x: T)`; trait objects (`dyn`) are not in the core profile",
-                            ));
-                            return Ty::Error;
-                        }
-                        _ => {}
-                    }
+                },
+                _ => {
+                    self.diags.push(Diagnostic::error(
+                        "E0305",
+                        id.span,
+                        format!("unknown constant `{}`", id.name),
+                    ));
+                    return None;
                 }
-                if path.len() == 2 {
-                    let base = match path[0].name.as_str() {
-                        "Self" => self_ty.or_else(|| self.env_lookup("Self")),
-                        n => self.env_lookup(n),
-                    };
-                    if let Some(b) = base {
-                        return self.assoc_type(b, &path[1], *span);
-                    }
+            },
+            ast::ArrayLen::Other => return None,
+        })
+    }
+
+    /// `Name[T, ...]`: `Box`, or an instance of a generic struct or enum.
+    fn generic_type(
+        &mut self,
+        path: &[ast::Ident],
+        args: &[ast::TypeExpr],
+        span: Span,
+        self_ty: Option<Ty>,
+    ) -> Ty {
+        let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
+        let tys: Vec<Ty> = args.iter().map(|a| self.resolve_type(a, self_ty)).collect();
+        if name.as_slice() == ["Box"] {
+            return self.box_type(&tys, span);
+        }
+        if let [n] = name.as_slice() {
+            let params = self.item_params(n);
+            if !params.is_empty() {
+                if tys.len() != params.len() {
+                    let msg = format!(
+                        "`{}` takes {} type argument{} but {} {} given",
+                        n,
+                        params.len(),
+                        if params.len() == 1 { "" } else { "s" },
+                        tys.len(),
+                        if tys.len() == 1 { "was" } else { "were" }
+                    );
+                    self.diags.push(Diagnostic::error("E0402", span, msg));
+                    return Ty::Error;
                 }
-                let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
-                self.diags.push(Diagnostic::error(
-                    "E0305",
-                    *span,
-                    format!("unknown type `{}`", name.join(".")),
-                ));
-                Ty::Error
+                if tys.contains(&Ty::Error) {
+                    return Ty::Error;
+                }
+                return match self.items.get(*n).copied() {
+                    Some(Item::Struct(s)) => self.struct_instance(s, tys),
+                    Some(Item::Enum(e)) => self.enum_instance(e, tys),
+                    _ => unreachable!(),
+                };
             }
+        }
+        match name.as_slice() {
+            [n] if self.items.contains_key(*n) => {
+                self.diags.push(Diagnostic::error("E0401", span, format!("`{}` is not generic", n)));
+            }
+            [n] => {
+                self.diags.push(Diagnostic::error("E0305", span, format!("unknown type `{}`", n)));
+            }
+            _ => {
+                let d = Diagnostic::error(
+                    "E0200",
+                    span,
+                    format!("the generic type `{}` is not yet supported by stage0", name.join(".")),
+                )
+                .with_help("stage0 has no modules yet; name the type without a path");
+                self.diags.push(d);
+            }
+        }
+        Ty::Error
+    }
+
+    /// `Box[T]`, for one owned (non-scoped) `T` (E0402, E0611).
+    fn box_type(&mut self, tys: &[Ty], span: Span) -> Ty {
+        if tys.len() != 1 {
+            self.diags.push(Diagnostic::error("E0402", span, "`Box` takes 1 type argument"));
+            return Ty::Error;
+        }
+        if tys[0] == Ty::Error {
+            return Ty::Error;
+        }
+        if self.is_scoped(tys[0]) {
+            let msg = format!("`Box` cannot hold `{}`, which borrows", self.ty_name(tys[0]));
+            self.diags.push(Diagnostic::error("E0611", span, msg).with_help(
+                "a box owns its contents and may outlive any borrow; box an owned type such as `String`",
+            ));
+            return Ty::Error;
+        }
+        self.intern_box(tys[0])
+    }
+
+    /// A named type: a parameter, a primitive, an item, or `T.Item`.
+    fn path_type(&mut self, path: &[ast::Ident], span: Span, self_ty: Option<Ty>) -> Ty {
+        if path.len() == 1 {
+            let name = path[0].name.as_str();
+            if let Some(t) = self.env_lookup(name) {
+                return t;
+            }
+            if let Some(it) = IntTy::from_name(name) {
+                return Ty::Int(it);
+            }
+            if let Some(t) = self.builtin_type_name(name, self_ty, span) {
+                return t;
+            }
+            if let Some(t) = self.item_type(name, span) {
+                return t;
+            }
+        }
+        if path.len() == 2 {
+            let base = match path[0].name.as_str() {
+                "Self" => self_ty.or_else(|| self.env_lookup("Self")),
+                n => self.env_lookup(n),
+            };
+            if let Some(b) = base {
+                return self.assoc_type(b, &path[1], span);
+            }
+        }
+        let name: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
+        self.diags.push(Diagnostic::error("E0305", span, format!("unknown type `{}`", name.join("."))));
+        Ty::Error
+    }
+
+    /// The primitive and built-in types by name, and `Self`; Some(Error)
+    /// (reported) for names stage0 reserves.
+    fn builtin_type_name(&mut self, name: &str, self_ty: Option<Ty>, span: Span) -> Option<Ty> {
+        match name {
+            "f32" => Some(Ty::Float(FloatTy::F32)),
+            "f64" => Some(Ty::Float(FloatTy::F64)),
+            "bool" => Some(Ty::Bool),
+            "str" => Some(Ty::Str),
+            "Never" => Some(Ty::Never),
+            "Self" => {
+                if self_ty.is_some() {
+                    return self_ty;
+                }
+                self.diags.push(
+                    Diagnostic::error("E0305", span, "unknown type `Self`")
+                        .with_help("`Self` names the type of an `impl` block"),
+                );
+                Some(Ty::Error)
+            }
+            "i128" | "u128" => {
+                self.diags.push(Diagnostic::error(
+                    "E0200",
+                    span,
+                    "128-bit integers are not yet supported by stage0",
+                ));
+                Some(Ty::Error)
+            }
+            "String" => Some(Ty::String),
+            "Formatter" => Some(Ty::Formatter),
+            "char" => Some(Ty::Char),
+            "Box" => {
+                self.diags.push(Diagnostic::error("E0402", span, "`Box` needs a type argument: `Box[T]`"));
+                Some(Ty::Error)
+            }
+            _ => None,
+        }
+    }
+
+    /// A struct, enum or (wrongly) trait named as a type.
+    fn item_type(&mut self, name: &str, span: Span) -> Option<Ty> {
+        match self.items.get(name).copied() {
+            Some(Item::Struct(_) | Item::Enum(_)) if !self.item_params(name).is_empty() => {
+                let n = self.item_params(name).len();
+                let msg = format!("`{}` needs {} type argument{}", name, n, if n == 1 { "" } else { "s" });
+                self.diags.push(Diagnostic::error("E0402", span, msg));
+                Some(Ty::Error)
+            }
+            Some(Item::Struct(s)) => Some(Ty::Struct(s)),
+            Some(Item::Enum(e)) => Some(Ty::Enum(e)),
+            Some(Item::Trait(_)) => {
+                let msg = format!("`{}` is a trait, not a type", name);
+                self.diags.push(Diagnostic::error("E0401", span, msg).with_help(
+                    "use a generic parameter bounded by the trait: `fn f[T: Trait](x: T)`; trait objects (`dyn`) are not in the core profile",
+                ));
+                Some(Ty::Error)
+            }
+            _ => None,
         }
     }
 
