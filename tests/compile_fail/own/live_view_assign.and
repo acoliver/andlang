@@ -1,0 +1,14 @@
+// spec: own.excl, stmt.assign, expr.order
+// since: v0.07
+// expect-error: E0603 at 12:12
+// no-other-diagnostics
+// The assignment value is evaluated before the owner is replaced.
+fn main() {
+    var text = String.from("hello")
+    const used = text.as_str()
+    println(used)
+    text = String.from(used)
+    const live = text.as_str()
+    text = String.from("!")
+    println(live)
+}

@@ -27,11 +27,16 @@ impl Analyzer<'_> {
             if let Stmt::Let(id, _) = stmt {
                 live.remove(id);
             }
-            if let Stmt::Expr(e) = stmt {
-                self.check_live_mut_args(e, &live);
-                if self.reported {
-                    return;
-                }
+            // The right-hand side is evaluated before the store, so only
+            // borrows live after the statement can conflict here.
+            match stmt {
+                Stmt::Expr(e) => self.check_live_mut_args(e, &live),
+                Stmt::Assign(p, value) => self.check_live_store(p, value.loc.span, &live),
+                Stmt::CompoundAssign(p, _, _, loc) => self.check_live_store(p, loc.span, &live),
+                _ => {}
+            }
+            if self.reported {
+                return;
             }
             live.extend(reads);
         }
@@ -70,6 +75,23 @@ impl Analyzer<'_> {
         linear
     }
 
+    fn live_borrow_of(&self, p: &Place, live: &BTreeSet<LocalId>) -> Option<(&str, &str)> {
+        let owner = self.whole_owner(p)?;
+        let &view = live.iter().find(|&&view| self.borrows_owner(view, owner))?;
+        Some((&self.f.locals[owner].name, &self.f.locals[view].name))
+    }
+
+    fn check_live_store(&mut self, p: &Place, span: Span, live: &BTreeSet<LocalId>) {
+        if let Some((owner, view)) = self.live_borrow_of(p, live) {
+            self.error(
+                "E0603",
+                span,
+                format!("cannot assign to `{owner}` while `{view}` still borrows it"),
+                "use the view for the last time before assigning to its owner",
+            );
+        }
+    }
+
     fn check_live_mut_args(&mut self, e: &Expr, live: &BTreeSet<LocalId>) {
         let args = match &e.kind {
             ExprKind::Call(_, args)
@@ -80,10 +102,7 @@ impl Analyzer<'_> {
         };
         for arg in args {
             let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
-            let Some(owner) = self.whole_owner(p) else { continue };
-            if let Some(&view) = live.iter().find(|&&view| self.borrows_owner(view, owner)) {
-                let owner = &self.f.locals[owner].name;
-                let view = &self.f.locals[view].name;
+            if let Some((owner, view)) = self.live_borrow_of(p, live) {
                 self.error(
                     "E0601",
                     loc.span,
