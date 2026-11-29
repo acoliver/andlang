@@ -161,7 +161,6 @@ impl<'a> FnEmitter<'a> {
 
     /// A closure value: its environment (pointers to the captured locals)
     /// and a C function lifted from its body ([abi.closure]).
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn closure(
         &mut self,
         e: &Expr,
@@ -174,17 +173,7 @@ impl<'a> FnEmitter<'a> {
         let func = self.func;
         let caps: Vec<LocalId> =
             captures.iter().map(|c| c.0).filter(|&c| c_type(prog, func.locals[c].ty).is_some()).collect();
-        let env = if caps.is_empty() {
-            "NULL".to_string()
-        } else {
-            let t = self.temp();
-            let _ = writeln!(self.top, "    void *{}[{}];", t, caps.len());
-            for (k, &c) in caps.iter().enumerate() {
-                let ptr = lv!(self.pointer(&Place::local(c)));
-                self.line(&format!("{}[{}] = (void *){};", t, k, ptr));
-            }
-            format!("(void *){}", t)
-        };
+        let Some(env) = self.closure_env(&caps) else { return Val::Never };
         let name = {
             let mut l = self.lifted.borrow_mut();
             l.count += 1;
@@ -210,37 +199,7 @@ impl<'a> FnEmitter<'a> {
                 _ => false,
             },
         };
-        child.line("void **envp = (void **)env;");
-        child.line("(void)envp;");
-        for &p in params {
-            if c_type(prog, func.locals[p].ty).is_some() {
-                child.line(&format!("(void){};", child.local_name(p)));
-            }
-        }
-        for (id, l) in func.locals.iter().enumerate().take(locals.1).skip(locals.0) {
-            if l.pattern {
-                if let Some(ct) = c_type(prog, l.ty) {
-                    child.line(&format!("{} {};", ct, child.local_name(id)));
-                }
-            }
-        }
-        let mut moved = Vec::new();
-        collect_moved_paths(prog, func, body, &mut moved);
-        for (id, l) in func.locals.iter().enumerate().take(locals.1).skip(locals.0) {
-            if child.owned(id) {
-                let init = matches!(l.kind, LocalKind::Param(_));
-                child.line(&format!("bool {} = {};", child.flag(id), init));
-            }
-        }
-        for (k, (id, path)) in moved.into_iter().enumerate() {
-            if id < locals.0 || id >= locals.1 || !child.owned(id) {
-                continue;
-            }
-            let fname = format!("d{}_{}", id, k);
-            let init = matches!(func.locals[id].kind, LocalKind::Param(_));
-            child.line(&format!("bool {} = {};", fname, init));
-            child.path_flags.entry(id).or_default().push((path, fname));
-        }
+        child.closure_prelude(params, body, locals);
         let depth = child.push_scope();
         for &p in params {
             child.scope_add(p);
@@ -253,11 +212,80 @@ impl<'a> FnEmitter<'a> {
         if let Val::C(c) = v {
             child.line(&format!("return {};", c));
         }
-        let Ty::Fn(f) = e.ty else { unreachable!("closure of a non-function type") };
+        let sig = child.closure_signature(e.ty, params, &name);
+        {
+            let mut l = self.lifted.borrow_mut();
+            let _ = writeln!(l.protos, "{};", sig);
+            let body_text = format!("{} {{\n{}{}}}\n\n", sig, child.top, child.out);
+            l.defs.push_str(&body_text);
+        }
+        let ct = c_type(prog, e.ty).unwrap();
+        self.bind(e.ty, &format!("({}){{ .code = {}, .env = {} }}", ct, name, env))
+    }
+
+    /// The environment of a closure: an array of pointers to the captured
+    /// locals that have storage, or `NULL`. None if a place diverges.
+    fn closure_env(&mut self, caps: &[LocalId]) -> Option<String> {
+        Some(if caps.is_empty() {
+            "NULL".to_string()
+        } else {
+            let t = self.temp();
+            let _ = writeln!(self.top, "    void *{}[{}];", t, caps.len());
+            for (k, &c) in caps.iter().enumerate() {
+                let ptr = self.pointer(&Place::local(c))?;
+                self.line(&format!("{}[{}] = (void *){};", t, k, ptr));
+            }
+            format!("(void *){}", t)
+        })
+    }
+
+    /// The start of a lifted closure's body: the environment pointer, the
+    /// pattern-bound locals declared up front, and the drop flags of the
+    /// locals (and moved-out paths) the closure owns.
+    fn closure_prelude(&mut self, params: &[LocalId], body: &Expr, locals: (usize, usize)) {
+        let (prog, func) = (self.prog, self.func);
+        self.line("void **envp = (void **)env;");
+        self.line("(void)envp;");
+        for &p in params {
+            if c_type(prog, func.locals[p].ty).is_some() {
+                self.line(&format!("(void){};", self.local_name(p)));
+            }
+        }
+        for (id, l) in func.locals.iter().enumerate().take(locals.1).skip(locals.0) {
+            if l.pattern {
+                if let Some(ct) = c_type(prog, l.ty) {
+                    self.line(&format!("{} {};", ct, self.local_name(id)));
+                }
+            }
+        }
+        let mut moved = Vec::new();
+        collect_moved_paths(prog, func, body, &mut moved);
+        for (id, l) in func.locals.iter().enumerate().take(locals.1).skip(locals.0) {
+            if self.owned(id) {
+                let init = matches!(l.kind, LocalKind::Param(_));
+                self.line(&format!("bool {} = {};", self.flag(id), init));
+            }
+        }
+        for (k, (id, path)) in moved.into_iter().enumerate() {
+            if id < locals.0 || id >= locals.1 || !self.owned(id) {
+                continue;
+            }
+            let fname = format!("d{}_{}", id, k);
+            let init = matches!(func.locals[id].kind, LocalKind::Param(_));
+            self.line(&format!("bool {} = {};", fname, init));
+            self.path_flags.entry(id).or_default().push((path, fname));
+        }
+    }
+
+    /// The C signature of the function lifted from a closure of type `ty`,
+    /// named `name`, with the environment as its first parameter.
+    fn closure_signature(&mut self, ty: Ty, params: &[LocalId], name: &str) -> String {
+        let (prog, func) = (self.prog, self.func);
+        let Ty::Fn(f) = ty else { unreachable!("closure of a non-function type") };
         let names: Vec<String> = params
             .iter()
             .filter(|&&p| c_type(prog, func.locals[p].ty).is_some())
-            .map(|&p| child.local_name(p))
+            .map(|&p| self.local_name(p))
             .collect();
         let ft = &prog.fn_types[f as usize];
         let mut all_names = Vec::new();
@@ -269,14 +297,7 @@ impl<'a> FnEmitter<'a> {
         let mut sig_params = vec!["void *env".to_string()];
         sig_params.extend(ps);
         let sig = format!("static AND_UNUSED {} {}({})", ret, name, sig_params.join(", "));
-        {
-            let mut l = self.lifted.borrow_mut();
-            let _ = writeln!(l.protos, "{};", sig);
-            let body_text = format!("{} {{\n{}{}}}\n\n", sig, child.top, child.out);
-            l.defs.push_str(&body_text);
-        }
-        let ct = c_type(prog, e.ty).unwrap();
-        self.bind(e.ty, &format!("({}){{ .code = {}, .env = {} }}", ct, name, env))
+        sig
     }
 
     /// The C expression for a non-short-circuit binary operator applied to

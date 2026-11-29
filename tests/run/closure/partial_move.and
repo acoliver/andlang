@@ -1,0 +1,31 @@
+// spec: expr.closure, own.drop, own.move
+// since: v0.07
+// stdout: 4 6\n
+// A closure that moves a field out of a struct it owns on one path only:
+// the field left behind is still dropped, and nothing is dropped twice
+// (debug builds check for leaks).
+struct Pair { a: String, b: String }
+
+fn apply(f: fn(i32) -> usize, x: i32) -> usize {
+    f(x)
+}
+
+fn main() {
+    const n = apply(k => {
+        const p = Pair { a: String.from("left"), b: String.from("right!") }
+        if k > 0 {
+            const s = p.a
+            return s.len()
+        }
+        p.b.len()
+    }, 1)
+    const m = apply(k => {
+        const p = Pair { a: String.from("left"), b: String.from("right!") }
+        if k > 0 {
+            const s = p.a
+            return s.len()
+        }
+        p.b.len()
+    }, 0)
+    println("{n} {m}")
+}
