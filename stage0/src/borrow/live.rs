@@ -59,6 +59,14 @@ impl Analyzer<'_> {
 
     fn scan_live_result(&mut self, e: &Expr, live: &mut BTreeSet<LocalId>) {
         match &e.kind {
+            ExprKind::Return(value) => {
+                // Returning bypasses the following statements, but its
+                // operand is still evaluated on this path.
+                live.clear();
+                if let Some(value) = value {
+                    self.scan_live_result(value, live);
+                }
+            }
             ExprKind::Block(block) => self.scan_live_block(block, live),
             ExprKind::If(cond, then, otherwise) => {
                 // Both arms start with the uses after the if. Uses in one
