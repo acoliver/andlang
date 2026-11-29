@@ -11,7 +11,8 @@ impl FnChecker<'_, '_> {
 
     /// `String.new()`, `String.from(s)`, `String.with_capacity(n)`,
     /// `Box.new(v)`, `Box.into_inner(b)`, `char.from_u32(v)`.
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// `String.new()`, `String.from(s)`, `String.with_capacity(n)`,
+    /// `Box.new(v)`, `Box.into_inner(b)`, `char.from_u32(v)`.
     pub(super) fn std_path_call(
         &mut self,
         path: &[&str],
@@ -25,24 +26,31 @@ impl FnChecker<'_, '_> {
             }
         }
         let loc = self.loc(span);
-        // (intrinsic, parameters with their modes, result type if known)
-        type PathSig = (In, Vec<(ParamMode, Option<Ty>)>, Option<Ty>);
-        let (f, params, ret): PathSig = match path {
-            ["String", "new"] => (In::StringNew, vec![], Some(Ty::String)),
-            ["String", "from"] => {
-                (In::StringFrom, vec![(ParamMode::Borrow, Some(Ty::Str))], Some(Ty::String))
-            }
-            ["String", "with_capacity"] => {
-                (In::StringWithCapacity, vec![(ParamMode::Borrow, Some(USIZE))], Some(Ty::String))
-            }
-            ["Box", "new"] => (In::BoxNew, vec![(ParamMode::Take, None)], None),
-            ["Box", "into_inner"] => (In::BoxIntoInner, vec![(ParamMode::Take, None)], None),
-            ["char", "from_u32"] => (In::CharFromU32, vec![(ParamMode::Borrow, Some(U32))], None),
-            _ => return None,
-        };
+        let (f, params, ret) = path_sig(path)?;
         if self.lookup(path[0]).is_some() || self.g.items.contains_key(path[0]) {
             return None;
         }
+        let Some(out) = self.path_args(path, f, &params, args, hint, span) else {
+            return Some(error_expr(loc));
+        };
+        let Some(ret) = self.path_ret(f, ret, &out, args) else {
+            return Some(error_expr(loc));
+        };
+        Some(ir::Expr { kind: ir::ExprKind::Intrinsic(f, out), ty: ret, loc })
+    }
+
+    /// The arguments of a standard path call (E0402, E0504), with an
+    /// expected `Box[T]` giving `Box.new`'s argument the type `T`. None if
+    /// an error was reported.
+    fn path_args(
+        &mut self,
+        path: &[&str],
+        f: In,
+        params: &[(ParamMode, Option<Ty>)],
+        args: &[ast::Arg],
+        hint: Option<Ty>,
+        span: Span,
+    ) -> Option<Vec<CallArg>> {
         if args.len() != params.len() {
             for a in args {
                 self.expr(&a.value);
@@ -60,13 +68,13 @@ impl FnChecker<'_, '_> {
                     if args.len() == 1 { "was" } else { "were" }
                 ),
             );
-            return Some(error_expr(loc));
+            return None;
         }
         let mut out = Vec::new();
-        for (a, (mode, ty)) in args.iter().zip(&params) {
+        for (a, (mode, ty)) in args.iter().zip(params) {
             if a.mode == ParamMode::Mut {
                 self.err("E0504", a.value.span, "unexpected `mut` marker on an argument");
-                return Some(error_expr(loc));
+                return None;
             }
             // An expected `Box[T]` gives `Box.new`'s argument the type `T`
             // (an unsuffixed literal is not defaulted to `i64` first).
@@ -83,7 +91,7 @@ impl FnChecker<'_, '_> {
                 Some(t) => {
                     let (v, ok) = self.coerce_expr(v, *t, a.value.span, "expected");
                     if !ok {
-                        return Some(error_expr(loc));
+                        return None;
                     }
                     v
                 }
@@ -91,17 +99,24 @@ impl FnChecker<'_, '_> {
             };
             out.push(if *mode == ParamMode::Take { CallArg::Take(v) } else { CallArg::Borrow(v) });
         }
-        let ret = match (f, ret) {
+        Some(out)
+    }
+
+    /// The result type: given by the signature, or from the argument for
+    /// `Box.new` (E0404, E0611) and `Box.into_inner` (E0401). None if an
+    /// error was reported.
+    fn path_ret(&mut self, f: In, ret: Option<Ty>, out: &[CallArg], args: &[ast::Arg]) -> Option<Ty> {
+        Some(match (f, ret) {
             (_, Some(t)) => t,
             (In::BoxNew, _) => {
                 let CallArg::Take(v) = &out[0] else { unreachable!() };
                 let t = self.resolve(v.ty);
                 if t == Ty::Error {
-                    return Some(error_expr(loc));
+                    return None;
                 }
                 if matches!(t, Ty::Infer(_)) && self.class_of(t) == Some(Class::Any) {
                     self.err("E0404", args[0].value.span, "the type of the boxed value must be known");
-                    return Some(error_expr(loc));
+                    return None;
                 }
                 let t = self.final_ty(v.ty);
                 if self.g.is_scoped(t) {
@@ -109,7 +124,7 @@ impl FnChecker<'_, '_> {
                     self.push(Diagnostic::error("E0611", args[0].value.span, msg).with_help(
                         "a box owns its contents and may outlive any borrow; box an owned type such as `String`",
                     ));
-                    return Some(error_expr(loc));
+                    return None;
                 }
                 self.g.intern_box(t)
             }
@@ -120,14 +135,13 @@ impl FnChecker<'_, '_> {
                     None => {
                         let msg = format!("`Box.into_inner` takes a `Box`, found `{}`", self.show(v.ty));
                         self.err("E0401", args[0].value.span, msg);
-                        return Some(error_expr(loc));
+                        return None;
                     }
                 }
             }
             (In::CharFromU32, _) => self.g.instance(ir::Generic::Option, vec![Ty::Char]),
             _ => unreachable!(),
-        };
-        Some(ir::Expr { kind: ir::ExprKind::Intrinsic(f, out), ty: ret, loc })
+        })
     }
 
     /// Methods of the standard types on a receiver of type `rt`. None if
@@ -632,6 +646,25 @@ fn float_sig(m: &str, rt: Ty) -> Option<Sig> {
         "powi" => (In::Powi, ParamMode::Borrow, vec![Ty::Int(IntTy::I32)], rt),
         "powf" => (In::Powf, ParamMode::Borrow, vec![rt], rt),
         "to_string" => (In::FloatToString, ParamMode::Borrow, vec![], Ty::String),
+        _ => return None,
+    })
+}
+
+/// A standard path call: (intrinsic, parameters with their modes, result
+/// type if known).
+type PathSig = (In, Vec<(ParamMode, Option<Ty>)>, Option<Ty>);
+
+/// The signature of `path` if it names a standard path call.
+fn path_sig(path: &[&str]) -> Option<PathSig> {
+    Some(match path {
+        ["String", "new"] => (In::StringNew, vec![], Some(Ty::String)),
+        ["String", "from"] => (In::StringFrom, vec![(ParamMode::Borrow, Some(Ty::Str))], Some(Ty::String)),
+        ["String", "with_capacity"] => {
+            (In::StringWithCapacity, vec![(ParamMode::Borrow, Some(USIZE))], Some(Ty::String))
+        }
+        ["Box", "new"] => (In::BoxNew, vec![(ParamMode::Take, None)], None),
+        ["Box", "into_inner"] => (In::BoxIntoInner, vec![(ParamMode::Take, None)], None),
+        ["char", "from_u32"] => (In::CharFromU32, vec![(ParamMode::Borrow, Some(U32))], None),
         _ => return None,
     })
 }
