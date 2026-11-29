@@ -517,7 +517,7 @@ impl Analyzer<'_> {
             return;
         }
         for a in args {
-            let CallArg::Mut(p, loc) = a else { continue };
+            let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = a else { continue };
             let Root::Local(owner) = p.root else { continue };
             if !p.path.is_empty() || self.alias[owner] || self.scoped(self.f.locals[owner].ty) {
                 continue;

@@ -1,0 +1,14 @@
+// spec: own.excl, types.slice
+// since: v0.07
+// expect-error: E0601 at 13:16
+// no-other-diagnostics
+// An exclusive slice conflicts with a bound view of the same collection.
+fn change(mut out: [i64], input: [i64]) { out[0] = input[0]; }
+fn main() {
+    var dst = [1, 2, 3]
+    const other = [4, 5, 6]
+    const separate = other[..]
+    change(mut dst[1..], separate)
+    const view = dst[..]
+    change(mut dst[1..], view)
+}
