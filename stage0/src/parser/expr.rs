@@ -20,7 +20,7 @@ impl Parser {
         let t = self.tok().clone();
         match &t.kind {
             TokenKind::Kw(Kw::Return | Kw::Break | Kw::Continue) => return self.jump(),
-            TokenKind::Kw(Kw::Take) if self.nth(1).is_punct("(") && self.closure_after_take() => {
+            TokenKind::Kw(Kw::Take) if self.nth(1).is_punct("(") && self.parens_then_arrow(self.pos + 2) => {
                 return self.unsupported("`take` closures are");
             }
             TokenKind::Kw(Kw::Take) if self.nth(2).is_punct("=>") => {
@@ -101,27 +101,6 @@ impl Parser {
             TokenKind::Kw(Kw::Else) => true,
             _ => false,
         }
-    }
-
-    /// `take (a, b) => ...`: scans past the parenthesized list.
-    pub(super) fn closure_after_take(&self) -> bool {
-        let mut depth = 0usize;
-        let mut i = self.pos + 1;
-        while i < self.toks.len() {
-            match &self.toks[i].kind {
-                TokenKind::Punct("(") => depth += 1,
-                TokenKind::Punct(")") => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return self.toks.get(i + 1).is_some_and(|t| t.is_punct("=>") || t.is_punct("->"));
-                    }
-                }
-                TokenKind::Eof => return false,
-                _ => {}
-            }
-            i += 1;
-        }
-        false
     }
 
     /// `return [expr]`, `break [label] [expr]`, `continue [label]`
@@ -673,31 +652,11 @@ impl Parser {
         Ok(Expr { kind: ExprKind::Block(b), span })
     }
 
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// An expression without operators or postfix forms ([gram.expr]).
     pub(super) fn primary(&mut self) -> PResult<Expr> {
         let t = self.tok().clone();
         match &t.kind {
-            TokenKind::Str(lit) => {
-                let kind = lit.kind;
-                match kind {
-                    StrKind::Bytes => return self.unsupported("byte strings are"),
-                    StrKind::C => return self.unsupported("C strings are"),
-                    _ => {}
-                }
-                self.bump();
-                let mut pieces = Vec::new();
-                for part in &lit.parts {
-                    match part {
-                        StrPart::Text(s) => pieces.push(StrPiece::Text(s.clone())),
-                        StrPart::Interp { src, spec, span } => {
-                            let exact = kind != StrKind::Multiline;
-                            let expr = self.interpolation(src, *span, exact)?;
-                            pieces.push(StrPiece::Interp { expr: Box::new(expr), spec: spec.clone() });
-                        }
-                    }
-                }
-                Ok(Expr { kind: ExprKind::Str(pieces), span: t.span })
-            }
+            TokenKind::Str(lit) => self.str_lit(&t, lit),
             // A labeled loop used as a value: `const x = name: loop { ... }`.
             TokenKind::Ident(_)
                 if self.nth(1).is_punct(":")
@@ -709,6 +668,46 @@ impl Parser {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Name(Ident { name: name.clone(), span: t.span }), span: t.span })
             }
+            TokenKind::Punct("(") => self.paren_or_tuple(&t),
+            TokenKind::Int { .. }
+            | TokenKind::Float { .. }
+            | TokenKind::Byte(_)
+            | TokenKind::Char(_)
+            | TokenKind::Kw(Kw::True | Kw::False) => self.literal(&t),
+            TokenKind::Kw(Kw::If) => self.if_expr(),
+            TokenKind::Punct("{") => self.block_expr(),
+            TokenKind::Kw(Kw::Match) => self.match_expr(),
+            TokenKind::Kw(Kw::Loop | Kw::While | Kw::For) => self.block_like(),
+            TokenKind::Kw(Kw::Return | Kw::Break | Kw::Continue) => self.jump(),
+            TokenKind::Kw(Kw::Unsafe) if self.nth(1).is_punct("{") => {
+                self.bump();
+                let b = self.block()?;
+                let span = t.span.to(b.span);
+                Ok(Expr { kind: ExprKind::Unsafe(b), span })
+            }
+            TokenKind::Kw(Kw::Unsafe) => self.unexpected("`{` after `unsafe`"),
+            TokenKind::Kw(Kw::Comptime) => self.unsupported("`comptime` is"),
+            TokenKind::Kw(Kw::Asm) => self.unsupported("inline assembly is"),
+            TokenKind::Kw(Kw::SelfValue | Kw::SelfType) => {
+                self.bump();
+                let name = if t.is_kw(Kw::SelfValue) { "self" } else { "Self" };
+                Ok(Expr { kind: ExprKind::Name(Ident { name: name.into(), span: t.span }), span: t.span })
+            }
+            TokenKind::Kw(Kw::Mut) => self.unsupported("closures are"),
+            TokenKind::Punct("[") => self.array_lit(&t),
+            TokenKind::Punct(".") if matches!(self.nth(1).kind, TokenKind::Ident(_)) => {
+                self.bump();
+                let name = self.ident("a variant name")?;
+                let span = t.span.to(name.span);
+                Ok(Expr { kind: ExprKind::InferredVariant(name), span })
+            }
+            _ => self.unexpected("an expression"),
+        }
+    }
+
+    /// A number, byte, character or boolean literal.
+    fn literal(&mut self, t: &Token) -> PResult<Expr> {
+        match &t.kind {
             TokenKind::Int { digits, suffix } => {
                 self.bump();
                 Ok(Expr {
@@ -720,35 +719,6 @@ impl Parser {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Bool(t.is_kw(Kw::True)), span: t.span })
             }
-            TokenKind::Punct("(") => {
-                self.bump();
-                if self.tok().is_punct(")") {
-                    let close = self.bump().span;
-                    return Ok(Expr { kind: ExprKind::Unit, span: t.span.to(close) });
-                }
-                let inner = self.with_no_struct(false, |p| p.expr_no_assign())?;
-                if self.tok().is_punct(",") {
-                    let mut elems = vec![inner];
-                    self.with_no_struct(false, |p| {
-                        while p.eat_punct(",") {
-                            if p.tok().is_punct(")") {
-                                break;
-                            }
-                            elems.push(p.expr_no_assign()?);
-                        }
-                        Ok(())
-                    })?;
-                    let close = self.expect_punct(")")?;
-                    if elems.len() == 1 {
-                        return self.one_tuple(t.span.to(close));
-                    }
-                    return Ok(Expr { kind: ExprKind::Tuple(elems), span: t.span.to(close) });
-                }
-                let close = self.expect_punct(")")?;
-                Ok(Expr { kind: ExprKind::Paren(Box::new(inner)), span: t.span.to(close) })
-            }
-            TokenKind::Kw(Kw::If) => self.if_expr(),
-            TokenKind::Punct("{") => self.block_expr(),
             TokenKind::Float { text, suffix } => {
                 self.bump();
                 Ok(Expr {
@@ -768,64 +738,89 @@ impl Parser {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Char(*c), span: t.span })
             }
-            TokenKind::Kw(Kw::Match) => self.match_expr(),
-            TokenKind::Kw(Kw::Loop | Kw::While | Kw::For) => self.block_like(),
-            TokenKind::Kw(Kw::Return | Kw::Break | Kw::Continue) => self.jump(),
-            TokenKind::Kw(Kw::Unsafe) if self.nth(1).is_punct("{") => {
-                self.bump();
-                let b = self.block()?;
-                let span = t.span.to(b.span);
-                Ok(Expr { kind: ExprKind::Unsafe(b), span })
-            }
-            TokenKind::Kw(Kw::Unsafe) => self.unexpected("`{` after `unsafe`"),
-            TokenKind::Kw(Kw::Comptime) => self.unsupported("`comptime` is"),
-            TokenKind::Kw(Kw::Asm) => self.unsupported("inline assembly is"),
-            TokenKind::Kw(Kw::SelfValue | Kw::SelfType) => {
-                self.bump();
-                let name = if t.is_kw(Kw::SelfValue) { "self" } else { "Self" };
-                Ok(Expr { kind: ExprKind::Name(Ident { name: name.into(), span: t.span }), span: t.span })
-            }
-            TokenKind::Kw(Kw::Mut) => self.unsupported("closures are"),
-            TokenKind::Punct("[") => {
-                self.bump();
-                self.with_no_struct(false, |p| {
-                    if p.tok().is_punct("]") {
-                        let close = p.bump().span;
-                        return Ok(Expr { kind: ExprKind::Array(Vec::new()), span: t.span.to(close) });
-                    }
-                    let first = p.expr_no_assign()?;
-                    if p.eat_punct(";") {
-                        let count = p.expr_no_assign()?;
-                        let close = p.expect_punct("]")?;
-                        return Ok(Expr {
-                            kind: ExprKind::Repeat { value: Box::new(first), count: Box::new(count) },
-                            span: t.span.to(close),
-                        });
-                    }
-                    let mut elems = vec![first];
-                    while p.eat_punct(",") {
-                        if p.tok().is_punct("]") {
-                            break;
-                        }
-                        elems.push(p.expr_no_assign()?);
-                    }
-                    let close = p.expect_punct("]")?;
-                    Ok(Expr { kind: ExprKind::Array(elems), span: t.span.to(close) })
-                })
-            }
-            TokenKind::Punct(".") if matches!(self.nth(1).kind, TokenKind::Ident(_)) => {
-                self.bump();
-                let name = self.ident("a variant name")?;
-                let span = t.span.to(name.span);
-                Ok(Expr { kind: ExprKind::InferredVariant(name), span })
-            }
-            _ => self.unexpected("an expression"),
+            _ => unreachable!("`primary` sends only literals to `literal`"),
         }
     }
 
-    /// After `(` with an identifier next: scans to the matching `)` and
-    /// reports whether `=>` follows (a closure parameter list,
-    /// [gram.ambiguity]).
+    /// A string literal, with its interpolations parsed.
+    fn str_lit(&mut self, t: &Token, lit: &crate::lexer::StrLit) -> PResult<Expr> {
+        let kind = lit.kind;
+        match kind {
+            StrKind::Bytes => return self.unsupported("byte strings are"),
+            StrKind::C => return self.unsupported("C strings are"),
+            _ => {}
+        }
+        self.bump();
+        let mut pieces = Vec::new();
+        for part in &lit.parts {
+            match part {
+                StrPart::Text(s) => pieces.push(StrPiece::Text(s.clone())),
+                StrPart::Interp { src, spec, span } => {
+                    let exact = kind != StrKind::Multiline;
+                    let expr = self.interpolation(src, *span, exact)?;
+                    pieces.push(StrPiece::Interp { expr: Box::new(expr), spec: spec.clone() });
+                }
+            }
+        }
+        Ok(Expr { kind: ExprKind::Str(pieces), span: t.span })
+    }
+
+    /// `()`, `(e)` or a tuple `(a, b)`.
+    fn paren_or_tuple(&mut self, t: &Token) -> PResult<Expr> {
+        self.bump();
+        if self.tok().is_punct(")") {
+            let close = self.bump().span;
+            return Ok(Expr { kind: ExprKind::Unit, span: t.span.to(close) });
+        }
+        let inner = self.with_no_struct(false, |p| p.expr_no_assign())?;
+        if self.tok().is_punct(",") {
+            let mut elems = vec![inner];
+            self.with_no_struct(false, |p| p.more_elems(&mut elems, ")"))?;
+            let close = self.expect_punct(")")?;
+            if elems.len() == 1 {
+                return self.one_tuple(t.span.to(close));
+            }
+            return Ok(Expr { kind: ExprKind::Tuple(elems), span: t.span.to(close) });
+        }
+        let close = self.expect_punct(")")?;
+        Ok(Expr { kind: ExprKind::Paren(Box::new(inner)), span: t.span.to(close) })
+    }
+
+    /// `, e` repeated, allowing a trailing comma before `close`.
+    fn more_elems(&mut self, elems: &mut Vec<Expr>, close: &str) -> PResult<()> {
+        while self.eat_punct(",") {
+            if self.tok().is_punct(close) {
+                break;
+            }
+            elems.push(self.expr_no_assign()?);
+        }
+        Ok(())
+    }
+
+    /// `[a, b]`, `[]` or `[v; n]`.
+    fn array_lit(&mut self, t: &Token) -> PResult<Expr> {
+        self.bump();
+        self.with_no_struct(false, |p| {
+            if p.tok().is_punct("]") {
+                let close = p.bump().span;
+                return Ok(Expr { kind: ExprKind::Array(Vec::new()), span: t.span.to(close) });
+            }
+            let first = p.expr_no_assign()?;
+            if p.eat_punct(";") {
+                let count = p.expr_no_assign()?;
+                let close = p.expect_punct("]")?;
+                return Ok(Expr {
+                    kind: ExprKind::Repeat { value: Box::new(first), count: Box::new(count) },
+                    span: t.span.to(close),
+                });
+            }
+            let mut elems = vec![first];
+            p.more_elems(&mut elems, "]")?;
+            let close = p.expect_punct("]")?;
+            Ok(Expr { kind: ExprKind::Array(elems), span: t.span.to(close) })
+        })
+    }
+
     /// A closure: `x => e` or `(a, mut b: T) -> R => e` ([expr.closure]).
     pub(super) fn closure(&mut self) -> PResult<Expr> {
         let start = self.tok().span;
