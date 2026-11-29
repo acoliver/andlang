@@ -1,0 +1,22 @@
+// spec: trait.iter
+// since: v0.07
+// expect-error: E0401 at 19:9
+// no-other-diagnostics
+// `for` over `x.enumerate()` yields `(index, value)` pairs, so the pattern
+// must be a pair.
+struct Counter { n: i32 }
+
+impl Iterator for Counter {
+    type Item = i32
+    fn next(mut self) -> i32? {
+        if self.n >= 3 { return None }
+        self.n += 1
+        Some(self.n)
+    }
+}
+
+fn main() {
+    for x in (Counter { n: 0 }).enumerate() {
+        println("{x}")
+    }
+}

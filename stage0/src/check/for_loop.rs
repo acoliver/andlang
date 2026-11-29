@@ -311,4 +311,229 @@ impl FnChecker<'_, '_> {
             loc,
         }
     }
+
+    /// The trait method `name` of `t` if it is the lang trait `tr`'s.
+    fn std_trait_method(&mut self, t: Ty, name: &str, tr: Lang) -> Option<(usize, Vec<(u32, Ty)>)> {
+        let tid = self.g.lang_trait(tr)?;
+        let (f, known) = self.trait_method(t, name, None)?;
+        (self.g.fns[f].trait_ == Some(tid)).then_some((f, known))
+    }
+
+    /// `for x in coll` over a type that implements the iteration protocol
+    /// ([trait.iter]):
+    ///
+    /// ```text
+    /// { var it = coll.iter(); loop { match it.next() { Some(x) => body, _ => break } } }
+    /// ```
+    ///
+    /// An iterator is iterated directly; `mut` uses `iter_mut` and `take`
+    /// `into_iter`. `coll.enumerate()` also counts the elements.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn protocol_for(
+        &mut self,
+        label: &Option<ast::Ident>,
+        pat: &ast::Pat,
+        mode: ParamMode,
+        recv: Recv,
+        source: &ast::Expr,
+        enumerate: bool,
+        body: &ast::Block,
+        loc: Loc,
+    ) -> ir::Expr {
+        let span = source.span;
+        let rt = self.resolve(match &recv {
+            Recv::Place(_, t) => *t,
+            Recv::Value(v) => v.ty,
+        });
+        let Some((init, method, tr)) = self.protocol_iter(recv, rt, mode, span) else {
+            return error_expr(loc);
+        };
+        let it_ty = self.resolve(init.ty);
+        if it_ty == Ty::Error {
+            return error_expr(loc);
+        }
+        let it = self.declare("(iter)", span, init.ty, LocalKind::Var);
+        self.scopes.last_mut().unwrap().pop();
+        let mut outer = vec![ir::Stmt::Let(it, Some(init))];
+        let count = if enumerate {
+            let c = self.declare("(count)", span, USIZE, LocalKind::Var);
+            self.scopes.last_mut().unwrap().pop();
+            let zero = ir::Expr { kind: ir::ExprKind::Int(0), ty: USIZE, loc };
+            outer.push(ir::Stmt::Let(c, Some(zero)));
+            Some(c)
+        } else {
+            None
+        };
+        let Some(next) = self.protocol_next(it, it_ty, method, tr, span) else {
+            return error_expr(loc);
+        };
+        let Some((eid, ir::Generic::Option, args)) = self.generic_of(next.ty) else {
+            return error_expr(loc);
+        };
+        let item = args[0];
+        let id = self.enter_loop(label, false);
+        self.scopes.push(Vec::new());
+        let Some((index_pat, elem_pat)) = self.enumerate_pats(pat, enumerate) else {
+            self.scopes.pop();
+            self.loops.pop();
+            return error_expr(loc);
+        };
+        let mut stmts = Vec::new();
+        if let (Some(c), Some(ip)) = (count, index_pat) {
+            let mut prelude = Vec::new();
+            let index = self.loop_var(ip, USIZE, LocalKind::Const, &mut prelude);
+            let cur = ir::Expr { kind: ir::ExprKind::Local(c), ty: USIZE, loc };
+            stmts.push(ir::Stmt::Let(index, Some(cur)));
+            let one = ir::Expr { kind: ir::ExprKind::Int(1), ty: USIZE, loc };
+            stmts.push(ir::Stmt::CompoundAssign(ir::Place::local(c), BinOp::Add, one, loc));
+            stmts.append(&mut prelude);
+        }
+        let mut prelude = Vec::new();
+        let var = self.loop_var(elem_pat, item, LocalKind::Const, &mut prelude);
+        // Bound by the `Some(x)` pattern, so declared up front.
+        self.locals[var].pattern = true;
+        stmts.append(&mut prelude);
+        let mut b = self.loop_body(body);
+        self.scopes.pop();
+        self.loops.pop();
+        stmts.append(&mut b.stmts);
+        let body_ty = b.ty;
+        let arm_body = ir::Block { stmts, tail: b.tail, ty: body_ty };
+        let some = self.variant_index(eid, "Some").unwrap_or(1);
+        let lp = protocol_loop(id, eid, some, var, arm_body, next, loc);
+        let b = ir::Block { stmts: outer, tail: Some(Box::new(lp)), ty: Ty::Unit };
+        ir::Expr { kind: ir::ExprKind::Block(b), ty: Ty::Unit, loc }
+    }
+
+    /// The loop's iterator: `iter()`, `iter_mut()` or `into_iter()` by
+    /// `mode`, or the iterator itself (E0401 if there is neither). With
+    /// the method and trait it came from.
+    fn protocol_iter(
+        &mut self,
+        recv: Recv,
+        rt: Ty,
+        mode: ParamMode,
+        span: Span,
+    ) -> Option<(ir::Expr, &'static str, Lang)> {
+        let (method, tr) = match mode {
+            ParamMode::Borrow => ("iter", Lang::Iterable),
+            ParamMode::Mut => ("iter_mut", Lang::IterableMut),
+            ParamMode::Take => ("into_iter", Lang::IntoIterator),
+        };
+        let is_iterator =
+            mode != ParamMode::Mut && self.std_trait_method(rt, "next", Lang::Iterator).is_some();
+        let init = if let Some((f, known)) = self.std_trait_method(rt, method, tr) {
+            self.user_call_known(f, &known, Some((recv, span)), &[], span)
+        } else if is_iterator {
+            // An iterator is the loop's state itself.
+            match recv {
+                Recv::Place(p, _) => self.place_expr(&p, self.loc(span)),
+                Recv::Value(v) => v,
+            }
+        } else {
+            let msg = format!("cannot iterate over `{}` with `for`", self.show(rt));
+            let help = match mode {
+                ParamMode::Borrow => "implement `Iterable` (or `Iterator`) for the type".to_string(),
+                _ => format!(
+                    "`for ... in {}` needs an implementation of `{}`",
+                    mode_kw(mode),
+                    self.g.lang_trait_name(tr)
+                ),
+            };
+            self.push(Diagnostic::error("E0401", span, msg).with_help(help));
+            return None;
+        };
+        Some((init, method, tr))
+    }
+
+    /// `it.next()` on the loop's iterator (E0703 if it is not one).
+    fn protocol_next(
+        &mut self,
+        it: LocalId,
+        it_ty: Ty,
+        method: &str,
+        tr: Lang,
+        span: Span,
+    ) -> Option<ir::Expr> {
+        let Some((nf, nknown)) = self.std_trait_method(it_ty, "next", Lang::Iterator) else {
+            let msg = format!("`{}` does not implement `Iterator`", self.show(it_ty));
+            self.push(Diagnostic::error("E0703", span, msg).with_help(format!(
+                "the `{}` of an `{}` implementation must be an iterator",
+                method,
+                self.g.lang_trait_name(tr)
+            )));
+            return None;
+        };
+        Some(self.user_call_known(
+            nf,
+            &nknown,
+            Some((Recv::Place(ir::Place::local(it), it_ty), span)),
+            &[],
+            span,
+        ))
+    }
+
+    /// The patterns of the index and the element: `(i, x)` for
+    /// `enumerate()` (E0401 otherwise), or just the element.
+    fn enumerate_pats<'p>(
+        &mut self,
+        pat: &'p ast::Pat,
+        enumerate: bool,
+    ) -> Option<(Option<&'p ast::Pat>, &'p ast::Pat)> {
+        if enumerate {
+            match pat {
+                ast::Pat::Tuple(ps, _) if ps.len() == 2 => Some((Some(&ps[0]), &ps[1])),
+                _ => {
+                    self.push(
+                        Diagnostic::error("E0401", pat.span(), "this loop yields `(index, value)` pairs")
+                            .with_help("bind both: `for (i, x) in ...`"),
+                    );
+                    None
+                }
+            }
+        } else {
+            Some((None, pat))
+        }
+    }
+}
+
+fn mode_kw(m: ParamMode) -> &'static str {
+    match m {
+        ParamMode::Borrow => "",
+        ParamMode::Mut => "mut",
+        ParamMode::Take => "take",
+    }
+}
+
+/// `loop { match next { Some(var) => body, _ => break } }`, where `some`
+/// is the `Some` variant of the option enum `eid`.
+fn protocol_loop(
+    id: usize,
+    eid: u32,
+    some: u32,
+    var: LocalId,
+    arm_body: ir::Block,
+    next: ir::Expr,
+    loc: Loc,
+) -> ir::Expr {
+    let body_ty = arm_body.ty;
+    let arms = vec![
+        ir::Arm {
+            pat: ir::Pat::Variant(eid, some, vec![(0, ir::Pat::Bind(var, None))]),
+            guard: None,
+            body: ir::Expr { kind: ir::ExprKind::Block(arm_body), ty: body_ty, loc },
+        },
+        ir::Arm {
+            pat: ir::Pat::Wild,
+            guard: None,
+            body: ir::Expr { kind: ir::ExprKind::Break(id, None), ty: Ty::Never, loc },
+        },
+    ];
+    let m = ir::Expr {
+        kind: ir::ExprKind::Match { scrutinee: Box::new(next), arms, moves: false },
+        ty: Ty::Unit,
+        loc,
+    };
+    let lp = ir::Block { stmts: Vec::new(), tail: Some(Box::new(m)), ty: Ty::Unit };
+    ir::Expr { kind: ir::ExprKind::Loop(id, lp), ty: Ty::Unit, loc }
 }
