@@ -302,11 +302,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     fn direct_view_overlaps(&self, v: &ir::Expr, place: &ir::Place) -> bool {
-        if let Some(mut source) = Self::view_base(v) {
-            while let Some(base) = Self::view_base(source) {
-                source = base;
-            }
-            return ir::place_of(source).is_some_and(|p| p.overlaps(place));
+        if let Some(source) = Self::view_base(v) {
+            return match ir::place_of(source) {
+                Some(p) => p.overlaps(place),
+                None => self.borrow_overlaps(source, place),
+            };
         }
         !self.g.is_copy(self.resolve(v.ty)) && ir::place_of(v).is_some_and(|p| p.overlaps(place))
     }

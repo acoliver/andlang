@@ -1,0 +1,16 @@
+// spec: own.excl, expr.method, types.string
+// since: v0.07
+// expect-error: E0601 at 14:5
+// no-other-diagnostics
+// Slicing a conditional view retains its storage borrow into the call.
+struct Text { value: String }
+impl Text {
+    fn append(mut self, suffix: str) { self.value.push_str(suffix); }
+}
+fn probe(flag: bool) {
+    var a = Text { value: String.from("hello") }
+    const b = Text { value: String.from(" world") }
+    a.append((if flag { b.value.as_str() } else { "!" })[..])
+    a.append((if flag { a.value.as_str() } else { "!" })[..])
+}
+fn main() {}
