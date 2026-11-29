@@ -1,0 +1,33 @@
+// spec: own.excl, expr.loop, expr.order
+// since: v0.07
+// expect-error: E0601 at 13:9
+// expect-error: E0601 at 20:21
+// expect-error: E0601 at 26:26
+// no-other-diagnostics
+fn advance(mut text: String) -> usize { text.push_str("!"); 0 }
+fn back_edge() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    for i in 0..2 {
+        println(view)
+        text.push_str("!")
+        continue
+    }
+}
+fn exhaustion() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    for i in 0..2 { text.push_str("!"); }
+    println(view)
+}
+fn bounds() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    for i in advance(mut text)..view.len() {}
+}
+fn last_use_in_bound() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    for i in 0..view.len() { text.push_str("!"); }
+}
+fn main() {}
