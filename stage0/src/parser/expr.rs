@@ -685,7 +685,10 @@ impl Parser {
                 let span = t.span.to(b.span);
                 Ok(Expr { kind: ExprKind::Unsafe(b), span })
             }
-            TokenKind::Kw(Kw::Unsafe) => self.unexpected("`{` after `unsafe`"),
+            TokenKind::Kw(Kw::Unsafe) => {
+                self.bump();
+                self.unexpected("`{` after `unsafe`")
+            }
             TokenKind::Kw(Kw::Comptime) => self.unsupported("`comptime` is"),
             TokenKind::Kw(Kw::Asm) => self.unsupported("inline assembly is"),
             TokenKind::Kw(Kw::SelfValue | Kw::SelfType) => {

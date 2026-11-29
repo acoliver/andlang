@@ -1,0 +1,9 @@
+// spec: expr.unsafe
+// since: v0.07
+// expect-error: E0203 at 8:22
+// no-other-diagnostics
+// `unsafe` as an expression is followed by a block; the error points at
+// what follows instead.
+fn main() {
+    const x = unsafe 1
+}
