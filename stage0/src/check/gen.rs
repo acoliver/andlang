@@ -672,7 +672,9 @@ impl<'a> Globals<'a> {
             Ty::Tuple(id) => self.tuples[id as usize].clone(),
             Ty::Array(a) => vec![self.arrays[a as usize].0],
             Ty::Slice(s) => vec![self.slices[s as usize]],
-            Ty::Boxed(b) => vec![self.boxes[b as usize]],
+            // [mem.box] gives `Box[T]` no standard traits: methods of `T`,
+            // such as `clone`, are reached through the box.
+            Ty::Boxed(_) => return Some(false),
             Ty::Enum(e) => match self.enums[e as usize].generic.clone() {
                 // Their comparisons are impls in the prelude.
                 Some(_) if cmp => return None,

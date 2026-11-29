@@ -1,0 +1,30 @@
+// spec: mem.box, trait.builtin, trait.derive, expr.method
+// since: v0.07
+// expect-error: E0715 at 16:9
+// expect-error: E0715 at 16:16
+// expect-error: E0715 at 16:23
+// expect-error: E0405 at 26:17
+// expect-error: E0703 at 26:24
+// expect-error: E0703 at 27:15
+// expect-error: E0703 at 28:15
+// expect-error: E0401 at 29:25
+// no-other-diagnostics
+// `Box[T]` has no standard traits ([mem.box]): it does not meet a `Clone`
+// or `Debug` bound, cannot be formatted with `{:?}` or compared, and a
+// struct holding one cannot derive them (E0715). `b.clone()` reaches the
+// boxed value's `clone` ([expr.method]), so it gives an `i64` here.
+@derive(Clone, Debug, PartialEq)
+struct Node { v: i32, next: Box[i32] }
+
+fn c[T: Clone](v: T) -> T { v.clone() }
+
+fn d[T: Debug](v: T) -> String { "{v:?}" }
+
+fn main() {
+    const a = Box.new(3)
+    const b = Box.new(3)
+    println("{a == b} {a:?}")
+    const e = c(a)
+    println("{d(b)}")
+    const f: Box[i64] = b.clone()
+}
