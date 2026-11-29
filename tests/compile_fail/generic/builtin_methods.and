@@ -1,8 +1,9 @@
 // spec: trait.builtin, gen.compile
 // since: v0.07
-// expect-error: E0200 at 15:7
-// expect-error: E0200 at 19:31
-// expect-error: E0200 at 31:1
+// expect-error: E0200 at 16:7
+// expect-error: E0200 at 20:31
+// expect-error: E0200 at 264:34
+// stderr-contains: std/list.and:264:34: error[E0200]
 // no-other-diagnostics
 // Arrays implement `Clone`, `Hash` and the comparison traits, so they meet
 // those bounds. Inside a generic function, though, stage0 has nothing to

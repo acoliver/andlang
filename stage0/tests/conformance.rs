@@ -188,6 +188,11 @@ fn check_diagnostics(path: &Path, h: &Headers, expect_exit: i32) -> Result<(), S
     if out.status.code() != Some(expect_exit) {
         problems.push(format!("compiler exit code {:?} (expected {})", out.status.code(), expect_exit));
     }
+    for text in &h.stderr_contains {
+        if !stderr.contains(text) {
+            problems.push(format!("stderr does not contain `{}`", text));
+        }
+    }
     let expected: Vec<&String> = h.expect_errors.iter().chain(&h.expect_warnings).collect();
     for want in &expected {
         if !got.contains(want) {

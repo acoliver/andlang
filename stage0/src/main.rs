@@ -2,7 +2,6 @@
 
 use stage0::diag::{self, Format};
 use stage0::driver::{self, LoadError, Profile};
-use stage0::source::SourceFile;
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
@@ -80,14 +79,6 @@ fn driver_error(code: &str, msg: &str) {
     eprintln!("error[{}]: {}", code, msg);
 }
 
-fn print_diags(file: &SourceFile, diags: &diag::Diagnostics, format: Format) {
-    let mut out = String::new();
-    for d in &diags.items {
-        out.push_str(&diag::render(d, file, format));
-    }
-    eprint!("{}", out);
-}
-
 fn main() -> ExitCode {
     let opts = match parse_args() {
         Ok(o) => o,
@@ -111,7 +102,7 @@ fn main() -> ExitCode {
 
     let syntax_only = opts.syntax_only && opts.command == "check";
     let compiled = driver::compile(&file, syntax_only);
-    print_diags(&file, &compiled.diags, opts.format);
+    eprint!("{}", compiled.render_diagnostics(&file, opts.format));
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
     }

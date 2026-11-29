@@ -1,7 +1,7 @@
 //! Driver: reading sources, running the compiler phases, invoking the C
 //! compiler, and the build cache.
 
-use crate::diag::{Diagnostic, Diagnostics};
+use crate::diag::{self, Diagnostic, Diagnostics, Format};
 use crate::source::{SourceFile, Span};
 use crate::{check, emit_c, flow, lexer, parser};
 use std::path::{Path, PathBuf};
@@ -38,20 +38,56 @@ pub fn unit_name(path: &str) -> String {
     Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "main".into())
 }
 
-/// The standard prelude, compiled with every program ([std.prelude]).
-pub const PRELUDE: &str = concat!(
-    include_str!("../std/prelude.and"),
-    include_str!("../std/primitives.and"),
-    include_str!("../std/tuple_cmp.and"),
-    include_str!("../std/tuple_clone_fmt_hash.and"),
-    include_str!("../std/list.and"),
-    include_str!("../std/map.and"),
-    include_str!("../std/arena.and"),
+// Keep the combined source and its diagnostic file boundaries in sync.
+macro_rules! prelude {
+    ($($path:literal),+ $(,)?) => {
+        /// The standard prelude, compiled with every program ([std.prelude]).
+        pub const PRELUDE: &str = concat!($(include_str!(concat!("../", $path))),+);
+        const STD_SOURCES: &[(&str, &str)] = &[$(($path, include_str!(concat!("../", $path)))),+];
+    };
+}
+
+prelude!(
+    "std/prelude.and",
+    "std/primitives.and",
+    "std/tuple_cmp.and",
+    "std/tuple_clone_fmt_hash.and",
+    "std/list.and",
+    "std/map.and",
+    "std/arena.and",
 );
 
 pub struct Compiled {
     pub c_source: Option<String>,
     pub diags: Diagnostics,
+    std_base: Option<usize>,
+}
+
+impl Compiled {
+    pub fn render_diagnostics(&self, file: &SourceFile, format: Format) -> String {
+        self.diags.items.iter().map(|d| self.render_diagnostic(d, file, format)).collect()
+    }
+
+    fn render_diagnostic(&self, d: &Diagnostic, file: &SourceFile, format: Format) -> String {
+        if let Some(base) = self.std_base {
+            if let Some((path, text, span)) = library_span(d.span, base) {
+                let d = Diagnostic { span, ..d.clone() };
+                return diag::render(&d, &SourceFile::new(path, text.into()), format);
+            }
+        }
+        diag::render(d, file, format)
+    }
+}
+
+fn library_span(span: Span, mut base: usize) -> Option<(&'static str, &'static str, Span)> {
+    for &(path, text) in STD_SOURCES {
+        let end = base + text.len();
+        if (base..end).contains(&span.start) {
+            return Some((path, text, Span::new(span.start - base, span.end.min(end) - base)));
+        }
+        base = end;
+    }
+    None
 }
 
 /// Runs the front end. With `syntax_only`, stops after parsing.
@@ -60,12 +96,12 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
     // Lexical errors (an unterminated string swallows the rest of the line)
     // would cause misleading follow-on syntax errors, so stop here.
     if diags.has_errors() {
-        return Compiled { c_source: None, diags };
+        return Compiled { c_source: None, diags, std_base: None };
     }
     let (mut ast, pdiags) = parser::parse(tokens);
     diags.extend(pdiags);
     if syntax_only || diags.has_errors() {
-        return Compiled { c_source: None, diags };
+        return Compiled { c_source: None, diags, std_base: None };
     }
     // Derived impls ([trait.derive]) and then the prelude are parsed with
     // spans after the user's text, and checked against a source that
@@ -118,7 +154,7 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
     }
     remap_derived(&mut diags, &derived, derive_base);
     let c_source = program.map(|p| emit_c::emit(&p));
-    Compiled { c_source, diags }
+    Compiled { c_source, diags, std_base: Some(std_base) }
 }
 
 /// Diagnostics inside generated derive code are reported at the `@derive`
