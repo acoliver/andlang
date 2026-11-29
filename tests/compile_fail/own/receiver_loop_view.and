@@ -1,0 +1,19 @@
+// spec: own.excl, expr.loop, expr.method
+// since: v0.07
+// expect-error: E0601 at 16:5
+// expect-error: E0601 at 17:5
+// no-other-diagnostics
+struct Text { value: String }
+impl Text {
+    fn append(mut self, suffix: str) { self.value.push_str(suffix); }
+    fn resize(mut self, n: usize) { self.value.truncate(n); }
+}
+fn probe() {
+    var a = Text { value: String.from("hello") }
+    const b = Text { value: String.from(" world") }
+    a.append(loop { break b.value.as_str() })
+    a.resize(loop { break a.value.len() })
+    a.append(loop { break a.value.as_str() })
+    a.append({ outer: loop { loop { break outer a.value.as_str() } } })
+}
+fn main() {}

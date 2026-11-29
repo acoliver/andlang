@@ -272,7 +272,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 values.iter().any(|value| self.borrow_overlaps(value, place))
             }
             ir::ExprKind::Repeat(value, n) => *n != 0 && self.borrow_overlaps(value, place),
-            ir::ExprKind::Block(_) | ir::ExprKind::If(..) | ir::ExprKind::Match { .. }
+            ir::ExprKind::Block(_)
+            | ir::ExprKind::If(..)
+            | ir::ExprKind::Match { .. }
+            | ir::ExprKind::Loop(..)
                 if self.g.is_scoped(self.resolve(v.ty)) =>
             {
                 self.branch_borrow_overlaps(v, place)
@@ -287,6 +290,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ir::ExprKind::Block(b) => tail_overlaps(b),
             ir::ExprKind::If(_, t, el) => tail_overlaps(t) || el.as_ref().is_some_and(tail_overlaps),
             ir::ExprKind::Match { arms, .. } => arms.iter().any(|a| self.borrow_overlaps(&a.body, place)),
+            ir::ExprKind::Loop(id, body) => {
+                let mut overlaps = false;
+                body.for_each_break_value(*id, &mut |value| {
+                    overlaps = overlaps || self.borrow_overlaps(value, place);
+                });
+                overlaps
+            }
             _ => unreachable!("only branch expressions are passed here"),
         }
     }

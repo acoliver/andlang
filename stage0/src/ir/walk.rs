@@ -275,6 +275,22 @@ fn stmt_exprs_mention(s: &Stmt, place: &Place) -> bool {
     found
 }
 
+impl Block {
+    /// Visits values carried by breaks targeting this loop, including
+    /// labeled breaks from nested loops.
+    pub fn for_each_break_value(&self, id: LoopId, visit: &mut dyn FnMut(&Expr)) {
+        fn walk(e: &Expr, id: LoopId, visit: &mut dyn FnMut(&Expr)) {
+            if let ExprKind::Break(target, Some(value)) = &e.kind {
+                if *target == id {
+                    visit(value);
+                }
+            }
+            e.for_each_child(&mut |child| walk(child, id, visit));
+        }
+        self.for_each_expr(&mut |e| walk(e, id, visit));
+    }
+}
+
 /// Generic traversal of the direct sub-expressions of IR nodes, in
 /// evaluation order (index expressions of places included). Passes that
 /// only need to visit every expression use these instead of matching

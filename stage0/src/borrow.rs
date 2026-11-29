@@ -236,7 +236,7 @@ impl Analyzer<'_> {
                     o.extend(self.value(&a.body));
                 }
             }
-            ExprKind::Loop(id, b) => collect_breaks(self, *id, b, &mut o),
+            ExprKind::Loop(id, b) => b.for_each_break_value(*id, &mut |v| o.extend(self.value(v))),
             _ => {}
         }
         o
@@ -667,18 +667,6 @@ impl Analyzer<'_> {
             }
         }
     }
-}
-
-fn collect_breaks(a: &Analyzer, id: usize, b: &Block, o: &mut Origins) {
-    fn walk(a: &Analyzer, id: usize, e: &Expr, o: &mut Origins) {
-        if let ExprKind::Break(l, Some(v)) = &e.kind {
-            if *l == id {
-                o.extend(a.value(v));
-            }
-        }
-        e.for_each_child(&mut |c| walk(a, id, c, o));
-    }
-    b.for_each_expr(&mut |e| walk(a, id, e, o));
 }
 
 /// Whether a borrow of a value of `t` can produce a scoped value (a view
