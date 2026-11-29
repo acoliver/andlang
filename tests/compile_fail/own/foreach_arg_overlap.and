@@ -1,0 +1,13 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// expect-error: E0601 at 12:17
+// no-other-diagnostics
+// An element loop's body can assign to a place already borrowed by the call.
+fn receive(mut x: i64, y: i64) { x += y }
+fn main() {
+    var a = 1
+    var b = 2
+    const xs = [1, 2]
+    receive(mut a, { for x in xs { b = 3 }; b })
+    receive(mut a, { for x in xs { a = 3 }; b })
+}

@@ -237,12 +237,14 @@ pub fn mentions(e: &Expr, place: &Place) -> bool {
             CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => p.overlaps(place),
             _ => false,
         }),
-        ExprKind::ForEach { src: IterSrc::Elems(p, _), .. } => p.overlaps(place),
+        ExprKind::ForEach { src, body, .. } => {
+            matches!(src, IterSrc::Elems(p, _) if p.overlaps(place)) || block_mentions(body, place)
+        }
         ExprKind::If(_, t, el) => {
             block_mentions(t, place) || el.as_ref().is_some_and(|b| block_mentions(b, place))
         }
         ExprKind::Block(b) | ExprKind::Loop(_, b) | ExprKind::While(_, _, b) => block_mentions(b, place),
-        ExprKind::For { body, .. } | ExprKind::ForEach { body, .. } => block_mentions(body, place),
+        ExprKind::For { body, .. } => block_mentions(body, place),
         _ => false,
     };
     if direct {
