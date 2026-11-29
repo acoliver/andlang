@@ -1,4 +1,4 @@
-// spec: expr.loop, types.str
+// spec: expr.loop, types.string
 // since: v0.07
 // expect-error: E0504 at 16:18
 // expect-error: E0402 at 19:14
