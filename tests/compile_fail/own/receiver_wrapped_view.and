@@ -1,0 +1,21 @@
+// spec: own.excl, expr.method, types.option
+// since: v0.07
+// expect-error: E0601 at 20:5
+// no-other-diagnostics
+// Wrapping a view retains its borrow; wrapping a computed length does not.
+struct Text { value: String }
+impl Text {
+    fn append(mut self, suffix: str?) {
+        if suffix is Some(s) { self.value.push_str(s); }
+    }
+    fn resize(mut self, n: usize?) {
+        if n is Some(k) { self.value.truncate(k); }
+    }
+}
+fn main() {
+    var a = Text { value: String.from("hello") }
+    const b = Text { value: String.from(" world") }
+    a.append(Some(b.value.as_str()))
+    a.resize(Some(a.value.len()))
+    a.append(Some(a.value.as_str()))
+}

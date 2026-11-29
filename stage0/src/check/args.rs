@@ -261,9 +261,21 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     /// A view carries its borrow into the call, even when the view is Copy.
     fn borrow_overlaps(&self, v: &ir::Expr, place: &ir::Place) -> bool {
-        if let ir::ExprKind::AddrOf(p, _) = &v.kind {
-            return p.overlaps(place);
+        match &v.kind {
+            ir::ExprKind::AddrOf(p, _) => p.overlaps(place),
+            // Constructing an aggregate retains the borrows of its inputs.
+            // Do not descend into computations that merely read those borrows.
+            ir::ExprKind::Variant(_, _, fields) | ir::ExprKind::Struct(_, fields) => {
+                fields.iter().any(|(_, value)| self.borrow_overlaps(value, place))
+            }
+            ir::ExprKind::Tuple(values) | ir::ExprKind::Array(values) => {
+                values.iter().any(|value| self.borrow_overlaps(value, place))
+            }
+            _ => self.direct_view_overlaps(v, place),
         }
+    }
+
+    fn direct_view_overlaps(&self, v: &ir::Expr, place: &ir::Place) -> bool {
         if let Some(mut source) = Self::view_base(v) {
             while let Some(base) = Self::view_base(source) {
                 source = base;
