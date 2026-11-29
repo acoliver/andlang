@@ -70,11 +70,21 @@ impl Analyzer<'_> {
                         self.scan_live_block(otherwise, live);
                     }
                     live.extend(then_live);
-                    self.scan_linear_result(cond, live);
+                    self.scan_live_result(cond, live);
                 }
             }
             ExprKind::Match { scrutinee, arms, .. } => {
                 self.scan_live_match(scrutinee, arms, live);
+            }
+            ExprKind::Binary(BinOp::And | BinOp::Or, left, right) => {
+                // The right operand may be skipped. Its reads are live
+                // before the left operand, not after the right operand.
+                let mut right_live = live.clone();
+                self.scan_live_result(right, &mut right_live);
+                if !self.reported {
+                    live.extend(right_live);
+                    self.scan_live_result(left, live);
+                }
             }
             _ => self.scan_linear_result(e, live),
         }
