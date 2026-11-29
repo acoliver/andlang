@@ -1,0 +1,54 @@
+// spec: own.ref.return
+// since: v0.07
+// expect-error: E0613 at 52:5
+// no-other-diagnostics
+// Origins must converge even when the assignments propagate in reverse order.
+fn escape() -> str {
+    const owner = String.from("local")
+    var v0 = "static"
+    var v1 = "static"
+    var v2 = "static"
+    var v3 = "static"
+    var v4 = "static"
+    var v5 = "static"
+    var v6 = "static"
+    var v7 = "static"
+    var v8 = "static"
+    var v9 = "static"
+    var v10 = "static"
+    var v11 = "static"
+    var v12 = "static"
+    var v13 = "static"
+    var v14 = "static"
+    var v15 = "static"
+    var v16 = "static"
+    var v17 = "static"
+    var v18 = "static"
+    var v19 = "static"
+    var v20 = "static"
+    for i in 0..21 {
+        v0 = v1
+        v1 = v2
+        v2 = v3
+        v3 = v4
+        v4 = v5
+        v5 = v6
+        v6 = v7
+        v7 = v8
+        v8 = v9
+        v9 = v10
+        v10 = v11
+        v11 = v12
+        v12 = v13
+        v13 = v14
+        v14 = v15
+        v15 = v16
+        v16 = v17
+        v17 = v18
+        v18 = v19
+        v19 = v20
+        v20 = owner.as_str()
+    }
+    v0
+}
+fn main() {}

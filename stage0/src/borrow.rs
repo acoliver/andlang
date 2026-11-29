@@ -54,8 +54,9 @@ pub fn check(p: &Program) -> Diagnostics {
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
         }
-        // Origins only grow and the sets are finite.
-        for _ in 0..16 {
+        // Origins only grow and the sets are finite. A chain of assignments
+        // in reverse dependency order can require one pass per link.
+        loop {
             a.changed = false;
             a.block(&f.body, 1);
             if !a.changed {
