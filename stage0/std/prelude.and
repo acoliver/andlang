@@ -72,6 +72,68 @@ impl Debug for Ordering {
     }
 }
 
+// The comparisons of `Option` and `Result`, as `@derive` would give them
+// ([trait.derive], [expr.op]): variants in declaration order (`None` before
+// `Some`, `Ok` before `Err`), then payloads.
+
+impl[T: PartialEq] PartialEq for Option[T] {
+    fn eq(self, other: Option[T]) -> bool {
+        match self {
+            Some(a) => if other is Some(b) { a == b } else { false },
+            None => other is None,
+        }
+    }
+}
+
+impl[T: Eq] Eq for Option[T] {}
+
+impl[T: PartialOrd] PartialOrd for Option[T] {
+    fn partial_cmp(self, other: Option[T]) -> Ordering? {
+        match self {
+            Some(a) => if other is Some(b) { a.partial_cmp(b) } else { Some(Ordering.Greater) },
+            None => if other is None { Some(Ordering.Equal) } else { Some(Ordering.Less) },
+        }
+    }
+}
+
+impl[T: Ord] Ord for Option[T] {
+    fn cmp(self, other: Option[T]) -> Ordering {
+        match self {
+            Some(a) => if other is Some(b) { a.cmp(b) } else { Ordering.Greater },
+            None => if other is None { Ordering.Equal } else { Ordering.Less },
+        }
+    }
+}
+
+impl[T: PartialEq, E: PartialEq] PartialEq for Result[T, E] {
+    fn eq(self, other: Result[T, E]) -> bool {
+        match self {
+            Ok(a) => if other is Ok(b) { a == b } else { false },
+            Err(a) => if other is Err(b) { a == b } else { false },
+        }
+    }
+}
+
+impl[T: Eq, E: Eq] Eq for Result[T, E] {}
+
+impl[T: PartialOrd, E: PartialOrd] PartialOrd for Result[T, E] {
+    fn partial_cmp(self, other: Result[T, E]) -> Ordering? {
+        match self {
+            Ok(a) => if other is Ok(b) { a.partial_cmp(b) } else { Some(Ordering.Less) },
+            Err(a) => if other is Err(b) { a.partial_cmp(b) } else { Some(Ordering.Greater) },
+        }
+    }
+}
+
+impl[T: Ord, E: Ord] Ord for Result[T, E] {
+    fn cmp(self, other: Result[T, E]) -> Ordering {
+        match self {
+            Ok(a) => if other is Ok(b) { a.cmp(b) } else { Ordering.Less },
+            Err(a) => if other is Err(b) { a.cmp(b) } else { Ordering.Greater },
+        }
+    }
+}
+
 /// The error of a `fmt` implementation ([trait.builtin]).
 @lang("fmt_error")
 pub copy struct FmtError

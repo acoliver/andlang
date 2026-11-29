@@ -637,6 +637,8 @@ impl<'a> Globals<'a> {
             Ty::Slice(s) => vec![self.slices[s as usize]],
             Ty::Boxed(b) => vec![self.boxes[b as usize]],
             Ty::Enum(e) => match self.enums[e as usize].generic.clone() {
+                // Their comparisons are impls in the prelude.
+                Some(_) if cmp => return None,
                 Some((g @ (ir::Generic::Option | ir::Generic::Result), args)) => {
                     if tr == L::Default {
                         return Some(g == ir::Generic::Option);

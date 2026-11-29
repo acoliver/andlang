@@ -1,14 +1,12 @@
-// spec: expr.op, types.array, types.tuple, types.option
+// spec: expr.op, types.array, types.tuple
 // since: v0.06
-// expect-error: E0200 at 13:17
-// expect-error: E0200 at 13:26
-// expect-error: E0200 at 13:40
+// expect-error: E0200 at 11:17
+// expect-error: E0200 at 11:26
 // no-other-diagnostics
-// Comparing built-in aggregates is defined but not yet in stage0 (E0200).
+// Comparing tuples and arrays is defined but not yet in stage0 (E0200).
 fn main() {
     const a = [1, 2]
     const b = [1, 2]
     const t = (1, 2)
-    const o: i32? = Some(1)
-    println("{a == b} {t == (1, 2)} {o == Some(1)}")
+    println("{a == b} {t == (1, 2)}")
 }

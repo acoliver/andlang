@@ -228,10 +228,13 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   `extern "C"` functions (foreign statics and C variadics are E0200), and
   `std.ptr` and `std.mem`. `@repr(C)`, `@export` and `@link` remain in
   v0.08.
-- `Option` and `Result` are still built-in generic enums rather than
-  library enums. Their methods are `unwrap`, `expect`, `unwrap_or`,
-  `is_some`/`is_none`, `is_ok`/`is_err` and `Option.take_out`, and
-  `{o:?}` on them is E0200.
+- `Option` and `Result` are declared in the prelude, and their
+  comparisons are prelude impls that order as `@derive` would (`None`
+  before `Some`, `Ok` before `Err`). Their other methods are still built
+  into the compiler: `unwrap`, `expect`, `unwrap_or`, `is_some`/`is_none`,
+  `is_ok`/`is_err` and `Option.take_out`; `{o:?}` on them is E0200.
+- Comparing tuples, arrays and slices with `==` or `<` ([expr.op]) is
+  E0200.
 - An associated type left open in a function's own bounds (`I: Iterator`,
   then `I.Item`) works; bounds on structs, enums and impls must fix
   their associated types (E0200).

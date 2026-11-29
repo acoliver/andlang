@@ -279,9 +279,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if !matches!(lt, Ty::Struct(_) | Ty::Enum(_) | Ty::Param(_) | Ty::Tuple(_)) || !op.is_comparison() {
             return Err(Box::new((l, r)));
         }
-        // `Option`/`Result` and tuples of primitives keep their built-in
-        // comparisons where stage0 has them.
-        if self.generic_of(lt).is_some() || matches!(lt, Ty::Tuple(_)) {
+        // Tuples keep their built-in comparisons where stage0 has them.
+        if matches!(lt, Ty::Tuple(_)) {
             return Err(Box::new((l, r)));
         }
         let (role, m) = match op {
