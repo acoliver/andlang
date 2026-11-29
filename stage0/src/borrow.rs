@@ -223,7 +223,8 @@ impl Analyzer<'_> {
                     o.extend(self.value(x));
                 }
             }
-            ExprKind::Repeat(x, _) => return self.value(x),
+            // The input is evaluated, but an empty array cannot carry its borrow.
+            ExprKind::Repeat(x, n) if *n != 0 => return self.value(x),
             ExprKind::If(_, t, el) => {
                 o.extend(self.block_value(t));
                 if let Some(el) = el {
