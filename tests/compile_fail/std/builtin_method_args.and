@@ -1,0 +1,26 @@
+// spec: expr.method, types.slice, own.excl
+// since: v0.07
+// expect-error: E0504 at 16:20
+// expect-error: E0504 at 17:22
+// expect-error: E0405 at 20:15
+// expect-error: E0501 at 23:5
+// expect-error: E0601 at 25:5
+// no-other-diagnostics
+// Errors in the arguments of built-in methods: a `mut` marker or a label,
+// `contains` on elements without built-in `==`, `fill` with a non-copy
+// element, and a receiver the call modifies that its argument also uses.
+struct P { x: i32 }
+
+fn main() {
+    var s = String.from("ab")
+    s.push_str(mut s)
+    s.push_str(text: "c")
+    const ps = [P { x: 1 }, P { x: 2 }]
+    const v = ps[..]
+    println("{v.contains(P { x: 1 })}")
+    var names = [String.from("a"), String.from("b")]
+    mut ref w = names[..]
+    w.fill(String.from("z"))
+    var t = String.from("x")
+    t.push_str(t)
+}

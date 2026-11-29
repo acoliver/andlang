@@ -371,7 +371,6 @@ impl FnChecker<'_, '_> {
 
     /// Checks the arguments of a built-in method and builds the call.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn finish_intrinsic(
         &mut self,
         recv: Recv,
@@ -385,14 +384,37 @@ impl FnChecker<'_, '_> {
         span: Span,
     ) -> ir::Expr {
         let loc = self.loc(span);
-        let mut out = Vec::new();
+        let Some(r) = self.intrinsic_receiver(mode, recv, base, name) else {
+            self.skip_args(Some(args));
+            return error_expr(loc);
+        };
+        let mut out = vec![r];
+        let ok = self.intrinsic_args(name, params, args, span, &mut out)
+            && self.slice_elem_ok(f, params, span)
+            && self.receiver_unused_by_args(&out, name);
+        if !ok {
+            return error_expr(loc);
+        }
+        ir::Expr { kind: ir::ExprKind::Intrinsic(f, out), ty: ret, loc }
+    }
+
+    /// The receiver of a built-in method, as the call's first argument:
+    /// a mutable place for a method that modifies it (E0503 otherwise),
+    /// else a value. None if an error was reported.
+    fn intrinsic_receiver(
+        &mut self,
+        mode: ParamMode,
+        recv: Recv,
+        base: &ast::Expr,
+        name: &ast::Ident,
+    ) -> Option<CallArg> {
         match (mode, recv) {
             // Reached through a hidden `mut ref` local (`arena[id].s`).
             (ParamMode::Mut, Recv::Place(p, t)) if matches!(p.root, ir::Root::Local(l) if self.locals[l].hidden) =>
             {
                 let (mut p, mut t) = (p, t);
                 self.deref_place(&mut p, &mut t);
-                out.push(CallArg::Mut(p, self.loc(base.span)));
+                Some(CallArg::Mut(p, self.loc(base.span)))
             }
             (ParamMode::Mut, Recv::Place(..)) => {
                 let verb = format!("call `{}` (which modifies its receiver) on", name.name);
@@ -404,10 +426,7 @@ impl FnChecker<'_, '_> {
                     Some(l) => Some((ir::Place::local(l), self.locals[l].ty)),
                     None => self.mutable_place(base, &verb),
                 };
-                let Some((mut p, mut t)) = place else {
-                    self.skip_args(Some(args));
-                    return error_expr(loc);
-                };
+                let (mut p, mut t) = place?;
                 self.deref_place(&mut p, &mut t);
                 // Modifying the elements of a slice view needs a mutable
                 // view ([types.slice]).
@@ -424,11 +443,10 @@ impl FnChecker<'_, '_> {
                             )
                             .with_help("bind a mutable view with `mut ref v = xs[..]`, or pass one to a `mut` parameter"),
                         );
-                        self.skip_args(Some(args));
-                        return error_expr(loc);
+                        return None;
                     }
                 }
-                out.push(CallArg::Mut(p, self.loc(base.span)));
+                Some(CallArg::Mut(p, self.loc(base.span)))
             }
             (ParamMode::Mut, Recv::Value(_)) => {
                 self.push(
@@ -442,14 +460,25 @@ impl FnChecker<'_, '_> {
                     )
                     .with_help("store the value in a `var` first"),
                 );
-                self.skip_args(Some(args));
-                return error_expr(loc);
+                None
             }
             (_, r) => {
                 let v = self.recv_value(r, base);
-                out.push(CallArg::Borrow(v));
+                Some(CallArg::Borrow(v))
             }
         }
+    }
+
+    /// The other arguments of a built-in method: plain values of the
+    /// parameter types (E0402, E0504). False if an error was reported.
+    fn intrinsic_args(
+        &mut self,
+        name: &ast::Ident,
+        params: &[Ty],
+        args: &[ast::Arg],
+        span: Span,
+        out: &mut Vec<CallArg>,
+    ) -> bool {
         if args.len() != params.len() {
             self.skip_args(Some(args));
             let n = params.len();
@@ -465,7 +494,7 @@ impl FnChecker<'_, '_> {
                     if args.len() == 1 { "was" } else { "were" }
                 ),
             );
-            return error_expr(loc);
+            return false;
         }
         for (a, &t) in args.iter().zip(params) {
             if a.mode == ParamMode::Mut || a.label.is_some() {
@@ -474,20 +503,26 @@ impl FnChecker<'_, '_> {
                     a.value.span,
                     "unexpected marker or label on an argument of a built-in method",
                 );
-                return error_expr(loc);
+                return false;
             }
             let v = self.expr_hint(&a.value, Some(t));
             let (v, ok) = self.coerce_expr(v, t, a.value.span, "expected");
             if !ok {
-                return error_expr(loc);
+                return false;
             }
             out.push(CallArg::Borrow(v));
         }
+        true
+    }
+
+    /// `fill` needs a copy element type (E0501) and `contains` one with
+    /// `==` (E0405).
+    fn slice_elem_ok(&mut self, f: In, params: &[Ty], span: Span) -> bool {
         if matches!(f, In::SliceContains | In::SliceFill) {
             let et = params[0];
             if !self.g.is_copy(self.resolve(et)) && f == In::SliceFill {
                 self.err("E0501", span, "`fill` copies the value, so it needs a copy element type");
-                return error_expr(loc);
+                return false;
             }
             let rt = self.resolve(et);
             if f == In::SliceContains
@@ -501,11 +536,15 @@ impl FnChecker<'_, '_> {
                     self.show(rt)
                 );
                 self.err("E0405", span, msg);
-                return error_expr(loc);
+                return false;
             }
         }
-        // Two-phase borrows: a receiver modified by the call may not be used
-        // by its arguments ([own.excl]).
+        true
+    }
+
+    /// Two-phase borrows: a receiver modified by the call may not be used
+    /// by its arguments ([own.excl], E0601).
+    fn receiver_unused_by_args(&mut self, out: &[CallArg], name: &ast::Ident) -> bool {
         if let Some(CallArg::Mut(place, mloc)) = out.first() {
             if out[1..].iter().any(|a| match a {
                 CallArg::Borrow(v) | CallArg::Take(v) => mentions(v, place),
@@ -521,10 +560,10 @@ impl FnChecker<'_, '_> {
                     )
                     .with_help(format!("copy the value first: `const copy = {}.clone()`", n)),
                 );
-                return error_expr(loc);
+                return false;
             }
         }
-        ir::Expr { kind: ir::ExprKind::Intrinsic(f, out), ty: ret, loc }
+        true
     }
 
     /// `i32.MIN`, `u8.MAX`.
