@@ -1,0 +1,15 @@
+// spec: own.excl, expr.call
+// since: v0.07
+// expect-error: E0601 at 14:17
+// no-other-diagnostics
+// A nested call's mutable argument counts as a use even through a function value.
+fn update(mut x: i64) -> i64 { x += 1; x }
+fn receive(mut x: i64, y: i64) { x += y }
+
+fn main() {
+    var a = 1
+    var b = 2
+    const f = update
+    receive(mut a, f(mut b))
+    receive(mut a, f(mut a))
+}

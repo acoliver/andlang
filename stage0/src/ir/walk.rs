@@ -230,12 +230,13 @@ pub fn mentions(e: &Expr, place: &Place) -> bool {
     }
     let direct = match &e.kind {
         ExprKind::Take(p) | ExprKind::Move(p) | ExprKind::AddrOf(p, _) => p.overlaps(place),
-        ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::Intrinsic(_, args) => {
-            args.iter().any(|a| match a {
-                CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => p.overlaps(place),
-                _ => false,
-            })
-        }
+        ExprKind::Call(_, args)
+        | ExprKind::CallValue(_, args)
+        | ExprKind::GenericCall(_, _, args)
+        | ExprKind::Intrinsic(_, args) => args.iter().any(|a| match a {
+            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => p.overlaps(place),
+            _ => false,
+        }),
         ExprKind::ForEach { src: IterSrc::Elems(p, _), .. } => p.overlaps(place),
         ExprKind::If(_, t, el) => {
             block_mentions(t, place) || el.as_ref().is_some_and(|b| block_mentions(b, place))
