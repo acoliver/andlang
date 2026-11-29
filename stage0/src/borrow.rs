@@ -547,7 +547,13 @@ impl Analyzer<'_> {
             },
             _ => return None,
         };
-        if self.f.locals[view].kind != LocalKind::Const || !self.scoped(value.ty) {
+        let retains_borrow = match self.f.locals[view].kind {
+            LocalKind::Const => self.scoped(value.ty),
+            // Do not count ordinary copied reads as retained borrows.
+            LocalKind::Ref(_) => matches!(arg, CallArg::Borrow(_)) && !self.p.is_copy(value.ty),
+            _ => false,
+        };
+        if !retains_borrow {
             return None;
         }
         let origins = &self.origins[view];

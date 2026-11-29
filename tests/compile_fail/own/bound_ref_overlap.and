@@ -1,0 +1,18 @@
+// spec: own.excl, stmt.ref
+// since: v0.07
+// expect-error: E0601 at 17:16
+// no-other-diagnostics
+// Passing a ref binding of a non-Copy value retains its borrow.
+fn append(mut dst: String, src: String) { dst.push_str(src.as_str()); }
+fn add(mut dst: i64, src: i64) { dst += src; }
+fn main() {
+    var n = 1
+    ref copy_source = n
+    add(mut n, copy_source)
+    var dst = String.from("hello")
+    const other = String.from(" world")
+    ref separate = other
+    append(mut dst, separate)
+    ref view = dst
+    append(mut dst, view)
+}
