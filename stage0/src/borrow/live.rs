@@ -1,10 +1,10 @@
-//! Last uses of immutable views along straight-line statement sequences.
+//! Last uses of immutable views in statement sequences and `if` arms.
 
 use super::*;
 use crate::ir::BinOp;
 
 impl Analyzer<'_> {
-    pub(super) fn check_straight_line_borrows(&mut self, body: &Block) {
+    pub(super) fn check_live_borrows(&mut self, body: &Block) {
         if self.reported {
             return;
         }
@@ -13,17 +13,7 @@ impl Analyzer<'_> {
 
     fn scan_live_block(&mut self, body: &Block, live: &mut BTreeSet<LocalId>) {
         if let Some(tail) = &body.tail {
-            if let ExprKind::Block(block) = &tail.kind {
-                self.scan_live_block(block, live);
-            } else {
-                let mut reads = BTreeSet::new();
-                if self.collect_view_reads(tail, &mut reads) {
-                    self.check_live_expr(tail, live);
-                    live.extend(reads);
-                } else {
-                    live.clear();
-                }
-            }
+            self.scan_live_result(tail, live);
         }
         for stmt in body.stmts.iter().rev() {
             if self.reported {
@@ -34,8 +24,8 @@ impl Analyzer<'_> {
     }
 
     fn scan_live_stmt(&mut self, stmt: &Stmt, live: &mut BTreeSet<LocalId>) {
-        if let Stmt::Expr(Expr { kind: ExprKind::Block(block), .. }) = stmt {
-            self.scan_live_block(block, live);
+        if let Stmt::Expr(e) = stmt {
+            self.scan_live_result(e, live);
             return;
         }
 
@@ -43,8 +33,7 @@ impl Analyzer<'_> {
         let mut linear = !matches!(stmt, Stmt::Defer(_));
         stmt.for_each_expr(&mut |e| linear = linear && self.collect_view_reads(e, &mut reads));
         if !linear {
-            // No control-flow joins yet. Do not infer a last use across
-            // a statement with conditional evaluation or a jump.
+            // Do not infer a last use across unsupported control flow.
             live.clear();
             return;
         }
@@ -66,6 +55,36 @@ impl Analyzer<'_> {
             return;
         }
         live.extend(reads);
+    }
+
+    fn scan_live_result(&mut self, e: &Expr, live: &mut BTreeSet<LocalId>) {
+        match &e.kind {
+            ExprKind::Block(block) => self.scan_live_block(block, live),
+            ExprKind::If(cond, then, otherwise) => {
+                // Both arms start with the uses after the if. Uses in one
+                // arm must not constrain mutations in the other.
+                let mut then_live = live.clone();
+                self.scan_live_block(then, &mut then_live);
+                if !self.reported {
+                    if let Some(otherwise) = otherwise {
+                        self.scan_live_block(otherwise, live);
+                    }
+                    live.extend(then_live);
+                    self.scan_linear_result(cond, live);
+                }
+            }
+            _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    fn scan_linear_result(&mut self, e: &Expr, live: &mut BTreeSet<LocalId>) {
+        let mut reads = BTreeSet::new();
+        if self.collect_view_reads(e, &mut reads) {
+            self.check_live_expr(e, live);
+            live.extend(reads);
+        } else {
+            live.clear();
+        }
     }
 
     fn collect_view_reads(&self, e: &Expr, reads: &mut BTreeSet<LocalId>) -> bool {

@@ -70,7 +70,7 @@ pub fn check(p: &Program) -> Diagnostics {
         if let Some(t) = &f.body.tail {
             a.check_return(t, t.loc.span);
         }
-        a.check_straight_line_borrows(&f.body);
+        a.check_live_borrows(&f.body);
     }
     diags
 }

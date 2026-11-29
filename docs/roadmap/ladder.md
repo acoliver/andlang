@@ -255,12 +255,12 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   their associated types (E0200).
 - Stage0 checks direct argument overlap within a call ([own.excl]),
   including indexed borrows of the same collection, even when the
-  arguments select different fields after the index. In straight-line
-  statements, including standalone lexical blocks, stage0 also rejects
+  arguments select different fields after the index. Stage0 also rejects
   moving, assigning to, or mutably borrowing a whole owner before the
-  last read of a `const` view of that owner. Full live-borrow checking
-  remains planned for v0.2 ([own.staging]); the current check does not
-  follow control-flow joins or cover every way to invalidate a view.
+  last read of a `const` view, tracking straight-line statements,
+  standalone blocks, and `if` statements. Full live-borrow checking,
+  including other control-flow joins, remains planned for v0.2
+  ([own.staging]).
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not
   depend on it ([std.determinism]).
