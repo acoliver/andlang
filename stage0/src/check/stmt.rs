@@ -82,7 +82,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// Checks a statement, appending its IR to `out`.
     pub(super) fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<ir::Stmt>) {
         match s {
             // The value of an expression statement is discarded.
@@ -103,36 +103,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 out.push(ir::Stmt::Expr(e));
             }
             ast::Stmt::Bind { mutable, pat, ty, init, else_, span } => {
-                let self_ty = self.self_ty;
-                let annotated = ty.as_ref().map(|t| self.g.resolve_type(t, self_ty));
-                let init = init.as_ref().map(|e| {
-                    let v = self.expr_hint(e, annotated);
-                    match annotated {
-                        Some(t) => self.coerce_expr(v, t, e.span, "expected").0,
-                        None => v,
-                    }
-                });
+                let (annotated, init) = self.typed_init(ty.as_ref(), init.as_ref());
                 let kind = if *mutable { LocalKind::Var } else { LocalKind::Const };
                 match (&**pat, else_) {
                     // A single name is always a new binding ([pat.forms]).
                     (ast::Pat::Bind { name, sub: None, .. }, None) => {
-                        if !mutable && init.is_none() {
-                            self.push(
-                                Diagnostic::error(
-                                    "E0503",
-                                    *span,
-                                    format!("`const` binding `{}` needs an initializer", name.name),
-                                )
-                                .with_help("declare it with `var` to assign it later"),
-                            );
-                        }
-                        let local_ty = match (annotated, &init) {
-                            (Some(t), _) => t,
-                            (None, Some(e)) => e.ty,
-                            (None, None) => self.fresh(Class::Any),
-                        };
-                        let id = self.declare(&name.name, name.span, local_ty, kind);
-                        out.push(ir::Stmt::Let(id, init));
+                        self.name_binding(name, kind, annotated, init, *span, out)
                     }
                     (ast::Pat::Wild(_), None) => match init {
                         Some(e) => out.push(ir::Stmt::Expr(e)),
@@ -149,27 +125,89 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             ast::Stmt::Ref { mutable, name, init, .. } => self.ref_stmt(*mutable, name, init, out),
             ast::Stmt::Defer { body, .. } => self.defer_stmt(body, out),
-            ast::Stmt::Assign { place, op, op_span, value } => {
-                self.assign_lets = Some(Vec::new());
-                let target = self.mutable_place(place, "assign to");
-                out.append(&mut self.assign_lets.take().unwrap());
-                let Some((p, pty)) = target else {
-                    self.expr(value);
-                    return;
-                };
-                let value_ir = self.expr_hint(value, if op.is_none() { Some(pty) } else { None });
-                match op {
-                    None => {
-                        let (value_ir, _) = self.coerce_expr(value_ir, pty, value.span, "expected");
-                        out.push(ir::Stmt::Assign(p, value_ir));
-                    }
-                    Some(op) => {
-                        let value_ir = self.deref_value(value_ir);
-                        let loc = self.loc(place.span.to(value.span));
-                        self.binary_types(*op, pty, value_ir.ty, *op_span);
-                        out.push(ir::Stmt::CompoundAssign(p, *op, value_ir, loc));
-                    }
-                }
+            ast::Stmt::Assign { place, op, op_span, value } => self.assign(place, *op, *op_span, value, out),
+        }
+    }
+
+    /// The annotated type of a binding, if any, and its initializer
+    /// checked against it ([stmt.bind]).
+    fn typed_init(
+        &mut self,
+        ty: Option<&ast::TypeExpr>,
+        init: Option<&ast::Expr>,
+    ) -> (Option<Ty>, Option<ir::Expr>) {
+        let self_ty = self.self_ty;
+        let annotated = ty.map(|t| self.g.resolve_type(t, self_ty));
+        let init = init.map(|e| {
+            let v = self.expr_hint(e, annotated);
+            match annotated {
+                Some(t) => self.coerce_expr(v, t, e.span, "expected").0,
+                None => v,
+            }
+        });
+        (annotated, init)
+    }
+
+    /// `const x = e` or `var x: T`: declares the local, whose type is the
+    /// annotation's, the initializer's, or inferred from later uses. A
+    /// `const` needs an initializer (E0503).
+    fn name_binding(
+        &mut self,
+        name: &ast::Ident,
+        kind: LocalKind,
+        annotated: Option<Ty>,
+        init: Option<ir::Expr>,
+        span: Span,
+        out: &mut Vec<ir::Stmt>,
+    ) {
+        if kind == LocalKind::Const && init.is_none() {
+            self.push(
+                Diagnostic::error(
+                    "E0503",
+                    span,
+                    format!("`const` binding `{}` needs an initializer", name.name),
+                )
+                .with_help("declare it with `var` to assign it later"),
+            );
+        }
+        let local_ty = match (annotated, &init) {
+            (Some(t), _) => t,
+            (None, Some(e)) => e.ty,
+            (None, None) => self.fresh(Class::Any),
+        };
+        let id = self.declare(&name.name, name.span, local_ty, kind);
+        out.push(ir::Stmt::Let(id, init));
+    }
+
+    /// `place = value` or `place op= value` ([stmt.assign]). Indexing a
+    /// library type on the left may first bind a `mut ref` to the
+    /// element (`assign_lets`).
+    fn assign(
+        &mut self,
+        place: &ast::Expr,
+        op: Option<BinOp>,
+        op_span: Span,
+        value: &ast::Expr,
+        out: &mut Vec<ir::Stmt>,
+    ) {
+        self.assign_lets = Some(Vec::new());
+        let target = self.mutable_place(place, "assign to");
+        out.append(&mut self.assign_lets.take().unwrap());
+        let Some((p, pty)) = target else {
+            self.expr(value);
+            return;
+        };
+        let value_ir = self.expr_hint(value, if op.is_none() { Some(pty) } else { None });
+        match op {
+            None => {
+                let (value_ir, _) = self.coerce_expr(value_ir, pty, value.span, "expected");
+                out.push(ir::Stmt::Assign(p, value_ir));
+            }
+            Some(op) => {
+                let value_ir = self.deref_value(value_ir);
+                let loc = self.loc(place.span.to(value.span));
+                self.binary_types(op, pty, value_ir.ty, op_span);
+                out.push(ir::Stmt::CompoundAssign(p, op, value_ir, loc));
             }
         }
     }

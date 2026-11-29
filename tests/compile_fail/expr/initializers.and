@@ -1,0 +1,16 @@
+// spec: stmt.bind
+// since: v0.07
+// expect-error: E0503 at 10:5
+// expect-error: E0503 at 11:5
+// expect-error: E0503 at 12:5
+// no-other-diagnostics
+// A `const`, a `_` binding and a destructuring binding need an
+// initializer (E0503); a `var` with a type may be assigned later.
+fn main() {
+    var _
+    var (a, b)
+    const y: i32
+    var z: i32
+    z = 1
+    println("{z}")
+}
