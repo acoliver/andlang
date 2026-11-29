@@ -25,6 +25,8 @@ use crate::ir::{
 use crate::source::Span;
 use std::collections::BTreeSet;
 
+mod live;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
     Static,
@@ -68,6 +70,7 @@ pub fn check(p: &Program) -> Diagnostics {
         if let Some(t) = &f.body.tail {
             a.check_return(t, t.loc.span);
         }
+        a.check_straight_line_borrows(&f.body);
     }
     diags
 }
@@ -518,10 +521,7 @@ impl Analyzer<'_> {
         }
         for a in args {
             let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = a else { continue };
-            let Root::Local(owner) = p.root else { continue };
-            if !p.path.is_empty() || self.alias[owner] || self.scoped(self.f.locals[owner].ty) {
-                continue;
-            }
+            let Some(owner) = self.whole_owner(p) else { continue };
             if let Some(view) = args.iter().find_map(|arg| self.bound_view_of(arg, owner)) {
                 let owner = &self.f.locals[owner].name;
                 let view = &self.f.locals[view].name;
@@ -536,13 +536,22 @@ impl Analyzer<'_> {
         }
     }
 
+    fn whole_owner(&self, p: &Place) -> Option<LocalId> {
+        let Root::Local(owner) = p.root else { return None };
+        (p.path.is_empty() && !self.alias[owner] && !self.scoped(self.f.locals[owner].ty)).then_some(owner)
+    }
+
+    fn borrows_owner(&self, view: LocalId, owner: LocalId) -> bool {
+        let origins = &self.origins[view];
+        origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))
+    }
+
     fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
         let view = match arg {
             CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => self.inline_alias_root(p)?,
             _ => self.retained_view_binding(arg)?,
         };
-        let origins = &self.origins[view];
-        (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))).then_some(view)
+        self.borrows_owner(view, owner).then_some(view)
     }
 
     // Fields and fixed-array elements stay inside the aliased storage.

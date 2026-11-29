@@ -1,0 +1,14 @@
+// spec: own.excl
+// since: v0.07
+// expect-error: E0601 at 12:5
+// no-other-diagnostics
+// Mutating the owner is allowed after the last use, but not before it.
+fn main() {
+    var dst = String.from("hello")
+    const used = dst.as_str()
+    println(used)
+    dst.push_str(" world")
+    const live = dst.as_str()
+    dst.push_str("!")
+    println(live)
+}

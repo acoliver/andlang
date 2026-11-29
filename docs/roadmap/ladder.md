@@ -255,14 +255,12 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   their associated types (E0200).
 - Stage0 checks direct argument overlap within a call ([own.excl]),
   including indexed borrows of the same collection, even when the
-  arguments select different fields after the index. Full live-borrow
-  checking remains planned for v0.2 ([own.staging]). This includes a
-  variable read or assigned while
-  a closure that mutates it is bound, which is memory-safe (captures
-  point at the variables' storage), and a collection grown while a borrow
-  of one of its elements is live, which is not: when a `List`
-  reallocates, the borrow points at freed memory. Such programs are
-  wrong, but stage0 accepts them.
+  arguments select different fields after the index. In straight-line
+  function-body statements, stage0 also rejects a standalone call that
+  borrows a whole owner as `mut` before the last read of a `const` view
+  of that owner. Full live-borrow checking remains planned for v0.2
+  ([own.staging]); the current check does not follow control-flow joins
+  or cover every way to invalidate a view.
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not
   depend on it ([std.determinism]).
