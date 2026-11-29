@@ -82,7 +82,9 @@ impl Parser {
                     span,
                 })
             }
-            TokenKind::Punct("=>") => self.unsupported("closures are"),
+            // `=>` after an expression ends it: closures (`x =>`, `(..) =>`)
+            // are recognized before the operand ([gram.ambiguity]), so here
+            // it is a match arm's, and anywhere else the caller reports it.
             _ => Ok(e),
         }
     }

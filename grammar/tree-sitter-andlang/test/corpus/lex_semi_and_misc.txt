@@ -645,3 +645,50 @@ scoped struct J { s: ref(static) str }
             (origin)
             (type_path
               (identifier))))))))
+
+============================================================
+match guards end at the arrow
+============================================================
+
+fn f(n: i32) -> i32 {
+    match n {
+        x if x > 9 => 1,
+        x if return x * 2 => 2,
+        _ => 3,
+    }
+}
+
+---
+
+(source_file
+  (item
+    (function
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (type_path
+            (identifier))))
+      (type_path
+        (identifier))
+      (function_body
+        (match_expression
+          (identifier)
+          (match_arm
+            (binding_pattern
+              (identifier))
+            (binary_expression
+              (identifier)
+              (integer_literal))
+            (integer_literal))
+          (match_arm
+            (binding_pattern
+              (identifier))
+            (return_expression
+              (binary_expression
+                (identifier)
+                (integer_literal)))
+            (integer_literal))
+          (match_arm
+            (wildcard_pattern)
+            (integer_literal)))))))

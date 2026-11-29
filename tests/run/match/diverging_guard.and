@@ -1,8 +1,9 @@
 // spec: expr.match, expr.jump
 // since: v0.07
-// stdout: 10 8\n
+// stdout: 10 8 15\n
 // A guard that returns from the function: the arm's body is never reached
-// and the match goes no further. The output is that of a Rust twin.
+// and the match goes no further. Unparenthesized, the returned value ends
+// at the arm's `=>` ([gram.ambiguity]). The output is that of a Rust twin.
 fn pick(n: i32) -> i32 {
     match n {
         0 => 10,
@@ -11,6 +12,13 @@ fn pick(n: i32) -> i32 {
     }
 }
 
+fn triple(n: i32) -> i32 {
+    match n {
+        x if return x * 3 => 20,
+        _ => 30,
+    }
+}
+
 fn main() {
-    println("{pick(0)} {pick(4)}")
+    println("{pick(0)} {pick(4)} {triple(5)}")
 }
