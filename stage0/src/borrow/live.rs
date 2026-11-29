@@ -69,7 +69,16 @@ impl Analyzer<'_> {
         {
             return false;
         }
-        if let ExprKind::Local(id) = e.kind {
+        // Move checking rewrites reads of consumed non-Copy bindings.
+        let read = match &e.kind {
+            ExprKind::Local(id) => Some(*id),
+            ExprKind::Move(p) | ExprKind::Take(p) if p.path.is_empty() => match p.root {
+                Root::Local(id) => Some(id),
+                Root::Static(_) => None,
+            },
+            _ => None,
+        };
+        if let Some(id) = read {
             if self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty) {
                 reads.insert(id);
             }
