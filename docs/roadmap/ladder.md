@@ -228,6 +228,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   `extern "C"` functions (foreign statics and C variadics are E0200), and
   `std.ptr` and `std.mem`. `@repr(C)`, `@export` and `@link` remain in
   v0.08.
+- `Box.get` and `Box.get_mut` return borrows of the contents ([mem.box]).
+  Stage0 requires a box place for these methods: bind an owned temporary
+  to a local before calling `get`.
 - `Option` and `Result` are declared in the prelude, and their
   comparisons are prelude impls that order as `@derive` would (`None`
   before `Some`, `Ok` before `Err`). Their other methods are still built

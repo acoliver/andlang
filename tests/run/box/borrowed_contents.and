@@ -1,0 +1,18 @@
+// spec: mem.box, own.ref, own.ref.return
+// since: v0.07
+// stdout: 15\n11 9\n
+struct Pair { x: i64, y: i64 }
+fn read(b: Box[Pair]) -> ref Pair { b.get() }
+fn write(mut b: Box[Pair]) -> mut ref Pair { b.get_mut() }
+fn main() {
+    var b = Box.new(5)
+    const m = b.get_mut()
+    m *= 3
+    const r: ref i64 = b.get()
+    println("{r}")
+    var p = Box.new(Pair { x: 7, y: 9 })
+    const w = write(mut p)
+    w.x += 4
+    const q = read(p)
+    println("{q.x} {q.y}")
+}

@@ -2,7 +2,7 @@
 // since: v0.06
 // expect-error: E0532 at 27:15
 // expect-error: E0530 at 29:19
-// expect-error: E0530 at 31:20
+// expect-error: E0530 at 31:23
 // expect-error: E0530 at 32:15
 // no-other-diagnostics
 // Moves the drop rules forbid: a part out of a value whose type implements
@@ -28,7 +28,7 @@ fn main() {
     const arr = [N { id: 2 }, N { id: 3 }]
     const first = arr[0]                 // E0530 element reached through an index
     const b = Box.new(N { id: 4 })
-    const inside = b.get()               // E0530 inside a Box
+    const inside: N = b.get()            // E0530 through a borrow of a Box
     const t = make()[1]                  // E0530 element of a temporary array
     println("{n.id} {first.id} {inside.id} {t.id}")
 }

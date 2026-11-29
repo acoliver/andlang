@@ -2,10 +2,10 @@
 // since: v0.07
 // expect-error: E0503 at 14:5
 // expect-error: E0503 at 15:6
-// expect-error: E0503 at 16:5
+// expect-error: E0403 at 16:7
 // no-other-diagnostics
 // Assigning to something that is not a place (E0503): a call's result, an
-// operator's result, and `get_mut()` on a value that is not a box.
+// operator's result, and an unknown method (E0403) in assignment position.
 fn five() -> i32 { 5 }
 
 fn main() {

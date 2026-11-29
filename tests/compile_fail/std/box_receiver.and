@@ -1,0 +1,13 @@
+// spec: mem.box, own.ref
+// since: v0.07
+// expect-error: E0503 at 9:15
+// expect-error: E0614 at 12:15
+// no-other-diagnostics
+// A shared box borrow cannot yield a mutable borrow, and a temporary cannot
+// provide a borrow that can be kept.
+fn denied(b: ref Box[i64]) {
+    const r = b.get_mut()
+}
+fn main() {
+    const r = Box.new(5).get()
+}

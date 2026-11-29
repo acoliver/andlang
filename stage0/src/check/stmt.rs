@@ -226,14 +226,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 p.path.push(ir::Proj::Field(i));
                 Some((p, ft))
             }
-            // `b.get_mut()` names the value inside the box `b` ([mem.box]).
-            A::Call { callee, args }
-                if args.is_empty()
-                    && matches!(&callee.kind, A::Field { name, .. } if name.name == "get_mut") =>
-            {
-                let A::Field { base, .. } = &callee.kind else { unreachable!() };
-                self.box_get_mut_place(base, e.span)
-            }
             A::TupleField { base, index, index_span } => {
                 let (mut p, mut t) = self.place(base)?;
                 self.deref_place(&mut p, &mut t);
@@ -249,7 +241,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let v = self.index_method_named(base, index, Lang::IndexMut, e.span)?;
                 self.hold_mut_ref(v, e.span)
             }
-            A::Call { .. } if self.assign_lets.is_some() => {
+            A::Call { .. } => {
                 let v = self.expr(e);
                 self.hold_mut_ref(v, e.span)
             }
@@ -291,23 +283,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
-    /// `b.get_mut()` names the value inside the box `b` ([mem.box]).
-    fn box_get_mut_place(&mut self, base: &ast::Expr, span: Span) -> Option<(ir::Place, Ty)> {
-        let (mut p, t) = self.place(base)?;
-        match self.resolve(t) {
-            Ty::Boxed(b) => {
-                p.path.push(ir::Proj::Deref);
-                Some((p, self.g.boxes[b as usize]))
-            }
-            Ty::Error => None,
-            _ => {
-                self.err(
-                    "E0503",
-                    span,
-                    "this expression is not a place that can be assigned or passed as `mut`",
-                );
-                None
-            }
+    /// A `mut self` box receiver must be mutable through its entire path.
+    pub(super) fn box_receiver_mutable(&mut self, p: &ir::Place, span: Span) -> bool {
+        let verb = "call `get_mut` on";
+        let ir::Root::Local(local) = p.root else {
+            return self.ir_place_mutable(p, span, verb, "E0503");
+        };
+        self.capture(local, true);
+        match self.path_mutability(p, local, verb, "E0503", span) {
+            Some(true) => true,
+            Some(false) => self.binding_mutable(p, local, verb, "E0503", span),
+            None => false,
         }
     }
 
@@ -348,6 +334,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         match t {
             Ty::Ref(r) if self.g.refs[r as usize].1 => {
                 let inner = self.g.refs[r as usize].0;
+                if let ir::ExprKind::AddrOf(p, true) = v.kind {
+                    return Some((p, inner));
+                }
+                if self.assign_lets.is_none() {
+                    self.err("E0503", span, "bind the `mut ref` before passing its target as `mut`");
+                    return None;
+                }
                 let (tmp, stmt) = self.hold(v, span);
                 self.assign_lets.as_mut().unwrap().push(stmt);
                 Some((ir::Place { root: ir::Root::Local(tmp), path: vec![ir::Proj::Deref] }, inner))

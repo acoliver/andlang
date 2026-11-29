@@ -285,8 +285,7 @@ impl FnChecker<'_, '_> {
         })
     }
 
-    /// `b.get()` and `b.get_mut()`: the value in the box, as a place
-    /// ([mem.box]).
+    /// Borrow the value inside a box ([mem.box]).
     fn box_get(
         &mut self,
         recv: &mut Option<Recv>,
@@ -297,29 +296,36 @@ impl FnChecker<'_, '_> {
         span: Span,
     ) -> ir::Expr {
         let loc = self.loc(span);
-        let inner = self.boxed_of(rt).unwrap();
         if !args.is_empty() {
             self.err("E0402", span, format!("`{}` takes no arguments", m));
             return error_expr(loc);
         }
-        let r = recv.take().unwrap();
-        match r {
-            Recv::Place(mut p, _) => {
-                if m == "get_mut" && !self.ir_place_mutable(&p, base.span, "call `get_mut` on", "E0503") {
-                    return error_expr(loc);
+        let mutable = m == "get_mut";
+        let mut p = match recv.take().unwrap() {
+            Recv::Place(p, _) => p,
+            Recv::Value(v) if !mutable => {
+                // A shared borrow of a box borrowed by an earlier `get`.
+                if let ir::ExprKind::Deref(borrow) = v.kind {
+                    if let ir::ExprKind::AddrOf(mut p, _) = borrow.kind {
+                        p.path.push(Proj::Deref);
+                        let ty = self.g.intern_ref(self.boxed_of(rt).unwrap(), false);
+                        return ir::Expr { kind: ir::ExprKind::AddrOf(p, false), ty, loc };
+                    }
                 }
-                p.path.push(Proj::Deref);
-                let pe = self.place_expr(&p, loc);
-                ir::Expr { ty: inner, ..pe }
+                self.err("E0614", base.span, "bind the box to a local before borrowing its contents");
+                return error_expr(loc);
             }
-            Recv::Value(v) => {
-                if m == "get_mut" {
-                    self.err("E0503", base.span, "`get_mut` needs a box in a `var` binding");
-                    return error_expr(loc);
-                }
-                ir::Expr { kind: ir::ExprKind::Deref(Box::new(v)), ty: inner, loc }
+            Recv::Value(_) => {
+                self.err("E0503", base.span, "`get_mut` needs a mutable box place");
+                return error_expr(loc);
             }
+        };
+        if mutable && !self.box_receiver_mutable(&p, base.span) {
+            return error_expr(loc);
         }
+        p.path.push(Proj::Deref);
+        let ty = self.g.intern_ref(self.boxed_of(rt).unwrap(), mutable);
+        ir::Expr { kind: ir::ExprKind::AddrOf(p, mutable), ty, loc }
     }
 
     pub(super) fn int_sig(&mut self, m: &str, rt: Ty) -> Option<(In, ParamMode, Vec<Ty>, Ty)> {

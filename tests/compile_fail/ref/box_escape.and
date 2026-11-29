@@ -1,0 +1,10 @@
+// spec: mem.box, own.ref.return
+// since: v0.07
+// expect-error: E0613 at 8:5
+// no-other-diagnostics
+// A borrow of the contents cannot outlive a locally owned box.
+fn escape() -> ref i64 {
+    const b = Box.new(1)
+    b.get()
+}
+fn main() {}
