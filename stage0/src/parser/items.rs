@@ -250,56 +250,14 @@ impl Parser {
         }
     }
 
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// `fn name[T](params) -> R where ... { body }`, or without a body in
+    /// a trait or `extern` block ([items.fn]).
     pub(super) fn fn_decl(&mut self) -> PResult<FnDecl> {
         let fn_span = self.bump().span; // fn
         let name = self.ident("a function name")?;
         let mut generics = self.generics()?;
         self.expect_punct("(")?;
-        let mut params = Vec::new();
-        let mut self_param = None;
-        self.with_no_struct(false, |p| {
-            while !p.tok().is_punct(")") {
-                if p.tok().is_punct("@") {
-                    return p.unsupported("parameter attributes are");
-                }
-                if p.tok().is_punct("...") {
-                    return p.unsupported("variadic functions are");
-                }
-                let mode = if p.tok().is_kw(Kw::Mut) {
-                    p.bump();
-                    ParamMode::Mut
-                } else if p.tok().is_kw(Kw::Take) {
-                    p.bump();
-                    ParamMode::Take
-                } else {
-                    ParamMode::Borrow
-                };
-                if p.tok().is_kw(Kw::SelfValue) {
-                    let span = p.bump().span;
-                    if !params.is_empty() || self_param.is_some() {
-                        p.error("E0203", span, "`self` must be the first parameter");
-                        return Err(());
-                    }
-                    if p.tok().is_punct(":") {
-                        return p.unsupported("explicit `self` types are");
-                    }
-                    self_param = Some((mode, span));
-                    if !p.eat_punct(",") && !p.tok().is_punct(")") {
-                        return p.unexpected("`,` or `)`");
-                    }
-                    continue;
-                }
-                let name = p.ident("a parameter name")?;
-                p.expect_punct(":")?;
-                let ty = p.type_expr()?;
-                params.push(Param { mode, name, ty });
-                if !p.eat_punct(",") && !p.tok().is_punct(")") {
-                    return p.unexpected("`,` or `)`");
-                }
-            }
-            Ok(())
-        })?;
+        let (params, self_param) = self.param_list()?;
         self.bump(); // )
         let ret = if self.eat_punct("->") { Some(self.type_expr()?) } else { None };
         let sig_span = fn_span.to(self.prev_span());
@@ -309,39 +267,80 @@ impl Parser {
         if t.is_ident("requires") || t.is_ident("ensures") {
             return self.unsupported("contracts are");
         }
-        if t.is_punct("{") {
-            let body = self.block()?;
-            return Ok(FnDecl {
-                name,
-                generics,
-                unsafe_: false,
-                extern_c: false,
-                safe: false,
-                params,
-                ret,
-                self_param,
-                body: Some(body),
-                sig_span,
-                outer_bounds,
-            });
-        }
-        if t.is_punct(";") || t.nl_before || t.is_punct("}") || matches!(t.kind, TokenKind::Eof) {
+        let body = if t.is_punct("{") {
+            Some(self.block()?)
+        } else if t.is_punct(";") || t.nl_before || t.is_punct("}") || matches!(t.kind, TokenKind::Eof) {
             self.eat_punct(";");
-            return Ok(FnDecl {
-                name,
-                generics,
-                unsafe_: false,
-                extern_c: false,
-                safe: false,
-                params,
-                ret,
-                self_param,
-                body: None,
-                sig_span,
-                outer_bounds,
-            });
+            None
+        } else {
+            return self.unexpected("`{` to start the function body");
+        };
+        Ok(FnDecl {
+            name,
+            generics,
+            unsafe_: false,
+            extern_c: false,
+            safe: false,
+            params,
+            ret,
+            self_param,
+            body,
+            sig_span,
+            outer_bounds,
+        })
+    }
+
+    /// The parameters up to the closing `)`, which is not consumed.
+    fn param_list(&mut self) -> PResult<(Vec<Param>, Option<SelfParam>)> {
+        let mut params = Vec::new();
+        let mut self_param = None;
+        self.with_no_struct(false, |p| {
+            while !p.tok().is_punct(")") {
+                p.param(&mut params, &mut self_param)?;
+                if !p.eat_punct(",") && !p.tok().is_punct(")") {
+                    return p.unexpected("`,` or `)`");
+                }
+            }
+            Ok(())
+        })?;
+        Ok((params, self_param))
+    }
+
+    /// One parameter: `[mut | take] name: T`, or `[mut | take] self`,
+    /// which must come first.
+    fn param(&mut self, params: &mut Vec<Param>, self_param: &mut Option<SelfParam>) -> PResult<()> {
+        if self.tok().is_punct("@") {
+            return self.unsupported("parameter attributes are");
         }
-        self.unexpected("`{` to start the function body")
+        if self.tok().is_punct("...") {
+            return self.unsupported("variadic functions are");
+        }
+        let mode = if self.tok().is_kw(Kw::Mut) {
+            self.bump();
+            ParamMode::Mut
+        } else if self.tok().is_kw(Kw::Take) {
+            self.bump();
+            ParamMode::Take
+        } else {
+            ParamMode::Borrow
+        };
+        if self.tok().is_kw(Kw::SelfValue) {
+            let span = self.bump().span;
+            if !params.is_empty() || self_param.is_some() {
+                self.error("E0203", span, "`self` must be the first parameter");
+                return Err(());
+            }
+            if self.tok().is_punct(":") {
+                return self.unsupported("explicit `self` types are");
+            }
+            *self_param = Some((mode, span));
+            return Ok(());
+        }
+        let name = self.ident("a parameter name")?;
+        self.expect_punct(":")?;
+        let ty = self.type_expr()?;
+        params.push(Param { mode, name, ty });
+        Ok(())
     }
 
     /// [gram.items] `struct_decl`, after `copy`.

@@ -301,6 +301,9 @@ impl TypeExpr {
     }
 }
 
+/// The mode and span of a method's `self` parameter.
+pub type SelfParam = (ParamMode, Span);
+
 #[derive(Debug, Clone)]
 pub struct FnDecl {
     pub name: Ident,
@@ -313,7 +316,7 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     /// `self`, `mut self` or `take self` as the first parameter.
-    pub self_param: Option<(ParamMode, Span)>,
+    pub self_param: Option<SelfParam>,
     pub body: Option<Block>,
     /// Span of the signature, from `fn` to the end of the return type.
     pub sig_span: Span,

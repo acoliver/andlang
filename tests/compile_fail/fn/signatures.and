@@ -1,0 +1,23 @@
+// spec: items.fn
+// since: v0.07
+// expect-error: E0203 at 14:18
+// expect-error: E0200 at 16:14
+// expect-error: E0200 at 19:6
+// expect-error: E0203 at 21:15
+// no-other-diagnostics
+// Errors in function signatures: `self` after another parameter, an
+// explicit `self` type and a parameter attribute (stage0), and a body that
+// does not start with `{`.
+struct P { x: i32 }
+
+impl P {
+    fn a(x: i32, self) -> i32 { x }
+
+    fn b(self: P) -> i32 { 0 }
+}
+
+fn c(@inline x: i32) {}
+
+fn d() -> i32 = 5
+
+fn main() {}
