@@ -1,0 +1,43 @@
+// spec: own.excl, expr.loop, expr.jump
+// since: v0.07
+// expect-error: E0601 at 10:12
+// expect-error: E0601 at 19:9
+// expect-error: E0601 at 27:9
+// no-other-diagnostics
+fn break_operand() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    loop { text.push_str("!"); break view.len(); };
+}
+
+fn next_iteration() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    loop {
+        println(view)
+        println("again")
+        text.push_str("!")
+    }
+}
+
+fn after_break() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    loop {
+        text.push_str("!")
+        break
+    }
+    println(view)
+}
+
+fn last_use() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    loop {
+        println(view)
+        text.push_str("!")
+        break
+    }
+}
+
+fn main() {}

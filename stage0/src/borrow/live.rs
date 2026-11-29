@@ -100,7 +100,8 @@ impl Analyzer<'_> {
                     self.scan_live_result(left, live);
                 }
             }
-            ExprKind::While(id, cond, body) => self.scan_live_while(*id, cond, body, live),
+            ExprKind::While(id, cond, body) => self.scan_live_loop(*id, Some(cond), body, live),
+            ExprKind::Loop(id, body) => self.scan_live_loop(*id, None, body, live),
             ExprKind::Break(id, value) => {
                 *live = self.loop_target(*id, false);
                 if let Some(value) = value {
@@ -122,7 +123,13 @@ impl Analyzer<'_> {
             .unwrap_or_default()
     }
 
-    fn scan_live_while(&mut self, id: LoopId, cond: &Expr, body: &Block, live: &mut BTreeSet<LocalId>) {
+    fn scan_live_loop(
+        &mut self,
+        id: LoopId,
+        cond: Option<&Expr>,
+        body: &Block,
+        live: &mut BTreeSet<LocalId>,
+    ) {
         let report = self.report;
         self.report = false;
         self.live_loops.push(LoopTargets { id, head: BTreeSet::new(), exit: live.clone() });
@@ -130,7 +137,7 @@ impl Analyzer<'_> {
         // fallthrough back edge. Breaks use the loop's exit instead.
         let mut head = BTreeSet::new();
         loop {
-            let next = self.scan_while_iteration(cond, body, &head, live);
+            let next = self.scan_loop_iteration(cond, body, &head, live);
             if next == head {
                 break;
             }
@@ -138,27 +145,28 @@ impl Analyzer<'_> {
         }
         self.report = report;
         if report {
-            self.scan_while_iteration(cond, body, &head, live);
+            self.scan_loop_iteration(cond, body, &head, live);
         }
         self.live_loops.pop();
         *live = head;
     }
 
-    fn scan_while_iteration(
+    fn scan_loop_iteration(
         &mut self,
-        cond: &Expr,
+        cond: Option<&Expr>,
         body: &Block,
         head: &BTreeSet<LocalId>,
         exit: &BTreeSet<LocalId>,
     ) -> BTreeSet<LocalId> {
         self.live_loops.last_mut().unwrap().head.clone_from(head);
-        let mut before_cond = head.clone();
-        self.scan_live_block(body, &mut before_cond);
-        before_cond.extend(exit.iter().copied());
-        if !self.reported {
-            self.scan_live_result(cond, &mut before_cond);
+        let mut before = head.clone();
+        self.scan_live_block(body, &mut before);
+        // Only a conditional loop can reach the exit without a break.
+        if let Some(cond) = cond.filter(|_| !self.reported) {
+            before.extend(exit.iter().copied());
+            self.scan_live_result(cond, &mut before);
         }
-        before_cond
+        before
     }
 
     fn scan_live_match(&mut self, scrutinee: &Expr, arms: &[crate::ir::Arm], live: &mut BTreeSet<LocalId>) {
