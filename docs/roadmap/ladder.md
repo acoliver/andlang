@@ -236,8 +236,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   before `Some`, `Ok` before `Err`). Their variant predicates
   (`is_some`/`is_none`, `is_ok`/`is_err`), `unwrap_or`, and
   `Option.take_out` are also prelude methods, as are both `unwrap` methods.
-  Both `expect` methods are still built into the compiler; `{o:?}` on
-  these types is E0200.
+  Both `expect` methods use the prelude for ordinary string messages;
+  direct interpolated messages retain compiler lowering to preserve when
+  their expressions run. `{o:?}` on these types is E0200.
 - Tuples, arrays and slices compare element by element ([expr.op]),
   through library impls: tuples in `std/tuple_cmp.and`, which
   `tools/gen_prelude.py` generates for 2 to 12 elements, and slices in the

@@ -275,6 +275,10 @@ fn library_panic_source_frame() {
             "list_capacity.and",
             "panic: capacity overflow\n  at list_capacity.and:6:16\n  in std/list.and:45:24\n",
         ),
+        (
+            "expect_err.and",
+            "panic: load failed: -7\n  at expect_err.and:9:15\n  in std/prelude.and:68:19\n",
+        ),
     ] {
         let out = andlang()
             .args(["run", &format!("tests/run/panic/{file}")])

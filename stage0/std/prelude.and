@@ -53,6 +53,22 @@ impl[T, E] Result[T, E] {
     }
 }
 
+@lang("option.expect")
+fn option_expect[T](take value: Option[T], message: str) -> T {
+    match { value } {
+        Some(v) => v,
+        None => panic(message),
+    }
+}
+
+@lang("result.expect")
+fn result_expect[T, E](take value: Result[T, E], message: str) -> T {
+    match { value } {
+        Ok(v) => v,
+        Err(e) => std.panic.with_error(message, e),
+    }
+}
+
 pub copy enum Ordering { Less, Equal, Greater }
 
 impl Ordering {

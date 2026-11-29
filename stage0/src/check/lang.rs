@@ -33,6 +33,8 @@ pub(super) enum Lang {
     FmtError,
     // Functions behind `std` paths (stage0 has no modules).
     MemTakeOut,
+    OptionExpect,
+    ResultExpect,
 }
 
 /// The attribute name of each role.
@@ -58,6 +60,8 @@ const NAMES: &[(Lang, &str)] = &[
     (Lang::List, "list"),
     (Lang::FmtError, "fmt_error"),
     (Lang::MemTakeOut, "std.mem.take_out"),
+    (Lang::OptionExpect, "option.expect"),
+    (Lang::ResultExpect, "result.expect"),
 ];
 
 /// The traits `@derive` can generate, by the name a derive list uses

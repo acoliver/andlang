@@ -144,6 +144,45 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if !self.prelude_method_ok(g, name, &tname, args, span) {
             return error_expr(loc);
         }
+        let message = &args[0].value;
+        if !matches!(&message.kind, A::Str(pieces) if pieces.iter().any(|p| matches!(p, StrPiece::Interp { .. })))
+        {
+            return self.expect_string(recv, message, g, targs, loc);
+        }
+        self.expect_interpolated(recv, message, (eid, g, targs), loc)
+    }
+
+    fn expect_string(
+        &mut self,
+        recv: ir::Expr,
+        message: &ast::Expr,
+        g: ir::Generic,
+        tys: Vec<Ty>,
+        loc: Loc,
+    ) -> ir::Expr {
+        let role = if g == ir::Generic::Option { Lang::OptionExpect } else { Lang::ResultExpect };
+        let target = self.g.lang_fn(role).expect("prelude expect implementation");
+        let msg = self.expr(message);
+        let (msg, ok) = self.coerce_expr(msg, Ty::Str, message.span, "expected");
+        if !ok {
+            return error_expr(loc);
+        }
+        ir::Expr {
+            ty: tys[0],
+            kind: ir::ExprKind::GenericCall(target, tys, vec![CallArg::Take(recv), CallArg::Borrow(msg)]),
+            loc,
+        }
+    }
+
+    // Keep deferred interpolations in the caller: they can contain jumps
+    // that target the caller, and must not run on the success path.
+    fn expect_interpolated(
+        &mut self,
+        recv: ir::Expr,
+        message: &ast::Expr,
+        (eid, g, targs): (u32, ir::Generic, Vec<Ty>),
+        loc: Loc,
+    ) -> ir::Expr {
         let (some_v, none_v) = match g {
             ir::Generic::Option => (1, 0),
             ir::Generic::Result | ir::Generic::User(_) => (0, 1),
@@ -160,7 +199,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let scrut = self.local_expr(r, loc);
         let (pat, id) = self.payload_arm(eid, some_v, val_ty, loc);
         let ok_arm = ir::Arm { pat, guard: None, body: self.local_expr(id, loc) };
-        let Some(mut msg) = self.expect_message(&args[0].value, &mut stmts) else {
+        let Some(mut msg) = self.expect_message(message, &mut stmts) else {
             return error_expr(loc);
         };
         let bad_arm = if g == ir::Generic::Result && self.debuggable(targs[1]) {
