@@ -130,7 +130,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let bad_fields = if g == ir::Generic::Result { 1 } else { 0 };
         let val_ty = targs[0];
         let mut stmts = Vec::new();
-        // The argument of `expect` and `unwrap_or` is evaluated before the
+        // The argument of `expect` is evaluated before the
         // receiver is examined, like any argument of a call.
         let scrut = if name.name == "unwrap" {
             recv
@@ -141,27 +141,16 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         };
         let (pat, id) = self.payload_arm(eid, some_v, val_ty, loc);
         let ok_arm = ir::Arm { pat, guard: None, body: self.local_expr(id, loc) };
-        let bad_arm = match name.name.as_str() {
-            "unwrap_or" => {
-                let d = self.expr_hint(&args[0].value, Some(val_ty));
-                self.coerce(d.ty, val_ty, args[0].value.span, "expected");
-                let dl = self.declare("(default)", loc.span, val_ty, LocalKind::Const);
-                stmts.push(ir::Stmt::Let(dl, Some(d)));
-                ir::Arm { pat: none_pat(bad_fields), guard: None, body: self.local_expr(dl, loc) }
-            }
-            _ => {
-                let Some(mut msg) = self.failure_message(g, name, args, &mut stmts) else {
-                    return error_expr(loc);
-                };
-                if g == ir::Generic::Result && self.debuggable(targs[1]) {
-                    let (pat, e) = self.payload_arm(eid, none_v, targs[1], loc);
-                    msg.push(FmtPart::Text(": ".into()));
-                    msg.push(FmtPart::Debug(self.local_expr(e, loc)));
-                    ir::Arm { pat, guard: None, body: self.panic_expr(msg, loc) }
-                } else {
-                    ir::Arm { pat: none_pat(bad_fields), guard: None, body: self.panic_expr(msg, loc) }
-                }
-            }
+        let Some(mut msg) = self.failure_message(g, name, args, &mut stmts) else {
+            return error_expr(loc);
+        };
+        let bad_arm = if g == ir::Generic::Result && self.debuggable(targs[1]) {
+            let (pat, e) = self.payload_arm(eid, none_v, targs[1], loc);
+            msg.push(FmtPart::Text(": ".into()));
+            msg.push(FmtPart::Debug(self.local_expr(e, loc)));
+            ir::Arm { pat, guard: None, body: self.panic_expr(msg, loc) }
+        } else {
+            ir::Arm { pat: none_pat(bad_fields), guard: None, body: self.panic_expr(msg, loc) }
         };
         let m = ir::Expr {
             kind: ir::ExprKind::Match {
@@ -191,7 +180,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     ) -> bool {
         let arity = match name.name.as_str() {
             "unwrap" => 0,
-            "expect" | "unwrap_or" => 1,
+            "expect" => 1,
             _ => usize::MAX,
         };
         if arity == usize::MAX {
