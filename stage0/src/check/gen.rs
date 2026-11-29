@@ -48,6 +48,9 @@ pub(super) struct ImplInfo {
     /// The implementing type; may mention `params`.
     pub self_ty: Ty,
     pub methods: HashMap<String, usize>,
+    /// Where the impl gives each of the trait's associated types, in the
+    /// trait's order.
+    pub assoc_spans: Vec<Span>,
 }
 
 impl<'a> Globals<'a> {

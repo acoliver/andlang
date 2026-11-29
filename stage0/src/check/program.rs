@@ -31,6 +31,7 @@ pub fn check(
     // declared later.
     g.register_impls(file);
     g.set_view(false);
+    g.check_assoc_bounds();
     g.check_derives();
     for i in 0..g.fns.len() {
         g.compute_sig(i);

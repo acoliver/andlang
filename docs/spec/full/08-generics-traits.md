@@ -85,6 +85,9 @@ pub trait Ord: Eq + PartialOrd {               // supertraits
 - Associated types are referenced as `Self.Item` or `T.Item`. An impl gives
   each of the trait's associated types (`type Item = i32`; a missing one is
   E0711, one the trait does not declare is E0712).
+- A trait may bound its associated types: `type Iter: Iterator[Item =
+  Self.Item]`. The type an impl gives must satisfy each bound, with `Self`
+  and the trait's associated types read as the impl's (E0703).
 - A bound may fix an associated type: `I: Iterator[Item = i64]`. A bound
   that leaves it open (`I: Iterator`) makes `I.Item` an unknown type in
   the item's body; at a call it is the argument type's `Item`.

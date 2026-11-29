@@ -356,7 +356,55 @@ impl<'a> Globals<'a> {
             );
             self.diags.push(Diagnostic::error("E0711", tspan, msg));
         }
-        self.impls.push(ImplInfo { params, trait_: Some(b), self_ty, methods });
+        let assoc_spans = self.traits[tid]
+            .assoc
+            .iter()
+            .map(|(an, _)| imp.assoc.iter().find(|(n, _)| n.name == *an).map_or(tspan, |(_, te)| te.span()))
+            .collect();
+        self.impls.push(ImplInfo { params, trait_: Some(b), self_ty, methods, assoc_spans });
+    }
+
+    /// The types an impl gives the trait's associated types satisfy the
+    /// trait's bounds on them, with `Self` and the trait's parameters read
+    /// as the impl's (E0703, [trait.decl]). Run once every impl is known.
+    pub(super) fn check_assoc_bounds(&mut self) {
+        for i in 0..self.impls.len() {
+            if let Some(b) = self.impls[i].trait_.clone() {
+                self.check_impl_assoc_bounds(i, &b);
+            }
+        }
+    }
+
+    /// `check_assoc_bounds` for impl `i` of the trait `b`.
+    fn check_impl_assoc_bounds(&mut self, i: usize, b: &Bound) {
+        let tr = &self.traits[b.trait_id as usize];
+        let (declared, assoc) = (tr.declared, tr.assoc.clone());
+        let mut map: Vec<(u32, Ty)> = vec![(tr.self_param, self.impls[i].self_ty)];
+        map.extend(tr.params.iter().copied().zip(b.args.iter().copied()));
+        for (k, (an, ap)) in assoc.iter().enumerate() {
+            let t = b.args[declared + k];
+            for pb in self.params[*ap as usize].bounds.clone() {
+                let args = pb.args.iter().map(|&a| self.subst(a, &map)).collect();
+                let want = Bound { trait_id: pb.trait_id, args };
+                if self.implements(t, &want) {
+                    continue;
+                }
+                let msg = format!(
+                    "the associated type `{}` is `{}`, which does not implement `{}`",
+                    an,
+                    self.ty_name(t),
+                    self.trait_name(&want)
+                );
+                let help = format!(
+                    "the trait `{}` requires `type {}: {}`",
+                    self.traits[b.trait_id as usize].decl.name.name,
+                    an,
+                    self.trait_name(&pb)
+                );
+                let span = self.impls[i].assoc_spans[k];
+                self.diags.push(Diagnostic::error("E0703", span, msg).with_help(help));
+            }
+        }
     }
 
     /// Whether two types with parameters (wildcards) can be equal.

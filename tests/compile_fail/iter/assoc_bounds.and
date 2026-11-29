@@ -1,0 +1,31 @@
+// spec: trait.decl, trait.iter
+// since: v0.07
+// expect-error: E0703 at 19:17
+// expect-error: E0703 at 27:17
+// no-other-diagnostics
+// The type an impl gives an associated type must satisfy the trait's bound
+// on it: `Iterable` requires `type Iter: Iterator[Item = Self.Item]`.
+struct Counter { n: i32 }
+
+impl Iterator for Counter {
+    type Item = i32
+    fn next(mut self) -> i32? { None }
+}
+
+struct NotIter { n: i32 }
+
+impl Iterable for NotIter {
+    type Item = i32
+    type Iter = i32
+    fn iter(self) -> i32 { self.n }
+}
+
+struct WrongItem { n: i32 }
+
+impl Iterable for WrongItem {
+    type Item = i64
+    type Iter = Counter
+    fn iter(self) -> Counter { Counter { n: 0 } }
+}
+
+fn main() {}
