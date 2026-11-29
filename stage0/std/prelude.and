@@ -37,6 +37,13 @@ impl[T, E] Result[T, E] {
     pub fn is_ok(self) -> bool { self is Ok(_) }
     pub fn is_err(self) -> bool { self is Err(_) }
 
+    pub fn unwrap(take self) -> T {
+        match { self } {
+            Ok(v) => v,
+            Err(e) => std.panic.with_error("called `unwrap` on `Err`", e),
+        }
+    }
+
     pub fn unwrap_or(take self, take fallback: T) -> T {
         // Match an owned temporary so the payload can move out.
         match { self } {

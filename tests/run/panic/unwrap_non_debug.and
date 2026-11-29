@@ -1,0 +1,17 @@
+// spec: err.panic, types.result, gen.compile
+// since: v0.07
+// exit: 101
+// stderr: panic: called `unwrap` on `Err`\n  at unwrap_non_debug.and:11:5\n
+
+// A generic caller does not need a Debug bound to unwrap its result.
+struct Error { detail: String }
+
+fn extract[T, E](take r: Result[T, E]) -> T {
+    // Ownership flows into the prelude method even without Debug.
+    r.unwrap()
+}
+
+fn main() {
+    const r: Result[i32, Error] = Err(Error { detail: String.from("bad") })
+    println("{extract(r)}")
+}

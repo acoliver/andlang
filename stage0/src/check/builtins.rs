@@ -21,6 +21,9 @@ impl FnChecker<'_, '_> {
         span: Span,
     ) -> Option<ir::Expr> {
         if path.first() == Some(&"std") && self.lookup("std").is_none() {
+            if path == ["std", "panic", "with_error"] && self.g.is_std(span) {
+                return Some(self.panic_with_error(args, span));
+            }
             if let Some(e) = self.std_unsafe_path(path, args, span) {
                 return Some(e);
             }

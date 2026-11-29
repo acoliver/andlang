@@ -107,6 +107,29 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         ir::Expr { kind: ir::ExprKind::Match { scrutinee: Box::new(v), arms, moves: true }, ty: val_ty, loc }
     }
 
+    /// Library-only panic formatting. A generic error is inspected during
+    /// specialization; lack of formatting support never imposes a bound.
+    pub(super) fn panic_with_error(&mut self, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let [message, error] = args else {
+            self.skip_args(Some(args));
+            self.err("E0402", span, "`std.panic.with_error` takes two arguments");
+            return error_expr(loc);
+        };
+        let parts = self.format_parts(&message.value);
+        let error = self.expr(&error.value);
+        let Some(mut parts) = parts else { return error_expr(loc) };
+        self.append_error_debug(&mut parts, error);
+        self.panic_expr(parts, loc)
+    }
+
+    fn append_error_debug(&self, parts: &mut Vec<FmtPart>, error: ir::Expr) {
+        if self.debuggable(error.ty) {
+            parts.push(FmtPart::Text(": ".into()));
+            parts.push(FmtPart::Debug(error));
+        }
+    }
+
     /// Methods of `Option` and `Result` ([types.option], [types.result]).
     pub(super) fn prelude_method(
         &mut self,
@@ -132,22 +155,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let mut stmts = Vec::new();
         // The argument of `expect` is evaluated before the
         // receiver is examined, like any argument of a call.
-        let scrut = if name.name == "unwrap" {
-            recv
-        } else {
-            let r = self.declare("(receiver)", loc.span, recv.ty, LocalKind::Const);
-            stmts.push(ir::Stmt::Let(r, Some(recv)));
-            self.local_expr(r, loc)
-        };
+        let r = self.declare("(receiver)", loc.span, recv.ty, LocalKind::Const);
+        stmts.push(ir::Stmt::Let(r, Some(recv)));
+        let scrut = self.local_expr(r, loc);
         let (pat, id) = self.payload_arm(eid, some_v, val_ty, loc);
         let ok_arm = ir::Arm { pat, guard: None, body: self.local_expr(id, loc) };
-        let Some(mut msg) = self.failure_message(name, args, &mut stmts) else {
+        let Some(mut msg) = self.expect_message(&args[0].value, &mut stmts) else {
             return error_expr(loc);
         };
         let bad_arm = if g == ir::Generic::Result && self.debuggable(targs[1]) {
             let (pat, e) = self.payload_arm(eid, none_v, targs[1], loc);
-            msg.push(FmtPart::Text(": ".into()));
-            msg.push(FmtPart::Debug(self.local_expr(e, loc)));
+            self.append_error_debug(&mut msg, self.local_expr(e, loc));
             ir::Arm { pat, guard: None, body: self.panic_expr(msg, loc) }
         } else {
             ir::Arm { pat: none_pat(bad_fields), guard: None, body: self.panic_expr(msg, loc) }
@@ -161,9 +179,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ty: val_ty,
             loc,
         };
-        if stmts.is_empty() {
-            return m;
-        }
         let block = ir::Block { stmts, tail: Some(Box::new(m)), ty: val_ty };
         ir::Expr { kind: ir::ExprKind::Block(block), ty: val_ty, loc }
     }
@@ -179,7 +194,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         span: Span,
     ) -> bool {
         let arity = match name.name.as_str() {
-            "unwrap" if g == ir::Generic::Result => 0,
             "expect" => 1,
             _ => usize::MAX,
         };
@@ -210,31 +224,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         true
     }
 
-    /// The panic message of a failed `unwrap` or `expect`. The values the
-    /// message of `expect` interpolates are evaluated into `stmts` first,
-    /// like any argument. None if an error was reported.
-    fn failure_message(
-        &mut self,
-        name: &ast::Ident,
-        args: &[ast::Arg],
-        stmts: &mut Vec<ir::Stmt>,
-    ) -> Option<Vec<FmtPart>> {
-        let mut msg: Vec<FmtPart> = Vec::new();
-        if name.name == "expect" {
-            let parts = self.format_parts(&args[0].value)?;
-            for p in parts {
-                match p {
-                    FmtPart::Value(v) => {
-                        let (vty, vloc) = (v.ty, v.loc);
-                        let l = self.declare("(message)", vloc.span, vty, LocalKind::Const);
-                        stmts.push(ir::Stmt::Let(l, Some(v)));
-                        msg.push(FmtPart::Value(self.local_expr(l, vloc)));
-                    }
-                    other => msg.push(other),
+    /// Evaluate interpolated values before examining the receiver, like
+    /// any argument of a call. Defer writing them until a panic occurs.
+    fn expect_message(&mut self, arg: &ast::Expr, stmts: &mut Vec<ir::Stmt>) -> Option<Vec<FmtPart>> {
+        let mut msg = Vec::new();
+        for p in self.format_parts(arg)? {
+            match p {
+                FmtPart::Value(v) => {
+                    let (vty, vloc) = (v.ty, v.loc);
+                    let l = self.declare("(message)", vloc.span, vty, LocalKind::Const);
+                    stmts.push(ir::Stmt::Let(l, Some(v)));
+                    msg.push(FmtPart::Value(self.local_expr(l, vloc)));
                 }
+                other => msg.push(other),
             }
-        } else {
-            msg.push(FmtPart::Text("called `unwrap` on `Err`".into()));
         }
         Some(msg)
     }
