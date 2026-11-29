@@ -5,7 +5,14 @@ use super::*;
 impl<'g, 'a> FnChecker<'g, 'a> {
     /// A call `callee(args)`: a special form, a function value, a library
     /// or user function, a tuple struct, or a built-in ([expr.call]).
-    pub(super) fn call(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
+    /// `hint` is the expected type of the result, if known.
+    pub(super) fn call(
+        &mut self,
+        callee: &ast::Expr,
+        args: &[ast::Arg],
+        hint: Option<Ty>,
+        span: Span,
+    ) -> ir::Expr {
         if let Some(e) = self.std_generic_call(callee, args, span) {
             return e;
         }
@@ -25,7 +32,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let path = path_of(callee);
         let path_refs: Option<Vec<&str>> = path.as_ref().map(|p| p.iter().map(|s| s.as_str()).collect());
         if let Some(p) = path_refs.as_deref() {
-            if let Some(e) = self.std_path_call(p, args, span) {
+            if let Some(e) = self.std_path_call(p, args, hint, span) {
                 return e;
             }
         }

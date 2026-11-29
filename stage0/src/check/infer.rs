@@ -83,6 +83,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         })
     }
 
+    /// Unifies `a` with `b` if they fit, and otherwise leaves every
+    /// variable as it was (a failed `unify` may bind some parts of a
+    /// compound type before it finds the mismatch).
+    pub(super) fn try_unify(&mut self, a: Ty, b: Ty) -> bool {
+        let saved = self.vars.clone();
+        let ok = self.unify(a, b);
+        if !ok {
+            self.vars = saved;
+        }
+        ok
+    }
+
     pub(super) fn unify(&mut self, a: Ty, b: Ty) -> bool {
         let (a, b) = (self.resolve(a), self.resolve(b));
         if a == b {

@@ -1,0 +1,20 @@
+// spec: mem.box, types.infer
+// since: v0.07
+// stdout-file: expected_type.out
+// An expected `Box[T]` gives the argument of `Box.new` the type `T`, so an
+// unsuffixed literal takes the box's element type instead of `i64`.
+fn make() -> Box[i32] {
+    Box.new(2147483647)
+}
+
+fn main() {
+    const a = make()
+    println("{a.get().wrapping_add(1)}")
+    const b: Box[u8] = Box.new(250)
+    println("{b.get().wrapping_add(10)}")
+    const c: Box[(i32, u8)] = Box.new((1, 255))
+    println("{c.get().0 + 1} {c.get().1.wrapping_add(1)}")
+    var d: Box[i16] = Box.new(-5)
+    d.get_mut() *= 3
+    println("{d.get()}")
+}

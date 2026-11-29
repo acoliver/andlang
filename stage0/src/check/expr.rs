@@ -76,7 +76,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             A::Closure { params, ret, body } => self.closure(params, ret.as_ref(), body, None, e.span),
             A::Unsafe(b) => self.unsafe_block(b, None, e.span),
-            A::Call { callee, args } => self.call(callee, args, e.span),
+            A::Call { callee, args } => self.call(callee, args, None, e.span),
             A::Unary { op, operand } => self.unary(*op, operand, e.span),
             A::Binary { op, op_span, lhs, rhs } => {
                 let l = self.expr(lhs);
@@ -375,7 +375,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 A::Name(id) if self.prelude_variant(&id.name).is_some() => {
                     self.prelude_ctor(id, Some(args), hint, e.span)
                 }
-                _ => self.expr(e),
+                _ => {
+                    let v = self.call(callee, args, hint, e.span);
+                    ir::Expr { loc: self.loc(e.span), ..v }
+                }
             },
             A::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, hint, e.span),
             A::Tuple(elems) => {

@@ -12,7 +12,13 @@ impl FnChecker<'_, '_> {
     /// `String.new()`, `String.from(s)`, `String.with_capacity(n)`,
     /// `Box.new(v)`, `Box.into_inner(b)`, `char.from_u32(v)`.
     #[allow(clippy::too_many_lines)] // size debt: split this function
-    pub(super) fn std_path_call(&mut self, path: &[&str], args: &[ast::Arg], span: Span) -> Option<ir::Expr> {
+    pub(super) fn std_path_call(
+        &mut self,
+        path: &[&str],
+        args: &[ast::Arg],
+        hint: Option<Ty>,
+        span: Span,
+    ) -> Option<ir::Expr> {
         if path.first() == Some(&"std") && self.lookup("std").is_none() {
             if let Some(e) = self.std_unsafe_path(path, args, span) {
                 return Some(e);
@@ -62,7 +68,17 @@ impl FnChecker<'_, '_> {
                 self.err("E0504", a.value.span, "unexpected `mut` marker on an argument");
                 return Some(error_expr(loc));
             }
-            let v = self.expr_hint(&a.value, *ty);
+            // An expected `Box[T]` gives `Box.new`'s argument the type `T`
+            // (an unsuffixed literal is not defaulted to `i64` first).
+            let arg_hint = match (f, ty) {
+                (In::BoxNew, None) => hint.and_then(|h| self.boxed_of(h)),
+                _ => *ty,
+            };
+            let v = self.expr_hint(&a.value, arg_hint);
+            if let (None, Some(h)) = (ty, arg_hint) {
+                // On a mismatch the result's coercion reports it.
+                self.try_unify(v.ty, h);
+            }
             let v = match ty {
                 Some(t) => {
                     let (v, ok) = self.coerce_expr(v, *t, a.value.span, "expected");

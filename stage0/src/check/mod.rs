@@ -278,6 +278,7 @@ enum Class {
     Float,
 }
 
+#[derive(Clone)]
 struct Var {
     binding: Option<Ty>,
     class: Class,
