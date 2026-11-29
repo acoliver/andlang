@@ -7,7 +7,7 @@ use crate::ir::{BinOp, LoopId};
 enum LoopHead<'a> {
     Infinite,
     While(&'a Expr),
-    Range(LocalId),
+    Finite { var: LocalId, index: Option<LocalId> },
 }
 
 pub(super) struct LoopTargets {
@@ -110,10 +110,16 @@ impl Analyzer<'_> {
             ExprKind::While(id, cond, body) => self.scan_live_loop(*id, LoopHead::While(cond), body, live),
             ExprKind::Loop(id, body) => self.scan_live_loop(*id, LoopHead::Infinite, body, live),
             ExprKind::For { id, var, start, end, body, .. } => {
-                self.scan_live_loop(*id, LoopHead::Range(*var), body, live);
+                self.scan_live_loop(*id, LoopHead::Finite { var: *var, index: None }, body, live);
                 // Range bounds run once, in source order, before the loop.
                 self.scan_live_result(end, live);
                 self.scan_live_result(start, live);
+            }
+            ExprKind::ForEach { id, index, var, src, body } => {
+                self.scan_live_loop(*id, LoopHead::Finite { var: *var, index: *index }, body, live);
+                if !self.reported {
+                    self.scan_iteration_source(src, live);
+                }
             }
             ExprKind::Break(id, value) => {
                 *live = self.loop_target(*id, false);
@@ -123,6 +129,35 @@ impl Analyzer<'_> {
             }
             ExprKind::Continue(id) => *live = self.loop_target(*id, true),
             _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    fn scan_iteration_source(&mut self, src: &IterSrc, live: &mut BTreeSet<LocalId>) {
+        // Preparation is evaluated once, before the first iteration.
+        match src {
+            IterSrc::Elems(p, _) => {
+                if let Root::Local(id) = p.root {
+                    let local = &self.f.locals[id];
+                    if local.kind == LocalKind::Const && self.scoped(local.ty) {
+                        live.insert(id);
+                    }
+                }
+                for projection in p.path.iter().rev() {
+                    if let Proj::Index(e, _) = projection {
+                        self.scan_live_result(e, live);
+                    }
+                }
+            }
+            IterSrc::Split(text, sep) => {
+                self.scan_live_result(sep, live);
+                self.scan_live_result(text, live);
+            }
+            IterSrc::Chars(text)
+            | IterSrc::Bytes(text)
+            | IterSrc::CharIndices(text)
+            | IterSrc::Lines(text) => {
+                self.scan_live_result(text, live);
+            }
         }
     }
 
@@ -176,10 +211,13 @@ impl Analyzer<'_> {
                     self.scan_live_result(cond, &mut before);
                 }
             }
-            LoopHead::Range(var) => {
-                // Each iteration binds a new index; the range can also
+            LoopHead::Finite { var, index } => {
+                // Each iteration binds new locals; the source can also
                 // be exhausted before entering the body.
                 before.remove(&var);
+                if let Some(index) = index {
+                    before.remove(&index);
+                }
                 before.extend(exit.iter().copied());
             }
         }

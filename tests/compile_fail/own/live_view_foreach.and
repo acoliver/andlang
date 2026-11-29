@@ -1,0 +1,29 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// expect-error: E0601 at 11:9
+// expect-error: E0603 at 19:13
+// no-other-diagnostics
+fn next_iteration() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const items = [1, 2]
+    for item in items {
+        text.push_str("!")
+        println("{item} {view}")
+    }
+}
+fn source_read() {
+    var items = [1, 2]
+    const view = items[..]
+
+    items = [3, 4]
+    for item in view { println("{item}"); }
+}
+fn last_use() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const items = [1, 2]
+    for item in items { println("{item} {view}"); }
+    text.push_str("!")
+}
+fn main() {}
