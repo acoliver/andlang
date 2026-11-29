@@ -1,0 +1,38 @@
+// spec: pat.forms, types.enum
+// since: v0.07
+// expect-error: E0404 at 18:9
+// expect-error: E0305 at 22:9
+// expect-error: E0305 at 26:9
+// expect-error: E0813 at 30:9
+// expect-error: E0402 at 34:9
+// no-other-diagnostics
+// Errors in variant patterns: `.Name` against a value that is not an enum,
+// an unknown variant or tuple struct, an unknown enum, a variant with
+// fields matched without them, and one without fields matched with them.
+enum Shape { Dot, Line(i32) }
+
+fn main() {
+    const n: i32 = 3
+    const s = Shape.Line(2)
+    const a = match n {
+        .Dot => 1,
+        _ => 0,
+    }
+    const b = match s {
+        Nope(x) => x,
+        _ => 0,
+    }
+    const c = match s {
+        Shapes.Dot => 1,
+        _ => 0,
+    }
+    const d = match s {
+        Shape.Line => 1,
+        _ => 0,
+    }
+    const e = match s {
+        Shape.Dot(x) => x,
+        _ => 0,
+    }
+    println("{a} {b} {c} {d} {e}")
+}

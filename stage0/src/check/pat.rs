@@ -592,7 +592,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn variant_pat(
         &mut self,
         path: &[ast::Ident],
@@ -607,70 +606,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         or: Option<&Binds>,
     ) -> ir::Pat {
         let eid = if dot {
-            match self.resolve(t) {
-                Ty::Enum(e) => e,
-                Ty::Error => return ir::Pat::Wild,
-                other => {
-                    let msg = if matches!(other, Ty::Infer(_)) {
-                        format!("the enum of `.{}` cannot be inferred here", name.name)
-                    } else {
-                        format!(
-                            "`.{}` matches an enum, but the value has type `{}`",
-                            name.name,
-                            self.show(other)
-                        )
-                    };
-                    self.push(
-                        Diagnostic::error("E0404", span, msg)
-                            .with_help(format!("name the enum: `Type.{}`", name.name)),
-                    );
-                    return ir::Pat::Wild;
-                }
-            }
+            self.dot_pat_enum(t, name, span)
         } else if path.is_empty() {
             // `Meters(m)`: a tuple struct; `Some(x)`: a prelude variant.
             if let Some(Item::Struct(sid)) = self.g.items.get(&name.name).copied() {
                 return self.tuple_struct_pat(sid, fields, rest, span, t, kind, b, or);
             }
-            match self.prelude_variant(&name.name) {
-                Some(_) if self.resolve(t) == Ty::Error => return ir::Pat::Wild,
-                Some((g, _)) => {
-                    let e = self.generic_instance(g, Some(t));
-                    if !self.unify(t, Ty::Enum(e)) {
-                        let what = format!("`{}`", self.g.generic_name(g));
-                        self.pat_mismatch(span, &what, t);
-                        return ir::Pat::Wild;
-                    }
-                    e
-                }
-                None => {
-                    self.err("E0305", name.span, format!("unknown variant or tuple struct `{}`", name.name));
-                    return ir::Pat::Wild;
-                }
-            }
+            self.prelude_pat_enum(t, name, span)
         } else {
-            let found = match path {
-                [id] if id.name == "Self" => match self.self_ty {
-                    Some(Ty::Enum(e)) => Some(e),
-                    _ => None,
-                },
-                [id] => match self.g.items.get(&id.name) {
-                    Some(Item::Enum(e)) => Some(*e),
-                    _ => None,
-                },
-                _ => None,
-            };
-            let found = found.map(|e| match self.fresh_nominal(Ty::Enum(e)) {
-                Ty::Enum(x) => x,
-                _ => unreachable!(),
-            });
-            let Some(e) = found else {
-                let names: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
-                self.err("E0305", path[0].span, format!("unknown enum `{}`", names.join(".")));
-                return ir::Pat::Wild;
-            };
-            e
+            self.named_pat_enum(path)
         };
+        let Some(eid) = eid else { return ir::Pat::Wild };
         let Some(v) = self.variant_index(eid, &name.name) else {
             let tname = self.show(Ty::Enum(eid));
             self.err("E0403", name.span, format!("`{}` has no variant `{}`", tname, name.name));
@@ -702,6 +648,72 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Some(fs) => self.field_pats(&vname, &decl, fs, rest, span, kind, b, or),
         };
         ir::Pat::Variant(eid, v, fs)
+    }
+
+    /// The enum of `.Name`: the expected type's (E0404 if it is not an
+    /// enum or not known). None if reported or already an error.
+    fn dot_pat_enum(&mut self, t: Ty, name: &ast::Ident, span: Span) -> Option<u32> {
+        match self.resolve(t) {
+            Ty::Enum(e) => Some(e),
+            Ty::Error => None,
+            other => {
+                let msg = if matches!(other, Ty::Infer(_)) {
+                    format!("the enum of `.{}` cannot be inferred here", name.name)
+                } else {
+                    format!("`.{}` matches an enum, but the value has type `{}`", name.name, self.show(other))
+                };
+                self.push(
+                    Diagnostic::error("E0404", span, msg)
+                        .with_help(format!("name the enum: `Type.{}`", name.name)),
+                );
+                None
+            }
+        }
+    }
+
+    /// The `Option`/`Result` instance of `Some(x)`, `None`, `Ok(x)` or
+    /// `Err(e)` written without the enum (E0305 for an unknown name).
+    fn prelude_pat_enum(&mut self, t: Ty, name: &ast::Ident, span: Span) -> Option<u32> {
+        match self.prelude_variant(&name.name) {
+            Some(_) if self.resolve(t) == Ty::Error => None,
+            Some((g, _)) => {
+                let e = self.generic_instance(g, Some(t));
+                if !self.unify(t, Ty::Enum(e)) {
+                    let what = format!("`{}`", self.g.generic_name(g));
+                    self.pat_mismatch(span, &what, t);
+                    return None;
+                }
+                Some(e)
+            }
+            None => {
+                self.err("E0305", name.span, format!("unknown variant or tuple struct `{}`", name.name));
+                None
+            }
+        }
+    }
+
+    /// The enum of `Type.Name` or `Self.Name` (E0305 if unknown).
+    fn named_pat_enum(&mut self, path: &[ast::Ident]) -> Option<u32> {
+        let found = match path {
+            [id] if id.name == "Self" => match self.self_ty {
+                Some(Ty::Enum(e)) => Some(e),
+                _ => None,
+            },
+            [id] => match self.g.items.get(&id.name) {
+                Some(Item::Enum(e)) => Some(*e),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(e) = found else {
+            let names: Vec<&str> = path.iter().map(|i| i.name.as_str()).collect();
+            self.err("E0305", path[0].span, format!("unknown enum `{}`", names.join(".")));
+            return None;
+        };
+        match self.fresh_nominal(Ty::Enum(e)) {
+            Ty::Enum(x) => Some(x),
+            _ => unreachable!(),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
