@@ -101,7 +101,7 @@ impl<'a> FnEmitter<'a> {
         if may_fail {
             let ok = self.label();
             self.line(&format!("goto {};", ok));
-            self.line(&format!("{}: {}", fail, self.internal_panic(loc.line, loc.col)));
+            self.line(&format!("{}: {}", fail, self.internal_panic(&loc)));
             self.line(&format!("{}: ;", ok));
         }
         self.bound(&binds);

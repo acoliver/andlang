@@ -1,14 +1,15 @@
 //! Pattern tests and bindings, and formatting of interpolated strings ([std.fmt.spec]).
 
 use super::*;
+use crate::ir::Loc;
 
 impl<'a> FnEmitter<'a> {
     // ---------------------------------------------------------- patterns
 
     /// A statement for a match that no arm matched: a compiler bug, since
     /// matches are checked to be exhaustive.
-    pub(super) fn internal_panic(&self, line: u32, col: u32) -> String {
-        format!("and_panic(\"internal compiler error: no match arm matched\", AND_FILE, {}, {});", line, col)
+    pub(super) fn internal_panic(&self, loc: &Loc) -> String {
+        format!("and_panic(\"internal compiler error: no match arm matched\", {});", self.loc_c(loc))
     }
 
     /// Emits code that tests `val` (a C expression without side effects, of
@@ -237,7 +238,7 @@ impl<'a> FnEmitter<'a> {
                 break;
             }
             if k + 1 == arms.len() {
-                self.line(&format!("{}: {}", fail, self.internal_panic(e.loc.line, e.loc.col)));
+                self.line(&format!("{}: {}", fail, self.internal_panic(&e.loc)));
             } else {
                 self.line(&format!("{}: ;", fail));
             }
@@ -398,14 +399,21 @@ impl<'a> FnEmitter<'a> {
         self.loc_c(&e.loc)
     }
 
-    /// The location arguments of a runtime check. In the standard library
-    /// it is the user code's call into the library (`and_caller`).
-    pub(super) fn loc_c(&self, loc: &crate::ir::Loc) -> String {
+    /// Pass the source frame with the caller so each check can report both
+    /// without overwriting the location of an enclosing library operation.
+    pub(super) fn loc_c(&self, loc: &Loc) -> String {
         if self.func.std {
-            "AND_FILE, and_caller.line, and_caller.col".into()
-        } else {
-            format!("AND_FILE, {}, {}", loc.line, loc.col)
+            if let Some((file, line, col)) = (self.library_location)(loc.span) {
+                return format!(
+                    "(and_panic_site){{ and_caller, {{ {}, {}, {} }} }}",
+                    c_string(file.as_bytes()),
+                    line,
+                    col
+                );
+            }
+            return "(and_panic_site){ and_caller, {0} }".into();
         }
+        format!("(and_panic_site){{ {{ AND_FILE, {}, {} }}, {{0}} }}", loc.line, loc.col)
     }
 
     pub(super) fn str_const(&self, s: &str) -> String {

@@ -273,9 +273,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   implement `Hash`.
 - A panic inside library code reports the location of the user call
   that reached the library.
-  With `ANDLANG_BACKTRACE=1`, an explicit library `panic(...)` also shows
-  its library file, line and column. This is a single source frame, not
-  a full backtrace; implicit runtime checks still show only the caller.
+  With `ANDLANG_BACKTRACE=1`, explicit library panics and implicit checks
+  with source locations also show the library file, line and column.
+  This is a single source frame, not a full backtrace.
 
 ## v0.08: real programs
 

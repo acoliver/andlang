@@ -1,0 +1,8 @@
+// spec: mem.collections, err.panic
+// since: v0.07
+// exit: 101
+// stderr: panic: capacity overflow\n  at list_capacity.and:6:16\n
+fn main() {
+    const xs = List[i64].with_capacity(usize.MAX)
+    println("{xs.len()}")
+}

@@ -73,12 +73,25 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_io_panic(const char *what) {
     exit(101);
 }
 
-/* Panic: print the message and location to stderr and exit with status 101
- * ([err.panic], decision D010). Stdout is flushed first so that output
- * written before the panic is not lost. */
-static AND_NORETURN AND_COLD AND_UNUSED void and_panic(const char *msg, const char *file, int line, int col) {
+typedef struct { const char *file; int line, col; } and_location;
+typedef struct { and_location caller, library; } and_panic_site;
+#define AND_LOC and_panic_site site
+
+static AND_COLD AND_UNUSED void and_panic_location(AND_LOC) {
+    and_location at = site.caller.line != 0 ? site.caller : site.library;
+    if (at.file != NULL) fprintf(stderr, "  at %s:%d:%d\n", at.file, at.line, at.col);
+    if (site.caller.line != 0 && site.library.file != NULL) {
+        const char *trace = getenv("ANDLANG_BACKTRACE");
+        if (trace != NULL && strcmp(trace, "1") == 0)
+            fprintf(stderr, "  in %s:%d:%d\n", site.library.file, site.library.line, site.library.col);
+    }
+}
+
+/* Flush stdout first so output written before the panic is not lost. */
+static AND_NORETURN AND_COLD AND_UNUSED void and_panic(const char *msg, AND_LOC) {
     fflush(stdout);
-    fprintf(stderr, "panic: %s\n  at %s:%d:%d\n", msg, file, line, col);
+    fprintf(stderr, "panic: %s\n", msg);
+    and_panic_location(site);
     fflush(stderr);
     exit(101);
 }
@@ -249,20 +262,9 @@ static AND_COLD AND_UNUSED void and_panic_begin(void) {
     and_write_bytes(AND_STDERR, "panic: ", 7);
 }
 
-static AND_NORETURN AND_COLD AND_UNUSED void and_panic_end(const char *file, int line, int col) {
-    fprintf(stderr, "\n  at %s:%d:%d\n", file, line, col);
-    fflush(stderr);
-    exit(101);
-}
-
-/* Keep the normal user call site, but expose the library frame on request. */
-static AND_NORETURN AND_COLD AND_UNUSED void and_panic_end_library(
-    const char *file, int line, int col, const char *library, int lib_line, int lib_col
-) {
-    if (line == 0) and_panic_end(library, lib_line, lib_col);
-    const char *trace = getenv("ANDLANG_BACKTRACE");
-    if (trace == NULL || strcmp(trace, "1") != 0) and_panic_end(file, line, col);
-    fprintf(stderr, "\n  at %s:%d:%d\n  in %s:%d:%d\n", file, line, col, library, lib_line, lib_col);
+static AND_NORETURN AND_COLD AND_UNUSED void and_panic_end(AND_LOC) {
+    fputc('\n', stderr);
+    and_panic_location(site);
     fflush(stderr);
     exit(101);
 }
@@ -270,14 +272,14 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_panic_end_library(
 /* ---- Strings --------------------------------------------------------- */
 
 /* `s.byte_at(i)` ([types.string]). */
-static AND_UNUSED uint8_t and_str_byte_at(and_str s, size_t i, const char *file, int line, int col) {
+static AND_UNUSED uint8_t and_str_byte_at(and_str s, size_t i, AND_LOC) {
     if (i >= s.len) {
         and_panic_begin();
         and_write_bytes(AND_STDERR, "index out of bounds: the len is ", 32);
         and_write_u64(AND_STDERR, (uint64_t)s.len);
         and_write_bytes(AND_STDERR, " but the index is ", 18);
         and_write_u64(AND_STDERR, (uint64_t)i);
-        and_panic_end(file, line, col);
+        and_panic_end(site);
     }
     return s.ptr[i];
 }
@@ -373,12 +375,10 @@ static AND_UNUSED void and_check_allocs(void) {
 #endif
 }
 
-#define AND_LOC const char *file, int line, int col
-
 /* `std.mem.alloc` / `std.mem.realloc`: room for `n` values of `size`
  * bytes ([mem.manual]). */
 static AND_UNUSED void *and_mem_realloc(void *old, size_t n, size_t size, AND_LOC) {
-    if (size != 0 && n > SIZE_MAX / size) and_panic("capacity overflow", file, line, col);
+    if (size != 0 && n > SIZE_MAX / size) and_panic("capacity overflow", site);
     return and_realloc(old, n * size);
 }
 
@@ -390,11 +390,11 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_panic_index(size_t i, size_t le
     and_write_u64(AND_STDERR, (uint64_t)len);
     and_write_bytes(AND_STDERR, " but the index is ", 18);
     and_write_u64(AND_STDERR, (uint64_t)i);
-    and_panic_end(file, line, col);
+    and_panic_end(site);
 }
 
 static AND_UNUSED size_t and_index(size_t i, size_t len, AND_LOC) {
-    if (i >= len) and_panic_index(i, len, file, line, col);
+    if (i >= len) and_panic_index(i, len, site);
     return i;
 }
 
@@ -405,15 +405,15 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_panic_range(const char *a, uint
     and_write_u64(AND_STDERR, x);
     and_write_bytes(AND_STDERR, b, strlen(b));
     and_write_u64(AND_STDERR, y);
-    and_panic_end(file, line, col);
+    and_panic_end(site);
 }
 
 /* Checks a slicing range `lo..hi` against a length, in Rust's order. */
 static AND_UNUSED void and_check_range(size_t lo, size_t hi, size_t len, bool has_lo, bool has_hi, AND_LOC) {
     if (has_lo && !has_hi && lo > len)
-        and_panic_range("range start index ", lo, " out of range for slice of length ", len, file, line, col);
-    if (lo > hi) and_panic_range("slice index starts at ", lo, " but ends at ", hi, file, line, col);
-    if (hi > len) and_panic_range("range end index ", hi, " out of range for slice of length ", len, file, line, col);
+        and_panic_range("range start index ", lo, " out of range for slice of length ", len, site);
+    if (lo > hi) and_panic_range("slice index starts at ", lo, " but ends at ", hi, site);
+    if (hi > len) and_panic_range("range end index ", hi, " out of range for slice of length ", len, site);
 }
 
 /* ---- Strings ---------------------------------------------------------- */
@@ -533,13 +533,13 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_panic_boundary(size_t i, AND_LO
     and_write_bytes(AND_STDERR, "byte index ", 11);
     and_write_u64(AND_STDERR, (uint64_t)i);
     and_write_bytes(AND_STDERR, " is not a char boundary", 23);
-    and_panic_end(file, line, col);
+    and_panic_end(site);
 }
 
 /* `s.truncate(n)`: no effect if `n` is at least the length. */
 static AND_UNUSED void and_string_truncate(and_string *s, size_t n, AND_LOC) {
     if (n >= s->len) return;
-    if (!and_str_is_char_boundary(and_string_as_str(*s), n)) and_panic_boundary(n, file, line, col);
+    if (!and_str_is_char_boundary(and_string_as_str(*s), n)) and_panic_boundary(n, site);
     s->len = n;
 }
 
@@ -555,9 +555,9 @@ static AND_UNUSED uint32_t and_string_pop(and_string *s) {
 /* `s[lo..hi]` on a `str`: byte offsets, checked against the length and the
  * character boundaries ([types.string]). */
 static AND_UNUSED and_str and_str_slice(and_str s, size_t lo, size_t hi, bool has_lo, bool has_hi, AND_LOC) {
-    and_check_range(lo, hi, s.len, has_lo, has_hi, file, line, col);
-    if (!and_str_is_char_boundary(s, lo)) and_panic_boundary(lo, file, line, col);
-    if (!and_str_is_char_boundary(s, hi)) and_panic_boundary(hi, file, line, col);
+    and_check_range(lo, hi, s.len, has_lo, has_hi, site);
+    if (!and_str_is_char_boundary(s, lo)) and_panic_boundary(lo, site);
+    if (!and_str_is_char_boundary(s, hi)) and_panic_boundary(hi, site);
     and_str r = {s.ptr + lo, hi - lo};
     return r;
 }
@@ -722,7 +722,7 @@ static AND_UNUSED uint32_t and_char_from_u32(uint32_t v) {
 /* `c.to_digit(radix)`: UINT32_MAX for `None`. */
 static AND_UNUSED uint32_t and_char_to_digit(uint32_t c, uint32_t radix, AND_LOC) {
     if (radix < 2 || radix > 36) {
-        and_panic("to_digit: radix must be between 2 and 36", file, line, col);
+        and_panic("to_digit: radix must be between 2 and 36", site);
     }
     uint32_t d;
     if (c >= '0' && c <= '9') d = c - '0';
@@ -984,43 +984,43 @@ static AND_UNUSED void and_fmt_char(and_out o, const and_fmt *f, uint32_t c) {
 #define AND_INT_OPS(S, T, SIGNED, MINV, BITS)                                                   \
     static AND_UNUSED T and_add_##S(T a, T b, AND_LOC) {                                        \
         T r;                                                                                    \
-        if (__builtin_add_overflow(a, b, &r)) and_panic("attempt to add with overflow", file, line, col); \
+        if (__builtin_add_overflow(a, b, &r)) and_panic("attempt to add with overflow", site); \
         return r;                                                                               \
     }                                                                                           \
     static AND_UNUSED T and_sub_##S(T a, T b, AND_LOC) {                                        \
         T r;                                                                                    \
         if (__builtin_sub_overflow(a, b, &r))                                                   \
-            and_panic("attempt to subtract with overflow", file, line, col);                    \
+            and_panic("attempt to subtract with overflow", site);                    \
         return r;                                                                               \
     }                                                                                           \
     static AND_UNUSED T and_mul_##S(T a, T b, AND_LOC) {                                        \
         T r;                                                                                    \
         if (__builtin_mul_overflow(a, b, &r))                                                   \
-            and_panic("attempt to multiply with overflow", file, line, col);                    \
+            and_panic("attempt to multiply with overflow", site);                    \
         return r;                                                                               \
     }                                                                                           \
     static AND_UNUSED T and_div_##S(T a, T b, AND_LOC) {                                        \
-        if (b == 0) and_panic("attempt to divide by zero", file, line, col);                    \
+        if (b == 0) and_panic("attempt to divide by zero", site);                    \
         if (SIGNED && a == (T)(MINV) && b == (T)-1)                                             \
-            and_panic("attempt to divide with overflow", file, line, col);                      \
+            and_panic("attempt to divide with overflow", site);                      \
         return (T)(a / b);                                                                      \
     }                                                                                           \
     static AND_UNUSED T and_rem_##S(T a, T b, AND_LOC) {                                        \
-        if (b == 0) and_panic("attempt to calculate the remainder with a divisor of zero", file, line, col); \
+        if (b == 0) and_panic("attempt to calculate the remainder with a divisor of zero", site); \
         if (SIGNED && a == (T)(MINV) && b == (T)-1)                                             \
-            and_panic("attempt to calculate the remainder with overflow", file, line, col);     \
+            and_panic("attempt to calculate the remainder with overflow", site);     \
         return (T)(a % b);                                                                      \
     }                                                                                           \
     static AND_UNUSED T and_neg_##S(T a, AND_LOC) {                                             \
-        if (SIGNED && a == (T)(MINV)) and_panic("attempt to negate with overflow", file, line, col); \
+        if (SIGNED && a == (T)(MINV)) and_panic("attempt to negate with overflow", site); \
         return (T)(0 - a);                                                                      \
     }                                                                                           \
     static AND_UNUSED T and_shl_##S(T a, uint64_t n, AND_LOC) {                                 \
-        if (n >= (uint64_t)(BITS)) and_panic("attempt to shift left with overflow", file, line, col); \
+        if (n >= (uint64_t)(BITS)) and_panic("attempt to shift left with overflow", site); \
         return (T)((uint64_t)a << n);                                                           \
     }                                                                                           \
     static AND_UNUSED T and_shr_##S(T a, uint64_t n, AND_LOC) {                                 \
-        if (n >= (uint64_t)(BITS)) and_panic("attempt to shift right with overflow", file, line, col); \
+        if (n >= (uint64_t)(BITS)) and_panic("attempt to shift right with overflow", site); \
         return (T)(a >> n);                                                                     \
     }
 
@@ -1041,14 +1041,14 @@ AND_INT_OPS(usize, size_t, 0, 0, sizeof(size_t) * 8)
  * whether the result exists and store it in `*r`. */
 #define AND_INT_METHODS(S, T, UT, SIGNED, MINV, MAXV, BITS)                                    \
     static AND_UNUSED T and_abs_##S(T a, AND_LOC) {                                             \
-        if (SIGNED && a == (T)(MINV)) and_panic("attempt to negate with overflow", file, line, col); \
+        if (SIGNED && a == (T)(MINV)) and_panic("attempt to negate with overflow", site); \
         return SIGNED && a < (T)0 ? (T)(0 - a) : a;                                             \
     }                                                                                           \
     static AND_UNUSED T and_pow_##S(T a, uint32_t e, AND_LOC) {                                 \
         T r = 1;                                                                                \
         while (e > 0) {                                                                         \
             if (__builtin_mul_overflow(r, a, &r))                                               \
-                and_panic("attempt to multiply with overflow", file, line, col);               \
+                and_panic("attempt to multiply with overflow", site);               \
             e--;                                                                                \
         }                                                                                       \
         return r;                                                                               \

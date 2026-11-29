@@ -266,16 +266,24 @@ fn conformance() {
 
 #[test]
 fn library_panic_source_frame() {
-    let out = andlang()
-        .args(["run", "tests/run/panic/nested_library_caller.and"])
-        .env("ANDLANG_BACKTRACE", "1")
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(101));
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "panic: key not found in the map\n  at nested_library_caller.and:17:15\n  in std/map.and:196:58\n"
-    );
+    for (file, expected) in [
+        (
+            "nested_library_caller.and",
+            "panic: key not found in the map\n  at nested_library_caller.and:17:15\n  in std/map.and:196:58\n",
+        ),
+        (
+            "list_capacity.and",
+            "panic: capacity overflow\n  at list_capacity.and:6:16\n  in std/list.and:45:24\n",
+        ),
+    ] {
+        let out = andlang()
+            .args(["run", &format!("tests/run/panic/{file}")])
+            .env("ANDLANG_BACKTRACE", "1")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(101), "{file}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), expected, "{file}");
+    }
 }
 
 /// Emitting C twice, from different working directories and paths, gives
