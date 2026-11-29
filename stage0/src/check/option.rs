@@ -141,7 +141,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         };
         let (pat, id) = self.payload_arm(eid, some_v, val_ty, loc);
         let ok_arm = ir::Arm { pat, guard: None, body: self.local_expr(id, loc) };
-        let Some(mut msg) = self.failure_message(g, name, args, &mut stmts) else {
+        let Some(mut msg) = self.failure_message(name, args, &mut stmts) else {
             return error_expr(loc);
         };
         let bad_arm = if g == ir::Generic::Result && self.debuggable(targs[1]) {
@@ -179,7 +179,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         span: Span,
     ) -> bool {
         let arity = match name.name.as_str() {
-            "unwrap" => 0,
+            "unwrap" if g == ir::Generic::Result => 0,
             "expect" => 1,
             _ => usize::MAX,
         };
@@ -215,7 +215,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// like any argument. None if an error was reported.
     fn failure_message(
         &mut self,
-        g: ir::Generic,
         name: &ast::Ident,
         args: &[ast::Arg],
         stmts: &mut Vec<ir::Stmt>,
@@ -235,11 +234,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
             }
         } else {
-            let text = match g {
-                ir::Generic::Option => "called `unwrap` on `None`",
-                ir::Generic::Result | ir::Generic::User(_) => "called `unwrap` on `Err`",
-            };
-            msg.push(FmtPart::Text(text.into()));
+            msg.push(FmtPart::Text("called `unwrap` on `Err`".into()));
         }
         Some(msg)
     }
