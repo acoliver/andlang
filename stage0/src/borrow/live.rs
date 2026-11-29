@@ -94,7 +94,35 @@ impl Analyzer<'_> {
                     self.scan_live_result(left, live);
                 }
             }
+            ExprKind::While(_, cond, body) => self.scan_live_while(cond, body, live),
             _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    fn scan_live_while(&mut self, cond: &Expr, body: &Block, live: &mut BTreeSet<LocalId>) {
+        let report = self.report;
+        self.report = false;
+        // The false edge reaches the exit; the body's fallthrough is
+        // the next condition evaluation. Each transfer is monotone.
+        let mut head = BTreeSet::new();
+        let mut after_cond = loop {
+            let mut next = head.clone();
+            self.scan_live_block(body, &mut next);
+            next.extend(live.iter().copied());
+            let mut before_cond = next.clone();
+            self.scan_live_result(cond, &mut before_cond);
+            if before_cond == head {
+                break next;
+            }
+            head = before_cond;
+        };
+        self.report = report;
+        *live = head.clone();
+        if report {
+            self.scan_live_block(body, &mut head);
+            if !self.reported {
+                self.scan_live_result(cond, &mut after_cond);
+            }
         }
     }
 

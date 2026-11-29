@@ -260,8 +260,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   last read of a `const` view, tracking straight-line statements,
   standalone blocks, `if` and `match` statements (including guards), and
   short-circuit operators in those conditions and guards or as statements.
-  Full live-borrow checking, including other control-flow joins, remains
-  planned for v0.2 ([own.staging]).
+  For standalone `while` loops it tracks condition exits and fallthrough
+  back edges. `break` and `continue` edges and full live-borrow checking
+  remain planned for v0.2 ([own.staging]).
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not
   depend on it ([std.determinism]).

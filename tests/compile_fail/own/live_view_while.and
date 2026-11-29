@@ -1,0 +1,27 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// expect-error: E0601 at 12:9
+// expect-error: E0601 at 18:18
+// no-other-diagnostics
+fn next_iteration(var_unused: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var keep_going = var_unused
+    while keep_going {
+        println(view)
+        text.push_str("!")
+    }
+}
+fn after_loop(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    while flag { text.push_str("!"); }
+    println(view)
+}
+fn last_use_in_loop(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    while flag { println(view); }
+    text.push_str("!")
+}
+fn main() {}
