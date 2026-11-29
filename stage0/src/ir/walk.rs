@@ -268,7 +268,7 @@ fn stmt_exprs_mention(s: &Stmt, place: &Place) -> bool {
 /// only need to visit every expression use these instead of matching
 /// every kind.
 impl Expr {
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// Calls `f` on each direct sub-expression, in evaluation order.
     pub fn for_each_child(&self, f: &mut dyn FnMut(&Expr)) {
         use ExprKind as K;
         match &self.kind {
@@ -321,6 +321,22 @@ impl Expr {
                     f(x);
                 }
             }
+            K::Call(_, args) | K::GenericCall(_, _, args) | K::Intrinsic(_, args) => {
+                args.iter().for_each(|a| a.for_each_expr(f))
+            }
+            K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
+                parts.iter().for_each(|p| p.for_each_expr(f))
+            }
+            K::Is(x, _, _) => f(x),
+            _ => self.for_each_control_child(f),
+        }
+    }
+
+    /// The children of the control-flow forms: conditions, blocks, loop
+    /// bounds and sources, and match arms with their guards.
+    fn for_each_control_child(&self, f: &mut dyn FnMut(&Expr)) {
+        use ExprKind as K;
+        match &self.kind {
             K::If(c, t, e) => {
                 f(c);
                 t.for_each_expr(f);
@@ -342,13 +358,6 @@ impl Expr {
                 src.for_each_expr(f);
                 body.for_each_expr(f);
             }
-            K::Call(_, args) | K::GenericCall(_, _, args) | K::Intrinsic(_, args) => {
-                args.iter().for_each(|a| a.for_each_expr(f))
-            }
-            K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
-                parts.iter().for_each(|p| p.for_each_expr(f))
-            }
-            K::Is(x, _, _) => f(x),
             K::Match { scrutinee, arms, .. } => {
                 f(scrutinee);
                 for a in arms {
@@ -358,10 +367,10 @@ impl Expr {
                     f(&a.body);
                 }
             }
+            _ => unreachable!("`for_each_child` sends only control-flow forms here"),
         }
     }
 
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub fn for_each_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
         use ExprKind as K;
         match &mut self.kind {
@@ -414,6 +423,22 @@ impl Expr {
                     f(x);
                 }
             }
+            K::Call(_, args) | K::GenericCall(_, _, args) | K::Intrinsic(_, args) => {
+                args.iter_mut().for_each(|a| a.for_each_expr_mut(f))
+            }
+            K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
+                parts.iter_mut().for_each(|p| p.for_each_expr_mut(f))
+            }
+            K::Is(x, _, _) => f(x),
+            _ => self.for_each_control_child_mut(f),
+        }
+    }
+
+    /// The children of the control-flow forms: conditions, blocks, loop
+    /// bounds and sources, and match arms with their guards.
+    fn for_each_control_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        use ExprKind as K;
+        match &mut self.kind {
             K::If(c, t, e) => {
                 f(c);
                 t.for_each_expr_mut(f);
@@ -435,13 +460,6 @@ impl Expr {
                 src.for_each_expr_mut(f);
                 body.for_each_expr_mut(f);
             }
-            K::Call(_, args) | K::GenericCall(_, _, args) | K::Intrinsic(_, args) => {
-                args.iter_mut().for_each(|a| a.for_each_expr_mut(f))
-            }
-            K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
-                parts.iter_mut().for_each(|p| p.for_each_expr_mut(f))
-            }
-            K::Is(x, _, _) => f(x),
             K::Match { scrutinee, arms, .. } => {
                 f(scrutinee);
                 for a in arms {
@@ -451,6 +469,7 @@ impl Expr {
                     f(&mut a.body);
                 }
             }
+            _ => unreachable!("`for_each_child_mut` sends only control-flow forms here"),
         }
     }
 }
