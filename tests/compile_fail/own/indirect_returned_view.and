@@ -1,0 +1,19 @@
+// spec: own.excl, own.ref.return, types.fn
+// since: v0.07
+// expect-error: E0601 at 18:5
+// no-other-diagnostics
+// The result of an indirect call can retain a borrow of its arguments.
+struct Text { value: String }
+fn view(a: String, b: String) -> str { b.as_str() }
+impl Text {
+    fn append(mut self, suffix: str) { self.value.push_str(suffix); }
+    fn resize(mut self, size: usize) { self.value.truncate(size); }
+}
+fn main() {
+    var a = Text { value: String.from("hello") }
+    const b = String.from(" world")
+    const f = view
+    a.append(f(b, b))
+    a.resize(f(b, a.value).len())
+    a.append(f(b, a.value))
+}

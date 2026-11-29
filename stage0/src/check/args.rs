@@ -277,6 +277,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             {
                 self.call_result_overlaps(*target, args, place)
             }
+            ir::ExprKind::CallValue(_, args) if self.g.is_scoped(self.resolve(v.ty)) => {
+                args.iter().any(|arg| self.result_arg_overlaps(arg, place))
+            }
             ir::ExprKind::Block(_)
             | ir::ExprKind::If(..)
             | ir::ExprKind::Match { .. }
