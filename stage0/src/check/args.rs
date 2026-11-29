@@ -271,6 +271,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ir::ExprKind::Tuple(values) | ir::ExprKind::Array(values) => {
                 values.iter().any(|value| self.borrow_overlaps(value, place))
             }
+            ir::ExprKind::Repeat(value, n) => *n != 0 && self.borrow_overlaps(value, place),
             ir::ExprKind::Block(_) | ir::ExprKind::If(..) | ir::ExprKind::Match { .. }
                 if self.g.is_scoped(self.resolve(v.ty)) =>
             {

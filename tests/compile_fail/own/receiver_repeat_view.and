@@ -1,0 +1,20 @@
+// spec: own.excl, expr.method, types.array
+// since: v0.07
+// expect-error: E0601 at 18:5
+// no-other-diagnostics
+// A repetition retains its input borrow only when it has elements.
+struct Text { value: String }
+impl Text {
+    fn append(mut self, suffixes: [str; 2]) { self.value.push_str(suffixes[0]); }
+    fn empty(mut self, suffixes: [str; 0]) {}
+    fn resize(mut self, sizes: [usize; 2]) { self.value.truncate(sizes[0]); }
+}
+fn probe() {
+    var a = Text { value: String.from("hello") }
+    const b = Text { value: String.from(" world") }
+    a.append([b.value.as_str(); 2])
+    a.resize([a.value.len(); 2])
+    a.empty([a.value.as_str(); 0])
+    a.append([a.value.as_str(); 2])
+}
+fn main() {}
