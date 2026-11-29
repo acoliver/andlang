@@ -366,29 +366,4 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         Some(vec![FmtPart::Value(v)])
     }
-
-    /// `o.take_out()` moves the value out of an option, leaving `None`
-    /// (core/stdlib.md).
-    pub(super) fn option_take_out(&mut self, base: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
-        let loc = self.loc(span);
-        if !args.is_empty() {
-            self.skip_args(Some(args));
-            self.err("E0402", span, "`take_out` takes 0 arguments");
-            return error_expr(loc);
-        }
-        let Some((p, t)) = self.mutable_place_code(base, "take the value out of", "E0503") else {
-            return error_expr(loc);
-        };
-        let Ty::Enum(eid) = self.resolve(t) else { return error_expr(loc) };
-        let none = ir::Expr { kind: ir::ExprKind::Variant(eid, 0, Vec::new()), ty: t, loc };
-        let arg_loc = self.loc(base.span);
-        ir::Expr {
-            kind: ir::ExprKind::Intrinsic(
-                ir::Intrinsic::MemReplace,
-                vec![CallArg::Mut(p, arg_loc), CallArg::Take(none)],
-            ),
-            ty: t,
-            loc,
-        }
-    }
 }

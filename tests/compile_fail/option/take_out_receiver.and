@@ -1,0 +1,9 @@
+// spec: types.option, expr.method
+// since: v0.07
+// expect-error: E0503 at 8:19
+// no-other-diagnostics
+// Moving the payload out replaces the option, so the receiver must be mutable.
+fn main() {
+    const o: i32? = Some(3)
+    const moved = o.take_out()
+}

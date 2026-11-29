@@ -465,9 +465,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             let v = self.recv_value(slot.take().unwrap(), base);
             return Some(self.str_call(v, name, args, span));
         }
-        if name.name == "take_out" && matches!(self.generic_of(rt), Some((_, ir::Generic::Option, _))) {
-            return Some(self.option_take_out(base, args, span));
-        }
         if self.generic_of(rt).is_some() {
             let v = self.recv_value(slot.take().unwrap(), base);
             return Some(self.prelude_method(v, name, args, span));

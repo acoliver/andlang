@@ -12,6 +12,10 @@ pub enum Result[T, E] { Ok(T), Err(E) }
 impl[T] Option[T] {
     pub fn is_some(self) -> bool { self is Some(_) }
     pub fn is_none(self) -> bool { self is None }
+
+    pub fn take_out(mut self) -> Option[T] {
+        std.mem.replace(mut self, None)
+    }
 }
 
 impl[T, E] Result[T, E] {
