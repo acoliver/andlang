@@ -1,4 +1,4 @@
-//! Fields, struct literals, loops, literals, operators, casts and `if` ([expr.field], [expr.op], [expr.cast]).
+//! Fields, struct literals, loops, literals, operators, casts and `if` ([expr.method], [expr.op], [types.conv]).
 
 use super::*;
 

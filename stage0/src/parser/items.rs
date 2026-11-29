@@ -370,7 +370,7 @@ impl Parser {
         self.unexpected("`{` to start the function body")
     }
 
-    /// [gram.item] `struct_decl`, after `copy`.
+    /// [gram.items] `struct_decl`, after `copy`.
     pub(super) fn struct_decl(&mut self, copy: bool, scoped: bool) -> PResult<StructDecl> {
         let kw = self.bump(); // struct
         let name = self.ident("a struct name")?;
@@ -437,7 +437,7 @@ impl Parser {
         })
     }
 
-    /// [gram.item] `enum_decl`, after `copy`.
+    /// [gram.items] `enum_decl`, after `copy`.
     pub(super) fn enum_decl(&mut self, copy: bool, scoped: bool) -> PResult<EnumDecl> {
         let kw = self.bump(); // enum
         let name = self.ident("an enum name")?;
@@ -612,7 +612,7 @@ impl Parser {
         false
     }
 
-    /// [gram.item] `impl_block`: `impl[T: B] Trait[A] for Type[T] where ... { ... }`.
+    /// [gram.items] `impl_block`: `impl[T: B] Trait[A] for Type[T] where ... { ... }`.
     pub(super) fn impl_decl(&mut self) -> PResult<ImplDecl> {
         let kw = self.bump(); // impl
         let mut generics = if self.tok().is_punct("[") && !self.impl_bracket_is_self_type() {
@@ -668,7 +668,7 @@ impl Parser {
         Ok(ImplDecl { generics, trait_ref, self_ty, fns, assoc, span: kw.span.to(self.prev_span()) })
     }
 
-    /// [gram.item] `trait_decl` ([trait.decl]).
+    /// [gram.items] `trait_decl` ([trait.decl]).
     pub(super) fn trait_decl(&mut self) -> PResult<TraitDecl> {
         let kw = self.bump(); // trait
         let name = self.ident("a trait name")?;

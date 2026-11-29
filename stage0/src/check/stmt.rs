@@ -1,4 +1,4 @@
-//! Blocks, statements, bindings and places ([stmt.*], [expr.assign]).
+//! Blocks, statements, bindings and places ([stmt.*], [stmt.assign]).
 
 use super::*;
 

@@ -6,7 +6,7 @@ use super::*;
 impl FnChecker<'_, '_> {
     // --------------------------------------------------------------- `for`
 
-    /// `for pat in [mut] iterable { body }` ([expr.for]).
+    /// `for pat in [mut] iterable { body }` ([expr.loop]).
     pub(super) fn for_loop(
         &mut self,
         label: &Option<ast::Ident>,

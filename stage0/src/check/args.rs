@@ -1,4 +1,4 @@
-//! Calls of user functions: generic instantiation at the call and argument passing modes ([fn.params]).
+//! Calls of user functions: generic instantiation at the call and argument passing modes ([own.param]).
 
 use super::*;
 

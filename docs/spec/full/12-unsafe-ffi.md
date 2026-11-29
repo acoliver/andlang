@@ -98,14 +98,14 @@ import c "<stdio.h>"
   `ref T` (for sized `T`) are one pointer; slices and `str` are two words
   (pointer, length) in that order; `Option[Box[T]]`, `Option[ref T]`,
   `Option[extern "C" fn(...)]` and `Option[NonZeroU32]`-style types use the
-  null niche and have the same size as the inner type [abi.niche].
+  **null niche** [abi.niche] and have the same size as the inner type.
 
 ## 12.8 Calling convention [abi.default] [core]
 
 The ABI of non-`extern` functions is unspecified and may change between
 compiler versions. Only `extern "C"` functions have a stable ABI.
-Non-escaping closures are passed as a code pointer plus an environment
-pointer [abi.closure].
+**Closures** [abi.closure]: a non-escaping closure is passed as a code
+pointer plus an environment pointer.
 
 ## 12.9 Shared libraries, tier 1: same-compiler [abi.dylib] [full]
 
