@@ -234,17 +234,16 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   into the compiler: `unwrap`, `expect`, `unwrap_or`, `is_some`/`is_none`,
   `is_ok`/`is_err` and `Option.take_out`; `{o:?}` on them is E0200.
 - Tuples, arrays and slices compare element by element ([expr.op]),
-  through library impls: tuples in `std/tuples.and`, which
+  through library impls: tuples in `std/tuple_cmp.and`, which
   `tools/gen_prelude.py` generates for 2 to 12 elements, and slices in the
   prelude. Arrays compare as their slices, since there are no const
   generics. Comparing a tuple of more than 12 elements is E0200.
-- Tuples and arrays meet `Clone`, `Debug` and `Hash` bounds, and arrays
-  the comparison bounds ([trait.builtin]), but stage0 has no
-  implementation of those methods to call: calling one from generic code,
-  directly or through the library (`List.sort` on arrays), is E0200, and
-  so is `{x:?}` on a tuple or array anywhere. Comparison operators on
-  arrays work, also in generic code, and tuple comparisons are library
-  impls that work everywhere.
+- Tuples have every standard trait as generated library impls
+  (`std/tuple_clone_fmt_hash.and` as well), and slices `Debug` and `Hash`
+  in the prelude. Arrays have no impls of their own: their comparison
+  operators and `{a:?}` use their slices, also in generic code, but calling
+  `clone`, `hash` or a comparison method on an array from generic code
+  (including `List.sort` of arrays) is E0200.
 - An associated type left open in a function's own bounds (`I: Iterator`,
   then `I.Item`) works; bounds on structs, enums and impls must fix
   their associated types (E0200).

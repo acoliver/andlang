@@ -1,0 +1,42 @@
+// spec: trait.builtin, types.tuple, types.array, types.slice, std.prelude
+// since: v0.07
+// stdout-file: traits.out
+// Tuples have `Clone`, `Debug` and `Hash` element by element, and slices
+// `Debug` and `Hash` (the length, then the elements). Arrays format as
+// their slices, also nested and through a `Debug` bound. Tuples work as
+// `Map` keys. The formatted lines come from a Rust twin, the hash values
+// from an independent FNV-1a implementation in Python.
+fn c[T: Clone](v: T) -> T { v.clone() }
+
+fn d[T: Debug](v: T) -> String { "{v:?}" }
+
+fn h[T: Hash](v: T) -> u64 {
+    var s = Hasher.new()
+    v.hash(mut s)
+    s.finish()
+}
+
+fn main() {
+    const t = (1, String.from("a"))
+    const u = t.clone()
+    const w = c(t)
+    println("{u.1}{w.1} {t:?} {d((true, 'x', 2.5))}")
+    const arr = [4, 5]
+    const nest = ((1, 2), (3, String.from("q")), arr[..])
+    println("{nest:?}")
+    const e: [i32; 0] = []
+    const g = [[1, 2], [3, 4]]
+    const words = ["x", "y"]
+    println("{arr:?} {e:?} {g:?} {words:?} {(arr, 3):?}")
+    println("{d(arr)} {d(((1, [true]), 2))} {arr[0..1]:?}")
+    var m: Map[(i32, i32), String] = Map.new()
+    m.insert((1, 2), String.from("a"))
+    m.insert((2, 1), String.from("b"))
+    m.insert((1, 2), String.from("c"))
+    println("{m:?} {m.len()}")
+    const name = String.from("ab")
+    println("{h((1, 2))} {h(arr[0..1])} {h(arr[..])} {h((name, true, (7, -1)))}")
+    const s1 = arr[0..1]
+    const s2 = arr[1..2]
+    println("{h((s1, arr[..])) == h((arr[..], s1))} {h((1, 2)) == h((2, 1))}")
+}

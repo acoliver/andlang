@@ -330,6 +330,11 @@ impl FnChecker<'_, '_> {
 
     pub(super) fn fmt_part(&mut self, v: ir::Expr, spec: Option<&str>, span: Span) -> Option<FmtPart> {
         let v = self.deref_value(v);
+        // An array formats as its slice, which has the `Debug` impl.
+        let v = match self.resolve(v.ty) {
+            Ty::Array(_) if spec == Some("?") => self.slice_of(v, None, None, false, span),
+            _ => v,
+        };
         let t = self.resolve(v.ty);
         let class = self.class_of(v.ty);
         let int = matches!(t, Ty::Int(_)) || matches!(class, Some(Class::Int | Class::Num));

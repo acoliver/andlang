@@ -124,6 +124,30 @@ impl[T: PartialEq] PartialEq for [T] {
 
 impl[T: Eq] Eq for [T] {}
 
+impl[T: Debug] Debug for [T] {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        f.write_str("[")?
+        for (i, x) in self.enumerate() {
+            if i > 0 {
+                f.write_str(", ")?
+            }
+            f.write_str("{x:?}")?
+        }
+        f.write_str("]")
+    }
+}
+
+/// The length, then the elements: slices that nest differently, such as
+/// `([1], [2, 3])` and `([1, 2], [3])`, hash differently.
+impl[T: Hash] Hash for [T] {
+    fn hash(self, mut h: Hasher) {
+        h.write_u64(self.len() as u64)
+        for x in self {
+            x.hash(mut h)
+        }
+    }
+}
+
 impl[T: PartialOrd] PartialOrd for [T] {
     fn partial_cmp(self, other: [T]) -> Ordering? {
         const n = if self.len() < other.len() { self.len() } else { other.len() }
