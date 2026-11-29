@@ -52,6 +52,7 @@ pub fn check(p: &Program) -> Diagnostics {
             changed: false,
             reported: false,
             closures: Vec::new(),
+            live_loops: Vec::new(),
         };
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
@@ -92,6 +93,7 @@ struct Analyzer<'a> {
     /// The closures being analyzed, innermost last: the first local
     /// declared in each and its result type.
     closures: Vec<(usize, Ty)>,
+    live_loops: Vec<live::LoopTargets>,
 }
 
 impl Analyzer<'_> {

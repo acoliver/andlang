@@ -1,7 +1,13 @@
 //! Last uses of immutable views in statement sequences and conditional arms.
 
 use super::*;
-use crate::ir::BinOp;
+use crate::ir::{BinOp, LoopId};
+
+pub(super) struct LoopTargets {
+    id: LoopId,
+    head: BTreeSet<LocalId>,
+    exit: BTreeSet<LocalId>,
+}
 
 impl Analyzer<'_> {
     pub(super) fn check_live_borrows(&mut self, body: &Block) {
@@ -94,36 +100,65 @@ impl Analyzer<'_> {
                     self.scan_live_result(left, live);
                 }
             }
-            ExprKind::While(_, cond, body) => self.scan_live_while(cond, body, live),
+            ExprKind::While(id, cond, body) => self.scan_live_while(*id, cond, body, live),
+            ExprKind::Break(id, value) => {
+                *live = self.loop_target(*id, false);
+                if let Some(value) = value {
+                    self.scan_live_result(value, live);
+                }
+            }
+            ExprKind::Continue(id) => *live = self.loop_target(*id, true),
             _ => self.scan_linear_result(e, live),
         }
     }
 
-    fn scan_live_while(&mut self, cond: &Expr, body: &Block, live: &mut BTreeSet<LocalId>) {
+    fn loop_target(&self, id: LoopId, continuing: bool) -> BTreeSet<LocalId> {
+        self.live_loops
+            .iter()
+            .rev()
+            .find(|target| target.id == id)
+            .map(|target| if continuing { &target.head } else { &target.exit })
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn scan_live_while(&mut self, id: LoopId, cond: &Expr, body: &Block, live: &mut BTreeSet<LocalId>) {
         let report = self.report;
         self.report = false;
-        // The false edge reaches the exit; the body's fallthrough is
-        // the next condition evaluation. Each transfer is monotone.
+        self.live_loops.push(LoopTargets { id, head: BTreeSet::new(), exit: live.clone() });
+        // At the fixed point, every continue sees the same set as a
+        // fallthrough back edge. Breaks use the loop's exit instead.
         let mut head = BTreeSet::new();
-        let mut after_cond = loop {
-            let mut next = head.clone();
-            self.scan_live_block(body, &mut next);
-            next.extend(live.iter().copied());
-            let mut before_cond = next.clone();
-            self.scan_live_result(cond, &mut before_cond);
-            if before_cond == head {
-                break next;
+        loop {
+            let next = self.scan_while_iteration(cond, body, &head, live);
+            if next == head {
+                break;
             }
-            head = before_cond;
-        };
-        self.report = report;
-        *live = head.clone();
-        if report {
-            self.scan_live_block(body, &mut head);
-            if !self.reported {
-                self.scan_live_result(cond, &mut after_cond);
-            }
+            head = next;
         }
+        self.report = report;
+        if report {
+            self.scan_while_iteration(cond, body, &head, live);
+        }
+        self.live_loops.pop();
+        *live = head;
+    }
+
+    fn scan_while_iteration(
+        &mut self,
+        cond: &Expr,
+        body: &Block,
+        head: &BTreeSet<LocalId>,
+        exit: &BTreeSet<LocalId>,
+    ) -> BTreeSet<LocalId> {
+        self.live_loops.last_mut().unwrap().head.clone_from(head);
+        let mut before_cond = head.clone();
+        self.scan_live_block(body, &mut before_cond);
+        before_cond.extend(exit.iter().copied());
+        if !self.reported {
+            self.scan_live_result(cond, &mut before_cond);
+        }
+        before_cond
     }
 
     fn scan_live_match(&mut self, scrutinee: &Expr, arms: &[crate::ir::Arm], live: &mut BTreeSet<LocalId>) {
