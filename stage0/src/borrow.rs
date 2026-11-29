@@ -538,17 +538,17 @@ impl Analyzer<'_> {
 
     fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
         let view = match arg {
-            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) if p.path.is_empty() => {
-                let Root::Local(view) = p.root else { return None };
-                if !self.alias[view] {
-                    return None;
-                }
-                view
-            }
+            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => self.alias_field_root(p)?,
             _ => self.retained_view_binding(arg)?,
         };
         let origins = &self.origins[view];
         (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))).then_some(view)
+    }
+
+    // A field stays inside the aliased storage; a dereference need not.
+    fn alias_field_root(&self, p: &Place) -> Option<LocalId> {
+        let Root::Local(id) = p.root else { return None };
+        (self.alias[id] && p.is_fields_only()).then_some(id)
     }
 
     fn retained_view_binding(&self, arg: &CallArg) -> Option<LocalId> {
@@ -560,13 +560,8 @@ impl Analyzer<'_> {
                 Root::Local(view) => (view, false),
                 Root::Static(_) => return None,
             },
-            ExprKind::AddrOf(p, _) if p.path.is_empty() => {
-                let Root::Local(view) = p.root else { return None };
-                if !self.alias[view] {
-                    return None;
-                }
-                (view, true)
-            }
+            ExprKind::AddrOf(p, _) => (self.alias_field_root(p)?, true),
+            ExprKind::Field(..) => (self.alias_field_root(&place_of(value)?)?, false),
             _ => return None,
         };
         let retains_borrow = match self.f.locals[view].kind {

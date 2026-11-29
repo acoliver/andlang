@@ -1,0 +1,24 @@
+// spec: own.excl, stmt.ref
+// since: v0.07
+// expect-error: E0601 at 17:13
+// expect-error: E0601 at 22:16
+// no-other-diagnostics
+// A field of an alias overlaps a mutable borrow of its whole owner.
+struct Pair { num: i64, text: String }
+fn set(mut dst: Pair, mut n: i64) { dst.num = n; }
+fn append(mut dst: Pair, src: String) { dst.text.push_str(src.as_str()); }
+fn probe() {
+    var dst = Pair { num: 1, text: String.from("hello") }
+    var other = Pair { num: 2, text: String.from(" world") }
+    mut ref separate = other
+    set(mut dst, mut separate.num)
+    append(mut dst, separate.text)
+    mut ref alias = dst
+    set(mut dst, mut alias.num)
+}
+fn shared() {
+    var dst = Pair { num: 1, text: String.from("hello") }
+    ref alias = dst
+    append(mut dst, alias.text)
+}
+fn main() {}
