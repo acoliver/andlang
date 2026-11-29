@@ -1,0 +1,20 @@
+// spec: types.option, types.result
+// since: v0.07
+// expect-error: E0402 at 15:15
+// expect-error: E0402 at 16:15
+// expect-error: E0403 at 17:17
+// expect-error: E0403 at 18:17
+// expect-error: E0305 at 19:34
+// no-other-diagnostics
+// The methods of `Option` and `Result` check their arguments: arity, an
+// `Option`-only or `Result`-only method on the other type, and the message
+// of `expect`.
+fn main() {
+    const o: i32? = Some(1)
+    const r: Result[i32, String] = Ok(2)
+    const a = o.unwrap(5)
+    const b = o.unwrap_or()
+    const c = o.is_ok()
+    const d = r.is_some()
+    const e = o.expect("missing {nope}")
+}

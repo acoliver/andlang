@@ -108,7 +108,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// Methods of `Option` and `Result` ([types.option], [types.result]).
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     pub(super) fn prelude_method(
         &mut self,
         recv: ir::Expr,
@@ -119,39 +118,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let loc = self.loc(span);
         let (eid, g, targs) = self.generic_of(recv.ty).unwrap();
         let tname = self.show(recv.ty);
-        let arity = match name.name.as_str() {
-            "unwrap" | "is_some" | "is_none" | "is_ok" | "is_err" => 0,
-            "expect" | "unwrap_or" => 1,
-            _ => usize::MAX,
-        };
-        let valid = match g {
-            ir::Generic::Option => !matches!(name.name.as_str(), "is_ok" | "is_err"),
-            ir::Generic::Result | ir::Generic::User(_) => {
-                !matches!(name.name.as_str(), "is_some" | "is_none")
-            }
-        };
-        if arity == usize::MAX || !valid {
-            self.skip_args(Some(args));
-            let help = match g {
-                ir::Generic::Option => {
-                    "stage0 supports `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none`"
-                }
-                ir::Generic::Result | ir::Generic::User(_) => {
-                    "stage0 supports `unwrap`, `expect`, `unwrap_or`, `is_ok` and `is_err`"
-                }
-            };
-            self.push(
-                Diagnostic::error("E0403", name.span, format!("`{}` has no method `{}`", tname, name.name))
-                    .with_help(help),
-            );
-            return error_expr(loc);
-        }
-        if args.len() != arity {
-            self.skip_args(Some(args));
-            let s = if arity == 1 { "" } else { "s" };
-            let w = if args.len() == 1 { "was" } else { "were" };
-            let msg = format!("`{}` takes {} argument{} but {} {} given", name.name, arity, s, args.len(), w);
-            self.err("E0402", span, msg);
+        if !self.prelude_method_ok(g, name, &tname, args, span) {
             return error_expr(loc);
         }
         let (some_v, none_v) = match g {
@@ -185,7 +152,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         };
         let (pat, id) = self.payload_arm(eid, some_v, val_ty, loc);
         let ok_arm = ir::Arm { pat, guard: None, body: self.local_expr(id, loc) };
-        let mut msg: Vec<FmtPart> = Vec::new();
         let bad_arm = match name.name.as_str() {
             "unwrap_or" => {
                 let d = self.expr_hint(&args[0].value, Some(val_ty));
@@ -195,26 +161,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 ir::Arm { pat: none_pat(bad_fields), guard: None, body: self.local_expr(dl, loc) }
             }
             _ => {
-                if name.name == "expect" {
-                    let Some(parts) = self.format_parts(&args[0].value) else { return error_expr(loc) };
-                    for p in parts {
-                        match p {
-                            FmtPart::Value(v) => {
-                                let (vty, vloc) = (v.ty, v.loc);
-                                let l = self.declare("(message)", vloc.span, vty, LocalKind::Const);
-                                stmts.push(ir::Stmt::Let(l, Some(v)));
-                                msg.push(FmtPart::Value(self.local_expr(l, vloc)));
-                            }
-                            other => msg.push(other),
-                        }
-                    }
-                } else {
-                    let text = match g {
-                        ir::Generic::Option => "called `unwrap` on `None`",
-                        ir::Generic::Result | ir::Generic::User(_) => "called `unwrap` on `Err`",
-                    };
-                    msg.push(FmtPart::Text(text.into()));
-                }
+                let Some(mut msg) = self.failure_message(g, name, args, &mut stmts) else {
+                    return error_expr(loc);
+                };
                 if g == ir::Generic::Result && self.debuggable(targs[1]) {
                     let (pat, e) = self.payload_arm(eid, none_v, targs[1], loc);
                     msg.push(FmtPart::Text(": ".into()));
@@ -239,6 +188,88 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         let block = ir::Block { stmts, tail: Some(Box::new(m)), ty: val_ty };
         ir::Expr { kind: ir::ExprKind::Block(block), ty: val_ty, loc }
+    }
+
+    /// Whether `name` is a method of the prelude enum `g` that stage0
+    /// provides (E0403), given the right number of arguments (E0402).
+    fn prelude_method_ok(
+        &mut self,
+        g: ir::Generic,
+        name: &ast::Ident,
+        tname: &str,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> bool {
+        let arity = match name.name.as_str() {
+            "unwrap" | "is_some" | "is_none" | "is_ok" | "is_err" => 0,
+            "expect" | "unwrap_or" => 1,
+            _ => usize::MAX,
+        };
+        let valid = match g {
+            ir::Generic::Option => !matches!(name.name.as_str(), "is_ok" | "is_err"),
+            ir::Generic::Result | ir::Generic::User(_) => {
+                !matches!(name.name.as_str(), "is_some" | "is_none")
+            }
+        };
+        if arity == usize::MAX || !valid {
+            self.skip_args(Some(args));
+            let help = match g {
+                ir::Generic::Option => {
+                    "stage0 supports `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none`"
+                }
+                ir::Generic::Result | ir::Generic::User(_) => {
+                    "stage0 supports `unwrap`, `expect`, `unwrap_or`, `is_ok` and `is_err`"
+                }
+            };
+            self.push(
+                Diagnostic::error("E0403", name.span, format!("`{}` has no method `{}`", tname, name.name))
+                    .with_help(help),
+            );
+            return false;
+        }
+        if args.len() != arity {
+            self.skip_args(Some(args));
+            let s = if arity == 1 { "" } else { "s" };
+            let w = if args.len() == 1 { "was" } else { "were" };
+            let msg = format!("`{}` takes {} argument{} but {} {} given", name.name, arity, s, args.len(), w);
+            self.err("E0402", span, msg);
+            return false;
+        }
+        true
+    }
+
+    /// The panic message of a failed `unwrap` or `expect`. The values the
+    /// message of `expect` interpolates are evaluated into `stmts` first,
+    /// like any argument. None if an error was reported.
+    fn failure_message(
+        &mut self,
+        g: ir::Generic,
+        name: &ast::Ident,
+        args: &[ast::Arg],
+        stmts: &mut Vec<ir::Stmt>,
+    ) -> Option<Vec<FmtPart>> {
+        let mut msg: Vec<FmtPart> = Vec::new();
+        if name.name == "expect" {
+            let parts = self.format_parts(&args[0].value)?;
+            for p in parts {
+                match p {
+                    FmtPart::Value(v) => {
+                        let (vty, vloc) = (v.ty, v.loc);
+                        let l = self.declare("(message)", vloc.span, vty, LocalKind::Const);
+                        stmts.push(ir::Stmt::Let(l, Some(v)));
+                        msg.push(FmtPart::Value(self.local_expr(l, vloc)));
+                    }
+                    other => msg.push(other),
+                }
+            }
+        } else {
+            let text = match g {
+                ir::Generic::Option => "called `unwrap` on `None`",
+                ir::Generic::Result | ir::Generic::User(_) => "called `unwrap` on `Err`",
+            };
+            msg.push(FmtPart::Text(text.into()));
+        }
+        Some(msg)
     }
 
     /// `panic`, `assert`, `assert_eq`, `assert_ne`, `unreachable`, `todo`
