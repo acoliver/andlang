@@ -511,7 +511,7 @@ impl Analyzer<'_> {
     }
 
     // Origins describe whole locals, not field paths. Use them here only
-    // for a whole owner and an immutable view already bound before the call.
+    // for a whole owner and a view or alias already bound before the call.
     fn check_bound_view_args(&mut self, args: &[CallArg]) {
         if !self.report || self.reported {
             return;
@@ -537,6 +537,21 @@ impl Analyzer<'_> {
     }
 
     fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
+        let view = match arg {
+            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) if p.path.is_empty() => {
+                let Root::Local(view) = p.root else { return None };
+                if !self.alias[view] {
+                    return None;
+                }
+                view
+            }
+            _ => self.retained_view_binding(arg)?,
+        };
+        let origins = &self.origins[view];
+        (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))).then_some(view)
+    }
+
+    fn retained_view_binding(&self, arg: &CallArg) -> Option<LocalId> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
         // Move checking has already rewritten consumed non-Copy locals.
         let (view, reborrow) = match &value.kind {
@@ -560,11 +575,7 @@ impl Analyzer<'_> {
             LocalKind::Ref(_) => matches!(arg, CallArg::Borrow(_)) && !self.p.is_copy(value.ty),
             _ => false,
         };
-        if !reborrow && !retains_borrow {
-            return None;
-        }
-        let origins = &self.origins[view];
-        (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))).then_some(view)
+        (reborrow || retains_borrow).then_some(view)
     }
 
     /// The borrows an expression creates and the rules on them; `depth`

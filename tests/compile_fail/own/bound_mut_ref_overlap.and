@@ -1,0 +1,14 @@
+// spec: own.excl, stmt.ref
+// since: v0.07
+// expect-error: E0601 at 13:16
+// no-other-diagnostics
+// An exclusive alias cannot be passed alongside its whole owner as mut.
+fn change(mut a: i64, mut b: i64) { a += b; }
+fn main() {
+    var a = 1
+    var other = 2
+    mut ref separate = other
+    change(mut a, mut separate)
+    mut ref alias = a
+    change(mut a, mut alias)
+}
