@@ -1,0 +1,17 @@
+// spec: types.tuple, expr.optchain
+// since: v0.07
+// expect-error: E0203 at 12:17
+// expect-error: E0203 at 13:17
+// expect-error: E0203 at 14:17
+// expect-error: E0200 at 16:16
+// no-other-diagnostics
+// A tuple field is a plain decimal number: not `01`, `0x1` or `1u8`
+// (E0203). Optional chaining `o?.m()` is not yet in stage0 (E0200).
+fn main() {
+    const t = (1, 2)
+    const a = t.01
+    const b = t.0x1
+    const c = t.1u8
+    const o: i32? = None
+    const d = o?.abs()
+}

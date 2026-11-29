@@ -329,7 +329,8 @@ impl Parser {
         Ok(Expr { kind: ExprKind::Unary { op, operand: Box::new(operand) }, span })
     }
 
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// A primary expression and its suffixes: calls, `.field`, `.0`,
+    /// `[index]`, `?` and struct literals ([gram.expr]).
     pub(super) fn postfix(&mut self) -> PResult<Expr> {
         let mut e = self.primary()?;
         loop {
@@ -342,67 +343,11 @@ impl Parser {
                 }
                 TokenKind::Punct(".") => {
                     self.bump();
-                    if let TokenKind::Int { digits, suffix } = &self.tok().kind {
-                        let it = self.tok().clone();
-                        let index = match (suffix, digits.parse::<u32>()) {
-                            (None, Ok(i))
-                                if !digits.starts_with("0x")
-                                    && (digits == "0" || !digits.starts_with('0')) =>
-                            {
-                                i
-                            }
-                            _ => {
-                                self.error(
-                                    "E0203",
-                                    it.span,
-                                    "a tuple field is a plain decimal number such as `0` or `1`",
-                                );
-                                return Err(());
-                            }
-                        };
-                        self.bump();
-                        let span = e.span.to(it.span);
-                        e = Expr {
-                            kind: ExprKind::TupleField { base: Box::new(e), index, index_span: it.span },
-                            span,
-                        };
-                        continue;
-                    }
-                    if self.tok().is_kw(Kw::SelfType) {
-                        let st = self.bump();
-                        let name = Ident { name: "Self".into(), span: st.span };
-                        let span = e.span.to(st.span);
-                        e = Expr { kind: ExprKind::Field { base: Box::new(e), name }, span };
-                        continue;
-                    }
-                    let name = self.ident("a field or method name")?;
-                    let span = e.span.to(name.span);
-                    e = Expr { kind: ExprKind::Field { base: Box::new(e), name }, span };
+                    e = self.member(e)?;
                 }
                 TokenKind::Punct("[") if !t.nl_before => {
                     self.bump();
-                    let index = self.with_no_struct(false, |p| p.expr_no_assign())?;
-                    // `Map[K, V]`: explicit generic arguments, the other
-                    // reading of the index-or-instantiate node ([gram.ambiguity]).
-                    if self.tok().is_punct(",") {
-                        let mut args = vec![index];
-                        self.with_no_struct(false, |p| {
-                            while p.eat_punct(",") {
-                                if p.tok().is_punct("]") {
-                                    break;
-                                }
-                                args.push(p.expr_no_assign()?);
-                            }
-                            Ok(())
-                        })?;
-                        let close = self.expect_punct("]")?;
-                        let span = e.span.to(close);
-                        e = Expr { kind: ExprKind::Instantiate { base: Box::new(e), args }, span };
-                        continue;
-                    }
-                    let close = self.expect_punct("]")?;
-                    let span = e.span.to(close);
-                    e = Expr { kind: ExprKind::Index { base: Box::new(e), index: Box::new(index) }, span };
+                    e = self.bracket_suffix(e)?;
                 }
                 TokenKind::Punct("?") if !t.nl_before => {
                     let q = self.bump().span;
@@ -420,6 +365,65 @@ impl Parser {
                 _ => return Ok(e),
             }
         }
+    }
+
+    /// After `e.`: a tuple field (a plain decimal number), `Self`, or a
+    /// field or method name.
+    fn member(&mut self, e: Expr) -> PResult<Expr> {
+        if let TokenKind::Int { digits, suffix } = &self.tok().kind {
+            let it = self.tok().clone();
+            let index = match (suffix, digits.parse::<u32>()) {
+                (None, Ok(i)) if !digits.starts_with("0x") && (digits == "0" || !digits.starts_with('0')) => {
+                    i
+                }
+                _ => {
+                    self.error(
+                        "E0203",
+                        it.span,
+                        "a tuple field is a plain decimal number such as `0` or `1`",
+                    );
+                    return Err(());
+                }
+            };
+            self.bump();
+            let span = e.span.to(it.span);
+            return Ok(Expr {
+                kind: ExprKind::TupleField { base: Box::new(e), index, index_span: it.span },
+                span,
+            });
+        }
+        if self.tok().is_kw(Kw::SelfType) {
+            let st = self.bump();
+            let name = Ident { name: "Self".into(), span: st.span };
+            let span = e.span.to(st.span);
+            return Ok(Expr { kind: ExprKind::Field { base: Box::new(e), name }, span });
+        }
+        let name = self.ident("a field or method name")?;
+        let span = e.span.to(name.span);
+        Ok(Expr { kind: ExprKind::Field { base: Box::new(e), name }, span })
+    }
+
+    /// After `e[`: an index, or explicit generic arguments such as
+    /// `Map[K, V]`, the other reading of the index-or-instantiate node
+    /// ([gram.ambiguity]).
+    fn bracket_suffix(&mut self, e: Expr) -> PResult<Expr> {
+        let index = self.with_no_struct(false, |p| p.expr_no_assign())?;
+        if self.tok().is_punct(",") {
+            let mut args = vec![index];
+            self.with_no_struct(false, |p| {
+                // A trailing comma before `]` is allowed.
+                while p.eat_punct(",") && !p.tok().is_punct("]") {
+                    args.push(p.expr_no_assign()?);
+                }
+                Ok(())
+            })?;
+            let close = self.expect_punct("]")?;
+            let span = e.span.to(close);
+            return Ok(Expr { kind: ExprKind::Instantiate { base: Box::new(e), args }, span });
+        }
+        let close = self.expect_punct("]")?;
+        let span = e.span.to(close);
+        Ok(Expr { kind: ExprKind::Index { base: Box::new(e), index: Box::new(index) }, span })
     }
 
     /// [types.tuple]: tuples have two or more elements.
