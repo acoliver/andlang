@@ -79,7 +79,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// A value of variant `v` of enum `eid`; `args` is None when the variant
     /// is named without a call (`Color.Red`). Payload fields are given in
     /// order, or all by name ([items.enum]).
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn variant_value(
         &mut self,
         eid: u32,
@@ -121,35 +120,28 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             self.err("E0402", span, msg);
             return error_expr(loc);
         }
+        let Some(out) = self.variant_args(&vname, &fields, args) else { return error_expr(loc) };
+        ir::Expr { kind: ir::ExprKind::Variant(eid, v, out), ty, loc }
+    }
+
+    /// The payload of a variant: every argument positional or every one
+    /// labeled (E0430), each field once (E0412), by value (E0504), and of
+    /// the field's type. None if an error was reported.
+    fn variant_args(
+        &mut self,
+        vname: &str,
+        fields: &[(Option<String>, Ty)],
+        args: &[ast::Arg],
+    ) -> Option<Vec<(u32, ir::Expr)>> {
         let labeled = args.iter().any(|a| a.label.is_some());
         let mut out: Vec<(u32, ir::Expr)> = Vec::new();
         let mut ok = true;
         for (k, a) in args.iter().enumerate() {
-            let idx = match &a.label {
-                None if labeled => {
-                    self.err("E0430", a.value.span, "label every field of the variant, or none");
-                    self.expr(&a.value);
-                    ok = false;
-                    continue;
-                }
-                None => k,
-                Some(l) => match fields.iter().position(|(n, _)| n.as_deref() == Some(l.name.as_str())) {
-                    Some(i) => i,
-                    None => {
-                        self.err("E0430", l.span, format!("`{}` has no field named `{}`", vname, l.name));
-                        self.expr(&a.value);
-                        ok = false;
-                        continue;
-                    }
-                },
-            };
-            if out.iter().any(|(j, _)| *j == idx as u32) {
-                let fname = fields[idx].0.clone().unwrap_or_else(|| idx.to_string());
-                self.err("E0412", a.value.span, format!("the field `{}` is given more than once", fname));
+            let Some(idx) = self.variant_arg_index(vname, fields, a, k, labeled, &out) else {
                 self.expr(&a.value);
                 ok = false;
                 continue;
-            }
+            };
             if a.mode == ParamMode::Mut {
                 self.err(
                     "E0504",
@@ -164,10 +156,41 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ok &= good;
             out.push((idx as u32, val));
         }
-        if !ok {
-            return error_expr(loc);
+        ok.then_some(out)
+    }
+
+    /// The field argument `k` gives: its position, or the field its label
+    /// names. Reports (and returns None) a missing label when others are
+    /// labeled, an unknown label, or a field given twice.
+    fn variant_arg_index(
+        &mut self,
+        vname: &str,
+        fields: &[(Option<String>, Ty)],
+        a: &ast::Arg,
+        k: usize,
+        labeled: bool,
+        done: &[(u32, ir::Expr)],
+    ) -> Option<usize> {
+        let idx = match &a.label {
+            None if labeled => {
+                self.err("E0430", a.value.span, "label every field of the variant, or none");
+                return None;
+            }
+            None => k,
+            Some(l) => match fields.iter().position(|(n, _)| n.as_deref() == Some(l.name.as_str())) {
+                Some(i) => i,
+                None => {
+                    self.err("E0430", l.span, format!("`{}` has no field named `{}`", vname, l.name));
+                    return None;
+                }
+            },
+        };
+        if done.iter().any(|(j, _)| *j == idx as u32) {
+            let fname = fields[idx].0.clone().unwrap_or_else(|| idx.to_string());
+            self.err("E0412", a.value.span, format!("the field `{}` is given more than once", fname));
+            return None;
         }
-        ir::Expr { kind: ir::ExprKind::Variant(eid, v, out), ty, loc }
+        Some(idx)
     }
 
     /// `.Variant` and `.Variant(args)`: the enum is the expected type.

@@ -1,0 +1,26 @@
+// spec: items.enum, expr.construct
+// since: v0.07
+// expect-error: E0430 at 19:32
+// expect-error: E0430 at 20:32
+// expect-error: E0504 at 21:30
+// expect-error: E0402 at 22:15
+// expect-error: E0412 at 23:35
+// expect-error: E0402 at 24:15
+// expect-error: E0200 at 25:15
+// no-other-diagnostics
+// Errors in variant constructors: mixed labeled and positional fields, an
+// unknown label, a `mut` marker, the wrong number of fields, a field given
+// twice, arguments to a variant without fields, and a constructor with
+// fields used as a value (stage0).
+enum Shape { Dot, Line(i32), Rect(w: i32, h: i32) }
+
+fn main() {
+    var n = 3
+    const a = Shape.Rect(w: 1, 2)
+    const b = Shape.Rect(w: 1, d: 2)
+    const c = Shape.Line(mut n)
+    const d = Shape.Rect(1)
+    const e = Shape.Rect(w: 1, w: 2)
+    const f = Shape.Dot(1)
+    const g = Shape.Line
+}
