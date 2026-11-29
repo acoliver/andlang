@@ -73,25 +73,29 @@ impl Analyzer<'_> {
                     self.scan_linear_result(cond, live);
                 }
             }
-            ExprKind::Match { scrutinee, arms, .. } if arms.iter().all(|arm| arm.guard.is_none()) => {
-                self.scan_unguarded_match(scrutinee, arms, live);
+            ExprKind::Match { scrutinee, arms, .. } => {
+                self.scan_live_match(scrutinee, arms, live);
             }
             _ => self.scan_linear_result(e, live),
         }
     }
 
-    fn scan_unguarded_match(
-        &mut self,
-        scrutinee: &Expr,
-        arms: &[crate::ir::Arm],
-        live: &mut BTreeSet<LocalId>,
-    ) {
+    fn scan_live_match(&mut self, scrutinee: &Expr, arms: &[crate::ir::Arm], live: &mut BTreeSet<LocalId>) {
         let mut joined = BTreeSet::new();
-        for arm in arms {
+        for arm in arms.iter().rev() {
             let mut arm_live = live.clone();
             self.scan_live_result(&arm.body, &mut arm_live);
             if self.reported {
                 return;
+            }
+            if let Some(guard) = &arm.guard {
+                // A failed guard continues with later arms, but the body
+                // only runs on success and never falls through to them.
+                arm_live.extend(joined.iter().copied());
+                self.scan_live_result(guard, &mut arm_live);
+                if self.reported {
+                    return;
+                }
             }
             // Pattern bindings are created after the scrutinee is evaluated.
             let mut binds = Vec::new();
