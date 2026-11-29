@@ -1,0 +1,19 @@
+// spec: mem.box
+// since: v0.07
+// expect-error: E0402 at 15:15
+// expect-error: E0503 at 16:15
+// expect-error: E0503 at 17:15
+// no-other-diagnostics
+// `Box.get` and `get_mut` take no arguments; `get_mut` needs a box in a
+// `var` binding, not a `const` or a temporary.
+fn make() -> Box[i32] {
+    Box.new(1i32)
+}
+
+fn main() {
+    const b = Box.new(5)
+    println("{b.get(1)}")
+    const r = b.get_mut()
+    const t = make().get_mut()
+    println("{r} {t}")
+}

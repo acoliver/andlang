@@ -3,6 +3,9 @@
 use super::data::*;
 use super::*;
 
+/// A built-in method: intrinsic, receiver mode, parameters, result.
+type Sig = (In, ParamMode, Vec<Ty>, Ty);
+
 impl FnChecker<'_, '_> {
     // ------------------------------------------------------ built-in calls
 
@@ -113,7 +116,6 @@ impl FnChecker<'_, '_> {
 
     /// Methods of the standard types on a receiver of type `rt`. None if
     /// `name` is not one of them (the caller reports it or tries others).
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     pub(super) fn std_method(
         &mut self,
         recv: &mut Option<Recv>,
@@ -122,59 +124,88 @@ impl FnChecker<'_, '_> {
         args: &[ast::Arg],
         span: Span,
     ) -> Option<ir::Expr> {
-        let loc = self.loc(span);
         let rt = match recv.as_ref()? {
             Recv::Place(_, t) => *t,
             Recv::Value(v) => v.ty,
         };
         let rt = self.resolve(rt);
-        let class = self.class_of(rt);
         let m = name.name.as_str();
-        // (intrinsic, receiver mode, parameters, result)
-        type Sig = (In, ParamMode, Vec<Ty>, Ty);
-        let opt = |c: &mut Self, t: Ty| c.g.instance(ir::Generic::Option, vec![t]);
-        let sig: Sig = match rt {
-            Ty::String => match m {
-                "push" => (In::StringPush, ParamMode::Mut, vec![Ty::Char], Ty::Unit),
-                "push_str" => (In::StringPushStr, ParamMode::Mut, vec![Ty::Str], Ty::Unit),
-                "as_str" => (In::StringAsStr, ParamMode::Borrow, vec![], Ty::Str),
-                "clear" => (In::StringClear, ParamMode::Mut, vec![], Ty::Unit),
-                "truncate" => (In::StringTruncate, ParamMode::Mut, vec![USIZE], Ty::Unit),
-                "pop" => (In::StringPop, ParamMode::Mut, vec![], opt(self, Ty::Char)),
-                "clone" => (In::StringClone, ParamMode::Borrow, vec![], Ty::String),
-                "as_ptr" => {
-                    (In::AsPtr, ParamMode::Borrow, vec![], self.g.intern_ptr(Ty::Int(IntTy::U8), false))
-                }
-                _ => return self.str_method_on(recv, base, m, args, span, true),
+        let (f, mode, params, ret) = match rt {
+            Ty::String => match self.string_sig(m) {
+                Some(sig) => sig,
+                None => return self.str_method_on(recv, base, m, args, span, true),
             },
             Ty::Str if m == "as_ptr" => {
                 (In::AsPtr, ParamMode::Borrow, vec![], self.g.intern_ptr(Ty::Int(IntTy::U8), false))
             }
             Ty::Str => return self.str_method_on(recv, base, m, args, span, false),
-            Ty::Ptr(_) => self.ptr_sig(m, rt, name.span)?,
-            Ty::Formatter => match m {
-                "write_str" => {
-                    let fmt_error = self.g.lang_struct(Lang::FmtError).map_or(Ty::Error, Ty::Struct);
-                    let r = self.g.instance(ir::Generic::Result, vec![Ty::Unit, fmt_error]);
-                    (In::FormatterWriteStr, ParamMode::Mut, vec![Ty::Str], r)
-                }
-                _ => return None,
-            },
-            Ty::Char => match m {
-                "is_alphabetic" => (In::IsAlphabetic, ParamMode::Borrow, vec![], Ty::Bool),
-                "is_numeric" => (In::IsNumeric, ParamMode::Borrow, vec![], Ty::Bool),
-                "is_alphanumeric" => (In::IsAlphanumeric, ParamMode::Borrow, vec![], Ty::Bool),
-                "is_whitespace" => (In::IsWhitespace, ParamMode::Borrow, vec![], Ty::Bool),
-                "is_ascii" => (In::IsAscii, ParamMode::Borrow, vec![], Ty::Bool),
-                "is_ascii_digit" => (In::IsAsciiDigit, ParamMode::Borrow, vec![], Ty::Bool),
-                "is_ascii_alphabetic" => (In::IsAsciiAlphabetic, ParamMode::Borrow, vec![], Ty::Bool),
-                "to_digit" => (In::ToDigit, ParamMode::Borrow, vec![U32], opt(self, U32)),
-                "to_ascii_lowercase" => (In::ToAsciiLowercase, ParamMode::Borrow, vec![], Ty::Char),
-                "to_ascii_uppercase" => (In::ToAsciiUppercase, ParamMode::Borrow, vec![], Ty::Char),
-                "len_utf8" => (In::LenUtf8, ParamMode::Borrow, vec![], USIZE),
-                _ => return None,
-            },
-            Ty::Int(_) => self.int_sig(m, rt)?,
+            Ty::Boxed(_) if matches!(m, "get" | "get_mut") => {
+                return Some(self.box_get(recv, base, m, rt, args, span))
+            }
+            _ => self.value_sig(m, rt, name.span)?,
+        };
+        Some(self.finish_intrinsic(recv.take().unwrap(), base, name, f, mode, &params, ret, args, span))
+    }
+
+    /// The methods of `String` that are not those of `str`.
+    fn string_sig(&mut self, m: &str) -> Option<Sig> {
+        let opt = |c: &mut Self, t: Ty| c.g.instance(ir::Generic::Option, vec![t]);
+        Some(match m {
+            "push" => (In::StringPush, ParamMode::Mut, vec![Ty::Char], Ty::Unit),
+            "push_str" => (In::StringPushStr, ParamMode::Mut, vec![Ty::Str], Ty::Unit),
+            "as_str" => (In::StringAsStr, ParamMode::Borrow, vec![], Ty::Str),
+            "clear" => (In::StringClear, ParamMode::Mut, vec![], Ty::Unit),
+            "truncate" => (In::StringTruncate, ParamMode::Mut, vec![USIZE], Ty::Unit),
+            "pop" => (In::StringPop, ParamMode::Mut, vec![], opt(self, Ty::Char)),
+            "clone" => (In::StringClone, ParamMode::Borrow, vec![], Ty::String),
+            "as_ptr" => (In::AsPtr, ParamMode::Borrow, vec![], self.g.intern_ptr(Ty::Int(IntTy::U8), false)),
+            _ => return None,
+        })
+    }
+
+    /// The methods of the other value types: pointers, `Formatter`,
+    /// characters, numbers and arrays or slices.
+    fn value_sig(&mut self, m: &str, rt: Ty, span: Span) -> Option<Sig> {
+        match rt {
+            Ty::Ptr(_) => self.ptr_sig(m, rt, span),
+            Ty::Formatter if m == "write_str" => {
+                let fmt_error = self.g.lang_struct(Lang::FmtError).map_or(Ty::Error, Ty::Struct);
+                let r = self.g.instance(ir::Generic::Result, vec![Ty::Unit, fmt_error]);
+                Some((In::FormatterWriteStr, ParamMode::Mut, vec![Ty::Str], r))
+            }
+            Ty::Char => self.char_sig(m),
+            Ty::Int(_) => self.int_sig(m, rt),
+            Ty::Infer(_) => self.literal_sig(m, rt),
+            Ty::Float(_) => float_sig(m, rt),
+            Ty::Array(_) | Ty::Slice(_) => self.slice_sig(m, rt),
+            _ => None,
+        }
+    }
+
+    /// The methods of `char`.
+    fn char_sig(&mut self, m: &str) -> Option<Sig> {
+        let opt = |c: &mut Self, t: Ty| c.g.instance(ir::Generic::Option, vec![t]);
+        Some(match m {
+            "is_alphabetic" => (In::IsAlphabetic, ParamMode::Borrow, vec![], Ty::Bool),
+            "is_numeric" => (In::IsNumeric, ParamMode::Borrow, vec![], Ty::Bool),
+            "is_alphanumeric" => (In::IsAlphanumeric, ParamMode::Borrow, vec![], Ty::Bool),
+            "is_whitespace" => (In::IsWhitespace, ParamMode::Borrow, vec![], Ty::Bool),
+            "is_ascii" => (In::IsAscii, ParamMode::Borrow, vec![], Ty::Bool),
+            "is_ascii_digit" => (In::IsAsciiDigit, ParamMode::Borrow, vec![], Ty::Bool),
+            "is_ascii_alphabetic" => (In::IsAsciiAlphabetic, ParamMode::Borrow, vec![], Ty::Bool),
+            "to_digit" => (In::ToDigit, ParamMode::Borrow, vec![U32], opt(self, U32)),
+            "to_ascii_lowercase" => (In::ToAsciiLowercase, ParamMode::Borrow, vec![], Ty::Char),
+            "to_ascii_uppercase" => (In::ToAsciiUppercase, ParamMode::Borrow, vec![], Ty::Char),
+            "len_utf8" => (In::LenUtf8, ParamMode::Borrow, vec![], USIZE),
+            _ => return None,
+        })
+    }
+
+    /// Methods on an unsuffixed literal, whose type defaults to `i64` or
+    /// `f64` ([types.infer]).
+    fn literal_sig(&mut self, m: &str, rt: Ty) -> Option<Sig> {
+        let class = self.class_of(rt);
+        match rt {
             Ty::Infer(_) if matches!(class, Some(Class::Int)) => {
                 if !matches!(
                     m,
@@ -194,7 +225,7 @@ impl FnChecker<'_, '_> {
                 }
                 // An unsuffixed literal receiver defaults to `i64`.
                 self.unify(rt, Ty::Int(IntTy::I64));
-                self.int_sig(m, Ty::Int(IntTy::I64))?
+                self.int_sig(m, Ty::Int(IntTy::I64))
             }
             Ty::Infer(_)
                 if matches!(class, Some(Class::Float)) && matches!(m, "powi" | "powf" | "to_string") =>
@@ -202,69 +233,63 @@ impl FnChecker<'_, '_> {
                 // An unsuffixed float literal receiver defaults to `f64`.
                 let f = Ty::Float(crate::ir::FloatTy::F64);
                 self.unify(rt, f);
-                match m {
-                    "powi" => (In::Powi, ParamMode::Borrow, vec![Ty::Int(IntTy::I32)], f),
-                    "powf" => (In::Powf, ParamMode::Borrow, vec![f], f),
-                    _ => (In::FloatToString, ParamMode::Borrow, vec![], Ty::String),
-                }
+                float_sig(m, f)
             }
-            Ty::Float(_) => match m {
-                "powi" => (In::Powi, ParamMode::Borrow, vec![Ty::Int(IntTy::I32)], rt),
-                "powf" => (In::Powf, ParamMode::Borrow, vec![rt], rt),
-                "to_string" => (In::FloatToString, ParamMode::Borrow, vec![], Ty::String),
-                _ => return None,
-            },
-            Ty::Array(_) | Ty::Slice(_) => {
-                let et = self.elem_of(rt).unwrap();
-                match m {
-                    "len" => (In::SliceLen, ParamMode::Borrow, vec![], USIZE),
-                    "is_empty" => (In::SliceIsEmpty, ParamMode::Borrow, vec![], Ty::Bool),
-                    "contains" => (In::SliceContains, ParamMode::Borrow, vec![et], Ty::Bool),
-                    "swap" => (In::SliceSwap, ParamMode::Mut, vec![USIZE, USIZE], Ty::Unit),
-                    "reverse" => (In::SliceReverse, ParamMode::Mut, vec![], Ty::Unit),
-                    "fill" => (In::SliceFill, ParamMode::Mut, vec![et], Ty::Unit),
-                    "as_ptr" => (In::AsPtr, ParamMode::Borrow, vec![], self.g.intern_ptr(et, false)),
-                    "as_mut_ptr" => (In::AsPtr, ParamMode::Mut, vec![], self.g.intern_ptr(et, true)),
-                    _ => return None,
-                }
-            }
-            Ty::Boxed(_) => {
-                let inner = self.boxed_of(rt).unwrap();
-                match m {
-                    "get" | "get_mut" => {
-                        if !args.is_empty() {
-                            self.err("E0402", span, format!("`{}` takes no arguments", m));
-                            return Some(error_expr(loc));
-                        }
-                        let r = recv.take().unwrap();
-                        return Some(match r {
-                            Recv::Place(mut p, _) => {
-                                if m == "get_mut"
-                                    && !self.ir_place_mutable(&p, base.span, "call `get_mut` on", "E0503")
-                                {
-                                    return Some(error_expr(loc));
-                                }
-                                p.path.push(Proj::Deref);
-                                let pe = self.place_expr(&p, loc);
-                                ir::Expr { ty: inner, ..pe }
-                            }
-                            Recv::Value(v) => {
-                                if m == "get_mut" {
-                                    self.err("E0503", base.span, "`get_mut` needs a box in a `var` binding");
-                                    return Some(error_expr(loc));
-                                }
-                                ir::Expr { kind: ir::ExprKind::Deref(Box::new(v)), ty: inner, loc }
-                            }
-                        });
-                    }
-                    _ => return None,
-                }
-            }
+            _ => None,
+        }
+    }
+
+    /// The methods of arrays and slices.
+    fn slice_sig(&mut self, m: &str, rt: Ty) -> Option<Sig> {
+        let et = self.elem_of(rt).unwrap();
+        Some(match m {
+            "len" => (In::SliceLen, ParamMode::Borrow, vec![], USIZE),
+            "is_empty" => (In::SliceIsEmpty, ParamMode::Borrow, vec![], Ty::Bool),
+            "contains" => (In::SliceContains, ParamMode::Borrow, vec![et], Ty::Bool),
+            "swap" => (In::SliceSwap, ParamMode::Mut, vec![USIZE, USIZE], Ty::Unit),
+            "reverse" => (In::SliceReverse, ParamMode::Mut, vec![], Ty::Unit),
+            "fill" => (In::SliceFill, ParamMode::Mut, vec![et], Ty::Unit),
+            "as_ptr" => (In::AsPtr, ParamMode::Borrow, vec![], self.g.intern_ptr(et, false)),
+            "as_mut_ptr" => (In::AsPtr, ParamMode::Mut, vec![], self.g.intern_ptr(et, true)),
             _ => return None,
-        };
-        let (f, mode, params, ret) = sig;
-        // Element-type checks need known element types.
-        Some(self.finish_intrinsic(recv.take().unwrap(), base, name, f, mode, &params, ret, args, span))
+        })
+    }
+
+    /// `b.get()` and `b.get_mut()`: the value in the box, as a place
+    /// ([mem.box]).
+    fn box_get(
+        &mut self,
+        recv: &mut Option<Recv>,
+        base: &ast::Expr,
+        m: &str,
+        rt: Ty,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        let inner = self.boxed_of(rt).unwrap();
+        if !args.is_empty() {
+            self.err("E0402", span, format!("`{}` takes no arguments", m));
+            return error_expr(loc);
+        }
+        let r = recv.take().unwrap();
+        match r {
+            Recv::Place(mut p, _) => {
+                if m == "get_mut" && !self.ir_place_mutable(&p, base.span, "call `get_mut` on", "E0503") {
+                    return error_expr(loc);
+                }
+                p.path.push(Proj::Deref);
+                let pe = self.place_expr(&p, loc);
+                ir::Expr { ty: inner, ..pe }
+            }
+            Recv::Value(v) => {
+                if m == "get_mut" {
+                    self.err("E0503", base.span, "`get_mut` needs a box in a `var` binding");
+                    return error_expr(loc);
+                }
+                ir::Expr { kind: ir::ExprKind::Deref(Box::new(v)), ty: inner, loc }
+            }
+        }
     }
 
     pub(super) fn int_sig(&mut self, m: &str, rt: Ty) -> Option<(In, ParamMode, Vec<Ty>, Ty)> {
@@ -583,4 +608,14 @@ impl FnChecker<'_, '_> {
         };
         Some(ir::Expr { kind: ir::ExprKind::Int(v), ty: Ty::Int(it), loc })
     }
+}
+
+/// The methods of `f32` and `f64` (`rt`).
+fn float_sig(m: &str, rt: Ty) -> Option<Sig> {
+    Some(match m {
+        "powi" => (In::Powi, ParamMode::Borrow, vec![Ty::Int(IntTy::I32)], rt),
+        "powf" => (In::Powf, ParamMode::Borrow, vec![rt], rt),
+        "to_string" => (In::FloatToString, ParamMode::Borrow, vec![], Ty::String),
+        _ => return None,
+    })
 }
