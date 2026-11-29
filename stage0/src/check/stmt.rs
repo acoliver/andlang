@@ -350,7 +350,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         )
     }
 
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// The place `e` names, if it may be modified (`verb` describes how,
+    /// for the error, which has the code `code`): through a `var` or `mut`
+    /// binding, a `mut ref`, a `*mut T` or a mutable slice view
+    /// ([own.ref], [types.slice]).
     pub(super) fn mutable_place_code(
         &mut self,
         e: &ast::Expr,
@@ -360,16 +363,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let (mut p, mut ty) = self.place(e)?;
         if let ir::Root::Local(l) = p.root {
             self.capture(l, true);
-            // A `const` holding a `mut ref T` names the borrowed place: an
-            // assignment writes through it ([own.ref]).
-            if p.path.is_empty() && self.locals[l].kind != LocalKind::Var {
-                if let Ty::Ref(r) = self.resolve(ty) {
-                    if self.g.refs[r as usize].1 {
-                        p.path.push(ir::Proj::Deref);
-                        ty = self.g.refs[r as usize].0;
-                    }
-                }
-            }
+            self.write_through_mut_ref(l, &mut p, &mut ty);
         }
         let local = match p.root {
             ir::Root::Local(l) => l,
@@ -386,14 +380,44 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 return None;
             }
         };
-        let name = self.locals[local].name.clone();
-        let what = format!("`{}`", self.place_name(&p));
-        // `x`, or `x.f` with the binding named separately.
-        let (of, the) = if p.path.is_empty() {
-            (what.clone(), String::new())
-        } else {
-            (what.clone(), format!(" `{}`", name))
-        };
+        if self.path_mutability(&p, local, verb, code, e.span)? {
+            return Some((p, ty));
+        }
+        // The elements of a mutable view.
+        if self.mut_views.contains(&local) && matches!(p.path.first(), Some(ir::Proj::Index(..))) {
+            return Some((p, ty));
+        }
+        self.binding_mutable(&p, local, verb, code, e.span).then_some((p, ty))
+    }
+
+    /// A `const` holding a `mut ref T` names the borrowed place: an
+    /// assignment writes through it ([own.ref]).
+    fn write_through_mut_ref(&mut self, l: LocalId, p: &mut ir::Place, ty: &mut Ty) {
+        if !p.path.is_empty() || self.locals[l].kind == LocalKind::Var {
+            return;
+        }
+        if let Ty::Ref(r) = self.resolve(*ty) {
+            if self.g.refs[r as usize].1 {
+                p.path.push(ir::Proj::Deref);
+                *ty = self.g.refs[r as usize].0;
+            }
+        }
+    }
+
+    /// Walks the projections of `p`: an element of a read-only slice view,
+    /// or a place behind a `*T` or a shared borrow, may not be modified;
+    /// one behind a `*mut T` or a `mut ref` may, whatever the binding.
+    /// Some(true) if a projection makes the place mutable, Some(false) if
+    /// the binding decides, None if an error was reported.
+    fn path_mutability(
+        &mut self,
+        p: &ir::Place,
+        local: LocalId,
+        verb: &str,
+        code: &'static str,
+        span: Span,
+    ) -> Option<bool> {
+        let what = format!("`{}`", self.place_name(p));
         // Writing an element through a slice view needs a `mut` view
         // ([types.slice]).
         let mut t = self.locals[local].ty;
@@ -406,7 +430,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let through_mut_param = matches!(self.locals[local].kind, LocalKind::Param(ParamMode::Mut));
                 if !view_is_mut && !through_mut_param {
                     self.push(
-                        Diagnostic::error(code, e.span, format!("cannot {} {}: slice views are read-only", verb, what))
+                        Diagnostic::error(code, span, format!("cannot {} {}: slice views are read-only", verb, what))
                             .with_help("modify the array itself, or pass a mutable view to a `mut` parameter: `f(mut xs[..])`"),
                     );
                     return None;
@@ -415,12 +439,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             // Through a raw pointer, mutability is the pointer's.
             if let (ir::Proj::Deref, Ty::Ptr(r)) = (pr, rt) {
                 if self.g.refs[r as usize].1 {
-                    return Some((p, ty));
+                    return Some(true);
                 }
                 self.push(
                     Diagnostic::error(
                         code,
-                        e.span,
+                        span,
                         format!("cannot {} {}: it is reached through a `*T` pointer", verb, what),
                     )
                     .with_help("use a `*mut T` pointer to modify what it points to"),
@@ -430,12 +454,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             // Through a borrow, mutability is the borrow's ([own.ref]).
             if let (ir::Proj::Deref, Ty::Ref(r)) = (pr, rt) {
                 if self.g.refs[r as usize].1 {
-                    return Some((p, ty));
+                    return Some(true);
                 }
                 self.push(
                     Diagnostic::error(
                         code,
-                        e.span,
+                        span,
                         format!("cannot {} {}: it is reached through a shared borrow", verb, what),
                     )
                     .with_help("the borrow must be a `mut ref` to modify what it names"),
@@ -452,12 +476,29 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 (ir::Proj::Deref, _) => self.deref_target(rt).unwrap_or(Ty::Error),
             };
         }
-        // The elements of a mutable view.
-        if self.mut_views.contains(&local) && matches!(p.path.first(), Some(ir::Proj::Index(..))) {
-            return Some((p, ty));
-        }
+        Some(false)
+    }
+
+    /// Whether the binding `local` lets `p` be modified (E0503 or `code`
+    /// otherwise, with what to change).
+    fn binding_mutable(
+        &mut self,
+        p: &ir::Place,
+        local: LocalId,
+        verb: &str,
+        code: &'static str,
+        span: Span,
+    ) -> bool {
+        let name = self.locals[local].name.clone();
+        let what = format!("`{}`", self.place_name(p));
+        // `x`, or `x.f` with the binding named separately.
+        let (of, the) = if p.path.is_empty() {
+            (what.clone(), String::new())
+        } else {
+            (what.clone(), format!(" `{}`", name))
+        };
         let (msg, help) = match self.locals[local].kind {
-            LocalKind::Var | LocalKind::Param(ParamMode::Mut) | LocalKind::Ref(true) => return Some((p, ty)),
+            LocalKind::Var | LocalKind::Param(ParamMode::Mut) | LocalKind::Ref(true) => return true,
             LocalKind::Ref(false) => (
                 format!("cannot {} {}: `{}` is a shared `ref` binding", verb, of, name),
                 format!("bind it with `mut ref {} = ...` to modify the place it names", name),
@@ -479,7 +520,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 format!("rebind it as mutable: `var {} = {}`", name, name),
             ),
         };
-        self.push(Diagnostic::error(code, e.span, msg).with_help(help));
-        None
+        self.push(Diagnostic::error(code, span, msg).with_help(help));
+        false
     }
 }

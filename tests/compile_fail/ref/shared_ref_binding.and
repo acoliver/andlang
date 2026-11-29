@@ -1,0 +1,14 @@
+// spec: own.ref
+// since: v0.07
+// expect-error: E0503 at 12:5
+// no-other-diagnostics
+// A `ref` binding is a shared borrow: assigning through it is E0503, with a
+// pointer to `mut ref`.
+struct P { x: i32 }
+
+fn main() {
+    var p = P { x: 1 }
+    ref r = p
+    r.x = 2
+    println("{p.x}")
+}
