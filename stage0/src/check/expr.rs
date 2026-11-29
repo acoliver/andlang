@@ -5,7 +5,7 @@ use super::*;
 impl<'g, 'a> FnChecker<'g, 'a> {
     // ----------------------------------------------------------- expressions
 
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// Checks an expression and lowers it to typed IR.
     pub(super) fn expr(&mut self, e: &ast::Expr) -> ir::Expr {
         let loc = self.loc(e.span);
         match &e.kind {
@@ -20,37 +20,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             A::Index { base, index } => self.index_expr(base, index, e.span),
             A::Paren(inner) => self.expr(inner),
             A::Name(id) => self.name(id, loc),
-            A::Field { base, name } => {
-                if path_of(e).is_some_and(|p| p.first().is_some_and(|s| s == "std")) {
-                    self.err("E0200", e.span, "this standard library item is not yet supported by stage0");
-                    return error_expr(loc);
-                }
-                if let Some(eid) = self.enum_name(base) {
-                    let Ty::Enum(eid) = self.fresh_nominal(Ty::Enum(eid)) else { unreachable!() };
-                    return self.enum_path(eid, name, None, e.span);
-                }
-                if let Some(v) = self.int_const(base, name, loc) {
-                    return v;
-                }
-                if let Some(sid) = self.type_name(base) {
-                    let tname = self.g.structs[sid as usize].decl.name.name.clone();
-                    let msg = if self.g.structs[sid as usize].methods.contains_key(&name.name) {
-                        format!(
-                            "using `{}.{}` as a value is not yet supported by stage0; call it",
-                            tname, name.name
-                        )
-                    } else {
-                        format!("`{}` has no associated function `{}`", tname, name.name)
-                    };
-                    let code = if msg.contains("stage0") { "E0200" } else { "E0403" };
-                    self.err(code, name.span, msg);
-                    return error_expr(loc);
-                }
-                let b = self.expr(base);
-                let b = self.auto_deref(b);
-                let Some((i, ty)) = self.field_index(b.ty, name) else { return error_expr(loc) };
-                ir::Expr { kind: ir::ExprKind::Field(Box::new(b), i), ty, loc }
-            }
+            A::Field { base, name } => self.field_expr(e, base, name),
             A::TupleField { base, index, index_span } => {
                 let b = self.expr(base);
                 let b = self.auto_deref(b);
@@ -78,18 +48,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             A::Unsafe(b) => self.unsafe_block(b, None, e.span),
             A::Call { callee, args } => self.call(callee, args, None, e.span),
             A::Unary { op, operand } => self.unary(*op, operand, e.span),
-            A::Binary { op, op_span, lhs, rhs } => {
-                let l = self.expr(lhs);
-                let l = self.deref_value(l);
-                let r = self.expr_hint(rhs, Some(l.ty));
-                let r = self.deref_value(r);
-                let (l, r) = match self.user_comparison(*op, l, r, *op_span) {
-                    Ok(call) => return ir::Expr { loc, ..call },
-                    Err(lr) => *lr,
-                };
-                let ty = self.binary_types(*op, l.ty, r.ty, *op_span);
-                ir::Expr { kind: ir::ExprKind::Binary(*op, Box::new(l), Box::new(r)), ty, loc }
-            }
+            A::Binary { op, op_span, lhs, rhs } => self.binary_expr(*op, *op_span, lhs, rhs, loc),
             A::Cast { kind, expr, ty } => self.cast(*kind, expr, ty, e.span),
             A::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref(), None, e.span),
             A::Block(b) => {
@@ -98,57 +57,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 ir::Expr { kind: ir::ExprKind::Block(block), ty, loc }
             }
             A::Take(inner) => self.take(inner, loc),
-            A::Loop { label, body } => {
-                let id = self.enter_loop(label, true);
-                let body = self.loop_body(body);
-                let ctx = self.loops.pop().unwrap();
-                let ty = if ctx.has_break { ctx.break_ty } else { Ty::Never };
-                ir::Expr { kind: ir::ExprKind::Loop(id, body), ty, loc }
-            }
-            A::While { label, cond, body } => {
-                self.scopes.push(Vec::new());
-                let c = self.cond(cond);
-                let id = self.enter_loop(label, false);
-                let body = self.loop_body(body);
-                self.loops.pop();
-                self.pop_cond_scope();
-                ir::Expr { kind: ir::ExprKind::While(id, Box::new(c), body), ty: Ty::Unit, loc }
-            }
+            A::Loop { label, body } => self.loop_expr(label, body, loc),
+            A::While { label, cond, body } => self.while_expr(label, cond, body, loc),
             A::For { label, pat, mode, iter, body } => self.for_loop(label, pat, *mode, iter, body, loc),
             A::Range { .. } => {
                 self.err("E0200", e.span, "ranges are only supported in `for` and in slicing in stage0");
                 error_expr(loc)
             }
-            A::Break { label, value } => {
-                let Some(i) = self.jump_target(label.as_ref(), e.span, "break") else {
-                    if let Some(v) = value {
-                        self.expr(v);
-                    }
-                    return error_expr(loc);
-                };
-                let bt = self.loops[i].break_ty;
-                let v = value.as_ref().map(|v| self.expr_hint(v, Some(bt)));
-                if self.loops[i].is_loop {
-                    let bt = self.loops[i].break_ty;
-                    match &v {
-                        Some(v) => {
-                            let span = value.as_ref().unwrap().span;
-                            self.coerce(v.ty, bt, span, "`break` values of this `loop` have type");
-                        }
-                        None => {
-                            self.coerce(Ty::Unit, bt, e.span, "`break` values of this `loop` have type");
-                        }
-                    }
-                } else if v.is_some() {
-                    self.push(
-                        Diagnostic::error("E0441", e.span, "`break` with a value is only allowed in `loop`")
-                            .with_help("`while` and `for` loops have type `()`"),
-                    );
-                }
-                self.loops[i].has_break = true;
-                let id = self.loops[i].id;
-                ir::Expr { kind: ir::ExprKind::Break(id, v.map(Box::new)), ty: Ty::Never, loc }
-            }
+            A::Break { label, value } => self.break_expr(label.as_ref(), value.as_deref(), e.span),
             A::Continue { label } => {
                 let Some(i) = self.jump_target(label.as_ref(), e.span, "continue") else {
                     return error_expr(loc);
@@ -156,32 +72,148 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let id = self.loops[i].id;
                 ir::Expr { kind: ir::ExprKind::Continue(id), ty: Ty::Never, loc }
             }
-            A::Return(value) => {
-                if self.const_ctx {
-                    self.err("E1004", e.span, "not a constant expression: `return`");
-                    return error_expr(loc);
+            A::Return(value) => self.return_expr(value.as_deref(), e.span),
+        }
+    }
+
+    /// `base.name`: a field, or an enum variant, integer constant or
+    /// associated function named through a type ([expr.method]).
+    fn field_expr(&mut self, e: &ast::Expr, base: &ast::Expr, name: &ast::Ident) -> ir::Expr {
+        let loc = self.loc(e.span);
+        if path_of(e).is_some_and(|p| p.first().is_some_and(|s| s == "std")) {
+            self.err("E0200", e.span, "this standard library item is not yet supported by stage0");
+            return error_expr(loc);
+        }
+        if let Some(eid) = self.enum_name(base) {
+            let Ty::Enum(eid) = self.fresh_nominal(Ty::Enum(eid)) else { unreachable!() };
+            return self.enum_path(eid, name, None, e.span);
+        }
+        if let Some(v) = self.int_const(base, name, loc) {
+            return v;
+        }
+        if let Some(sid) = self.type_name(base) {
+            let tname = self.g.structs[sid as usize].decl.name.name.clone();
+            let msg = if self.g.structs[sid as usize].methods.contains_key(&name.name) {
+                format!("using `{}.{}` as a value is not yet supported by stage0; call it", tname, name.name)
+            } else {
+                format!("`{}` has no associated function `{}`", tname, name.name)
+            };
+            let code = if msg.contains("stage0") { "E0200" } else { "E0403" };
+            self.err(code, name.span, msg);
+            return error_expr(loc);
+        }
+        let b = self.expr(base);
+        let b = self.auto_deref(b);
+        let Some((i, ty)) = self.field_index(b.ty, name) else { return error_expr(loc) };
+        ir::Expr { kind: ir::ExprKind::Field(Box::new(b), i), ty, loc }
+    }
+
+    /// `lhs op rhs`: a built-in operator, or a user comparison through
+    /// `PartialEq`/`PartialOrd` ([expr.op]).
+    fn binary_expr(
+        &mut self,
+        op: BinOp,
+        op_span: Span,
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        loc: Loc,
+    ) -> ir::Expr {
+        let l = self.expr(lhs);
+        let l = self.deref_value(l);
+        let r = self.expr_hint(rhs, Some(l.ty));
+        let r = self.deref_value(r);
+        let (l, r) = match self.user_comparison(op, l, r, op_span) {
+            Ok(call) => return ir::Expr { loc, ..call },
+            Err(lr) => *lr,
+        };
+        let ty = self.binary_types(op, l.ty, r.ty, op_span);
+        ir::Expr { kind: ir::ExprKind::Binary(op, Box::new(l), Box::new(r)), ty, loc }
+    }
+
+    /// `loop { ... }`: its type is that of its `break` values, or `Never`
+    /// without one ([expr.loop]).
+    fn loop_expr(&mut self, label: &Option<ast::Ident>, body: &ast::Block, loc: Loc) -> ir::Expr {
+        let id = self.enter_loop(label, true);
+        let body = self.loop_body(body);
+        let ctx = self.loops.pop().unwrap();
+        let ty = if ctx.has_break { ctx.break_ty } else { Ty::Never };
+        ir::Expr { kind: ir::ExprKind::Loop(id, body), ty, loc }
+    }
+
+    /// `while cond { ... }` ([expr.loop]).
+    fn while_expr(
+        &mut self,
+        label: &Option<ast::Ident>,
+        cond: &ast::Expr,
+        body: &ast::Block,
+        loc: Loc,
+    ) -> ir::Expr {
+        self.scopes.push(Vec::new());
+        let c = self.cond(cond);
+        let id = self.enter_loop(label, false);
+        let body = self.loop_body(body);
+        self.loops.pop();
+        self.pop_cond_scope();
+        ir::Expr { kind: ir::ExprKind::While(id, Box::new(c), body), ty: Ty::Unit, loc }
+    }
+
+    /// `break` or `break value`; only a `loop` takes a value (E0441,
+    /// [expr.jump]).
+    fn break_expr(&mut self, label: Option<&ast::Ident>, value: Option<&ast::Expr>, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let Some(i) = self.jump_target(label, span, "break") else {
+            if let Some(v) = value {
+                self.expr(v);
+            }
+            return error_expr(loc);
+        };
+        let bt = self.loops[i].break_ty;
+        let v = value.as_ref().map(|v| self.expr_hint(v, Some(bt)));
+        if self.loops[i].is_loop {
+            let bt = self.loops[i].break_ty;
+            match &v {
+                Some(v) => {
+                    let span = value.as_ref().unwrap().span;
+                    self.coerce(v.ty, bt, span, "`break` values of this `loop` have type");
                 }
-                if self.jump_out_of_defer(None, e.span, "return") {
-                    return error_expr(loc);
+                None => {
+                    self.coerce(Ty::Unit, bt, span, "`break` values of this `loop` have type");
                 }
-                let ret = self.ret;
-                let v = value.as_ref().map(|v| self.expr_hint(v, Some(ret)));
-                let v = v.map(|x| {
-                    self.coerce_expr(x, ret, value.as_ref().unwrap().span, "the function returns").0
-                });
-                match &v {
-                    Some(_) => {}
-                    None => {
-                        if !self.unify(Ty::Unit, ret) {
-                            let msg =
-                                format!("`return` needs a value: the function returns `{}`", self.show(ret));
-                            self.err("E0401", e.span, msg);
-                        }
-                    }
+            }
+        } else if v.is_some() {
+            self.push(
+                Diagnostic::error("E0441", span, "`break` with a value is only allowed in `loop`")
+                    .with_help("`while` and `for` loops have type `()`"),
+            );
+        }
+        self.loops[i].has_break = true;
+        let id = self.loops[i].id;
+        ir::Expr { kind: ir::ExprKind::Break(id, v.map(Box::new)), ty: Ty::Never, loc }
+    }
+
+    /// `return` or `return value` ([expr.jump]).
+    fn return_expr(&mut self, value: Option<&ast::Expr>, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        if self.const_ctx {
+            self.err("E1004", span, "not a constant expression: `return`");
+            return error_expr(loc);
+        }
+        if self.jump_out_of_defer(None, span, "return") {
+            return error_expr(loc);
+        }
+        let ret = self.ret;
+        let v = value.as_ref().map(|v| self.expr_hint(v, Some(ret)));
+        let v = v.map(|x| self.coerce_expr(x, ret, value.as_ref().unwrap().span, "the function returns").0);
+        match &v {
+            Some(_) => {}
+            None => {
+                if !self.unify(Ty::Unit, ret) {
+                    let msg = format!("`return` needs a value: the function returns `{}`", self.show(ret));
+                    self.err("E0401", span, msg);
                 }
-                ir::Expr { kind: ir::ExprKind::Return(v.map(Box::new)), ty: Ty::Never, loc }
             }
         }
+        ir::Expr { kind: ir::ExprKind::Return(v.map(Box::new)), ty: Ty::Never, loc }
     }
 
     pub(super) fn name(&mut self, id: &ast::Ident, loc: Loc) -> ir::Expr {
