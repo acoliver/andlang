@@ -481,6 +481,8 @@ impl<'a> Globals<'a> {
         let kind = if f.extern_c { ir::FnKind::Extern } else { self.fns[i].kind() };
         let generics = generics.clone();
         let tys = inst.as_ref().map(|(_, t)| t.clone());
+        let template = inst.as_ref().map_or(i, |(f, _)| *f);
+        let borrows_first = matches!(self.fn_lang(template), Some(Lang::OptionExpect | Lang::ResultExpect));
         // A trait method without a default body has nothing to check.
         if self.fns[i].trait_.is_some() && f.body.is_none() {
             return template_stub(f);
@@ -513,6 +515,7 @@ impl<'a> Globals<'a> {
             body,
             loops: 0,
             std: in_std,
+            borrows_first,
         };
         c.finish(&mut func);
         self.pop_env(mark);
@@ -690,5 +693,6 @@ fn template_stub(f: &ast::FnDecl) -> ir::Function {
         body: ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit },
         loops: 0,
         std: false,
+        borrows_first: false,
     }
 }

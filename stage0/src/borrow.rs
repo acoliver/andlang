@@ -206,7 +206,7 @@ impl Analyzer<'_> {
                 let callee = &self.p.fns[*target];
                 let has_self = callee.params.first().is_some_and(|&id| callee.locals[id].name == "self");
                 for (k, a) in args.iter().enumerate() {
-                    if has_self && k > 0 {
+                    if (has_self || callee.borrows_first) && k > 0 {
                         break;
                     }
                     o.extend(self.arg(a));
@@ -437,7 +437,9 @@ impl Analyzer<'_> {
             Origin::Static => None,
             Origin::Param(p) => {
                 let pl = &self.f.locals[*p];
-                let allowed = if has_self {
+                let allowed = if self.f.borrows_first && self.f.params.first() != Some(p) {
+                    false
+                } else if has_self {
                     pl.name == "self"
                 } else {
                     matches!(pl.kind, LocalKind::Param(ParamMode::Borrow | ParamMode::Mut))
@@ -446,7 +448,11 @@ impl Analyzer<'_> {
                 (!allowed).then(|| {
                     (
                         format!("this returns a borrow of the parameter `{}`", pl.name),
-                        "a method's returned borrow derives from `self` only ([own.ref.return])".to_string(),
+                        if self.f.borrows_first {
+                            "this library helper returns borrows from its first parameter only".into()
+                        } else {
+                            "a method's returned borrow derives from `self` only ([own.ref.return])".into()
+                        },
                     )
                 })
             }

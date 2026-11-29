@@ -884,6 +884,8 @@ pub struct Function {
     /// Defined in the standard library: its panics report the location of
     /// the user code that called into the library.
     pub std: bool,
+    /// Only the first argument can contribute to a returned borrow.
+    pub borrows_first: bool,
 }
 
 #[derive(Debug)]

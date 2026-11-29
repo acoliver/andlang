@@ -1,0 +1,18 @@
+// spec: own.ref.return, types.option, types.result
+// since: v0.07
+// stdout: 41 42\n
+// A returned payload borrow does not borrow the temporary panic message.
+fn from_option(xs: [i32]) -> ref i32 {
+    const v: ref i32? = Some(xs[0])
+    v.expect(String.from("missing"))
+}
+
+fn from_result(xs: [i32]) -> ref i32 {
+    const v: Result[ref i32, i32] = Ok(xs[1])
+    v.expect(String.from("missing"))
+}
+
+fn main() {
+    const xs = [41i32, 42i32]
+    println("{from_option(xs[..])} {from_result(xs[..])}")
+}
