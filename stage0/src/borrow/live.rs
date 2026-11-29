@@ -1,4 +1,4 @@
-//! Last uses of immutable views in statement sequences and `if` arms.
+//! Last uses of immutable views in statement sequences and conditional arms.
 
 use super::*;
 use crate::ir::BinOp;
@@ -73,8 +73,36 @@ impl Analyzer<'_> {
                     self.scan_linear_result(cond, live);
                 }
             }
+            ExprKind::Match { scrutinee, arms, .. } if arms.iter().all(|arm| arm.guard.is_none()) => {
+                self.scan_unguarded_match(scrutinee, arms, live);
+            }
             _ => self.scan_linear_result(e, live),
         }
+    }
+
+    fn scan_unguarded_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[crate::ir::Arm],
+        live: &mut BTreeSet<LocalId>,
+    ) {
+        let mut joined = BTreeSet::new();
+        for arm in arms {
+            let mut arm_live = live.clone();
+            self.scan_live_result(&arm.body, &mut arm_live);
+            if self.reported {
+                return;
+            }
+            // Pattern bindings are created after the scrutinee is evaluated.
+            let mut binds = Vec::new();
+            crate::flow::pat_binds(&arm.pat, &mut Vec::new(), &mut binds);
+            for (id, _) in binds {
+                arm_live.remove(&id);
+            }
+            joined.extend(arm_live);
+        }
+        *live = joined;
+        self.scan_linear_result(scrutinee, live);
     }
 
     fn scan_linear_result(&mut self, e: &Expr, live: &mut BTreeSet<LocalId>) {

@@ -1,0 +1,24 @@
+// spec: own.excl, expr.match
+// since: v0.07
+// expect-error: E0601 at 9:5
+// expect-error: E0601 at 15:26
+// no-other-diagnostics
+fn read_in_arm(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    text.push_str("!")
+    match flag { true => println(view), false => () }
+}
+fn mutate_in_arm(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    match flag { true => text.push_str("!"), false => () };
+    println(view)
+}
+fn mutually_exclusive(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    match flag { true => text.push_str("!"), false => println(view) };
+    text.push_str(" done")
+}
+fn main() {}
