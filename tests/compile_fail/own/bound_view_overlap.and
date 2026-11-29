@@ -1,0 +1,14 @@
+// spec: own.excl, own.ref.return
+// since: v0.07
+// expect-error: E0601 at 13:16
+// no-other-diagnostics
+// A bound view still borrows its owner when passed to a call.
+fn append(mut dst: String, src: str) { dst.push_str(src); }
+fn main() {
+    var dst = String.from("hello")
+    const other = String.from(" world")
+    const separate = other.as_str()
+    append(mut dst, separate)
+    const view = dst.as_str()
+    append(mut dst, view)
+}

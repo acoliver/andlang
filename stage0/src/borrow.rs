@@ -510,11 +510,51 @@ impl Analyzer<'_> {
         }
     }
 
+    // Origins describe whole locals, not field paths. Use them here only
+    // for a whole owner and an immutable view already bound before the call.
+    fn check_bound_view_args(&mut self, args: &[CallArg]) {
+        if !self.report || self.reported {
+            return;
+        }
+        for a in args {
+            let CallArg::Mut(p, loc) = a else { continue };
+            let Root::Local(owner) = p.root else { continue };
+            if !p.path.is_empty() || self.alias[owner] || self.scoped(self.f.locals[owner].ty) {
+                continue;
+            }
+            if let Some(view) = args.iter().find_map(|arg| self.bound_view_of(arg, owner)) {
+                let owner = &self.f.locals[owner].name;
+                let view = &self.f.locals[view].name;
+                self.error(
+                    "E0601",
+                    loc.span,
+                    format!("`{owner}` is passed as `mut` while `{view}` borrows it in the same call"),
+                    "use a view of separate storage for the other argument",
+                );
+                return;
+            }
+        }
+    }
+
+    fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
+        let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
+        let ExprKind::Local(view) = value.kind else { return None };
+        if self.f.locals[view].kind != LocalKind::Const || !self.scoped(value.ty) {
+            return None;
+        }
+        let origins = &self.origins[view];
+        (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))).then_some(view)
+    }
+
     /// The borrows an expression creates and the rules on them; `depth`
     /// is the block nesting, for borrows that may not outlive a block.
     fn expr(&mut self, e: &Expr, depth: u32) {
         match &e.kind {
             ExprKind::Return(Some(v)) => return self.return_borrows(v, depth),
+            ExprKind::Call(_, args)
+            | ExprKind::CallValue(_, args)
+            | ExprKind::GenericCall(_, _, args)
+            | ExprKind::Intrinsic(_, args) => self.check_bound_view_args(args),
             ExprKind::Closure { params, body, locals, .. } => {
                 return self.closure_borrows(e.ty, params, body, locals.0, depth)
             }
