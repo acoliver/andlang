@@ -1,0 +1,9 @@
+// spec: lex.literal.string
+// since: v0.07
+// expect-error: E0107 at 7:15
+// no-other-diagnostics
+// A multi-line string without its closing `"""` (E0107).
+fn main() {
+    const c = """
+    never closed
+}

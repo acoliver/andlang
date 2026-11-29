@@ -296,7 +296,6 @@ impl<'a> Lexer<'a> {
     /// `"""` multi-line strings: the opening `"""` must end its line; the
     /// first and last line breaks are removed and so is the common leading
     /// indentation of the non-blank lines ([lex.literal.string]).
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn multiline_string(&mut self, start: usize) -> TokenKind {
         self.pos += 3;
         let after_open = self.pos;
@@ -315,25 +314,18 @@ impl<'a> Lexer<'a> {
         };
         let raw = &self.src[body_start..body_start + rel];
         self.pos = body_start + rel + 3;
-        // Lines of the body; the line holding the closing quotes counts for
-        // indentation only if it is blank.
-        let mut lines: Vec<&str> = raw.split('\n').map(|l| l.trim_end_matches('\r')).collect();
-        let last_blank = lines.last().is_some_and(|l| l.trim().is_empty());
-        let indent = lines
-            .iter()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| l.len() - l.trim_start_matches([' ', '\t']).len())
-            .min()
-            .unwrap_or(0);
-        if last_blank {
-            lines.pop();
-        }
-        let dedented: Vec<&str> =
-            lines.iter().map(|l| if l.len() >= indent { &l[indent..] } else { l.trim_start() }).collect();
-        let body = dedented.join("\n");
-        // Re-scan the dedented body for escapes and interpolation.
+        let body = dedent(raw);
+        let parts = self.multiline_parts(&body, start, after_open);
+        TokenKind::Str(StrLit { kind: StrKind::Multiline, parts })
+    }
+
+    /// Scans the dedented body of a multi-line string at `start` for
+    /// escapes and interpolation. Its diagnostics point at the opening
+    /// `"""` (`start..after_open`), since the body's offsets no longer
+    /// match the source.
+    fn multiline_parts(&mut self, body: &str, start: usize, after_open: usize) -> Vec<StrPart> {
         let mut sub = Lexer {
-            src: &body,
+            src: body,
             bytes: body.as_bytes(),
             pos: 0,
             diags: Diagnostics::default(),
@@ -381,6 +373,28 @@ impl<'a> Lexer<'a> {
         if !text.is_empty() || parts.is_empty() {
             parts.push(StrPart::Text(text));
         }
-        TokenKind::Str(StrLit { kind: StrKind::Multiline, parts })
+        parts
     }
+}
+
+/// The body of a multi-line string without the common leading
+/// indentation of its non-blank lines; a last line holding only the
+/// closing quotes' indentation is dropped ([lex.literal.string]).
+fn dedent(raw: &str) -> String {
+    // Lines of the body; the line holding the closing quotes counts for
+    // indentation only if it is blank.
+    let mut lines: Vec<&str> = raw.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+    let last_blank = lines.last().is_some_and(|l| l.trim().is_empty());
+    let indent = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start_matches([' ', '\t']).len())
+        .min()
+        .unwrap_or(0);
+    if last_blank {
+        lines.pop();
+    }
+    let dedented: Vec<&str> =
+        lines.iter().map(|l| if l.len() >= indent { &l[indent..] } else { l.trim_start() }).collect();
+    dedented.join("\n")
 }

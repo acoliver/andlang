@@ -1,0 +1,17 @@
+// spec: lex.literal.string
+// since: v0.07
+// expect-error: E0203 at 10:15
+// expect-error: E0106 at 13:15
+// no-other-diagnostics
+// The opening `"""` of a multi-line string must end its line (E0203); an
+// error inside the body is reported at the opening quotes, since the body
+// is rescanned after removing its indentation.
+fn main() {
+    const a = """x
+    y
+    """
+    const b = """
+        bad \q escape
+        """
+    println("{a}{b}")
+}
