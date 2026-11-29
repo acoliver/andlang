@@ -26,6 +26,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         (ir::Pat::Variant(eid, v, vec![(0, ir::Pat::Bind(id, None))]), id)
     }
 
+    fn success_arm(&mut self, eid: u32, variant: u32, ty: Ty, loc: Loc) -> ir::Arm {
+        let (pat, id) = self.payload_arm(eid, variant, ty, loc);
+        ir::Arm { pat, guard: None, body: self.local_expr(id, loc) }
+    }
+
     /// `expr?` ([expr.try]).
     pub(super) fn try_expr(&mut self, inner: &ast::Expr, span: Span) -> ir::Expr {
         let loc = self.loc(span);
@@ -81,12 +86,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
         };
         let val_ty = args[0];
-        let (ok_v, bad_v) = match g {
-            ir::Generic::Option => (1, 0),
-            ir::Generic::Result | ir::Generic::User(_) => (0, 1),
-        };
-        let (ok_pat, ok_id) = self.payload_arm(eid, ok_v, val_ty, loc);
-        let ok_arm = ir::Arm { pat: ok_pat, guard: None, body: self.local_expr(ok_id, loc) };
+        let (ok_v, bad_v) = outcome_variants(g);
+        let ok_arm = self.success_arm(eid, ok_v, val_ty, loc);
         let bad_arm = match g {
             ir::Generic::Option => {
                 let none =
@@ -103,8 +104,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 ir::Arm { pat, guard: None, body: ret }
             }
         };
-        let arms = vec![ok_arm, bad_arm];
-        ir::Expr { kind: ir::ExprKind::Match { scrutinee: Box::new(v), arms, moves: true }, ty: val_ty, loc }
+        outcome_match(v, ok_arm, bad_arm, loc)
     }
 
     /// Library-only panic formatting. A generic error is inspected during
@@ -183,10 +183,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         (eid, g, targs): (u32, ir::Generic, Vec<Ty>),
         loc: Loc,
     ) -> ir::Expr {
-        let (some_v, none_v) = match g {
-            ir::Generic::Option => (1, 0),
-            ir::Generic::Result | ir::Generic::User(_) => (0, 1),
-        };
+        let (some_v, none_v) = outcome_variants(g);
         let none_pat =
             |n: usize| ir::Pat::Variant(eid, none_v, (0..n).map(|i| (i as u32, ir::Pat::Wild)).collect());
         let bad_fields = if g == ir::Generic::Result { 1 } else { 0 };
@@ -197,8 +194,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let r = self.declare("(receiver)", loc.span, recv.ty, LocalKind::Const);
         stmts.push(ir::Stmt::Let(r, Some(recv)));
         let scrut = self.local_expr(r, loc);
-        let (pat, id) = self.payload_arm(eid, some_v, val_ty, loc);
-        let ok_arm = ir::Arm { pat, guard: None, body: self.local_expr(id, loc) };
+        let ok_arm = self.success_arm(eid, some_v, val_ty, loc);
         let Some(mut msg) = self.expect_message(message, &mut stmts) else {
             return error_expr(loc);
         };
@@ -209,15 +205,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         } else {
             ir::Arm { pat: none_pat(bad_fields), guard: None, body: self.panic_expr(msg, loc) }
         };
-        let m = ir::Expr {
-            kind: ir::ExprKind::Match {
-                scrutinee: Box::new(scrut),
-                arms: vec![ok_arm, bad_arm],
-                moves: true,
-            },
-            ty: val_ty,
-            loc,
-        };
+        let m = outcome_match(scrut, ok_arm, bad_arm, loc);
         let block = ir::Block { stmts, tail: Some(Box::new(m)), ty: val_ty };
         ir::Expr { kind: ir::ExprKind::Block(block), ty: val_ty, loc }
     }
@@ -358,4 +346,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
         }
     }
+}
+
+fn outcome_variants(g: ir::Generic) -> (u32, u32) {
+    match g {
+        ir::Generic::Option => (1, 0),
+        ir::Generic::Result | ir::Generic::User(_) => (0, 1),
+    }
+}
+
+fn outcome_match(scrutinee: ir::Expr, ok: ir::Arm, bad: ir::Arm, loc: Loc) -> ir::Expr {
+    let ty = ok.body.ty;
+    let arms = vec![ok, bad];
+    ir::Expr { kind: ir::ExprKind::Match { scrutinee: Box::new(scrutinee), arms, moves: true }, ty, loc }
 }
