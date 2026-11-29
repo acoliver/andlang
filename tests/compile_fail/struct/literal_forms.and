@@ -1,0 +1,17 @@
+// spec: items.struct
+// since: v0.07
+// expect-error: E0403 at 13:15
+// expect-error: E0401 at 15:27
+// no-other-diagnostics
+// A tuple struct is built by calling it, not with a struct literal; the
+// `..base` of a struct literal must have the literal's type.
+struct Meters(f64)
+struct P { x: i32, y: i32 }
+struct Q { x: i32, y: i32 }
+
+fn main() {
+    const m = Meters { value: 1.0 }
+    const q = Q { x: 1, y: 2 }
+    const p = P { x: 3, ..q }
+    println("{p.x}")
+}

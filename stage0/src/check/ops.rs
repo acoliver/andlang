@@ -75,7 +75,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// `Name { field: value, shorthand, ..base }` ([items.struct]).
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn struct_lit(
         &mut self,
         path: &[ast::Ident],
@@ -84,6 +83,44 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         span: Span,
     ) -> ir::Expr {
         let loc = self.loc(span);
+        let Some((sid, tname)) = self.struct_lit_target(path, fields) else {
+            return error_expr(loc);
+        };
+        let decl_fields: Vec<(String, Ty)> =
+            self.g.structs[sid as usize].fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
+        let mut out: Vec<(u32, ir::Expr)> = Vec::new();
+        let mut ok = self.explicit_fields(&tname, &decl_fields, fields, &mut out);
+        let mut stmts = Vec::new();
+        let base_expr = base.map(|b| {
+            let v = self.expr(b);
+            self.coerce(v.ty, Ty::Struct(sid), b.span, "the base of the struct literal must be");
+            v
+        });
+        let base_src = match base_expr {
+            Some(b) if ir::place_of(&b).is_some() => Some(b),
+            Some(b) => Some(self.hold_base(b, &mut out, &mut stmts)),
+            None => None,
+        };
+        ok &= self.remaining_fields(sid, base_src.as_ref(), path[0].span, loc, &mut out);
+        if !ok {
+            return error_expr(loc);
+        }
+        let ty = Ty::Struct(sid);
+        let lit = ir::Expr { kind: ir::ExprKind::Struct(sid, out), ty, loc };
+        if stmts.is_empty() {
+            lit
+        } else {
+            ir::Expr {
+                kind: ir::ExprKind::Block(ir::Block { stmts, tail: Some(Box::new(lit)), ty }),
+                ty,
+                loc,
+            }
+        }
+    }
+
+    /// The struct a literal names (E0305), which must have named fields
+    /// (E0403); with its name. None if an error was reported.
+    fn struct_lit_target(&mut self, path: &[ast::Ident], fields: &[ast::FieldInit]) -> Option<(u32, String)> {
         let sid = match path {
             [id] if id.name == "Self" && matches!(self.self_ty, Some(Ty::Struct(_))) => {
                 let Some(Ty::Struct(s)) = self.self_ty else { unreachable!() };
@@ -104,7 +141,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     self.expr(v);
                 }
             }
-            return error_expr(loc);
+            return None;
         };
         let Ty::Struct(sid) = self.fresh_nominal(Ty::Struct(sid)) else { unreachable!() };
         let (tname, is_named) = {
@@ -116,11 +153,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 Diagnostic::error("E0403", path[0].span, format!("`{}` is a tuple struct", tname))
                     .with_help(format!("construct it by calling it: `{}(...)`", tname)),
             );
-            return error_expr(loc);
+            return None;
         }
-        let decl_fields: Vec<(String, Ty)> =
-            self.g.structs[sid as usize].fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
-        let mut out: Vec<(u32, ir::Expr)> = Vec::new();
+        Some((sid, tname))
+    }
+
+    /// The fields given explicitly, into `out` (E0403 for an unknown field,
+    /// E0412 for a repeated one). False if an error was reported.
+    fn explicit_fields(
+        &mut self,
+        tname: &str,
+        decl_fields: &[(String, Ty)],
+        fields: &[ast::FieldInit],
+        out: &mut Vec<(u32, ir::Expr)>,
+    ) -> bool {
         let mut ok = true;
         for f in fields {
             let fty = decl_fields.iter().find(|(n, _)| *n == f.name.name).map(|x| x.1);
@@ -151,38 +197,54 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             out.push((i as u32, value));
         }
-        let mut stmts = Vec::new();
-        let base_expr = base.map(|b| {
-            let v = self.expr(b);
-            self.coerce(v.ty, Ty::Struct(sid), b.span, "the base of the struct literal must be");
-            v
-        });
-        let base_src = match base_expr {
-            Some(b) if ir::place_of(&b).is_some() => Some(b),
-            Some(b) => {
-                // A temporary base: evaluate the explicit fields first
-                // (source order), then the base, into hidden locals.
-                let mut named = Vec::new();
-                for (i, v) in out.drain(..) {
-                    let (vty, vloc) = (v.ty, v.loc);
-                    let tmp = self.declare("(field)", vloc.span, vty, LocalKind::Const);
-                    stmts.push(ir::Stmt::Let(tmp, Some(v)));
-                    named.push((i, ir::Expr { kind: ir::ExprKind::Local(tmp), ty: vty, loc: vloc }));
-                }
-                out = named;
-                let (bty, bloc) = (b.ty, b.loc);
-                let tmp = self.declare("(base)", bloc.span, bty, LocalKind::Const);
-                stmts.push(ir::Stmt::Let(tmp, Some(b)));
-                Some(ir::Expr { kind: ir::ExprKind::Local(tmp), ty: bty, loc: bloc })
-            }
-            None => None,
-        };
+        ok
+    }
+
+    /// A temporary `..base`: the explicit fields are evaluated first, in
+    /// source order, then the base, each into a hidden local. Returns the
+    /// base's local.
+    fn hold_base(
+        &mut self,
+        b: ir::Expr,
+        out: &mut Vec<(u32, ir::Expr)>,
+        stmts: &mut Vec<ir::Stmt>,
+    ) -> ir::Expr {
+        // A temporary base: evaluate the explicit fields first
+        // (source order), then the base, into hidden locals.
+        let mut named = Vec::new();
+        for (i, v) in out.drain(..) {
+            let (vty, vloc) = (v.ty, v.loc);
+            let tmp = self.declare("(field)", vloc.span, vty, LocalKind::Const);
+            stmts.push(ir::Stmt::Let(tmp, Some(v)));
+            named.push((i, ir::Expr { kind: ir::ExprKind::Local(tmp), ty: vty, loc: vloc }));
+        }
+        *out = named;
+        let (bty, bloc) = (b.ty, b.loc);
+        let tmp = self.declare("(base)", bloc.span, bty, LocalKind::Const);
+        stmts.push(ir::Stmt::Let(tmp, Some(b)));
+        ir::Expr { kind: ir::ExprKind::Local(tmp), ty: bty, loc: bloc }
+    }
+
+    /// The fields not given explicitly: from `..base`, from the field's
+    /// default, or E0511. False if an error was reported.
+    fn remaining_fields(
+        &mut self,
+        sid: u32,
+        base_src: Option<&ir::Expr>,
+        pspan: Span,
+        loc: Loc,
+        out: &mut Vec<(u32, ir::Expr)>,
+    ) -> bool {
+        let info = &self.g.structs[sid as usize];
+        let tname = info.decl.name.name.clone();
+        let decl_fields: Vec<(String, Ty)> = info.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
+        let mut ok = true;
         let mut missing = Vec::new();
         for (i, (fname, fty)) in decl_fields.iter().enumerate() {
             if out.iter().any(|(j, _)| *j == i as u32) {
                 continue;
             }
-            if let Some(b) = &base_src {
+            if let Some(b) = base_src {
                 let field = ir::Expr {
                     kind: ir::ExprKind::Field(Box::new(clone_place_expr(b)), i as u32),
                     ty: *fty,
@@ -200,7 +262,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         if !missing.is_empty() {
             let s = if missing.len() == 1 { "" } else { "s" };
-            let pspan = path[0].span;
             self.push(
                 Diagnostic::error(
                     "E0511",
@@ -209,22 +270,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 )
                 .with_help("give every field a value, or use `..base` to take the rest from another value"),
             );
-            ok = false;
+            return false;
         }
-        if !ok {
-            return error_expr(loc);
-        }
-        let ty = Ty::Struct(sid);
-        let lit = ir::Expr { kind: ir::ExprKind::Struct(sid, out), ty, loc };
-        if stmts.is_empty() {
-            lit
-        } else {
-            ir::Expr {
-                kind: ir::ExprKind::Block(ir::Block { stmts, tail: Some(Box::new(lit)), ty }),
-                ty,
-                loc,
-            }
-        }
+        ok
     }
 
     pub(super) fn enter_loop(&mut self, label: &Option<ast::Ident>, is_loop: bool) -> LoopId {
