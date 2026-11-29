@@ -229,7 +229,7 @@ pub fn mentions(e: &Expr, place: &Place) -> bool {
             || p.path.iter().any(|pr| matches!(pr, Proj::Index(i, _) if mentions(i, place)));
     }
     let direct = match &e.kind {
-        ExprKind::Take(p) | ExprKind::Move(p) => p.overlaps(place),
+        ExprKind::Take(p) | ExprKind::Move(p) | ExprKind::AddrOf(p, _) => p.overlaps(place),
         ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::Intrinsic(_, args) => {
             args.iter().any(|a| match a {
                 CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => p.overlaps(place),

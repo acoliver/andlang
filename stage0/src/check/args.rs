@@ -236,10 +236,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         // values computed from it (`v.push(v.len())`) do
                         // not conflict; a borrowed non-copy place stays
                         // live during the call and does.
-                        CallArg::Borrow(v) if i == 0 && two_phase => {
-                            ir::place_of(v).is_some_and(|p| p.overlaps(place))
-                                && !self.g.is_copy(self.resolve(v.ty))
-                        }
+                        CallArg::Borrow(v) if i == 0 && two_phase => self.borrow_overlaps(v, place),
                         CallArg::Borrow(v) | CallArg::Take(v) => mentions(v, place),
                     }
             });
@@ -260,6 +257,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
         }
         true
+    }
+
+    /// A direct borrow can overlap even when the reference itself is Copy.
+    fn borrow_overlaps(&self, v: &ir::Expr, place: &ir::Place) -> bool {
+        if let ir::ExprKind::AddrOf(p, _) = &v.kind {
+            return p.overlaps(place);
+        }
+        !self.g.is_copy(self.resolve(v.ty)) && ir::place_of(v).is_some_and(|p| p.overlaps(place))
     }
 
     /// A closure argument that assigns or mutably borrows what it captures

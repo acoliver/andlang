@@ -1,0 +1,17 @@
+// spec: own.excl, own.ref, expr.method
+// since: v0.07
+// expect-error: E0601 at 15:14
+// expect-error: E0601 at 16:5
+// no-other-diagnostics
+// Implicitly borrowing a place for a reference argument keeps it borrowed during the call.
+struct Item { a: i64, b: i64 }
+fn same(mut x: i64, y: ref i64) {}
+impl Item {
+    fn update(mut self, y: ref i64) { self.a = y }
+}
+fn main() {
+    var x = Item { a: 1, b: 2 }
+    same(mut x.a, x.b)
+    same(mut x.a, x.a)
+    x.update(x.a)
+}
