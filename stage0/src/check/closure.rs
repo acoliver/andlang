@@ -89,18 +89,43 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let loc = self.loc(span);
         let Some(Item::Fn(i)) = self.g.items.get(&id.name).copied() else { unreachable!() };
         if !self.g.fns[i].generics.is_empty() {
-            let msg =
-                format!("using the generic function `{}` as a value is not yet supported by stage0", id.name);
-            self.push(
-                Diagnostic::error("E0200", span, msg)
-                    .with_help(format!("wrap it in a closure: `x => {}(x)`", id.name)),
-            );
+            self.generic_fn_value_error(id, span);
             return error_expr(loc);
         }
         let sig = self.g.sigs[i].clone();
         let params = sig.params.iter().map(|p| (p.mode, p.ty)).collect();
         let ty = self.g.intern_fn(ir::FnTy { params, ret: sig.ret });
         ir::Expr { kind: ir::ExprKind::FnRef(i), ty, loc }
+    }
+
+    /// `f[T, ...]` not called: a generic function instantiated as a value
+    /// ([gen.explicit]), if `base` names one and every argument reads as a
+    /// type. None otherwise, for the caller to check as indexing.
+    pub(super) fn generic_fn_value(
+        &mut self,
+        base: &ast::Expr,
+        args: &[&ast::Expr],
+        span: Span,
+    ) -> Option<ir::Expr> {
+        let A::Name(id) = &base.kind else { return None };
+        if self.lookup(&id.name).is_some() {
+            return None;
+        }
+        let Some(Item::Fn(i)) = self.g.items.get(&id.name).copied() else { return None };
+        if self.g.fns[i].generics.is_empty() || !args.iter().all(|a| gen::expr_to_type(a).is_some()) {
+            return None;
+        }
+        self.generic_fn_value_error(id, span);
+        Some(error_expr(self.loc(span)))
+    }
+
+    fn generic_fn_value_error(&mut self, id: &ast::Ident, span: Span) {
+        let msg =
+            format!("using the generic function `{}` as a value is not yet supported by stage0", id.name);
+        self.push(
+            Diagnostic::error("E0200", span, msg)
+                .with_help(format!("wrap it in a closure: `x => {}(x)`", id.name)),
+        );
     }
 
     /// `f(args)` where `f` is a value of a function type.

@@ -9,6 +9,9 @@ impl FnChecker<'_, '_> {
     /// `base[index]` and slicing `base[a..b]`.
     pub(super) fn index_expr(&mut self, base: &ast::Expr, index: &ast::Expr, span: Span) -> ir::Expr {
         let loc = self.loc(span);
+        if let Some(e) = self.generic_fn_value(base, &[index], span) {
+            return e;
+        }
         if let Some(e) = self.index_method(base, index, span) {
             return self.deref_value(e);
         }

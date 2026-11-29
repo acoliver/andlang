@@ -749,7 +749,9 @@ impl<'a> Globals<'a> {
 
 /// An expression that is syntactically a type (`Pair[i32, bool]`, `T`,
 /// `std.Thing`), as a type expression ([gen.explicit]: name resolution
-/// decides between indexing and instantiation).
+/// decides between indexing and instantiation). Types written with the
+/// same tokens as an expression are read back: `[T; N]` (a repeat), `[T]`
+/// (a one-element array) and `T?` (a `?` operator).
 pub(super) fn expr_to_type(e: &ast::Expr) -> Option<ast::TypeExpr> {
     match &e.kind {
         ast::ExprKind::Name(_) | ast::ExprKind::Field { .. } => {
@@ -770,6 +772,20 @@ pub(super) fn expr_to_type(e: &ast::Expr) -> Option<ast::TypeExpr> {
             Some(ast::TypeExpr::Tuple(xs.iter().map(expr_to_type).collect::<Option<Vec<_>>>()?, e.span))
         }
         ast::ExprKind::Paren(x) => expr_to_type(x),
+        ast::ExprKind::Repeat { value, count } => {
+            let len = match &count.kind {
+                ast::ExprKind::Int { digits, suffix: None } => {
+                    ast::ArrayLen::Lit(crate::parser::parse_u64(digits)?)
+                }
+                ast::ExprKind::Name(id) => ast::ArrayLen::Name(id.clone()),
+                _ => return None,
+            };
+            Some(ast::TypeExpr::Array(Box::new(expr_to_type(value)?), len, e.span))
+        }
+        ast::ExprKind::Array(xs) if xs.len() == 1 => {
+            Some(ast::TypeExpr::Slice(Box::new(expr_to_type(&xs[0])?), e.span))
+        }
+        ast::ExprKind::Try(x) => Some(ast::TypeExpr::Optional(Box::new(expr_to_type(x)?), e.span)),
         _ => None,
     }
 }

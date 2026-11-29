@@ -1,0 +1,26 @@
+// spec: gen.explicit, expr.index, types.array, types.slice, types.option
+// since: v0.07
+// stdout: 1 2 1 6 2 true 5\n
+// Explicit generic arguments may be any type, including the ones written
+// with the same tokens as an expression: `[T; N]`, `[T]` and `T?`
+// ([gram.ambiguity]: the index-or-instantiate node is resolved by name).
+// The output is that of a Rust twin.
+fn id[T](take v: T) -> T { v }
+
+fn first[T: Clone](xs: [T]) -> T { xs[0].clone() }
+
+fn main() {
+    var xs = List[[i32; 2]].new()
+    xs.push([2, 1])
+    var ys = List[i32?].new()
+    ys.push(Some(3))
+    ys.push(None)
+    var zs = Map[(i32, bool), [i64; 3]].new()
+    zs.insert((1, true), [7, 8, 9])
+    const a = [5, 6]
+    const n = id[[i32; 2]](a)
+    const s = id[[i32]](a[..])
+    const o = id[i32?](None)
+    const f = first[i32](a[..])
+    println("{xs.len()} {ys.len()} {zs.len()} {n[1]} {s.len()} {o.is_none()} {f}")
+}

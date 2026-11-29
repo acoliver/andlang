@@ -1,0 +1,25 @@
+// spec: gen.explicit, types.fn
+// since: v0.07
+// expect-error: E0200 at 20:15
+// expect-error: E0200 at 21:15
+// expect-error: E0200 at 22:15
+// expect-error: E0200 at 23:15
+// expect-error: E0401 at 24:15
+// no-other-diagnostics
+// A generic function used as a value, with or without explicit generic
+// arguments, is not yet supported by stage0 (E0200), reported once: the
+// arguments are types, not expressions to check. A generic struct named
+// with arguments is a type, not a value (E0401).
+struct Pair[A, B] { a: A, b: B }
+
+fn id[T](take v: T) -> T { v }
+
+fn pair[A, B](take a: A, take b: B) -> (A, B) { (a, b) }
+
+fn main() {
+    const f = id
+    const g = id[i32]
+    const h = pair[i32, bool]
+    const k = id[[i32; 2]]
+    const p = Pair[i32, bool]
+}

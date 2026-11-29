@@ -121,7 +121,7 @@ fn binary_op(t: &Token) -> Option<(BinOp, u8)> {
 
 /// An integer literal's digits (with a `0x`/`0o`/`0b` prefix, no `_`) as
 /// a `u64`.
-fn parse_u64(digits: &str) -> Option<u64> {
+pub(crate) fn parse_u64(digits: &str) -> Option<u64> {
     let (radix, body) = match digits.get(..2) {
         Some("0x") => (16, &digits[2..]),
         Some("0o") => (8, &digits[2..]),

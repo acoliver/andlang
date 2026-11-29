@@ -37,11 +37,24 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             A::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, None, e.span),
             A::Is { expr, pat } => self.is_expr(expr, pat, false, e.span),
             A::Try(inner) => self.try_expr(inner, e.span),
-            A::Instantiate { base, .. } => {
+            A::Instantiate { base, args } => {
                 // A generic item applied to explicit arguments, used as a
                 // value (not called).
+                let args: Vec<&ast::Expr> = args.iter().collect();
+                if let Some(e) = self.generic_fn_value(base, &args, e.span) {
+                    return e;
+                }
+                // Otherwise the base is not a generic function; its own error,
+                // such as a type used as a value, is the one to report.
+                let before = self.g.diags.error_count();
                 self.expr(base);
-                self.err("E0200", e.span, "explicit generic arguments are supported by stage0 only in calls");
+                if self.g.diags.error_count() == before {
+                    self.err(
+                        "E0200",
+                        e.span,
+                        "explicit generic arguments are supported by stage0 only in calls",
+                    );
+                }
                 error_expr(self.loc(e.span))
             }
             A::Closure { params, ret, body } => self.closure(params, ret.as_ref(), body, None, e.span),
