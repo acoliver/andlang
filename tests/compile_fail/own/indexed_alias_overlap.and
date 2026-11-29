@@ -1,0 +1,14 @@
+// spec: own.excl, stmt.ref, expr.index
+// since: v0.07
+// expect-error: E0601 at 13:16
+// no-other-diagnostics
+// Indexing an array through an alias still borrows the original storage.
+fn change(mut a: [i64; 2], mut element: i64) { a[0] = element; }
+fn main() {
+    var a = [1, 2]
+    var b = [3, 4]
+    mut ref separate = b
+    change(mut a, mut separate[0])
+    mut ref alias = a
+    change(mut a, mut alias[1])
+}

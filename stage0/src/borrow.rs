@@ -538,17 +538,30 @@ impl Analyzer<'_> {
 
     fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
         let view = match arg {
-            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => self.alias_field_root(p)?,
+            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => self.inline_alias_root(p)?,
             _ => self.retained_view_binding(arg)?,
         };
         let origins = &self.origins[view];
         (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))).then_some(view)
     }
 
-    // A field stays inside the aliased storage; a dereference need not.
-    fn alias_field_root(&self, p: &Place) -> Option<LocalId> {
+    // Fields and fixed-array elements stay inside the aliased storage.
+    // A dereference or indexing a view can reach other storage instead.
+    fn inline_alias_root(&self, p: &Place) -> Option<LocalId> {
         let Root::Local(id) = p.root else { return None };
-        (self.alias[id] && p.is_fields_only()).then_some(id)
+        if !self.alias[id] {
+            return None;
+        }
+        let mut ty = self.f.locals[id].ty;
+        for projection in &p.path {
+            match projection {
+                Proj::Field(_) => {}
+                Proj::Index(..) if matches!(ty, Ty::Array(_)) => {}
+                _ => return None,
+            }
+            ty = self.p.proj_ty(ty, projection);
+        }
+        Some(id)
     }
 
     fn retained_view_binding(&self, arg: &CallArg) -> Option<LocalId> {
@@ -560,8 +573,8 @@ impl Analyzer<'_> {
                 Root::Local(view) => (view, false),
                 Root::Static(_) => return None,
             },
-            ExprKind::AddrOf(p, _) => (self.alias_field_root(p)?, true),
-            ExprKind::Field(..) => (self.alias_field_root(&place_of(value)?)?, false),
+            ExprKind::AddrOf(p, _) => (self.inline_alias_root(p)?, true),
+            ExprKind::Field(..) | ExprKind::Index(..) => (self.inline_alias_root(&place_of(value)?)?, false),
             _ => return None,
         };
         let retains_borrow = match self.f.locals[view].kind {
