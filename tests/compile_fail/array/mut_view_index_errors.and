@@ -1,0 +1,29 @@
+// spec: types.slice, gen.decl
+// since: v0.07
+// expect-error: E0703 at 25:16
+// expect-error: E0105 at 26:16
+// expect-error: E0105 at 27:16
+// no-other-diagnostics
+// An error in the index of a place passed as a mutable view (`mut g[i][a..b]`)
+// is reported once. The view and the place it borrows hold copies of the
+// index, and both copies are checked.
+struct P { x: i32 }
+
+fn first[T: Ord](a: T, b: T) -> usize { 0 }
+
+fn fill(mut s: [i32]) {
+    s[0] = 9
+}
+
+fn bump(mut x: [i32; 2]) {
+    x[0] += 1
+}
+
+fn main() {
+    var g = [[1, 2], [3, 4]]
+    const p = P { x: 1 }
+    fill(mut g[first(p, p)][0..1])
+    fill(mut g[18446744073709551616][0..1])
+    bump(mut g[18446744073709551616])
+    println("{g[0][0]}")
+}

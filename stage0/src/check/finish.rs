@@ -170,7 +170,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             CallArg::Borrow(v) | CallArg::Take(v) => self.zonk(v),
             CallArg::MutView(v, p, _) => {
                 self.zonk(v);
+                // The place's index expressions are copies of those in the
+                // view's base (`mut_view`), already checked there: they
+                // need their final types too, but not a second report.
+                let reported = self.g.diags.items.len();
                 self.zonk_place(p);
+                self.g.diags.items.truncate(reported);
             }
             CallArg::Mut(p, _) => self.zonk_place(p),
         }
