@@ -546,7 +546,9 @@ impl<'a> FnEmitter<'a> {
         }
     }
 
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// `for` over the elements of an array or slice, or the pieces of a
+    /// string: a C `for (;;)` whose head steps the source and binds the
+    /// variable ([expr.loop]).
     pub(super) fn for_each(
         &mut self,
         id: usize,
@@ -584,60 +586,11 @@ impl<'a> FnEmitter<'a> {
         let count = self.temp();
         self.line("{");
         self.indent += 1;
-        let var_name = self.local_name(var);
-        let var_ct = c_type(self.prog, self.func.locals[var].ty);
-        let mut head = Vec::new();
-        match &s {
-            S::Seq(ptr, len, et) => {
-                let (b, n) = (self.temp(), self.temp());
-                self.line(&format!("{} *{} = ({} *){};", et, b, et, ptr));
-                self.line(&format!("const size_t {} = {};", n, len));
-                self.line(&format!("size_t {} = 0;", pos));
-                head.push(format!("if ({} >= {}) goto brk{};", pos, n, l));
-                if var_ct.is_some() {
-                    head.push(format!("{} *{} = &{}[{}];", et, var_name, b, pos));
-                }
-            }
-            S::Str(v, sep) => {
-                let st = self.temp();
-                self.line(&format!("const and_str {} = {};", st, v));
-                if let Some(sep) = sep {
-                    let sp = self.temp();
-                    self.line(&format!("const and_str {} = {};", sp, sep));
-                    self.line(&format!("size_t {} = 0;", pos));
-                    head.push(format!("and_str {};", var_name));
-                    head.push(format!(
-                        "if (!and_str_next_split({}, {}, &{}, &{})) goto brk{};",
-                        st, sp, pos, var_name, l
-                    ));
-                } else {
-                    self.line(&format!("size_t {} = 0;", pos));
-                    match src {
-                        IterSrc::Chars(_) | IterSrc::CharIndices(_) => {
-                            head.push(format!("if ({} >= {}.len) goto brk{};", pos, st, l));
-                            if let (IterSrc::CharIndices(_), Some(i)) = (src, index) {
-                                head.push(format!("const size_t {} = {};", self.local_name(i), pos));
-                            }
-                            head.push(format!(
-                                "const uint32_t {} = and_utf8_next({}.ptr, &{});",
-                                var_name, st, pos
-                            ));
-                        }
-                        IterSrc::Bytes(_) => {
-                            head.push(format!("if ({} >= {}.len) goto brk{};", pos, st, l));
-                            head.push(format!("const uint8_t {} = {}.ptr[{}++];", var_name, st, pos));
-                        }
-                        _ => {
-                            head.push(format!("and_str {};", var_name));
-                            head.push(format!(
-                                "if (!and_str_next_line({}, &{}, &{})) goto brk{};",
-                                st, pos, var_name, l
-                            ));
-                        }
-                    }
-                }
-            }
-        }
+        let mut head = match &s {
+            S::Seq(ptr, len, et) => self.seq_head(ptr, len, et, &pos, var, l),
+            S::Str(v, Some(sep)) => self.split_head(v, sep, &pos, var, l),
+            S::Str(v, None) => self.piece_head(src, v, &pos, var, index, l),
+        };
         let enumerate = index.is_some() && !matches!(src, IterSrc::CharIndices(_));
         if enumerate {
             self.line(&format!("size_t {} = 0;", count));
@@ -665,6 +618,69 @@ impl<'a> FnEmitter<'a> {
         self.line(&format!("brk{}: ;", l));
         self.frames.pop();
         Val::Unit
+    }
+
+    /// Declares a pointer to the elements and their count; the head
+    /// stops at the end and points the variable at the element.
+    fn seq_head(&mut self, ptr: &str, len: &str, et: &str, pos: &str, var: LocalId, l: usize) -> Vec<String> {
+        let (b, n) = (self.temp(), self.temp());
+        self.line(&format!("{} *{} = ({} *){};", et, b, et, ptr));
+        self.line(&format!("const size_t {} = {};", n, len));
+        self.line(&format!("size_t {} = 0;", pos));
+        let mut head = vec![format!("if ({} >= {}) goto brk{};", pos, n, l)];
+        if c_type(self.prog, self.func.locals[var].ty).is_some() {
+            head.push(format!("{} *{} = &{}[{}];", et, self.local_name(var), b, pos));
+        }
+        head
+    }
+
+    /// `s.split(sep)`: the head finds the next piece or stops.
+    fn split_head(&mut self, v: &str, sep: &str, pos: &str, var: LocalId, l: usize) -> Vec<String> {
+        let (st, sp) = (self.temp(), self.temp());
+        self.line(&format!("const and_str {} = {};", st, v));
+        self.line(&format!("const and_str {} = {};", sp, sep));
+        self.line(&format!("size_t {} = 0;", pos));
+        let var_name = self.local_name(var);
+        vec![
+            format!("and_str {};", var_name),
+            format!("if (!and_str_next_split({}, {}, &{}, &{})) goto brk{};", st, sp, pos, var_name, l),
+        ]
+    }
+
+    /// `chars()`, `char_indices()`, `bytes()` and `lines()`: the head
+    /// decodes the next character, byte or line, or stops.
+    fn piece_head(
+        &mut self,
+        src: &IterSrc,
+        v: &str,
+        pos: &str,
+        var: LocalId,
+        index: Option<LocalId>,
+        l: usize,
+    ) -> Vec<String> {
+        let st = self.temp();
+        self.line(&format!("const and_str {} = {};", st, v));
+        self.line(&format!("size_t {} = 0;", pos));
+        let var_name = self.local_name(var);
+        let mut head = Vec::new();
+        match src {
+            IterSrc::Chars(_) | IterSrc::CharIndices(_) => {
+                head.push(format!("if ({} >= {}.len) goto brk{};", pos, st, l));
+                if let (IterSrc::CharIndices(_), Some(i)) = (src, index) {
+                    head.push(format!("const size_t {} = {};", self.local_name(i), pos));
+                }
+                head.push(format!("const uint32_t {} = and_utf8_next({}.ptr, &{});", var_name, st, pos));
+            }
+            IterSrc::Bytes(_) => {
+                head.push(format!("if ({} >= {}.len) goto brk{};", pos, st, l));
+                head.push(format!("const uint8_t {} = {}.ptr[{}++];", var_name, st, pos));
+            }
+            _ => {
+                head.push(format!("and_str {};", var_name));
+                head.push(format!("if (!and_str_next_line({}, &{}, &{})) goto brk{};", st, pos, var_name, l));
+            }
+        }
+        head
     }
 }
 
