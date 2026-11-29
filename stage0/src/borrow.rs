@@ -502,33 +502,13 @@ impl Analyzer<'_> {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// The borrows an expression creates and the rules on them; `depth`
+    /// is the block nesting, for borrows that may not outlive a block.
     fn expr(&mut self, e: &Expr, depth: u32) {
         match &e.kind {
-            ExprKind::Return(Some(v)) => {
-                self.expr(v, depth);
-                if self.report {
-                    match self.closures.last() {
-                        Some(&(start, ret)) => self.check_closure_return(v, start, ret),
-                        None => self.check_return(v, v.loc.span),
-                    }
-                }
-                return;
-            }
+            ExprKind::Return(Some(v)) => return self.return_borrows(v, depth),
             ExprKind::Closure { params, body, locals, .. } => {
-                let Ty::Fn(f) = e.ty else { unreachable!("closure of a non-function type") };
-                let ret = self.p.fn_types[f as usize].ret;
-                for &p in params {
-                    self.depth[p] = depth + 1;
-                    self.add(p, &[Origin::Param(p)].into_iter().collect());
-                }
-                self.closures.push((locals.0, ret));
-                self.expr(body, depth + 1);
-                if self.report {
-                    self.check_closure_return(body, locals.0, ret);
-                }
-                self.closures.pop();
-                return;
+                return self.closure_borrows(e.ty, params, body, locals.0, depth)
             }
             ExprKind::Struct(sid, fs) => {
                 for (i, x) in fs {
@@ -546,24 +526,7 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::ForEach { var, index, src, body, .. } => {
-                self.depth[*var] = depth + 1;
-                if let Some(i) = index {
-                    self.depth[*i] = depth + 1;
-                }
-                let o = match src {
-                    IterSrc::Elems(p, _) => {
-                        self.alias[*var] = true;
-                        let mut o = self.place_origins(p);
-                        o.extend(self.read_place(p));
-                        o
-                    }
-                    IterSrc::Lines(x) | IterSrc::Split(x, _) => self.value(x),
-                    _ => Origins::new(),
-                };
-                self.add(*var, &o);
-                self.block(body, depth + 1);
-                src.for_each_expr(&mut |x| self.expr(x, depth));
-                return;
+                return self.for_each_borrows(*var, *index, src, body, depth)
             }
             ExprKind::If(c, t, el) => {
                 self.expr(c, depth);
@@ -592,6 +555,65 @@ impl Analyzer<'_> {
             _ => {}
         }
         e.for_each_child(&mut |c| self.expr(c, depth));
+    }
+
+    /// `return v`: the result may borrow only from the parameters (or,
+    /// in a closure, from outside it), [own.ref.return].
+    fn return_borrows(&mut self, v: &Expr, depth: u32) {
+        self.expr(v, depth);
+        if self.report {
+            match self.closures.last() {
+                Some(&(start, ret)) => self.check_closure_return(v, start, ret),
+                None => self.check_return(v, v.loc.span),
+            }
+        }
+    }
+
+    /// A closure of type `ty`: its parameters borrow from the caller, and
+    /// its result is checked like a function's ([expr.closure]). Locals
+    /// from `first_local` on are the closure's own.
+    fn closure_borrows(&mut self, ty: Ty, params: &[LocalId], body: &Expr, first_local: usize, depth: u32) {
+        let Ty::Fn(f) = ty else { unreachable!("closure of a non-function type") };
+        let ret = self.p.fn_types[f as usize].ret;
+        for &p in params {
+            self.depth[p] = depth + 1;
+            self.add(p, &[Origin::Param(p)].into_iter().collect());
+        }
+        self.closures.push((first_local, ret));
+        self.expr(body, depth + 1);
+        if self.report {
+            self.check_closure_return(body, first_local, ret);
+        }
+        self.closures.pop();
+    }
+
+    /// `for x in src`: the variable borrows the elements of an array,
+    /// slice or list, or the pieces of a string ([own.ref]).
+    fn for_each_borrows(
+        &mut self,
+        var: LocalId,
+        index: Option<LocalId>,
+        src: &IterSrc,
+        body: &Block,
+        depth: u32,
+    ) {
+        self.depth[var] = depth + 1;
+        if let Some(i) = index {
+            self.depth[i] = depth + 1;
+        }
+        let o = match src {
+            IterSrc::Elems(p, _) => {
+                self.alias[var] = true;
+                let mut o = self.place_origins(p);
+                o.extend(self.read_place(p));
+                o
+            }
+            IterSrc::Lines(x) | IterSrc::Split(x, _) => self.value(x),
+            _ => Origins::new(),
+        };
+        self.add(var, &o);
+        self.block(body, depth + 1);
+        src.for_each_expr(&mut |x| self.expr(x, depth));
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
