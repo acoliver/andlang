@@ -1,0 +1,22 @@
+// spec: own.excl, own.move
+// since: v0.07
+// expect-error: E0603 at 10:13
+// expect-error: E0603 at 20:13
+// no-other-diagnostics
+fn consume(take text: String) {}
+fn implicit() {
+    const owner = String.from("implicit")
+    const live = owner.as_str()
+    consume(owner)
+    println(live)
+}
+fn main() {
+    const used_owner = String.from("hello")
+    const used = used_owner.as_str()
+    println(used)
+    consume(used_owner)
+    var owner = String.from("world")
+    const live = owner.as_str()
+    consume(take owner)
+    println(live)
+}

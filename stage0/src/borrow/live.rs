@@ -27,8 +27,12 @@ impl Analyzer<'_> {
             if let Stmt::Let(id, _) = stmt {
                 live.remove(id);
             }
+            stmt.for_each_expr(&mut |e| self.check_live_moves(e, &live));
+            if self.reported {
+                return;
+            }
             // The right-hand side is evaluated before the store, so only
-            // borrows live after the statement can conflict here.
+            // borrows live after the statement can conflict with the store.
             match stmt {
                 Stmt::Expr(e) => self.check_live_mut_args(e, &live),
                 Stmt::Assign(p, value) => self.check_live_store(p, value.loc.span, &live),
@@ -79,6 +83,24 @@ impl Analyzer<'_> {
         let owner = self.whole_owner(p)?;
         let &view = live.iter().find(|&&view| self.borrows_owner(view, owner))?;
         Some((&self.f.locals[owner].name, &self.f.locals[view].name))
+    }
+
+    fn check_live_moves(&mut self, e: &Expr, live: &BTreeSet<LocalId>) {
+        if self.reported || live.is_empty() {
+            return;
+        }
+        if let ExprKind::Move(p) | ExprKind::Take(p) = &e.kind {
+            if let Some((owner, view)) = self.live_borrow_of(p, live) {
+                self.error(
+                    "E0603",
+                    e.loc.span,
+                    format!("cannot move `{owner}` while `{view}` still borrows it"),
+                    "use the view for the last time before moving its owner",
+                );
+                return;
+            }
+        }
+        e.for_each_child(&mut |child| self.check_live_moves(child, live));
     }
 
     fn check_live_store(&mut self, p: &Place, span: Span, live: &BTreeSet<LocalId>) {
