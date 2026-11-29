@@ -544,7 +544,9 @@ impl<'a> Globals<'a> {
             },
             Ty::Enum(e) => match &self.enums[e as usize].generic {
                 Some((ir::Generic::User(tpl), _)) => Ty::Enum(*tpl),
-                _ => t,
+                Some((ir::Generic::Option, _)) => self.lang_enum(Lang::Option).map_or(t, Ty::Enum),
+                Some((ir::Generic::Result, _)) => self.lang_enum(Lang::Result).map_or(t, Ty::Enum),
+                None => t,
             },
             _ => t,
         }

@@ -368,8 +368,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
         }
         let mut slot = Some(recv);
-        if let Some(e) = self.builtin_receiver_call(&mut slot, rt, base, name, args, span) {
-            return e;
+        if !inherent {
+            if let Some(e) = self.builtin_receiver_call(&mut slot, rt, base, name, args, span) {
+                return e;
+            }
         }
         let recv = slot.unwrap();
         let known = self.receiver_binds(rt, name);
@@ -477,22 +479,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// receiver's type arguments bind.
     fn receiver_binds(&mut self, rt: Ty, name: &ast::Ident) -> Vec<(u32, Ty)> {
         let rt_r = self.resolve(rt);
-        if let Some((_, args_)) = self.g.nominal_args(rt_r).or_else(|| match rt_r {
-            Ty::Slice(_) => Some((rt_r, Vec::new())),
-            _ => None,
-        }) {
-            let tpl = self.g.nominal_template(rt_r);
-            if let Some(&f) = self.g.methods(tpl).and_then(|m| m.get(&name.name)) {
-                if let Some(owner) = self.g.fns[f].owner {
-                    let mut binds = Vec::new();
-                    let gens = self.g.fns[f].generics.clone();
-                    self.g.match_ty(owner, rt_r, &gens, &mut binds);
-                    return binds;
-                }
-                let _ = args_;
+        let tpl = self.g.nominal_template(rt_r);
+        let mut binds = Vec::new();
+        if let Some(&f) = self.g.methods(tpl).and_then(|m| m.get(&name.name)) {
+            let info = &self.g.fns[f];
+            if let Some(owner) = info.owner {
+                self.g.match_ty(owner, rt_r, &info.generics, &mut binds);
             }
         }
-        Vec::new()
+        binds
     }
 
     /// The inherent method `name` of `rt`'s type, or None (reported).

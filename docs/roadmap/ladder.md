@@ -233,9 +233,10 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   to a local before calling `get`.
 - `Option` and `Result` are declared in the prelude, and their
   comparisons are prelude impls that order as `@derive` would (`None`
-  before `Some`, `Ok` before `Err`). Their other methods are still built
-  into the compiler: `unwrap`, `expect`, `unwrap_or`, `is_some`/`is_none`,
-  `is_ok`/`is_err` and `Option.take_out`; `{o:?}` on them is E0200.
+  before `Some`, `Ok` before `Err`). Their variant predicates
+  (`is_some`/`is_none`, `is_ok`/`is_err`) are also prelude methods.
+  `unwrap`, `expect`, `unwrap_or` and `Option.take_out` are still built
+  into the compiler; `{o:?}` on them is E0200.
 - Tuples, arrays and slices compare element by element ([expr.op]),
   through library impls: tuples in `std/tuple_cmp.and`, which
   `tools/gen_prelude.py` generates for 2 to 12 elements, and slices in the

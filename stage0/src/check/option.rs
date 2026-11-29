@@ -128,17 +128,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let none_pat =
             |n: usize| ir::Pat::Variant(eid, none_v, (0..n).map(|i| (i as u32, ir::Pat::Wild)).collect());
         let bad_fields = if g == ir::Generic::Result { 1 } else { 0 };
-        match name.name.as_str() {
-            "is_some" | "is_ok" | "is_none" | "is_err" => {
-                let pat = if matches!(name.name.as_str(), "is_some" | "is_ok") {
-                    ir::Pat::Variant(eid, some_v, vec![(0, ir::Pat::Wild)])
-                } else {
-                    none_pat(bad_fields)
-                };
-                return ir::Expr { kind: ir::ExprKind::Is(Box::new(recv), pat, false), ty: Ty::Bool, loc };
-            }
-            _ => {}
-        }
         let val_ty = targs[0];
         let mut stmts = Vec::new();
         // The argument of `expect` and `unwrap_or` is evaluated before the
@@ -201,17 +190,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         span: Span,
     ) -> bool {
         let arity = match name.name.as_str() {
-            "unwrap" | "is_some" | "is_none" | "is_ok" | "is_err" => 0,
+            "unwrap" => 0,
             "expect" | "unwrap_or" => 1,
             _ => usize::MAX,
         };
-        let valid = match g {
-            ir::Generic::Option => !matches!(name.name.as_str(), "is_ok" | "is_err"),
-            ir::Generic::Result | ir::Generic::User(_) => {
-                !matches!(name.name.as_str(), "is_some" | "is_none")
-            }
-        };
-        if arity == usize::MAX || !valid {
+        if arity == usize::MAX {
             self.skip_args(Some(args));
             let help = match g {
                 ir::Generic::Option => {
