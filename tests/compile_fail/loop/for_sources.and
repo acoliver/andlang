@@ -1,0 +1,32 @@
+// spec: expr.loop, types.str
+// since: v0.07
+// expect-error: E0504 at 16:18
+// expect-error: E0402 at 19:14
+// expect-error: E0402 at 22:14
+// expect-error: E0200 at 26:18
+// expect-error: E0503 at 29:18
+// no-other-diagnostics
+// Errors in the source of a `for` loop: `mut` over string pieces, the
+// arity of `split` and `lines`, `mut` over a slice range (stage0) and
+// `mut` over a temporary.
+fn nums() -> [i32; 3] { [1, 2, 3] }
+
+fn main() {
+    const s = "a b"
+    for c in mut s.chars() {
+        println("{c}")
+    }
+    for w in s.split() {
+        println("{w}")
+    }
+    for l in s.lines(1) {
+        println("{l}")
+    }
+    var xs = [1, 2, 3]
+    for x in mut xs[0..2] {
+        x += 1
+    }
+    for y in mut nums() {
+        y += 1
+    }
+}

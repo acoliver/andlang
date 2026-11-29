@@ -2,6 +2,7 @@
 
 use super::data::*;
 use super::*;
+use std::ops::ControlFlow;
 
 impl FnChecker<'_, '_> {
     // --------------------------------------------------------------- `for`
@@ -130,76 +131,12 @@ impl FnChecker<'_, '_> {
 
     /// The source of a `for` loop that is not a range: (source, element
     /// type, whether the variable borrows the element).
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
     pub(super) fn iter_source(&mut self, e: &ast::Expr, mode: ParamMode) -> Option<Src> {
         if mode == ParamMode::Take {
-            // `for x in take coll`: the collection is moved into the loop
-            // (an explicit `take` for a `var`, which stays usable after a
-            // new assignment; any other binding is simply moved).
-            let is_var = matches!(&e.kind, A::Name(id) if self.lookup(&id.name).is_some_and(|l| self.locals[l].kind == LocalKind::Var));
-            let v = if is_var { self.take(e, self.loc(e.span)) } else { self.expr(e) };
-            if self.resolve(v.ty) == Ty::Error {
-                return None;
-            }
-            let rt = self.resolve(v.ty);
-            if matches!(rt, Ty::Array(_) | Ty::Slice(_) | Ty::Str | Ty::String) {
-                self.err(
-                    "E0200",
-                    e.span,
-                    "`for ... in take` over an array, slice or string is not yet supported by stage0",
-                );
-                return None;
-            }
-            return Some(Src::Proto(Recv::Value(v)));
+            return self.take_source(e);
         }
-        if let A::Call { callee, args } = &e.kind {
-            if let A::Field { base, name } = &callee.kind {
-                let which = name.name.as_str();
-                if matches!(which, "chars" | "bytes" | "char_indices" | "split" | "lines") {
-                    let recv = self.expr(base);
-                    let recv = self.auto_deref(recv);
-                    let rt = self.resolve(recv.ty);
-                    if matches!(rt, Ty::Str | Ty::String) {
-                        if mode == ParamMode::Mut {
-                            self.err("E0504", e.span, "unexpected `mut`: string pieces cannot be modified");
-                            return None;
-                        }
-                        let s = Box::new(self.str_view(recv));
-                        let want = if which == "split" { 1 } else { 0 };
-                        if args.len() != want {
-                            self.err(
-                                "E0402",
-                                e.span,
-                                format!(
-                                    "`{}` takes {} argument{}",
-                                    which,
-                                    want,
-                                    if want == 1 { "" } else { "s" }
-                                ),
-                            );
-                            return None;
-                        }
-                        return Some(Src::Builtin(match which {
-                            "chars" => (IterSrc::Chars(s), Ty::Char, false, None),
-                            "bytes" => (IterSrc::Bytes(s), Ty::Int(IntTy::U8), false, None),
-                            "char_indices" => (IterSrc::CharIndices(s), Ty::Char, false, None),
-                            "lines" => (IterSrc::Lines(s), Ty::Str, false, None),
-                            _ => {
-                                let sep = self.expr(&args[0].value);
-                                let (sep, ok) =
-                                    self.coerce_expr(sep, Ty::Str, args[0].value.span, "expected");
-                                if !ok {
-                                    return None;
-                                }
-                                (IterSrc::Split(s, Box::new(sep)), Ty::Str, false, None)
-                            }
-                        }));
-                    }
-                    if rt == Ty::Error {
-                        return None;
-                    }
-                }
-            }
+        if let ControlFlow::Break(src) = self.string_source(e, mode) {
+            return src;
         }
         // Arrays and slices: the elements, borrowed.
         if self.is_place_expr(e) {
@@ -251,6 +188,76 @@ impl FnChecker<'_, '_> {
             true,
             Some(ir::Stmt::Let(hidden, Some(v))),
         )))
+    }
+
+    /// `for x in take coll`: the collection is moved into the loop (an
+    /// explicit `take` for a `var`, which stays usable after a new
+    /// assignment; any other binding is simply moved).
+    fn take_source(&mut self, e: &ast::Expr) -> Option<Src> {
+        // `for x in take coll`: the collection is moved into the loop
+        // (an explicit `take` for a `var`, which stays usable after a
+        // new assignment; any other binding is simply moved).
+        let is_var = matches!(&e.kind, A::Name(id) if self.lookup(&id.name).is_some_and(|l| self.locals[l].kind == LocalKind::Var));
+        let v = if is_var { self.take(e, self.loc(e.span)) } else { self.expr(e) };
+        if self.resolve(v.ty) == Ty::Error {
+            return None;
+        }
+        let rt = self.resolve(v.ty);
+        if matches!(rt, Ty::Array(_) | Ty::Slice(_) | Ty::Str | Ty::String) {
+            self.err(
+                "E0200",
+                e.span,
+                "`for ... in take` over an array, slice or string is not yet supported by stage0",
+            );
+            return None;
+        }
+        Some(Src::Proto(Recv::Value(v)))
+    }
+
+    /// `for c in s.chars()` and the other string pieces (`bytes`,
+    /// `char_indices`, `split(sep)`, `lines`). Continue if `e` is not one
+    /// of them; Break with the source, or None if an error was reported.
+    fn string_source(&mut self, e: &ast::Expr, mode: ParamMode) -> ControlFlow<Option<Src>> {
+        let A::Call { callee, args } = &e.kind else { return ControlFlow::Continue(()) };
+        let A::Field { base, name } = &callee.kind else { return ControlFlow::Continue(()) };
+        let which = name.name.as_str();
+        if !matches!(which, "chars" | "bytes" | "char_indices" | "split" | "lines") {
+            return ControlFlow::Continue(());
+        }
+        let recv = self.expr(base);
+        let recv = self.auto_deref(recv);
+        let rt = self.resolve(recv.ty);
+        if !matches!(rt, Ty::Str | Ty::String) {
+            return if rt == Ty::Error { ControlFlow::Break(None) } else { ControlFlow::Continue(()) };
+        }
+        if mode == ParamMode::Mut {
+            self.err("E0504", e.span, "unexpected `mut`: string pieces cannot be modified");
+            return ControlFlow::Break(None);
+        }
+        let s = Box::new(self.str_view(recv));
+        let want = if which == "split" { 1 } else { 0 };
+        if args.len() != want {
+            self.err(
+                "E0402",
+                e.span,
+                format!("`{}` takes {} argument{}", which, want, if want == 1 { "" } else { "s" }),
+            );
+            return ControlFlow::Break(None);
+        }
+        ControlFlow::Break(Some(Src::Builtin(match which {
+            "chars" => (IterSrc::Chars(s), Ty::Char, false, None),
+            "bytes" => (IterSrc::Bytes(s), Ty::Int(IntTy::U8), false, None),
+            "char_indices" => (IterSrc::CharIndices(s), Ty::Char, false, None),
+            "lines" => (IterSrc::Lines(s), Ty::Str, false, None),
+            _ => {
+                let sep = self.expr(&args[0].value);
+                let (sep, ok) = self.coerce_expr(sep, Ty::Str, args[0].value.span, "expected");
+                if !ok {
+                    return ControlFlow::Break(None);
+                }
+                (IterSrc::Split(s, Box::new(sep)), Ty::Str, false, None)
+            }
+        })))
     }
 
     pub(super) fn not_iterable<T>(&mut self, t: Ty, span: Span) -> Option<T> {
