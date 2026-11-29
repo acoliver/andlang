@@ -1,0 +1,27 @@
+// spec: own.excl, expr.block
+// since: v0.07
+// expect-error: E0601 at 15:9
+// expect-error: E0601 at 23:5
+// no-other-diagnostics
+fn main() {
+    var text = String.from("hello")
+    {
+        const used = text.as_str()
+        println(used)
+        text.push_str(" world");
+    };
+    const live = text.as_str()
+    {
+        text.push_str("!");
+    };
+    println(live)
+}
+
+fn read_in_block() {
+    var text = String.from("hello")
+    const live = text.as_str()
+    text.push_str("!")
+    {
+        println(live)
+    }
+}

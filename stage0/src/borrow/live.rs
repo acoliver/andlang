@@ -8,41 +8,64 @@ impl Analyzer<'_> {
         if self.reported {
             return;
         }
-        let mut live = BTreeSet::new();
+        self.scan_live_block(body, &mut BTreeSet::new());
+    }
+
+    fn scan_live_block(&mut self, body: &Block, live: &mut BTreeSet<LocalId>) {
         if let Some(tail) = &body.tail {
-            if !self.collect_view_reads(tail, &mut live) {
-                live.clear();
+            if let ExprKind::Block(block) = &tail.kind {
+                self.scan_live_block(block, live);
+            } else {
+                let mut reads = BTreeSet::new();
+                if self.collect_view_reads(tail, &mut reads) {
+                    self.check_live_expr(tail, live);
+                    live.extend(reads);
+                } else {
+                    live.clear();
+                }
             }
         }
         for stmt in body.stmts.iter().rev() {
-            let mut reads = BTreeSet::new();
-            let mut linear = !matches!(stmt, Stmt::Defer(_));
-            stmt.for_each_expr(&mut |e| linear = linear && self.collect_view_reads(e, &mut reads));
-            if !linear {
-                // No control-flow joins yet. Do not infer a last use across
-                // a statement with conditional evaluation or a jump.
-                live.clear();
-                continue;
-            }
-            if let Stmt::Let(id, _) = stmt {
-                live.remove(id);
-            }
-            stmt.for_each_expr(&mut |e| self.check_live_expr(e, &live));
             if self.reported {
                 return;
             }
-            // The right-hand side is evaluated before the store, so only
-            // borrows live after the statement can conflict with the store.
-            match stmt {
-                Stmt::Assign(p, value) => self.check_live_store(p, value.loc.span, &live),
-                Stmt::CompoundAssign(p, _, _, loc) => self.check_live_store(p, loc.span, &live),
-                _ => {}
-            }
-            if self.reported {
-                return;
-            }
-            live.extend(reads);
+            self.scan_live_stmt(stmt, live);
         }
+    }
+
+    fn scan_live_stmt(&mut self, stmt: &Stmt, live: &mut BTreeSet<LocalId>) {
+        if let Stmt::Expr(Expr { kind: ExprKind::Block(block), .. }) = stmt {
+            self.scan_live_block(block, live);
+            return;
+        }
+
+        let mut reads = BTreeSet::new();
+        let mut linear = !matches!(stmt, Stmt::Defer(_));
+        stmt.for_each_expr(&mut |e| linear = linear && self.collect_view_reads(e, &mut reads));
+        if !linear {
+            // No control-flow joins yet. Do not infer a last use across
+            // a statement with conditional evaluation or a jump.
+            live.clear();
+            return;
+        }
+        if let Stmt::Let(id, _) = stmt {
+            live.remove(id);
+        }
+        stmt.for_each_expr(&mut |e| self.check_live_expr(e, live));
+        if self.reported {
+            return;
+        }
+        // The right-hand side is evaluated before the store, so only
+        // borrows live after the statement can conflict with the store.
+        match stmt {
+            Stmt::Assign(p, value) => self.check_live_store(p, value.loc.span, live),
+            Stmt::CompoundAssign(p, _, _, loc) => self.check_live_store(p, loc.span, live),
+            _ => {}
+        }
+        if self.reported {
+            return;
+        }
+        live.extend(reads);
     }
 
     fn collect_view_reads(&self, e: &Expr, reads: &mut BTreeSet<LocalId>) -> bool {

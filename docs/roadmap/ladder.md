@@ -256,9 +256,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
 - Stage0 checks direct argument overlap within a call ([own.excl]),
   including indexed borrows of the same collection, even when the
   arguments select different fields after the index. In straight-line
-  function-body statements, stage0 also rejects moving or assigning to a
-  whole owner, or borrowing it as `mut` in a call, before the last read
-  of a `const` view of that owner. Full live-borrow checking
+  statements, including standalone lexical blocks, stage0 also rejects
+  moving, assigning to, or mutably borrowing a whole owner before the
+  last read of a `const` view of that owner. Full live-borrow checking
   remains planned for v0.2 ([own.staging]); the current check does not
   follow control-flow joins or cover every way to invalidate a view.
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
