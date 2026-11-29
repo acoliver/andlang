@@ -1,0 +1,16 @@
+// spec: items.struct, own.scoped
+// since: v0.07
+// expect-error: E0203 at 10:6
+// expect-error: E0203 at 12:6
+// expect-error: E0203 at 14:1
+// no-other-diagnostics
+// `copy` and `scoped` modify only `struct` and `enum` declarations: after
+// `copy`, or `copy scoped`, anything else is an error, and `scoped` before
+// anything else is not an item.
+copy fn f() {}
+
+copy scoped fn g() {}
+
+scoped fn k() {}
+
+fn main() {}

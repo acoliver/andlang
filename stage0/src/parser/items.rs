@@ -176,9 +176,15 @@ impl Parser {
         Ok(Ident { name, span: at.to(close) })
     }
 
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn item_inner(&mut self, start: Span) -> PResult<Item> {
-        let vis = if self.tok().is_kw(Kw::Pub) {
+        let vis = self.visibility();
+        let kind = self.item_kind()?;
+        Ok(Item { vis, kind, span: start.to(self.prev_span()), lang: None })
+    }
+
+    /// `pub`, `pkg` or nothing ([items.vis]).
+    fn visibility(&mut self) -> Visibility {
+        if self.tok().is_kw(Kw::Pub) {
             self.bump();
             Visibility::Pub
         } else if self.tok().is_kw(Kw::Pkg) {
@@ -186,18 +192,19 @@ impl Parser {
             Visibility::Pkg
         } else {
             Visibility::Private
-        };
+        }
+    }
+
+    /// The item after its visibility.
+    fn item_kind(&mut self) -> PResult<ItemKind> {
         let t = self.tok().clone();
         match &t.kind {
-            TokenKind::Kw(Kw::Fn) => {
-                let f = self.fn_decl()?;
-                Ok(Item { vis, kind: ItemKind::Fn(f), span: start.to(self.prev_span()), lang: None })
-            }
+            TokenKind::Kw(Kw::Fn) => Ok(ItemKind::Fn(self.fn_decl()?)),
             TokenKind::Kw(Kw::Unsafe) if self.nth(1).is_kw(Kw::Fn) => {
                 self.bump();
                 let mut f = self.fn_decl()?;
                 f.unsafe_ = true;
-                Ok(Item { vis, kind: ItemKind::Fn(f), span: start.to(self.prev_span()), lang: None })
+                Ok(ItemKind::Fn(f))
             }
             TokenKind::Kw(Kw::Extern) => {
                 self.unsupported("exported `extern \"C\"` functions (with `@export`, v0.08) are")
@@ -209,70 +216,37 @@ impl Parser {
             TokenKind::Ident(s)
                 if s == "scoped" && matches!(self.nth(1).kind, TokenKind::Kw(Kw::Struct | Kw::Enum)) =>
             {
-                self.bump();
-                if self.tok().is_kw(Kw::Struct) {
-                    let s = self.struct_decl(false, true)?;
-                    Ok(Item { vis, kind: ItemKind::Struct(s), span: start.to(self.prev_span()), lang: None })
-                } else {
-                    let e = self.enum_decl(false, true)?;
-                    Ok(Item { vis, kind: ItemKind::Enum(e), span: start.to(self.prev_span()), lang: None })
-                }
+                self.type_item()
             }
-            TokenKind::Kw(Kw::Copy)
-                if self.nth(1).is_ident("scoped")
-                    && matches!(self.nth(2).kind, TokenKind::Kw(Kw::Struct | Kw::Enum)) =>
-            {
-                self.bump();
-                self.bump();
-                if self.tok().is_kw(Kw::Struct) {
-                    let s = self.struct_decl(true, true)?;
-                    Ok(Item { vis, kind: ItemKind::Struct(s), span: start.to(self.prev_span()), lang: None })
-                } else {
-                    let e = self.enum_decl(true, true)?;
-                    Ok(Item { vis, kind: ItemKind::Enum(e), span: start.to(self.prev_span()), lang: None })
-                }
-            }
-            TokenKind::Kw(Kw::Struct) => {
-                let s = self.struct_decl(false, false)?;
-                Ok(Item { vis, kind: ItemKind::Struct(s), span: start.to(self.prev_span()), lang: None })
-            }
-            TokenKind::Kw(Kw::Copy) if self.nth(1).is_kw(Kw::Struct) => {
-                self.bump();
-                let s = self.struct_decl(true, false)?;
-                Ok(Item { vis, kind: ItemKind::Struct(s), span: start.to(self.prev_span()), lang: None })
-            }
-            TokenKind::Kw(Kw::Impl) => {
-                let i = self.impl_decl()?;
-                Ok(Item { vis, kind: ItemKind::Impl(i), span: start.to(self.prev_span()), lang: None })
-            }
-            TokenKind::Kw(Kw::Static) => {
-                let s = self.static_decl()?;
-                Ok(Item { vis, kind: ItemKind::Static(s), span: start.to(self.prev_span()), lang: None })
-            }
+            TokenKind::Kw(Kw::Copy | Kw::Struct | Kw::Enum) => self.type_item(),
+            TokenKind::Kw(Kw::Impl) => Ok(ItemKind::Impl(self.impl_decl()?)),
+            TokenKind::Kw(Kw::Static) => Ok(ItemKind::Static(self.static_decl()?)),
             TokenKind::Kw(Kw::Import) => self.unsupported("imports are"),
-            TokenKind::Kw(Kw::Copy) if self.nth(1).is_kw(Kw::Enum) => {
-                self.bump();
-                let e = self.enum_decl(true, false)?;
-                Ok(Item { vis, kind: ItemKind::Enum(e), span: start.to(self.prev_span()), lang: None })
-            }
-            TokenKind::Kw(Kw::Copy) => {
-                self.bump();
-                self.unexpected("`struct` or `enum` after `copy`")
-            }
-            TokenKind::Kw(Kw::Enum) => {
-                let e = self.enum_decl(false, false)?;
-                Ok(Item { vis, kind: ItemKind::Enum(e), span: start.to(self.prev_span()), lang: None })
-            }
-            TokenKind::Kw(Kw::Trait) => {
-                let t = self.trait_decl()?;
-                Ok(Item { vis, kind: ItemKind::Trait(t), span: start.to(self.prev_span()), lang: None })
-            }
-            TokenKind::Kw(Kw::Const) => {
-                let c = self.const_decl()?;
-                Ok(Item { vis, kind: ItemKind::Const(c), span: start.to(self.prev_span()), lang: None })
-            }
+            TokenKind::Kw(Kw::Trait) => Ok(ItemKind::Trait(self.trait_decl()?)),
+            TokenKind::Kw(Kw::Const) => Ok(ItemKind::Const(self.const_decl()?)),
             TokenKind::Kw(Kw::Type) => self.unsupported("type aliases are"),
             _ => self.unexpected("an item (`fn`, `struct`, `import`, ...)"),
+        }
+    }
+
+    /// `[copy] [scoped] struct ...` or `[copy] [scoped] enum ...`
+    /// ([items.struct], [own.scoped]).
+    fn type_item(&mut self) -> PResult<ItemKind> {
+        let copy = self.tok().is_kw(Kw::Copy);
+        if copy {
+            self.bump();
+        }
+        let scoped =
+            self.tok().is_ident("scoped") && matches!(self.nth(1).kind, TokenKind::Kw(Kw::Struct | Kw::Enum));
+        if scoped {
+            self.bump();
+        }
+        if self.tok().is_kw(Kw::Struct) {
+            Ok(ItemKind::Struct(self.struct_decl(copy, scoped)?))
+        } else if self.tok().is_kw(Kw::Enum) {
+            Ok(ItemKind::Enum(self.enum_decl(copy, scoped)?))
+        } else {
+            self.unexpected("`struct` or `enum` after `copy`")
         }
     }
 
