@@ -1,0 +1,19 @@
+// spec: expr.index, err.panic
+// since: v0.07
+// exit: 101
+// stderr: panic: key not found in the map\n  at nested_library_caller.and:17:15\n
+// The hash callback calls into the library again. Its calls must not
+// replace the location of the outer map indexing operation.
+@derive(PartialEq, Eq)
+struct Key { id: u64 }
+impl Hash for Key {
+    fn hash(self, mut h: Hasher) {
+        const check: u64? = Some(self.id)
+        if check.is_some() { h.write_u64(self.id); }
+    }
+}
+fn main() {
+    const m: Map[Key, i32] = Map.new()
+    const v = m[Key { id: 1 }]
+    println("{v}")
+}

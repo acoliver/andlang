@@ -572,10 +572,11 @@ impl<'a> FnEmitter<'a> {
                 }
                 let name = mangle(self.prog, &self.prog.fns[*target].name);
                 let call = format!("{}({})", name, cargs.join(", "));
-                if self.prog.fns[*target].std && !self.func.std {
-                    self.line(&format!("and_caller.line = {}; and_caller.col = {};", e.loc.line, e.loc.col));
+                if callee.std && !self.func.std {
+                    self.library_call(e, &call)
+                } else {
+                    self.bind(e.ty, &call)
                 }
-                self.bind(e.ty, &call)
             }
             ExprKind::Print(builtin, parts) => {
                 let Some(values) = self.eval_parts(parts) else { return Val::Never };
@@ -600,6 +601,22 @@ impl<'a> FnEmitter<'a> {
             }
             _ => unreachable!("`expr` sends only its own kinds to `call_expr`"),
         }
+    }
+
+    /// A library call can re-enter user code, which can in turn call the
+    /// library. Restore the outer call site when that nested call returns.
+    fn library_call(&mut self, e: &Expr, call: &str) -> Val {
+        let saved = (e.ty != Ty::Never).then(|| {
+            let saved = self.temp();
+            self.line(&format!("const and_location {} = and_caller;", saved));
+            saved
+        });
+        self.line(&format!("and_caller = (and_location){{ {}, {} }};", e.loc.line, e.loc.col));
+        let value = self.bind(e.ty, call);
+        if let Some(saved) = saved {
+            self.line(&format!("and_caller = {};", saved));
+        }
+        value
     }
 
     /// Variant values, `is`, and tags.
