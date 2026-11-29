@@ -1,0 +1,18 @@
+// spec: own.excl, own.ref.return, expr.method
+// since: v0.07
+// expect-error: E0601 at 17:5
+// no-other-diagnostics
+// A free function can return a view derived from an argument other than the first.
+struct Text { value: String }
+fn view(a: String, b: String) -> str { b.as_str() }
+impl Text {
+    fn append(mut self, suffix: str) { self.value.push_str(suffix); }
+    fn resize(mut self, size: usize) { self.value.truncate(size); }
+}
+fn main() {
+    var a = Text { value: String.from("hello") }
+    const b = String.from(" world")
+    a.append(view(b, b))
+    a.resize(view(b, a.value).len())
+    a.append(view(b, a.value))
+}

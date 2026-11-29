@@ -273,9 +273,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             ir::ExprKind::Repeat(value, n) => *n != 0 && self.borrow_overlaps(value, place),
             ir::ExprKind::Call(target, args) | ir::ExprKind::GenericCall(target, _, args)
-                if self.g.sigs[*target].has_self && self.g.is_scoped(self.resolve(v.ty)) =>
+                if self.g.is_scoped(self.resolve(v.ty)) =>
             {
-                self.receiver_borrow_overlaps(args, place)
+                self.call_result_overlaps(*target, args, place)
             }
             ir::ExprKind::Block(_)
             | ir::ExprKind::If(..)
@@ -289,17 +289,25 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
-    /// A method's borrowed result derives from its receiver ([own.ref.return]).
-    fn receiver_borrow_overlaps(&self, args: &[CallArg], place: &ir::Place) -> bool {
-        match args.first() {
-            Some(CallArg::Borrow(value)) => match ir::place_of(value) {
+    /// A borrowed result derives from the receiver or the function's
+    /// parameters ([own.ref.return]). The expect helpers derive from the
+    /// payload only, not the message.
+    fn call_result_overlaps(&self, target: usize, args: &[CallArg], place: &ir::Place) -> bool {
+        let first_only = self.g.sigs[target].has_self
+            || matches!(self.g.fn_lang(target), Some(Lang::OptionExpect | Lang::ResultExpect));
+        let sources = if first_only { &args[..args.len().min(1)] } else { args };
+        sources.iter().any(|arg| self.result_arg_overlaps(arg, place))
+    }
+
+    fn result_arg_overlaps(&self, arg: &CallArg, place: &ir::Place) -> bool {
+        match arg {
+            CallArg::Borrow(value) => match ir::place_of(value) {
                 Some(p) => p.overlaps(place),
                 None => self.borrow_overlaps(value, place),
             },
-            Some(CallArg::Mut(p, _) | CallArg::MutView(_, p, _)) => p.overlaps(place),
-            // A consumed receiver can pass along borrows it already holds.
-            Some(CallArg::Take(value)) => self.borrow_overlaps(value, place),
-            None => false,
+            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => p.overlaps(place),
+            // A consumed argument can pass along borrows it already holds.
+            CallArg::Take(value) => self.borrow_overlaps(value, place),
         }
     }
 
