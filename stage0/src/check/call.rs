@@ -505,10 +505,38 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 Some(self.g.slice_methods[&name.name])
             }
             other => {
-                let msg = format!("the type `{}` has no method `{}`", self.show(other), name.name);
-                self.err("E0403", name.span, msg);
+                self.no_method(other, name);
                 None
             }
+        }
+    }
+
+    /// E0403 for a method `rt` does not have. If a trait that `rt`
+    /// implements without an `impl` block (tuples, arrays and boxes,
+    /// [trait.builtin]) declares it, stage0 knows the type has the method but
+    /// has nothing to call (E0200), as for a call through a bound.
+    fn no_method(&mut self, rt: Ty, name: &ast::Ident) {
+        use Lang as L;
+        let traits: Vec<(Lang, u32)> =
+            [L::PartialEq, L::PartialOrd, L::Ord, L::Clone, L::Debug, L::Display, L::Hash]
+                .into_iter()
+                .filter_map(|l| self.g.lang_trait(l).map(|tid| (l, tid)))
+                .collect();
+        let builtin = traits.into_iter().find(|&(l, tid)| {
+            self.g.traits[tid as usize].methods.iter().any(|(n, _)| *n == name.name)
+                && self.g.builtin_impl(rt, l) == Some(true)
+        });
+        let t = self.show(rt);
+        match builtin {
+            Some((_, tid)) => {
+                let tr = self.g.traits[tid as usize].decl.name.name.clone();
+                let msg = format!(
+                    "stage0 cannot call `{}.{}` for `{}`: the type has no implementation it can call",
+                    tr, name.name, t
+                );
+                self.err("E0200", name.span, msg);
+            }
+            None => self.err("E0403", name.span, format!("the type `{}` has no method `{}`", t, name.name)),
         }
     }
 

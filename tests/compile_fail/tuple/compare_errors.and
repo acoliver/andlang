@@ -1,0 +1,39 @@
+// spec: expr.op, types.tuple, types.array, trait.builtin
+// since: v0.07
+// expect-error: E0405 at 25:12
+// expect-error: E0405 at 30:22
+// expect-error: E0200 at 32:19
+// expect-error: E0401 at 33:25
+// expect-error: E0405 at 35:18
+// expect-error: E0405 at 37:26
+// no-other-diagnostics
+// Comparing tuples and arrays needs comparable elements (E0405), for each
+// operator's trait: `Q` derives `PartialEq` but not `PartialOrd`. A type
+// parameter in a tuple needs the bound. Arrays of different lengths are
+// different types (E0401). stage0's library compares tuples of up to 12
+// elements (E0200).
+struct P { x: i32 }
+
+@derive(PartialEq)
+struct Q { x: i32 }
+
+fn bounded[T: PartialEq](a: T, b: T) -> bool {
+    (a, 1) == (b, 1)
+}
+
+fn unbounded[T](a: T, b: T) -> bool {
+    (a, 1) == (b, 1)
+}
+
+fn main() {
+    const p = P { x: 1 }
+    println("{(p, 1) == (P { x: 1 }, 1)}")
+    const t13 = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+    println("{t13 == t13}")
+    println("{[1, 2] == [1, 2, 3]}")
+    const ps = [P { x: 1 }]
+    println("{ps == ps}")
+    const q = (Q { x: 1 }, 2)
+    println("{q == q} {q < q}")
+    println("{bounded(1, 1)} {unbounded(1, 2)}")
+}

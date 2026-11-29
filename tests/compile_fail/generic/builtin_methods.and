@@ -1,0 +1,29 @@
+// spec: trait.builtin, gen.compile
+// since: v0.07
+// expect-error: E0200 at 14:7
+// expect-error: E0200 at 18:31
+// expect-error: E0200 at 30:1
+// no-other-diagnostics
+// Arrays implement `Clone`, `Hash` and the comparison traits, so they meet
+// those bounds. Inside a generic function, though, stage0 has nothing to
+// call for their methods (E0200), whether a method is called on the
+// parameter or the library calls it (`List.sort` calls `cmp`). Operators
+// on arrays work in generic code too, being compared as slices.
+fn h[T: Hash](v: T) -> u64 {
+    var s = Hasher.new()
+    v.hash(mut s)
+    s.finish()
+}
+
+fn c[T: Clone](v: T) -> T { v.clone() }
+
+fn same[T: PartialEq](a: T, b: T) -> bool { a == b }
+
+fn main() {
+    const a = [1, 2]
+    const b = c(a)
+    println("{b[1]} {h(a)} {same(a, a)}")
+    var xs: List[[i32; 2]] = List.new()
+    xs.push([2, 1])
+    xs.sort()
+}

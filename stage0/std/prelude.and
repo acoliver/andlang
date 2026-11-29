@@ -105,6 +105,51 @@ impl[T: Ord] Ord for Option[T] {
     }
 }
 
+/// Slices compare element by element; at the first unequal pair the order
+/// is theirs, and otherwise the shorter slice is less ([expr.op]). Arrays
+/// compare as their slices.
+impl[T: PartialEq] PartialEq for [T] {
+    fn eq(self, other: [T]) -> bool {
+        if self.len() != other.len() {
+            return false
+        }
+        for i in 0..self.len() {
+            if self[i] != other[i] {
+                return false
+            }
+        }
+        true
+    }
+}
+
+impl[T: Eq] Eq for [T] {}
+
+impl[T: PartialOrd] PartialOrd for [T] {
+    fn partial_cmp(self, other: [T]) -> Ordering? {
+        const n = if self.len() < other.len() { self.len() } else { other.len() }
+        for i in 0..n {
+            const c = self[i].partial_cmp(other[i])
+            if !(c is Some(.Equal)) {
+                return c
+            }
+        }
+        self.len().partial_cmp(other.len())
+    }
+}
+
+impl[T: Ord] Ord for [T] {
+    fn cmp(self, other: [T]) -> Ordering {
+        const n = if self.len() < other.len() { self.len() } else { other.len() }
+        for i in 0..n {
+            const c = self[i].cmp(other[i])
+            if !(c is .Equal) {
+                return c
+            }
+        }
+        self.len().cmp(other.len())
+    }
+}
+
 impl[T: PartialEq, E: PartialEq] PartialEq for Result[T, E] {
     fn eq(self, other: Result[T, E]) -> bool {
         match self {

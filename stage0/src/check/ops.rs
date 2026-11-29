@@ -502,24 +502,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 // A `String` compares with a `str` by its contents ([expr.op]).
                 Ty::Bool
             }
-            // Comparing tuples, arrays and slices is defined ([expr.op]) but
-            // not yet implemented by stage0.
-            _ if op.is_comparison() && (self.aggregate(rl) || self.aggregate(rr)) => {
-                let what = if self.aggregate(rl) { rl } else { rr };
-                self.push(
-                    Diagnostic::error(
-                        "E0200",
-                        op_span,
-                        format!(
-                            "comparing values of type `{}` with `{}` is not yet supported by stage0",
-                            self.show(what),
-                            op.symbol()
-                        ),
-                    )
-                    .with_help("compare the parts (fields or elements) instead"),
-                );
-                Ty::Error
-            }
             _ => self.same_type_operator(op, l, r, op_span),
         }
     }
@@ -595,12 +577,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         } else {
             joined
         }
-    }
-
-    /// Tuples, arrays and slices: the built-in types whose comparisons
-    /// stage0 does not implement yet.
-    pub(super) fn aggregate(&self, t: Ty) -> bool {
-        matches!(self.resolve(t), Ty::Tuple(_) | Ty::Array(_) | Ty::Slice(_))
     }
 
     /// `v as T` and `v as! T` ([types.conv]).

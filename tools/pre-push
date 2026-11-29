@@ -5,3 +5,4 @@ cargo fmt --check
 cargo clippy --all-targets -q -- -D warnings
 cargo test -q --test size_limits
 cargo test -q --test spec_refs
+python3 tools/gen_prelude.py --check

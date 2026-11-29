@@ -42,6 +42,7 @@ pub fn unit_name(path: &str) -> String {
 pub const PRELUDE: &str = concat!(
     include_str!("../std/prelude.and"),
     include_str!("../std/primitives.and"),
+    include_str!("../std/tuples.and"),
     include_str!("../std/list.and"),
     include_str!("../std/map.and"),
     include_str!("../std/arena.and"),

@@ -664,6 +664,9 @@ impl<'a> Globals<'a> {
                 ));
             }
             Ty::Unit => return Some(cmp || matches!(tr, L::Clone | L::Debug | L::Default | L::Hash)),
+            // Tuple and slice comparisons are impls in the library; arrays
+            // compare as their slices.
+            Ty::Tuple(_) | Ty::Slice(_) if cmp => return None,
             Ty::Tuple(id) => self.tuples[id as usize].clone(),
             Ty::Array(a) => vec![self.arrays[a as usize].0],
             Ty::Slice(s) => vec![self.slices[s as usize]],
