@@ -15,12 +15,7 @@ impl<'a> FnEmitter<'a> {
     /// type `ty`) against `pat`, jumping to `fail` if it does not match and
     /// assigning the pattern's bindings otherwise. Returns whether a jump
     /// to `fail` was emitted.
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn pat_code(&mut self, pat: &Pat, val: &str, ty: Ty, fail: &str) -> bool {
-        let test = |me: &mut Self, cond: String| {
-            me.line(&format!("if (!({})) goto {};", cond, fail));
-            true
-        };
         match pat {
             Pat::Wild => false,
             Pat::Bind(id, sub) => {
@@ -36,29 +31,13 @@ impl<'a> FnEmitter<'a> {
             }
             Pat::Int(i) => {
                 let lit = c_pat_literal(*i, ty);
-                test(self, format!("{} == {}", val, lit))
+                self.pat_test(format!("{} == {}", val, lit), fail)
             }
-            Pat::Range(lo, hi) => {
-                let (min, max) = match ty {
-                    Ty::Char => (0, 0x10FFFF),
-                    t => (int_ty(t).min(), int_ty(t).max()),
-                };
-                let mut conds = Vec::new();
-                if *lo > min {
-                    conds.push(format!("{} >= {}", val, c_pat_literal(*lo, ty)));
-                }
-                if *hi < max {
-                    conds.push(format!("{} <= {}", val, c_pat_literal(*hi, ty)));
-                }
-                if conds.is_empty() {
-                    return false;
-                }
-                test(self, conds.join(" && "))
-            }
-            Pat::Bool(b) => test(self, if *b { val.to_string() } else { format!("!{}", val) }),
+            Pat::Range(lo, hi) => self.range_pat_code(*lo, *hi, val, ty, fail),
+            Pat::Bool(b) => self.pat_test(if *b { val.to_string() } else { format!("!{}", val) }, fail),
             Pat::Str(st) => {
                 let c = self.str_const(st);
-                test(self, format!("and_str_eq({}, {})", val, c))
+                self.pat_test(format!("and_str_eq({}, {})", val, c), fail)
             }
             Pat::Tuple(ps) => {
                 let mut f = false;
@@ -77,21 +56,7 @@ impl<'a> FnEmitter<'a> {
                 }
                 f
             }
-            Pat::Variant(e, v, fs) => {
-                let def = &self.prog.enums[*e as usize];
-                let f = if def.variants.len() > 1 {
-                    let tag = c_int_literal(def.variants[*v as usize].tag, def.tag_ty);
-                    test(self, format!("{}.tag == {}", val, tag))
-                } else {
-                    false
-                };
-                let mut f = f;
-                for (i, sp) in fs {
-                    let ft = variant_field_ty(self.prog, *e, *v, *i);
-                    f |= self.pat_code(sp, &format!("{}.u.v{}.f{}", val, v, i), ft, fail);
-                }
-                f
-            }
+            Pat::Variant(e, v, fs) => self.variant_pat_code(*e, *v, fs, val, fail),
             Pat::Deref(sp) => {
                 let inner = match ty {
                     Ty::Ref(r) => self.prog.refs[r as usize].0,
@@ -99,38 +64,84 @@ impl<'a> FnEmitter<'a> {
                 };
                 self.pat_code(sp, &format!("(*{})", val), inner, fail)
             }
-            Pat::Or(alts) => {
-                let ok = self.label();
-                let mut f = false;
-                let mut jumped = false;
-                for (k, alt) in alts.iter().enumerate() {
-                    let last = k + 1 == alts.len();
-                    let next = if last { fail.to_string() } else { self.label() };
-                    self.line("{");
-                    self.indent += 1;
-                    let alt_fails = self.pat_code(alt, val, ty, &next);
-                    if !last {
-                        self.line(&format!("goto {};", ok));
-                        jumped = true;
-                    }
-                    self.indent -= 1;
-                    self.line("}");
-                    if last {
-                        f = alt_fails;
-                    } else if alt_fails {
-                        self.line(&format!("{}: ;", next));
-                    } else {
-                        // This alternative always matches; the rest are
-                        // unreachable.
-                        break;
-                    }
-                }
-                if jumped {
-                    self.line(&format!("{}: ;", ok));
-                }
-                f
+            Pat::Or(alts) => self.or_pat_code(alts, val, ty, fail),
+        }
+    }
+
+    /// `if (!(cond)) goto fail;`; returns true (a jump was emitted).
+    fn pat_test(&mut self, cond: String, fail: &str) -> bool {
+        self.line(&format!("if (!({})) goto {};", cond, fail));
+        true
+    }
+
+    /// `lo..=hi`: a bound at the type's limit needs no test.
+    fn range_pat_code(&mut self, lo: i128, hi: i128, val: &str, ty: Ty, fail: &str) -> bool {
+        let (min, max) = match ty {
+            Ty::Char => (0, 0x10FFFF),
+            t => (int_ty(t).min(), int_ty(t).max()),
+        };
+        let mut conds = Vec::new();
+        if lo > min {
+            conds.push(format!("{} >= {}", val, c_pat_literal(lo, ty)));
+        }
+        if hi < max {
+            conds.push(format!("{} <= {}", val, c_pat_literal(hi, ty)));
+        }
+        if conds.is_empty() {
+            return false;
+        }
+        self.pat_test(conds.join(" && "), fail)
+    }
+
+    /// The tag test (unless the enum has one variant), then the fields.
+    fn variant_pat_code(&mut self, e: u32, v: u32, fs: &[(u32, Pat)], val: &str, fail: &str) -> bool {
+        let def = &self.prog.enums[e as usize];
+        let f = if def.variants.len() > 1 {
+            let tag = c_int_literal(def.variants[v as usize].tag, def.tag_ty);
+            self.pat_test(format!("{}.tag == {}", val, tag), fail)
+        } else {
+            false
+        };
+        let mut f = f;
+        for (i, sp) in fs {
+            let ft = variant_field_ty(self.prog, e, v, *i);
+            f |= self.pat_code(sp, &format!("{}.u.v{}.f{}", val, v, i), ft, fail);
+        }
+        f
+    }
+
+    /// `a | b`: each alternative in a block that jumps to the next one on
+    /// failure and past the rest on success.
+    fn or_pat_code(&mut self, alts: &[Pat], val: &str, ty: Ty, fail: &str) -> bool {
+        let ok = self.label();
+        let mut f = false;
+        let mut jumped = false;
+        for (k, alt) in alts.iter().enumerate() {
+            let last = k + 1 == alts.len();
+            let next = if last { fail.to_string() } else { self.label() };
+            self.line("{");
+            self.indent += 1;
+            let alt_fails = self.pat_code(alt, val, ty, &next);
+            if !last {
+                self.line(&format!("goto {};", ok));
+                jumped = true;
+            }
+            self.indent -= 1;
+            self.line("}");
+            if last {
+                f = alt_fails;
+            } else if alt_fails {
+                self.line(&format!("{}: ;", next));
+            } else {
+                // This alternative always matches; the rest are
+                // unreachable.
+                break;
             }
         }
+        if jumped {
+            self.line(&format!("{}: ;", ok));
+        }
+        f
     }
 
     /// The owned, needs-drop bindings of a pattern and their paths.
