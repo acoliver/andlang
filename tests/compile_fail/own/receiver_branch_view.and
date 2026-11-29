@@ -1,0 +1,22 @@
+// spec: own.excl, expr.method, types.string
+// since: v0.07
+// expect-error: E0601 at 18:5
+// expect-error: E0601 at 19:5
+// expect-error: E0601 at 20:5
+// no-other-diagnostics
+// Branch results can carry a view into the call; a computed length does not.
+struct Text { value: String }
+impl Text {
+    fn append(mut self, suffix: str) { self.value.push_str(suffix); }
+    fn resize(mut self, size: usize) { self.value.truncate(size); }
+}
+fn probe(flag: bool) {
+    var a = Text { value: String.from("hello") }
+    const b = Text { value: String.from(" world") }
+    a.append(if flag { b.value.as_str() } else { "!" })
+    a.resize(if flag { a.value.as_str().len() } else { 1 })
+    a.append({ a.value.as_str() })
+    a.append(if flag { a.value.as_str() } else { "!" })
+    a.append(match flag { true => "!", false => a.value.as_str() })
+}
+fn main() {}

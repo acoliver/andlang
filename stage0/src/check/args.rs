@@ -271,7 +271,22 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ir::ExprKind::Tuple(values) | ir::ExprKind::Array(values) => {
                 values.iter().any(|value| self.borrow_overlaps(value, place))
             }
+            ir::ExprKind::Block(_) | ir::ExprKind::If(..) | ir::ExprKind::Match { .. }
+                if self.g.is_scoped(self.resolve(v.ty)) =>
+            {
+                self.branch_borrow_overlaps(v, place)
+            }
             _ => self.direct_view_overlaps(v, place),
+        }
+    }
+
+    fn branch_borrow_overlaps(&self, v: &ir::Expr, place: &ir::Place) -> bool {
+        let tail_overlaps = |b: &ir::Block| b.tail.as_ref().is_some_and(|t| self.borrow_overlaps(t, place));
+        match &v.kind {
+            ir::ExprKind::Block(b) => tail_overlaps(b),
+            ir::ExprKind::If(_, t, el) => tail_overlaps(t) || el.as_ref().is_some_and(tail_overlaps),
+            ir::ExprKind::Match { arms, .. } => arms.iter().any(|a| self.borrow_overlaps(&a.body, place)),
+            _ => unreachable!("only branch expressions are passed here"),
         }
     }
 
