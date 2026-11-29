@@ -539,12 +539,19 @@ impl Analyzer<'_> {
     fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
         // Move checking has already rewritten consumed non-Copy locals.
-        let view = match &value.kind {
-            ExprKind::Local(view) => *view,
+        let (view, reborrow) = match &value.kind {
+            ExprKind::Local(view) => (*view, false),
             ExprKind::Move(p) if p.path.is_empty() => match p.root {
-                Root::Local(view) => view,
+                Root::Local(view) => (view, false),
                 Root::Static(_) => return None,
             },
+            ExprKind::AddrOf(p, _) if p.path.is_empty() => {
+                let Root::Local(view) = p.root else { return None };
+                if !self.alias[view] {
+                    return None;
+                }
+                (view, true)
+            }
             _ => return None,
         };
         let retains_borrow = match self.f.locals[view].kind {
@@ -553,7 +560,7 @@ impl Analyzer<'_> {
             LocalKind::Ref(_) => matches!(arg, CallArg::Borrow(_)) && !self.p.is_copy(value.ty),
             _ => false,
         };
-        if !retains_borrow {
+        if !reborrow && !retains_borrow {
             return None;
         }
         let origins = &self.origins[view];

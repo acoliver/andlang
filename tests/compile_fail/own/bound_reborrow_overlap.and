@@ -1,0 +1,14 @@
+// spec: own.excl, stmt.ref
+// since: v0.07
+// expect-error: E0601 at 13:17
+// no-other-diagnostics
+// Passing a ref binding to a ref parameter reborrows its original place.
+fn compare(mut n: i64, r: ref i64) { n += r; }
+fn main() {
+    var n = 1
+    const other = 2
+    ref separate = other
+    compare(mut n, separate)
+    ref alias = n
+    compare(mut n, alias)
+}
