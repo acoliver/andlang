@@ -272,6 +272,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 values.iter().any(|value| self.borrow_overlaps(value, place))
             }
             ir::ExprKind::Repeat(value, n) => *n != 0 && self.borrow_overlaps(value, place),
+            ir::ExprKind::Call(target, args) | ir::ExprKind::GenericCall(target, _, args)
+                if self.g.sigs[*target].has_self && self.g.is_scoped(self.resolve(v.ty)) =>
+            {
+                self.receiver_borrow_overlaps(args, place)
+            }
             ir::ExprKind::Block(_)
             | ir::ExprKind::If(..)
             | ir::ExprKind::Match { .. }
@@ -281,6 +286,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.branch_borrow_overlaps(v, place)
             }
             _ => self.direct_view_overlaps(v, place),
+        }
+    }
+
+    /// A method's borrowed result derives from its receiver ([own.ref.return]).
+    fn receiver_borrow_overlaps(&self, args: &[CallArg], place: &ir::Place) -> bool {
+        match args.first() {
+            Some(CallArg::Borrow(value)) => match ir::place_of(value) {
+                Some(p) => p.overlaps(place),
+                None => self.borrow_overlaps(value, place),
+            },
+            Some(CallArg::Mut(p, _) | CallArg::MutView(_, p, _)) => p.overlaps(place),
+            // A consumed receiver can pass along borrows it already holds.
+            Some(CallArg::Take(value)) => self.borrow_overlaps(value, place),
+            None => false,
         }
     }
 

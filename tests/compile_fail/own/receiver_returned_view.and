@@ -1,0 +1,18 @@
+// spec: own.excl, own.ref.return, expr.method
+// since: v0.07
+// expect-error: E0601 at 17:5
+// no-other-diagnostics
+// A method result keeps its receiver borrowed when the result is a view.
+struct Text { value: String }
+impl Text {
+    fn view(self) -> str { self.value.as_str() }
+    fn append(mut self, suffix: str) { self.value.push_str(suffix); }
+    fn resize(mut self, size: usize) { self.value.truncate(size); }
+}
+fn main() {
+    var a = Text { value: String.from("hello") }
+    const b = Text { value: String.from(" world") }
+    a.append(b.view())
+    a.resize(a.view().len())
+    a.append(a.view())
+}
