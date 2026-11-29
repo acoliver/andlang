@@ -176,32 +176,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     /// Resolves a place expression: a name with a path of fields. Returns
     /// the IR place and its type, or None (reported) if it is not a place.
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn place(&mut self, e: &ast::Expr) -> Option<(ir::Place, Ty)> {
         match &e.kind {
             A::Paren(inner) => self.place(inner),
-            A::Name(id) => {
-                if let Some(local) = self.lookup(&id.name) {
-                    return Some((
-                        ir::Place { root: ir::Root::Local(local), path: Vec::new() },
-                        self.locals[local].ty,
-                    ));
-                }
-                match self.g.items.get(&id.name).copied() {
-                    Some(Item::Static(i)) => {
-                        let ty = self.g.eval_static(i).map(|(t, _)| t).unwrap_or(Ty::Error);
-                        Some((ir::Place { root: ir::Root::Static(i), path: Vec::new() }, ty))
-                    }
-                    Some(_) => {
-                        self.err("E0503", e.span, format!("`{}` is not a variable", id.name));
-                        None
-                    }
-                    None => {
-                        self.unknown_name(id);
-                        None
-                    }
-                }
-            }
+            A::Name(id) => self.name_place(id, e.span),
             A::Unary { op: UnOp::Deref, operand } => self.deref_place_of(operand, e.span),
             A::Field { base, name } => {
                 let (mut p, mut t) = self.place(base)?;
@@ -216,22 +194,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     && matches!(&callee.kind, A::Field { name, .. } if name.name == "get_mut") =>
             {
                 let A::Field { base, .. } = &callee.kind else { unreachable!() };
-                let (mut p, t) = self.place(base)?;
-                match self.resolve(t) {
-                    Ty::Boxed(b) => {
-                        p.path.push(ir::Proj::Deref);
-                        Some((p, self.g.boxes[b as usize]))
-                    }
-                    Ty::Error => None,
-                    _ => {
-                        self.err(
-                            "E0503",
-                            e.span,
-                            "this expression is not a place that can be assigned or passed as `mut`",
-                        );
-                        None
-                    }
-                }
+                self.box_get_mut_place(base, e.span)
             }
             A::TupleField { base, index, index_span } => {
                 let (mut p, mut t) = self.place(base)?;
@@ -253,31 +216,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 self.hold_mut_ref(v, e.span)
             }
             A::Index { base, index } if !matches!(index.kind, A::Range { .. }) => {
-                let (mut p, mut t) = self.place(base)?;
-                self.deref_place(&mut p, &mut t);
-                let loc = self.loc(e.span);
-                let i = self.expr_hint(index, Some(Ty::Int(IntTy::Usize)));
-                let rt = self.resolve(t);
-                if matches!(rt, Ty::Str | Ty::String) {
-                    self.push(
-                        Diagnostic::error("E0410", e.span, format!("a `{}` cannot be indexed by an integer", self.show(rt)))
-                            .with_help("use `s.byte_at(i)` for a byte, `s.chars()` for characters, or slice it with a range: `s[a..b]`"),
-                    );
-                    return None;
-                }
-                if rt == Ty::Error {
-                    return None;
-                }
-                let Some(et) = self.elem_of(rt) else {
-                    let msg = format!("the type `{}` cannot be indexed", self.show(rt));
-                    self.err("E0405", e.span, msg);
-                    return None;
-                };
-                if !self.coerce(i.ty, Ty::Int(IntTy::Usize), index.span, "indices have type") {
-                    return None;
-                }
-                p.path.push(ir::Proj::Index(Box::new(i), loc));
-                Some((p, et))
+                self.element_place(base, index, e.span)
             }
             _ => {
                 self.err(
@@ -288,6 +227,80 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 None
             }
         }
+    }
+
+    /// A local or a static named as a place (E0503 for any other item).
+    fn name_place(&mut self, id: &ast::Ident, span: Span) -> Option<(ir::Place, Ty)> {
+        if let Some(local) = self.lookup(&id.name) {
+            return Some((
+                ir::Place { root: ir::Root::Local(local), path: Vec::new() },
+                self.locals[local].ty,
+            ));
+        }
+        match self.g.items.get(&id.name).copied() {
+            Some(Item::Static(i)) => {
+                let ty = self.g.eval_static(i).map(|(t, _)| t).unwrap_or(Ty::Error);
+                Some((ir::Place { root: ir::Root::Static(i), path: Vec::new() }, ty))
+            }
+            Some(_) => {
+                self.err("E0503", span, format!("`{}` is not a variable", id.name));
+                None
+            }
+            None => {
+                self.unknown_name(id);
+                None
+            }
+        }
+    }
+
+    /// `b.get_mut()` names the value inside the box `b` ([mem.box]).
+    fn box_get_mut_place(&mut self, base: &ast::Expr, span: Span) -> Option<(ir::Place, Ty)> {
+        let (mut p, t) = self.place(base)?;
+        match self.resolve(t) {
+            Ty::Boxed(b) => {
+                p.path.push(ir::Proj::Deref);
+                Some((p, self.g.boxes[b as usize]))
+            }
+            Ty::Error => None,
+            _ => {
+                self.err(
+                    "E0503",
+                    span,
+                    "this expression is not a place that can be assigned or passed as `mut`",
+                );
+                None
+            }
+        }
+    }
+
+    /// `a[i]`: an element of an array, slice or list (E0410 for a string,
+    /// E0405 for a type without elements, [expr.index]).
+    fn element_place(&mut self, base: &ast::Expr, index: &ast::Expr, span: Span) -> Option<(ir::Place, Ty)> {
+        let (mut p, mut t) = self.place(base)?;
+        self.deref_place(&mut p, &mut t);
+        let loc = self.loc(span);
+        let i = self.expr_hint(index, Some(Ty::Int(IntTy::Usize)));
+        let rt = self.resolve(t);
+        if matches!(rt, Ty::Str | Ty::String) {
+            self.push(
+                Diagnostic::error("E0410", span, format!("a `{}` cannot be indexed by an integer", self.show(rt)))
+                    .with_help("use `s.byte_at(i)` for a byte, `s.chars()` for characters, or slice it with a range: `s[a..b]`"),
+            );
+            return None;
+        }
+        if rt == Ty::Error {
+            return None;
+        }
+        let Some(et) = self.elem_of(rt) else {
+            let msg = format!("the type `{}` cannot be indexed", self.show(rt));
+            self.err("E0405", span, msg);
+            return None;
+        };
+        if !self.coerce(i.ty, Ty::Int(IntTy::Usize), index.span, "indices have type") {
+            return None;
+        }
+        p.path.push(ir::Proj::Index(Box::new(i), loc));
+        Some((p, et))
     }
 
     /// The target of a `mut ref` value, held in a hidden local for the
