@@ -51,64 +51,18 @@ impl<'a> FnEmitter<'a> {
         v
     }
 
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// One statement other than `defer` ([expr.block]).
     pub(super) fn stmt_inner(&mut self, s: &Stmt) -> Val {
         match s {
             // A destructuring binding: the pattern always matches.
             Stmt::Expr(Expr { kind: ExprKind::Is(x, pat, moves), loc, .. }) => {
-                let Some((val, ty, place)) = self.scrutinee(x, *moves) else { return Val::Never };
-                let owned = place.is_none() || *moves;
-                let binds = if owned { self.owned_binds(pat) } else { Vec::new() };
-                let fail = self.label();
-                self.line("{");
-                self.indent += 1;
-                let may_fail = self.pat_code(pat, &val, ty, &fail);
-                self.indent -= 1;
-                self.line("}");
-                if may_fail {
-                    let ok = self.label();
-                    self.line(&format!("goto {};", ok));
-                    self.line(&format!("{}: {}", fail, self.internal_panic(loc.line, loc.col)));
-                    self.line(&format!("{}: ;", ok));
-                }
-                self.bound(&binds);
-                match &place {
-                    Some(p) => self.moved_parts(p, &binds),
-                    None => {
-                        let paths = binds.iter().map(|(_, p)| p.clone()).collect();
-                        self.register_temp(TempDrop { val, ty, except: Except::Static(paths) });
-                    }
-                }
-                Val::Unit
+                self.destructure(x, pat, *moves, *loc)
             }
             Stmt::Expr(e) => match self.expr(e) {
                 Val::Never => Val::Never,
                 _ => Val::Unit,
             },
-            Stmt::Let(id, init) => {
-                let ty = self.func.locals[*id].ty;
-                let name = self.local_name(*id);
-                let value = match init {
-                    Some(e) => Some(v!(self.expr(e))),
-                    None => None,
-                };
-                if let Some(ct) = c_type(self.prog, ty) {
-                    match &value {
-                        Some(v) => self.line(&format!("{} {} = {};", ct, name, v)),
-                        None => self.line(&format!("{} {};", ct, name)),
-                    }
-                }
-                if self.owned(*id) {
-                    if value.is_some() {
-                        self.init_place(&Place::local(*id));
-                    } else {
-                        let f = self.flag(*id);
-                        self.line(&format!("{} = false;", f));
-                    }
-                    self.scope_add(*id);
-                }
-                Val::Unit
-            }
+            Stmt::Let(id, init) => self.let_stmt(*id, init.as_ref()),
             Stmt::LetRef(id, p) => {
                 let ty = self.func.locals[*id].ty;
                 if let Some(ct) = c_type(self.prog, ty) {
@@ -118,35 +72,7 @@ impl<'a> FnEmitter<'a> {
                 }
                 Val::Unit
             }
-            Stmt::Assign(p, e) => {
-                let v = v!(self.expr(e));
-                let (place, ty) = lv!(self.lvalue(p));
-                if c_type(self.prog, ty).is_none() {
-                    return Val::Unit;
-                }
-                // The old value is destroyed after the new one is computed.
-                if self.needs_drop(ty) {
-                    match p.root {
-                        Root::Local(id) if self.owned(id) && p.is_fields_only() => {
-                            let rules: Vec<(Path, Option<String>)> = self
-                                .path_flags
-                                .get(&id)
-                                .map(|v| v.iter().map(|(q, f)| (q.clone(), Some(f.clone()))).collect())
-                                .unwrap_or_default();
-                            let f = self.flag(id);
-                            self.line(&format!("if ({}) {{", f));
-                            self.indent += 1;
-                            self.drop_at(&place, ty, &mut p.field_prefix(), &rules);
-                            self.indent -= 1;
-                            self.line("}");
-                        }
-                        _ => self.drop_value(&place, ty),
-                    }
-                }
-                self.line(&format!("{} = {};", place, v));
-                self.init_place(p);
-                Val::Unit
-            }
+            Stmt::Assign(p, e) => self.assign_stmt(p, e),
             Stmt::CompoundAssign(p, op, e, loc) => {
                 let v = v!(self.expr(e));
                 let (place, ty) = lv!(self.lvalue(p));
@@ -157,6 +83,95 @@ impl<'a> FnEmitter<'a> {
             }
             Stmt::Defer(_) => unreachable!("handled by stmt"),
         }
+    }
+
+    /// A destructuring binding (`const (a, b) = t`): the pattern always
+    /// matches, so a failed test is an internal error. The bound parts
+    /// move out of the scrutinee; the rest of a temporary is dropped.
+    fn destructure(&mut self, x: &Expr, pat: &Pat, moves: bool, loc: crate::ir::Loc) -> Val {
+        let Some((val, ty, place)) = self.scrutinee(x, moves) else { return Val::Never };
+        let owned = place.is_none() || moves;
+        let binds = if owned { self.owned_binds(pat) } else { Vec::new() };
+        let fail = self.label();
+        self.line("{");
+        self.indent += 1;
+        let may_fail = self.pat_code(pat, &val, ty, &fail);
+        self.indent -= 1;
+        self.line("}");
+        if may_fail {
+            let ok = self.label();
+            self.line(&format!("goto {};", ok));
+            self.line(&format!("{}: {}", fail, self.internal_panic(loc.line, loc.col)));
+            self.line(&format!("{}: ;", ok));
+        }
+        self.bound(&binds);
+        match &place {
+            Some(p) => self.moved_parts(p, &binds),
+            None => {
+                let paths = binds.iter().map(|(_, p)| p.clone()).collect();
+                self.register_temp(TempDrop { val, ty, except: Except::Static(paths) });
+            }
+        }
+        Val::Unit
+    }
+
+    /// `let`: declares the local, initializes it if it has a value, and
+    /// sets its drop flag.
+    fn let_stmt(&mut self, id: LocalId, init: Option<&Expr>) -> Val {
+        let ty = self.func.locals[id].ty;
+        let name = self.local_name(id);
+        let value = match init {
+            Some(e) => Some(v!(self.expr(e))),
+            None => None,
+        };
+        if let Some(ct) = c_type(self.prog, ty) {
+            match &value {
+                Some(v) => self.line(&format!("{} {} = {};", ct, name, v)),
+                None => self.line(&format!("{} {};", ct, name)),
+            }
+        }
+        if self.owned(id) {
+            if value.is_some() {
+                self.init_place(&Place::local(id));
+            } else {
+                let f = self.flag(id);
+                self.line(&format!("{} = false;", f));
+            }
+            self.scope_add(id);
+        }
+        Val::Unit
+    }
+
+    /// `p = e`: the new value is computed, then the old one destroyed
+    /// (under the drop flag of an owned local), then stored.
+    fn assign_stmt(&mut self, p: &Place, e: &Expr) -> Val {
+        let v = v!(self.expr(e));
+        let (place, ty) = lv!(self.lvalue(p));
+        if c_type(self.prog, ty).is_none() {
+            return Val::Unit;
+        }
+        // The old value is destroyed after the new one is computed.
+        if self.needs_drop(ty) {
+            match p.root {
+                Root::Local(id) if self.owned(id) && p.is_fields_only() => {
+                    let rules: Vec<(Path, Option<String>)> = self
+                        .path_flags
+                        .get(&id)
+                        .map(|v| v.iter().map(|(q, f)| (q.clone(), Some(f.clone()))).collect())
+                        .unwrap_or_default();
+                    let f = self.flag(id);
+                    self.line(&format!("if ({}) {{", f));
+                    self.indent += 1;
+                    self.drop_at(&place, ty, &mut p.field_prefix(), &rules);
+                    self.indent -= 1;
+                    self.line("}");
+                }
+                _ => self.drop_value(&place, ty),
+            }
+        }
+        self.line(&format!("{} = {};", place, v));
+        self.init_place(p);
+        Val::Unit
     }
 
     /// A closure value: its environment (pointers to the captured locals)
