@@ -257,8 +257,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   including indexed borrows of the same collection, even when the
   arguments select different fields after the index. In straight-line
   function-body statements, stage0 also rejects moving or assigning to a
-  whole owner, or borrowing it as `mut` in a standalone call, before the
-  last read of a `const` view of that owner. Full live-borrow checking
+  whole owner, or borrowing it as `mut` in a call, before the last read
+  of a `const` view of that owner. Full live-borrow checking
   remains planned for v0.2 ([own.staging]); the current check does not
   follow control-flow joins or cover every way to invalidate a view.
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process

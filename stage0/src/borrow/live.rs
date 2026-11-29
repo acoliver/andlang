@@ -27,14 +27,13 @@ impl Analyzer<'_> {
             if let Stmt::Let(id, _) = stmt {
                 live.remove(id);
             }
-            stmt.for_each_expr(&mut |e| self.check_live_moves(e, &live));
+            stmt.for_each_expr(&mut |e| self.check_live_expr(e, &live));
             if self.reported {
                 return;
             }
             // The right-hand side is evaluated before the store, so only
             // borrows live after the statement can conflict with the store.
             match stmt {
-                Stmt::Expr(e) => self.check_live_mut_args(e, &live),
                 Stmt::Assign(p, value) => self.check_live_store(p, value.loc.span, &live),
                 Stmt::CompoundAssign(p, _, _, loc) => self.check_live_store(p, loc.span, &live),
                 _ => {}
@@ -94,7 +93,7 @@ impl Analyzer<'_> {
         Some((&self.f.locals[owner].name, &self.f.locals[view].name))
     }
 
-    fn check_live_moves(&mut self, e: &Expr, live: &BTreeSet<LocalId>) {
+    fn check_live_expr(&mut self, e: &Expr, live: &BTreeSet<LocalId>) {
         if self.reported || live.is_empty() {
             return;
         }
@@ -109,7 +108,10 @@ impl Analyzer<'_> {
                 return;
             }
         }
-        e.for_each_child(&mut |child| self.check_live_moves(child, live));
+        e.for_each_child(&mut |child| self.check_live_expr(child, live));
+        if !self.reported {
+            self.check_live_mut_args(e, live);
+        }
     }
 
     fn check_live_store(&mut self, p: &Place, span: Span, live: &BTreeSet<LocalId>) {

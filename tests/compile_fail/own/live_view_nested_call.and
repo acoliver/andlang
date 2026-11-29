@@ -1,0 +1,16 @@
+// spec: own.excl, expr.call
+// since: v0.07
+// expect-error: E0601 at 14:32
+// no-other-diagnostics
+// Nesting the call in a statement expression does not end a live view.
+fn add(mut text: String) -> usize { text.push_str("!"); text.len() }
+fn main() {
+    var text = String.from("hello")
+    const used = text.as_str()
+    println(used)
+    const first = add(mut text)
+    println("{first}")
+    const live = text.as_str()
+    const second = 1 + add(mut text)
+    println("{second} {live}")
+}
