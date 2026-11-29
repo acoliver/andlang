@@ -267,339 +267,197 @@ fn stmt_exprs_mention(s: &Stmt, place: &Place) -> bool {
 /// evaluation order (index expressions of places included). Passes that
 /// only need to visit every expression use these instead of matching
 /// every kind.
-impl Expr {
-    /// Calls `f` on each direct sub-expression, in evaluation order.
-    pub fn for_each_child(&self, f: &mut dyn FnMut(&Expr)) {
-        use ExprKind as K;
-        match &self.kind {
-            K::Int(_)
-            | K::Float(_)
-            | K::FloatLit(_)
-            | K::Bool(_)
-            | K::Str(_)
-            | K::Unit
-            | K::Local(_)
-            | K::Static(_)
-            | K::Char(_)
-            | K::FnRef(_)
-            | K::SizeOf(..)
-            | K::Continue(_)
-            | K::Break(_, None)
-            | K::Return(None) => {}
-            K::PtrCast(x) => f(x),
-            K::Closure { body, .. } => f(body),
-            K::CallValue(c, args) => {
-                f(c);
-                args.iter().for_each(|a| a.for_each_expr(f));
-            }
-            K::Take(p) | K::Move(p) | K::AddrOf(p, _) => p.for_each_index(f),
-            K::Temp(x)
-            | K::Deref(x)
-            | K::Field(x, _)
-            | K::Unary(_, x)
-            | K::Convert(_, x)
-            | K::Exit(x)
-            | K::Tag(x, _)
-            | K::FromTag(_, x)
-            | K::Repeat(x, _)
-            | K::Break(_, Some(x))
-            | K::Return(Some(x)) => f(x),
-            K::Index(a, b) | K::Binary(_, a, b) => {
-                f(a);
-                f(b);
-            }
-            K::Struct(_, fs) | K::Variant(_, _, fs) => fs.iter().for_each(|(_, x)| f(x)),
-            K::Tuple(xs) | K::Array(xs) | K::FloatCall(_, xs) | K::StrCall(_, xs) => {
-                xs.iter().for_each(&mut *f)
-            }
-            K::Slice { base, lo, hi, .. } => {
-                f(base);
-                if let Some(x) = lo {
-                    f(x);
-                }
-                if let Some(x) = hi {
-                    f(x);
-                }
-            }
-            K::Call(_, args) | K::GenericCall(_, _, args) | K::Intrinsic(_, args) => {
-                args.iter().for_each(|a| a.for_each_expr(f))
-            }
-            K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
-                parts.iter().for_each(|p| p.for_each_expr(f))
-            }
-            K::Is(x, _, _) => f(x),
-            _ => self.for_each_control_child(f),
-        }
-    }
-
-    /// The children of the control-flow forms: conditions, blocks, loop
-    /// bounds and sources, and match arms with their guards.
-    fn for_each_control_child(&self, f: &mut dyn FnMut(&Expr)) {
-        use ExprKind as K;
-        match &self.kind {
-            K::If(c, t, e) => {
-                f(c);
-                t.for_each_expr(f);
-                if let Some(e) = e {
-                    e.for_each_expr(f);
-                }
-            }
-            K::Block(b) | K::Loop(_, b) => b.for_each_expr(f),
-            K::While(_, c, b) => {
-                f(c);
-                b.for_each_expr(f);
-            }
-            K::For { start, end, body, .. } => {
-                f(start);
-                f(end);
-                body.for_each_expr(f);
-            }
-            K::ForEach { src, body, .. } => {
-                src.for_each_expr(f);
-                body.for_each_expr(f);
-            }
-            K::Match { scrutinee, arms, .. } => {
-                f(scrutinee);
-                for a in arms {
-                    if let Some(g) = &a.guard {
-                        f(g);
+///
+/// The traversals are written once and instantiated for shared and for
+/// mutable access (as `syn` does for `Visit` and `VisitMut`): `[$m]` is
+/// `[]` or `[mut]`, and the method names are given for each. Match
+/// ergonomics let the same patterns bind `&` or `&mut` fields.
+macro_rules! traversals {
+    ([$($m:tt)?] $child:ident, $control:ident, $index:ident, $each:ident, $iter:ident) => {
+        impl Expr {
+            /// Calls `f` on each direct sub-expression, in evaluation order.
+            pub fn $child(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+                use ExprKind as K;
+                match & $($m)? self.kind {
+                    K::Int(_)
+                    | K::Float(_)
+                    | K::FloatLit(_)
+                    | K::Bool(_)
+                    | K::Str(_)
+                    | K::Unit
+                    | K::Local(_)
+                    | K::Static(_)
+                    | K::Char(_)
+                    | K::FnRef(_)
+                    | K::SizeOf(..)
+                    | K::Continue(_)
+                    | K::Break(_, None)
+                    | K::Return(None) => {}
+                    K::PtrCast(x) => f(x),
+                    K::Closure { body, .. } => f(body),
+                    K::CallValue(c, args) => {
+                        f(c);
+                        args.$iter().for_each(|a| a.$each(f));
                     }
-                    f(&a.body);
-                }
-            }
-            _ => unreachable!("`for_each_child` sends only control-flow forms here"),
-        }
-    }
-
-    pub fn for_each_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
-        use ExprKind as K;
-        match &mut self.kind {
-            K::Int(_)
-            | K::Float(_)
-            | K::FloatLit(_)
-            | K::Bool(_)
-            | K::Str(_)
-            | K::Unit
-            | K::Local(_)
-            | K::Static(_)
-            | K::Char(_)
-            | K::FnRef(_)
-            | K::SizeOf(..)
-            | K::Continue(_)
-            | K::Break(_, None)
-            | K::Return(None) => {}
-            K::Closure { body, .. } => f(body),
-            K::PtrCast(x) => f(x),
-            K::CallValue(c, args) => {
-                f(c);
-                args.iter_mut().for_each(|a| a.for_each_expr_mut(f));
-            }
-            K::Take(p) | K::Move(p) | K::AddrOf(p, _) => p.for_each_index_mut(f),
-            K::Temp(x)
-            | K::Deref(x)
-            | K::Field(x, _)
-            | K::Unary(_, x)
-            | K::Convert(_, x)
-            | K::Exit(x)
-            | K::Tag(x, _)
-            | K::FromTag(_, x)
-            | K::Repeat(x, _)
-            | K::Break(_, Some(x))
-            | K::Return(Some(x)) => f(x),
-            K::Index(a, b) | K::Binary(_, a, b) => {
-                f(a);
-                f(b);
-            }
-            K::Struct(_, fs) | K::Variant(_, _, fs) => fs.iter_mut().for_each(|(_, x)| f(x)),
-            K::Tuple(xs) | K::Array(xs) | K::FloatCall(_, xs) | K::StrCall(_, xs) => {
-                xs.iter_mut().for_each(&mut *f)
-            }
-            K::Slice { base, lo, hi, .. } => {
-                f(base);
-                if let Some(x) = lo {
-                    f(x);
-                }
-                if let Some(x) = hi {
-                    f(x);
-                }
-            }
-            K::Call(_, args) | K::GenericCall(_, _, args) | K::Intrinsic(_, args) => {
-                args.iter_mut().for_each(|a| a.for_each_expr_mut(f))
-            }
-            K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
-                parts.iter_mut().for_each(|p| p.for_each_expr_mut(f))
-            }
-            K::Is(x, _, _) => f(x),
-            _ => self.for_each_control_child_mut(f),
-        }
-    }
-
-    /// The children of the control-flow forms: conditions, blocks, loop
-    /// bounds and sources, and match arms with their guards.
-    fn for_each_control_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
-        use ExprKind as K;
-        match &mut self.kind {
-            K::If(c, t, e) => {
-                f(c);
-                t.for_each_expr_mut(f);
-                if let Some(e) = e {
-                    e.for_each_expr_mut(f);
-                }
-            }
-            K::Block(b) | K::Loop(_, b) => b.for_each_expr_mut(f),
-            K::While(_, c, b) => {
-                f(c);
-                b.for_each_expr_mut(f);
-            }
-            K::For { start, end, body, .. } => {
-                f(start);
-                f(end);
-                body.for_each_expr_mut(f);
-            }
-            K::ForEach { src, body, .. } => {
-                src.for_each_expr_mut(f);
-                body.for_each_expr_mut(f);
-            }
-            K::Match { scrutinee, arms, .. } => {
-                f(scrutinee);
-                for a in arms {
-                    if let Some(g) = &mut a.guard {
-                        f(g);
+                    K::Take(p) | K::Move(p) | K::AddrOf(p, _) => p.$index(f),
+                    K::Temp(x)
+                    | K::Deref(x)
+                    | K::Field(x, _)
+                    | K::Unary(_, x)
+                    | K::Convert(_, x)
+                    | K::Exit(x)
+                    | K::Tag(x, _)
+                    | K::FromTag(_, x)
+                    | K::Repeat(x, _)
+                    | K::Break(_, Some(x))
+                    | K::Return(Some(x)) => f(x),
+                    K::Index(a, b) | K::Binary(_, a, b) => {
+                        f(a);
+                        f(b);
                     }
-                    f(&mut a.body);
+                    K::Struct(_, fs) | K::Variant(_, _, fs) => fs.$iter().for_each(|(_, x)| f(x)),
+                    K::Tuple(xs) | K::Array(xs) | K::FloatCall(_, xs) | K::StrCall(_, xs) => {
+                        xs.$iter().for_each(&mut *f)
+                    }
+                    K::Slice { base, lo, hi, .. } => {
+                        f(base);
+                        if let Some(x) = lo {
+                            f(x);
+                        }
+                        if let Some(x) = hi {
+                            f(x);
+                        }
+                    }
+                    K::Call(_, args) | K::GenericCall(_, _, args) | K::Intrinsic(_, args) => {
+                        args.$iter().for_each(|a| a.$each(f))
+                    }
+                    K::Print(_, parts) | K::Panic(parts) | K::Format(parts) => {
+                        parts.$iter().for_each(|p| p.$each(f))
+                    }
+                    K::Is(x, _, _) => f(x),
+                    _ => self.$control(f),
                 }
             }
-            _ => unreachable!("`for_each_child_mut` sends only control-flow forms here"),
-        }
-    }
-}
 
-impl Place {
-    pub fn for_each_index(&self, f: &mut dyn FnMut(&Expr)) {
-        for p in &self.path {
-            if let Proj::Index(i, _) = p {
-                f(i);
+            /// The children of the control-flow forms: conditions, blocks,
+            /// loop bounds and sources, and match arms with their guards.
+            fn $control(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+                use ExprKind as K;
+                match & $($m)? self.kind {
+                    K::If(c, t, e) => {
+                        f(c);
+                        t.$each(f);
+                        if let Some(e) = e {
+                            e.$each(f);
+                        }
+                    }
+                    K::Block(b) | K::Loop(_, b) => b.$each(f),
+                    K::While(_, c, b) => {
+                        f(c);
+                        b.$each(f);
+                    }
+                    K::For { start, end, body, .. } => {
+                        f(start);
+                        f(end);
+                        body.$each(f);
+                    }
+                    K::ForEach { src, body, .. } => {
+                        src.$each(f);
+                        body.$each(f);
+                    }
+                    K::Match { scrutinee, arms, .. } => {
+                        f(scrutinee);
+                        for a in arms {
+                            if let Some(g) = & $($m)? a.guard {
+                                f(g);
+                            }
+                            f(& $($m)? a.body);
+                        }
+                    }
+                    _ => unreachable!(concat!("`", stringify!($child), "` sends only control-flow forms here")),
+                }
             }
         }
-    }
 
-    pub fn for_each_index_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
-        for p in &mut self.path {
-            if let Proj::Index(i, _) = p {
-                f(i);
+        impl Place {
+            /// The index expressions of the place's projections.
+            pub fn $index(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+                for p in & $($m)? self.path {
+                    if let Proj::Index(i, _) = p {
+                        f(i);
+                    }
+                }
             }
         }
-    }
+
+        impl CallArg {
+            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+                match self {
+                    CallArg::Borrow(v) | CallArg::Take(v) | CallArg::MutView(v, _, _) => f(v),
+                    CallArg::Mut(p, _) => p.$index(f),
+                }
+            }
+        }
+
+        impl FmtPart {
+            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+                match self {
+                    FmtPart::Text(_) => {}
+                    FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) | FmtPart::User(v, _, _) => f(v),
+                }
+            }
+        }
+
+        impl IterSrc {
+            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+                match self {
+                    IterSrc::Elems(p, _) => p.$index(f),
+                    IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => f(x),
+                    IterSrc::Split(a, b) => {
+                        f(a);
+                        f(b);
+                    }
+                }
+            }
+        }
+
+        impl Stmt {
+            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+                match self {
+                    Stmt::Let(_, Some(e)) | Stmt::Expr(e) => f(e),
+                    Stmt::Let(_, None) => {}
+                    Stmt::LetRef(_, p) => p.$index(f),
+                    Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
+                        f(e);
+                        p.$index(f);
+                    }
+                    Stmt::Defer(b) => b.$each(f),
+                }
+            }
+        }
+
+        impl Block {
+            /// The statements' expressions, then the tail.
+            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+                for s in & $($m)? self.stmts {
+                    s.$each(f);
+                }
+                if let Some(t) = & $($m)? self.tail {
+                    f(t);
+                }
+            }
+        }
+    };
 }
 
-impl CallArg {
-    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
-        match self {
-            CallArg::Borrow(v) | CallArg::Take(v) | CallArg::MutView(v, _, _) => f(v),
-            CallArg::Mut(p, _) => p.for_each_index(f),
-        }
-    }
-
-    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
-        match self {
-            CallArg::Borrow(v) | CallArg::Take(v) | CallArg::MutView(v, _, _) => f(v),
-            CallArg::Mut(p, _) => p.for_each_index_mut(f),
-        }
-    }
-}
+traversals!([] for_each_child, for_each_control_child, for_each_index, for_each_expr, iter);
+traversals!([mut] for_each_child_mut, for_each_control_child_mut, for_each_index_mut, for_each_expr_mut, iter_mut);
 
 impl FmtPart {
-    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
-        match self {
-            FmtPart::Text(_) => {}
-            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) | FmtPart::User(v, _, _) => f(v),
-        }
-    }
-
-    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
-        match self {
-            FmtPart::Text(_) => {}
-            FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) | FmtPart::User(v, _, _) => f(v),
-        }
-    }
-
     pub fn expr(&self) -> Option<&Expr> {
         match self {
             FmtPart::Text(_) => None,
             FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) | FmtPart::User(v, _, _) => Some(v),
-        }
-    }
-}
-
-impl IterSrc {
-    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
-        match self {
-            IterSrc::Elems(p, _) => p.for_each_index(f),
-            IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => f(x),
-            IterSrc::Split(a, b) => {
-                f(a);
-                f(b);
-            }
-        }
-    }
-
-    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
-        match self {
-            IterSrc::Elems(p, _) => p.for_each_index_mut(f),
-            IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => f(x),
-            IterSrc::Split(a, b) => {
-                f(a);
-                f(b);
-            }
-        }
-    }
-}
-
-impl Stmt {
-    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
-        match self {
-            Stmt::Let(_, Some(e)) | Stmt::Expr(e) => f(e),
-            Stmt::Let(_, None) => {}
-            Stmt::LetRef(_, p) => p.for_each_index(f),
-            Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
-                f(e);
-                p.for_each_index(f);
-            }
-            Stmt::Defer(b) => b.for_each_expr(f),
-        }
-    }
-
-    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
-        match self {
-            Stmt::Let(_, Some(e)) | Stmt::Expr(e) => f(e),
-            Stmt::Let(_, None) => {}
-            Stmt::LetRef(_, p) => p.for_each_index_mut(f),
-            Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
-                f(e);
-                p.for_each_index_mut(f);
-            }
-            Stmt::Defer(b) => b.for_each_expr_mut(f),
-        }
-    }
-}
-
-impl Block {
-    /// The statements' expressions, then the tail.
-    pub fn for_each_expr(&self, f: &mut dyn FnMut(&Expr)) {
-        for s in &self.stmts {
-            s.for_each_expr(f);
-        }
-        if let Some(t) = &self.tail {
-            f(t);
-        }
-    }
-
-    pub fn for_each_expr_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
-        for s in &mut self.stmts {
-            s.for_each_expr_mut(f);
-        }
-        if let Some(t) = &mut self.tail {
-            f(t);
         }
     }
 }
