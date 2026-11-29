@@ -43,6 +43,23 @@ impl FnChecker<'_, '_> {
         ir::Expr { kind: ir::ExprKind::Index(Box::new(b), Box::new(i)), ty: et, loc }
     }
 
+    /// `v[a, b, ...]` on a value: indexing takes one index ([expr.index]).
+    /// The arguments are not checked: they may as well be types.
+    pub(super) fn multi_index_error(&mut self, v: ir::Expr, n: usize, span: Span) {
+        let v = self.auto_deref(v);
+        let t = self.resolve(v.ty);
+        let indexable = matches!(t, Ty::Str | Ty::String)
+            || self.elem_of(t).is_some()
+            || self.has_lang_impl(t, Lang::Index);
+        let d = if indexable {
+            Diagnostic::error("E0405", span, format!("an index is one expression, but this gives {}", n))
+                .with_help("index once per dimension: `a[i][j]`")
+        } else {
+            Diagnostic::error("E0405", span, format!("the type `{}` cannot be indexed", self.show(t)))
+        };
+        self.push(d);
+    }
+
     /// The type of a variable or a field path of one, without checking it.
     pub(super) fn simple_type(&self, e: &ast::Expr) -> Option<Ty> {
         match &e.kind {

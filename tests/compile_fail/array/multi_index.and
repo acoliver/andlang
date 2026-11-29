@@ -1,0 +1,32 @@
+// spec: expr.index, gram.ambiguity
+// since: v0.07
+// expect-error: E0405 at 18:15
+// expect-error: E0405 at 19:15
+// expect-error: E0405 at 21:15
+// expect-error: E0405 at 22:15
+// expect-error: E0405 at 24:15
+// expect-error: E0405 at 27:15
+// expect-error: E0405 at 29:15
+// expect-error: E0405 at 31:15
+// no-other-diagnostics
+// `v[a, b]` on a value is indexing with two indices, not explicit generic
+// arguments ([gram.ambiguity]: `v` names a value). A value that cannot be
+// indexed says so (E0405), whatever the number of indices; an indexable
+// one is told that an index is one expression (E0405).
+fn main() {
+    const f = (x: i32) => x
+    const a = f[1]
+    const b = f[1, 2]
+    const n = 5
+    const c = n[0]
+    const d = n[0, 1]
+    const xs = [1, 2]
+    const e = xs[0, 1]
+    var m: Map[i32, i32] = Map.new()
+    m.insert(1, 2)
+    const g = m[1, 2]
+    const s = "ab"
+    const h = s[0, 1]
+    const l = List[i32].new()
+    const k = l[0, 1,]
+}

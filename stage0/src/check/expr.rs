@@ -45,15 +45,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     return e;
                 }
                 // Otherwise the base is not a generic function; its own error,
-                // such as a type used as a value, is the one to report.
+                // such as a type used as a value, is the one to report, and
+                // a value in its own right is indexed with several indices.
                 let before = self.g.diags.error_count();
-                self.expr(base);
+                let b = self.expr(base);
                 if self.g.diags.error_count() == before {
-                    self.err(
-                        "E0200",
-                        e.span,
-                        "explicit generic arguments are supported by stage0 only in calls",
-                    );
+                    self.multi_index_error(b, args.len(), e.span);
                 }
                 error_expr(self.loc(e.span))
             }
