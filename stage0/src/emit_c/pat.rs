@@ -194,22 +194,16 @@ impl<'a> FnEmitter<'a> {
         }
     }
 
-    #[allow(clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// `match`: each arm in a block that jumps to the next arm's label
+    /// when its pattern or guard fails, and to the end after its body
+    /// ([expr.match]).
     pub(super) fn match_code(&mut self, e: &Expr, scrut: &Expr, arms: &[Arm], moves: bool) -> Val {
         let Some((val, st, place)) = self.scrutinee(scrut, moves) else { return Val::Never };
         let owned = place.is_none() || moves;
         let binds: Vec<Vec<(LocalId, Path)>> =
             arms.iter().map(|a| if owned { self.owned_binds(&a.pat) } else { Vec::new() }).collect();
         let sel = if place.is_none() && self.needs_drop(st) {
-            let s = self.temp();
-            self.line(&format!("int {} = -1;", s));
-            let paths = binds.iter().map(|b| b.iter().map(|(_, p)| p.clone()).collect()).collect();
-            self.register_temp(TempDrop {
-                val: val.clone(),
-                ty: st,
-                except: Except::Dynamic(s.clone(), paths),
-            });
-            Some(s)
+            Some(self.drop_selector(&val, st, &binds))
         } else {
             None
         };
@@ -222,48 +216,18 @@ impl<'a> FnEmitter<'a> {
             self.indent += 1;
             let depth = self.push_scope();
             let mut may_fail = self.pat_code(&arm.pat, &val, st, &fail);
-            let mut diverges = false;
-            if let Some(g) = &arm.guard {
-                let td = self.push_temps();
-                match self.expr(g) {
-                    Val::C(c) => {
-                        self.close(td);
-                        self.line(&format!("if (!{}) goto {};", c, fail));
-                        may_fail = true;
-                    }
-                    _ => diverges = true,
-                }
-            }
-            if !diverges {
+            let guard = self.guard_code(arm.guard.as_ref(), &fail);
+            may_fail |= guard == Some(true);
+            if guard.is_some() {
                 if let Some(s) = &sel {
                     let s = s.clone();
                     self.line(&format!("{} = {};", s, k));
                 }
                 self.bound(&binds[k]);
-                if let Some(p) = &place {
-                    if moves {
-                        let p = p.clone();
-                        self.moved_parts(&p, &binds[k]);
-                    }
+                if let Some(p) = place.clone().filter(|_| moves) {
+                    self.moved_parts(&p, &binds[k]);
                 }
-                let td = self.push_temps();
-                match self.expr(&arm.body) {
-                    Val::C(c) => {
-                        if let Some(r) = &result {
-                            self.line(&format!("{} = {};", r, c));
-                        }
-                        self.close(depth);
-                        self.line(&format!("goto {};", end));
-                        reaches_end = true;
-                    }
-                    Val::Unit => {
-                        self.close(depth);
-                        self.line(&format!("goto {};", end));
-                        reaches_end = true;
-                    }
-                    Val::Never => {}
-                }
-                let _ = td;
+                reaches_end |= self.arm_body_code(&arm.body, result.as_deref(), depth, &end);
             }
             self.frames.truncate(depth);
             self.indent -= 1;
@@ -283,6 +247,59 @@ impl<'a> FnEmitter<'a> {
         }
         self.line(&format!("{}: ;", end));
         result.map(Val::C).unwrap_or(Val::Unit)
+    }
+
+    /// For a temporary scrutinee that needs dropping: a variable recording
+    /// which arm matched, so that the drop skips what that arm moved out.
+    fn drop_selector(&mut self, val: &str, st: Ty, binds: &[Vec<(LocalId, Path)>]) -> String {
+        let s = self.temp();
+        self.line(&format!("int {} = -1;", s));
+        let paths = binds.iter().map(|b| b.iter().map(|(_, p)| p.clone()).collect()).collect();
+        self.register_temp(TempDrop {
+            val: val.to_string(),
+            ty: st,
+            except: Except::Dynamic(s.clone(), paths),
+        });
+        s
+    }
+
+    /// An arm's guard, jumping to `fail` when it is false. Some(whether
+    /// the guard can fail), or None if evaluating it diverges.
+    fn guard_code(&mut self, guard: Option<&Expr>, fail: &str) -> Option<bool> {
+        let Some(g) = guard else { return Some(false) };
+        let td = self.push_temps();
+        match self.expr(g) {
+            Val::C(c) => {
+                self.close(td);
+                self.line(&format!("if (!{}) goto {};", c, fail));
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    /// An arm's body: stores its value in `result`, closes the arm's
+    /// scope from `depth` and jumps to `end`. Whether it reaches `end`.
+    fn arm_body_code(&mut self, body: &Expr, result: Option<&str>, depth: usize, end: &str) -> bool {
+        let td = self.push_temps();
+        let reaches = match self.expr(body) {
+            Val::C(c) => {
+                if let Some(r) = result {
+                    self.line(&format!("{} = {};", r, c));
+                }
+                self.close(depth);
+                self.line(&format!("goto {};", end));
+                true
+            }
+            Val::Unit => {
+                self.close(depth);
+                self.line(&format!("goto {};", end));
+                true
+            }
+            Val::Never => false,
+        };
+        let _ = td;
+        reaches
     }
 
     // -------------------------------------------------------- formatting

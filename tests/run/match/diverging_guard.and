@@ -1,0 +1,16 @@
+// spec: expr.match, expr.jump
+// since: v0.07
+// stdout: 10 8\n
+// A guard that returns from the function: the arm's body is never reached
+// and the match goes no further. The output is that of a Rust twin.
+fn pick(n: i32) -> i32 {
+    match n {
+        0 => 10,
+        x if (return x * 2) => 20,
+        _ => 30,
+    }
+}
+
+fn main() {
+    println("{pick(0)} {pick(4)}")
+}
