@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// How `literal_cast` resolves an unsuffixed literal operand.
+enum LitCast {
+    /// The literal takes the target type.
+    Retyped,
+    /// An integer literal exactly representable in the target float type.
+    AsFloat(f64),
+    /// The literal has its default type; convert it like any value.
+    Convert,
+}
+
 impl<'g, 'a> FnChecker<'g, 'a> {
     /// Looks up a named field of a struct type; E0403 if there is none.
     pub(super) fn field_index(&mut self, t: Ty, name: &ast::Ident) -> Option<(u32, Ty)> {
@@ -582,7 +592,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// `v as T` and `v as! T` ([types.conv]).
     pub(super) fn cast(
         &mut self,
         kind: CastKind,
@@ -607,64 +617,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let wrapping = kind == CastKind::Wrapping;
         // Unsuffixed literals take the target type directly when that loses
         // nothing ([types.conv]).
-        match (self.class_of(v.ty), target_ty) {
-            (Some(Class::Int), Ty::Int(_)) | (Some(Class::Float), Ty::Float(_)) if !wrapping => {
-                self.unify(v.ty, target_ty);
-                return ir::Expr { kind: v.kind, ty: target_ty, loc: v.loc };
-            }
-            (Some(Class::Int), Ty::Float(f)) => {
-                if let ir::ExprKind::Int(i) = v.kind {
-                    let limit = 1i128 << f.mantissa_digits();
-                    if -limit <= i && i <= limit {
-                        self.unify(v.ty, Ty::Int(IntTy::I64));
-                        return ir::Expr { kind: ir::ExprKind::Float(i as f64), ty: target_ty, loc };
-                    }
-                }
-                self.unify(v.ty, Ty::Int(IntTy::I64));
-            }
-            (Some(Class::Float), _) => {
-                self.unify(v.ty, Ty::Float(FloatTy::F64));
-            }
-            (Some(_), _) => {
-                self.unify(v.ty, Ty::Int(IntTy::I64));
-            }
-            _ => {}
+        match self.literal_cast(&v, target_ty, wrapping) {
+            LitCast::Retyped => return ir::Expr { kind: v.kind, ty: target_ty, loc: v.loc },
+            LitCast::AsFloat(x) => return ir::Expr { kind: ir::ExprKind::Float(x), ty: target_ty, loc },
+            LitCast::Convert => {}
         }
         let src = self.resolve(v.ty);
         if let (Ty::Enum(eid), Ty::Int(t)) = (src, target_ty) {
-            if self.c_like(eid) {
-                let e = &self.g.enums[eid as usize];
-                let tag_ty = e.tag_ty;
-                let tags = e.variants.iter().map(|v| v.tag).collect();
-                let tag = ir::Expr { kind: ir::ExprKind::Tag(Box::new(v), tags), ty: Ty::Int(tag_ty), loc };
-                if tag_ty == t {
-                    return tag;
-                }
-                if !wrapping && !tag_ty.converts_losslessly_to(t) {
-                    let msg = format!(
-                        "the tags of `{}` are `{}`, which cannot be converted to `{}` without possible loss",
-                        self.show(src),
-                        tag_ty.name(),
-                        t.name()
-                    );
-                    self.push(Diagnostic::error("E0420", span, msg).with_help("use `as!` to wrap"));
-                    return error_expr(loc);
-                }
-                let conv = if wrapping { Conversion::Wrapping } else { Conversion::Lossless };
-                return ir::Expr { kind: ir::ExprKind::Convert(conv, Box::new(tag)), ty: target_ty, loc };
-            }
-            let name = self.show(src);
-            self.push(
-                Diagnostic::error(
-                    "E0401",
-                    span,
-                    format!("cannot convert `{}` to `{}` with `as`", name, t.name()),
-                )
-                .with_help(
-                    "only enums with a tag type and no payloads convert to integers: `enum E: u8 { ... }`",
-                ),
-            );
-            return error_expr(loc);
+            return self.enum_cast(v, src, eid, t, wrapping, span);
         }
         let lossless = match (src, target_ty) {
             (Ty::Error, _) | (_, Ty::Error) => return error_expr(loc),
@@ -700,28 +660,111 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         } else if lossless {
             Conversion::Lossless
         } else {
-            let help = match (src, target_ty) {
-                (Ty::Float(_), Ty::Int(_)) => {
-                    "use `as!` to truncate toward zero (saturating at the limits, NaN to 0)"
-                }
-                (_, Ty::Float(_)) => "use `as!` to round to the nearest representable value",
-                _ => "use `as!` to truncate or wrap; `as?` (checked) comes with optional types",
-            };
-            self.push(
-                Diagnostic::error(
-                    "E0420",
-                    span,
-                    format!(
-                        "`{}` cannot be converted to `{}` without possible loss",
-                        self.show(v.ty),
-                        target_ty.name()
-                    ),
-                )
-                .with_help(help),
-            );
+            self.lossy_cast(v.ty, src, target_ty, span);
             return error_expr(loc);
         };
         ir::Expr { kind: ir::ExprKind::Convert(conv, Box::new(v)), ty: target_ty, loc }
+    }
+
+    /// An unsuffixed literal operand: takes the target type when nothing
+    /// is lost, otherwise its default type (`i64`, `f64`) first
+    /// ([types.conv]).
+    fn literal_cast(&mut self, v: &ir::Expr, target_ty: Ty, wrapping: bool) -> LitCast {
+        match (self.class_of(v.ty), target_ty) {
+            (Some(Class::Int), Ty::Int(_)) | (Some(Class::Float), Ty::Float(_)) if !wrapping => {
+                self.unify(v.ty, target_ty);
+                return LitCast::Retyped;
+            }
+            (Some(Class::Int), Ty::Float(f)) => {
+                if let ir::ExprKind::Int(i) = &v.kind {
+                    let (i, limit) = (*i, 1i128 << f.mantissa_digits());
+                    if -limit <= i && i <= limit {
+                        self.unify(v.ty, Ty::Int(IntTy::I64));
+                        return LitCast::AsFloat(i as f64);
+                    }
+                }
+                self.unify(v.ty, Ty::Int(IntTy::I64));
+            }
+            (Some(Class::Float), _) => {
+                self.unify(v.ty, Ty::Float(FloatTy::F64));
+            }
+            (Some(_), _) => {
+                self.unify(v.ty, Ty::Int(IntTy::I64));
+            }
+            _ => {}
+        }
+        LitCast::Convert
+    }
+
+    /// A C-like enum (one with a tag type and no payloads) converted to
+    /// an integer through its tag (E0420 if that may lose, E0401 for any
+    /// other enum).
+    fn enum_cast(
+        &mut self,
+        v: ir::Expr,
+        src: Ty,
+        eid: u32,
+        t: IntTy,
+        wrapping: bool,
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
+        if self.c_like(eid) {
+            let e = &self.g.enums[eid as usize];
+            let tag_ty = e.tag_ty;
+            let tags = e.variants.iter().map(|v| v.tag).collect();
+            let tag = ir::Expr { kind: ir::ExprKind::Tag(Box::new(v), tags), ty: Ty::Int(tag_ty), loc };
+            if tag_ty == t {
+                return tag;
+            }
+            if !wrapping && !tag_ty.converts_losslessly_to(t) {
+                let msg = format!(
+                    "the tags of `{}` are `{}`, which cannot be converted to `{}` without possible loss",
+                    self.show(src),
+                    tag_ty.name(),
+                    t.name()
+                );
+                self.push(Diagnostic::error("E0420", span, msg).with_help("use `as!` to wrap"));
+                return error_expr(loc);
+            }
+            let conv = if wrapping { Conversion::Wrapping } else { Conversion::Lossless };
+            return ir::Expr { kind: ir::ExprKind::Convert(conv, Box::new(tag)), ty: Ty::Int(t), loc };
+        }
+        let name = self.show(src);
+        self.push(
+            Diagnostic::error(
+                "E0401",
+                span,
+                format!("cannot convert `{}` to `{}` with `as`", name, t.name()),
+            )
+            .with_help(
+                "only enums with a tag type and no payloads convert to integers: `enum E: u8 { ... }`",
+            ),
+        );
+        error_expr(loc)
+    }
+
+    /// E0420 for a conversion that may lose information without `as!`.
+    fn lossy_cast(&mut self, vty: Ty, src: Ty, target_ty: Ty, span: Span) {
+        let help = match (src, target_ty) {
+            (Ty::Float(_), Ty::Int(_)) => {
+                "use `as!` to truncate toward zero (saturating at the limits, NaN to 0)"
+            }
+            (_, Ty::Float(_)) => "use `as!` to round to the nearest representable value",
+            _ => "use `as!` to truncate or wrap; `as?` (checked) comes with optional types",
+        };
+        self.push(
+            Diagnostic::error(
+                "E0420",
+                span,
+                format!(
+                    "`{}` cannot be converted to `{}` without possible loss",
+                    self.show(vty),
+                    target_ty.name()
+                ),
+            )
+            .with_help(help),
+        );
     }
 
     pub(super) fn if_expr(
