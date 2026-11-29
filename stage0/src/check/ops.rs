@@ -466,23 +466,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     /// Type rules of binary operators ([expr.op], [types.int],
     /// [types.float]). Returns the result type.
-    #[allow(clippy::too_many_lines)] // size debt: split this function
     pub(super) fn binary_types(&mut self, op: BinOp, l: Ty, r: Ty, op_span: Span) -> Ty {
         let (rl, rr) = (self.resolve(l), self.resolve(r));
         let never = |t: Ty| t == Ty::Never;
-        let not_defined = |me: &mut Self, t: Ty| {
-            let mut d = Diagnostic::error(
-                "E0405",
-                op_span,
-                format!("the operator `{}` is not defined for `{}`", op.symbol(), me.show(t)),
-            );
-            let rt = me.resolve(t);
-            if rt == Ty::Bool && matches!(op, BinOp::BitAnd | BinOp::BitOr) {
-                d = d.with_help(format!("use `{}{}` for logical operators", op.symbol(), op.symbol()));
-            }
-            me.push(d);
-            Ty::Error
-        };
         match op {
             BinOp::And | BinOp::Or => {
                 for t in [l, r] {
@@ -497,10 +483,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             BinOp::Shl | BinOp::Shr => {
                 if !self.require(l, Class::Int) {
-                    return not_defined(self, l);
+                    return self.op_not_defined(op, l, op_span);
                 }
                 if !self.require(r, Class::Int) {
-                    return not_defined(self, r);
+                    return self.op_not_defined(op, r, op_span);
                 }
                 if never(rl) || never(rr) {
                     Ty::Never
@@ -530,56 +516,80 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 );
                 Ty::Error
             }
-            _ => {
-                // Both operands have the same type (no implicit promotion).
-                let joined = if never(rl) {
-                    r
-                } else if never(rr) || self.unify(l, r) {
-                    l
-                } else {
-                    let msg = format!(
-                        "mismatched types: `{}` operands are `{}` and `{}`",
-                        op.symbol(),
-                        self.show(l),
-                        self.show(r)
-                    );
-                    self.push(Diagnostic::error("E0401", op_span, msg).with_help(
-                        "convert one operand with `as` (lossless) or `as!` (wrapping or rounding)",
-                    ));
-                    return Ty::Error;
-                };
-                let t = self.resolve(joined);
-                let defined = match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                        self.require(joined, Class::Num)
-                    }
-                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => self.require(joined, Class::Int),
-                    _ => {
-                        matches!(
-                            t,
-                            Ty::Int(_)
-                                | Ty::Float(_)
-                                | Ty::Bool
-                                | Ty::Str
-                                | Ty::String
-                                | Ty::Char
-                                | Ty::Infer(_)
-                                | Ty::Never
-                                | Ty::Error
-                        ) || (matches!(t, Ty::Ptr(_)) && matches!(op, BinOp::Eq | BinOp::Ne))
-                    }
-                };
-                if !defined {
-                    return not_defined(self, joined);
-                }
-                if op.is_comparison() {
-                    Ty::Bool
-                } else if never(rl) && never(rr) {
-                    Ty::Never
-                } else {
-                    joined
-                }
+            _ => self.same_type_operator(op, l, r, op_span),
+        }
+    }
+
+    /// E0405 for `op` on `t`, pointing `bool & bool` at `&&`; returns
+    /// `Error`.
+    fn op_not_defined(&mut self, op: BinOp, t: Ty, op_span: Span) -> Ty {
+        let mut d = Diagnostic::error(
+            "E0405",
+            op_span,
+            format!("the operator `{}` is not defined for `{}`", op.symbol(), self.show(t)),
+        );
+        let rt = self.resolve(t);
+        if rt == Ty::Bool && matches!(op, BinOp::BitAnd | BinOp::BitOr) {
+            d = d.with_help(format!("use `{}{}` for logical operators", op.symbol(), op.symbol()));
+        }
+        self.push(d);
+        Ty::Error
+    }
+
+    /// The operators whose operands share one type (no implicit
+    /// promotion): arithmetic needs numbers, bitwise operators integers,
+    /// and comparisons a primitive, string or (for `==`) pointer type.
+    fn same_type_operator(&mut self, op: BinOp, l: Ty, r: Ty, op_span: Span) -> Ty {
+        let (rl, rr) = (self.resolve(l), self.resolve(r));
+        let never = |t: Ty| t == Ty::Never;
+        // Both operands have the same type (no implicit promotion).
+        let joined = if never(rl) {
+            r
+        } else if never(rr) || self.unify(l, r) {
+            l
+        } else {
+            let msg = format!(
+                "mismatched types: `{}` operands are `{}` and `{}`",
+                op.symbol(),
+                self.show(l),
+                self.show(r)
+            );
+            self.push(
+                Diagnostic::error("E0401", op_span, msg)
+                    .with_help("convert one operand with `as` (lossless) or `as!` (wrapping or rounding)"),
+            );
+            return Ty::Error;
+        };
+        let t = self.resolve(joined);
+        let defined = match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                self.require(joined, Class::Num)
             }
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => self.require(joined, Class::Int),
+            _ => {
+                matches!(
+                    t,
+                    Ty::Int(_)
+                        | Ty::Float(_)
+                        | Ty::Bool
+                        | Ty::Str
+                        | Ty::String
+                        | Ty::Char
+                        | Ty::Infer(_)
+                        | Ty::Never
+                        | Ty::Error
+                ) || (matches!(t, Ty::Ptr(_)) && matches!(op, BinOp::Eq | BinOp::Ne))
+            }
+        };
+        if !defined {
+            return self.op_not_defined(op, joined, op_span);
+        }
+        if op.is_comparison() {
+            Ty::Bool
+        } else if never(rl) && never(rr) {
+            Ty::Never
+        } else {
+            joined
         }
     }
 
