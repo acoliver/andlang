@@ -255,6 +255,18 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_panic_end(const char *file, int
     exit(101);
 }
 
+/* Keep the normal user call site, but expose the library frame on request. */
+static AND_NORETURN AND_COLD AND_UNUSED void and_panic_end_library(
+    const char *file, int line, int col, const char *library, int lib_line, int lib_col
+) {
+    if (line == 0) and_panic_end(library, lib_line, lib_col);
+    const char *trace = getenv("ANDLANG_BACKTRACE");
+    if (trace == NULL || strcmp(trace, "1") != 0) and_panic_end(file, line, col);
+    fprintf(stderr, "\n  at %s:%d:%d\n  in %s:%d:%d\n", file, line, col, library, lib_line, lib_col);
+    fflush(stderr);
+    exit(101);
+}
+
 /* ---- Strings --------------------------------------------------------- */
 
 /* `s.byte_at(i)` ([types.string]). */

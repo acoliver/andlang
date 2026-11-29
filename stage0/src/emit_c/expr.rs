@@ -596,7 +596,18 @@ impl<'a> FnEmitter<'a> {
                 let values = self.buffer_user_parts(values);
                 self.line("and_panic_begin();");
                 self.write_values("AND_STDERR", values);
-                self.line(&format!("and_panic_end({});", self.loc_args(e)));
+                let at = self.loc_args(e);
+                if let Some((file, line, col)) = (self.library_location)(e.loc.span) {
+                    self.line(&format!(
+                        "and_panic_end_library({}, {}, {}, {});",
+                        at,
+                        c_string(file.as_bytes()),
+                        line,
+                        col
+                    ));
+                } else {
+                    self.line(&format!("and_panic_end({});", at));
+                }
                 Val::Never
             }
             _ => unreachable!("`expr` sends only its own kinds to `call_expr`"),

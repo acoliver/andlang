@@ -255,7 +255,7 @@ pub(super) fn extern_decl(p: &Program, f: &Function) -> Option<String> {
 /// The C translation unit for a checked program: the runtime, constants,
 /// types, prototypes, drop glue, lifted closures, function bodies and the
 /// C `main` ([ir] to C).
-pub fn emit(p: &Program) -> String {
+pub fn emit(p: &Program, library_location: &LibraryLocation<'_>) -> String {
     let live = live_fns(p);
     let live_fns = || p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f);
     let mut head = String::new();
@@ -278,7 +278,7 @@ pub fn emit(p: &Program) -> String {
     let mut bodies = String::new();
     for f in live_fns() {
         if f.kind != crate::ir::FnKind::Extern {
-            bodies.push_str(&fn_definition(p, f, &strings, &glue, &lifted));
+            bodies.push_str(&fn_definition(p, f, &strings, &glue, &lifted, library_location));
         }
     }
     let mut lifted = lifted.into_inner();
@@ -338,8 +338,10 @@ fn fn_definition(
     strings: &HashMap<String, usize>,
     glue: &RefCell<Glue>,
     lifted: &RefCell<Lifted>,
+    library_location: &LibraryLocation<'_>,
 ) -> String {
     let mut fe = FnEmitter {
+        library_location,
         prog: p,
         func: f,
         strings,

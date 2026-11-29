@@ -455,7 +455,10 @@ enum Mode {
     User(usize),
 }
 
+pub type LibraryLocation<'a> = dyn Fn(crate::source::Span) -> Option<(&'static str, u32, u32)> + 'a;
+
 struct FnEmitter<'a> {
+    library_location: &'a LibraryLocation<'a>,
     prog: &'a Program,
     func: &'a Function,
     strings: &'a HashMap<String, usize>,

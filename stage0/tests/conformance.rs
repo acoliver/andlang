@@ -126,6 +126,7 @@ fn applies(h: &Headers) -> bool {
 fn check_run(path: &Path, h: &Headers) -> Result<(), String> {
     let out: Output = andlang()
         .args(["run", "--error-format=short", &rel(path), "--"])
+        .env_remove("ANDLANG_BACKTRACE")
         .args(&h.args)
         .output()
         .map_err(|e| e.to_string())?;
@@ -261,6 +262,20 @@ fn conformance() {
     if !failures.is_empty() {
         panic!("\n{}\n", failures.join("\n"));
     }
+}
+
+#[test]
+fn library_panic_source_frame() {
+    let out = andlang()
+        .args(["run", "tests/run/panic/nested_library_caller.and"])
+        .env("ANDLANG_BACKTRACE", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(101));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "panic: key not found in the map\n  at nested_library_caller.and:17:15\n  in std/map.and:196:58\n"
+    );
 }
 
 /// Emitting C twice, from different working directories and paths, gives

@@ -153,7 +153,13 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
         }
     }
     remap_derived(&mut diags, &derived, derive_base);
-    let c_source = program.map(|p| emit_c::emit(&p));
+    let c_source = program.map(|p| {
+        emit_c::emit(&p, &|span| {
+            let (path, text, local) = library_span(span, std_base)?;
+            let (line, col) = SourceFile::new(path, text.into()).line_col(local.start);
+            Some((path, line, col))
+        })
+    });
     Compiled { c_source, diags, std_base: Some(std_base) }
 }
 
