@@ -3,65 +3,17 @@
 use super::*;
 
 impl<'g, 'a> FnChecker<'g, 'a> {
-    #[allow(clippy::cognitive_complexity, clippy::excessive_nesting, clippy::too_many_lines)] // size debt: split this function
+    /// A call `callee(args)`: a special form, a function value, a library
+    /// or user function, a tuple struct, or a built-in ([expr.call]).
     pub(super) fn call(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
-        let loc = self.loc(span);
         if let Some(e) = self.std_generic_call(callee, args, span) {
             return e;
         }
-        match &callee.kind {
-            A::Instantiate { base, args: targs } => {
-                if let A::Name(id) = &base.kind {
-                    if self.lookup(&id.name).is_none() {
-                        if let Some(Item::Fn(f)) = self.g.items.get(&id.name).copied() {
-                            return self.explicit_call(f, targs, args, span);
-                        }
-                    }
-                }
-            }
-            A::Index { base, index } => {
-                if let A::Name(id) = &base.kind {
-                    if self.lookup(&id.name).is_none() {
-                        if let Some(Item::Fn(f)) = self.g.items.get(&id.name).copied() {
-                            return self.explicit_call(f, std::slice::from_ref(index), args, span);
-                        }
-                    }
-                }
-            }
-            A::InferredVariant(name) => return self.inferred_variant(name, Some(args), None, span),
-            A::Name(id) if self.prelude_variant(&id.name).is_some() => {
-                return self.prelude_ctor(id, Some(args), None, span);
-            }
-            A::Field { base, name } => {
-                if let Some(eid) = self.enum_name(base) {
-                    let Ty::Enum(eid) = self.fresh_nominal(Ty::Enum(eid)) else { unreachable!() };
-                    return self.enum_path(eid, name, Some(args), span);
-                }
-            }
-            A::Name(id)
-                if matches!(
-                    id.name.as_str(),
-                    "panic" | "assert" | "assert_eq" | "assert_ne" | "unreachable" | "todo"
-                ) && self.lookup(&id.name).is_none()
-                    && !self.g.items.contains_key(&id.name)
-                    && !self.const_ctx =>
-            {
-                return self.panic_builtin(&id.name, args, span);
-            }
-            _ => {}
+        if let Some(e) = self.special_call(callee, args, span) {
+            return e;
         }
         if self.const_ctx {
-            if let A::Name(id) = &callee.kind {
-                if let Some(Item::Struct(sid)) = self.g.items.get(&id.name).copied() {
-                    return self.tuple_struct(sid, args, span);
-                }
-            }
-            self.err(
-                "E1004",
-                span,
-                "not a constant expression: function calls need `comptime` (not in the core profile)",
-            );
-            return error_expr(loc);
+            return self.const_call(callee, args, span);
         }
         // A local of a function type.
         if let A::Name(id) = &callee.kind {
@@ -94,7 +46,88 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if let (Some(["Self"]), Some(Ty::Struct(sid))) = (path_refs.as_deref(), self.self_ty) {
             return self.tuple_struct(sid, args, span);
         }
-        // Built-ins: plain positional arguments.
+        self.builtin_call(callee, path_refs.as_deref(), item, args, span)
+    }
+
+    /// The function item `base` names, unless a local shadows it.
+    fn fn_named(&self, base: &ast::Expr) -> Option<usize> {
+        let A::Name(id) = &base.kind else { return None };
+        if self.lookup(&id.name).is_some() {
+            return None;
+        }
+        match self.g.items.get(&id.name).copied() {
+            Some(Item::Fn(f)) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// Calls with their own syntax: explicit generic arguments, variant
+    /// constructors, and the panicking built-ins ([err.panic]).
+    fn special_call(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> Option<ir::Expr> {
+        match &callee.kind {
+            A::Instantiate { base, args: targs } => {
+                if let Some(f) = self.fn_named(base) {
+                    return Some(self.explicit_call(f, targs, args, span));
+                }
+            }
+            A::Index { base, index } => {
+                if let Some(f) = self.fn_named(base) {
+                    return Some(self.explicit_call(f, std::slice::from_ref(index), args, span));
+                }
+            }
+            A::InferredVariant(name) => return Some(self.inferred_variant(name, Some(args), None, span)),
+            A::Name(id) if self.prelude_variant(&id.name).is_some() => {
+                return Some(self.prelude_ctor(id, Some(args), None, span));
+            }
+            A::Field { base, name } => {
+                if let Some(eid) = self.enum_name(base) {
+                    let Ty::Enum(eid) = self.fresh_nominal(Ty::Enum(eid)) else { unreachable!() };
+                    return Some(self.enum_path(eid, name, Some(args), span));
+                }
+            }
+            A::Name(id)
+                if matches!(
+                    id.name.as_str(),
+                    "panic" | "assert" | "assert_eq" | "assert_ne" | "unreachable" | "todo"
+                ) && self.lookup(&id.name).is_none()
+                    && !self.g.items.contains_key(&id.name)
+                    && !self.const_ctx =>
+            {
+                return Some(self.panic_builtin(&id.name, args, span));
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// A call in a constant: only a tuple struct constructor (E1004).
+    fn const_call(&mut self, callee: &ast::Expr, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        if let A::Name(id) = &callee.kind {
+            if let Some(Item::Struct(sid)) = self.g.items.get(&id.name).copied() {
+                return self.tuple_struct(sid, args, span);
+            }
+        }
+        self.err(
+            "E1004",
+            span,
+            "not a constant expression: function calls need `comptime` (not in the core profile)",
+        );
+        error_expr(loc)
+    }
+
+    /// The built-in functions (`print`, `println`, `std.process.exit`),
+    /// which take plain positional arguments, and the errors for any other
+    /// callee.
+    fn builtin_call(
+        &mut self,
+        callee: &ast::Expr,
+        path_refs: Option<&[&str]>,
+        item: Option<Item>,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        let loc = self.loc(span);
         for a in args {
             if let Some(l) = &a.label {
                 self.err("E0430", l.span, format!("argument label `{}` does not match a parameter", l.name));
@@ -105,7 +138,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 return error_expr(loc);
             }
         }
-        match path_refs.as_deref() {
+        match path_refs {
             Some([name]) if self.lookup(name).is_some() => {
                 self.err("E0200", callee.span, "calling a local value is not yet supported by stage0");
                 error_expr(loc)
@@ -115,33 +148,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 error_expr(loc)
             }
             Some([name]) if Builtin::from_name(name).is_some() => {
-                let b = Builtin::from_name(name).unwrap();
-                if args.len() != 1 {
-                    self.err(
-                        "E0402",
-                        span,
-                        format!("`{}` takes 1 argument but {} were given", name, args.len()),
-                    );
-                    return error_expr(loc);
-                }
-                match self.format_parts(&args[0].value) {
-                    Some(parts) => ir::Expr { kind: ir::ExprKind::Print(b, parts), ty: Ty::Unit, loc },
-                    None => error_expr(loc),
-                }
+                self.print_call(Builtin::from_name(name).unwrap(), name, args, span)
             }
-            Some(["std", "process", "exit"]) => {
-                if args.len() != 1 {
-                    self.err(
-                        "E0402",
-                        span,
-                        format!("`std.process.exit` takes 1 argument but {} were given", args.len()),
-                    );
-                    return error_expr(loc);
-                }
-                let code = self.expr(&args[0].value);
-                self.coerce(code.ty, Ty::Int(IntTy::I32), args[0].value.span, "expected");
-                ir::Expr { kind: ir::ExprKind::Exit(Box::new(code)), ty: Ty::Never, loc }
-            }
+            Some(["std", "process", "exit"]) => self.exit_call(args, span),
             Some(["std", ..]) => {
                 self.err(
                     "E0200",
@@ -164,6 +173,35 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 error_expr(loc)
             }
         }
+    }
+
+    /// `print(...)` and the other printing built-ins: one format string.
+    fn print_call(&mut self, b: Builtin, name: &str, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        if args.len() != 1 {
+            self.err("E0402", span, format!("`{}` takes 1 argument but {} were given", name, args.len()));
+            return error_expr(loc);
+        }
+        match self.format_parts(&args[0].value) {
+            Some(parts) => ir::Expr { kind: ir::ExprKind::Print(b, parts), ty: Ty::Unit, loc },
+            None => error_expr(loc),
+        }
+    }
+
+    /// `std.process.exit(code)`.
+    fn exit_call(&mut self, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        if args.len() != 1 {
+            self.err(
+                "E0402",
+                span,
+                format!("`std.process.exit` takes 1 argument but {} were given", args.len()),
+            );
+            return error_expr(loc);
+        }
+        let code = self.expr(&args[0].value);
+        self.coerce(code.ty, Ty::Int(IntTy::I32), args[0].value.span, "expected");
+        ir::Expr { kind: ir::ExprKind::Exit(Box::new(code)), ty: Ty::Never, loc }
     }
 
     /// `Meters(3.0)`: construction of a tuple struct ([expr.construct]).

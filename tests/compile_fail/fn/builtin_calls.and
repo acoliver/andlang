@@ -1,0 +1,28 @@
+// spec: expr.call
+// since: v0.07
+// expect-error: E0430 at 20:13
+// expect-error: E0504 at 22:15
+// expect-error: E0401 at 23:5
+// expect-error: E0402 at 24:5
+// expect-error: E0200 at 25:5
+// expect-error: E0200 at 26:5
+// expect-error: E0200 at 27:5
+// no-other-diagnostics
+// Calls that are not of a function: labels or `mut` markers on the
+// arguments of a built-in, a constant called like a function, the wrong
+// number of arguments to `std.process.exit`, an unknown library function,
+// and callees that are not names (stage0).
+const LIMIT: i32 = 3
+
+fn make() -> i32 { 1 }
+
+fn main() {
+    println(text: "a")
+    var s = "b"
+    print(mut s)
+    LIMIT(1)
+    std.process.exit(1, 2)
+    std.no_such.function("x")
+    (make)()
+    [1, 2][0](3)
+}
