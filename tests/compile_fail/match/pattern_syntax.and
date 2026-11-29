@@ -1,0 +1,41 @@
+// spec: pat.forms
+// since: v0.07
+// expect-error: E0203 at 17:18
+// expect-error: E0203 at 26:10
+// expect-error: E0200 at 31:9
+// expect-error: E0200 at 34:9
+// expect-error: E0203 at 37:9
+// no-other-diagnostics
+// Errors in pattern syntax: bare `Self`, a `..=` range without an end, a
+// slice pattern and a `ref` binding (stage0), and a token that cannot
+// start a pattern.
+enum E { A, B }
+
+impl E {
+    fn f(self) -> i32 {
+        match self {
+            Self => 0,
+            _ => 1,
+        }
+    }
+}
+
+fn main() {
+    const n = 3
+    const a = match n {
+        1..= => 1,
+        _ => 0,
+    }
+    const xs = [1, 2]
+    const b = match xs {
+        [x, y] => x,
+    }
+    const c = match n {
+        ref r => r,
+    }
+    const d = match n {
+        + => 0,
+        _ => 1,
+    }
+    println("{a} {b} {c} {d}")
+}

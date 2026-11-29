@@ -59,51 +59,18 @@ impl Parser {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// One alternative of a pattern ([pat.forms]).
     pub(super) fn pattern_alt(&mut self) -> PResult<Pat> {
         let t = self.tok().clone();
         if self.starts_literal() {
-            let lo = self.literal_pat()?;
-            let n = self.tok().clone();
-            if (n.is_punct("..") || n.is_punct("..=")) && !n.nl_before {
-                let inclusive = n.is_punct("..=");
-                self.bump();
-                let hi = if self.starts_literal() { Some(self.literal_pat()?) } else { None };
-                if hi.is_none() && inclusive {
-                    self.error("E0203", n.span, "a `..=` range pattern needs an end");
-                    return Err(());
-                }
-                let span = lo.span.to(self.prev_span());
-                return Ok(Pat::Range { lo, hi, inclusive, span });
-            }
-            return Ok(Pat::Lit(lo));
+            return self.literal_or_range_pat();
         }
         match &t.kind {
             TokenKind::Underscore => {
                 self.bump();
                 Ok(Pat::Wild(t.span))
             }
-            TokenKind::Punct("(") => {
-                self.bump();
-                let mut elems = Vec::new();
-                let mut comma = false;
-                while !self.tok().is_punct(")") {
-                    elems.push(self.pattern()?);
-                    if self.eat_punct(",") {
-                        comma = true;
-                    } else if !self.tok().is_punct(")") {
-                        return self.unexpected("`,` or `)`");
-                    }
-                }
-                let close = self.bump().span;
-                let span = t.span.to(close);
-                match elems.len() {
-                    0 => Ok(Pat::Unit(span)),
-                    1 if comma => self.one_tuple(span),
-                    1 => Ok(elems.pop().unwrap()),
-                    _ => Ok(Pat::Tuple(elems, span)),
-                }
-            }
+            TokenKind::Punct("(") => self.paren_pat(t.span),
             TokenKind::Punct("[") => self.unsupported("slice patterns are"),
             TokenKind::Punct(".") if matches!(self.nth(1).kind, TokenKind::Ident(_)) => {
                 self.bump();
@@ -117,38 +84,85 @@ impl Parser {
                 let name = self.ident("a name")?;
                 self.binding_pat(name, true, t.span)
             }
-            TokenKind::Ident(_) | TokenKind::Kw(Kw::SelfType) => {
-                let mut path = if t.is_kw(Kw::SelfType) {
-                    self.bump();
-                    vec![Ident { name: "Self".into(), span: t.span }]
-                } else {
-                    vec![self.ident("a name")?]
-                };
-                while self.tok().is_punct(".") && matches!(self.nth(1).kind, TokenKind::Ident(_)) {
-                    self.bump();
-                    path.push(self.ident("a name")?);
-                }
-                let n = self.tok().clone();
-                if n.is_punct("(") && !n.nl_before {
-                    let name = path.pop().unwrap();
-                    return self.variant_pat(path, false, name, t.span);
-                }
-                if n.is_punct("{") && !n.nl_before && !self.no_struct {
-                    return self.struct_pat(path, t.span);
-                }
-                if path.len() > 1 {
-                    let name = path.pop().unwrap();
-                    let span = t.span.to(name.span);
-                    return Ok(Pat::Variant { path, dot: false, name, fields: None, rest: false, span });
-                }
-                if path[0].name == "Self" {
-                    return self.unexpected("`.Variant` or `{` after `Self` in a pattern");
-                }
-                let name = path.pop().unwrap();
-                self.binding_pat(name, false, t.span)
-            }
+            TokenKind::Ident(_) | TokenKind::Kw(Kw::SelfType) => self.path_pat(&t),
             _ => self.unexpected("a pattern"),
         }
+    }
+
+    /// A literal, or a range `lo..hi`, `lo..=hi` or `lo..` (a `..=`
+    /// range needs an end).
+    fn literal_or_range_pat(&mut self) -> PResult<Pat> {
+        let lo = self.literal_pat()?;
+        let n = self.tok().clone();
+        if (n.is_punct("..") || n.is_punct("..=")) && !n.nl_before {
+            let inclusive = n.is_punct("..=");
+            self.bump();
+            let hi = if self.starts_literal() { Some(self.literal_pat()?) } else { None };
+            if hi.is_none() && inclusive {
+                self.error("E0203", n.span, "a `..=` range pattern needs an end");
+                return Err(());
+            }
+            let span = lo.span.to(self.prev_span());
+            return Ok(Pat::Range { lo, hi, inclusive, span });
+        }
+        Ok(Pat::Lit(lo))
+    }
+
+    /// `()`, `(p)` or a tuple pattern; `(p,)` is E0203, since a tuple
+    /// has at least two elements ([types.tuple]).
+    fn paren_pat(&mut self, start: Span) -> PResult<Pat> {
+        self.bump();
+        let mut elems = Vec::new();
+        let mut comma = false;
+        while !self.tok().is_punct(")") {
+            elems.push(self.pattern()?);
+            if self.eat_punct(",") {
+                comma = true;
+            } else if !self.tok().is_punct(")") {
+                return self.unexpected("`,` or `)`");
+            }
+        }
+        let close = self.bump().span;
+        let span = start.to(close);
+        match elems.len() {
+            0 => Ok(Pat::Unit(span)),
+            1 if comma => self.one_tuple(span),
+            1 => Ok(elems.pop().unwrap()),
+            _ => Ok(Pat::Tuple(elems, span)),
+        }
+    }
+
+    /// A name, `Type.Variant`, `Self.Variant`, a variant with fields
+    /// (`Some(x)`), or a struct pattern (`Point { x, y }`).
+    fn path_pat(&mut self, t: &Token) -> PResult<Pat> {
+        let mut path = if t.is_kw(Kw::SelfType) {
+            self.bump();
+            vec![Ident { name: "Self".into(), span: t.span }]
+        } else {
+            vec![self.ident("a name")?]
+        };
+        while self.tok().is_punct(".") && matches!(self.nth(1).kind, TokenKind::Ident(_)) {
+            self.bump();
+            path.push(self.ident("a name")?);
+        }
+        let n = self.tok().clone();
+        if n.is_punct("(") && !n.nl_before {
+            let name = path.pop().unwrap();
+            return self.variant_pat(path, false, name, t.span);
+        }
+        if n.is_punct("{") && !n.nl_before && !self.no_struct {
+            return self.struct_pat(path, t.span);
+        }
+        if path.len() > 1 {
+            let name = path.pop().unwrap();
+            let span = t.span.to(name.span);
+            return Ok(Pat::Variant { path, dot: false, name, fields: None, rest: false, span });
+        }
+        if path[0].name == "Self" {
+            return self.unexpected("`.Variant` or `{` after `Self` in a pattern");
+        }
+        let name = path.pop().unwrap();
+        self.binding_pat(name, false, t.span)
     }
 
     /// `name` or `name @ subpattern`, after `var` if `var`.
