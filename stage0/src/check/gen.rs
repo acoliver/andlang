@@ -167,29 +167,11 @@ impl<'a> Globals<'a> {
         }
     }
 
-    /// `Ord`, `PartialEq[T]`: a trait reference.
-    #[allow(clippy::too_many_lines)] // size debt: split this function
+    /// `Ord`, `PartialEq[T]`, `Iterator[Item = T]`: a trait reference
+    /// ([gen.decl], [trait.decl]). The trait's declared parameters come
+    /// first in the bound's arguments, then one per associated type.
     pub(super) fn resolve_bound(&mut self, t: &ast::TypeExpr) -> Option<Bound> {
-        let (path, args, span) = match t {
-            ast::TypeExpr::Path(p, s) => (p, &[][..], *s),
-            ast::TypeExpr::Generic(p, a, s) => (p, &a[..], *s),
-            other => {
-                self.diags.push(Diagnostic::error("E0401", other.span(), "expected a trait"));
-                return None;
-            }
-        };
-        let name = path.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(".");
-        let tid = match self.items.get(&name) {
-            Some(Item::Trait(t)) => *t,
-            Some(_) => {
-                self.diags.push(Diagnostic::error("E0401", span, format!("`{}` is not a trait", name)));
-                return None;
-            }
-            None => {
-                self.diags.push(Diagnostic::error("E0305", span, format!("unknown trait `{}`", name)));
-                return None;
-            }
-        };
+        let (tid, name, args, span) = self.bound_trait(t)?;
         let (positional, named): (Vec<&ast::TypeExpr>, Vec<&ast::TypeExpr>) =
             args.iter().partition(|a| !matches!(a, ast::TypeExpr::Assoc(..)));
         let want = self.traits[tid as usize].declared;
@@ -204,6 +186,57 @@ impl<'a> Globals<'a> {
             return None;
         }
         let mut out: Vec<Ty> = positional.iter().map(|a| self.resolve_type(a, None)).collect();
+        let given = self.given_assoc(tid, &name, &named)?;
+        let (assoc_tys, map) = self.assoc_args(tid, &name, &given, span);
+        out.extend(assoc_tys);
+        // An open associated type has the bounds the trait declares for it.
+        let assoc = self.traits[tid as usize].assoc.clone();
+        for (k, (_, ap)) in assoc.iter().enumerate() {
+            if let Ty::Param(h) = out[want + k] {
+                if given[k].is_none() && self.hidden.contains(&h) {
+                    let bs: Vec<Bound> = self.params[*ap as usize].bounds.clone();
+                    let bs = bs
+                        .into_iter()
+                        .map(|b| Bound {
+                            trait_id: b.trait_id,
+                            args: b.args.iter().map(|&x| self.subst(x, &map)).collect(),
+                        })
+                        .collect();
+                    self.params[h as usize].bounds = bs;
+                }
+            }
+        }
+        Some(Bound { trait_id: tid, args: out })
+    }
+
+    /// The trait a bound names, with its name, written arguments and span
+    /// (E0401 if it is not a trait, E0305 if unknown).
+    fn bound_trait<'t>(&mut self, t: &'t ast::TypeExpr) -> Option<(u32, String, &'t [ast::TypeExpr], Span)> {
+        let (path, args, span) = match t {
+            ast::TypeExpr::Path(p, s) => (p, &[][..], *s),
+            ast::TypeExpr::Generic(p, a, s) => (p, &a[..], *s),
+            other => {
+                self.diags.push(Diagnostic::error("E0401", other.span(), "expected a trait"));
+                return None;
+            }
+        };
+        let name = path.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(".");
+        match self.items.get(&name) {
+            Some(Item::Trait(t)) => Some((*t, name, args, span)),
+            Some(_) => {
+                self.diags.push(Diagnostic::error("E0401", span, format!("`{}` is not a trait", name)));
+                None
+            }
+            None => {
+                self.diags.push(Diagnostic::error("E0305", span, format!("unknown trait `{}`", name)));
+                None
+            }
+        }
+    }
+
+    /// The associated types a bound fixes (`Item = T`), in the trait's
+    /// order (E0305 for one the trait does not declare).
+    fn given_assoc(&mut self, tid: u32, name: &str, named: &[&ast::TypeExpr]) -> Option<Vec<Option<Ty>>> {
         let assoc = self.traits[tid as usize].assoc.clone();
         let mut given: Vec<Option<Ty>> = vec![None; assoc.len()];
         for a in named {
@@ -217,7 +250,22 @@ impl<'a> Globals<'a> {
                 }
             }
         }
-        // Open associated types: parameters of the bounded item.
+        Some(given)
+    }
+
+    /// The bound's associated-type arguments: the given ones, or for an
+    /// open one a new hidden parameter of the bounded function (E0200
+    /// where stage0 does not allow it to stay open). Also the map from
+    /// the trait's associated-type parameters to them.
+    fn assoc_args(
+        &mut self,
+        tid: u32,
+        name: &str,
+        given: &[Option<Ty>],
+        span: Span,
+    ) -> (Vec<Ty>, Vec<(u32, Ty)>) {
+        let assoc = self.traits[tid as usize].assoc.clone();
+        let mut tys = Vec::new();
         let mut map: Vec<(u32, Ty)> = Vec::new();
         for (k, (an, ap)) in assoc.iter().enumerate() {
             let t = match given[k] {
@@ -244,25 +292,9 @@ impl<'a> Globals<'a> {
                 }
             };
             map.push((*ap, t));
-            out.push(t);
+            tys.push(t);
         }
-        // An open associated type has the bounds the trait declares for it.
-        for (k, (_, ap)) in assoc.iter().enumerate() {
-            if let Ty::Param(h) = out[want + k] {
-                if given[k].is_none() && self.hidden.contains(&h) {
-                    let bs: Vec<Bound> = self.params[*ap as usize].bounds.clone();
-                    let bs = bs
-                        .into_iter()
-                        .map(|b| Bound {
-                            trait_id: b.trait_id,
-                            args: b.args.iter().map(|&x| self.subst(x, &map)).collect(),
-                        })
-                        .collect();
-                    self.params[h as usize].bounds = bs;
-                }
-            }
-        }
-        Some(Bound { trait_id: tid, args: out })
+        (tys, map)
     }
 
     /// The type arguments of `t`'s implementation of trait `b`, matching

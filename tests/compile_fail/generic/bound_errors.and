@@ -1,0 +1,24 @@
+// spec: gen.decl, trait.decl
+// since: v0.07
+// expect-error: E0401 at 14:9
+// expect-error: E0401 at 16:9
+// expect-error: E0305 at 18:9
+// expect-error: E0402 at 20:9
+// expect-error: E0200 at 22:16
+// no-other-diagnostics
+// Errors in trait bounds: a type that is not a path, a struct, an unknown
+// name, the wrong number of type arguments, and an associated type left
+// open on a struct (stage0 needs it given: `Iterator[Item = T]`).
+struct Point { x: i32 }
+
+fn a[T: (i32, i32)](x: T) {}
+
+fn b[T: Point](x: T) {}
+
+fn c[T: Nope](x: T) {}
+
+fn d[T: Ord[i32]](x: T) {}
+
+struct Wrap[I: Iterator] { it: I }
+
+fn main() {}
