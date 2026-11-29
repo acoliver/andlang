@@ -1,0 +1,17 @@
+// spec: own.excl, expr.method, types.slice
+// since: v0.07
+// expect-error: E0601 at 16:5
+// no-other-diagnostics
+// A slice retains its borrow during the call; a computed length does not.
+struct Data { values: [i64; 2] }
+impl Data {
+    fn overwrite(mut self, values: [i64]) { self.values[0] = values[1] }
+    fn set(mut self, n: usize) { self.values[0] = n as! i64 }
+}
+fn main() {
+    var a = Data { values: [1, 2] }
+    const b = Data { values: [3, 4] }
+    a.overwrite(b.values[..])
+    a.set(a.values[..].len())
+    a.overwrite(a.values[..])
+}
