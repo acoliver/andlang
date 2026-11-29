@@ -1,8 +1,8 @@
 // spec: ct.const, expr.range, expr.jump
 // since: v0.07
 // expect-error: E1004 at 11:5
+// expect-error: E0200 at 15:15
 // expect-error: E0200 at 16:15
-// expect-error: E0200 at 17:15
 // no-other-diagnostics
 // Expression forms stage0 rejects: `return` in a constant (E1004), an
 // unsupported `std` item used as a value, and a range outside `for` and
@@ -10,7 +10,6 @@
 const K: i64 = {
     return 1
 }
-
 
 fn main() {
     const s = std.no_such_item
