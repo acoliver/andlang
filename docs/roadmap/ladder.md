@@ -253,8 +253,11 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
 - An associated type left open in a function's own bounds (`I: Iterator`,
   then `I.Item`) works; bounds on structs, enums and impls must fix
   their associated types (E0200).
-- The law of exclusivity ([own.excl]) is still not diagnosed, as planned
-  for v0.2 ([own.staging]). That covers a variable read or assigned while
+- Stage0 checks direct argument overlap within a call ([own.excl]),
+  including indexed borrows of the same collection, even when the
+  arguments select different fields after the index. Full live-borrow
+  checking remains planned for v0.2 ([own.staging]). This includes a
+  variable read or assigned while
   a closure that mutates it is bound, which is memory-safe (captures
   point at the variables' storage), and a collection grown while a borrow
   of one of its elements is live, which is not: when a `List`

@@ -1,0 +1,14 @@
+// spec: own.excl, expr.index
+// since: v0.07
+// expect-error: E0601 at 13:14
+// no-other-diagnostics
+// Disjoint collections can be borrowed separately, but an indexed borrow
+// covers the collection even when the argument selects a field.
+struct Item { a: i64, b: i64 }
+struct Pair { left: [Item; 1], right: [Item; 1] }
+fn both(mut x: i64, mut y: i64) {}
+fn main() {
+    var p = Pair { left: [Item { a: 1, b: 2 }], right: [Item { a: 3, b: 4 }] }
+    both(mut p.left[0].a, mut p.right[0].b)
+    both(mut p.left[0].a, mut p.left[0].b)
+}

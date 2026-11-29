@@ -203,12 +203,21 @@ pub fn place_of(e: &Expr) -> Option<Place> {
 }
 
 impl Place {
-    /// Whether two places overlap (one is a prefix of the other).
+    /// Whether two places overlap for exclusivity ([own.excl]). A borrow
+    /// through an index covers the collection, even if it selects a field.
     pub fn overlaps(&self, other: &Place) -> bool {
-        self.root == other.root && {
-            let n = self.path.len().min(other.path.len());
-            self.path[..n] == other.path[..n]
+        if self.root != other.root {
+            return false;
         }
+        for (a, b) in self.path.iter().zip(&other.path) {
+            if a != b {
+                return false;
+            }
+            if matches!(a, Proj::Index(..)) {
+                break;
+            }
+        }
+        true
     }
 }
 
