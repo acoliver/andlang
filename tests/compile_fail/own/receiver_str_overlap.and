@@ -1,0 +1,19 @@
+// spec: own.excl, expr.method, types.string
+// since: v0.07
+// expect-error: E0601 at 17:5
+// expect-error: E0601 at 18:5
+// no-other-diagnostics
+// A string view retains its borrow; a length computed from it does not.
+struct Text { value: String }
+impl Text {
+    fn append(mut self, suffix: str) { self.value.push_str(suffix) }
+    fn resize(mut self, n: usize) { self.value.truncate(n) }
+}
+fn main() {
+    var a = Text { value: String.from("hello") }
+    const b = Text { value: String.from(" world") }
+    a.append(b.value)
+    a.resize(a.value.as_str().len())
+    a.append(a.value)
+    a.append(a.value.as_str()[..])
+}

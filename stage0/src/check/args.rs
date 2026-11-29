@@ -261,18 +261,27 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     /// A view carries its borrow into the call, even when the view is Copy.
     fn borrow_overlaps(&self, v: &ir::Expr, place: &ir::Place) -> bool {
-        match &v.kind {
-            ir::ExprKind::AddrOf(p, _) => p.overlaps(place),
-            ir::ExprKind::Slice { base, .. } => Self::slice_borrows(base, place),
-            _ => !self.g.is_copy(self.resolve(v.ty)) && ir::place_of(v).is_some_and(|p| p.overlaps(place)),
+        if let ir::ExprKind::AddrOf(p, _) = &v.kind {
+            return p.overlaps(place);
         }
+        if let Some(mut source) = Self::view_base(v) {
+            while let Some(base) = Self::view_base(source) {
+                source = base;
+            }
+            return ir::place_of(source).is_some_and(|p| p.overlaps(place));
+        }
+        !self.g.is_copy(self.resolve(v.ty)) && ir::place_of(v).is_some_and(|p| p.overlaps(place))
     }
 
-    fn slice_borrows(mut base: &ir::Expr, place: &ir::Place) -> bool {
-        while let ir::ExprKind::Slice { base: inner, .. } = &base.kind {
-            base = inner;
+    fn view_base(v: &ir::Expr) -> Option<&ir::Expr> {
+        match &v.kind {
+            ir::ExprKind::Slice { base, .. } => Some(base),
+            ir::ExprKind::Intrinsic(ir::Intrinsic::StringAsStr, args) => {
+                let [CallArg::Borrow(base)] = args.as_slice() else { unreachable!("string view receiver") };
+                Some(base)
+            }
+            _ => None,
         }
-        ir::place_of(base).is_some_and(|p| p.overlaps(place))
     }
 
     /// A closure argument that assigns or mutably borrows what it captures
