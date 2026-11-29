@@ -6,13 +6,12 @@
 //!
 //! - every source file stays under `FILE_LIMIT` lines, except the files in
 //!   `OVERSIZED`, which may only shrink;
-//! - the number of `#[allow(...)]` exemptions from the clippy limits may
-//!   only go down;
+//! - no code is exempted from the clippy limits with `#[allow(...)]`;
 //! - functions in the Andlang standard library stay under `AND_FN_LIMIT`
 //!   lines (there is no Andlang linter yet).
 //!
-//! Both ratchets fail when a file or the exemption count drops below its
-//! recorded value, so that the improvement is locked in by lowering it.
+//! The `OVERSIZED` ratchet fails when a file drops below its recorded
+//! size, so that the improvement is locked in by lowering it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,9 +22,6 @@ const AND_FN_LIMIT: usize = 60;
 /// Files over `FILE_LIMIT`, with the most lines each may have. Lower the
 /// number when a file shrinks; remove the entry once it is under the limit.
 const OVERSIZED: &[(&str, usize)] = &[];
-
-/// Functions exempted from the clippy size and complexity limits.
-const SIZE_EXEMPTIONS: usize = 1;
 
 const SIZE_LINTS: &[&str] = &["too_many_lines", "cognitive_complexity", "excessive_nesting"];
 
@@ -89,21 +85,21 @@ fn file_sizes() {
 }
 
 #[test]
-fn size_exemptions_only_decrease() {
-    let mut count = 0;
+fn no_size_exemptions() {
+    let mut found = Vec::new();
     for path in sources().iter().filter(|p| p.extension().is_some_and(|e| e == "rs")) {
-        for line in fs::read_to_string(path).unwrap().lines() {
+        for (i, line) in fs::read_to_string(path).unwrap().lines().enumerate() {
             let t = line.trim_start();
             if t.starts_with("#[allow(") && SIZE_LINTS.iter().any(|l| t.contains(&format!("clippy::{l}"))) {
-                count += 1;
+                found.push(format!("{}:{}", rel(path), i + 1));
             }
         }
     }
     assert!(
-        count <= SIZE_EXEMPTIONS,
-        "{count} functions are exempt from the clippy size limits, more than {SIZE_EXEMPTIONS}: split the new code instead"
+        found.is_empty(),
+        "the clippy size limits may not be exempted; split the code instead:\n{}",
+        found.join("\n")
     );
-    assert!(count == SIZE_EXEMPTIONS, "{count} size exemptions remain: lower SIZE_EXEMPTIONS to {count}");
 }
 
 /// The change in brace depth over a line, and whether it opens a brace.

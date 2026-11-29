@@ -17,7 +17,6 @@ fn variant_struct(p: &Program, var: &crate::ir::VariantDef, v: u32, out: &mut St
 /// definition after the types it contains by value (source order
 /// otherwise, so the output is deterministic). Boxes and slices hold
 /// pointers, which need only the forward declaration.
-#[allow(clippy::too_many_lines)] // size debt: split this function
 pub(super) fn emit_types(p: &Program, out: &mut String) {
     let mut all = Vec::new();
     all.extend((0..p.structs.len()).map(|s| Ty::Struct(s as u32)));
@@ -31,86 +30,93 @@ pub(super) fn emit_types(p: &Program, out: &mut String) {
         let ct = c_type(p, t).unwrap();
         let _ = writeln!(out, "typedef struct {} {};", ct, ct);
     }
-    fn visit(p: &Program, t: Ty, done: &mut Vec<Ty>, out: &mut String) {
-        if done.contains(&t) || !is_aggregate(p, t) {
-            return;
-        }
-        done.push(t);
-        let ct = c_type(p, t).unwrap();
-        match t {
-            // A function value: code taking the environment first, and the
-            // environment ([abi.closure]).
-            Ty::Fn(f) => {
-                let (ret, params) = fn_c_parts(p, &p.fn_types[f as usize], None);
-                let mut ps = vec!["void *".to_string()];
-                ps.extend(params);
-                let _ = writeln!(out, "struct {} {{ {} (*code)({}); void *env; }};", ct, ret, ps.join(", "));
-            }
-            Ty::Enum(e) => {
-                let def = &p.enums[e as usize];
-                for v in &def.variants {
-                    for f in &v.fields {
-                        visit(p, f.ty, done, out);
-                    }
-                }
-                // A tagged union: the tag, and a struct per variant with a
-                // payload ([items.enum]).
-                let _ = writeln!(out, "struct {} {{", ct);
-                let _ = writeln!(out, "    {} tag;", tag_c_type(p, e));
-                let payloads: Vec<u32> =
-                    (0..def.variants.len() as u32).filter(|&v| has_payload(p, e, v)).collect();
-                if !payloads.is_empty() {
-                    out.push_str("    union {\n");
-                    for v in payloads {
-                        variant_struct(p, &def.variants[v as usize], v, out);
-                    }
-                    out.push_str("    } u;\n");
-                }
-                out.push_str("};\n");
-            }
-            Ty::Array(a) => {
-                let (et, n) = p.arrays[a as usize];
-                visit(p, et, done, out);
-                // C has no zero-length arrays.
-                let _ = writeln!(out, "struct {} {{ {} a[{}]; }};", ct, c_type(p, et).unwrap(), n.max(1));
-            }
-            Ty::Slice(s) => {
-                let et = c_type(p, p.slices[s as usize]).unwrap();
-                let _ = writeln!(out, "struct {} {{ {} *ptr; size_t len; }};", ct, et);
-            }
-            _ => {
-                let n = match t {
-                    Ty::Struct(s) => p.structs[s as usize].fields.len(),
-                    Ty::Tuple(id) => p.tuples[id as usize].len(),
-                    _ => unreachable!(),
-                };
-                for i in 0..n {
-                    visit(p, p.field_ty(t, i as u32), done, out);
-                }
-                let _ = writeln!(out, "struct {} {{", ct);
-                let mut any = false;
-                for i in 0..n {
-                    let ft = p.field_ty(t, i as u32);
-                    if let Some(fc) = c_type(p, ft) {
-                        let _ = writeln!(out, "    {} {};", fc, field_c_name(p, t, i as u32));
-                        any = true;
-                    }
-                }
-                if !any {
-                    // C has no empty structs.
-                    out.push_str("    char unused;\n");
-                }
-                out.push_str("};\n");
-            }
-        }
-    }
     let mut done = Vec::new();
     for t in all {
-        visit(p, t, &mut done, out);
+        type_def(p, t, &mut done, out);
     }
     if !done.is_empty() {
         out.push('\n');
     }
+}
+
+/// The definition of aggregate `t`, after those of the types it holds by
+/// value; `done` lists the types already defined.
+fn type_def(p: &Program, t: Ty, done: &mut Vec<Ty>, out: &mut String) {
+    if done.contains(&t) || !is_aggregate(p, t) {
+        return;
+    }
+    done.push(t);
+    let ct = c_type(p, t).unwrap();
+    match t {
+        // A function value: code taking the environment first, and the
+        // environment ([abi.closure]).
+        Ty::Fn(f) => {
+            let (ret, params) = fn_c_parts(p, &p.fn_types[f as usize], None);
+            let mut ps = vec!["void *".to_string()];
+            ps.extend(params);
+            let _ = writeln!(out, "struct {} {{ {} (*code)({}); void *env; }};", ct, ret, ps.join(", "));
+        }
+        Ty::Enum(e) => enum_def(p, e, &ct, done, out),
+        Ty::Array(a) => {
+            let (et, n) = p.arrays[a as usize];
+            type_def(p, et, done, out);
+            // C has no zero-length arrays.
+            let _ = writeln!(out, "struct {} {{ {} a[{}]; }};", ct, c_type(p, et).unwrap(), n.max(1));
+        }
+        Ty::Slice(s) => {
+            let et = c_type(p, p.slices[s as usize]).unwrap();
+            let _ = writeln!(out, "struct {} {{ {} *ptr; size_t len; }};", ct, et);
+        }
+        _ => fields_def(p, t, &ct, done, out),
+    }
+}
+
+/// An enum as a tagged union: the tag, and a struct per variant with a
+/// payload ([items.enum]).
+fn enum_def(p: &Program, e: u32, ct: &str, done: &mut Vec<Ty>, out: &mut String) {
+    let def = &p.enums[e as usize];
+    for v in &def.variants {
+        for f in &v.fields {
+            type_def(p, f.ty, done, out);
+        }
+    }
+    let _ = writeln!(out, "struct {} {{", ct);
+    let _ = writeln!(out, "    {} tag;", tag_c_type(p, e));
+    let payloads: Vec<u32> = (0..def.variants.len() as u32).filter(|&v| has_payload(p, e, v)).collect();
+    if !payloads.is_empty() {
+        out.push_str("    union {\n");
+        for v in payloads {
+            variant_struct(p, &def.variants[v as usize], v, out);
+        }
+        out.push_str("    } u;\n");
+    }
+    out.push_str("};\n");
+}
+
+/// A struct or tuple: its fields that have storage, or one placeholder
+/// byte, since C has no empty structs.
+fn fields_def(p: &Program, t: Ty, ct: &str, done: &mut Vec<Ty>, out: &mut String) {
+    let n = match t {
+        Ty::Struct(s) => p.structs[s as usize].fields.len(),
+        Ty::Tuple(id) => p.tuples[id as usize].len(),
+        other => unreachable!("`type_def` sends only structs and tuples here, not {:?}", other),
+    };
+    for i in 0..n {
+        type_def(p, p.field_ty(t, i as u32), done, out);
+    }
+    let _ = writeln!(out, "struct {} {{", ct);
+    let mut any = false;
+    for i in 0..n {
+        let ft = p.field_ty(t, i as u32);
+        if let Some(fc) = c_type(p, ft) {
+            let _ = writeln!(out, "    {} {};", fc, field_c_name(p, t, i as u32));
+            any = true;
+        }
+    }
+    if !any {
+        out.push_str("    char unused;\n");
+    }
+    out.push_str("};\n");
 }
 
 /// The body of the drop function of `t` ([own.drop]): the `Drop`

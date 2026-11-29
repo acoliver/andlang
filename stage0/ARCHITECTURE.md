@@ -58,8 +58,8 @@ cc → executable    (driver.rs runs the phases, the C compiler and the cache)
 5. **Small units.** Clippy enforces a function length limit of 80 lines,
    cognitive complexity 25 and nesting depth 5 (`clippy.toml`).
    `tests/size_limits.rs` enforces 1,000 lines per file, and 60 lines per
-   function in `std/*.and`. Existing violations are recorded debt. They
-   may only shrink, and new code may not add to them.
+   function in `std/*.and`. There are no exemptions: no `#[allow]` of
+   the size lints and no oversized files, and the test keeps it so.
 6. **Verified by references.** Behaviour is pinned by the conformance
    suite (`tests/`), whose expected outputs come from independent programs
    (Rust, C, Python), never from stage0's own output. Every change keeps
