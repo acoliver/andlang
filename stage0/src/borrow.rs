@@ -558,13 +558,14 @@ impl Analyzer<'_> {
         self.borrows_owner(view, owner).then_some(view)
     }
 
-    // Fields and fixed-array elements stay inside the aliased storage.
-    // A dereference or indexing a view can reach other storage instead.
     fn inline_alias_root(&self, p: &Place) -> Option<LocalId> {
+        self.inline_local_root(p).filter(|&id| self.alias[id])
+    }
+
+    // Fields and fixed-array elements stay inside the root storage.
+    // A dereference or indexing a view can reach other storage instead.
+    fn inline_local_root(&self, p: &Place) -> Option<LocalId> {
         let Root::Local(id) = p.root else { return None };
-        if !self.alias[id] {
-            return None;
-        }
         let mut ty = self.f.locals[id].ty;
         for projection in &p.path {
             match projection {

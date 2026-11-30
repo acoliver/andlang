@@ -226,9 +226,7 @@ impl Analyzer<'_> {
         let LoopHead::Finite { var, source: Some(src), .. } = kind else { return None };
         let origins = match src {
             IterSrc::Elems(p, _) => {
-                let Root::Local(id) = p.root else { return None };
-                // Projections and aliases can reach other storage.
-                if !p.path.is_empty() || self.alias[id] {
+                if self.alias[self.inline_local_root(p)?] {
                     return None;
                 }
                 self.origins[var].clone()

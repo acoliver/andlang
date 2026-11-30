@@ -1,0 +1,25 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// expect-error: E0601 at 12:19
+// no-other-diagnostics
+struct Rows { cells: [[i64; 2]; 2], count: i64 }
+fn touch(mut rows: Rows) { rows.count += 1; }
+
+fn next_step(i: usize) {
+    var rows = Rows { cells: [[1, 2], [3, 4]], count: 0 }
+    for cell in rows.cells[i] {
+        rows.count += 1
+        touch(mut rows)
+        continue
+    }
+}
+
+fn final_step(i: usize) {
+    var rows = Rows { cells: [[1, 2], [3, 4]], count: 0 }
+    for cell in rows.cells[i] {
+        touch(mut rows)
+        break
+    }
+}
+
+fn main() {}
