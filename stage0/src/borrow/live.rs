@@ -294,7 +294,8 @@ impl Analyzer<'_> {
             let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
             view = base;
         }
-        self.scan_direct_borrow(usage, place, Some(source), live);
+        let slice = matches!(source.kind, ExprKind::Slice { .. }).then_some(source);
+        self.scan_direct_borrow(usage, place, slice, live);
     }
 
     fn direct_slice_chain<'b>(&self, mut view: &'b Expr) -> Option<(LocalId, Cow<'b, Place>, &'b Expr)> {
@@ -305,13 +306,17 @@ impl Analyzer<'_> {
             }
             view = base;
         }
+        if matches!(view.kind, ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, _)) {
+            let (owner, place) = self.direct_borrow_source(view)?;
+            return Some((owner, place, view));
+        }
         None
     }
 
     fn scan_local_subview(&mut self, view: &Expr, base: &Expr, live: &mut LiveSet) {
         let Some(id) = self.subview_local(view) else {
             if let Some((owner, place, source)) = self.direct_slice_chain(view) {
-                // The source slice has captured its pointer before the subview bounds.
+                // The source view has captured its pointer before the subview bounds.
                 let slot = self.capture_slots;
                 let usage = if view.ty == Ty::Str {
                     LiveUse::StringSlice { slot, owner }
