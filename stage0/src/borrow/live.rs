@@ -661,7 +661,15 @@ impl Analyzer<'_> {
         if let ExprKind::AddrOf(place, _) = &value.kind {
             return self.definite_alias(place);
         }
+        self.retained_view_base(value)
+    }
+
+    fn retained_view_base(&self, value: &Expr) -> Option<LocalId> {
         let id = match (&value.kind, value.ty) {
+            (ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args), _) => {
+                let [CallArg::Borrow(base)] = args.as_slice() else { return None };
+                return self.stable_ref_projection(&place_of(base)?);
+            }
             (ExprKind::Local(id), ty) if !matches!(ty, Ty::Fn(_)) && self.scoped(ty) => *id,
             (ExprKind::Move(place), ty) if place.path.is_empty() && self.scoped(ty) => {
                 let Root::Local(id) = place.root else { return None };
@@ -683,8 +691,7 @@ impl Analyzer<'_> {
             }
             view = base;
         }
-        let ExprKind::Local(id) = view.kind else { return None };
-        (self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
+        self.retained_view_base(view)
     }
 
     fn scan_live_match(&mut self, scrutinee: &Expr, arms: &[crate::ir::Arm], live: &mut LiveSet) {
