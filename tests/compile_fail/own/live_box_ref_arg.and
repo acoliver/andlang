@@ -1,0 +1,27 @@
+// spec: own.excl, own.ref, mem.box, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:27
+// no-other-diagnostics
+struct Item { n: i64 }
+fn replace(mut b: Box[Item]) -> usize { b = Box.new(Item { n: 2 }); 0 }
+fn show(r: ref i64, n: usize) { println("{r} {n}"); }
+fn show_after(n: usize, r: ref i64) { show(r, n); }
+
+fn replacement_after_borrow() {
+    var b = Box.new(Item { n: 1 })
+    show(b.n, replace(mut b))
+}
+
+fn replacement_before_borrow() {
+    var b = Box.new(Item { n: 1 })
+    show_after(replace(mut b), b.n)
+    replace(mut b);
+}
+
+fn separate_storage() {
+    var b = Box.new(Item { n: 1 })
+    const other = Box.new(Item { n: 3 })
+    show(other.n, replace(mut b))
+}
+
+fn main() {}
