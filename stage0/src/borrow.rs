@@ -605,7 +605,7 @@ impl Analyzer<'_> {
 
     fn retained_view_binding(&self, arg: &CallArg) -> Option<LocalId> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
-        if let (ExprKind::Slice { .. }, Ty::Slice(_)) = (&value.kind, value.ty) {
+        if matches!(value.kind, ExprKind::Slice { .. }) {
             return self.subview_local(value);
         }
         if let Some(slice) = self.stable_slice_base(value) {

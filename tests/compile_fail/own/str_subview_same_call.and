@@ -1,0 +1,34 @@
+// spec: own.excl, own.ref, expr.call, types.string
+// since: v0.07
+// expect-error: E0601 at 11:16
+// expect-error: E0601 at 17:16
+// no-other-diagnostics
+fn append(mut text: String, suffix: str) { text.push_str(suffix); }
+
+fn through_view() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    append(mut text, view[1..])
+}
+
+fn through_reference() {
+    var text = String.from("hello")
+    const source: ref String = text
+    append(mut text, source.as_str()[1..][1..])
+}
+
+fn separate_storage() {
+    var text = String.from("hello")
+    const other = String.from("world")
+    const view = other.as_str()
+    append(mut text, view[1..])
+}
+
+fn store(mut text: String, n: usize) { println("{text} {n}"); }
+fn scalar_read() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    store(mut text, view[1..].len())
+}
+
+fn main() {}
