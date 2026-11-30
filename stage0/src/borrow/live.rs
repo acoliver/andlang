@@ -178,6 +178,10 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
+            ExprKind::Repeat(value, _) if scalar(value.ty) => {
+                // The operand runs once, even for an empty array.
+                self.scan_live_result(value, live);
+            }
             ExprKind::Tuple(values) | ExprKind::Array(values) if values.iter().all(|v| scalar(v.ty)) => {
                 self.scan_scalar_values(values.iter().rev(), live);
             }

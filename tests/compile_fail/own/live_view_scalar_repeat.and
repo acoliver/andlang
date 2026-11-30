@@ -1,0 +1,19 @@
+// spec: own.excl, expr.order, types.array
+// since: v0.07
+// expect-error: E0601 at 10:32
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+
+fn empty_repeat() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const values = [append(mut text) + view.len(); 0]
+}
+
+fn last_read_first() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const values = [view.len() + append(mut text); 2]
+}
+
+fn main() {}
