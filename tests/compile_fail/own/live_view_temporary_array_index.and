@@ -1,0 +1,21 @@
+// spec: own.excl, expr.order, expr.index
+// since: v0.07
+// expect-error: E0601 at 10:30
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+
+fn read_in_index() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const item = [append(mut text), 1][view.len() % 2]
+    println("{item}")
+}
+
+fn read_in_base() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const item = [view.len(), 1][append(mut text)]
+    println("{item}")
+}
+
+fn main() {}

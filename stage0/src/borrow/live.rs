@@ -194,10 +194,17 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
-            ExprKind::Index(..) => {
-                if let Some(place) = place_of(e).filter(|p| self.storage_root(p, false).is_some()) {
-                    live.extend(self.definite_alias(&place).map(LiveUse::Local));
-                    self.scan_live_indices(&place, live);
+            ExprKind::Index(base, index) => {
+                let place = place_of(e);
+                if let Some(place) = place.as_ref().filter(|p| self.storage_root(p, false).is_some()) {
+                    live.extend(self.definite_alias(place).map(LiveUse::Local));
+                    self.scan_live_indices(place, live);
+                } else if place.is_none() && matches!(base.ty, Ty::Array(_)) && scalar(e.ty) {
+                    // The temporary stores only scalars, not borrowed views.
+                    self.scan_live_result(index, live);
+                    if !self.reported {
+                        self.scan_live_result(base, live);
+                    }
                 } else {
                     self.scan_linear_result(e, live);
                 }
