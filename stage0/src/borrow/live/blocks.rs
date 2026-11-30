@@ -94,24 +94,32 @@ impl Analyzer<'_> {
     }
 
     fn scan_statement_exits(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
-        let (stmts, jump, operand) = match block_end(body)
-            .and_then(|(prefix, end)| cleanup_jump(end).map(|(jump, operand)| (prefix, jump, operand)))
-        {
-            Some((prefix, jump, operand)) => (prefix, Some(jump), operand),
-            None => (&body.stmts[..], None, body.tail.as_deref()),
-        };
+        let (stmts, terminal, jump, operand) = block_end(body)
+            .and_then(|(prefix, end)| {
+                if let Some((jump, operand)) = cleanup_jump(end) {
+                    Some((prefix, None, Some(jump), operand))
+                } else {
+                    let exit = self.statement_exit(prefix, prefix.len(), end, true)?;
+                    Some((prefix, Some(exit), None, None))
+                }
+            })
+            .unwrap_or((&body.stmts, None, None, body.tail.as_deref()));
         if !operand.is_none_or(normal) {
             return None;
         }
         let exits = self.statement_exits(stmts)?;
-        if exits.len() < if jump.is_some() { 1 } else { 2 } {
+        if exits.len() < if jump.is_some() || terminal.is_some() { 1 } else { 2 } {
             return None;
         }
         let result = self.cleanup_result(operand)?;
-        if let Some(jump) = jump {
-            self.seed_cleanup_jump(jump, live);
+        if let Some(exit) = terminal {
+            self.scan_statement_exit(exit, live);
+        } else {
+            if let Some(jump) = jump {
+                self.seed_cleanup_jump(jump, live);
+            }
+            self.scan_result_and_cleanup(result, [stmts], live);
         }
-        self.scan_result_and_cleanup(result, [stmts], live);
         let mut end = stmts.len();
         for exit in exits.into_iter().rev() {
             self.scan_statements(&stmts[exit.index + 1..end], true, live);
@@ -131,7 +139,8 @@ impl Analyzer<'_> {
         // Validate each prefix before using it as an enclosing cleanup scope.
         for (index, stmt) in stmts.iter().enumerate() {
             if !falls_through(std::slice::from_ref(stmt), None) {
-                exits.push(self.statement_exit(&stmts[..index], index, stmt)?);
+                let Stmt::Expr(test) = stmt else { return None };
+                exits.push(self.statement_exit(&stmts[..index], index, test, false)?);
             }
         }
         Some(exits)
@@ -141,9 +150,9 @@ impl Analyzer<'_> {
         &self,
         prefix: &'b [Stmt],
         index: usize,
-        stmt: &'b Stmt,
+        test: &'b Expr,
+        terminal: bool,
     ) -> Option<StatementExit<'b>> {
-        let Stmt::Expr(test) = stmt else { return None };
         let ExprKind::If(cond, then, otherwise) = &test.kind else { return None };
         if !normal(cond) {
             return None;
@@ -151,11 +160,9 @@ impl Analyzer<'_> {
         let context = ConditionalExit { prefix, test, suffix: &[], tail: None, returns_arm: false };
         let then_arm = self.cleanup_arm(&context, Some(then))?;
         let else_arm = self.cleanup_arm(&context, otherwise.as_ref())?;
-        if !matches!(
-            (&then_arm, &else_arm),
-            (CleanupArm::Jump(_), CleanupArm::Fallthrough { .. })
-                | (CleanupArm::Fallthrough { .. }, CleanupArm::Jump(_))
-        ) {
+        let jumps = usize::from(matches!(then_arm, CleanupArm::Jump(_)))
+            + usize::from(matches!(else_arm, CleanupArm::Jump(_)));
+        if jumps != if terminal { 2 } else { 1 } {
             return None;
         }
         Some(StatementExit { index, cond, then_arm, else_arm })
