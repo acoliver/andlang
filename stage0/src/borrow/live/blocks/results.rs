@@ -4,8 +4,12 @@ use super::*;
 
 pub(super) struct MatchJumpArm<'b> {
     arm: &'b crate::ir::Arm,
-    result: JumpResult<'b>,
-    guard_block: Option<ForwardedResult<'b>>,
+    transfer: MatchArmTransfer<'b>,
+}
+
+enum MatchArmTransfer<'b> {
+    Body { result: JumpResult<'b>, guard_block: Option<ForwardedResult<'b>> },
+    GuardExit(JumpArm<'b>),
 }
 
 impl Analyzer<'_> {
@@ -38,29 +42,46 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) {
         let mut joined = LiveSet::new();
-        for MatchJumpArm { arm, result, guard_block } in arms.into_iter().rev() {
+        for MatchJumpArm { arm, transfer } in arms.into_iter().rev() {
             let mut arm_live = live.clone();
-            self.scan_jump_result(result, scopes, &mut arm_live);
+            match transfer {
+                MatchArmTransfer::GuardExit(jump) => self.scan_jump_arm(jump, &mut arm_live),
+                MatchArmTransfer::Body { result, guard_block } => {
+                    self.scan_match_arm(arm, result, guard_block, scopes, &joined, &mut arm_live);
+                }
+            }
             if self.reported {
                 return;
-            }
-            if let Some(guard) = &arm.guard {
-                // A false guard continues with the remaining arms.
-                arm_live.extend(joined.iter().copied());
-                if let Some(plan) = guard_block {
-                    self.scan_forwarded_result(plan, &mut arm_live);
-                } else {
-                    self.scan_live_result(guard, &mut arm_live);
-                }
-                if self.reported {
-                    return;
-                }
             }
             kill_pattern_bindings(&arm.pat, &mut arm_live);
             joined.extend(arm_live);
         }
         *live = joined;
         self.scan_live_result(scrutinee, live);
+    }
+
+    fn scan_match_arm(
+        &mut self,
+        arm: &crate::ir::Arm,
+        result: JumpResult<'_>,
+        guard_block: Option<ForwardedResult<'_>>,
+        scopes: &[&[Stmt]],
+        later: &LiveSet,
+        live: &mut LiveSet,
+    ) {
+        self.scan_jump_result(result, scopes, live);
+        if self.reported {
+            return;
+        }
+        if let Some(guard) = &arm.guard {
+            // A false guard continues with the remaining arms.
+            live.extend(later.iter().copied());
+            if let Some(plan) = guard_block {
+                self.scan_forwarded_result(plan, live);
+            } else {
+                self.scan_live_result(guard, live);
+            }
+        }
     }
 
     pub(super) fn jump_result<'b>(
@@ -108,10 +129,14 @@ impl Analyzer<'_> {
                     if !scalar(scrutinee.ty) {
                         return None;
                     }
+                    if cleanup_jump(guard).is_some() {
+                        let jump = self.terminal_jump(guard, scopes, scopes.len())?;
+                        return Some(MatchJumpArm { arm, transfer: MatchArmTransfer::GuardExit(jump) });
+                    }
                     guard_block = self.plan_match_guard(guard, scopes)?;
                 }
                 let result = self.match_arm_result(&arm.body, scopes)?;
-                Some(MatchJumpArm { arm, result, guard_block })
+                Some(MatchJumpArm { arm, transfer: MatchArmTransfer::Body { result, guard_block } })
             })
             .collect::<Option<_>>()?;
         Some(JumpResult::Match { scrutinee, arms })
