@@ -336,6 +336,7 @@ impl Analyzer<'_> {
     fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
         let backing = self.retained_view_local(base).or_else(|| match (&base.kind, base.ty) {
             (ExprKind::Local(id), Ty::Slice(slice)) => self.stable_slice_local(*id, slice),
+            (ExprKind::Deref(_), Ty::Slice(_)) => self.stable_ref_projection(&place_of(base)?),
             _ => None,
         });
         if let Some(id) = backing {
