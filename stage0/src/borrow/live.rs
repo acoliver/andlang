@@ -309,7 +309,10 @@ impl Analyzer<'_> {
         if matches!(base.kind, ExprKind::Struct(..) | ExprKind::Tuple(..))
             || matches!(&base.kind, ExprKind::Index(array, _) if self.plain_array_read(array, base.ty) && place_of(base).is_none())
             || (!self.scoped(base.ty)
-                && matches!(base.kind, ExprKind::Block(_) | ExprKind::If(..) | ExprKind::Match { .. }))
+                && matches!(
+                    base.kind,
+                    ExprKind::Block(_) | ExprKind::If(..) | ExprKind::Match { .. } | ExprKind::Loop(..)
+                ))
         {
             self.scan_live_result(base, live);
             return;
