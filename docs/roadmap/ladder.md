@@ -283,9 +283,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   falls through the conditionals can end in a direct jump (including
   through unconditional trailing blocks) or in an `if` whose two arms
   take supported jumps. An arm can itself end in a nested `if` when both
-  of its branches take supported jumps. For a single outer conditional,
-  one branch of that nested `if` can instead fall through without a
-  scoped result.
+  of its branches take supported jumps. One branch of that nested `if`
+  can instead fall through without a scoped result, including among
+  successive standalone conditional exits.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

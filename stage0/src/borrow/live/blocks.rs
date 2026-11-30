@@ -201,10 +201,9 @@ impl Analyzer<'_> {
         let else_arm = self.cleanup_arm(&context, otherwise.as_ref())?;
         let jumps = usize::from(matches!(then_arm, CleanupArm::Jump(_)))
             + usize::from(matches!(else_arm, CleanupArm::Jump(_)));
-        if matches!(then_arm, CleanupArm::Mixed(..))
-            || matches!(else_arm, CleanupArm::Mixed(..))
-            || jumps != if terminal { 2 } else { 1 }
-        {
+        let mixed = matches!(then_arm, CleanupArm::Mixed(..)) || matches!(else_arm, CleanupArm::Mixed(..));
+        let supported = if terminal { jumps == 2 } else { jumps < 2 && (jumps == 1 || mixed) };
+        if !supported {
             return None;
         }
         Some(StatementExit { index, cond, then_arm, else_arm })
@@ -226,6 +225,7 @@ impl Analyzer<'_> {
         // Fallthrough already inherits the later registrations and cleanup.
         match arm {
             CleanupArm::Jump(arm) => self.scan_jump_arm(arm, live),
+            CleanupArm::Mixed(arm, _) => self.scan_mixed_arm(*arm, live),
             CleanupArm::Fallthrough { block: Some(block), .. } => self.scan_live_block(block, live),
             _ => {}
         }
