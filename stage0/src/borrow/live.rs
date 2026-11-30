@@ -221,16 +221,8 @@ impl Analyzer<'_> {
                     self.scan_linear_result(e, live);
                 }
             }
-            ExprKind::Slice { base, .. }
-                if matches!(base.kind, ExprKind::Local(_)) && matches!(base.ty, Ty::Str | Ty::Slice(_)) =>
-            {
-                if let Some(id) = self.retained_view_local(base) {
-                    // The saved base points into its owner throughout bound evaluation.
-                    live.insert(LiveUse::Local(id));
-                    self.scan_slice_bounds(e, live);
-                } else {
-                    self.scan_linear_result(e, live);
-                }
+            ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Str | Ty::Slice(_)) => {
+                self.scan_local_subview(e, base, live);
             }
             ExprKind::Slice { base, .. } if base.ty == Ty::String => {
                 self.scan_string_slice(e, live);
@@ -270,6 +262,19 @@ impl Analyzer<'_> {
                 self.scan_retained_values(fields.iter().rev().map(|(_, v)| v), live);
             }
             _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    fn scan_local_subview(&mut self, view: &Expr, base: &Expr, live: &mut LiveSet) {
+        let Some(id) = self.subview_local(view) else {
+            self.scan_linear_result(view, live);
+            return;
+        };
+        // The saved base still points into its owner while the bounds run.
+        live.insert(LiveUse::Local(id));
+        self.scan_slice_bounds(view, live);
+        if !self.reported {
+            self.scan_live_result(base, live);
         }
     }
 
@@ -450,15 +455,9 @@ impl Analyzer<'_> {
     }
 
     fn retained_view_local(&self, value: &Expr) -> Option<LocalId> {
-        // A subview of an immutable local carries the same borrow as its base.
-        let value = match &value.kind {
-            ExprKind::Slice { base, .. }
-                if matches!(base.kind, ExprKind::Local(_)) && matches!(base.ty, Ty::Str | Ty::Slice(_)) =>
-            {
-                base
-            }
-            _ => value,
-        };
+        if matches!(value.kind, ExprKind::Slice { .. }) {
+            return self.subview_local(value);
+        }
         if let ExprKind::AddrOf(place, _) = &value.kind {
             return self.definite_alias(place);
         }
@@ -470,6 +469,18 @@ impl Analyzer<'_> {
             }
             _ => return None,
         };
+        (self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
+    }
+
+    fn subview_local(&self, mut view: &Expr) -> Option<LocalId> {
+        // Each subview carries the same borrow, but its bounds still run.
+        while let ExprKind::Slice { base, .. } = &view.kind {
+            if !matches!(base.ty, Ty::Str | Ty::Slice(_)) {
+                return None;
+            }
+            view = base;
+        }
+        let ExprKind::Local(id) = view.kind else { return None };
         (self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
     }
 
