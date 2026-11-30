@@ -9,7 +9,7 @@ enum CleanupJump {
 
 enum CleanupArm<'b> {
     Jump(CleanupPath<'b>),
-    Fallthrough(Option<&'b Block>),
+    Fallthrough { block: Option<&'b Block>, result: Vec<ResultPart<'b>> },
 }
 
 struct ConditionalExit<'b> {
@@ -62,8 +62,8 @@ impl Analyzer<'_> {
         if defers(exit.prefix).next().is_none() || !normal(cond) {
             return None;
         }
-        let then_arm = self.cleanup_arm(exit.prefix, Some(then))?;
-        let else_arm = self.cleanup_arm(exit.prefix, otherwise.as_ref())?;
+        let then_arm = self.cleanup_arm(&exit, Some(then))?;
+        let else_arm = self.cleanup_arm(&exit, otherwise.as_ref())?;
         if !matches!((&then_arm, &else_arm), (CleanupArm::Jump(_), _) | (_, CleanupArm::Jump(_))) {
             return None;
         }
@@ -88,7 +88,7 @@ impl Analyzer<'_> {
             }
         }
         let tail = body.tail.as_deref();
-        if !tail.is_none_or(|e| !self.scoped(e.ty) && normal(e)) {
+        if !tail.is_none_or(normal) {
             return None;
         }
         let i = body.stmts.iter().rposition(|stmt| !falls_through(std::slice::from_ref(stmt), None))?;
@@ -97,29 +97,30 @@ impl Analyzer<'_> {
         Some(ConditionalExit { prefix, test, suffix, tail })
     }
 
-    fn cleanup_arm<'b>(&self, prefix: &'b [Stmt], arm: Option<&'b Block>) -> Option<CleanupArm<'b>> {
-        let Some(block) = arm else { return Some(CleanupArm::Fallthrough(None)) };
-        if let Some(path) = self.cleanup_path(block, vec![prefix]) {
-            return Some(CleanupArm::Jump(path));
+    fn cleanup_arm<'b>(
+        &self,
+        exit: &ConditionalExit<'b>,
+        block: Option<&'b Block>,
+    ) -> Option<CleanupArm<'b>> {
+        if let Some(block) = block {
+            if let Some(path) = self.cleanup_path(block, vec![exit.prefix]) {
+                return Some(CleanupArm::Jump(path));
+            }
+            // A borrowed value from the arm itself would cross both scopes.
+            if self.scoped(block.ty) || !falls_through(&block.stmts, block.tail.as_deref()) {
+                return None;
+            }
         }
-        // Borrow-carrying results need to remain live across both scopes.
-        (!self.scoped(block.ty) && falls_through(&block.stmts, block.tail.as_deref()))
-            .then_some(CleanupArm::Fallthrough(arm))
+        Some(CleanupArm::Fallthrough { block, result: self.cleanup_result(exit.tail)? })
     }
 
     fn scan_cleanup_arm(&mut self, arm: CleanupArm<'_>, exit: &ConditionalExit<'_>, live: &mut LiveSet) {
         match arm {
             CleanupArm::Jump(path) => self.scan_cleanup_path(path, 1, live),
-            CleanupArm::Fallthrough(block) => {
-                // Only fallthrough registers the later defers and evaluates the suffix.
-                self.scan_defers(exit.prefix, live);
-                self.scan_defers(exit.suffix, live);
-                if !self.reported {
-                    if let Some(tail) = exit.tail {
-                        self.scan_live_result(tail, live);
-                    }
-                    self.scan_statements(exit.suffix, true, live);
-                }
+            CleanupArm::Fallthrough { block, result } => {
+                // Only fallthrough forms the tail result and registers the later defers.
+                self.scan_result_and_cleanup(result, [exit.prefix, exit.suffix], live);
+                self.scan_statements(exit.suffix, true, live);
                 if !self.reported {
                     if let Some(block) = block {
                         self.scan_live_block(block, live);
