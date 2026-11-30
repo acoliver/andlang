@@ -1,0 +1,40 @@
+// spec: own.excl, own.ref, expr.index, expr.order
+// since: v0.07
+// expect-error: E0601 at 20:36
+// expect-error: E0601 at 26:43
+// no-other-diagnostics
+struct Entry { value: i64 }
+struct Grid { rows: [[Entry; 1]; 2], numbers: [[i64; 1]; 2] }
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+fn replace(mut grid: Grid) -> usize {
+    grid = Grid { rows: [[Entry { value: 3 }], [Entry { value: 4 }]], numbers: [[3], [4]] }
+    0
+}
+fn make() -> Grid { Grid { rows: [[Entry { value: 1 }], [Entry { value: 2 }]], numbers: [[1], [2]] } }
+
+fn later_index_reads_view() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var owner = make()
+    const grid: mut ref Grid = owner
+    println("{grid.rows[append(mut text)][view.len() / 8].value}")
+}
+
+fn owner_used_after_index() {
+    var owner = make()
+    const grid: mut ref Grid = owner
+    const item = grid.numbers[replace(mut owner)][0]
+    println("{item}")
+}
+
+fn final_read_before_mutation() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var owner = make()
+    const grid: mut ref Grid = owner
+    const item = grid.numbers[view.len() % 2][append(mut text)]
+    replace(mut owner);
+    println("{item}")
+}
+
+fn main() {}
