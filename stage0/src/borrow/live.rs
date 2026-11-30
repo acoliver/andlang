@@ -266,27 +266,37 @@ impl Analyzer<'_> {
         if let Some(id) = self.retained_view_local(base) {
             live.insert(LiveUse::Local(id));
             self.scan_ordered_values([index, base].into_iter(), live);
-        } else if let Some((owner, place, source)) = self.indexed_array_slice(base) {
+        } else if let Some((owner, place, source)) = self.direct_array_slice(base) {
             // The first slice captures the array pointer; subsequent bounds and
             // the final index still need that storage.
             let usage = LiveUse::IndexedSlice { slot: self.capture_slots, owner };
             self.capture_slots += 1;
             live.insert(usage);
             self.scan_live_result(index, live);
-            let mut view = base;
-            while !std::ptr::eq(view, source) {
-                self.scan_slice_bounds(view, live);
-                let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
-                view = base;
-            }
-            self.scan_direct_borrow(usage, &place, Some(source), live);
+            self.scan_array_subview(usage, &place, base, source, live);
             self.capture_slots -= 1;
         } else {
             self.scan_linear_result(e, live);
         }
     }
 
-    fn indexed_array_slice<'b>(&self, mut view: &'b Expr) -> Option<(LocalId, Cow<'b, Place>, &'b Expr)> {
+    fn scan_array_subview(
+        &mut self,
+        usage: LiveUse,
+        place: &Place,
+        mut view: &Expr,
+        source: &Expr,
+        live: &mut LiveSet,
+    ) {
+        while !std::ptr::eq(view, source) {
+            self.scan_slice_bounds(view, live);
+            let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
+            view = base;
+        }
+        self.scan_direct_borrow(usage, place, Some(source), live);
+    }
+
+    fn direct_array_slice<'b>(&self, mut view: &'b Expr) -> Option<(LocalId, Cow<'b, Place>, &'b Expr)> {
         while let ExprKind::Slice { base, .. } = &view.kind {
             if matches!(base.ty, Ty::Array(_)) {
                 let (owner, place) = self.direct_borrow_source(view)?;
@@ -373,12 +383,18 @@ impl Analyzer<'_> {
         let captured = |i, owner| LiveUse::Argument { slot: start + i, owner };
         live.extend(
             args.iter().enumerate().filter_map(|(i, arg)| {
-                self.direct_argument_borrow(arg).map(|(owner, _, _)| captured(i, owner))
+                self.direct_argument_borrow(arg).map(|(owner, ..)| captured(i, owner))
             }),
         );
         for (i, arg) in args.iter().enumerate().rev() {
-            if let Some((owner, place, slice)) = self.direct_argument_borrow(arg) {
-                self.scan_direct_borrow(captured(i, owner), &place, slice, live);
+            if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
+                let usage = captured(i, owner);
+                if let Some(source) = source {
+                    self.scan_array_subview(usage, &place, value, source, live);
+                } else {
+                    let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
+                    self.scan_direct_borrow(usage, &place, slice, live);
+                }
                 continue;
             }
             if self.reported {
@@ -416,11 +432,13 @@ impl Analyzer<'_> {
     fn direct_argument_borrow<'b>(
         &self,
         arg: &'b CallArg,
-    ) -> Option<(LocalId, Cow<'b, Place>, Option<&'b Expr>)> {
+    ) -> Option<(LocalId, Cow<'b, Place>, &'b Expr, Option<&'b Expr>)> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
-        let (owner, place) = self.direct_borrow_source(value)?;
-        let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
-        Some((owner, place, slice))
+        if let Some((owner, place)) = self.direct_borrow_source(value) {
+            return Some((owner, place, value, None));
+        }
+        let (owner, place, source) = self.direct_array_slice(value)?;
+        Some((owner, place, value, Some(source)))
     }
 
     fn direct_borrow_source<'b>(&self, value: &'b Expr) -> Option<(LocalId, Cow<'b, Place>)> {
