@@ -109,6 +109,7 @@ enum ResultPart<'b> {
 }
 
 enum JumpResult<'b> {
+    BorrowedSequence(Box<BorrowedSequence<'b>>),
     Parts(Vec<ResultPart<'b>>),
     Forwarded(ForwardedResult<'b>),
     Conditional { exit: ConditionalExit<'b>, cond: &'b Expr, arms: Box<[CleanupArm<'b>; 2]> },
@@ -477,7 +478,7 @@ impl Analyzer<'_> {
         {
             return None;
         }
-        if exits.is_empty() && wrappers.is_empty() {
+        if inherited.is_empty() && exits.is_empty() && wrappers.is_empty() {
             return None;
         }
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };

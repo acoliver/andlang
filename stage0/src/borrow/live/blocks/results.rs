@@ -10,6 +10,7 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) {
         match result {
+            JumpResult::BorrowedSequence(plan) => self.scan_borrowed_sequence(*plan, live),
             JumpResult::Parts(parts) => self.scan_result_and_cleanup(parts, scopes.iter().copied(), live),
             JumpResult::Forwarded(plan) => self.scan_forwarded_result(plan, live),
             JumpResult::Conditional { exit, cond, arms } => {
@@ -26,7 +27,10 @@ impl Analyzer<'_> {
     ) -> Option<JumpResult<'b>> {
         match operand {
             Some(Expr { kind: ExprKind::Block(block), ty, .. }) if self.scoped(*ty) => {
-                Some(JumpResult::Forwarded(self.forwarded_result(block, scopes)?))
+                if let Some(plan) = self.borrowed_sequence(block, scopes) {
+                    return Some(JumpResult::BorrowedSequence(Box::new(plan)));
+                }
+                self.forwarded_result(block, scopes).map(JumpResult::Forwarded)
             }
             Some(value) if self.scoped(value.ty) && matches!(value.kind, ExprKind::If(..)) => {
                 self.conditional_jump_result(value, scopes)
