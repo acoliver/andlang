@@ -327,8 +327,18 @@ impl Analyzer<'_> {
         }
     }
 
+    fn stable_slice_local(&self, id: LocalId, slice: u32) -> Option<LocalId> {
+        let id = if self.alias[id] { self.alias_storage[id]? } else { id };
+        let local = &self.f.locals[id];
+        (local.kind == LocalKind::Const && local.ty == Ty::Slice(slice)).then_some(id)
+    }
+
     fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
-        if let Some(id) = self.retained_view_local(base) {
+        let backing = self.retained_view_local(base).or_else(|| match (&base.kind, base.ty) {
+            (ExprKind::Local(id), Ty::Slice(slice)) => self.stable_slice_local(*id, slice),
+            _ => None,
+        });
+        if let Some(id) = backing {
             live.insert(LiveUse::Local(id));
             self.scan_ordered_values([index, base].into_iter(), live);
         } else if let Some((owner, place, source)) = self.direct_slice_chain(base) {

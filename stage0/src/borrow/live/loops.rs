@@ -58,11 +58,7 @@ impl Analyzer<'_> {
         // An alias to a stable slice descriptor uses the descriptor's backing
         // borrow when iterating over the slice or an array selected from it.
         let aliased = self.alias[id];
-        let id = if aliased { self.alias_storage[id]? } else { id };
-        let local = &self.f.locals[id];
-        if local.kind != LocalKind::Const || local.ty != Ty::Slice(slice) {
-            return None;
-        }
+        let id = self.stable_slice_local(id, slice)?;
         if place.path.is_empty() {
             // Direct slice locals are handled by the existing origin path.
             return aliased.then_some(id);
