@@ -605,16 +605,17 @@ impl Analyzer<'_> {
             CallArg::Borrow(value) | CallArg::Take(value) => {
                 self.ordered_value(value) || self.direct_argument_borrow(arg).is_some()
             }
-            // Inline storage keeps its address while other arguments run.
-            CallArg::Mut(place, _) => {
-                self.storage_root(place, false).is_some() || self.stable_ref_projection(place).is_some()
-            }
+            CallArg::Mut(place, _) => self.ordered_mut_place(place),
             CallArg::MutView(view, place, _) => {
                 matches!(view.kind, ExprKind::Slice { .. })
-                    && self.storage_root(place, false).is_some()
+                    && self.ordered_mut_place(place)
                     && matches!(self.p.place_ty(self.f, place), Ty::Array(_))
             }
         }
+    }
+
+    fn ordered_mut_place(&self, place: &Place) -> bool {
+        self.storage_root(place, false).is_some() || self.stable_ref_projection(place).is_some()
     }
 
     fn retained_view_arg(&self, arg: &CallArg) -> Option<LocalId> {
@@ -626,10 +627,9 @@ impl Analyzer<'_> {
 
     fn mutable_arg_use(&self, arg: &CallArg) -> Option<LocalId> {
         match arg {
-            CallArg::Mut(place, _) => {
+            CallArg::Mut(place, _) | CallArg::MutView(_, place, _) => {
                 self.definite_alias(place).or_else(|| self.stable_ref_projection(place))
             }
-            CallArg::MutView(_, place, _) => self.definite_alias(place),
             _ => None,
         }
     }
