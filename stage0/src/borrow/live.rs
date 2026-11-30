@@ -11,10 +11,18 @@ enum LoopHead<'a> {
     Finite { var: LocalId, index: Option<LocalId>, source: Option<&'a IterSrc> },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum LiveUse {
+    Local(LocalId),
+    Iterator(LoopId),
+}
+
+type LiveSet = BTreeSet<LiveUse>;
+
 pub(super) struct LoopTargets {
     id: LoopId,
-    head: BTreeSet<LocalId>,
-    exit: BTreeSet<LocalId>,
+    head: LiveSet,
+    exit: LiveSet,
     source: Option<(LocalId, Origins)>,
 }
 
@@ -26,7 +34,7 @@ impl Analyzer<'_> {
         self.scan_live_block(body, &mut BTreeSet::new());
     }
 
-    fn scan_live_block(&mut self, body: &Block, live: &mut BTreeSet<LocalId>) {
+    fn scan_live_block(&mut self, body: &Block, live: &mut LiveSet) {
         if let Some(tail) = &body.tail {
             self.scan_live_result(tail, live);
         }
@@ -38,11 +46,11 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_live_stmt(&mut self, stmt: &Stmt, live: &mut BTreeSet<LocalId>) {
+    fn scan_live_stmt(&mut self, stmt: &Stmt, live: &mut LiveSet) {
         match stmt {
             Stmt::Expr(e) => self.scan_live_result(e, live),
             Stmt::Let(id, init) => {
-                live.remove(id);
+                live.remove(&LiveUse::Local(*id));
                 if let Some(e) = init {
                     self.scan_live_result(e, live);
                 }
@@ -55,7 +63,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_live_assignment(&mut self, p: &Place, value: &Expr, span: Span, live: &mut BTreeSet<LocalId>) {
+    fn scan_live_assignment(&mut self, p: &Place, value: &Expr, span: Span, live: &mut LiveSet) {
         // Forward order is value, target indices, then store.
         if value.ty == Ty::Never {
             live.clear();
@@ -68,7 +76,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_live_indices(&mut self, p: &Place, live: &mut BTreeSet<LocalId>) {
+    fn scan_live_indices(&mut self, p: &Place, live: &mut LiveSet) {
         for projection in p.path.iter().rev() {
             if self.reported {
                 break;
@@ -79,7 +87,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_live_result(&mut self, e: &Expr, live: &mut BTreeSet<LocalId>) {
+    fn scan_live_result(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
             ExprKind::Return(value) => {
                 // Returning bypasses the following statements, but its
@@ -146,7 +154,7 @@ impl Analyzer<'_> {
                 let kind = LoopHead::Finite { var: *var, index: *index, source: Some(src) };
                 self.scan_live_loop(*id, kind, body, live);
                 // The iterator is not live until its source is evaluated.
-                live.remove(var);
+                live.remove(&LiveUse::Iterator(*id));
                 if !self.reported {
                     self.scan_iteration_source(src, live);
                 }
@@ -162,7 +170,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_scalar_args(&mut self, args: &[CallArg], live: &mut BTreeSet<LocalId>) {
+    fn scan_scalar_args(&mut self, args: &[CallArg], live: &mut LiveSet) {
         // By-value scalars do not keep the borrows used to compute them.
         for arg in args.iter().rev() {
             if self.reported {
@@ -184,10 +192,12 @@ impl Analyzer<'_> {
                 }
                 self.origins[var].clone()
             }
-            // The separator needs its own live identity: a split piece
-            // can outlive the last iterator step without borrowing it.
-            IterSrc::Split(text, _)
-            | IterSrc::Chars(text)
+            IterSrc::Split(text, separator) => {
+                let mut origins = self.value(text);
+                origins.extend(self.value(separator));
+                origins
+            }
+            IterSrc::Chars(text)
             | IterSrc::Bytes(text)
             | IterSrc::CharIndices(text)
             | IterSrc::Lines(text) => self.value(text),
@@ -195,14 +205,14 @@ impl Analyzer<'_> {
         Some((var, origins))
     }
 
-    fn scan_iteration_source(&mut self, src: &IterSrc, live: &mut BTreeSet<LocalId>) {
+    fn scan_iteration_source(&mut self, src: &IterSrc, live: &mut LiveSet) {
         // Preparation is evaluated once, before the first iteration.
         match src {
             IterSrc::Elems(p, _) => {
                 if let Root::Local(id) = p.root {
                     let local = &self.f.locals[id];
                     if local.kind == LocalKind::Const && self.scoped(local.ty) {
-                        live.insert(id);
+                        live.insert(LiveUse::Local(id));
                     }
                 }
                 self.scan_live_indices(p, live);
@@ -220,7 +230,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn loop_target(&self, id: LoopId, continuing: bool) -> BTreeSet<LocalId> {
+    fn loop_target(&self, id: LoopId, continuing: bool) -> LiveSet {
         self.live_loops
             .iter()
             .rev()
@@ -230,7 +240,7 @@ impl Analyzer<'_> {
             .unwrap_or_default()
     }
 
-    fn scan_live_loop(&mut self, id: LoopId, kind: LoopHead<'_>, body: &Block, live: &mut BTreeSet<LocalId>) {
+    fn scan_live_loop(&mut self, id: LoopId, kind: LoopHead<'_>, body: &Block, live: &mut LiveSet) {
         let report = self.report;
         self.report = false;
         let source = self.iteration_borrow(kind);
@@ -257,9 +267,9 @@ impl Analyzer<'_> {
         &mut self,
         kind: LoopHead<'_>,
         body: &Block,
-        head: &BTreeSet<LocalId>,
-        exit: &BTreeSet<LocalId>,
-    ) -> BTreeSet<LocalId> {
+        head: &LiveSet,
+        exit: &LiveSet,
+    ) -> LiveSet {
         self.live_loops.last_mut().unwrap().head.clone_from(head);
         let mut before = head.clone();
         self.scan_live_block(body, &mut before);
@@ -274,22 +284,23 @@ impl Analyzer<'_> {
             LoopHead::Finite { var, index, .. } => {
                 // Each iteration binds new locals; the source can also
                 // be exhausted before entering the body.
-                before.remove(&var);
+                before.remove(&LiveUse::Local(var));
                 if let Some(index) = index {
-                    before.remove(&index);
+                    before.remove(&LiveUse::Local(index));
                 }
                 before.extend(exit.iter().copied());
-                // Stepping the iterator uses the same storage as the
-                // element binding, even when the body never reads it.
-                if self.live_loops.last().unwrap().source.is_some() {
-                    before.insert(var);
+                // A future step may read storage that the element does
+                // not borrow, such as a split separator.
+                let target = self.live_loops.last().unwrap();
+                if target.source.is_some() {
+                    before.insert(LiveUse::Iterator(target.id));
                 }
             }
         }
         before
     }
 
-    fn scan_live_match(&mut self, scrutinee: &Expr, arms: &[crate::ir::Arm], live: &mut BTreeSet<LocalId>) {
+    fn scan_live_match(&mut self, scrutinee: &Expr, arms: &[crate::ir::Arm], live: &mut LiveSet) {
         let mut joined = BTreeSet::new();
         for arm in arms.iter().rev() {
             let mut arm_live = live.clone();
@@ -310,7 +321,7 @@ impl Analyzer<'_> {
             let mut binds = Vec::new();
             crate::flow::pat_binds(&arm.pat, &mut Vec::new(), &mut binds);
             for (id, _) in binds {
-                arm_live.remove(&id);
+                arm_live.remove(&LiveUse::Local(id));
             }
             joined.extend(arm_live);
         }
@@ -318,7 +329,7 @@ impl Analyzer<'_> {
         self.scan_linear_result(scrutinee, live);
     }
 
-    fn scan_linear_result(&mut self, e: &Expr, live: &mut BTreeSet<LocalId>) {
+    fn scan_linear_result(&mut self, e: &Expr, live: &mut LiveSet) {
         let mut reads = BTreeSet::new();
         if self.collect_view_reads(e, &mut reads) {
             self.check_live_expr(e, live);
@@ -328,7 +339,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn collect_view_reads(&self, e: &Expr, reads: &mut BTreeSet<LocalId>) -> bool {
+    fn collect_view_reads(&self, e: &Expr, reads: &mut LiveSet) -> bool {
         if e.ty == Ty::Never
             || matches!(
                 e.kind,
@@ -362,7 +373,7 @@ impl Analyzer<'_> {
         };
         if let Some(id) = read {
             if self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty) {
-                reads.insert(id);
+                reads.insert(LiveUse::Local(id));
             }
         }
         let mut linear = true;
@@ -370,29 +381,33 @@ impl Analyzer<'_> {
         linear
     }
 
-    fn live_borrow_of(&self, p: &Place, live: &BTreeSet<LocalId>) -> Option<(&str, Cow<'_, str>)> {
+    fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(&str, Cow<'_, str>)> {
         let owner = self.whole_owner(p)?;
-        let borrower = live.iter().find_map(|&view| {
-            if self.borrows_owner(view, owner) {
-                Some(Cow::Owned(format!("`{}`", self.f.locals[view].name)))
-            } else if self.iterator_borrows_owner(view, owner) {
-                Some(Cow::Borrowed("the iterator"))
-            } else {
-                None
-            }
-        })?;
+        let borrower = live.iter().find_map(|&use_| self.borrower_name(use_, owner))?;
         Some((&self.f.locals[owner].name, borrower))
     }
 
-    // A decoded character or byte does not itself borrow the input text.
-    fn iterator_borrows_owner(&self, view: LocalId, owner: LocalId) -> bool {
-        self.live_loops.iter().filter_map(|target| target.source.as_ref()).any(|(id, origins)| {
-            *id == view
-                && (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner)))
-        })
+    fn borrower_name(&self, use_: LiveUse, owner: LocalId) -> Option<Cow<'_, str>> {
+        let local_name = |id: LocalId| Cow::Owned(format!("`{}`", self.f.locals[id].name));
+        match use_ {
+            LiveUse::Local(id) => self.borrows_owner(id, owner).then(|| local_name(id)),
+            LiveUse::Iterator(id) => {
+                let target = self.live_loops.iter().rev().find(|target| target.id == id)?;
+                let (var, origins) = target.source.as_ref()?;
+                if !origins.contains(&Origin::Local(owner)) && !origins.contains(&Origin::Param(owner)) {
+                    return None;
+                }
+                // Keep the element name when it borrows the same owner.
+                Some(if self.borrows_owner(*var, owner) {
+                    local_name(*var)
+                } else {
+                    Cow::Borrowed("the iterator")
+                })
+            }
+        }
     }
 
-    fn check_live_expr(&mut self, e: &Expr, live: &BTreeSet<LocalId>) {
+    fn check_live_expr(&mut self, e: &Expr, live: &LiveSet) {
         if self.reported || live.is_empty() {
             return;
         }
@@ -413,7 +428,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn check_live_store(&mut self, p: &Place, span: Span, live: &BTreeSet<LocalId>) {
+    fn check_live_store(&mut self, p: &Place, span: Span, live: &LiveSet) {
         if let Some((owner, view)) = self.live_borrow_of(p, live) {
             self.error(
                 "E0603",
@@ -424,7 +439,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn check_live_mut_args(&mut self, e: &Expr, live: &BTreeSet<LocalId>) {
+    fn check_live_mut_args(&mut self, e: &Expr, live: &LiveSet) {
         let args = match &e.kind {
             ExprKind::Call(_, args)
             | ExprKind::CallValue(_, args)

@@ -1,0 +1,22 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// expect-error: E0601 at 8:9
+// no-other-diagnostics
+fn next_step() {
+    var sep = String.from(",")
+    for piece in "a,b".split(sep) {
+        sep.push_str("!")
+        continue
+    }
+}
+
+fn use_piece_then_break() {
+    var sep = String.from(",")
+    for piece in "a,b".split(sep) {
+        sep.push_str("!")
+        println(piece)
+        break
+    }
+}
+
+fn main() {}
