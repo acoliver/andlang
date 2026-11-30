@@ -202,26 +202,34 @@ impl Analyzer<'_> {
                     live.clear();
                 }
                 let values = parts.iter().rev().filter_map(crate::ir::FmtPart::expr);
-                // Rendering reads the captured views after evaluating the parts.
-                live.extend(
-                    values.clone().filter_map(|value| self.retained_view_local(value)).map(LiveUse::Local),
-                );
-                self.scan_ordered_values(values, live);
+                self.scan_retained_values(values, live);
             }
             ExprKind::Repeat(value, _) if scalar(value.ty) => {
                 // The operand runs once, even for an empty array.
                 self.scan_live_result(value, live);
             }
-            ExprKind::Tuple(values) | ExprKind::Array(values) if values.iter().all(|v| scalar(v.ty)) => {
-                self.scan_ordered_values(values.iter().rev(), live);
+            ExprKind::Tuple(values) | ExprKind::Array(values)
+                if values.iter().all(|v| self.ordered_value(v)) =>
+            {
+                self.scan_retained_values(values.iter().rev(), live);
             }
             ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields)
-                if fields.iter().all(|(_, v)| scalar(v.ty)) =>
+                if fields.iter().all(|(_, v)| self.ordered_value(v)) =>
             {
-                self.scan_ordered_values(fields.iter().rev().map(|(_, v)| v), live);
+                self.scan_retained_values(fields.iter().rev().map(|(_, v)| v), live);
             }
             _ => self.scan_linear_result(e, live),
         }
+    }
+
+    fn scan_retained_values<'e>(
+        &mut self,
+        reverse_values: impl Iterator<Item = &'e Expr> + Clone,
+        live: &mut LiveSet,
+    ) {
+        // Assembly or rendering still needs the views after evaluation.
+        live.extend(reverse_values.clone().filter_map(|v| self.retained_view_local(v)).map(LiveUse::Local));
+        self.scan_ordered_values(reverse_values, live);
     }
 
     fn scan_ordered_values<'e>(
