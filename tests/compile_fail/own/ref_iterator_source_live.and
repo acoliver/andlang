@@ -1,0 +1,23 @@
+// spec: own.excl, own.ref, expr.loop
+// since: v0.07
+// expect-error: E0603 at 9:17
+// no-other-diagnostics
+fn next_step() {
+    var owner = [1, 2]
+    const view: ref [i64; 2] = owner
+    for item in view {
+        owner = [3, 4]
+        continue
+    }
+}
+
+fn final_step() {
+    var owner = [1, 2]
+    const view: ref [i64; 2] = owner
+    for item in view {
+        owner = [3, 4]
+        break
+    }
+}
+
+fn main() {}

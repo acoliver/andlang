@@ -565,14 +565,17 @@ impl Analyzer<'_> {
     // Fields and fixed-array elements stay inside the root storage.
     // A box owns the storage behind its dereference; other pointers and
     // views can reach unrelated storage.
-    fn storage_root(&self, p: &Place, allow_box: bool) -> Option<LocalId> {
+    fn storage_root(&self, p: &Place, follow_owner: bool) -> Option<LocalId> {
         let Root::Local(id) = p.root else { return None };
         let mut ty = self.f.locals[id].ty;
-        for projection in &p.path {
+        for (depth, projection) in p.path.iter().enumerate() {
             match projection {
                 Proj::Field(_) => {}
                 Proj::Index(..) if matches!(ty, Ty::Array(_)) => {}
-                Proj::Deref if allow_box && matches!(ty, Ty::Boxed(_)) => {}
+                Proj::Deref if follow_owner && matches!(ty, Ty::Boxed(_)) => {}
+                // The root reference has tracked origins; a reference
+                // reached through a field may have different origins.
+                Proj::Deref if follow_owner && depth == 0 && matches!(ty, Ty::Ref(_)) => {}
                 _ => return None,
             }
             ty = self.p.proj_ty(ty, projection);
