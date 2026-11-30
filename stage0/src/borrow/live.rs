@@ -204,7 +204,7 @@ impl Analyzer<'_> {
                 let values = parts.iter().rev().filter_map(crate::ir::FmtPart::expr);
                 // Rendering reads the captured views after evaluating the parts.
                 live.extend(
-                    values.clone().filter_map(|value| self.retained_str_local(value)).map(LiveUse::Local),
+                    values.clone().filter_map(|value| self.retained_view_local(value)).map(LiveUse::Local),
                 );
                 self.scan_ordered_values(values, live);
             }
@@ -255,9 +255,9 @@ impl Analyzer<'_> {
         // The mutable argument is used by the call, after all scalar
         // arguments have been evaluated. Same-call overlap is checked separately.
         self.check_live_mut_args(call, live);
-        // A copied immutable str still borrows the same storage as its
+        // A copied view still borrows the same storage as its
         // binding. Keep it live until invocation, not just until the copy.
-        live.extend(args.iter().filter_map(|arg| self.retained_str_arg(arg)).map(LiveUse::Local));
+        live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
         let values = args.iter().rev().filter_map(|arg| match arg {
             CallArg::Borrow(value) | CallArg::Take(value) => Some(value),
             CallArg::Mut(..) => None,
@@ -274,18 +274,21 @@ impl Analyzer<'_> {
         }
     }
 
-    fn retained_str_arg(&self, arg: &CallArg) -> Option<LocalId> {
+    fn retained_view_arg(&self, arg: &CallArg) -> Option<LocalId> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
-        self.retained_str_local(value)
+        self.retained_view_local(value)
     }
 
     fn ordered_value(&self, value: &Expr) -> bool {
-        scalar(value.ty) || self.retained_str_local(value).is_some()
+        scalar(value.ty) || self.retained_view_local(value).is_some()
     }
 
-    fn retained_str_local(&self, value: &Expr) -> Option<LocalId> {
+    fn retained_view_local(&self, value: &Expr) -> Option<LocalId> {
         let ExprKind::Local(id) = value.kind else { return None };
-        (value.ty == Ty::Str && self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
+        (matches!(value.ty, Ty::Str | Ty::Slice(_))
+            && self.f.locals[id].kind == LocalKind::Const
+            && !self.alias[id])
+            .then_some(id)
     }
 
     fn iteration_borrow(&self, kind: LoopHead<'_>) -> Option<(LocalId, Origins)> {
