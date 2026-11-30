@@ -1,0 +1,39 @@
+// spec: own.excl, expr.index, expr.loop, stmt.ref, types.slice
+// since: v0.07
+// expect-error: E0601 at 14:21
+// expect-error: E0601 at 23:34
+// no-other-diagnostics
+fn replace(mut xs: [[i64; 2]; 2]) -> usize { xs = [[5, 6], [7, 8]]; 0 }
+
+fn next_step() {
+    var xs = [[1, 2], [3, 4]]
+    const rows = xs[..]
+    ref view = rows
+    ref alias = view
+    for item in alias[0] {
+        replace(mut xs);
+        continue
+    }
+}
+
+fn during_preparation() {
+    var xs = [[1, 2], [3, 4]]
+    const rows = xs[..]
+    ref view = rows
+    for item in view[replace(mut xs)] { println("{item}"); }
+}
+
+fn last_step() {
+    var xs = [[1, 2], [3, 4]]
+    var other = [[9, 10], [11, 12]]
+    const rows = xs[..]
+    ref view = rows
+    for item in view[replace(mut other)] {
+        println("{item}")
+        replace(mut xs);
+        break
+    }
+    replace(mut xs);
+}
+
+fn main() {}

@@ -45,10 +45,13 @@ impl Analyzer<'_> {
 
     fn indexed_slice_source(&self, place: &Place) -> Option<LocalId> {
         let Root::Local(id) = place.root else { return None };
-        let local = &self.f.locals[id];
         let (Proj::Index(..), rest) = place.path.split_first()? else { return None };
-        let Ty::Slice(slice) = local.ty else { return None };
-        if local.kind != LocalKind::Const || self.alias[id] {
+        let Ty::Slice(slice) = self.f.locals[id].ty else { return None };
+        // An alias to a stable slice descriptor uses the descriptor's backing
+        // borrow once it indexes into the slice, not just the descriptor itself.
+        let id = if self.alias[id] { self.alias_storage[id]? } else { id };
+        let local = &self.f.locals[id];
+        if local.kind != LocalKind::Const || local.ty != Ty::Slice(slice) {
             return None;
         }
         // Only the initial slice index follows a pointer; subsequent
@@ -69,6 +72,7 @@ impl Analyzer<'_> {
         // Preparation is evaluated once, before the first iteration.
         match src {
             IterSrc::Elems(p, _) => {
+                live.extend(self.indexed_slice_source(p).map(LiveUse::Local));
                 if let Root::Local(id) = p.root {
                     let local = &self.f.locals[id];
                     if (self.tracks_alias(id) && self.storage_root(p, false).is_some())
