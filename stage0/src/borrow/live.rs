@@ -325,13 +325,7 @@ impl Analyzer<'_> {
         );
         for (i, arg) in args.iter().enumerate().rev() {
             if let Some((owner, place, slice)) = self.direct_argument_borrow(arg) {
-                live.remove(&captured(i, owner));
-                // The borrow is formed after evaluating the source indices and bounds.
-                if let Some(view) = slice {
-                    self.scan_inline_view(view, &place, live);
-                } else {
-                    self.scan_live_indices(&place, live);
-                }
+                self.scan_direct_argument(captured(i, owner), &place, slice, live);
                 continue;
             }
             if self.reported {
@@ -346,6 +340,26 @@ impl Analyzer<'_> {
         self.argument_slots = start;
     }
 
+    fn scan_direct_argument(
+        &mut self,
+        usage: LiveUse,
+        place: &Place,
+        slice: Option<&Expr>,
+        live: &mut LiveSet,
+    ) {
+        // String slicing saves the buffer before evaluating bounds; inline
+        // array slicing can form its borrow after the bounds have run.
+        let captures_before_bounds = slice.is_some() && self.p.place_ty(self.f, place) == Ty::String;
+        if !captures_before_bounds {
+            live.remove(&usage);
+        }
+        if let Some(view) = slice {
+            self.scan_slice_bounds(view, live);
+        }
+        live.remove(&usage);
+        self.scan_live_indices(place, live);
+    }
+
     fn direct_argument_borrow<'b>(
         &self,
         arg: &'b CallArg,
@@ -357,13 +371,14 @@ impl Analyzer<'_> {
                 let [CallArg::Borrow(base)] = args.as_slice() else { return None };
                 Cow::Owned(place_of(base)?)
             }
-            ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)) => Cow::Owned(place_of(base)?),
+            ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_) | Ty::String) => {
+                Cow::Owned(place_of(base)?)
+            }
             _ => return None,
         };
-        // A reference or string view into a box depends on its owner.
-        // Boxed slice bases need separate timing: the base can be captured
-        // before the bounds run. Root references are excluded by whole_owner.
-        let follow_owner = !matches!(value.kind, ExprKind::Slice { .. });
+        // Keep the inline array path separate until boxed array bounds are modeled.
+        let follow_owner =
+            !matches!(&value.kind, ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)));
         let root = self.storage_root(&place, follow_owner)?;
         let owner = self.whole_owner(&Place::local(root))?;
         let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);

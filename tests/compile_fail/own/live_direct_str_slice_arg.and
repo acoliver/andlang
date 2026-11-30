@@ -1,0 +1,25 @@
+// spec: own.excl, expr.call, expr.order, types.string
+// since: v0.07
+// expect-error: E0601 at 11:31
+// expect-error: E0601 at 16:26
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+fn show(view: str, n: usize) { println("{view} {n}"); }
+
+fn later_argument() {
+    var text = String.from("hello")
+    show(text[..], append(mut text))
+}
+
+fn bound() {
+    var text = String.from("hello")
+    show(text[append(mut text)..], 0)
+}
+
+fn separate_storage() {
+    var text = String.from("hello")
+    const other = String.from("world")
+    show(other[append(mut text)..], append(mut text))
+}
+
+fn main() {}
