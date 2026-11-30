@@ -1,0 +1,30 @@
+// spec: own.excl, stmt.ref, expr.call
+// since: v0.07
+// expect-error: E0603 at 12:9
+// expect-error: E0603 at 19:10
+// no-other-diagnostics
+fn bump(mut n: i64) { n += 1; }
+fn bump_logged(mut n: i64, label: str) { n += 1; println(label); }
+
+fn before_use() {
+    var n = 1i64
+    mut ref alias = n
+    n = 2
+    bump(mut alias)
+}
+
+fn before_projected_use() {
+    var ns: [i64; 2] = [1, 2]
+    mut ref alias = ns
+    ns = [3, 4]
+    bump_logged(mut alias[0], "each")
+}
+
+fn after_use() {
+    var n = 1i64
+    mut ref alias = n
+    bump(mut alias)
+    n = 2
+}
+
+fn main() {}

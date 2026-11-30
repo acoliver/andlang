@@ -283,8 +283,15 @@ impl Analyzer<'_> {
     }
 
     fn retained_view_arg(&self, arg: &CallArg) -> Option<LocalId> {
-        let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
-        self.retained_view_local(value)
+        match arg {
+            CallArg::Borrow(value) | CallArg::Take(value) => self.retained_view_local(value),
+            _ => self.mutable_alias_arg(arg),
+        }
+    }
+
+    fn mutable_alias_arg(&self, arg: &CallArg) -> Option<LocalId> {
+        let (CallArg::Mut(place, _) | CallArg::MutView(_, place, _)) = arg else { return None };
+        self.inline_alias_root(place).filter(|&id| self.alias_storage[id].is_some())
     }
 
     fn ordered_value(&self, value: &Expr) -> bool {
@@ -516,6 +523,9 @@ impl Analyzer<'_> {
                 reads.insert(LiveUse::Local(id));
             }
         }
+        if let Some(args) = call_args(e) {
+            reads.extend(args.iter().filter_map(|arg| self.mutable_alias_arg(arg)).map(LiveUse::Local));
+        }
         let mut linear = true;
         e.for_each_child(&mut |child| linear = linear && self.collect_view_reads(child, reads));
         linear
@@ -587,13 +597,7 @@ impl Analyzer<'_> {
     }
 
     fn check_live_mut_args(&mut self, e: &Expr, live: &LiveSet) {
-        let args = match &e.kind {
-            ExprKind::Call(_, args)
-            | ExprKind::CallValue(_, args)
-            | ExprKind::GenericCall(_, _, args)
-            | ExprKind::Intrinsic(_, args) => args,
-            _ => return,
-        };
+        let Some(args) = call_args(e) else { return };
         for arg in args {
             let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
             if let Some((owner, view)) = self.live_borrow_of(p, live) {
@@ -606,6 +610,16 @@ impl Analyzer<'_> {
                 return;
             }
         }
+    }
+}
+
+fn call_args(e: &Expr) -> Option<&[CallArg]> {
+    match &e.kind {
+        ExprKind::Call(_, args)
+        | ExprKind::CallValue(_, args)
+        | ExprKind::GenericCall(_, _, args)
+        | ExprKind::Intrinsic(_, args) => Some(args),
+        _ => None,
     }
 }
 
