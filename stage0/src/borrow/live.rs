@@ -239,12 +239,10 @@ impl Analyzer<'_> {
                 self.scan_string_slice(e, live);
             }
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)) => {
-                if let Some(place) = place_of(base).filter(|p| self.ordered_stable_place(p)) {
-                    live.extend(
-                        self.stable_ref_projection(&place)
-                            .or_else(|| self.definite_alias(&place))
-                            .map(LiveUse::Local),
-                    );
+                if let Some(place) = place_of(base)
+                    .filter(|p| self.ordered_stable_place(p) || self.slice_backing_source(p).is_some())
+                {
+                    live.extend(self.reborrow_local(&place).map(LiveUse::Local));
                     self.scan_inline_view(e, &place, live);
                 } else if let Some((_, place)) = self.direct_borrow_source(e) {
                     // The fixed-array pointer is formed only after the bounds.
@@ -771,7 +769,10 @@ impl Analyzer<'_> {
     pub(super) fn subview_local(&self, mut view: &Expr) -> Option<LocalId> {
         // Each subview carries the same borrow, but its bounds still run.
         while let ExprKind::Slice { base, .. } = &view.kind {
-            if matches!(base.ty, Ty::String | Ty::Array(_)) {
+            if matches!(base.ty, Ty::Array(_)) {
+                return self.reborrow_local(&place_of(base)?);
+            }
+            if base.ty == Ty::String {
                 return self.borrowed_place_local(&place_of(base)?);
             }
             if !matches!(base.ty, Ty::Str | Ty::Slice(_)) {
