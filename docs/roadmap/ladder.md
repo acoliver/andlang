@@ -258,8 +258,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   arguments select different fields after the index. Stage0 also rejects
   moving, assigning to, or mutably borrowing a whole owner before the
   last read of a `const` view, tracking straight-line statements,
-  standalone blocks, `if` and `match` statements (including guards), and
-  short-circuit operators in those conditions and guards or as statements.
+  blocks, `if` and `match` expressions (including guards), and
+  short-circuit operators in supported positions, including binding
+  initializers.
   For standalone `while`, `loop`, and direct `for` expressions it tracks
   fallthrough, `break`, and `continue` edges, plus condition exits for
   `while`, and exhaustion and source evaluation for `for`. Direct

@@ -37,9 +37,16 @@ impl Analyzer<'_> {
     }
 
     fn scan_live_stmt(&mut self, stmt: &Stmt, live: &mut BTreeSet<LocalId>) {
-        if let Stmt::Expr(e) = stmt {
-            self.scan_live_result(e, live);
-            return;
+        match stmt {
+            Stmt::Expr(e) => return self.scan_live_result(e, live),
+            Stmt::Let(id, init) => {
+                live.remove(id);
+                if let Some(e) = init {
+                    self.scan_live_result(e, live);
+                }
+                return;
+            }
+            _ => {}
         }
 
         let mut reads = BTreeSet::new();
@@ -49,9 +56,6 @@ impl Analyzer<'_> {
             // Do not infer a last use across unsupported control flow.
             live.clear();
             return;
-        }
-        if let Stmt::Let(id, _) = stmt {
-            live.remove(id);
         }
         stmt.for_each_expr(&mut |e| self.check_live_expr(e, live));
         if self.reported {
