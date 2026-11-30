@@ -629,7 +629,11 @@ impl Analyzer<'_> {
                 Root::Static(_) => return None,
             },
             ExprKind::AddrOf(p, _) => {
-                (self.inline_alias_root(p).or_else(|| self.stable_ref_projection(p))?, true)
+                let source = self
+                    .inline_alias_root(p)
+                    .or_else(|| self.stable_ref_projection(p))
+                    .or_else(|| self.slice_place_backing(p).map(|(id, _)| id))?;
+                (source, true)
             }
             ExprKind::Field(..) | ExprKind::Index(..) => (self.inline_alias_root(&place_of(value)?)?, false),
             _ => return None,
