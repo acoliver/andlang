@@ -247,14 +247,14 @@ impl Analyzer<'_> {
             StatementEnd::BorrowedTail(tail) => self.scan_borrowed_tail(stmts, tail, live)?,
             StatementEnd::Nested(path) => self.scan_cleanup_path(path, 1, live),
             StatementEnd::Result { jump, operand } => {
-                if !operand.is_none_or(normal) {
-                    return None;
-                }
                 if let Some(jump) = jump {
                     let result = self.jump_result(operand, &[stmts])?;
                     self.seed_cleanup_jump(jump, live);
                     self.scan_jump_result(result, &[stmts], live);
                 } else {
+                    if !operand.is_none_or(normal) {
+                        return None;
+                    }
                     let result = self.cleanup_result(operand)?;
                     self.scan_result_and_cleanup(result, [stmts], live);
                 }
@@ -876,7 +876,6 @@ impl Analyzer<'_> {
         let (jump, operand) = cleanup_jump(end)?;
         if (enclosing == 0 && !scopes.iter().any(|stmts| defers(stmts).next().is_some()))
             || !scopes[enclosing..].iter().all(|stmts| falls_through(stmts, None))
-            || !operand.is_none_or(normal)
         {
             return None;
         }
@@ -889,7 +888,8 @@ impl Analyzer<'_> {
             Some(Expr { kind: ExprKind::Block(block), ty, .. }) if self.scoped(*ty) => {
                 Some(JumpResult::Forwarded(self.forwarded_result(block, scopes)?))
             }
-            _ => self.cleanup_result(operand).map(JumpResult::Parts),
+            _ if operand.is_none_or(normal) => self.cleanup_result(operand).map(JumpResult::Parts),
+            _ => None,
         }
     }
 
