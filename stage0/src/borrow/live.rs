@@ -606,7 +606,9 @@ impl Analyzer<'_> {
                 self.ordered_value(value) || self.direct_argument_borrow(arg).is_some()
             }
             // Inline storage keeps its address while other arguments run.
-            CallArg::Mut(place, _) => self.storage_root(place, false).is_some(),
+            CallArg::Mut(place, _) => {
+                self.storage_root(place, false).is_some() || self.stable_ref_projection(place).is_some()
+            }
             CallArg::MutView(view, place, _) => {
                 matches!(view.kind, ExprKind::Slice { .. })
                     && self.storage_root(place, false).is_some()
@@ -618,13 +620,18 @@ impl Analyzer<'_> {
     fn retained_view_arg(&self, arg: &CallArg) -> Option<LocalId> {
         match arg {
             CallArg::Borrow(value) | CallArg::Take(value) => self.retained_view_local(value),
-            _ => self.mutable_alias_arg(arg),
+            _ => self.mutable_arg_use(arg),
         }
     }
 
-    fn mutable_alias_arg(&self, arg: &CallArg) -> Option<LocalId> {
-        let (CallArg::Mut(place, _) | CallArg::MutView(_, place, _)) = arg else { return None };
-        self.definite_alias(place)
+    fn mutable_arg_use(&self, arg: &CallArg) -> Option<LocalId> {
+        match arg {
+            CallArg::Mut(place, _) => {
+                self.definite_alias(place).or_else(|| self.stable_ref_projection(place))
+            }
+            CallArg::MutView(_, place, _) => self.definite_alias(place),
+            _ => None,
+        }
     }
 
     fn definite_alias(&self, place: &Place) -> Option<LocalId> {
@@ -740,7 +747,7 @@ impl Analyzer<'_> {
             }
         }
         if let Some(args) = call_args(e) {
-            reads.extend(args.iter().filter_map(|arg| self.mutable_alias_arg(arg)).map(LiveUse::Local));
+            reads.extend(args.iter().filter_map(|arg| self.mutable_arg_use(arg)).map(LiveUse::Local));
         }
         let mut linear = true;
         e.for_each_child(&mut |child| linear = linear && self.collect_view_reads(child, reads));
