@@ -209,10 +209,10 @@ impl Analyzer<'_> {
             ExprKind::Index(base, index) => {
                 let place = place_of(e);
                 if let Some(place) = place.as_ref().filter(|p| {
-                    self.storage_root(p, false).is_some() || (scalar(e.ty) && self.owned_projection(p))
+                    self.storage_root(p, false).is_some()
+                        || (scalar(e.ty) && (self.owned_projection(p) || self.shared_projection(p).is_some()))
                 }) {
-                    live.extend(self.definite_alias(place).map(LiveUse::Local));
-                    self.scan_live_indices(place, live);
+                    self.scan_indexed_read(place, live);
                 } else if place.is_none() && matches!(base.ty, Ty::Array(_)) && scalar(e.ty) {
                     // The temporary stores only scalars, not borrowed views.
                     self.scan_live_result(index, live);
@@ -274,6 +274,18 @@ impl Analyzer<'_> {
         self.storage_root(place, true).is_some_and(|id| !self.scoped(self.f.locals[id].ty))
     }
 
+    fn shared_projection(&self, place: &Place) -> Option<LocalId> {
+        let id = self.storage_root(place, true)?;
+        let local = &self.f.locals[id];
+        let Ty::Ref(r) = local.ty else { return None };
+        (local.kind == LocalKind::Const && !self.alias[id] && !self.p.refs[r as usize].1).then_some(id)
+    }
+
+    fn scan_indexed_read(&mut self, place: &Place, live: &mut LiveSet) {
+        live.extend(self.definite_alias(place).or_else(|| self.shared_projection(place)).map(LiveUse::Local));
+        self.scan_live_indices(place, live);
+    }
+
     fn scan_scalar_field(&mut self, e: &Expr, live: &mut LiveSet) {
         let mut base = e;
         while let ExprKind::Field(parent, _) = &base.kind {
@@ -284,11 +296,11 @@ impl Analyzer<'_> {
             return;
         }
         let indexed_place = place_of(e).filter(|place| {
-            place.path.iter().any(|p| matches!(p, Proj::Index(..))) && self.owned_projection(place)
+            place.path.iter().any(|p| matches!(p, Proj::Index(..)))
+                && (self.owned_projection(place) || self.shared_projection(place).is_some())
         });
         if let Some(place) = indexed_place {
-            live.extend(self.definite_alias(&place).map(LiveUse::Local));
-            self.scan_live_indices(&place, live);
+            self.scan_indexed_read(&place, live);
         } else {
             self.scan_linear_result(e, live);
         }
