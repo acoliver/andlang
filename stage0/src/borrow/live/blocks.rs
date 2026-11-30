@@ -250,11 +250,14 @@ impl Analyzer<'_> {
                 if !operand.is_none_or(normal) {
                     return None;
                 }
-                let result = self.cleanup_result(operand)?;
                 if let Some(jump) = jump {
+                    let result = self.jump_result(operand, &[stmts])?;
                     self.seed_cleanup_jump(jump, live);
+                    self.scan_jump_result(result, &[stmts], live);
+                } else {
+                    let result = self.cleanup_result(operand)?;
+                    self.scan_result_and_cleanup(result, [stmts], live);
                 }
-                self.scan_result_and_cleanup(result, [stmts], live);
             }
         }
         self.scan_exit_sequence(stmts, exits, live);
@@ -768,14 +771,16 @@ impl Analyzer<'_> {
         self.seed_cleanup_jump(path.jump, live);
         // A jump unwinds inner scopes before outer ones. Backward transfer
         // reaches the outer cleanup first, then the operand and prefixes.
-        match path.result {
-            JumpResult::Parts(parts) => {
-                self.scan_result_and_cleanup(parts, path.scopes.iter().copied(), live)
-            }
-            JumpResult::Forwarded(plan) => self.scan_forwarded_result(plan, live),
-        }
+        self.scan_jump_result(path.result, &path.scopes, live);
         for stmts in path.scopes.into_iter().skip(outer_scopes).rev() {
             self.scan_statements(stmts, true, live);
+        }
+    }
+
+    fn scan_jump_result(&mut self, result: JumpResult<'_>, scopes: &[&[Stmt]], live: &mut LiveSet) {
+        match result {
+            JumpResult::Parts(parts) => self.scan_result_and_cleanup(parts, scopes.iter().copied(), live),
+            JumpResult::Forwarded(plan) => self.scan_forwarded_result(plan, live),
         }
     }
 
@@ -875,13 +880,17 @@ impl Analyzer<'_> {
         {
             return None;
         }
-        let result = match operand {
-            Some(Expr { kind: ExprKind::Block(block), ty, .. }) if self.scoped(*ty) => {
-                JumpResult::Forwarded(self.forwarded_result(block, &scopes)?)
-            }
-            _ => JumpResult::Parts(self.cleanup_result(operand)?),
-        };
+        let result = self.jump_result(operand, &scopes)?;
         Some(CleanupPath { scopes, result, jump })
+    }
+
+    fn jump_result<'b>(&self, operand: Option<&'b Expr>, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
+        match operand {
+            Some(Expr { kind: ExprKind::Block(block), ty, .. }) if self.scoped(*ty) => {
+                Some(JumpResult::Forwarded(self.forwarded_result(block, scopes)?))
+            }
+            _ => self.cleanup_result(operand).map(JumpResult::Parts),
+        }
     }
 
     fn cleanup_result<'b>(&self, value: Option<&'b Expr>) -> Option<Vec<ResultPart<'b>>> {

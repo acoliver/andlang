@@ -1,0 +1,18 @@
+// spec: own.excl, expr.block, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 12:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn final_break(early: bool) {
+    var text = String.from("hello")
+    const view = loop {
+        if early { grow(mut text); break "fallback"; }
+        defer { println("first defer"); }
+        defer { grow(mut text); }
+        break { text.as_str() }
+    }
+    println(view)
+}
+
+fn main() {}
