@@ -272,10 +272,10 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   For blocks with non-scoped results and no explicit early exits,
   liveness also follows `defer` cleanup in reverse registration order
   after the block tail. A final direct `return`, `break`, or `continue`
-  also checks the defers registered in that block when the jump carries
-  no scoped result and there are no other explicit early exits. The jump
-  operand is evaluated before cleanup. Other jump edges and cleanup in
-  enclosing blocks crossed by a jump are not yet tracked.
+  also checks registered defers, including across an unconditional chain
+  of trailing blocks, when the jump carries no scoped result and there
+  are no other explicit early exits. The jump operand is evaluated before
+  cleanup. Other jump paths are not yet tracked.
   Full live-borrow checking remains planned for v0.2 ([own.staging]).
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not
