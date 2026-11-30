@@ -1,0 +1,30 @@
+// spec: own.excl, stmt.ref, expr.call, expr.order, types.string
+// since: v0.07
+// expect-error: E0601 at 12:33
+// expect-error: E0601 at 19:35
+// no-other-diagnostics
+fn grow(mut text: String) -> usize { text.push_str("!"); 0 }
+fn show(text: str, n: usize) { println("{text} {n}"); }
+
+fn during_bound() {
+    var text = String.from("hello")
+    ref alias = text
+    const tail = alias[grow(mut text)..]
+    println(tail)
+}
+
+fn later_argument() {
+    var text = String.from("hello")
+    ref alias = text
+    show(alias[..][1..], grow(mut text))
+}
+
+fn separate_and_after_call() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    ref alias = text
+    show(alias[grow(mut other)..][1..], grow(mut other))
+    grow(mut text);
+}
+
+fn main() {}
