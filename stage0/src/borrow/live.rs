@@ -389,6 +389,14 @@ impl Analyzer<'_> {
     }
 
     fn scan_string_slice(&mut self, view: &Expr, live: &mut LiveSet) {
+        let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
+        if let Some(place) = place_of(base) {
+            if let Some(id) = self.stable_ref_projection(&place) {
+                live.insert(LiveUse::Local(id));
+                self.scan_inline_view(view, &place, live);
+                return;
+            }
+        }
         let Some((owner, place)) = self.direct_borrow_source(view) else {
             self.scan_linear_result(view, live);
             return;
@@ -667,7 +675,7 @@ impl Analyzer<'_> {
     fn subview_local(&self, mut view: &Expr) -> Option<LocalId> {
         // Each subview carries the same borrow, but its bounds still run.
         while let ExprKind::Slice { base, .. } = &view.kind {
-            if matches!(base.ty, Ty::Array(_)) {
+            if matches!(base.ty, Ty::Array(_) | Ty::String) {
                 return self.stable_ref_projection(&place_of(base)?);
             }
             if !matches!(base.ty, Ty::Str | Ty::Slice(_)) {
