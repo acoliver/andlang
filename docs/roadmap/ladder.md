@@ -293,7 +293,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   enclosing block’s result. A nested arm can also contain successive
   supported conditionals before an ordinary or trackable borrowed tail
   result. Each jump unwinds only the defers registered before it,
-  including those in enclosing scopes.
+  including those in enclosing scopes. Such a sequence can also
+  end in a direct jump.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

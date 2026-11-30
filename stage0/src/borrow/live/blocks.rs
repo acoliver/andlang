@@ -38,6 +38,13 @@ enum MixedBranch<'b> {
 enum JumpArm<'b> {
     Direct { path: CleanupPath<'b>, inherited: usize },
     Conditional(Box<JumpConditional<'b>>),
+    Sequence(Box<JumpSequence<'b>>),
+}
+
+struct JumpSequence<'b> {
+    path: CleanupPath<'b>,
+    inherited: usize,
+    exits: Vec<StatementExit<'b>>,
 }
 
 struct JumpConditional<'b> {
@@ -505,7 +512,19 @@ impl Analyzer<'_> {
         let end = loop {
             let (prefix, end) = block_end(block)?;
             if !falls_through(prefix, None) {
-                return None;
+                let (jump, operand) = cleanup_jump(end)?;
+                if !operand.is_none_or(normal) {
+                    return None;
+                }
+                let exits = self.statement_exits(prefix, &scopes)?;
+                let result = self.cleanup_result(operand)?;
+                scopes.push(prefix);
+                let path = CleanupPath { scopes, result, jump };
+                return Some(JumpArm::Sequence(Box::new(JumpSequence {
+                    path,
+                    inherited: inherited.len(),
+                    exits,
+                })));
             }
             scopes.push(prefix);
             let ExprKind::Block(nested) = &end.kind else { break end };
@@ -531,6 +550,7 @@ impl Analyzer<'_> {
     fn scan_jump_arm(&mut self, arm: JumpArm<'_>, live: &mut LiveSet) {
         match arm {
             JumpArm::Direct { path, inherited } => self.scan_cleanup_path(path, inherited, live),
+            JumpArm::Sequence(sequence) => self.scan_jump_sequence(*sequence, live),
             JumpArm::Conditional(branch) => {
                 let mut then_live = LiveSet::new();
                 self.scan_jump_arm(branch.then_arm, &mut then_live);
@@ -545,6 +565,19 @@ impl Analyzer<'_> {
                     }
                 }
             }
+        }
+    }
+
+    fn scan_jump_sequence(&mut self, sequence: JumpSequence<'_>, live: &mut LiveSet) {
+        let JumpSequence { path, inherited, exits } = sequence;
+        self.seed_cleanup_jump(path.jump, live);
+        self.scan_result_and_cleanup(path.result, path.scopes.iter().copied(), live);
+        // Only the innermost prefix contains conditional exits. The
+        // surrounding prefixes are walked after the sequence has joined.
+        let (stmts, wrappers) = path.scopes[inherited..].split_last().unwrap();
+        self.scan_exit_sequence(stmts, exits, live);
+        for prefix in wrappers.iter().rev() {
+            self.scan_statements(prefix, true, live);
         }
     }
 
