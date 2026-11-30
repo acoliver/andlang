@@ -285,10 +285,12 @@ impl Analyzer<'_> {
 
     fn retained_view_local(&self, value: &Expr) -> Option<LocalId> {
         let ExprKind::Local(id) = value.kind else { return None };
-        (matches!(value.ty, Ty::Str | Ty::Slice(_))
-            && self.f.locals[id].kind == LocalKind::Const
-            && !self.alias[id])
-            .then_some(id)
+        let copy_view = match value.ty {
+            Ty::Str | Ty::Slice(_) => true,
+            Ty::Ref(r) => !self.p.refs[r as usize].1,
+            _ => false,
+        };
+        (copy_view && self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
     }
 
     fn iteration_borrow(&self, kind: LoopHead<'_>) -> Option<(LocalId, Origins)> {
