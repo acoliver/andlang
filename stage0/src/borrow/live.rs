@@ -275,9 +275,16 @@ impl Analyzer<'_> {
             match arg {
                 CallArg::Borrow(value) | CallArg::Take(value) => self.scan_live_result(value, live),
                 CallArg::Mut(place, _) => self.scan_live_indices(place, live),
-                CallArg::MutView(..) => unreachable!(),
+                CallArg::MutView(view, place, _) => self.scan_inline_mut_view(view, place, live),
             }
         }
+    }
+
+    fn scan_inline_mut_view(&mut self, view: &Expr, place: &Place, live: &mut LiveSet) {
+        let ExprKind::Slice { lo, hi, .. } = &view.kind else { unreachable!() };
+        self.scan_ordered_values(hi.iter().chain(lo.iter()).map(Box::as_ref), live);
+        // The base and place share index expressions; visit them once.
+        self.scan_live_indices(place, live);
     }
 
     fn ordered_arg(&self, arg: &CallArg) -> bool {
@@ -285,7 +292,11 @@ impl Analyzer<'_> {
             CallArg::Borrow(value) | CallArg::Take(value) => self.ordered_value(value),
             // Inline storage keeps its address while other arguments run.
             CallArg::Mut(place, _) => self.storage_root(place, false).is_some(),
-            CallArg::MutView(..) => false,
+            CallArg::MutView(view, place, _) => {
+                matches!(view.kind, ExprKind::Slice { .. })
+                    && self.storage_root(place, false).is_some()
+                    && matches!(self.p.place_ty(self.f, place), Ty::Array(_))
+            }
         }
     }
 
