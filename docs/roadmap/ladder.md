@@ -269,13 +269,12 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   local reference or an explicit alias of inline local storage, and string
   iteration keep the source borrowed on paths that reach another step,
   including the separator held by `split`.
-  For blocks with non-scoped results and no explicit early exits,
-  liveness also follows `defer` cleanup in reverse registration order
-  after the block tail. A final direct `return`, `break`, or `continue`
-  also checks registered defers, including across an unconditional chain
-  of trailing blocks, when the jump carries no scoped result and there
-  are no other explicit early exits. The jump operand is evaluated before
-  cleanup. Other jump paths are not yet tracked.
+  Where there are no explicit early exits, liveness follows `defer`
+  cleanup in reverse registration order after the block tail. A final
+  direct `return`, `break`, or `continue` also checks registered defers
+  across unconditional trailing blocks after evaluating the operand.
+  These transfers cover non-scoped results and stable `str` and slice
+  views. Other scoped results and jump paths are not yet tracked.
   Full live-borrow checking remains planned for v0.2 ([own.staging]).
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not

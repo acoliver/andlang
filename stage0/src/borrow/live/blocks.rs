@@ -10,6 +10,7 @@ enum CleanupJump {
 struct CleanupPath<'b> {
     scopes: Vec<&'b [Stmt]>,
     operand: Option<&'b Expr>,
+    result_borrow: Option<LocalId>,
     jump: CleanupJump,
 }
 
@@ -20,9 +21,11 @@ impl Analyzer<'_> {
             return;
         }
         let tail = body.tail.as_deref();
-        let analyze_defers =
-            defers(&body.stmts).next().is_some() && !self.scoped(body.ty) && falls_through(&body.stmts, tail);
-        if analyze_defers {
+        let cleanup = self
+            .cleanup_result(body.ty, tail)
+            .filter(|_| defers(&body.stmts).next().is_some() && falls_through(&body.stmts, tail));
+        if let Some(borrow) = cleanup {
+            live.extend(borrow.map(LiveUse::Local));
             self.scan_defers(&body.stmts, live);
         }
         if !self.reported {
@@ -30,7 +33,7 @@ impl Analyzer<'_> {
                 self.scan_live_result(tail, live);
             }
         }
-        self.scan_statements(&body.stmts, analyze_defers, live);
+        self.scan_statements(&body.stmts, cleanup.is_some(), live);
     }
 
     fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, live: &mut LiveSet) {
@@ -40,6 +43,7 @@ impl Analyzer<'_> {
         }
         // A jump unwinds inner scopes before outer ones. Backward transfer
         // reaches the outer cleanup first, then the operand and prefixes.
+        live.extend(path.result_borrow.map(LiveUse::Local));
         for stmts in &path.scopes {
             self.scan_defers(stmts, live);
         }
@@ -97,11 +101,20 @@ impl Analyzer<'_> {
             ExprKind::Continue(id) => (CleanupJump::Loop { id: *id, continuing: true }, None),
             _ => return None,
         };
-        (operand.is_none_or(|e| !self.scoped(e.ty))
-            && scopes.iter().any(|stmts| defers(stmts).next().is_some())
+        let result_borrow = self.cleanup_result(operand.map_or(Ty::Unit, |e| e.ty), operand)?;
+        (scopes.iter().any(|stmts| defers(stmts).next().is_some())
             && scopes.iter().all(|stmts| falls_through(stmts, None))
             && operand.is_none_or(normal))
-        .then_some(CleanupPath { scopes, operand, jump })
+        .then_some(CleanupPath { scopes, operand, result_borrow, jump })
+    }
+
+    fn cleanup_result(&self, ty: Ty, value: Option<&Expr>) -> Option<Option<LocalId>> {
+        if !self.scoped(ty) {
+            return Some(None);
+        }
+        // Only stable views have a backing borrow we can carry across
+        // cleanup without needing a transfer for a newly formed result.
+        self.stable_view_base(value?).map(Some)
     }
 }
 
