@@ -236,7 +236,10 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts)
-                if parts.iter().filter_map(crate::ir::FmtPart::expr).all(|v| self.ordered_member(v)) =>
+                if parts
+                    .iter()
+                    .filter_map(crate::ir::FmtPart::expr)
+                    .all(|v| self.ordered_member(v, true)) =>
             {
                 if matches!(e.kind, ExprKind::Panic(_)) {
                     live.clear();
@@ -249,12 +252,12 @@ impl Analyzer<'_> {
                 self.scan_live_result(value, live);
             }
             ExprKind::Tuple(values) | ExprKind::Array(values)
-                if values.iter().all(|v| self.ordered_member(v)) =>
+                if values.iter().all(|v| self.ordered_member(v, false)) =>
             {
                 self.scan_retained_values(values.iter().rev(), false, live);
             }
             ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields)
-                if fields.iter().all(|(_, v)| self.ordered_member(v)) =>
+                if fields.iter().all(|(_, v)| self.ordered_member(v, false)) =>
             {
                 self.scan_retained_values(fields.iter().rev().map(|(_, v)| v), false, live);
             }
@@ -357,7 +360,7 @@ impl Analyzer<'_> {
         formatting: bool,
         live: &mut LiveSet,
     ) {
-        let values: Vec<_> = values.map(|v| (v, self.direct_member_view(v))).collect();
+        let values: Vec<_> = values.map(|v| (v, self.direct_member_view(v, formatting))).collect();
         let start = self.capture_slots;
         self.capture_slots += values.len();
         let captured = |i, owner| {
@@ -388,16 +391,17 @@ impl Analyzer<'_> {
     fn direct_member_view<'b>(
         &self,
         value: &'b Expr,
+        formatting: bool,
     ) -> Option<(LocalId, Cow<'b, Place>, &'b Expr, Option<&'b Expr>)> {
-        if matches!(value.ty, Ty::Str | Ty::Slice(_)) {
+        if matches!(value.ty, Ty::Str | Ty::Slice(_)) || (!formatting && matches!(value.ty, Ty::Ref(_))) {
             self.direct_value_borrow(value)
         } else {
             None
         }
     }
 
-    fn ordered_member(&self, value: &Expr) -> bool {
-        self.ordered_value(value) || self.direct_member_view(value).is_some()
+    fn ordered_member(&self, value: &Expr, formatting: bool) -> bool {
+        self.ordered_value(value) || self.direct_member_view(value, formatting).is_some()
     }
 
     fn scan_ordered_values<'e>(

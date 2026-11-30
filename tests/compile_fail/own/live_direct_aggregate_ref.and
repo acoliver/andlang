@@ -1,0 +1,28 @@
+// spec: own.excl, own.ref, expr.construct, expr.order
+// since: v0.07
+// expect-error: E0601 at 11:53
+// no-other-diagnostics
+scoped struct Entry { value: ref i64, count: i64 }
+fn bump(mut n: i64) -> i64 { n += 1; n }
+fn update(mut xs: [i64; 2]) -> usize { xs = [3, 4]; 0 }
+
+fn later_field() {
+    var n = 1i64
+    const entry = Entry { value: n, count: bump(mut n) }
+    println("{entry.value}")
+}
+
+fn before_capture_and_after_use() {
+    var n = 1i64
+    const entry = Entry { count: bump(mut n), value: n }
+    println("{entry.value}")
+    bump(mut n);
+}
+
+fn index_before_capture() {
+    var xs = [1, 2]
+    const entry = Entry { value: xs[update(mut xs)], count: 0 }
+    println("{entry.value}")
+}
+
+fn main() {}
