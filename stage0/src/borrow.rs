@@ -572,7 +572,9 @@ impl Analyzer<'_> {
 
     fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
         let view = match arg {
-            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => self.inline_alias_root(p)?,
+            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => {
+                self.inline_alias_root(p).or_else(|| self.stable_ref_projection(p))?
+            }
             _ => self.retained_view_binding(arg)?,
         };
         self.borrows_owner(view, owner).then_some(view)
