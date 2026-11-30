@@ -166,9 +166,6 @@ impl Analyzer<'_> {
         let mut prefixes = Vec::new();
         let result = loop {
             let tail = body.tail.as_deref()?;
-            if !self.scoped(tail.ty) {
-                return None;
-            }
             let stmts = body.stmts.as_slice();
             prefixes.push(SequencePrefix { stmts, exits: self.statement_exits(stmts, &scopes)? });
             scopes.push(stmts);
