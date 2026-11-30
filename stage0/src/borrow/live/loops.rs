@@ -7,6 +7,9 @@ impl Analyzer<'_> {
         let LoopHead::Finite { var, source: Some(src), .. } = kind else { return None };
         let origins = match src {
             IterSrc::Elems(p, _) => {
+                if let Some(slice) = self.indexed_slice_source(p) {
+                    return Some((var, self.origins[slice].clone()));
+                }
                 let root = self.storage_root(p, true)?;
                 if self.alias[root] {
                     // Do not infer storage through a reference stored in
@@ -38,6 +41,28 @@ impl Analyzer<'_> {
             | IterSrc::Lines(text) => self.value(text),
         };
         Some((var, origins))
+    }
+
+    fn indexed_slice_source(&self, place: &Place) -> Option<LocalId> {
+        let Root::Local(id) = place.root else { return None };
+        let local = &self.f.locals[id];
+        let (Proj::Index(..), rest) = place.path.split_first()? else { return None };
+        let Ty::Slice(slice) = local.ty else { return None };
+        if local.kind != LocalKind::Const || self.alias[id] {
+            return None;
+        }
+        // Only the initial slice index follows a pointer; subsequent
+        // projections must stay in the selected element's storage.
+        let mut ty = self.p.slices[slice as usize];
+        for projection in rest {
+            match projection {
+                Proj::Field(_) => {}
+                Proj::Index(..) if matches!(ty, Ty::Array(_)) => {}
+                _ => return None,
+            }
+            ty = self.p.proj_ty(ty, projection);
+        }
+        matches!(ty, Ty::Array(_)).then_some(id)
     }
 
     pub(super) fn scan_iteration_source(&mut self, id: LoopId, src: &IterSrc, live: &mut LiveSet) {
