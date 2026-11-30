@@ -274,10 +274,10 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   direct `return`, `break`, or `continue` also checks registered defers
   across unconditional trailing blocks after evaluating the operand.
   An `if` checks cleanup separately on each arm when its arms have
-  supported final jumps or fall through without a scoped result. A
-  standalone `if` can also precede a suffix with no further early exits
-  and a trackable tail result. A jump skips the suffix’s result and defer
-  registrations.
+  supported final jumps or fall through with a trackable result in tail
+  position. A standalone `if` can also precede a suffix with no further
+  early exits and a trackable tail result. A jump skips the suffix’s
+  result and defer registrations.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

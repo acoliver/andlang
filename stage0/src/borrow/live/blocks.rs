@@ -9,6 +9,7 @@ enum CleanupJump {
 
 enum CleanupArm<'b> {
     Jump(CleanupPath<'b>),
+    ArmResult { block: &'b Block, result: Vec<ResultPart<'b>> },
     Fallthrough { block: Option<&'b Block>, result: Vec<ResultPart<'b>> },
 }
 
@@ -17,6 +18,7 @@ struct ConditionalExit<'b> {
     test: &'b Expr,
     suffix: &'b [Stmt],
     tail: Option<&'b Expr>,
+    returns_arm: bool,
 }
 
 enum ResultPart<'b> {
@@ -84,7 +86,13 @@ impl Analyzer<'_> {
         defers(&body.stmts).next()?;
         if let Some((prefix, test)) = block_end(body) {
             if matches!(test.kind, ExprKind::If(..)) && !normal(test) {
-                return Some(ConditionalExit { prefix, test, suffix: &[], tail: None });
+                return Some(ConditionalExit {
+                    prefix,
+                    test,
+                    suffix: &[],
+                    tail: None,
+                    returns_arm: body.tail.is_some(),
+                });
             }
         }
         let tail = body.tail.as_deref();
@@ -94,7 +102,7 @@ impl Analyzer<'_> {
         let i = body.stmts.iter().rposition(|stmt| !falls_through(std::slice::from_ref(stmt), None))?;
         let (prefix, rest) = body.stmts.split_at(i);
         let (Stmt::Expr(test), suffix) = rest.split_first()? else { return None };
-        Some(ConditionalExit { prefix, test, suffix, tail })
+        Some(ConditionalExit { prefix, test, suffix, tail, returns_arm: false })
     }
 
     fn cleanup_arm<'b>(
@@ -106,9 +114,15 @@ impl Analyzer<'_> {
             if let Some(path) = self.cleanup_path(block, vec![exit.prefix]) {
                 return Some(CleanupArm::Jump(path));
             }
-            // A borrowed value from the arm itself would cross both scopes.
-            if self.scoped(block.ty) || !falls_through(&block.stmts, block.tail.as_deref()) {
+            let tail = block.tail.as_deref();
+            if !falls_through(&block.stmts, tail) {
                 return None;
+            }
+            if self.scoped(block.ty) {
+                if !exit.returns_arm {
+                    return None;
+                }
+                return Some(CleanupArm::ArmResult { block, result: self.cleanup_result(Some(tail?))? });
             }
         }
         Some(CleanupArm::Fallthrough { block, result: self.cleanup_result(exit.tail)? })
@@ -117,6 +131,11 @@ impl Analyzer<'_> {
     fn scan_cleanup_arm(&mut self, arm: CleanupArm<'_>, exit: &ConditionalExit<'_>, live: &mut LiveSet) {
         match arm {
             CleanupArm::Jump(path) => self.scan_cleanup_path(path, 1, live),
+            CleanupArm::ArmResult { block, result } => {
+                // The arm's result is formed before either scope unwinds.
+                self.scan_result_and_cleanup(result, [exit.prefix, &block.stmts], live);
+                self.scan_statements(&block.stmts, true, live);
+            }
             CleanupArm::Fallthrough { block, result } => {
                 // Only fallthrough forms the tail result and registers the later defers.
                 self.scan_result_and_cleanup(result, [exit.prefix, exit.suffix], live);
