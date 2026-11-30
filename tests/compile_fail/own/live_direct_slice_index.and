@@ -1,0 +1,28 @@
+// spec: own.excl, expr.index, expr.order, types.slice, mem.box
+// since: v0.07
+// expect-error: E0601 at 12:33
+// expect-error: E0601 at 17:42
+// no-other-diagnostics
+struct Row { items: [i64; 2] }
+fn replace(mut b: Box[Row]) -> usize { b = Box.new(Row { items: [3, 4] }); 0 }
+fn update(mut xs: [i64; 2]) -> usize { xs = [3, 4]; 0 }
+
+fn inline_index() {
+    var xs = [1, 2]
+    println("{xs[..][update(mut xs)]}")
+}
+
+fn boxed_index() {
+    var b = Box.new(Row { items: [1, 2] })
+    const item = b.items[..][replace(mut b)]
+    println("{item}")
+}
+
+fn bound_before_index() {
+    var b = Box.new(Row { items: [1, 2] })
+    const item = b.items[replace(mut b)..][0]
+    replace(mut b);
+    println("{item}")
+}
+
+fn main() {}

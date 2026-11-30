@@ -18,6 +18,7 @@ enum LiveUse {
     SplitText(LoopId),
     Argument { slot: usize, owner: LocalId },
     StringSlice { slot: usize, owner: LocalId },
+    IndexedSlice { slot: usize, owner: LocalId },
 }
 
 type LiveSet = BTreeSet<LiveUse>;
@@ -262,12 +263,20 @@ impl Analyzer<'_> {
     }
 
     fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
-        let Some(id) = self.retained_view_local(base) else {
+        if let Some(id) = self.retained_view_local(base) {
+            live.insert(LiveUse::Local(id));
+            self.scan_ordered_values([index, base].into_iter(), live);
+        } else if let Some((owner, place)) = self.direct_borrow_source(base) {
+            // A freshly sliced array supplies a pointer before the index runs.
+            let usage = LiveUse::IndexedSlice { slot: self.capture_slots, owner };
+            self.capture_slots += 1;
+            live.insert(usage);
+            self.scan_live_result(index, live);
+            self.scan_direct_borrow(usage, &place, Some(base), live);
+            self.capture_slots -= 1;
+        } else {
             self.scan_linear_result(e, live);
-            return;
-        };
-        live.insert(LiveUse::Local(id));
-        self.scan_ordered_values([index, base].into_iter(), live);
+        }
     }
 
     fn scan_local_subview(&mut self, view: &Expr, base: &Expr, live: &mut LiveSet) {
@@ -728,6 +737,9 @@ impl Analyzer<'_> {
             }
             LiveUse::StringSlice { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("the string slice"))
+            }
+            LiveUse::IndexedSlice { owner: captured, .. } => {
+                (captured == owner).then_some(Cow::Borrowed("the indexed slice"))
             }
             LiveUse::SplitText(id) => {
                 let (_, origins) = self.prepared_split.iter().rev().find(|(key, _)| *key == id)?;
