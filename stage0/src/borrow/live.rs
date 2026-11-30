@@ -342,8 +342,7 @@ impl Analyzer<'_> {
     }
 
     fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
-        let backing = self.retained_view_local(base).or_else(|| self.stable_slice_base(base));
-        if let Some(id) = backing {
+        if let Some(id) = self.retained_view_local(base) {
             live.insert(LiveUse::Local(id));
             self.scan_ordered_values([index, base].into_iter(), live);
         } else if let Some((owner, place, source)) = self.direct_slice_chain(base) {
@@ -696,7 +695,7 @@ impl Analyzer<'_> {
         if let ExprKind::AddrOf(place, _) = &value.kind {
             return self.borrowed_place_local(place);
         }
-        self.retained_view_base(value)
+        self.retained_view_base(value).or_else(|| self.stable_slice_base(value))
     }
 
     fn retained_view_base(&self, value: &Expr) -> Option<LocalId> {

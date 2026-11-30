@@ -1,0 +1,32 @@
+// spec: own.excl, own.ref, stmt.ref, expr.call, expr.order, types.slice
+// since: v0.07
+// expect-error: E0601 at 13:30
+// expect-error: E0601 at 20:30
+// no-other-diagnostics
+fn replace(mut xs: [i64; 2]) -> usize { xs = [3, 4]; 0 }
+fn show(view: [i64], n: usize) { println("{view[0]} {n}"); }
+
+fn referenced_argument() {
+    var xs = [1, 2]
+    const view = xs[..]
+    const source: ref [i64] = view
+    show(source, replace(mut xs))
+}
+
+fn aliased_argument() {
+    var xs = [1, 2]
+    const view = xs[..]
+    ref source = view
+    show(source, replace(mut xs))
+}
+
+fn separate_and_after_call() {
+    var xs = [1, 2]
+    var other = [5, 6]
+    const view = xs[..]
+    ref source = view
+    show(source, replace(mut other))
+    replace(mut xs);
+}
+
+fn main() {}
