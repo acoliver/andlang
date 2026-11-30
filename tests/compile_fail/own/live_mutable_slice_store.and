@@ -1,0 +1,28 @@
+// spec: own.excl, stmt.assign, stmt.ref, expr.order, types.slice
+// since: v0.07
+// expect-error: E0601 at 11:29
+// expect-error: E0601 at 17:22
+// no-other-diagnostics
+fn replace(mut xs: [i64; 2]) -> usize { xs = [3, 4]; 0 }
+
+fn during_rhs() {
+    var xs = [1, 2]
+    mut ref view = xs[..]
+    view[0] = { replace(mut xs); 9 }
+}
+
+fn during_index() {
+    var xs = [1, 2]
+    mut ref view = xs[..]
+    view[replace(mut xs)] += 9
+}
+
+fn separate_and_after_store() {
+    var xs = [1, 2]
+    var other = [5, 6]
+    mut ref view = xs[..]
+    view[replace(mut other)] = { replace(mut other); 9 }
+    replace(mut xs);
+}
+
+fn main() {}

@@ -87,7 +87,8 @@ impl Analyzer<'_> {
         } else {
             self.check_live_store(p, span, live);
             // A store through a borrow still needs the referent.
-            self.scan_place_use(p, live);
+            live.extend(self.reborrow_local(p).map(LiveUse::Local));
+            self.scan_live_indices(p, live);
         }
         if !self.reported {
             self.scan_live_result(value, live);
