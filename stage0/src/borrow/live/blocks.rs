@@ -113,6 +113,7 @@ enum JumpResult<'b> {
     Parts(Vec<ResultPart<'b>>),
     Forwarded(ForwardedResult<'b>),
     Conditional { exit: ConditionalExit<'b>, cond: &'b Expr, arms: Box<[CleanupArm<'b>; 2]> },
+    Match { scrutinee: &'b Expr, arms: Vec<(&'b crate::ir::Pat, JumpResult<'b>)> },
 }
 
 struct CleanupPath<'b> {

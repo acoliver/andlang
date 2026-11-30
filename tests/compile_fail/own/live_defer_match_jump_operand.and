@@ -1,0 +1,39 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 10:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn enclosing_cleanup(choose: bool) {
+    var text = String.from("hello")
+    const view = loop {
+        defer { grow(mut text); }
+        break match choose {
+            true => text.as_str(),
+            false => "fallback",
+        }
+    }
+    println(view)
+}
+
+fn independent_arms(choose: bool) {
+    var left = String.from("left")
+    var right = String.from("right")
+    const view = loop {
+        defer { println("outer cleanup"); }
+        break match choose {
+            true => {
+                defer { grow(mut right); }
+                left.as_str()
+            },
+            false => {
+                defer { grow(mut left); }
+                right.as_str()
+            },
+        }
+    }
+    println(view)
+    grow(mut left)
+}
+
+fn main() {}

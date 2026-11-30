@@ -13,6 +13,20 @@ impl Analyzer<'_> {
             JumpResult::BorrowedSequence(plan) => self.scan_borrowed_sequence(*plan, live),
             JumpResult::Parts(parts) => self.scan_result_and_cleanup(parts, scopes.iter().copied(), live),
             JumpResult::Forwarded(plan) => self.scan_forwarded_result(plan, live),
+            JumpResult::Match { scrutinee, arms } => {
+                let mut joined = LiveSet::new();
+                for (pat, arm) in arms.into_iter().rev() {
+                    let mut arm_live = live.clone();
+                    self.scan_jump_result(arm, scopes, &mut arm_live);
+                    if self.reported {
+                        return;
+                    }
+                    kill_pattern_bindings(pat, &mut arm_live);
+                    joined.extend(arm_live);
+                }
+                *live = joined;
+                self.scan_live_result(scrutinee, live);
+            }
             JumpResult::Conditional { exit, cond, arms } => {
                 let [then_arm, else_arm] = *arms;
                 self.scan_cleanup_edges(&exit, cond, then_arm, else_arm, scopes, live);
@@ -38,9 +52,28 @@ impl Analyzer<'_> {
             Some(value @ Expr { kind: ExprKind::If(..), .. }) if self.scoped(value.ty) || !normal(value) => {
                 self.conditional_jump_result(value, scopes)
             }
+            Some(Expr { kind: ExprKind::Match { scrutinee, arms, .. }, ty, .. }) if self.scoped(*ty) => {
+                self.match_jump_result(scrutinee, arms, scopes)
+            }
             _ if operand.is_none_or(normal) => self.cleanup_result(operand).map(JumpResult::Parts),
             _ => None,
         }
+    }
+
+    fn match_jump_result<'b>(
+        &self,
+        scrutinee: &'b Expr,
+        arms: &'b [crate::ir::Arm],
+        scopes: &[&'b [Stmt]],
+    ) -> Option<JumpResult<'b>> {
+        if !normal(scrutinee) || arms.iter().any(|arm| arm.guard.is_some()) {
+            return None;
+        }
+        let arms = arms
+            .iter()
+            .map(|arm| Some((&arm.pat, self.jump_result(Some(&arm.body), scopes)?)))
+            .collect::<Option<_>>()?;
+        Some(JumpResult::Match { scrutinee, arms })
     }
 
     fn conditional_jump_result<'b>(&self, value: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {

@@ -310,8 +310,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   when the block operand produces a non-scoped result. An `if` operand
   with a borrowed result or supported early exits is checked separately
   on each arm, including an implicit `else`. This includes arms that
-  end in another borrowed `if` result. A block
-  operand can also forward a borrowed `if` result through cleanup.
+  end in another borrowed `if` result. A block operand can also forward
+  a borrowed `if` result through cleanup. Unguarded `match` jump operands
+  with trackable borrowed results are checked separately on each arm.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members
