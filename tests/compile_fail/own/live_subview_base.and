@@ -1,0 +1,31 @@
+// spec: own.excl, expr.order, types.slice
+// since: v0.07
+// expect-error: E0601 at 12:34
+// expect-error: E0601 at 19:35
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+fn replace(mut values: [i64; 2]) -> usize { values = [3, 4]; 0 }
+
+fn string_base() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const tail = view[append(mut text)..]
+    println(tail)
+}
+
+fn slice_base() {
+    var values = [1, 2]
+    const view = values[..]
+    const tail = view[replace(mut values)..]
+    println("{tail.len()}")
+}
+
+fn separate_storage() {
+    var text = String.from("hello")
+    const other = String.from("world")
+    const view = other.as_str()
+    const tail = view[append(mut text)..]
+    println(tail)
+}
+
+fn main() {}

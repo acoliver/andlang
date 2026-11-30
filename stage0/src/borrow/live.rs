@@ -209,6 +209,17 @@ impl Analyzer<'_> {
                     self.scan_linear_result(e, live);
                 }
             }
+            ExprKind::Slice { base, .. }
+                if matches!(base.kind, ExprKind::Local(_)) && matches!(base.ty, Ty::Str | Ty::Slice(_)) =>
+            {
+                if let Some(id) = self.retained_view_local(base) {
+                    // The saved base points into its owner throughout bound evaluation.
+                    live.insert(LiveUse::Local(id));
+                    self.scan_slice_bounds(e, live);
+                } else {
+                    self.scan_linear_result(e, live);
+                }
+            }
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)) => {
                 if let Some(place) = place_of(base).filter(|p| self.storage_root(p, false).is_some()) {
                     live.extend(self.definite_alias(&place).map(LiveUse::Local));
@@ -304,10 +315,14 @@ impl Analyzer<'_> {
     }
 
     fn scan_inline_view(&mut self, view: &Expr, place: &Place, live: &mut LiveSet) {
-        let ExprKind::Slice { lo, hi, .. } = &view.kind else { unreachable!() };
-        self.scan_ordered_values(hi.iter().chain(lo.iter()).map(Box::as_ref), live);
+        self.scan_slice_bounds(view, live);
         // Walk only the place indices, not the duplicate base expression.
         self.scan_live_indices(place, live);
+    }
+
+    fn scan_slice_bounds(&mut self, view: &Expr, live: &mut LiveSet) {
+        let ExprKind::Slice { lo, hi, .. } = &view.kind else { unreachable!() };
+        self.scan_ordered_values(hi.iter().chain(lo.iter()).map(Box::as_ref), live);
     }
 
     fn ordered_arg(&self, arg: &CallArg) -> bool {
