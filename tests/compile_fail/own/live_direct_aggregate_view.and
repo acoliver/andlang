@@ -1,0 +1,29 @@
+// spec: own.excl, own.scoped.types, expr.construct, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:39
+// expect-error: E0601 at 18:73
+// no-other-diagnostics
+scoped struct Entry { label: str, length: usize }
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+fn replace(mut xs: [i64; 2]) -> usize { xs = [3, 4]; 0 }
+
+fn tuple_member() {
+    var xs = [1, 2]
+    const pair = (xs[..], replace(mut xs))
+    println("{pair.0[0]} {pair.1}")
+}
+
+fn named_field() {
+    var text = String.from("hello")
+    const entry = Entry { label: text.as_str()[1..], length: append(mut text) }
+    println(entry.label)
+}
+
+fn mutation_before_capture_and_after_use() {
+    var text = String.from("hello")
+    const entry = Entry { length: append(mut text), label: text.as_str()[1..] }
+    println(entry.label)
+    append(mut text);
+}
+
+fn main() {}

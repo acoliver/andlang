@@ -18,6 +18,7 @@ enum LiveUse {
     SplitText(LoopId),
     Argument { slot: usize, owner: LocalId },
     FormattedView { slot: usize, owner: LocalId },
+    AggregateMember { slot: usize, owner: LocalId },
     StringSlice { slot: usize, owner: LocalId },
     IndexedSlice { slot: usize, owner: LocalId },
     ArraySubview { slot: usize, owner: LocalId },
@@ -235,29 +236,27 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts)
-                if parts.iter().filter_map(crate::ir::FmtPart::expr).all(|value| {
-                    self.ordered_value(value) || self.direct_formatted_view(value).is_some()
-                }) =>
+                if parts.iter().filter_map(crate::ir::FmtPart::expr).all(|v| self.ordered_member(v)) =>
             {
                 if matches!(e.kind, ExprKind::Panic(_)) {
                     live.clear();
                 }
                 let values = parts.iter().rev().filter_map(crate::ir::FmtPart::expr);
-                self.scan_format_values(values, live);
+                self.scan_retained_values(values, true, live);
             }
             ExprKind::Repeat(value, _) if scalar(value.ty) => {
                 // The operand runs once, even for an empty array.
                 self.scan_live_result(value, live);
             }
             ExprKind::Tuple(values) | ExprKind::Array(values)
-                if values.iter().all(|v| self.ordered_value(v)) =>
+                if values.iter().all(|v| self.ordered_member(v)) =>
             {
-                self.scan_retained_values(values.iter().rev(), live);
+                self.scan_retained_values(values.iter().rev(), false, live);
             }
             ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields)
-                if fields.iter().all(|(_, v)| self.ordered_value(v)) =>
+                if fields.iter().all(|(_, v)| self.ordered_member(v)) =>
             {
-                self.scan_retained_values(fields.iter().rev().map(|(_, v)| v), live);
+                self.scan_retained_values(fields.iter().rev().map(|(_, v)| v), false, live);
             }
             _ => self.scan_linear_result(e, live),
         }
@@ -352,12 +351,24 @@ impl Analyzer<'_> {
         self.capture_slots -= 1;
     }
 
-    fn scan_format_values<'e>(&mut self, values: impl Iterator<Item = &'e Expr>, live: &mut LiveSet) {
-        let values: Vec<_> = values.map(|v| (v, self.direct_formatted_view(v))).collect();
+    fn scan_retained_values<'e>(
+        &mut self,
+        values: impl Iterator<Item = &'e Expr>,
+        formatting: bool,
+        live: &mut LiveSet,
+    ) {
+        let values: Vec<_> = values.map(|v| (v, self.direct_member_view(v))).collect();
         let start = self.capture_slots;
         self.capture_slots += values.len();
-        let captured = |i, owner| LiveUse::FormattedView { slot: start + i, owner };
-        // Rendering reads the captured views only after evaluating all parts.
+        let captured = |i, owner| {
+            let slot = start + i;
+            if formatting {
+                LiveUse::FormattedView { slot, owner }
+            } else {
+                LiveUse::AggregateMember { slot, owner }
+            }
+        };
+        // Rendering or assembly still needs the views after evaluation.
         live.extend(values.iter().enumerate().filter_map(|(i, (value, direct))| {
             direct
                 .as_ref()
@@ -374,7 +385,7 @@ impl Analyzer<'_> {
         self.capture_slots = start;
     }
 
-    fn direct_formatted_view<'b>(
+    fn direct_member_view<'b>(
         &self,
         value: &'b Expr,
     ) -> Option<(LocalId, Cow<'b, Place>, &'b Expr, Option<&'b Expr>)> {
@@ -385,14 +396,8 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_retained_values<'e>(
-        &mut self,
-        reverse_values: impl Iterator<Item = &'e Expr> + Clone,
-        live: &mut LiveSet,
-    ) {
-        // Assembly or rendering still needs the views after evaluation.
-        live.extend(reverse_values.clone().filter_map(|v| self.retained_view_local(v)).map(LiveUse::Local));
-        self.scan_ordered_values(reverse_values, live);
+    fn ordered_member(&self, value: &Expr) -> bool {
+        self.ordered_value(value) || self.direct_member_view(value).is_some()
     }
 
     fn scan_ordered_values<'e>(
@@ -843,6 +848,9 @@ impl Analyzer<'_> {
             }
             LiveUse::FormattedView { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("an earlier interpolation part"))
+            }
+            LiveUse::AggregateMember { owner: captured, .. } => {
+                (captured == owner).then_some(Cow::Borrowed("an aggregate member"))
             }
             LiveUse::StringSlice { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("the string slice"))
