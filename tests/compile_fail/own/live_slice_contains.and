@@ -1,0 +1,25 @@
+// spec: own.excl, expr.method, expr.order, types.slice
+// since: v0.07
+// expect-error: E0601 at 11:44
+// no-other-diagnostics
+fn replace(mut xs: [i64; 2]) -> i64 { xs = [3, 4]; 3 }
+
+fn overlapping() {
+    var xs = [1, 2]
+    const view = xs[..]
+    ref alias = view
+    const has = alias.contains(replace(mut xs))
+    println("{has}")
+}
+
+fn separate_and_after_read() {
+    var xs = [1, 2]
+    var other = [5, 6]
+    const view = xs[..]
+    ref alias = view
+    const has = alias.contains(replace(mut other))
+    replace(mut xs);
+    println("{has}")
+}
+
+fn main() {}

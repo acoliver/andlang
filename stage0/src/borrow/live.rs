@@ -203,15 +203,16 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
-            ExprKind::AddrOf(place, _) => {
-                if let Some(backing) = self.reborrow_local(place) {
-                    live.insert(LiveUse::Local(backing));
-                    self.scan_live_indices(place, live);
-                } else {
-                    self.scan_linear_result(e, live);
-                }
+            ExprKind::AddrOf(place, _) if self.reborrow_local(place).is_some() => {
+                self.scan_place_use(place, live);
             }
             ExprKind::Field(..) if scalar(e.ty) => self.scan_scalar_field(e, live),
+            ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
+                [CallArg::Borrow(base), CallArg::Borrow(needle)] if scalar(needle.ty) => {
+                    self.scan_view_index(e, base, needle, live)
+                }
+                _ => self.scan_linear_result(e, live),
+            },
             ExprKind::StrCall(crate::ir::StrFn::ByteAt, args) => {
                 self.scan_view_index(e, &args[0], &args[1], live);
             }
