@@ -1,0 +1,22 @@
+// spec: own.excl, mem.box, expr.call, expr.order
+// since: v0.07
+// expect-error: E0601 at 11:39
+// no-other-diagnostics
+struct Item { text: String }
+fn replace(mut b: Box[Item]) -> usize { b = Box.new(Item { text: String.from("new") }); 0 }
+fn show(s: str, n: usize) { println("{s} {n}"); }
+fn show_after(n: usize, s: str) { show(s, n); }
+fn overlapping() {
+    var b = Box.new(Item { text: String.from("old") })
+    show(b.text.as_str(), replace(mut b))
+}
+fn before_view() {
+    var b = Box.new(Item { text: String.from("old") })
+    show_after(replace(mut b), b.text)
+}
+fn separate() {
+    var b = Box.new(Item { text: String.from("old") })
+    const other = Box.new(Item { text: String.from("separate") })
+    show(other.text, replace(mut b))
+}
+fn main() {}

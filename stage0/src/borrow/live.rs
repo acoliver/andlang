@@ -360,9 +360,10 @@ impl Analyzer<'_> {
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)) => Cow::Owned(place_of(base)?),
             _ => return None,
         };
-        // An address into a box depends on the allocation its owner holds.
-        // A root reference is still excluded by whole_owner below.
-        let follow_owner = matches!(value.kind, ExprKind::AddrOf(..));
+        // A reference or string view into a box depends on its owner.
+        // Boxed slice bases need separate timing: the base can be captured
+        // before the bounds run. Root references are excluded by whole_owner.
+        let follow_owner = !matches!(value.kind, ExprKind::Slice { .. });
         let root = self.storage_root(&place, follow_owner)?;
         let owner = self.whole_owner(&Place::local(root))?;
         let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
