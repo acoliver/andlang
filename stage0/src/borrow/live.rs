@@ -255,8 +255,8 @@ impl Analyzer<'_> {
         // The mutable argument is used by the call, after all scalar
         // arguments have been evaluated. Same-call overlap is checked separately.
         self.check_live_mut_args(call, live);
-        // A copied view still borrows the same storage as its
-        // binding. Keep it live until invocation, not just until the copy.
+        // Copying a view or moving a reference transfers its borrow to
+        // the argument. The borrow stays live until invocation.
         live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
         let values = args.iter().rev().filter_map(|arg| match arg {
             CallArg::Borrow(value) | CallArg::Take(value) => Some(value),
@@ -284,13 +284,16 @@ impl Analyzer<'_> {
     }
 
     fn retained_view_local(&self, value: &Expr) -> Option<LocalId> {
-        let ExprKind::Local(id) = value.kind else { return None };
-        let copy_view = match value.ty {
-            Ty::Str | Ty::Slice(_) => true,
-            Ty::Ref(r) => !self.p.refs[r as usize].1,
-            _ => false,
+        let id = match (&value.kind, value.ty) {
+            (ExprKind::Local(id), Ty::Str | Ty::Slice(_)) => *id,
+            (ExprKind::Local(id), Ty::Ref(r)) if !self.p.refs[r as usize].1 => *id,
+            (ExprKind::Move(place), Ty::Ref(r)) if place.path.is_empty() && self.p.refs[r as usize].1 => {
+                let Root::Local(id) = place.root else { return None };
+                id
+            }
+            _ => return None,
         };
-        (copy_view && self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
+        (self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
     }
 
     fn iteration_borrow(&self, kind: LoopHead<'_>) -> Option<(LocalId, Origins)> {
