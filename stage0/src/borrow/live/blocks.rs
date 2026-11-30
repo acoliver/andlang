@@ -142,10 +142,7 @@ impl Analyzer<'_> {
             return Some(CleanupResult::Plain);
         }
         let value = value?;
-        if let Some(id) = self
-            .retained_view_local(value)
-            .filter(|_| matches!(value.ty, Ty::Str | Ty::Slice(_) | Ty::Ref(_)))
-        {
+        if let Some(id) = self.retained_view_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_))) {
             return Some(CleanupResult::Stable(id));
         }
         let (owner, place, value, source) = self.direct_value_borrow(value)?;

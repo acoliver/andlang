@@ -1,0 +1,41 @@
+// spec: own.excl, expr.block, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 12:26
+// expect-error: E0601 at 23:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn tuple_result() {
+    var text = String.from("hello")
+    const pair = (text.as_str(), 42)
+    const result = {
+        defer { grow(mut text); }
+        pair
+    }
+    println(result.0)
+}
+
+fn array_result() {
+    var first = String.from("hello")
+    var second = String.from("world")
+    const views = [first.as_str(), second.as_str()]
+    const result = loop {
+        defer { grow(mut second); }
+        break views
+    }
+    println(result[1])
+}
+
+fn separate_and_after_read() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    const views = [text.as_str()]
+    const result = loop {
+        defer { grow(mut other); }
+        break views
+    }
+    println(result[0])
+    grow(mut text)
+}
+
+fn main() {}
