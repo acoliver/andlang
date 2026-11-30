@@ -271,7 +271,10 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   including the separator held by `split`.
   For blocks with non-scoped results and no explicit early exits,
   liveness also follows `defer` cleanup in reverse registration order
-  after the block tail. Cleanup on jump edges is not yet tracked.
+  after the block tail. A final direct `return` with a non-scoped result
+  also checks the defers registered in that block, after evaluating the
+  return operand. Other jump edges and enclosing-block cleanup on return
+  are not yet tracked.
   Full live-borrow checking remains planned for v0.2 ([own.staging]).
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not

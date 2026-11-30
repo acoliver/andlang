@@ -1,14 +1,19 @@
-//! Backward liveness for block bodies and fallthrough cleanup.
+//! Backward liveness for block bodies and block-local cleanup.
 
 use super::*;
 
 impl Analyzer<'_> {
     pub(super) fn scan_live_block(&mut self, body: &Block, live: &mut LiveSet) {
-        let defers = body.stmts.iter().filter_map(|stmt| match stmt {
+        let (stmts, tail, returning) = self.cleanup_prefix(body);
+        let defers = stmts.iter().filter_map(|stmt| match stmt {
             Stmt::Defer(block) => Some(block),
             _ => None,
         });
-        let analyze_defers = defers.clone().next().is_some() && !self.scoped(body.ty) && falls_through(body);
+        let analyze_defers = defers.clone().next().is_some()
+            && (returning || (!self.scoped(body.ty) && falls_through(stmts, tail)));
+        if returning {
+            live.clear();
+        }
         if analyze_defers {
             // Cleanup runs in reverse registration order. Walk it backward
             // before the tail, which is evaluated before cleanup starts.
@@ -19,10 +24,10 @@ impl Analyzer<'_> {
                 }
             }
         }
-        if let Some(tail) = &body.tail {
+        if let Some(tail) = tail {
             self.scan_live_result(tail, live);
         }
-        for stmt in body.stmts.iter().rev() {
+        for stmt in stmts.iter().rev() {
             if self.reported {
                 return;
             }
@@ -31,11 +36,32 @@ impl Analyzer<'_> {
             }
         }
     }
+
+    // A final direct return runs every defer registered in this block.
+    // Other jump edges need per-path registration tracking.
+    fn cleanup_prefix<'b>(&self, body: &'b Block) -> (&'b [Stmt], Option<&'b Expr>, bool) {
+        let stmts = body.stmts.as_slice();
+        let tail = body.tail.as_deref();
+        let (prefix, end) = match (tail, stmts.split_last()) {
+            (None, Some((Stmt::Expr(end), prefix))) => (prefix, Some(end)),
+            _ => (stmts, tail),
+        };
+        if let Some(Expr { kind: ExprKind::Return(value), .. }) = end {
+            let operand = value.as_deref();
+            if operand.is_none_or(|e| !self.scoped(e.ty))
+                && prefix.iter().any(|s| matches!(s, Stmt::Defer(_)))
+                && falls_through(prefix, operand)
+            {
+                return (prefix, operand, true);
+            }
+        }
+        (stmts, tail, false)
+    }
 }
 
 // Until cleanup is tracked on jump edges, do not assume that every
 // defer is registered or that a block reaches its fallthrough cleanup.
-fn falls_through(body: &Block) -> bool {
+fn falls_through(stmts: &[Stmt], tail: Option<&Expr>) -> bool {
     fn normal(e: &Expr) -> bool {
         if e.ty == Ty::Never
             || matches!(
@@ -54,6 +80,8 @@ fn falls_through(body: &Block) -> bool {
         ok
     }
     let mut ok = true;
-    body.for_each_expr(&mut |e| ok = ok && normal(e));
-    ok
+    for stmt in stmts {
+        stmt.for_each_expr(&mut |e| ok = ok && normal(e));
+    }
+    ok && tail.is_none_or(normal)
 }
