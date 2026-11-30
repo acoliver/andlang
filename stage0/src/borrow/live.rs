@@ -333,12 +333,16 @@ impl Analyzer<'_> {
         (local.kind == LocalKind::Const && local.ty == Ty::Slice(slice)).then_some(id)
     }
 
-    fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
-        let backing = self.retained_view_local(base).or_else(|| match (&base.kind, base.ty) {
+    fn stable_slice_base(&self, base: &Expr) -> Option<LocalId> {
+        match (&base.kind, base.ty) {
             (ExprKind::Local(id), Ty::Slice(slice)) => self.stable_slice_local(*id, slice),
             (ExprKind::Deref(_), Ty::Slice(_)) => self.stable_ref_projection(&place_of(base)?),
             _ => None,
-        });
+        }
+    }
+
+    fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
+        let backing = self.retained_view_local(base).or_else(|| self.stable_slice_base(base));
         if let Some(id) = backing {
             live.insert(LiveUse::Local(id));
             self.scan_ordered_values([index, base].into_iter(), live);
@@ -722,7 +726,7 @@ impl Analyzer<'_> {
             }
             view = base;
         }
-        self.retained_view_base(view)
+        self.retained_view_base(view).or_else(|| self.stable_slice_base(view))
     }
 
     fn scan_live_match(&mut self, scrutinee: &Expr, arms: &[crate::ir::Arm], live: &mut LiveSet) {
