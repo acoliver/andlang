@@ -18,10 +18,15 @@ enum CleanupArm<'b> {
 
 struct BorrowedSequence<'b> {
     scopes: Vec<&'b [Stmt]>,
-    wrapper_start: usize,
+    wrappers: Vec<SequencePrefix<'b>>,
     prefix: &'b [Stmt],
     tail: &'b Expr,
     terminal: StatementExit<'b>,
+    exits: Vec<StatementExit<'b>>,
+}
+
+struct SequencePrefix<'b> {
+    stmts: &'b [Stmt],
     exits: Vec<StatementExit<'b>>,
 }
 
@@ -376,11 +381,14 @@ impl Analyzer<'_> {
         inherited: &[&'b [Stmt]],
     ) -> Option<BorrowedSequence<'b>> {
         let mut scopes = inherited.to_vec();
+        let mut wrappers = Vec::new();
         while let Some(Expr { kind: ExprKind::Block(nested), .. }) = block.tail.as_deref() {
-            if !self.scoped(nested.ty) || !falls_through(&block.stmts, None) {
+            if !self.scoped(nested.ty) {
                 return None;
             }
-            scopes.push(block.stmts.as_slice());
+            let stmts = block.stmts.as_slice();
+            wrappers.push(SequencePrefix { stmts, exits: self.statement_exits(stmts, &scopes)? });
+            scopes.push(stmts);
             block = nested;
         }
         let tail = block.tail.as_deref()?;
@@ -390,23 +398,23 @@ impl Analyzer<'_> {
         }
         let prefix = &block.stmts[..];
         let exits = self.statement_exits(prefix, &scopes)?;
-        if exits.is_empty() {
+        if exits.is_empty() && wrappers.iter().all(|wrapper| wrapper.exits.is_empty()) {
             return None;
         }
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
         let then_arm = self.cleanup_arm(&exit, Some(then), &scopes)?;
         let else_arm = self.cleanup_arm(&exit, Some(otherwise), &scopes)?;
         let terminal = StatementExit { index: prefix.len(), cond, then_arm, else_arm };
-        Some(BorrowedSequence { scopes, wrapper_start: inherited.len(), prefix, tail, terminal, exits })
+        Some(BorrowedSequence { scopes, wrappers, prefix, tail, terminal, exits })
     }
 
     fn scan_borrowed_sequence(&mut self, sequence: BorrowedSequence<'_>, live: &mut LiveSet) {
-        let BorrowedSequence { scopes, wrapper_start, prefix, tail, terminal, exits } = sequence;
+        let BorrowedSequence { scopes, wrappers, prefix, tail, terminal, exits } = sequence;
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
         self.scan_cleanup_edges(&exit, terminal.cond, terminal.then_arm, terminal.else_arm, &scopes, live);
         self.scan_exit_sequence(prefix, exits, live);
-        for wrapper in scopes[wrapper_start..].iter().rev() {
-            self.scan_statements(wrapper, true, live);
+        for wrapper in wrappers.into_iter().rev() {
+            self.scan_exit_sequence(wrapper.stmts, wrapper.exits, live);
         }
     }
 
