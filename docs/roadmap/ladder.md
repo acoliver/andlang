@@ -279,7 +279,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   early exits and a trackable tail result. A jump skips the suffix’s
   result and defer registrations. Multiple standalone `if` statements
   can each have a supported jump and a fallthrough arm; each jump
-  sees only the defers registered before that statement.
+  sees only the defers registered before that statement. The path that
+  falls through the conditionals can itself end in a direct jump.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

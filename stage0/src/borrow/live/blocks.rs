@@ -94,35 +94,47 @@ impl Analyzer<'_> {
     }
 
     fn scan_statement_exits(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
-        let exits = self.statement_exits(body)?;
-        let result = self.cleanup_result(body.tail.as_deref())?;
-        self.scan_result_and_cleanup(result, [&body.stmts[..]], live);
-        let mut end = body.stmts.len();
+        let (stmts, jump, operand) = match block_end(body)
+            .and_then(|(prefix, end)| cleanup_jump(end).map(|(jump, operand)| (prefix, jump, operand)))
+        {
+            Some((prefix, jump, operand)) => (prefix, Some(jump), operand),
+            None => (&body.stmts[..], None, body.tail.as_deref()),
+        };
+        if !operand.is_none_or(normal) {
+            return None;
+        }
+        let exits = self.statement_exits(stmts)?;
+        if exits.len() < if jump.is_some() { 1 } else { 2 } {
+            return None;
+        }
+        let result = self.cleanup_result(operand)?;
+        if let Some(jump) = jump {
+            self.seed_cleanup_jump(jump, live);
+        }
+        self.scan_result_and_cleanup(result, [stmts], live);
+        let mut end = stmts.len();
         for exit in exits.into_iter().rev() {
-            self.scan_statements(&body.stmts[exit.index + 1..end], true, live);
+            self.scan_statements(&stmts[exit.index + 1..end], true, live);
             if self.reported {
                 return Some(());
             }
             end = exit.index;
             self.scan_statement_exit(exit, live);
         }
-        self.scan_statements(&body.stmts[..end], true, live);
+        self.scan_statements(&stmts[..end], true, live);
         Some(())
     }
 
-    fn statement_exits<'b>(&self, body: &'b Block) -> Option<Vec<StatementExit<'b>>> {
-        defers(&body.stmts).next()?;
-        if !body.tail.as_deref().is_none_or(normal) {
-            return None;
-        }
+    fn statement_exits<'b>(&self, stmts: &'b [Stmt]) -> Option<Vec<StatementExit<'b>>> {
+        defers(stmts).next()?;
         let mut exits = Vec::new();
         // Validate each prefix before using it as an enclosing cleanup scope.
-        for (index, stmt) in body.stmts.iter().enumerate() {
+        for (index, stmt) in stmts.iter().enumerate() {
             if !falls_through(std::slice::from_ref(stmt), None) {
-                exits.push(self.statement_exit(&body.stmts[..index], index, stmt)?);
+                exits.push(self.statement_exit(&stmts[..index], index, stmt)?);
             }
         }
-        (exits.len() > 1).then_some(exits)
+        Some(exits)
     }
 
     fn statement_exit<'b>(
@@ -239,15 +251,19 @@ impl Analyzer<'_> {
     }
 
     fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, outer_scopes: usize, live: &mut LiveSet) {
-        match path.jump {
-            CleanupJump::Return => live.clear(),
-            CleanupJump::Loop { id, continuing } => *live = self.loop_target(id, continuing),
-        }
+        self.seed_cleanup_jump(path.jump, live);
         // A jump unwinds inner scopes before outer ones. Backward transfer
         // reaches the outer cleanup first, then the operand and prefixes.
         self.scan_result_and_cleanup(path.result, path.scopes.iter().copied(), live);
         for stmts in path.scopes.into_iter().skip(outer_scopes).rev() {
             self.scan_statements(stmts, true, live);
+        }
+    }
+
+    fn seed_cleanup_jump(&self, jump: CleanupJump, live: &mut LiveSet) {
+        match jump {
+            CleanupJump::Return => live.clear(),
+            CleanupJump::Loop { id, continuing } => *live = self.loop_target(id, continuing),
         }
     }
 
@@ -329,14 +345,7 @@ impl Analyzer<'_> {
         enclosing: usize,
         end: &'b Expr,
     ) -> Option<CleanupPath<'b>> {
-        let (jump, operand) = match &end.kind {
-            ExprKind::Return(value) => (CleanupJump::Return, value.as_deref()),
-            ExprKind::Break(id, value) => {
-                (CleanupJump::Loop { id: *id, continuing: false }, value.as_deref())
-            }
-            ExprKind::Continue(id) => (CleanupJump::Loop { id: *id, continuing: true }, None),
-            _ => return None,
-        };
+        let (jump, operand) = cleanup_jump(end)?;
         if (enclosing == 0 && !scopes.iter().any(|stmts| defers(stmts).next().is_some()))
             || !scopes[enclosing..].iter().all(|stmts| falls_through(stmts, None))
             || !operand.is_none_or(normal)
@@ -377,6 +386,17 @@ impl Analyzer<'_> {
             }
         }
         Some(())
+    }
+}
+
+fn cleanup_jump(end: &Expr) -> Option<(CleanupJump, Option<&Expr>)> {
+    match &end.kind {
+        ExprKind::Return(value) => Some((CleanupJump::Return, value.as_deref())),
+        ExprKind::Break(id, value) => {
+            Some((CleanupJump::Loop { id: *id, continuing: false }, value.as_deref()))
+        }
+        ExprKind::Continue(id) => Some((CleanupJump::Loop { id: *id, continuing: true }, None)),
+        _ => None,
     }
 }
 
