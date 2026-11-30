@@ -1,0 +1,20 @@
+// spec: own.excl, own.ref, expr.call, expr.order
+// since: v0.07
+// expect-error: E0601 at 11:23
+// no-other-diagnostics
+fn touch(mut n: i64) -> i64 { n += 1; n }
+fn show(first: ref i64, n: i64, last: ref i64) { println("{first + n + last}"); }
+fn show_after(n: i64, first: ref i64, last: ref i64) { show(first, n, last); }
+
+fn mutation_between_borrows() {
+    var n = 1i64
+    show(n, touch(mut n), n)
+}
+
+fn mutation_before_borrows() {
+    var n = 1i64
+    show_after(touch(mut n), n, n)
+    n = 2
+}
+
+fn main() {}

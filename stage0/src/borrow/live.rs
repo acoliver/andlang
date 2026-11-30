@@ -16,6 +16,7 @@ enum LiveUse {
     Local(LocalId),
     Iterator(LoopId),
     SplitText(LoopId),
+    Argument { slot: usize, owner: LocalId },
 }
 
 type LiveSet = BTreeSet<LiveUse>;
@@ -312,9 +313,22 @@ impl Analyzer<'_> {
         // The argument retains the borrows of the scoped value, whether
         // it is borrowed, copied, or moved.
         live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
-        for arg in args.iter().rev() {
+        // Distinct slots keep repeated borrows of one owner independent,
+        // even across nested calls. A borrow begins at its own argument.
+        let start = self.argument_slots;
+        self.argument_slots += args.len();
+        let captured = |i, owner| LiveUse::Argument { slot: start + i, owner };
+        live.extend(
+            args.iter()
+                .enumerate()
+                .filter_map(|(i, arg)| self.direct_argument_owner(arg).map(|owner| captured(i, owner))),
+        );
+        for (i, arg) in args.iter().enumerate().rev() {
+            if let Some(owner) = self.direct_argument_owner(arg) {
+                live.remove(&captured(i, owner));
+            }
             if self.reported {
-                break;
+                continue;
             }
             match arg {
                 CallArg::Borrow(value) | CallArg::Take(value) => self.scan_live_result(value, live),
@@ -322,6 +336,13 @@ impl Analyzer<'_> {
                 CallArg::MutView(view, place, _) => self.scan_inline_view(view, place, live),
             }
         }
+        self.argument_slots = start;
+    }
+
+    fn direct_argument_owner(&self, arg: &CallArg) -> Option<LocalId> {
+        let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
+        let ExprKind::AddrOf(place, _) = &value.kind else { return None };
+        self.whole_owner(place)
     }
 
     fn scan_inline_view(&mut self, view: &Expr, place: &Place, live: &mut LiveSet) {
@@ -337,7 +358,9 @@ impl Analyzer<'_> {
 
     fn ordered_arg(&self, arg: &CallArg) -> bool {
         match arg {
-            CallArg::Borrow(value) | CallArg::Take(value) => self.ordered_value(value),
+            CallArg::Borrow(value) | CallArg::Take(value) => {
+                self.ordered_value(value) || self.direct_argument_owner(arg).is_some()
+            }
             // Inline storage keeps its address while other arguments run.
             CallArg::Mut(place, _) => self.storage_root(place, false).is_some(),
             CallArg::MutView(view, place, _) => {
@@ -617,6 +640,9 @@ impl Analyzer<'_> {
             LiveUse::Local(id) => self.alias_storage[id]
                 .map_or_else(|| self.borrows_owner(id, owner), |root| root == owner)
                 .then(|| local_name(id)),
+            LiveUse::Argument { owner: captured, .. } => {
+                (captured == owner).then_some(Cow::Borrowed("an earlier argument"))
+            }
             LiveUse::SplitText(id) => {
                 let (_, origins) = self.prepared_split.iter().rev().find(|(key, _)| *key == id)?;
                 (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner)))
