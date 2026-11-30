@@ -302,7 +302,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   can forward a trackable borrowed result through cleanup, including
   a borrowed `if` result, with or without supported early conditional
   exits. An arm of a tail `if` can also forward a borrowed result
-  through trailing blocks and the enclosing cleanup.
+  through trailing blocks and the enclosing cleanup. A direct jump can
+  also carry a trackable borrowed result formed inside a block operand
+  with no early exits.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

@@ -105,9 +105,14 @@ enum ResultPart<'b> {
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
 }
 
+enum JumpResult<'b> {
+    Parts(Vec<ResultPart<'b>>),
+    Forwarded(ForwardedResult<'b>),
+}
+
 struct CleanupPath<'b> {
     scopes: Vec<&'b [Stmt]>,
-    result: Vec<ResultPart<'b>>,
+    result: JumpResult<'b>,
     jump: CleanupJump,
 }
 
@@ -763,7 +768,12 @@ impl Analyzer<'_> {
         self.seed_cleanup_jump(path.jump, live);
         // A jump unwinds inner scopes before outer ones. Backward transfer
         // reaches the outer cleanup first, then the operand and prefixes.
-        self.scan_result_and_cleanup(path.result, path.scopes.iter().copied(), live);
+        match path.result {
+            JumpResult::Parts(parts) => {
+                self.scan_result_and_cleanup(parts, path.scopes.iter().copied(), live)
+            }
+            JumpResult::Forwarded(plan) => self.scan_forwarded_result(plan, live),
+        }
         for stmts in path.scopes.into_iter().skip(outer_scopes).rev() {
             self.scan_statements(stmts, true, live);
         }
@@ -865,7 +875,12 @@ impl Analyzer<'_> {
         {
             return None;
         }
-        let result = self.cleanup_result(operand)?;
+        let result = match operand {
+            Some(Expr { kind: ExprKind::Block(block), ty, .. }) if self.scoped(*ty) => {
+                JumpResult::Forwarded(self.forwarded_result(block, &scopes)?)
+            }
+            _ => JumpResult::Parts(self.cleanup_result(operand)?),
+        };
         Some(CleanupPath { scopes, result, jump })
     }
 

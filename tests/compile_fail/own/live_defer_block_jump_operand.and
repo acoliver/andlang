@@ -1,0 +1,31 @@
+// spec: own.excl, expr.block, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 10:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn enclosing_cleanup() {
+    var text = String.from("hello")
+    const view = loop {
+        defer { grow(mut text); }
+        break { { text.as_str() } }
+    }
+    println(view)
+}
+
+fn before_capture_and_after_read() {
+    var text = String.from("hello")
+    var other = String.from("other")
+    const view = loop {
+        defer { grow(mut other); }
+        break {
+            grow(mut text)
+            defer { println("operand cleanup"); }
+            text.as_str()
+        }
+    }
+    println(view)
+    grow(mut text)
+}
+
+fn main() {}
