@@ -1,0 +1,30 @@
+// spec: own.excl, own.scoped.types, expr.block, expr.if, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:20
+// no-other-diagnostics
+scoped struct Entry { view: str, n: usize }
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+
+fn read_after_mutation() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const n = {
+        append(mut text);
+        Entry { view: view, n: 1 }
+    }.n
+    println("{n}")
+}
+
+fn disjoint_branches(branch: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const n = (if branch {
+        Entry { view: view, n: 1 }
+    } else {
+        Entry { view: "other", n: append(mut text) }
+    }).n
+    append(mut text);
+    println("{n}")
+}
+
+fn main() {}
