@@ -1,0 +1,24 @@
+// spec: own.excl, expr.order, expr.index, mem.box
+// since: v0.07
+// expect-error: E0601 at 12:39
+// no-other-diagnostics
+struct Grid { rows: [[i64; 1]; 2] }
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+
+fn read_after_mutation() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const grid = Box.new(Grid { rows: [[1], [2]] })
+    const item = grid.rows[append(mut text)][view.len() / 8]
+    println("{item}")
+}
+
+fn read_before_mutation() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const grid = Box.new(Grid { rows: [[1], [2]] })
+    const item = grid.rows[view.len() % 2][append(mut text)]
+    println("{item}")
+}
+
+fn main() {}

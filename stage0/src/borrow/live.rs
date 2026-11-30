@@ -206,7 +206,9 @@ impl Analyzer<'_> {
             }
             ExprKind::Index(base, index) => {
                 let place = place_of(e);
-                if let Some(place) = place.as_ref().filter(|p| self.storage_root(p, false).is_some()) {
+                if let Some(place) = place.as_ref().filter(|p| {
+                    self.storage_root(p, false).is_some() || (scalar(e.ty) && self.owned_projection(p))
+                }) {
                     live.extend(self.definite_alias(place).map(LiveUse::Local));
                     self.scan_live_indices(place, live);
                 } else if place.is_none() && matches!(base.ty, Ty::Array(_)) && scalar(e.ty) {
@@ -266,10 +268,13 @@ impl Analyzer<'_> {
         }
     }
 
+    fn owned_projection(&self, place: &Place) -> bool {
+        self.storage_root(place, true).is_some_and(|id| !self.scoped(self.f.locals[id].ty))
+    }
+
     fn scan_scalar_field(&mut self, e: &Expr, live: &mut LiveSet) {
         let indexed_place = place_of(e).filter(|place| {
-            place.path.iter().any(|p| matches!(p, Proj::Index(..)))
-                && self.storage_root(place, true).is_some_and(|id| !self.scoped(self.f.locals[id].ty))
+            place.path.iter().any(|p| matches!(p, Proj::Index(..))) && self.owned_projection(place)
         });
         if let Some(place) = indexed_place {
             live.extend(self.definite_alias(&place).map(LiveUse::Local));
