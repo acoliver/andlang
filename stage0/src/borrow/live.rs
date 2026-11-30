@@ -450,6 +450,15 @@ impl Analyzer<'_> {
     }
 
     fn retained_view_local(&self, value: &Expr) -> Option<LocalId> {
+        // A subview of an immutable local carries the same borrow as its base.
+        let value = match &value.kind {
+            ExprKind::Slice { base, .. }
+                if matches!(base.kind, ExprKind::Local(_)) && matches!(base.ty, Ty::Str | Ty::Slice(_)) =>
+            {
+                base
+            }
+            _ => value,
+        };
         if let ExprKind::AddrOf(place, _) = &value.kind {
             return self.definite_alias(place);
         }
