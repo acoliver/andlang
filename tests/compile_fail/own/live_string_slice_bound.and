@@ -1,0 +1,30 @@
+// spec: own.excl, expr.order, types.string, mem.box
+// since: v0.07
+// expect-error: E0601 at 12:35
+// expect-error: E0601 at 18:40
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+struct Item { text: String }
+fn replace(mut b: Box[Item]) -> usize { b = Box.new(Item { text: String.from("new") }); 0 }
+
+fn local_base() {
+    var text = String.from("hello")
+    const slice = text[append(mut text)..]
+    println(slice)
+}
+
+fn boxed_base() {
+    var b = Box.new(Item { text: String.from("old") })
+    const slice = b.text[..replace(mut b)]
+    println(slice)
+}
+
+fn separate_storage_and_last_use() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    const slice = text[append(mut other)..]
+    println(slice)
+    append(mut text);
+}
+
+fn main() {}

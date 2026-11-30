@@ -55,7 +55,7 @@ pub fn check(p: &Program) -> Diagnostics {
             closures: Vec::new(),
             live_loops: Vec::new(),
             prepared_split: Vec::new(),
-            argument_slots: 0,
+            capture_slots: 0,
         };
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
@@ -100,7 +100,7 @@ struct Analyzer<'a> {
     closures: Vec<(usize, Ty)>,
     live_loops: Vec<live::LoopTargets>,
     prepared_split: Vec<(crate::ir::LoopId, Origins)>,
-    argument_slots: usize,
+    capture_slots: usize,
 }
 
 impl Analyzer<'_> {

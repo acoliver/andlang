@@ -17,6 +17,7 @@ enum LiveUse {
     Iterator(LoopId),
     SplitText(LoopId),
     Argument { slot: usize, owner: LocalId },
+    StringSlice { slot: usize, owner: LocalId },
 }
 
 type LiveSet = BTreeSet<LiveUse>;
@@ -231,6 +232,9 @@ impl Analyzer<'_> {
                     self.scan_linear_result(e, live);
                 }
             }
+            ExprKind::Slice { base, .. } if base.ty == Ty::String => {
+                self.scan_string_slice(e, live);
+            }
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)) => {
                 if let Some(place) = place_of(base).filter(|p| self.storage_root(p, false).is_some()) {
                     live.extend(self.definite_alias(&place).map(LiveUse::Local));
@@ -267,6 +271,18 @@ impl Analyzer<'_> {
             }
             _ => self.scan_linear_result(e, live),
         }
+    }
+
+    fn scan_string_slice(&mut self, view: &Expr, live: &mut LiveSet) {
+        let Some((owner, place)) = self.direct_borrow_source(view) else {
+            self.scan_linear_result(view, live);
+            return;
+        };
+        let usage = LiveUse::StringSlice { slot: self.capture_slots, owner };
+        self.capture_slots += 1;
+        live.insert(usage);
+        self.scan_direct_borrow(usage, &place, Some(view), live);
+        self.capture_slots -= 1;
     }
 
     fn scan_retained_values<'e>(
@@ -315,8 +331,8 @@ impl Analyzer<'_> {
         live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
         // Distinct slots keep repeated borrows of one owner independent,
         // even across nested calls. A borrow begins at its own argument.
-        let start = self.argument_slots;
-        self.argument_slots += args.len();
+        let start = self.capture_slots;
+        self.capture_slots += args.len();
         let captured = |i, owner| LiveUse::Argument { slot: start + i, owner };
         live.extend(
             args.iter().enumerate().filter_map(|(i, arg)| {
@@ -325,7 +341,7 @@ impl Analyzer<'_> {
         );
         for (i, arg) in args.iter().enumerate().rev() {
             if let Some((owner, place, slice)) = self.direct_argument_borrow(arg) {
-                self.scan_direct_argument(captured(i, owner), &place, slice, live);
+                self.scan_direct_borrow(captured(i, owner), &place, slice, live);
                 continue;
             }
             if self.reported {
@@ -337,10 +353,10 @@ impl Analyzer<'_> {
                 CallArg::MutView(view, place, _) => self.scan_inline_view(view, place, live),
             }
         }
-        self.argument_slots = start;
+        self.capture_slots = start;
     }
 
-    fn scan_direct_argument(
+    fn scan_direct_borrow(
         &mut self,
         usage: LiveUse,
         place: &Place,
@@ -365,6 +381,12 @@ impl Analyzer<'_> {
         arg: &'b CallArg,
     ) -> Option<(LocalId, Cow<'b, Place>, Option<&'b Expr>)> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
+        let (owner, place) = self.direct_borrow_source(value)?;
+        let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
+        Some((owner, place, slice))
+    }
+
+    fn direct_borrow_source<'b>(&self, value: &'b Expr) -> Option<(LocalId, Cow<'b, Place>)> {
         let place = match &value.kind {
             ExprKind::AddrOf(place, _) => Cow::Borrowed(place),
             ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args) => {
@@ -381,8 +403,7 @@ impl Analyzer<'_> {
             !matches!(&value.kind, ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)));
         let root = self.storage_root(&place, follow_owner)?;
         let owner = self.whole_owner(&Place::local(root))?;
-        let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
-        Some((owner, place, slice))
+        Some((owner, place))
     }
 
     fn scan_inline_view(&mut self, view: &Expr, place: &Place, live: &mut LiveSet) {
@@ -682,6 +703,9 @@ impl Analyzer<'_> {
                 .then(|| local_name(id)),
             LiveUse::Argument { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("an earlier argument"))
+            }
+            LiveUse::StringSlice { owner: captured, .. } => {
+                (captured == owner).then_some(Cow::Borrowed("the string slice"))
             }
             LiveUse::SplitText(id) => {
                 let (_, origins) = self.prepared_split.iter().rev().find(|(key, _)| *key == id)?;
