@@ -1,0 +1,32 @@
+// spec: own.excl, stmt.ref, expr.call, expr.order, types.string
+// since: v0.07
+// expect-error: E0601 at 14:16
+// expect-error: E0601 at 20:36
+// no-other-diagnostics
+fn append(mut text: String, suffix: str) { text.push_str(suffix); }
+fn grow(mut text: String) -> usize { text.push_str("!"); 0 }
+fn show(text: str, n: usize) { println("{text} {n}"); }
+
+fn same_call() {
+    var text = String.from("hello")
+    ref source = text
+    ref alias = source
+    append(mut text, alias.as_str())
+}
+
+fn later_argument() {
+    var text = String.from("hello")
+    ref source = text
+    show(source.as_str(), grow(mut text))
+}
+
+fn separate_and_after_call() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    ref source = text
+    append(mut other, source.as_str())
+    show(source.as_str(), grow(mut other))
+    grow(mut text);
+}
+
+fn main() {}

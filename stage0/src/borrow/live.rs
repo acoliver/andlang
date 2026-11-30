@@ -750,7 +750,7 @@ impl Analyzer<'_> {
             return None;
         };
         let [CallArg::Borrow(base)] = args.as_slice() else { return None };
-        self.stable_ref_projection(&place_of(base)?)
+        self.borrowed_place_local(&place_of(base)?)
     }
 
     fn retained_view_base(&self, value: &Expr) -> Option<LocalId> {
