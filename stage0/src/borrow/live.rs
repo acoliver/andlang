@@ -305,6 +305,9 @@ impl Analyzer<'_> {
     }
 
     fn retained_view_local(&self, value: &Expr) -> Option<LocalId> {
+        if let ExprKind::AddrOf(place, _) = &value.kind {
+            return self.definite_alias(place);
+        }
         let id = match (&value.kind, value.ty) {
             (ExprKind::Local(id), ty) if !matches!(ty, Ty::Fn(_)) && self.scoped(ty) => *id,
             (ExprKind::Move(place), ty) if place.path.is_empty() && self.scoped(ty) => {
@@ -516,6 +519,7 @@ impl Analyzer<'_> {
         // Move checking rewrites reads of consumed non-Copy bindings.
         let read = match &e.kind {
             ExprKind::Local(id) => Some(*id),
+            ExprKind::AddrOf(place, _) => self.definite_alias(place),
             ExprKind::Move(p) | ExprKind::Take(p) if p.path.is_empty() => match p.root {
                 Root::Local(id) => Some(id),
                 Root::Static(_) => None,

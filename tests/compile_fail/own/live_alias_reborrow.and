@@ -1,0 +1,25 @@
+// spec: own.excl, stmt.ref, expr.call
+// since: v0.07
+// expect-error: E0603 at 11:9
+// expect-error: E0601 at 17:27
+// no-other-diagnostics
+fn read(r: ref i64, n: i64) { println("{r + n}"); }
+fn touch(mut n: i64) -> i64 { n += 1; n }
+fn before_call() {
+    var n = 1i64
+    ref alias = n
+    n = 2
+    read(alias, 0)
+}
+fn during_arguments() {
+    var n = 1i64
+    ref alias = n
+    read(alias, touch(mut n))
+}
+fn after_call() {
+    var n = 1i64
+    ref alias = n
+    read(alias, 0)
+    n = 2
+}
+fn main() {}
