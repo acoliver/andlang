@@ -43,7 +43,7 @@ impl Analyzer<'_> {
         Some((var, origins))
     }
 
-    fn slice_backing_source(&self, place: &Place) -> Option<LocalId> {
+    pub(super) fn slice_backing_source(&self, place: &Place) -> Option<LocalId> {
         let Root::Local(id) = place.root else { return None };
         if let (Ty::Ref(r), [Proj::Deref, Proj::Index(..), rest @ ..]) =
             (self.f.locals[id].ty, place.path.as_slice())
@@ -56,7 +56,7 @@ impl Analyzer<'_> {
         }
         let Ty::Slice(slice) = self.f.locals[id].ty else { return None };
         // An alias to a stable slice descriptor uses the descriptor's backing
-        // borrow when iterating over the slice or an array selected from it.
+        // borrow when using the slice or an array selected from it.
         let aliased = self.alias[id];
         let id = self.stable_slice_local(id, slice)?;
         if place.path.is_empty() {
