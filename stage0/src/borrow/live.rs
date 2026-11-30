@@ -219,8 +219,7 @@ impl Analyzer<'_> {
                 let place = place_of(e);
                 if let Some(place) = place.as_ref().filter(|p| {
                     self.storage_root(p, false).is_some()
-                        || (scalar(e.ty)
-                            && (self.owned_projection(p) || self.stable_ref_projection(p).is_some()))
+                        || (scalar(e.ty) && self.ordered_scalar_projection(p))
                 }) {
                     self.scan_place_use(place, live);
                 } else if place.is_none() && self.plain_array_read(base, e.ty) {
@@ -313,6 +312,12 @@ impl Analyzer<'_> {
         self.borrowed_place_local(place).or_else(|| self.slice_place_backing(place).map(|(id, _)| id))
     }
 
+    fn ordered_scalar_projection(&self, place: &Place) -> bool {
+        self.owned_projection(place)
+            || self.stable_ref_projection(place).is_some()
+            || self.slice_place_backing(place).is_some()
+    }
+
     fn scan_place_use(&mut self, place: &Place, live: &mut LiveSet) {
         live.extend(self.reborrow_local(place).map(LiveUse::Local));
         self.scan_live_indices(place, live);
@@ -334,10 +339,7 @@ impl Analyzer<'_> {
             return;
         }
         let indexed_place = place_of(e).filter(|place| {
-            place.path.iter().any(|p| matches!(p, Proj::Index(..)))
-                && (self.owned_projection(place)
-                    || self.stable_ref_projection(place).is_some()
-                    || self.slice_place_backing(place).is_some())
+            place.path.iter().any(|p| matches!(p, Proj::Index(..))) && self.ordered_scalar_projection(place)
         });
         if let Some(place) = indexed_place {
             self.scan_place_use(&place, live);
