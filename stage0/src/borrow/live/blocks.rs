@@ -356,7 +356,12 @@ impl Analyzer<'_> {
     fn mixed_arm<'b>(&self, mut block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<MixedArm<'b>> {
         let mut scopes = inherited.to_vec();
         while let Some((prefix, Expr { kind: ExprKind::Block(nested), .. })) = block_end(block) {
-            if self.scoped(block.ty) || self.scoped(nested.ty) || !falls_through(prefix, None) {
+            // A scoped result can cross this scope only if its tail forwards it.
+            let scoped = self.scoped(block.ty);
+            if scoped != self.scoped(nested.ty)
+                || (scoped && block.tail.is_none())
+                || !falls_through(prefix, None)
+            {
                 return None;
             }
             scopes.push(prefix);

@@ -1,0 +1,53 @@
+// spec: own.excl, expr.block, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 11:26
+// expect-error: E0601 at 27:30
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn outer_cleanup(outer: bool, early: bool) {
+    var text = String.from("hello")
+    const result = {
+        defer { grow(mut text); }
+        if outer {
+            {
+                if early { return; }
+                text.as_str()
+            }
+        } else { "fallback" }
+    }
+    println(result)
+}
+
+fn wrapper_cleanup(outer: bool, early: bool) {
+    var text = String.from("hello")
+    const result = {
+        defer { println("outer"); }
+        if outer {
+            defer { grow(mut text); }
+            {
+                if early { return; }
+                text.as_str()
+            }
+        } else { "fallback" }
+    }
+    println(result)
+}
+
+fn skipped_capture(outer: bool, early: bool) {
+    var text = String.from("hello")
+    var other = String.from("world")
+    const result = {
+        defer { grow(mut other); }
+        if outer {
+            {
+                if early { grow(mut text); return; }
+                text.as_str()
+            }
+        } else { "fallback" }
+    }
+    println(result)
+    grow(mut text)
+}
+
+fn main() {}
