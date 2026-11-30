@@ -1,0 +1,22 @@
+// spec: own.excl, expr.index, expr.order, types.slice
+// since: v0.07
+// expect-error: E0601 at 10:35
+// no-other-diagnostics
+fn replace(mut values: [i64; 2]) -> usize { values = [3, 4]; 0 }
+
+fn same_storage() {
+    var values = [1, 2]
+    const view = values[..]
+    const item = view[replace(mut values)]
+    println("{item}")
+}
+
+fn separate_storage() {
+    var values = [1, 2]
+    const other = [5, 6]
+    const view = other[..]
+    const item = view[replace(mut values)]
+    println("{item}")
+}
+
+fn main() {}
