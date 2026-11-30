@@ -1,5 +1,6 @@
 //! Last uses of immutable views in statement sequences and conditional arms.
 
+mod calls;
 mod loops;
 
 use super::*;
@@ -207,12 +208,7 @@ impl Analyzer<'_> {
                 self.scan_place_use(place, live);
             }
             ExprKind::Field(..) if scalar(e.ty) => self.scan_scalar_field(e, live),
-            ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
-                [CallArg::Borrow(base), CallArg::Borrow(needle)] => {
-                    self.scan_view_index(e, base, needle, live)
-                }
-                _ => self.scan_linear_result(e, live),
-            },
+            ExprKind::Intrinsic(op, args) => self.scan_live_intrinsic(e, *op, args, live),
             ExprKind::StrCall(crate::ir::StrFn::ByteAt, args) => {
                 self.scan_view_index(e, &args[0], &args[1], live);
             }
@@ -548,45 +544,6 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_ordered_call(&mut self, call: &Expr, args: &[CallArg], live: &mut LiveSet) {
-        // The mutable argument is used by the call, after all scalar
-        // arguments have been evaluated. Same-call overlap is checked separately.
-        self.check_live_mut_args(call, live);
-        // The argument retains the borrows of the scoped value, whether
-        // it is borrowed, copied, or moved.
-        live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
-        // Distinct slots keep repeated borrows of one owner independent,
-        // even across nested calls. A borrow begins at its own argument.
-        let start = self.capture_slots;
-        self.capture_slots += args.len();
-        let captured = |i, owner| LiveUse::Argument { slot: start + i, owner };
-        live.extend(
-            args.iter().enumerate().filter_map(|(i, arg)| {
-                self.direct_argument_borrow(arg).map(|(owner, ..)| captured(i, owner))
-            }),
-        );
-        for (i, arg) in args.iter().enumerate().rev() {
-            if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
-                self.scan_captured_value(captured(i, owner), &place, value, source, live);
-                continue;
-            }
-            if self.reported {
-                continue;
-            }
-            if let Some((place, backing)) = self.borrowed_array_place(arg) {
-                live.insert(LiveUse::Local(backing));
-                self.scan_live_indices(&place, live);
-                continue;
-            }
-            match arg {
-                CallArg::Borrow(value) | CallArg::Take(value) => self.scan_live_result(value, live),
-                CallArg::Mut(place, _) => self.scan_live_indices(place, live),
-                CallArg::MutView(view, place, _) => self.scan_inline_view(view, place, live),
-            }
-        }
-        self.capture_slots = start;
-    }
-
     fn scan_captured_value(
         &mut self,
         usage: LiveUse,
@@ -719,7 +676,14 @@ impl Analyzer<'_> {
 
     fn mutable_arg_use(&self, arg: &CallArg) -> Option<LocalId> {
         match arg {
-            CallArg::Mut(place, _) => self.reborrow_local(place),
+            CallArg::Mut(place, _) => self.reborrow_local(place).or_else(|| {
+                let (Root::Local(id), []) = (place.root, place.path.as_slice()) else { return None };
+                let ty = self.f.locals[id].ty;
+                if !matches!(ty, Ty::Slice(_)) {
+                    return None;
+                }
+                self.stable_view_local(id, ty)
+            }),
             CallArg::MutView(_, place, _) => self.borrowed_place_local(place),
             _ => None,
         }

@@ -1,0 +1,65 @@
+//! Backward transfer for ordered call arguments.
+
+use super::*;
+
+impl Analyzer<'_> {
+    pub(super) fn scan_live_intrinsic(
+        &mut self,
+        e: &Expr,
+        op: crate::ir::Intrinsic,
+        args: &[CallArg],
+        live: &mut LiveSet,
+    ) {
+        use crate::ir::Intrinsic as In;
+        match (op, args) {
+            (In::SliceSwap | In::SliceFill | In::SliceReverse, _)
+                if args.iter().all(|arg| self.ordered_arg(arg)) =>
+            {
+                self.scan_ordered_call(e, args, live);
+            }
+            (In::SliceContains, [CallArg::Borrow(base), CallArg::Borrow(needle)]) => {
+                self.scan_view_index(e, base, needle, live);
+            }
+            _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    pub(super) fn scan_ordered_call(&mut self, call: &Expr, args: &[CallArg], live: &mut LiveSet) {
+        // The mutable argument is used by the call, after all scalar
+        // arguments have been evaluated. Same-call overlap is checked separately.
+        self.check_live_mut_args(call, live);
+        // The argument retains the borrows of the scoped value, whether
+        // it is borrowed, copied, or moved.
+        live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
+        // Distinct slots keep repeated borrows of one owner independent,
+        // even across nested calls. A borrow begins at its own argument.
+        let start = self.capture_slots;
+        self.capture_slots += args.len();
+        let captured = |i, owner| LiveUse::Argument { slot: start + i, owner };
+        live.extend(
+            args.iter().enumerate().filter_map(|(i, arg)| {
+                self.direct_argument_borrow(arg).map(|(owner, ..)| captured(i, owner))
+            }),
+        );
+        for (i, arg) in args.iter().enumerate().rev() {
+            if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
+                self.scan_captured_value(captured(i, owner), &place, value, source, live);
+                continue;
+            }
+            if self.reported {
+                continue;
+            }
+            if let Some((place, backing)) = self.borrowed_array_place(arg) {
+                live.insert(LiveUse::Local(backing));
+                self.scan_live_indices(&place, live);
+                continue;
+            }
+            match arg {
+                CallArg::Borrow(value) | CallArg::Take(value) => self.scan_live_result(value, live),
+                CallArg::Mut(place, _) => self.scan_live_indices(place, live),
+                CallArg::MutView(view, place, _) => self.scan_inline_view(view, place, live),
+            }
+        }
+        self.capture_slots = start;
+    }
+}
