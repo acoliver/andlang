@@ -230,8 +230,12 @@ impl Analyzer<'_> {
                 self.scan_string_slice(e, live);
             }
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)) => {
-                if let Some(place) = place_of(base).filter(|p| self.storage_root(p, false).is_some()) {
-                    live.extend(self.definite_alias(&place).map(LiveUse::Local));
+                if let Some(place) = place_of(base).filter(|p| self.ordered_stable_place(p)) {
+                    live.extend(
+                        self.stable_ref_projection(&place)
+                            .or_else(|| self.definite_alias(&place))
+                            .map(LiveUse::Local),
+                    );
                     self.scan_inline_view(e, &place, live);
                 } else if let Some((_, place)) = self.direct_borrow_source(e) {
                     // The fixed-array pointer is formed only after the bounds.
@@ -605,16 +609,16 @@ impl Analyzer<'_> {
             CallArg::Borrow(value) | CallArg::Take(value) => {
                 self.ordered_value(value) || self.direct_argument_borrow(arg).is_some()
             }
-            CallArg::Mut(place, _) => self.ordered_mut_place(place),
+            CallArg::Mut(place, _) => self.ordered_stable_place(place),
             CallArg::MutView(view, place, _) => {
                 matches!(view.kind, ExprKind::Slice { .. })
-                    && self.ordered_mut_place(place)
+                    && self.ordered_stable_place(place)
                     && matches!(self.p.place_ty(self.f, place), Ty::Array(_))
             }
         }
     }
 
-    fn ordered_mut_place(&self, place: &Place) -> bool {
+    fn ordered_stable_place(&self, place: &Place) -> bool {
         self.storage_root(place, false).is_some() || self.stable_ref_projection(place).is_some()
     }
 
@@ -663,6 +667,9 @@ impl Analyzer<'_> {
     fn subview_local(&self, mut view: &Expr) -> Option<LocalId> {
         // Each subview carries the same borrow, but its bounds still run.
         while let ExprKind::Slice { base, .. } = &view.kind {
+            if matches!(base.ty, Ty::Array(_)) {
+                return self.stable_ref_projection(&place_of(base)?);
+            }
             if !matches!(base.ty, Ty::Str | Ty::Slice(_)) {
                 return None;
             }
