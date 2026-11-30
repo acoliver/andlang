@@ -67,7 +67,7 @@ impl Analyzer<'_> {
             Stmt::Assign(p, value) => self.scan_live_assignment(p, value, value.loc.span, live),
             Stmt::CompoundAssign(p, _, value, loc) => self.scan_live_assignment(p, value, loc.span, live),
             Stmt::LetRef(id, p) => {
-                if live.remove(&LiveUse::Local(*id)) && self.alias_storage[*id].is_some() {
+                if live.remove(&LiveUse::Local(*id)) && self.tracks_alias(*id) {
                     if let Some(root) = self.inline_alias_root(p) {
                         live.insert(LiveUse::Local(root));
                     }
@@ -282,7 +282,7 @@ impl Analyzer<'_> {
         self.storage_root(place, true).is_some_and(|id| !self.scoped(self.f.locals[id].ty))
     }
 
-    fn stable_ref_projection(&self, place: &Place) -> Option<LocalId> {
+    pub(super) fn stable_ref_projection(&self, place: &Place) -> Option<LocalId> {
         let id = self.storage_root(place, true)?;
         let local = &self.f.locals[id];
         (local.kind == LocalKind::Const && !self.alias[id] && matches!(local.ty, Ty::Ref(_))).then_some(id)
@@ -652,8 +652,12 @@ impl Analyzer<'_> {
         }
     }
 
+    fn tracks_alias(&self, id: LocalId) -> bool {
+        self.alias_storage[id].is_some() || self.alias_ref_source[id].is_some()
+    }
+
     fn definite_alias(&self, place: &Place) -> Option<LocalId> {
-        self.inline_alias_root(place).filter(|&id| self.alias_storage[id].is_some())
+        self.inline_alias_root(place).filter(|&id| self.tracks_alias(id))
     }
 
     fn ordered_value(&self, value: &Expr) -> bool {
@@ -768,9 +772,7 @@ impl Analyzer<'_> {
             _ => None,
         };
         if let Some(id) = read {
-            if self.alias_storage[id].is_some()
-                || (self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty))
-            {
+            if self.tracks_alias(id) || (self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty)) {
                 reads.insert(LiveUse::Local(id));
             }
         }
@@ -792,7 +794,10 @@ impl Analyzer<'_> {
         let local_name = |id: LocalId| Cow::Owned(format!("`{}`", self.f.locals[id].name));
         match use_ {
             LiveUse::Local(id) => self.alias_storage[id]
-                .map_or_else(|| self.borrows_owner(id, owner), |root| root == owner)
+                .map_or_else(
+                    || self.borrows_owner(self.alias_ref_source[id].unwrap_or(id), owner),
+                    |root| root == owner,
+                )
                 .then(|| local_name(id)),
             LiveUse::Argument { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("an earlier argument"))

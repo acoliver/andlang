@@ -1,0 +1,36 @@
+// spec: own.excl, own.ref, stmt.ref
+// since: v0.07
+// expect-error: E0601 at 12:17
+// expect-error: E0601 at 21:17
+// no-other-diagnostics
+fn replace(mut xs: [i64; 2]) { xs = [3, 4]; }
+
+fn before_read() {
+    var xs = [1, 2]
+    const source: ref [i64; 2] = xs
+    ref item = source[0]
+    replace(mut xs)
+    println("{item}")
+}
+
+fn before_chained_read() {
+    var xs = [1, 2]
+    const source: ref [i64; 2] = xs
+    ref item = source[0]
+    ref second = item
+    replace(mut xs)
+    println("{second}")
+}
+
+fn after_read() {
+    var xs = [1, 2]
+    var other = [5, 6]
+    const source: ref [i64; 2] = xs
+    ref item = source[0]
+    ref second = item
+    replace(mut other)
+    println("{second}")
+    replace(mut xs)
+}
+
+fn main() {}
