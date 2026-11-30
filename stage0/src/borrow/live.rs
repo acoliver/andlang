@@ -217,8 +217,8 @@ impl Analyzer<'_> {
                             && (self.owned_projection(p) || self.stable_ref_projection(p).is_some()))
                 }) {
                     self.scan_place_use(place, live);
-                } else if place.is_none() && matches!(base.ty, Ty::Array(_)) && scalar(e.ty) {
-                    // The temporary stores only scalars, not borrowed views.
+                } else if place.is_none() && self.plain_array_read(base, e.ty) {
+                    // The array temporary does not carry borrows into the index.
                     self.scan_live_result(index, live);
                     if !self.reported {
                         self.scan_live_result(base, live);
@@ -278,6 +278,10 @@ impl Analyzer<'_> {
         }
     }
 
+    fn plain_array_read(&self, base: &Expr, element: Ty) -> bool {
+        matches!(base.ty, Ty::Array(_)) && !self.scoped(base.ty) && self.p.is_copy(element)
+    }
+
     fn owned_projection(&self, place: &Place) -> bool {
         self.storage_root(place, true).is_some_and(|id| !self.scoped(self.f.locals[id].ty))
     }
@@ -302,7 +306,9 @@ impl Analyzer<'_> {
         while let ExprKind::Field(parent, _) = &base.kind {
             base = parent;
         }
-        if matches!(base.kind, ExprKind::Struct(..) | ExprKind::Tuple(..)) {
+        if matches!(base.kind, ExprKind::Struct(..) | ExprKind::Tuple(..))
+            || matches!(&base.kind, ExprKind::Index(array, _) if self.plain_array_read(array, base.ty) && place_of(base).is_none())
+        {
             self.scan_live_result(base, live);
             return;
         }

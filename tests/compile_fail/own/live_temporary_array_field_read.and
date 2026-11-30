@@ -1,0 +1,22 @@
+// spec: own.excl, expr.construct, expr.index, expr.order
+// since: v0.07
+// expect-error: E0601 at 11:45
+// no-other-diagnostics
+copy struct Entry { value: usize }
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+
+fn last_use_in_index() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const item = [Entry { value: append(mut text) }, Entry { value: 1 }][view.len() % 2].value
+    println("{item}")
+}
+
+fn last_use_in_array() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const item = [Entry { value: view.len() }, Entry { value: 1 }][append(mut text)].value
+    println("{item}")
+}
+
+fn main() {}
