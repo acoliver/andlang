@@ -17,9 +17,14 @@ enum CleanupArm<'b> {
 struct MixedArm<'b> {
     prefix: &'b [Stmt],
     cond: &'b Expr,
-    jump: JumpArm<'b>,
-    fallthrough: Option<&'b Block>,
-    jumps_on_true: bool,
+    then_arm: MixedBranch<'b>,
+    else_arm: MixedBranch<'b>,
+}
+
+enum MixedBranch<'b> {
+    Jump(JumpArm<'b>),
+    Mixed(Box<MixedArm<'b>>),
+    Fallthrough(Option<&'b Block>),
 }
 
 enum JumpArm<'b> {
@@ -266,7 +271,7 @@ impl Analyzer<'_> {
             }
             let tail = block.tail.as_deref();
             if !falls_through(&block.stmts, tail) {
-                let mixed = self.mixed_arm(block, exit.prefix)?;
+                let mixed = self.mixed_arm(block, &[exit.prefix])?;
                 return Some(CleanupArm::Mixed(Box::new(mixed), self.cleanup_result(exit.tail)?));
             }
             if self.scoped(block.ty) {
@@ -307,51 +312,66 @@ impl Analyzer<'_> {
         }
     }
 
-    fn mixed_arm<'b>(&self, block: &'b Block, enclosing: &'b [Stmt]) -> Option<MixedArm<'b>> {
+    fn mixed_arm<'b>(&self, block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<MixedArm<'b>> {
         let (prefix, end) = block_end(block)?;
         let ExprKind::If(cond, then, otherwise) = &end.kind else { return None };
         if self.scoped(block.ty) || !normal(cond) || !falls_through(prefix, None) {
             return None;
         }
-        let scopes = [enclosing, prefix];
-        let (jump, fallthrough, jumps_on_true) = if let Some(jump) = self.jump_arm(then, &scopes) {
-            (jump, otherwise.as_ref(), true)
-        } else {
-            (self.jump_arm(otherwise.as_ref()?, &scopes)?, Some(then), false)
-        };
-        if !fallthrough.is_none_or(|b| !self.scoped(b.ty) && falls_through(&b.stmts, b.tail.as_deref())) {
+        let mut scopes = inherited.to_vec();
+        scopes.push(prefix);
+        let then_arm = self.mixed_branch(Some(then), &scopes)?;
+        let else_arm = self.mixed_branch(otherwise.as_ref(), &scopes)?;
+        match (&then_arm, &else_arm) {
+            (MixedBranch::Jump(_), MixedBranch::Jump(_))
+            | (MixedBranch::Fallthrough(_), MixedBranch::Fallthrough(_)) => None,
+            _ => Some(MixedArm { prefix, cond, then_arm, else_arm }),
+        }
+    }
+
+    fn mixed_branch<'b>(
+        &self,
+        block: Option<&'b Block>,
+        inherited: &[&'b [Stmt]],
+    ) -> Option<MixedBranch<'b>> {
+        let Some(body) = block else { return Some(MixedBranch::Fallthrough(None)) };
+        if let Some(jump) = self.jump_arm(body, inherited) {
+            return Some(MixedBranch::Jump(jump));
+        }
+        if self.scoped(body.ty) {
             return None;
         }
-        Some(MixedArm { prefix, cond, jump, fallthrough, jumps_on_true })
+        if falls_through(&body.stmts, body.tail.as_deref()) {
+            return Some(MixedBranch::Fallthrough(block));
+        }
+        self.mixed_arm(body, inherited).map(|arm| MixedBranch::Mixed(Box::new(arm)))
     }
 
     fn scan_mixed_arm(&mut self, arm: MixedArm<'_>, live: &mut LiveSet) {
-        // Only fallthrough inherits the later statements. The jump transfer
-        // instead unwinds exactly the scopes reached before this condition.
-        let MixedArm { prefix, cond, jump, fallthrough, jumps_on_true } = arm;
-        let mut jump_live = LiveSet::new();
-        if jumps_on_true {
-            self.scan_jump_arm(jump, &mut jump_live);
-            self.scan_mixed_fallthrough(prefix, fallthrough, live);
-        } else {
-            self.scan_mixed_fallthrough(prefix, fallthrough, live);
-            if !self.reported {
-                self.scan_jump_arm(jump, &mut jump_live);
-            }
+        // The ordinary continuation runs this scope's defers. Jump leaves
+        // replace it with their destination and all their registered defers.
+        self.scan_defers(arm.prefix, live);
+        if self.reported {
+            return;
+        }
+        let mut then_live = live.clone();
+        self.scan_mixed_branch(arm.then_arm, &mut then_live);
+        if !self.reported {
+            self.scan_mixed_branch(arm.else_arm, live);
         }
         if !self.reported {
-            live.extend(jump_live);
-            self.scan_live_result(cond, live);
-            self.scan_statements(prefix, true, live);
+            live.extend(then_live);
+            self.scan_live_result(arm.cond, live);
+            self.scan_statements(arm.prefix, true, live);
         }
     }
 
-    fn scan_mixed_fallthrough(&mut self, prefix: &[Stmt], block: Option<&Block>, live: &mut LiveSet) {
-        self.scan_defers(prefix, live);
-        if !self.reported {
-            if let Some(block) = block {
-                self.scan_live_block(block, live);
-            }
+    fn scan_mixed_branch(&mut self, branch: MixedBranch<'_>, live: &mut LiveSet) {
+        match branch {
+            MixedBranch::Jump(jump) => self.scan_jump_arm(jump, live),
+            MixedBranch::Mixed(arm) => self.scan_mixed_arm(*arm, live),
+            MixedBranch::Fallthrough(Some(block)) => self.scan_live_block(block, live),
+            MixedBranch::Fallthrough(None) => {}
         }
     }
 

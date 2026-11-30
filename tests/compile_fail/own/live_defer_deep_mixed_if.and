@@ -1,0 +1,38 @@
+// spec: own.excl, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 15:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn deep_jump(outer: bool, middle: bool, inner: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    if outer {
+        if middle {
+            defer { println("middle"); }
+            if inner {
+                grow(mut text)
+                return;
+            }
+        }
+    }
+}
+
+fn deep_jump_skips_suffix(outer: bool, middle: bool, inner: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("outer"); }
+    if outer {
+        if middle {
+            defer { println("middle"); }
+            if inner {
+                grow(mut text)
+                return;
+            }
+        }
+    }
+    defer { println(view); }
+}
+
+fn main() {}
