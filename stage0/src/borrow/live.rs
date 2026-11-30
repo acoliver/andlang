@@ -100,17 +100,7 @@ impl Analyzer<'_> {
             }
             ExprKind::Block(block) => self.scan_live_block(block, live),
             ExprKind::If(cond, then, otherwise) => {
-                // Both arms start with the uses after the if. Uses in one
-                // arm must not constrain mutations in the other.
-                let mut then_live = live.clone();
-                self.scan_live_block(then, &mut then_live);
-                if !self.reported {
-                    if let Some(otherwise) = otherwise {
-                        self.scan_live_block(otherwise, live);
-                    }
-                    live.extend(then_live);
-                    self.scan_live_result(cond, live);
-                }
+                self.scan_live_if(cond, then, otherwise.as_ref(), live);
             }
             ExprKind::Match { scrutinee, arms, .. } => {
                 self.scan_live_match(scrutinee, arms, live);
@@ -124,6 +114,11 @@ impl Analyzer<'_> {
                     live.extend(right_live);
                     self.scan_live_result(left, live);
                 }
+            }
+            ExprKind::Unary(_, operand) | ExprKind::Convert(_, operand)
+                if scalar(e.ty) && scalar(operand.ty) =>
+            {
+                self.scan_live_result(operand, live);
             }
             ExprKind::Binary(_, left, right) if scalar(left.ty) && scalar(right.ty) => {
                 // A scalar result does not retain any borrow made while
@@ -178,6 +173,20 @@ impl Analyzer<'_> {
             }
             ExprKind::Continue(id) => *live = self.loop_target(*id, true),
             _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    fn scan_live_if(&mut self, cond: &Expr, then: &Block, otherwise: Option<&Block>, live: &mut LiveSet) {
+        // Both arms start with the uses after the if. Uses in one
+        // arm must not constrain mutations in the other.
+        let mut then_live = live.clone();
+        self.scan_live_block(then, &mut then_live);
+        if !self.reported {
+            if let Some(otherwise) = otherwise {
+                self.scan_live_block(otherwise, live);
+            }
+            live.extend(then_live);
+            self.scan_live_result(cond, live);
         }
     }
 

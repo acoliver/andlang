@@ -1,0 +1,29 @@
+// spec: own.excl, expr.op, expr.order, types.conv
+// since: v0.07
+// expect-error: E0601 at 11:36
+// expect-error: E0601 at 18:27
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+
+fn negated() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const different = !(append(mut text) == view.len())
+    println("{different}")
+}
+
+fn converted() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const n = (append(mut text) + view.len()) as! i64
+    println("{n}")
+}
+
+fn last_read_first() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const different = !(view.len() == append(mut text))
+    println("{different}")
+}
+
+fn main() {}
