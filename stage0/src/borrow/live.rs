@@ -194,6 +194,14 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
+            ExprKind::Index(..) => {
+                if let Some(place) = place_of(e).filter(|p| self.storage_root(p, false).is_some()) {
+                    live.extend(self.definite_alias(&place).map(LiveUse::Local));
+                    self.scan_live_indices(&place, live);
+                } else {
+                    self.scan_linear_result(e, live);
+                }
+            }
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)) => {
                 if let Some(place) = place_of(base).filter(|p| self.storage_root(p, false).is_some()) {
                     live.extend(self.definite_alias(&place).map(LiveUse::Local));
