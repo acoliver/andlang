@@ -45,6 +45,15 @@ impl Analyzer<'_> {
 
     fn slice_backing_source(&self, place: &Place) -> Option<LocalId> {
         let Root::Local(id) = place.root else { return None };
+        if let (Ty::Ref(r), [Proj::Deref, Proj::Index(..), rest @ ..]) =
+            (self.f.locals[id].ty, place.path.as_slice())
+        {
+            if self.alias[id] || self.f.locals[id].kind != LocalKind::Const {
+                return None;
+            }
+            let Ty::Slice(slice) = self.p.refs[r as usize].0 else { return None };
+            return self.inline_array_element(slice, rest).then_some(id);
+        }
         let Ty::Slice(slice) = self.f.locals[id].ty else { return None };
         // An alias to a stable slice descriptor uses the descriptor's backing
         // borrow when iterating over the slice or an array selected from it.
@@ -59,6 +68,10 @@ impl Analyzer<'_> {
             return aliased.then_some(id);
         }
         let (Proj::Index(..), rest) = place.path.split_first()? else { return None };
+        self.inline_array_element(slice, rest).then_some(id)
+    }
+
+    fn inline_array_element(&self, slice: u32, rest: &[Proj]) -> bool {
         // Only the initial slice index follows a pointer; subsequent
         // projections must stay in the selected element's storage.
         let mut ty = self.p.slices[slice as usize];
@@ -66,11 +79,11 @@ impl Analyzer<'_> {
             match projection {
                 Proj::Field(_) => {}
                 Proj::Index(..) if matches!(ty, Ty::Array(_)) => {}
-                _ => return None,
+                _ => return false,
             }
             ty = self.p.proj_ty(ty, projection);
         }
-        matches!(ty, Ty::Array(_)).then_some(id)
+        matches!(ty, Ty::Array(_))
     }
 
     pub(super) fn scan_iteration_source(&mut self, id: LoopId, src: &IterSrc, live: &mut LiveSet) {
