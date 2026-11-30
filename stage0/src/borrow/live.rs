@@ -114,6 +114,14 @@ impl Analyzer<'_> {
                     self.scan_live_result(left, live);
                 }
             }
+            ExprKind::Binary(_, left, right) if scalar(left.ty) && scalar(right.ty) => {
+                // A scalar result does not retain any borrow made while
+                // evaluating that operand.
+                self.scan_live_result(right, live);
+                if !self.reported {
+                    self.scan_live_result(left, live);
+                }
+            }
             ExprKind::While(id, cond, body) => self.scan_live_loop(*id, LoopHead::While(cond), body, live),
             ExprKind::Loop(id, body) => self.scan_live_loop(*id, LoopHead::Infinite, body, live),
             ExprKind::For { id, var, start, end, body, .. } => {
@@ -389,4 +397,8 @@ impl Analyzer<'_> {
             }
         }
     }
+}
+
+fn scalar(ty: Ty) -> bool {
+    matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char)
 }
