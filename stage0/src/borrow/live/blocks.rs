@@ -121,6 +121,9 @@ impl Analyzer<'_> {
                 self.scan_borrowed_sequence(sequence, live);
                 return;
             }
+            if self.scan_forwarded_result(body, live).is_some() {
+                return;
+            }
         }
         let cleanup = if defers(&body.stmts).next().is_some() && falls_through(&body.stmts, tail) {
             self.cleanup_result(tail)
@@ -134,6 +137,33 @@ impl Analyzer<'_> {
             self.scan_live_result(tail, live);
         }
         self.scan_statements(&body.stmts, skip_defers, live);
+    }
+
+    fn scan_forwarded_result(&mut self, mut body: &Block, live: &mut LiveSet) -> Option<()> {
+        let mut scopes = Vec::new();
+        let mut prefixes = Vec::new();
+        let result = loop {
+            let tail = body.tail.as_deref()?;
+            if !self.scoped(tail.ty) {
+                return None;
+            }
+            let stmts = body.stmts.as_slice();
+            prefixes.push(SequencePrefix { stmts, exits: self.statement_exits(stmts, &scopes)? });
+            scopes.push(stmts);
+            if let ExprKind::Block(nested) = &tail.kind {
+                body = nested;
+            } else {
+                if !normal(tail) || !scopes.iter().any(|stmts| defers(stmts).next().is_some()) {
+                    return None;
+                }
+                break self.cleanup_result(Some(tail))?;
+            }
+        };
+        self.scan_result_and_cleanup(result, scopes, live);
+        for prefix in prefixes.into_iter().rev() {
+            self.scan_exit_sequence(prefix.stmts, prefix.exits, live);
+        }
+        Some(())
     }
 
     // Scan cleanup independently on each edge before joining at the test.
