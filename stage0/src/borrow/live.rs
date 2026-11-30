@@ -201,6 +201,9 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
+            ExprKind::AddrOf(place, _) if self.borrowed_place_local(place).is_some() => {
+                self.scan_place_use(place, live);
+            }
             ExprKind::Field(..) if scalar(e.ty) => self.scan_scalar_field(e, live),
             ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
                 self.scan_view_index(e, base, index, live);
@@ -284,10 +287,12 @@ impl Analyzer<'_> {
         (local.kind == LocalKind::Const && !self.alias[id] && matches!(local.ty, Ty::Ref(_))).then_some(id)
     }
 
+    fn borrowed_place_local(&self, place: &Place) -> Option<LocalId> {
+        self.definite_alias(place).or_else(|| self.stable_ref_projection(place))
+    }
+
     fn scan_place_use(&mut self, place: &Place, live: &mut LiveSet) {
-        live.extend(
-            self.definite_alias(place).or_else(|| self.stable_ref_projection(place)).map(LiveUse::Local),
-        );
+        live.extend(self.borrowed_place_local(place).map(LiveUse::Local));
         self.scan_live_indices(place, live);
     }
 
@@ -659,7 +664,7 @@ impl Analyzer<'_> {
             return self.subview_local(value);
         }
         if let ExprKind::AddrOf(place, _) = &value.kind {
-            return self.definite_alias(place);
+            return self.borrowed_place_local(place);
         }
         self.retained_view_base(value)
     }
@@ -754,7 +759,7 @@ impl Analyzer<'_> {
         // Move checking rewrites reads of consumed non-Copy bindings.
         let read = match &e.kind {
             ExprKind::Local(id) => Some(*id),
-            ExprKind::AddrOf(place, _) => self.definite_alias(place),
+            ExprKind::AddrOf(place, _) => self.borrowed_place_local(place),
             ExprKind::Move(p) | ExprKind::Take(p) if p.path.is_empty() => match p.root {
                 Root::Local(id) => Some(id),
                 Root::Static(_) => None,

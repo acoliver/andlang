@@ -1,0 +1,29 @@
+// spec: own.excl, own.ref, expr.call, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:29
+// expect-error: E0601 at 18:33
+// no-other-diagnostics
+fn replace(mut xs: [i64; 2]) -> usize { xs = [3, 4]; 0 }
+fn read(r: ref i64, n: usize) { println("{r} {n}"); }
+
+fn in_index() {
+    var xs = [1, 2]
+    const source: ref [i64; 2] = xs
+    read(source[replace(mut xs)], 0)
+}
+
+fn in_later_argument() {
+    var xs = [1, 2]
+    const source: mut ref [i64; 2] = xs
+    read(source[0], replace(mut xs))
+}
+
+fn separate_and_after_call() {
+    var xs = [1, 2]
+    var other = [5, 6]
+    const source: ref [i64; 2] = xs
+    read(source[replace(mut other)], 0)
+    replace(mut xs);
+}
+
+fn main() {}
