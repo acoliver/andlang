@@ -840,6 +840,7 @@ impl Analyzer<'_> {
         {
             return false;
         }
+        reads.extend(self.stable_view_base(e).map(LiveUse::Local));
         // Move checking rewrites reads of consumed non-Copy bindings.
         let read = match &e.kind {
             ExprKind::Local(id) => Some(*id),
