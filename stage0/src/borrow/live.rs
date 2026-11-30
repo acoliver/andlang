@@ -604,6 +604,12 @@ impl Analyzer<'_> {
         arg: &'b CallArg,
     ) -> Option<(LocalId, Cow<'b, Place>, &'b Expr, Option<&'b Expr>)> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
+        // Borrowed arrays capture an address after the place indices run.
+        if matches!(arg, CallArg::Borrow(_)) && matches!(value.ty, Ty::Array(_)) {
+            let place = place_of(value)?;
+            let root = self.storage_root(&place, false)?;
+            return Some((self.whole_owner(&Place::local(root))?, Cow::Owned(place), value, None));
+        }
         self.direct_value_borrow(value)
     }
 

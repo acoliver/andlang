@@ -1,0 +1,27 @@
+// spec: own.excl, expr.call, expr.order, types.array
+// since: v0.07
+// expect-error: E0601 at 12:31
+// expect-error: E0601 at 17:29
+// no-other-diagnostics
+fn replace(mut xs: [[i64; 2]; 2]) -> usize { xs = [[5, 6], [7, 8]]; 0 }
+fn show(row: [i64; 2], n: usize) { println("{row[0]} {n}"); }
+fn show_grid(grid: [[i64; 2]; 2], n: usize) { show(grid[0], n); }
+
+fn whole_array() {
+    var xs = [[1, 2], [3, 4]]
+    show_grid(xs, replace(mut xs))
+}
+
+fn projected_array() {
+    var xs = [[1, 2], [3, 4]]
+    show(xs[0], replace(mut xs))
+}
+
+fn before_capture_and_after_call() {
+    var xs = [[1, 2], [3, 4]]
+    var other = [[9, 10], [11, 12]]
+    show(xs[replace(mut xs)], replace(mut other))
+    replace(mut xs);
+}
+
+fn main() {}
