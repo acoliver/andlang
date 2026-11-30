@@ -1,0 +1,36 @@
+// spec: own.excl, expr.block, expr.jump, expr.order, stmt.defer, types.array
+// since: v0.07
+// expect-error: E0601 at 11:26
+// expect-error: E0601 at 22:37
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn repeated_result() {
+    var text = String.from("hello")
+    const result = loop {
+        defer { grow(mut text); }
+        break [text.as_str(); 2]
+    }
+    println(result[1])
+}
+
+fn empty_repeat_still_evaluates() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    const result = {
+        defer { grow(mut other); }
+        (text.as_str(), [{ grow(mut text); "" }; 0])
+    }
+    println(result.0)
+}
+
+fn empty_repeat_retains_nothing() {
+    var text = String.from("hello")
+    const result = {
+        defer { grow(mut text); }
+        [text.as_str(); 0]
+    }
+    println("{result.len()}")
+}
+
+fn main() {}

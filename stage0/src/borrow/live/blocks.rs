@@ -164,6 +164,8 @@ impl Analyzer<'_> {
                 ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
                     fields.iter().try_for_each(|(_, v)| self.collect_result_parts(v, parts))?;
                 }
+                ExprKind::Repeat(operand, 0) => parts.push(ResultPart::Plain(operand)),
+                ExprKind::Repeat(operand, _) => self.collect_result_parts(operand, parts)?,
                 _ => return None,
             }
         }
