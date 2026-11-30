@@ -510,7 +510,9 @@ impl Analyzer<'_> {
             _ => None,
         };
         if let Some(id) = read {
-            if self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty) {
+            if self.alias_storage[id].is_some()
+                || (self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty))
+            {
                 reads.insert(LiveUse::Local(id));
             }
         }

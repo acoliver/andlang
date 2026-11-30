@@ -1,0 +1,17 @@
+// spec: own.excl, stmt.ref
+// since: v0.07
+// expect-error: E0603 at 8:9
+// no-other-diagnostics
+fn before_read() {
+    var n = 1
+    ref view = n
+    n = 2
+    println("{view}")
+}
+fn after_read() {
+    var n = 1
+    ref view = n
+    println("{view}")
+    n = 2
+}
+fn main() {}
