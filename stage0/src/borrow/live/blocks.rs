@@ -9,8 +9,17 @@ enum CleanupJump {
 
 enum CleanupArm<'b> {
     Jump(JumpArm<'b>),
+    Mixed(Box<MixedArm<'b>>, Vec<ResultPart<'b>>),
     ArmResult { block: &'b Block, result: Vec<ResultPart<'b>> },
     Fallthrough { block: Option<&'b Block>, result: Vec<ResultPart<'b>> },
+}
+
+struct MixedArm<'b> {
+    prefix: &'b [Stmt],
+    cond: &'b Expr,
+    jump: JumpArm<'b>,
+    fallthrough: Option<&'b Block>,
+    jumps_on_true: bool,
 }
 
 enum JumpArm<'b> {
@@ -93,7 +102,8 @@ impl Analyzer<'_> {
         }
         let then_arm = self.cleanup_arm(&exit, Some(then))?;
         let else_arm = self.cleanup_arm(&exit, otherwise.as_ref())?;
-        let jumping = matches!((&then_arm, &else_arm), (CleanupArm::Jump(_), _) | (_, CleanupArm::Jump(_)));
+        let jumps = |arm: &CleanupArm<'_>| matches!(arm, CleanupArm::Jump(_) | CleanupArm::Mixed(..));
+        let jumping = jumps(&then_arm) || jumps(&else_arm);
         let borrowed_tail = exit.returns_arm && self.scoped(exit.test.ty);
         if !(jumping || borrowed_tail) {
             return None;
@@ -191,7 +201,10 @@ impl Analyzer<'_> {
         let else_arm = self.cleanup_arm(&context, otherwise.as_ref())?;
         let jumps = usize::from(matches!(then_arm, CleanupArm::Jump(_)))
             + usize::from(matches!(else_arm, CleanupArm::Jump(_)));
-        if jumps != if terminal { 2 } else { 1 } {
+        if matches!(then_arm, CleanupArm::Mixed(..))
+            || matches!(else_arm, CleanupArm::Mixed(..))
+            || jumps != if terminal { 2 } else { 1 }
+        {
             return None;
         }
         Some(StatementExit { index, cond, then_arm, else_arm })
@@ -253,7 +266,8 @@ impl Analyzer<'_> {
             }
             let tail = block.tail.as_deref();
             if !falls_through(&block.stmts, tail) {
-                return None;
+                let mixed = self.mixed_arm(block, exit.prefix)?;
+                return Some(CleanupArm::Mixed(Box::new(mixed), self.cleanup_result(exit.tail)?));
             }
             if self.scoped(block.ty) {
                 if !exit.returns_arm {
@@ -268,6 +282,13 @@ impl Analyzer<'_> {
     fn scan_cleanup_arm(&mut self, arm: CleanupArm<'_>, exit: &ConditionalExit<'_>, live: &mut LiveSet) {
         match arm {
             CleanupArm::Jump(arm) => self.scan_jump_arm(arm, live),
+            CleanupArm::Mixed(arm, result) => {
+                self.scan_result_and_cleanup(result, [exit.prefix, exit.suffix], live);
+                self.scan_statements(exit.suffix, true, live);
+                if !self.reported {
+                    self.scan_mixed_arm(*arm, live);
+                }
+            }
             CleanupArm::ArmResult { block, result } => {
                 // The arm's result is formed before either scope unwinds.
                 self.scan_result_and_cleanup(result, [exit.prefix, &block.stmts], live);
@@ -282,6 +303,54 @@ impl Analyzer<'_> {
                         self.scan_live_block(block, live);
                     }
                 }
+            }
+        }
+    }
+
+    fn mixed_arm<'b>(&self, block: &'b Block, enclosing: &'b [Stmt]) -> Option<MixedArm<'b>> {
+        let (prefix, end) = block_end(block)?;
+        let ExprKind::If(cond, then, otherwise) = &end.kind else { return None };
+        if self.scoped(block.ty) || !normal(cond) || !falls_through(prefix, None) {
+            return None;
+        }
+        let scopes = [enclosing, prefix];
+        let (jump, fallthrough, jumps_on_true) = if let Some(jump) = self.jump_arm(then, &scopes) {
+            (jump, otherwise.as_ref(), true)
+        } else {
+            (self.jump_arm(otherwise.as_ref()?, &scopes)?, Some(then), false)
+        };
+        if !fallthrough.is_none_or(|b| !self.scoped(b.ty) && falls_through(&b.stmts, b.tail.as_deref())) {
+            return None;
+        }
+        Some(MixedArm { prefix, cond, jump, fallthrough, jumps_on_true })
+    }
+
+    fn scan_mixed_arm(&mut self, arm: MixedArm<'_>, live: &mut LiveSet) {
+        // Only fallthrough inherits the later statements. The jump transfer
+        // instead unwinds exactly the scopes reached before this condition.
+        let MixedArm { prefix, cond, jump, fallthrough, jumps_on_true } = arm;
+        let mut jump_live = LiveSet::new();
+        if jumps_on_true {
+            self.scan_jump_arm(jump, &mut jump_live);
+            self.scan_mixed_fallthrough(prefix, fallthrough, live);
+        } else {
+            self.scan_mixed_fallthrough(prefix, fallthrough, live);
+            if !self.reported {
+                self.scan_jump_arm(jump, &mut jump_live);
+            }
+        }
+        if !self.reported {
+            live.extend(jump_live);
+            self.scan_live_result(cond, live);
+            self.scan_statements(prefix, true, live);
+        }
+    }
+
+    fn scan_mixed_fallthrough(&mut self, prefix: &[Stmt], block: Option<&Block>, live: &mut LiveSet) {
+        self.scan_defers(prefix, live);
+        if !self.reported {
+            if let Some(block) = block {
+                self.scan_live_block(block, live);
             }
         }
     }
