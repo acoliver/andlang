@@ -273,8 +273,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   cleanup in reverse registration order after the block tail. A final
   direct `return`, `break`, or `continue` also checks registered defers
   across unconditional trailing blocks after evaluating the operand.
-  A trailing `if` with two supported final jumps checks cleanup
-  separately on each arm.
+  A trailing `if` checks cleanup separately on each arm when its arms
+  have supported final jumps or fall through without a scoped result.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

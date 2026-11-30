@@ -7,6 +7,11 @@ enum CleanupJump {
     Loop { id: LoopId, continuing: bool },
 }
 
+enum CleanupArm<'b> {
+    Jump(CleanupPath<'b>),
+    Fallthrough(Option<&'b Block>),
+}
+
 enum ResultPart<'b> {
     Plain(&'b Expr),
     Stable(LocalId, &'b Expr),
@@ -43,20 +48,22 @@ impl Analyzer<'_> {
         self.scan_statements(&body.stmts, skip_defers, live);
     }
 
-    // A trailing if with two supported jumps has no ordinary continuation.
     // Scan cleanup independently on each edge before joining at the test.
     fn scan_conditional_cleanup(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
         let (prefix, end) = block_end(body)?;
-        let ExprKind::If(cond, then, Some(otherwise)) = &end.kind else { return None };
+        let ExprKind::If(cond, then, otherwise) = &end.kind else { return None };
         if defers(prefix).next().is_none() || !normal(cond) {
             return None;
         }
-        let then_path = self.cleanup_path(then, vec![prefix])?;
-        let else_path = self.cleanup_path(otherwise, vec![prefix])?;
-        let mut then_live = LiveSet::new();
-        self.scan_cleanup_path(then_path, 1, &mut then_live);
+        let then_arm = self.cleanup_arm(prefix, Some(then))?;
+        let else_arm = self.cleanup_arm(prefix, otherwise.as_ref())?;
+        if !matches!((&then_arm, &else_arm), (CleanupArm::Jump(_), _) | (_, CleanupArm::Jump(_))) {
+            return None;
+        }
+        let mut then_live = live.clone();
+        self.scan_cleanup_arm(then_arm, prefix, &mut then_live);
         if !self.reported {
-            self.scan_cleanup_path(else_path, 1, live);
+            self.scan_cleanup_arm(else_arm, prefix, live);
         }
         if !self.reported {
             live.extend(then_live);
@@ -64,6 +71,30 @@ impl Analyzer<'_> {
             self.scan_statements(prefix, true, live);
         }
         Some(())
+    }
+
+    fn cleanup_arm<'b>(&self, prefix: &'b [Stmt], arm: Option<&'b Block>) -> Option<CleanupArm<'b>> {
+        let Some(block) = arm else { return Some(CleanupArm::Fallthrough(None)) };
+        if let Some(path) = self.cleanup_path(block, vec![prefix]) {
+            return Some(CleanupArm::Jump(path));
+        }
+        // Borrow-carrying results need to remain live across both scopes.
+        (!self.scoped(block.ty) && falls_through(&block.stmts, block.tail.as_deref()))
+            .then_some(CleanupArm::Fallthrough(arm))
+    }
+
+    fn scan_cleanup_arm(&mut self, arm: CleanupArm<'_>, prefix: &[Stmt], live: &mut LiveSet) {
+        match arm {
+            CleanupArm::Jump(path) => self.scan_cleanup_path(path, 1, live),
+            CleanupArm::Fallthrough(block) => {
+                self.scan_defers(prefix, live);
+                if !self.reported {
+                    if let Some(block) = block {
+                        self.scan_live_block(block, live);
+                    }
+                }
+            }
+        }
     }
 
     fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, outer_scopes: usize, live: &mut LiveSet) {
