@@ -314,7 +314,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   a borrowed `if` result through cleanup. Unguarded `match` jump operands
   with trackable borrowed results are checked separately on each arm. For
   scalar scrutinees, guards with no early exits also preserve borrows
-  needed by later arms when the guard fails.
+  needed by later arms when the guard fails. Supported jumps within a
+  `match` arm run their own cleanup, even for scalar operands.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

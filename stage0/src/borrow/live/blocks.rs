@@ -109,6 +109,7 @@ enum ResultPart<'b> {
 }
 
 enum JumpResult<'b> {
+    Exit(Box<JumpArm<'b>>),
     BorrowedSequence(Box<BorrowedSequence<'b>>),
     Parts(Vec<ResultPart<'b>>),
     Forwarded(ForwardedResult<'b>),

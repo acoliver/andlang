@@ -10,6 +10,7 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) {
         match result {
+            JumpResult::Exit(arm) => self.scan_jump_arm(*arm, live),
             JumpResult::BorrowedSequence(plan) => self.scan_borrowed_sequence(*plan, live),
             JumpResult::Parts(parts) => self.scan_result_and_cleanup(parts, scopes.iter().copied(), live),
             JumpResult::Forwarded(plan) => self.scan_forwarded_result(plan, live),
@@ -70,7 +71,9 @@ impl Analyzer<'_> {
             Some(value @ Expr { kind: ExprKind::If(..), .. }) if self.scoped(value.ty) || !normal(value) => {
                 self.conditional_jump_result(value, scopes)
             }
-            Some(Expr { kind: ExprKind::Match { scrutinee, arms, .. }, ty, .. }) if self.scoped(*ty) => {
+            Some(value @ Expr { kind: ExprKind::Match { scrutinee, arms, .. }, .. })
+                if self.scoped(value.ty) || !normal(value) =>
+            {
                 self.match_jump_result(scrutinee, arms, scopes)
             }
             _ if operand.is_none_or(normal) => self.cleanup_result(operand).map(JumpResult::Parts),
@@ -94,9 +97,22 @@ impl Analyzer<'_> {
         }
         let arms = arms
             .iter()
-            .map(|arm| Some((arm, self.jump_result(Some(&arm.body), scopes)?)))
+            .map(|arm| Some((arm, self.match_arm_result(&arm.body, scopes)?)))
             .collect::<Option<_>>()?;
         Some(JumpResult::Match { scrutinee, arms })
+    }
+
+    fn match_arm_result<'b>(&self, body: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
+        if let ExprKind::Block(block) = &body.kind {
+            if let Some(arm) = self.jump_arm(block, scopes) {
+                return Some(JumpResult::Exit(Box::new(arm)));
+            }
+        }
+        if cleanup_jump(body).is_some() {
+            let arm = self.terminal_jump(body, scopes, scopes.len())?;
+            return Some(JumpResult::Exit(Box::new(arm)));
+        }
+        self.jump_result(Some(body), scopes)
     }
 
     fn conditional_jump_result<'b>(&self, value: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
