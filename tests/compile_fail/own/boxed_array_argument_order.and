@@ -1,0 +1,22 @@
+// spec: own.excl, expr.call, expr.order, types.array, mem.box
+// since: v0.07
+// expect-error: E0601 at 12:33
+// no-other-diagnostics
+struct Grid { rows: [[i64; 2]; 2] }
+fn grid() -> Box[Grid] { Box.new(Grid { rows: [[1, 2], [3, 4]] }) }
+fn replace(mut g: Box[Grid]) -> usize { g = grid(); 0 }
+fn show(row: [i64; 2], n: usize) { println("{row[0]} {n}"); }
+
+fn later_argument() {
+    var g = grid()
+    show(g.rows[0], replace(mut g))
+}
+
+fn before_capture_and_after_call() {
+    var g = grid()
+    var other = grid()
+    show(g.rows[replace(mut g)], replace(mut other))
+    replace(mut g);
+}
+
+fn main() {}

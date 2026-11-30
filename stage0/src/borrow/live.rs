@@ -607,7 +607,7 @@ impl Analyzer<'_> {
         // Borrowed arrays capture an address after the place indices run.
         if matches!(arg, CallArg::Borrow(_)) && matches!(value.ty, Ty::Array(_)) {
             let place = place_of(value)?;
-            let root = self.storage_root(&place, false)?;
+            let root = self.storage_root(&place, true)?;
             return Some((self.whole_owner(&Place::local(root))?, Cow::Owned(place), value, None));
         }
         self.direct_value_borrow(value)
