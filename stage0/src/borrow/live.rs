@@ -208,7 +208,7 @@ impl Analyzer<'_> {
             }
             ExprKind::Field(..) if scalar(e.ty) => self.scan_scalar_field(e, live),
             ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
-                [CallArg::Borrow(base), CallArg::Borrow(needle)] if scalar(needle.ty) => {
+                [CallArg::Borrow(base), CallArg::Borrow(needle)] => {
                     self.scan_view_index(e, base, needle, live)
                 }
                 _ => self.scan_linear_result(e, live),

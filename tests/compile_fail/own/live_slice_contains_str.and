@@ -1,0 +1,26 @@
+// spec: own.excl, expr.method, expr.order, types.slice, types.string
+// since: v0.07
+// expect-error: E0601 at 11:44
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn overlapping() {
+    var text = String.from("hello")
+    const entries = [text.as_str()]
+    const view = entries[..]
+    const found = view.contains({ grow(mut text); "hello" })
+    println("{found}")
+}
+
+fn separate_and_after_search() {
+    var text = String.from("hello")
+    var needle = String.from("world")
+    const entries = [text.as_str()]
+    const view = entries[..]
+    const found = view.contains({ grow(mut needle); needle.as_str() })
+    grow(mut text)
+    grow(mut needle)
+    println("{found}")
+}
+
+fn main() {}
