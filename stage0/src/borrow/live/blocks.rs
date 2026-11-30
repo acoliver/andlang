@@ -12,6 +12,13 @@ enum CleanupArm<'b> {
     Fallthrough(Option<&'b Block>),
 }
 
+struct ConditionalExit<'b> {
+    prefix: &'b [Stmt],
+    test: &'b Expr,
+    suffix: &'b [Stmt],
+    tail: Option<&'b Expr>,
+}
+
 enum ResultPart<'b> {
     Plain(&'b Expr),
     Stable(LocalId, &'b Expr),
@@ -50,27 +57,44 @@ impl Analyzer<'_> {
 
     // Scan cleanup independently on each edge before joining at the test.
     fn scan_conditional_cleanup(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
-        let (prefix, end) = block_end(body)?;
-        let ExprKind::If(cond, then, otherwise) = &end.kind else { return None };
-        if defers(prefix).next().is_none() || !normal(cond) {
+        let exit = self.conditional_exit(body)?;
+        let ExprKind::If(cond, then, otherwise) = &exit.test.kind else { return None };
+        if defers(exit.prefix).next().is_none() || !normal(cond) {
             return None;
         }
-        let then_arm = self.cleanup_arm(prefix, Some(then))?;
-        let else_arm = self.cleanup_arm(prefix, otherwise.as_ref())?;
+        let then_arm = self.cleanup_arm(exit.prefix, Some(then))?;
+        let else_arm = self.cleanup_arm(exit.prefix, otherwise.as_ref())?;
         if !matches!((&then_arm, &else_arm), (CleanupArm::Jump(_), _) | (_, CleanupArm::Jump(_))) {
             return None;
         }
         let mut then_live = live.clone();
-        self.scan_cleanup_arm(then_arm, prefix, &mut then_live);
+        self.scan_cleanup_arm(then_arm, &exit, &mut then_live);
         if !self.reported {
-            self.scan_cleanup_arm(else_arm, prefix, live);
+            self.scan_cleanup_arm(else_arm, &exit, live);
         }
         if !self.reported {
             live.extend(then_live);
             self.scan_live_result(cond, live);
-            self.scan_statements(prefix, true, live);
+            self.scan_statements(exit.prefix, true, live);
         }
         Some(())
+    }
+
+    fn conditional_exit<'b>(&self, body: &'b Block) -> Option<ConditionalExit<'b>> {
+        defers(&body.stmts).next()?;
+        if let Some((prefix, test)) = block_end(body) {
+            if matches!(test.kind, ExprKind::If(..)) && !normal(test) {
+                return Some(ConditionalExit { prefix, test, suffix: &[], tail: None });
+            }
+        }
+        let tail = body.tail.as_deref();
+        if !tail.is_none_or(|e| !self.scoped(e.ty) && normal(e)) {
+            return None;
+        }
+        let i = body.stmts.iter().rposition(|stmt| !falls_through(std::slice::from_ref(stmt), None))?;
+        let (prefix, rest) = body.stmts.split_at(i);
+        let (Stmt::Expr(test), suffix) = rest.split_first()? else { return None };
+        Some(ConditionalExit { prefix, test, suffix, tail })
     }
 
     fn cleanup_arm<'b>(&self, prefix: &'b [Stmt], arm: Option<&'b Block>) -> Option<CleanupArm<'b>> {
@@ -83,11 +107,19 @@ impl Analyzer<'_> {
             .then_some(CleanupArm::Fallthrough(arm))
     }
 
-    fn scan_cleanup_arm(&mut self, arm: CleanupArm<'_>, prefix: &[Stmt], live: &mut LiveSet) {
+    fn scan_cleanup_arm(&mut self, arm: CleanupArm<'_>, exit: &ConditionalExit<'_>, live: &mut LiveSet) {
         match arm {
             CleanupArm::Jump(path) => self.scan_cleanup_path(path, 1, live),
             CleanupArm::Fallthrough(block) => {
-                self.scan_defers(prefix, live);
+                // Only fallthrough registers the later defers and evaluates the suffix.
+                self.scan_defers(exit.prefix, live);
+                self.scan_defers(exit.suffix, live);
+                if !self.reported {
+                    if let Some(tail) = exit.tail {
+                        self.scan_live_result(tail, live);
+                    }
+                    self.scan_statements(exit.suffix, true, live);
+                }
                 if !self.reported {
                     if let Some(block) = block {
                         self.scan_live_block(block, live);
