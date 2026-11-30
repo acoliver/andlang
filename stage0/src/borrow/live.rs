@@ -196,15 +196,8 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
-            ExprKind::Index(base, index)
-                if matches!(base.kind, ExprKind::Local(_)) && matches!(base.ty, Ty::Slice(_)) =>
-            {
-                if let Some(id) = self.retained_view_local(base) {
-                    live.insert(LiveUse::Local(id));
-                    self.scan_live_result(index, live);
-                } else {
-                    self.scan_linear_result(e, live);
-                }
+            ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
+                self.scan_view_index(e, base, index, live);
             }
             ExprKind::Index(base, index) => {
                 let place = place_of(e);
@@ -263,6 +256,15 @@ impl Analyzer<'_> {
             }
             _ => self.scan_linear_result(e, live),
         }
+    }
+
+    fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
+        let Some(id) = self.retained_view_local(base) else {
+            self.scan_linear_result(e, live);
+            return;
+        };
+        live.insert(LiveUse::Local(id));
+        self.scan_ordered_values([index, base].into_iter(), live);
     }
 
     fn scan_local_subview(&mut self, view: &Expr, base: &Expr, live: &mut LiveSet) {
