@@ -1,0 +1,31 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// expect-error: E0601 at 9:9
+// expect-error: E0603 at 17:16
+// no-other-diagnostics
+fn next_character() {
+    var text = String.from("hello")
+    for c in text.chars() {
+        text.push_str("!")
+    }
+}
+
+fn through_view() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    for b in view.bytes() {
+        text = String.from("world")
+        continue
+    }
+}
+
+fn last_step() {
+    var text = String.from("hello")
+    for c in text.chars() {
+        text.push_str("!")
+        break
+    }
+    text.push_str(" done")
+}
+
+fn main() {}

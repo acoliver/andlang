@@ -2,18 +2,20 @@
 
 use super::*;
 use crate::ir::{BinOp, LoopId};
+use std::borrow::Cow;
 
 #[derive(Clone, Copy)]
 enum LoopHead<'a> {
     Infinite,
     While(&'a Expr),
-    Finite { var: LocalId, index: Option<LocalId>, retains_source: bool },
+    Finite { var: LocalId, index: Option<LocalId>, source: Option<&'a IterSrc> },
 }
 
 pub(super) struct LoopTargets {
     id: LoopId,
     head: BTreeSet<LocalId>,
     exit: BTreeSet<LocalId>,
+    source: Option<(LocalId, Origins)>,
 }
 
 impl Analyzer<'_> {
@@ -132,7 +134,7 @@ impl Analyzer<'_> {
             ExprKind::For { id, var, start, end, body, .. } => {
                 self.scan_live_loop(
                     *id,
-                    LoopHead::Finite { var: *var, index: None, retains_source: false },
+                    LoopHead::Finite { var: *var, index: None, source: None },
                     body,
                     live,
                 );
@@ -141,8 +143,7 @@ impl Analyzer<'_> {
                 self.scan_live_result(start, live);
             }
             ExprKind::ForEach { id, index, var, src, body } => {
-                let retains_source = self.retains_iteration_source(src);
-                let kind = LoopHead::Finite { var: *var, index: *index, retains_source };
+                let kind = LoopHead::Finite { var: *var, index: *index, source: Some(src) };
                 self.scan_live_loop(*id, kind, body, live);
                 // The iterator is not live until its source is evaluated.
                 live.remove(var);
@@ -172,12 +173,26 @@ impl Analyzer<'_> {
         }
     }
 
-    fn retains_iteration_source(&self, src: &IterSrc) -> bool {
-        let IterSrc::Elems(p, _) = src else { return false };
-        let Root::Local(id) = p.root else { return false };
-        // Whole local storage only: a projected or aliased source may
-        // reach other storage, including through an unsafe pointer.
-        p.path.is_empty() && !self.alias[id]
+    fn iteration_borrow(&self, kind: LoopHead<'_>) -> Option<(LocalId, Origins)> {
+        let LoopHead::Finite { var, source: Some(src), .. } = kind else { return None };
+        let origins = match src {
+            IterSrc::Elems(p, _) => {
+                let Root::Local(id) = p.root else { return None };
+                // Projections and aliases can reach other storage.
+                if !p.path.is_empty() || self.alias[id] {
+                    return None;
+                }
+                self.origins[var].clone()
+            }
+            // The separator needs its own live identity: a split piece
+            // can outlive the last iterator step without borrowing it.
+            IterSrc::Split(text, _)
+            | IterSrc::Chars(text)
+            | IterSrc::Bytes(text)
+            | IterSrc::CharIndices(text)
+            | IterSrc::Lines(text) => self.value(text),
+        };
+        Some((var, origins))
     }
 
     fn scan_iteration_source(&mut self, src: &IterSrc, live: &mut BTreeSet<LocalId>) {
@@ -218,7 +233,8 @@ impl Analyzer<'_> {
     fn scan_live_loop(&mut self, id: LoopId, kind: LoopHead<'_>, body: &Block, live: &mut BTreeSet<LocalId>) {
         let report = self.report;
         self.report = false;
-        self.live_loops.push(LoopTargets { id, head: BTreeSet::new(), exit: live.clone() });
+        let source = self.iteration_borrow(kind);
+        self.live_loops.push(LoopTargets { id, head: BTreeSet::new(), exit: live.clone(), source });
         // At the fixed point, every continue sees the same set as a
         // fallthrough back edge. Breaks use the loop's exit instead.
         let mut head = BTreeSet::new();
@@ -255,7 +271,7 @@ impl Analyzer<'_> {
                     self.scan_live_result(cond, &mut before);
                 }
             }
-            LoopHead::Finite { var, index, retains_source } => {
+            LoopHead::Finite { var, index, .. } => {
                 // Each iteration binds new locals; the source can also
                 // be exhausted before entering the body.
                 before.remove(&var);
@@ -265,7 +281,7 @@ impl Analyzer<'_> {
                 before.extend(exit.iter().copied());
                 // Stepping the iterator uses the same storage as the
                 // element binding, even when the body never reads it.
-                if retains_source {
+                if self.live_loops.last().unwrap().source.is_some() {
                     before.insert(var);
                 }
             }
@@ -354,10 +370,26 @@ impl Analyzer<'_> {
         linear
     }
 
-    fn live_borrow_of(&self, p: &Place, live: &BTreeSet<LocalId>) -> Option<(&str, &str)> {
+    fn live_borrow_of(&self, p: &Place, live: &BTreeSet<LocalId>) -> Option<(&str, Cow<'_, str>)> {
         let owner = self.whole_owner(p)?;
-        let &view = live.iter().find(|&&view| self.borrows_owner(view, owner))?;
-        Some((&self.f.locals[owner].name, &self.f.locals[view].name))
+        let borrower = live.iter().find_map(|&view| {
+            if self.borrows_owner(view, owner) {
+                Some(Cow::Owned(format!("`{}`", self.f.locals[view].name)))
+            } else if self.iterator_borrows_owner(view, owner) {
+                Some(Cow::Borrowed("the iterator"))
+            } else {
+                None
+            }
+        })?;
+        Some((&self.f.locals[owner].name, borrower))
+    }
+
+    // A decoded character or byte does not itself borrow the input text.
+    fn iterator_borrows_owner(&self, view: LocalId, owner: LocalId) -> bool {
+        self.live_loops.iter().filter_map(|target| target.source.as_ref()).any(|(id, origins)| {
+            *id == view
+                && (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner)))
+        })
     }
 
     fn check_live_expr(&mut self, e: &Expr, live: &BTreeSet<LocalId>) {
@@ -369,7 +401,7 @@ impl Analyzer<'_> {
                 self.error(
                     "E0603",
                     e.loc.span,
-                    format!("cannot move `{owner}` while `{view}` still borrows it"),
+                    format!("cannot move `{owner}` while {view} still borrows it"),
                     "use the view for the last time before moving its owner",
                 );
                 return;
@@ -386,7 +418,7 @@ impl Analyzer<'_> {
             self.error(
                 "E0603",
                 span,
-                format!("cannot assign to `{owner}` while `{view}` still borrows it"),
+                format!("cannot assign to `{owner}` while {view} still borrows it"),
                 "use the view for the last time before assigning to its owner",
             );
         }
@@ -406,7 +438,7 @@ impl Analyzer<'_> {
                 self.error(
                     "E0601",
                     loc.span,
-                    format!("`{owner}` is passed as `mut` while `{view}` still borrows it"),
+                    format!("`{owner}` is passed as `mut` while {view} still borrows it"),
                     "use the view for the last time before the mutable call",
                 );
                 return;
