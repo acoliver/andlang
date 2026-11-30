@@ -46,6 +46,7 @@ pub fn check(p: &Program) -> Diagnostics {
             f,
             origins: vec![Origins::new(); f.locals.len()],
             alias: vec![false; f.locals.len()],
+            alias_storage: vec![None; f.locals.len()],
             depth: vec![0; f.locals.len()],
             report: false,
             diags: &mut diags,
@@ -85,6 +86,8 @@ struct Analyzer<'a> {
     /// variables over elements, borrowing pattern bindings): borrowing them
     /// borrows what they name.
     alias: Vec<bool>,
+    /// Definite storage roots of explicit aliases formed without indirection.
+    alias_storage: Vec<Option<LocalId>>,
     /// Block nesting depth of each local's declaration.
     depth: Vec<u32>,
     report: bool,
@@ -326,6 +329,13 @@ impl Analyzer<'_> {
             Stmt::LetRef(id, p) => {
                 self.depth[*id] = depth;
                 self.alias[*id] = true;
+                self.alias_storage[*id] = self.storage_root(p, false).and_then(|root| {
+                    if self.alias[root] {
+                        self.alias_storage[root]
+                    } else {
+                        Some(root)
+                    }
+                });
                 let o = self.place_origins(p);
                 self.add(*id, &o);
                 p.for_each_index(&mut |i| self.expr(i, depth));

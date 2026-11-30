@@ -58,7 +58,14 @@ impl Analyzer<'_> {
             }
             Stmt::Assign(p, value) => self.scan_live_assignment(p, value, value.loc.span, live),
             Stmt::CompoundAssign(p, _, value, loc) => self.scan_live_assignment(p, value, loc.span, live),
-            Stmt::LetRef(_, p) => self.scan_live_indices(p, live),
+            Stmt::LetRef(id, p) => {
+                if live.remove(&LiveUse::Local(*id)) && self.alias_storage[*id].is_some() {
+                    if let Some(root) = self.inline_alias_root(p) {
+                        live.insert(LiveUse::Local(root));
+                    }
+                }
+                self.scan_live_indices(p, live);
+            }
             // Deferred execution is not modeled yet.
             Stmt::Defer(_) => live.clear(),
         }
@@ -230,10 +237,22 @@ impl Analyzer<'_> {
         let LoopHead::Finite { var, source: Some(src), .. } = kind else { return None };
         let origins = match src {
             IterSrc::Elems(p, _) => {
-                if self.alias[self.storage_root(p, true)?] {
-                    return None;
+                let root = self.storage_root(p, true)?;
+                if self.alias[root] {
+                    // Do not infer storage through a reference stored in
+                    // the alias: its value may point somewhere else.
+                    self.storage_root(p, false)?;
+                    let owner = self.alias_storage[root]?;
+                    self.origins[root]
+                        .iter()
+                        .copied()
+                        .filter(
+                            |origin| matches!(origin, Origin::Local(id) | Origin::Param(id) if *id == owner),
+                        )
+                        .collect()
+                } else {
+                    self.origins[var].clone()
                 }
-                self.origins[var].clone()
             }
             IterSrc::Split(text, separator) => {
                 let mut origins = self.value(text);
@@ -254,7 +273,9 @@ impl Analyzer<'_> {
             IterSrc::Elems(p, _) => {
                 if let Root::Local(id) = p.root {
                     let local = &self.f.locals[id];
-                    if local.kind == LocalKind::Const && self.scoped(local.ty) {
+                    if (self.alias_storage[id].is_some() && self.storage_root(p, false).is_some())
+                        || (local.kind == LocalKind::Const && self.scoped(local.ty))
+                    {
                         live.insert(LiveUse::Local(id));
                     }
                 }
@@ -442,7 +463,9 @@ impl Analyzer<'_> {
     fn borrower_name(&self, use_: LiveUse, owner: LocalId) -> Option<Cow<'_, str>> {
         let local_name = |id: LocalId| Cow::Owned(format!("`{}`", self.f.locals[id].name));
         match use_ {
-            LiveUse::Local(id) => self.borrows_owner(id, owner).then(|| local_name(id)),
+            LiveUse::Local(id) => self.alias_storage[id]
+                .map_or_else(|| self.borrows_owner(id, owner), |root| root == owner)
+                .then(|| local_name(id)),
             LiveUse::SplitText(id) => {
                 let (_, origins) = self.prepared_split.iter().rev().find(|(key, _)| *key == id)?;
                 (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner)))
