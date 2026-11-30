@@ -66,7 +66,9 @@ impl Analyzer<'_> {
         }
         let then_arm = self.cleanup_arm(&exit, Some(then))?;
         let else_arm = self.cleanup_arm(&exit, otherwise.as_ref())?;
-        if !matches!((&then_arm, &else_arm), (CleanupArm::Jump(_), _) | (_, CleanupArm::Jump(_))) {
+        let jumping = matches!((&then_arm, &else_arm), (CleanupArm::Jump(_), _) | (_, CleanupArm::Jump(_)));
+        let borrowed_tail = exit.returns_arm && self.scoped(exit.test.ty);
+        if !(jumping || borrowed_tail && falls_through(exit.prefix, None)) {
             return None;
         }
         let mut then_live = live.clone();
@@ -85,7 +87,8 @@ impl Analyzer<'_> {
     fn conditional_exit<'b>(&self, body: &'b Block) -> Option<ConditionalExit<'b>> {
         defers(&body.stmts).next()?;
         if let Some((prefix, test)) = block_end(body) {
-            if matches!(test.kind, ExprKind::If(..)) && !normal(test) {
+            let borrowed_tail = body.tail.is_some() && self.scoped(test.ty);
+            if matches!(test.kind, ExprKind::If(..)) && (borrowed_tail || !normal(test)) {
                 return Some(ConditionalExit {
                     prefix,
                     test,

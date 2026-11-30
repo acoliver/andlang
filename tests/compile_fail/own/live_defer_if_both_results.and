@@ -1,0 +1,33 @@
+// spec: own.excl, expr.block, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 11:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn cleanup_conflict(flag: bool) {
+    var left = String.from("left")
+    var right = String.from("right")
+    const result = {
+        defer { grow(mut right); }
+        if flag { left.as_str() } else { right.as_str() }
+    }
+    println(result)
+}
+
+fn independent_arms(flag: bool) {
+    var left = String.from("left")
+    var right = String.from("right")
+    const result = {
+        defer { println("outer"); }
+        if flag {
+            defer { grow(mut right); }
+            left.as_str()
+        } else {
+            defer { grow(mut left); }
+            right.as_str()
+        }
+    }
+    println(result)
+}
+
+fn main() {}
