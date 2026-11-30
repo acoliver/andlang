@@ -550,6 +550,10 @@ impl Analyzer<'_> {
             if self.reported {
                 continue;
             }
+            if let Some(place) = self.borrowed_array_place(arg) {
+                self.scan_place_use(&place, live);
+                continue;
+            }
             match arg {
                 CallArg::Borrow(value) | CallArg::Take(value) => self.scan_live_result(value, live),
                 CallArg::Mut(place, _) => self.scan_live_indices(place, live),
@@ -645,7 +649,9 @@ impl Analyzer<'_> {
     fn ordered_arg(&self, arg: &CallArg) -> bool {
         match arg {
             CallArg::Borrow(value) | CallArg::Take(value) => {
-                self.ordered_value(value) || self.direct_argument_borrow(arg).is_some()
+                scalar(value.ty)
+                    || self.retained_view_arg(arg).is_some()
+                    || self.direct_argument_borrow(arg).is_some()
             }
             CallArg::Mut(place, _) => self.ordered_stable_place(place),
             CallArg::MutView(view, place, _) => {
@@ -660,7 +666,19 @@ impl Analyzer<'_> {
         self.storage_root(place, false).is_some() || self.stable_ref_projection(place).is_some()
     }
 
+    // Borrow parameters take arrays by address, even when the elements are Copy.
+    fn borrowed_array_place(&self, arg: &CallArg) -> Option<Place> {
+        let CallArg::Borrow(value) = arg else { return None };
+        if !matches!(value.ty, Ty::Array(_)) {
+            return None;
+        }
+        place_of(value).filter(|place| self.borrowed_place_local(place).is_some())
+    }
+
     fn retained_view_arg(&self, arg: &CallArg) -> Option<LocalId> {
+        if let Some(place) = self.borrowed_array_place(arg) {
+            return self.borrowed_place_local(&place);
+        }
         match arg {
             CallArg::Borrow(value) | CallArg::Take(value) => self.retained_view_local(value),
             _ => self.mutable_arg_use(arg),
