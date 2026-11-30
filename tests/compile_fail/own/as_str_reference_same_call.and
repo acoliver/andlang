@@ -1,0 +1,27 @@
+// spec: own.excl, own.ref, expr.call, types.string
+// since: v0.07
+// expect-error: E0601 at 11:16
+// no-other-diagnostics
+fn append(mut text: String, suffix: str) { text.push_str(suffix); }
+fn measure(mut text: String, n: usize) { println("{text} {n}"); }
+
+fn overlapping() {
+    var text = String.from("hello")
+    const source: ref String = text
+    append(mut text, source.as_str())
+}
+
+fn separate_storage() {
+    var text = String.from("hello")
+    const other = String.from("world")
+    const source: ref String = other
+    append(mut text, source.as_str())
+}
+
+fn scalar_read() {
+    var text = String.from("hello")
+    const source: ref String = text
+    measure(mut text, source.as_str().len())
+}
+
+fn main() {}

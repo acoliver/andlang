@@ -698,12 +698,19 @@ impl Analyzer<'_> {
         self.retained_view_base(value).or_else(|| self.stable_slice_base(value))
     }
 
+    pub(super) fn stable_as_str_source(&self, value: &Expr) -> Option<LocalId> {
+        let ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args) = &value.kind else {
+            return None;
+        };
+        let [CallArg::Borrow(base)] = args.as_slice() else { return None };
+        self.stable_ref_projection(&place_of(base)?)
+    }
+
     fn retained_view_base(&self, value: &Expr) -> Option<LocalId> {
+        if let Some(source) = self.stable_as_str_source(value) {
+            return Some(source);
+        }
         let id = match (&value.kind, value.ty) {
-            (ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args), _) => {
-                let [CallArg::Borrow(base)] = args.as_slice() else { return None };
-                return self.stable_ref_projection(&place_of(base)?);
-            }
             (ExprKind::Local(id), ty) if !matches!(ty, Ty::Fn(_)) && self.scoped(ty) => *id,
             (ExprKind::Move(place), ty) if place.path.is_empty() && self.scoped(ty) => {
                 let Root::Local(id) = place.root else { return None };

@@ -608,8 +608,8 @@ impl Analyzer<'_> {
         if matches!(value.kind, ExprKind::Slice { .. }) {
             return self.subview_local(value);
         }
-        if let Some(slice) = self.stable_slice_base(value) {
-            return Some(slice);
+        if let Some(source) = self.stable_slice_base(value).or_else(|| self.stable_as_str_source(value)) {
+            return Some(source);
         }
         // Move checking has already rewritten consumed non-Copy locals.
         let (view, reborrow) = match &value.kind {
