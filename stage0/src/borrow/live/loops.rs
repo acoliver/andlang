@@ -1,0 +1,151 @@
+//! Backward liveness at loop edges and during iterator preparation.
+
+use super::*;
+
+impl Analyzer<'_> {
+    fn iteration_borrow(&self, kind: LoopHead<'_>) -> Option<(LocalId, Origins)> {
+        let LoopHead::Finite { var, source: Some(src), .. } = kind else { return None };
+        let origins = match src {
+            IterSrc::Elems(p, _) => {
+                let root = self.storage_root(p, true)?;
+                if self.alias[root] {
+                    // Do not infer storage through a reference stored in
+                    // the alias: its value may point somewhere else.
+                    self.storage_root(p, false)?;
+                    let owner = self.alias_storage[root]?;
+                    self.origins[root]
+                        .iter()
+                        .copied()
+                        .filter(
+                            |origin| matches!(origin, Origin::Local(id) | Origin::Param(id) if *id == owner),
+                        )
+                        .collect()
+                } else {
+                    self.origins[var].clone()
+                }
+            }
+            IterSrc::Split(text, separator) => {
+                let mut origins = self.value(text);
+                origins.extend(self.value(separator));
+                origins
+            }
+            IterSrc::Chars(text)
+            | IterSrc::Bytes(text)
+            | IterSrc::CharIndices(text)
+            | IterSrc::Lines(text) => self.value(text),
+        };
+        Some((var, origins))
+    }
+
+    pub(super) fn scan_iteration_source(&mut self, id: LoopId, src: &IterSrc, live: &mut LiveSet) {
+        // Preparation is evaluated once, before the first iteration.
+        match src {
+            IterSrc::Elems(p, _) => {
+                if let Root::Local(id) = p.root {
+                    let local = &self.f.locals[id];
+                    if (self.alias_storage[id].is_some() && self.storage_root(p, false).is_some())
+                        || (local.kind == LocalKind::Const && self.scoped(local.ty))
+                    {
+                        live.insert(LiveUse::Local(id));
+                    }
+                }
+                self.scan_live_indices(p, live);
+            }
+            IterSrc::Split(text, sep) => {
+                // The text has already been evaluated when the separator
+                // runs, but the separator's own borrow does not exist yet.
+                let prepared = LiveUse::SplitText(id);
+                self.prepared_split.push((id, self.value(text)));
+                live.insert(prepared);
+                self.scan_live_result(sep, live);
+                live.remove(&prepared);
+                self.prepared_split.pop();
+                if !self.reported {
+                    self.scan_live_result(text, live);
+                }
+            }
+            IterSrc::Chars(text)
+            | IterSrc::Bytes(text)
+            | IterSrc::CharIndices(text)
+            | IterSrc::Lines(text) => {
+                self.scan_live_result(text, live);
+            }
+        }
+    }
+
+    pub(super) fn loop_target(&self, id: LoopId, continuing: bool) -> LiveSet {
+        self.live_loops
+            .iter()
+            .rev()
+            .find(|target| target.id == id)
+            .map(|target| if continuing { &target.head } else { &target.exit })
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn scan_live_loop(
+        &mut self,
+        id: LoopId,
+        kind: LoopHead<'_>,
+        body: &Block,
+        live: &mut LiveSet,
+    ) {
+        let report = self.report;
+        self.report = false;
+        let source = self.iteration_borrow(kind);
+        self.live_loops.push(LoopTargets { id, head: BTreeSet::new(), exit: live.clone(), source });
+        // At the fixed point, every continue sees the same set as a
+        // fallthrough back edge. Breaks use the loop's exit instead.
+        let mut head = BTreeSet::new();
+        loop {
+            let next = self.scan_loop_iteration(kind, body, &head, live);
+            if next == head {
+                break;
+            }
+            head = next;
+        }
+        self.report = report;
+        if report {
+            self.scan_loop_iteration(kind, body, &head, live);
+        }
+        self.live_loops.pop();
+        *live = head;
+    }
+
+    fn scan_loop_iteration(
+        &mut self,
+        kind: LoopHead<'_>,
+        body: &Block,
+        head: &LiveSet,
+        exit: &LiveSet,
+    ) -> LiveSet {
+        self.live_loops.last_mut().unwrap().head.clone_from(head);
+        let mut before = head.clone();
+        self.scan_live_block(body, &mut before);
+        match kind {
+            LoopHead::Infinite => {}
+            LoopHead::While(cond) => {
+                before.extend(exit.iter().copied());
+                if !self.reported {
+                    self.scan_live_result(cond, &mut before);
+                }
+            }
+            LoopHead::Finite { var, index, .. } => {
+                // Each iteration binds new locals; the source can also
+                // be exhausted before entering the body.
+                before.remove(&LiveUse::Local(var));
+                if let Some(index) = index {
+                    before.remove(&LiveUse::Local(index));
+                }
+                before.extend(exit.iter().copied());
+                // A future step may read storage that the element does
+                // not borrow, such as a split separator.
+                let target = self.live_loops.last().unwrap();
+                if target.source.is_some() {
+                    before.insert(LiveUse::Iterator(target.id));
+                }
+            }
+        }
+        before
+    }
+}
