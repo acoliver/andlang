@@ -12,8 +12,15 @@ enum CleanupArm<'b> {
     Mixed(Box<MixedPlan<'b>>, Vec<ResultPart<'b>>),
     MixedResult(Box<MixedPlan<'b>>, Vec<ResultPart<'b>>),
     BorrowedSequence(Box<BorrowedSequence<'b>>),
+    ForwardedResult(ForwardedResult<'b>),
     ArmResult { block: &'b Block, result: Vec<ResultPart<'b>> },
     Fallthrough { block: Option<&'b Block>, result: Vec<ResultPart<'b>> },
+}
+
+struct ForwardedResult<'b> {
+    scopes: Vec<&'b [Stmt]>,
+    prefixes: Vec<SequencePrefix<'b>>,
+    result: Vec<ResultPart<'b>>,
 }
 
 struct BorrowedSequence<'b> {
@@ -121,7 +128,8 @@ impl Analyzer<'_> {
                 self.scan_borrowed_sequence(sequence, live);
                 return;
             }
-            if self.scan_forwarded_result(body, live).is_some() {
+            if let Some(plan) = self.forwarded_result(body, &[]) {
+                self.scan_forwarded_result(plan, live);
                 return;
             }
         }
@@ -139,8 +147,12 @@ impl Analyzer<'_> {
         self.scan_statements(&body.stmts, skip_defers, live);
     }
 
-    fn scan_forwarded_result(&mut self, mut body: &Block, live: &mut LiveSet) -> Option<()> {
-        let mut scopes = Vec::new();
+    fn forwarded_result<'b>(
+        &self,
+        mut body: &'b Block,
+        inherited: &[&'b [Stmt]],
+    ) -> Option<ForwardedResult<'b>> {
+        let mut scopes = inherited.to_vec();
         let mut prefixes = Vec::new();
         let result = loop {
             let tail = body.tail.as_deref()?;
@@ -159,11 +171,14 @@ impl Analyzer<'_> {
                 break self.cleanup_result(Some(tail))?;
             }
         };
-        self.scan_result_and_cleanup(result, scopes, live);
-        for prefix in prefixes.into_iter().rev() {
+        Some(ForwardedResult { scopes, prefixes, result })
+    }
+
+    fn scan_forwarded_result(&mut self, plan: ForwardedResult<'_>, live: &mut LiveSet) {
+        self.scan_result_and_cleanup(plan.result, plan.scopes, live);
+        for prefix in plan.prefixes.into_iter().rev() {
             self.scan_exit_sequence(prefix.stmts, prefix.exits, live);
         }
-        Some(())
     }
 
     // Scan cleanup independently on each edge before joining at the test.
@@ -391,6 +406,11 @@ impl Analyzer<'_> {
         if scoped && !exit.returns_arm {
             return None;
         }
+        if scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_))) {
+            if let Some(plan) = self.forwarded_result(block, &scopes) {
+                return Some(CleanupArm::ForwardedResult(plan));
+            }
+        }
         if !falls_through(&block.stmts, tail) {
             if let Some(sequence) = self.borrowed_sequence(block, &scopes) {
                 return Some(CleanupArm::BorrowedSequence(Box::new(sequence)));
@@ -471,6 +491,7 @@ impl Analyzer<'_> {
         match arm {
             CleanupArm::Jump(arm) => self.scan_jump_arm(arm, live),
             CleanupArm::BorrowedSequence(sequence) => self.scan_borrowed_sequence(*sequence, live),
+            CleanupArm::ForwardedResult(plan) => self.scan_forwarded_result(plan, live),
             CleanupArm::Mixed(arm, result) => {
                 self.scan_result_and_cleanup(result, scopes().chain(std::iter::once(exit.suffix)), live);
                 self.scan_statements(exit.suffix, true, live);

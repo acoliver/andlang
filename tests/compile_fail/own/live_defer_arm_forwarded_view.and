@@ -1,0 +1,35 @@
+// spec: own.excl, expr.block, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 10:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn enclosing_cleanup(choose: bool) {
+    var text = String.from("hello")
+    const view = {
+        defer { grow(mut text); }
+        if choose { { text.as_str() } } else { "fallback" }
+    }
+    println(view)
+}
+
+fn skips_capture(choose: bool, early: bool) {
+    var text = String.from("hello")
+    var other = String.from("other")
+    const view = {
+        defer { grow(mut other); }
+        if choose {
+            {
+                if early { grow(mut text); return; }
+                text.as_str()
+            }
+        } else {
+            grow(mut text)
+            "fallback"
+        }
+    }
+    println(view)
+    grow(mut text)
+}
+
+fn main() {}

@@ -301,7 +301,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   forwards its result to the enclosing block. A chain of trailing blocks
   can forward a trackable borrowed result through cleanup, including
   a borrowed `if` result, with or without supported early conditional
-  exits.
+  exits. An arm of a tail `if` can also forward a borrowed result
+  through trailing blocks and the enclosing cleanup.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members
