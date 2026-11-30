@@ -21,6 +21,7 @@ enum LiveUse {
     Iterator(LoopId),
     SplitText(LoopId),
     Argument { slot: usize, owner: LocalId },
+    CleanupResult { slot: usize, owner: LocalId },
     FormattedView { slot: usize, owner: LocalId },
     AggregateMember { slot: usize, owner: LocalId },
     StringSlice { slot: usize, owner: LocalId },
@@ -838,6 +839,9 @@ impl Analyzer<'_> {
                 .then(|| local_name(id)),
             LiveUse::Argument { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("an earlier argument"))
+            }
+            LiveUse::CleanupResult { owner: captured, .. } => {
+                (captured == owner).then_some(Cow::Borrowed("the outgoing result"))
             }
             LiveUse::FormattedView { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("an earlier interpolation part"))

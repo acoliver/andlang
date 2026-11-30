@@ -273,8 +273,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   cleanup in reverse registration order after the block tail. A final
   direct `return`, `break`, or `continue` also checks registered defers
   across unconditional trailing blocks after evaluating the operand.
-  These transfers cover non-scoped results and stable `str` and slice
-  views. Other scoped results and jump paths are not yet tracked.
+  These transfers cover non-scoped results, stable `str` and slice views,
+  and direct borrows and views whose backing storage can be traced to a
+  local owner. Other scoped results and jump paths are not yet tracked.
   Full live-borrow checking remains planned for v0.2 ([own.staging]).
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not
