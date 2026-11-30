@@ -285,8 +285,11 @@ impl Analyzer<'_> {
 
     fn retained_view_local(&self, value: &Expr) -> Option<LocalId> {
         let id = match (&value.kind, value.ty) {
-            (ExprKind::Local(id), Ty::Str | Ty::Slice(_)) => *id,
-            (ExprKind::Local(id), Ty::Ref(r)) if !self.p.refs[r as usize].1 => *id,
+            (ExprKind::Local(id), ty)
+                if !matches!(ty, Ty::Fn(_)) && self.scoped(ty) && self.p.is_copy(ty) =>
+            {
+                *id
+            }
             (ExprKind::Move(place), ty) if place.path.is_empty() && self.scoped(ty) => {
                 let Root::Local(id) = place.root else { return None };
                 id
