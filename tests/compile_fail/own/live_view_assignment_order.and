@@ -1,0 +1,30 @@
+// spec: own.excl, stmt.assign, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:29
+// expect-error: E0601 at 20:37
+// no-other-diagnostics
+fn index(mut text: String) -> usize { text.push_str("!"); 0 }
+
+fn branch(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var n: usize = 0
+    n = if flag { index(mut text) } else { 1 }
+    println("{n} {view}")
+}
+
+fn read_in_index() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var xs: [usize; 2] = [0, 0]
+    xs[view.len() % 2] += index(mut text)
+}
+
+fn last_read_in_value() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var xs: [usize; 2] = [0, 0]
+    xs[index(mut text)] += view.len()
+}
+
+fn main() {}

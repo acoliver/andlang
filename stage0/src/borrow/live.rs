@@ -38,40 +38,43 @@ impl Analyzer<'_> {
 
     fn scan_live_stmt(&mut self, stmt: &Stmt, live: &mut BTreeSet<LocalId>) {
         match stmt {
-            Stmt::Expr(e) => return self.scan_live_result(e, live),
+            Stmt::Expr(e) => self.scan_live_result(e, live),
             Stmt::Let(id, init) => {
                 live.remove(id);
                 if let Some(e) = init {
                     self.scan_live_result(e, live);
                 }
-                return;
             }
-            _ => {}
+            Stmt::Assign(p, value) => self.scan_live_assignment(p, value, value.loc.span, live),
+            Stmt::CompoundAssign(p, _, value, loc) => self.scan_live_assignment(p, value, loc.span, live),
+            Stmt::LetRef(_, p) => self.scan_live_indices(p, live),
+            // Deferred execution is not modeled yet.
+            Stmt::Defer(_) => live.clear(),
         }
+    }
 
-        let mut reads = BTreeSet::new();
-        let mut linear = !matches!(stmt, Stmt::Defer(_));
-        stmt.for_each_expr(&mut |e| linear = linear && self.collect_view_reads(e, &mut reads));
-        if !linear {
-            // Do not infer a last use across unsupported control flow.
+    fn scan_live_assignment(&mut self, p: &Place, value: &Expr, span: Span, live: &mut BTreeSet<LocalId>) {
+        // Forward order is value, target indices, then store.
+        if value.ty == Ty::Never {
             live.clear();
-            return;
+        } else {
+            self.check_live_store(p, span, live);
+            self.scan_live_indices(p, live);
         }
-        stmt.for_each_expr(&mut |e| self.check_live_expr(e, live));
-        if self.reported {
-            return;
+        if !self.reported {
+            self.scan_live_result(value, live);
         }
-        // The right-hand side is evaluated before the store, so only
-        // borrows live after the statement can conflict with the store.
-        match stmt {
-            Stmt::Assign(p, value) => self.check_live_store(p, value.loc.span, live),
-            Stmt::CompoundAssign(p, _, _, loc) => self.check_live_store(p, loc.span, live),
-            _ => {}
+    }
+
+    fn scan_live_indices(&mut self, p: &Place, live: &mut BTreeSet<LocalId>) {
+        for projection in p.path.iter().rev() {
+            if self.reported {
+                break;
+            }
+            if let Proj::Index(index, _) = projection {
+                self.scan_live_result(index, live);
+            }
         }
-        if self.reported {
-            return;
-        }
-        live.extend(reads);
     }
 
     fn scan_live_result(&mut self, e: &Expr, live: &mut BTreeSet<LocalId>) {
@@ -163,11 +166,7 @@ impl Analyzer<'_> {
                         live.insert(id);
                     }
                 }
-                for projection in p.path.iter().rev() {
-                    if let Proj::Index(e, _) = projection {
-                        self.scan_live_result(e, live);
-                    }
-                }
+                self.scan_live_indices(p, live);
             }
             IterSrc::Split(text, sep) => {
                 self.scan_live_result(sep, live);
