@@ -200,6 +200,11 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
+            ExprKind::Field(base, _)
+                if scalar(e.ty) && matches!(base.kind, ExprKind::Struct(..) | ExprKind::Tuple(..)) =>
+            {
+                self.scan_live_result(base, live);
+            }
             ExprKind::Field(..) if scalar(e.ty) => self.scan_scalar_field(e, live),
             ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
                 self.scan_view_index(e, base, index, live);
