@@ -255,7 +255,7 @@ impl Analyzer<'_> {
         // The mutable argument is used by the call, after all scalar
         // arguments have been evaluated. Same-call overlap is checked separately.
         self.check_live_mut_args(call, live);
-        // Copying a view or moving a reference transfers its borrow to
+        // Copying a view or moving a scoped value transfers its borrow to
         // the argument. The borrow stays live until invocation.
         live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
         let values = args.iter().rev().filter_map(|arg| match arg {
@@ -287,7 +287,7 @@ impl Analyzer<'_> {
         let id = match (&value.kind, value.ty) {
             (ExprKind::Local(id), Ty::Str | Ty::Slice(_)) => *id,
             (ExprKind::Local(id), Ty::Ref(r)) if !self.p.refs[r as usize].1 => *id,
-            (ExprKind::Move(place), Ty::Ref(r)) if place.path.is_empty() && self.p.refs[r as usize].1 => {
+            (ExprKind::Move(place), ty) if place.path.is_empty() && self.scoped(ty) => {
                 let Root::Local(id) = place.root else { return None };
                 id
             }

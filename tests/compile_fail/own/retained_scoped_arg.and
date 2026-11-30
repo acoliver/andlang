@@ -1,0 +1,22 @@
+// spec: own.excl, own.move, expr.call, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:27
+// no-other-diagnostics
+scoped struct View { text: str }
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+fn show(take view: View, n: usize) { println("{view.text} {n}"); }
+
+fn overlap() {
+    var owner = String.from("hello")
+    const view = View { text: owner.as_str() }
+    show(view, append(mut owner))
+}
+
+fn separate_storage() {
+    var owner = String.from("hello")
+    const other = String.from("world")
+    const view = View { text: other.as_str() }
+    show(view, append(mut owner))
+}
+
+fn main() {}
