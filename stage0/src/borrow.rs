@@ -616,7 +616,7 @@ impl Analyzer<'_> {
         if matches!(value.kind, ExprKind::Slice { .. }) {
             return self.subview_local(value);
         }
-        if let Some(source) = self.stable_slice_base(value).or_else(|| self.stable_as_str_source(value)) {
+        if let Some(source) = self.stable_view_base(value).or_else(|| self.stable_as_str_source(value)) {
             return Some(source);
         }
         // A borrowed array is passed by address even when it is Copy.

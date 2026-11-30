@@ -1,0 +1,32 @@
+// spec: own.excl, own.ref, stmt.ref, expr.call, expr.order, types.string
+// since: v0.07
+// expect-error: E0601 at 13:31
+// expect-error: E0601 at 19:16
+// no-other-diagnostics
+fn grow(mut text: String) -> usize { text.push_str("!"); 0 }
+fn show(view: str, n: usize) { println("{view} {n}"); }
+fn append(mut text: String, suffix: str) { text.push_str(suffix); }
+fn aliased() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    ref alias = view
+    show(alias[1..], grow(mut text))
+}
+fn referenced() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const reference: ref str = view
+    append(mut text, reference)
+}
+
+fn separate_and_after_call() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    const view = text.as_str()
+    ref alias = view
+    append(mut other, alias[1..])
+    show(alias[1..], grow(mut other))
+    grow(mut text);
+}
+
+fn main() {}

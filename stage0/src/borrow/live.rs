@@ -346,16 +346,16 @@ impl Analyzer<'_> {
         }
     }
 
-    fn stable_slice_local(&self, id: LocalId, slice: u32) -> Option<LocalId> {
+    fn stable_view_local(&self, id: LocalId, ty: Ty) -> Option<LocalId> {
         let id = if self.alias[id] { self.alias_storage[id]? } else { id };
         let local = &self.f.locals[id];
-        (local.kind == LocalKind::Const && local.ty == Ty::Slice(slice)).then_some(id)
+        (local.kind == LocalKind::Const && local.ty == ty).then_some(id)
     }
 
-    pub(super) fn stable_slice_base(&self, base: &Expr) -> Option<LocalId> {
+    pub(super) fn stable_view_base(&self, base: &Expr) -> Option<LocalId> {
         match (&base.kind, base.ty) {
-            (ExprKind::Local(id), Ty::Slice(slice)) => self.stable_slice_local(*id, slice),
-            (ExprKind::Deref(_), Ty::Slice(_)) => self.stable_ref_projection(&place_of(base)?),
+            (ExprKind::Local(id), ty @ (Ty::Slice(_) | Ty::Str)) => self.stable_view_local(*id, ty),
+            (ExprKind::Deref(_), Ty::Slice(_) | Ty::Str) => self.stable_ref_projection(&place_of(base)?),
             _ => None,
         }
     }
@@ -740,7 +740,7 @@ impl Analyzer<'_> {
         if let ExprKind::AddrOf(place, _) = &value.kind {
             return self.reborrow_local(place);
         }
-        self.retained_view_base(value).or_else(|| self.stable_slice_base(value))
+        self.retained_view_base(value).or_else(|| self.stable_view_base(value))
     }
 
     pub(super) fn stable_as_str_source(&self, value: &Expr) -> Option<LocalId> {
@@ -780,7 +780,7 @@ impl Analyzer<'_> {
             }
             view = base;
         }
-        self.retained_view_base(view).or_else(|| self.stable_slice_base(view))
+        self.retained_view_base(view).or_else(|| self.stable_view_base(view))
     }
 
     fn scan_live_match(&mut self, scrutinee: &Expr, arms: &[crate::ir::Arm], live: &mut LiveSet) {
