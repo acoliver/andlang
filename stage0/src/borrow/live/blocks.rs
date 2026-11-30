@@ -21,8 +21,11 @@ struct CleanupPath<'b> {
 
 impl Analyzer<'_> {
     pub(super) fn scan_live_block(&mut self, body: &Block, live: &mut LiveSet) {
-        if let Some(path) = self.cleanup_path(body) {
-            self.scan_cleanup_path(path, live);
+        if let Some(path) = self.cleanup_path(body, Vec::new()) {
+            self.scan_cleanup_path(path, 0, live);
+            return;
+        }
+        if self.scan_conditional_cleanup(body, live).is_some() {
             return;
         }
         let tail = body.tail.as_deref();
@@ -40,7 +43,30 @@ impl Analyzer<'_> {
         self.scan_statements(&body.stmts, skip_defers, live);
     }
 
-    fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, live: &mut LiveSet) {
+    // A trailing if with two supported jumps has no ordinary continuation.
+    // Scan cleanup independently on each edge before joining at the test.
+    fn scan_conditional_cleanup(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
+        let (prefix, end) = block_end(body)?;
+        let ExprKind::If(cond, then, Some(otherwise)) = &end.kind else { return None };
+        if defers(prefix).next().is_none() || !normal(cond) {
+            return None;
+        }
+        let then_path = self.cleanup_path(then, vec![prefix])?;
+        let else_path = self.cleanup_path(otherwise, vec![prefix])?;
+        let mut then_live = LiveSet::new();
+        self.scan_cleanup_path(then_path, 1, &mut then_live);
+        if !self.reported {
+            self.scan_cleanup_path(else_path, 1, live);
+        }
+        if !self.reported {
+            live.extend(then_live);
+            self.scan_live_result(cond, live);
+            self.scan_statements(prefix, true, live);
+        }
+        Some(())
+    }
+
+    fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, outer_scopes: usize, live: &mut LiveSet) {
         match path.jump {
             CleanupJump::Return => live.clear(),
             CleanupJump::Loop { id, continuing } => *live = self.loop_target(id, continuing),
@@ -48,7 +74,7 @@ impl Analyzer<'_> {
         // A jump unwinds inner scopes before outer ones. Backward transfer
         // reaches the outer cleanup first, then the operand and prefixes.
         self.scan_result_and_cleanup(path.result, path.scopes.iter().copied(), live);
-        for stmts in path.scopes.into_iter().rev() {
+        for stmts in path.scopes.into_iter().skip(outer_scopes).rev() {
             self.scan_statements(stmts, true, live);
         }
     }
@@ -109,8 +135,7 @@ impl Analyzer<'_> {
 
     // Only a chain of unconditional trailing blocks can share this transfer.
     // Earlier jumps might skip some defer registrations.
-    fn cleanup_path<'b>(&self, mut body: &'b Block) -> Option<CleanupPath<'b>> {
-        let mut scopes = Vec::new();
+    fn cleanup_path<'b>(&self, mut body: &'b Block, mut scopes: Vec<&'b [Stmt]>) -> Option<CleanupPath<'b>> {
         loop {
             let (prefix, end) = block_end(body)?;
             scopes.push(prefix);
