@@ -1,0 +1,33 @@
+// spec: own.excl, expr.interp, expr.order, types.slice
+// since: v0.07
+// expect-error: E0601 at 12:47
+// expect-error: E0601 at 17:42
+// expect-error: E0601 at 23:35
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); 1 }
+fn replace(mut xs: [i64; 2]) -> usize { xs = [3, 4]; 0 }
+
+fn print_view() {
+    var text = String.from("hello")
+    println("{text.as_str()[1..]} {append(mut text)}")
+}
+
+fn format_view() {
+    var xs = [1, 2]
+    const msg = "{xs[..]:?} {replace(mut xs)}"
+    println(msg)
+}
+
+fn panic_view() {
+    var text = String.from("hello")
+    panic("{text[..]} {append(mut text)}")
+}
+
+fn ordered_and_separate() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    println("{append(mut text)} {text.as_str()[1..]} {append(mut other)}")
+    append(mut text);
+}
+
+fn main() {}

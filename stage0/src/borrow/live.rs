@@ -17,6 +17,7 @@ enum LiveUse {
     Iterator(LoopId),
     SplitText(LoopId),
     Argument { slot: usize, owner: LocalId },
+    FormattedView { slot: usize, owner: LocalId },
     StringSlice { slot: usize, owner: LocalId },
     IndexedSlice { slot: usize, owner: LocalId },
     ArraySubview { slot: usize, owner: LocalId },
@@ -234,16 +235,15 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts)
-                if parts
-                    .iter()
-                    .filter_map(crate::ir::FmtPart::expr)
-                    .all(|value| self.ordered_value(value)) =>
+                if parts.iter().filter_map(crate::ir::FmtPart::expr).all(|value| {
+                    self.ordered_value(value) || self.direct_formatted_view(value).is_some()
+                }) =>
             {
                 if matches!(e.kind, ExprKind::Panic(_)) {
                     live.clear();
                 }
                 let values = parts.iter().rev().filter_map(crate::ir::FmtPart::expr);
-                self.scan_retained_values(values, live);
+                self.scan_format_values(values, live);
             }
             ExprKind::Repeat(value, _) if scalar(value.ty) => {
                 // The operand runs once, even for an empty array.
@@ -352,6 +352,39 @@ impl Analyzer<'_> {
         self.capture_slots -= 1;
     }
 
+    fn scan_format_values<'e>(&mut self, values: impl Iterator<Item = &'e Expr>, live: &mut LiveSet) {
+        let values: Vec<_> = values.map(|v| (v, self.direct_formatted_view(v))).collect();
+        let start = self.capture_slots;
+        self.capture_slots += values.len();
+        let captured = |i, owner| LiveUse::FormattedView { slot: start + i, owner };
+        // Rendering reads the captured views only after evaluating all parts.
+        live.extend(values.iter().enumerate().filter_map(|(i, (value, direct))| {
+            direct
+                .as_ref()
+                .map(|(owner, ..)| captured(i, *owner))
+                .or_else(|| self.retained_view_local(value).map(LiveUse::Local))
+        }));
+        for (i, (value, direct)) in values.into_iter().enumerate() {
+            if let Some((owner, place, _, source)) = direct {
+                self.scan_captured_value(captured(i, owner), &place, value, source, live);
+            } else if !self.reported {
+                self.scan_live_result(value, live);
+            }
+        }
+        self.capture_slots = start;
+    }
+
+    fn direct_formatted_view<'b>(
+        &self,
+        value: &'b Expr,
+    ) -> Option<(LocalId, Cow<'b, Place>, &'b Expr, Option<&'b Expr>)> {
+        if matches!(value.ty, Ty::Str | Ty::Slice(_)) {
+            self.direct_value_borrow(value)
+        } else {
+            None
+        }
+    }
+
     fn scan_retained_values<'e>(
         &mut self,
         reverse_values: impl Iterator<Item = &'e Expr> + Clone,
@@ -408,13 +441,7 @@ impl Analyzer<'_> {
         );
         for (i, arg) in args.iter().enumerate().rev() {
             if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
-                let usage = captured(i, owner);
-                if let Some(source) = source {
-                    self.scan_slice_chain(usage, &place, value, source, live);
-                } else {
-                    let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
-                    self.scan_direct_borrow(usage, &place, slice, live);
-                }
+                self.scan_captured_value(captured(i, owner), &place, value, source, live);
                 continue;
             }
             if self.reported {
@@ -427,6 +454,22 @@ impl Analyzer<'_> {
             }
         }
         self.capture_slots = start;
+    }
+
+    fn scan_captured_value(
+        &mut self,
+        usage: LiveUse,
+        place: &Place,
+        value: &Expr,
+        source: Option<&Expr>,
+        live: &mut LiveSet,
+    ) {
+        if let Some(source) = source {
+            self.scan_slice_chain(usage, place, value, source, live);
+        } else {
+            let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
+            self.scan_direct_borrow(usage, place, slice, live);
+        }
     }
 
     fn scan_direct_borrow(
@@ -454,6 +497,13 @@ impl Analyzer<'_> {
         arg: &'b CallArg,
     ) -> Option<(LocalId, Cow<'b, Place>, &'b Expr, Option<&'b Expr>)> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
+        self.direct_value_borrow(value)
+    }
+
+    fn direct_value_borrow<'b>(
+        &self,
+        value: &'b Expr,
+    ) -> Option<(LocalId, Cow<'b, Place>, &'b Expr, Option<&'b Expr>)> {
         if let Some((owner, place)) = self.direct_borrow_source(value) {
             return Some((owner, place, value, None));
         }
@@ -790,6 +840,9 @@ impl Analyzer<'_> {
                 .then(|| local_name(id)),
             LiveUse::Argument { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("an earlier argument"))
+            }
+            LiveUse::FormattedView { owner: captured, .. } => {
+                (captured == owner).then_some(Cow::Borrowed("an earlier interpolation part"))
             }
             LiveUse::StringSlice { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("the string slice"))
