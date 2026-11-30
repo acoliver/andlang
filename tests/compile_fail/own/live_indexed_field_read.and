@@ -1,0 +1,24 @@
+// spec: own.excl, expr.order, expr.index
+// since: v0.07
+// expect-error: E0601 at 12:34
+// no-other-diagnostics
+struct Entry { value: i64 }
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+
+fn read_after_mutation() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const rows = [[Entry { value: 1 }], [Entry { value: 2 }]]
+    const item = rows[append(mut text)][view.len() % 1].value
+    println("{item}")
+}
+
+fn read_before_mutation() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const rows = [[Entry { value: 1 }], [Entry { value: 2 }]]
+    const item = rows[view.len() % 2][append(mut text)].value
+    println("{item}")
+}
+
+fn main() {}

@@ -200,6 +200,7 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
+            ExprKind::Field(..) if scalar(e.ty) => self.scan_scalar_field(e, live),
             ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
                 self.scan_view_index(e, base, index, live);
             }
@@ -262,6 +263,19 @@ impl Analyzer<'_> {
                 self.scan_retained_values(fields.iter().rev().map(|(_, v)| v), false, live);
             }
             _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    fn scan_scalar_field(&mut self, e: &Expr, live: &mut LiveSet) {
+        let indexed_place = place_of(e).filter(|place| {
+            place.path.iter().any(|p| matches!(p, Proj::Index(..)))
+                && self.storage_root(place, false).is_some_and(|id| !self.scoped(self.f.locals[id].ty))
+        });
+        if let Some(place) = indexed_place {
+            live.extend(self.definite_alias(&place).map(LiveUse::Local));
+            self.scan_live_indices(&place, live);
+        } else {
+            self.scan_linear_result(e, live);
         }
     }
 
