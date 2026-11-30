@@ -297,7 +297,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   including those in enclosing scopes. Such a sequence can also end
   in a direct jump or a conditional whose branches both jump. A tail
   `if` with trackable borrowed results is also checked per arm after
-  earlier supported conditional exits.
+  earlier supported conditional exits, including inside a nested arm that
+  forwards its result to the enclosing block.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members
