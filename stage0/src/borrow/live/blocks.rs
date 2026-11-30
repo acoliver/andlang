@@ -10,7 +10,7 @@ enum CleanupJump {
 enum CleanupArm<'b> {
     Jump(JumpArm<'b>),
     Mixed(Box<MixedPlan<'b>>, Vec<ResultPart<'b>>),
-    MixedResult(Box<MixedArm<'b>>, Vec<ResultPart<'b>>),
+    MixedResult(Box<MixedPlan<'b>>, Vec<ResultPart<'b>>),
     ArmResult { block: &'b Block, result: Vec<ResultPart<'b>> },
     Fallthrough { block: Option<&'b Block>, result: Vec<ResultPart<'b>> },
 }
@@ -298,13 +298,15 @@ impl Analyzer<'_> {
             return None;
         }
         if !falls_through(&block.stmts, tail) {
+            let plan = Box::new(self.mixed_plan(block, &scopes)?);
             if scoped {
-                let mixed = Box::new(self.mixed_arm(block, &scopes)?);
-                let result = self.cleanup_result(Some(mixed.tail?))?;
-                return Some(CleanupArm::MixedResult(mixed, result));
+                let tail = match plan.as_ref() {
+                    MixedPlan::Conditional(arm) => arm.tail?,
+                    MixedPlan::Sequence { block, .. } => block.tail.as_deref()?,
+                };
+                return Some(CleanupArm::MixedResult(plan, self.cleanup_result(Some(tail))?));
             }
-            let plan = self.mixed_plan(block, &scopes)?;
-            return Some(CleanupArm::Mixed(Box::new(plan), self.cleanup_result(exit.tail)?));
+            return Some(CleanupArm::Mixed(plan, self.cleanup_result(exit.tail)?));
         }
         if scoped {
             return Some(CleanupArm::ArmResult { block, result: self.cleanup_result(Some(tail?))? });
@@ -322,13 +324,8 @@ impl Analyzer<'_> {
                     self.scan_mixed_plan(*arm, live);
                 }
             }
-            CleanupArm::MixedResult(arm, result) => {
-                let scopes = std::iter::once(exit.prefix)
-                    .chain(arm.prefixes.iter().copied())
-                    .chain(std::iter::once(arm.suffix));
-                self.scan_result_and_cleanup(result, scopes, live);
-                self.scan_statements(arm.suffix, true, live);
-                self.scan_mixed_edges(*arm, live);
+            CleanupArm::MixedResult(plan, result) => {
+                self.scan_mixed_result(*plan, result, exit.prefix, live);
             }
             CleanupArm::ArmResult { block, result } => {
                 // The arm's result is formed before either scope unwinds.
@@ -401,11 +398,11 @@ impl Analyzer<'_> {
         if let Some(arm) = self.mixed_arm(block, inherited) {
             return Some(MixedPlan::Conditional(arm));
         }
-        if self.scoped(block.ty) {
-            return None;
-        }
         let tail_exit = match block.tail.as_deref() {
             Some(tail) if !normal(tail) => {
+                if self.scoped(block.ty) {
+                    return None;
+                }
                 Some(self.statement_exit(&block.stmts, block.stmts.len(), tail, false, inherited)?)
             }
             _ => None,
@@ -433,6 +430,29 @@ impl Analyzer<'_> {
                     }
                     self.scan_exit_sequence(&block.stmts, exits, live);
                 }
+            }
+        }
+    }
+
+    fn scan_mixed_result(
+        &mut self,
+        plan: MixedPlan<'_>,
+        result: Vec<ResultPart<'_>>,
+        enclosing: &[Stmt],
+        live: &mut LiveSet,
+    ) {
+        match plan {
+            MixedPlan::Conditional(arm) => {
+                let scopes = std::iter::once(enclosing)
+                    .chain(arm.prefixes.iter().copied())
+                    .chain(std::iter::once(arm.suffix));
+                self.scan_result_and_cleanup(result, scopes, live);
+                self.scan_statements(arm.suffix, true, live);
+                self.scan_mixed_edges(arm, live);
+            }
+            MixedPlan::Sequence { block, exits, tail_exit: _ } => {
+                self.scan_result_and_cleanup(result, [enclosing, &block.stmts], live);
+                self.scan_exit_sequence(&block.stmts, exits, live);
             }
         }
     }
