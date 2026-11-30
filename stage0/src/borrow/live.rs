@@ -172,7 +172,28 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Continue(id) => *live = self.loop_target(*id, true),
+            _ => self.scan_live_aggregate_or_linear(e, live),
+        }
+    }
+
+    fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
+        match &e.kind {
+            ExprKind::Tuple(values) | ExprKind::Array(values) if values.iter().all(|v| scalar(v.ty)) => {
+                self.scan_scalar_values(values.iter().rev(), live);
+            }
+            ExprKind::Struct(_, fields) if fields.iter().all(|(_, v)| scalar(v.ty)) => {
+                self.scan_scalar_values(fields.iter().rev().map(|(_, v)| v), live);
+            }
             _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    fn scan_scalar_values<'e>(&mut self, reverse_values: impl Iterator<Item = &'e Expr>, live: &mut LiveSet) {
+        for value in reverse_values {
+            if self.reported {
+                break;
+            }
+            self.scan_live_result(value, live);
         }
     }
 
@@ -192,13 +213,11 @@ impl Analyzer<'_> {
 
     fn scan_scalar_args(&mut self, args: &[CallArg], live: &mut LiveSet) {
         // By-value scalars do not keep the borrows used to compute them.
-        for arg in args.iter().rev() {
-            if self.reported {
-                break;
-            }
-            let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { unreachable!() };
-            self.scan_live_result(value, live);
-        }
+        let values = args.iter().rev().map(|arg| match arg {
+            CallArg::Borrow(value) | CallArg::Take(value) => value,
+            _ => unreachable!(),
+        });
+        self.scan_scalar_values(values, live);
     }
 
     fn iteration_borrow(&self, kind: LoopHead<'_>) -> Option<(LocalId, Origins)> {

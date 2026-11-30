@@ -1,0 +1,34 @@
+// spec: own.excl, expr.order, expr.construct
+// since: v0.07
+// expect-error: E0601 at 13:30
+// expect-error: E0601 at 19:32
+// expect-error: E0601 at 25:44
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+struct Pair { first: usize, second: usize }
+
+fn tuple_read() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const pair = (append(mut text), view.len())
+}
+
+fn array_read() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const values = [append(mut text), view.len()]
+}
+
+fn field_source_order() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const pair = Pair { second: append(mut text), first: view.len() }
+}
+
+fn read_first() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const pair = Pair { second: view.len(), first: append(mut text) }
+}
+
+fn main() {}
