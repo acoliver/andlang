@@ -1,0 +1,20 @@
+// spec: own.excl, expr.order, expr.construct
+// since: v0.07
+// expect-error: E0601 at 11:48
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+enum Value { Pair(first: usize, second: usize) }
+
+fn read_after_mutation() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const pair = Value.Pair(second: append(mut text), first: view.len())
+}
+
+fn read_before_mutation() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const pair = Value.Pair(second: view.len(), first: append(mut text))
+}
+
+fn main() {}

@@ -181,7 +181,9 @@ impl Analyzer<'_> {
             ExprKind::Tuple(values) | ExprKind::Array(values) if values.iter().all(|v| scalar(v.ty)) => {
                 self.scan_scalar_values(values.iter().rev(), live);
             }
-            ExprKind::Struct(_, fields) if fields.iter().all(|(_, v)| scalar(v.ty)) => {
+            ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields)
+                if fields.iter().all(|(_, v)| scalar(v.ty)) =>
+            {
                 self.scan_scalar_values(fields.iter().rev().map(|(_, v)| v), live);
             }
             _ => self.scan_linear_result(e, live),
