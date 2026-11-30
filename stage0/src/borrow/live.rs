@@ -122,6 +122,11 @@ impl Analyzer<'_> {
                     self.scan_live_result(left, live);
                 }
             }
+            ExprKind::Call(id, args)
+                if scalar_call_result(self.p.fns[*id].ret) && args.iter().all(scalar_arg) =>
+            {
+                self.scan_scalar_args(args, live);
+            }
             ExprKind::While(id, cond, body) => self.scan_live_loop(*id, LoopHead::While(cond), body, live),
             ExprKind::Loop(id, body) => self.scan_live_loop(*id, LoopHead::Infinite, body, live),
             ExprKind::For { id, var, start, end, body, .. } => {
@@ -153,6 +158,17 @@ impl Analyzer<'_> {
             }
             ExprKind::Continue(id) => *live = self.loop_target(*id, true),
             _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    fn scan_scalar_args(&mut self, args: &[CallArg], live: &mut BTreeSet<LocalId>) {
+        // By-value scalars do not keep the borrows used to compute them.
+        for arg in args.iter().rev() {
+            if self.reported {
+                break;
+            }
+            let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { unreachable!() };
+            self.scan_live_result(value, live);
         }
     }
 
@@ -401,4 +417,12 @@ impl Analyzer<'_> {
 
 fn scalar(ty: Ty) -> bool {
     matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char)
+}
+
+fn scalar_arg(arg: &CallArg) -> bool {
+    matches!(arg, CallArg::Borrow(value) | CallArg::Take(value) if scalar(value.ty))
+}
+
+fn scalar_call_result(ty: Ty) -> bool {
+    ty == Ty::Unit || scalar(ty)
 }
