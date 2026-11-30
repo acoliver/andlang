@@ -676,7 +676,7 @@ impl Analyzer<'_> {
                     || self.retained_view_arg(arg).is_some()
                     || self.direct_argument_borrow(arg).is_some()
             }
-            CallArg::Mut(place, _) => self.ordered_stable_place(place),
+            CallArg::Mut(place, _) => self.ordered_stable_place(place) || self.mutable_arg_use(arg).is_some(),
             CallArg::MutView(view, place, _) => {
                 matches!(view.kind, ExprKind::Slice { .. })
                     && self.ordered_stable_place(place)
@@ -712,9 +712,8 @@ impl Analyzer<'_> {
 
     fn mutable_arg_use(&self, arg: &CallArg) -> Option<LocalId> {
         match arg {
-            CallArg::Mut(place, _) | CallArg::MutView(_, place, _) => {
-                self.definite_alias(place).or_else(|| self.stable_ref_projection(place))
-            }
+            CallArg::Mut(place, _) => self.reborrow_local(place),
+            CallArg::MutView(_, place, _) => self.borrowed_place_local(place),
             _ => None,
         }
     }
