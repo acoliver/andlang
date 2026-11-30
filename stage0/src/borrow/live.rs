@@ -112,6 +112,10 @@ impl Analyzer<'_> {
             ExprKind::Match { scrutinee, arms, .. } => {
                 self.scan_live_match(scrutinee, arms, live);
             }
+            ExprKind::Is(value, pat, _) => {
+                kill_pattern_bindings(pat, live);
+                self.scan_live_result(value, live);
+            }
             ExprKind::Binary(BinOp::And | BinOp::Or, left, right) => {
                 // The right operand may be skipped. Its reads are live
                 // before the left operand, not after the right operand.
@@ -390,12 +394,7 @@ impl Analyzer<'_> {
                     return;
                 }
             }
-            // Pattern bindings are created after the scrutinee is evaluated.
-            let mut binds = Vec::new();
-            crate::flow::pat_binds(&arm.pat, &mut Vec::new(), &mut binds);
-            for (id, _) in binds {
-                arm_live.remove(&LiveUse::Local(id));
-            }
+            kill_pattern_bindings(&arm.pat, &mut arm_live);
             joined.extend(arm_live);
         }
         *live = joined;
@@ -539,6 +538,15 @@ impl Analyzer<'_> {
                 return;
             }
         }
+    }
+}
+
+// Pattern bindings do not exist while evaluating the tested value.
+fn kill_pattern_bindings(pat: &crate::ir::Pat, live: &mut LiveSet) {
+    let mut binds = Vec::new();
+    crate::flow::pat_binds(pat, &mut Vec::new(), &mut binds);
+    for (id, _) in binds {
+        live.remove(&LiveUse::Local(id));
     }
 }
 
