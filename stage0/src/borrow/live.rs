@@ -72,7 +72,7 @@ impl Analyzer<'_> {
                         live.insert(LiveUse::Local(root));
                     }
                 }
-                live.extend(self.stable_ref_projection(p).map(LiveUse::Local));
+                live.extend(self.alias_initializer_source(p).map(LiveUse::Local));
                 self.scan_live_indices(p, live);
             }
             // Deferred execution is not modeled yet.
@@ -295,6 +295,13 @@ impl Analyzer<'_> {
         let id = self.storage_root(place, true)?;
         let local = &self.f.locals[id];
         (local.kind == LocalKind::Const && !self.alias[id] && matches!(local.ty, Ty::Ref(_))).then_some(id)
+    }
+
+    pub(super) fn alias_initializer_source(&self, place: &Place) -> Option<LocalId> {
+        if place.path.is_empty() {
+            return self.stable_ref_projection(place);
+        }
+        self.stable_ref_projection(place).or_else(|| self.slice_place_backing(place).map(|(id, _)| id))
     }
 
     fn borrowed_place_local(&self, place: &Place) -> Option<LocalId> {
@@ -713,7 +720,7 @@ impl Analyzer<'_> {
     }
 
     fn tracks_alias(&self, id: LocalId) -> bool {
-        self.alias_storage[id].is_some() || self.alias_ref_source[id].is_some()
+        self.alias_storage[id].is_some() || self.alias_borrow_source[id].is_some()
     }
 
     fn definite_alias(&self, place: &Place) -> Option<LocalId> {
@@ -862,7 +869,7 @@ impl Analyzer<'_> {
         match use_ {
             LiveUse::Local(id) => self.alias_storage[id]
                 .map_or_else(
-                    || self.borrows_owner(self.alias_ref_source[id].unwrap_or(id), owner),
+                    || self.borrows_owner(self.alias_borrow_source[id].unwrap_or(id), owner),
                     |root| root == owner,
                 )
                 .then(|| local_name(id)),

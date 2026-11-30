@@ -15,7 +15,7 @@ impl Analyzer<'_> {
                     // Do not infer storage through a reference stored in
                     // the alias: its value may point somewhere else.
                     self.storage_root(p, false)?;
-                    if let Some(reference) = self.alias_ref_source[root] {
+                    if let Some(reference) = self.alias_borrow_source[root] {
                         return Some((var, self.origins[reference].clone()));
                     }
                     let owner = self.alias_storage[root]?;

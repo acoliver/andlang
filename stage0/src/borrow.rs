@@ -47,7 +47,7 @@ pub fn check(p: &Program) -> Diagnostics {
             origins: vec![Origins::new(); f.locals.len()],
             alias: vec![false; f.locals.len()],
             alias_storage: vec![None; f.locals.len()],
-            alias_ref_source: vec![None; f.locals.len()],
+            alias_borrow_source: vec![None; f.locals.len()],
             depth: vec![0; f.locals.len()],
             report: false,
             diags: &mut diags,
@@ -90,8 +90,8 @@ struct Analyzer<'a> {
     alias: Vec<bool>,
     /// Definite storage roots of explicit aliases formed without indirection.
     alias_storage: Vec<Option<LocalId>>,
-    /// Stable reference behind an explicit alias, independent of inline storage.
-    alias_ref_source: Vec<Option<LocalId>>,
+    /// Stable reference or slice backing an explicit alias reached through indirection.
+    alias_borrow_source: Vec<Option<LocalId>>,
     /// Block nesting depth of each local's declaration.
     depth: Vec<u32>,
     report: bool,
@@ -341,11 +341,10 @@ impl Analyzer<'_> {
                         Some(root)
                     }
                 });
-                self.alias_ref_source[*id] = if matches!(p.path.first(), Some(Proj::Deref)) {
-                    self.stable_ref_projection(p)
-                } else {
-                    self.inline_alias_root(p).and_then(|root| self.alias_ref_source[root])
-                };
+                self.alias_borrow_source[*id] = self
+                    .alias_initializer_source(p)
+                    .filter(|_| !p.path.is_empty())
+                    .or_else(|| self.inline_alias_root(p).and_then(|root| self.alias_borrow_source[root]));
                 let o = self.place_origins(p);
                 self.add(*id, &o);
                 p.for_each_index(&mut |i| self.expr(i, depth));
