@@ -85,9 +85,8 @@ impl Analyzer<'_> {
             live.clear();
         } else {
             self.check_live_store(p, span, live);
-            // A store through an alias still needs the borrowed place.
-            live.extend(self.definite_alias(p).map(LiveUse::Local));
-            self.scan_live_indices(p, live);
+            // A store through a borrow still needs the referent.
+            self.scan_place_use(p, live);
         }
         if !self.reported {
             self.scan_live_result(value, live);
@@ -213,7 +212,7 @@ impl Analyzer<'_> {
                         || (scalar(e.ty)
                             && (self.owned_projection(p) || self.stable_ref_projection(p).is_some()))
                 }) {
-                    self.scan_indexed_read(place, live);
+                    self.scan_place_use(place, live);
                 } else if place.is_none() && matches!(base.ty, Ty::Array(_)) && scalar(e.ty) {
                     // The temporary stores only scalars, not borrowed views.
                     self.scan_live_result(index, live);
@@ -281,7 +280,7 @@ impl Analyzer<'_> {
         (local.kind == LocalKind::Const && !self.alias[id] && matches!(local.ty, Ty::Ref(_))).then_some(id)
     }
 
-    fn scan_indexed_read(&mut self, place: &Place, live: &mut LiveSet) {
+    fn scan_place_use(&mut self, place: &Place, live: &mut LiveSet) {
         live.extend(
             self.definite_alias(place).or_else(|| self.stable_ref_projection(place)).map(LiveUse::Local),
         );
@@ -302,7 +301,7 @@ impl Analyzer<'_> {
                 && (self.owned_projection(place) || self.stable_ref_projection(place).is_some())
         });
         if let Some(place) = indexed_place {
-            self.scan_indexed_read(&place, live);
+            self.scan_place_use(&place, live);
         } else {
             self.scan_linear_result(e, live);
         }
