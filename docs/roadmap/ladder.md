@@ -316,8 +316,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   scalar scrutinees, guards preserve borrows needed by later arms when
   they fail. Supported early exits in guard blocks and direct jumps
   used as guards check the defers they unwind, not the continuation
-  of the match. Supported jumps within
-  a `match` arm run their own cleanup, even for scalar operands.
+  of the match. A guard block ending in a supported jump also skips
+  its arm body. Supported jumps within a `match` arm run their own
+  cleanup, even for scalar operands.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

@@ -129,8 +129,7 @@ impl Analyzer<'_> {
                     if !scalar(scrutinee.ty) {
                         return None;
                     }
-                    if cleanup_jump(guard).is_some() {
-                        let jump = self.terminal_jump(guard, scopes, scopes.len())?;
+                    if let Some(jump) = self.match_terminal_jump(guard, scopes) {
                         return Some(MatchJumpArm { arm, transfer: MatchArmTransfer::GuardExit(jump) });
                     }
                     guard_block = self.plan_match_guard(guard, scopes)?;
@@ -158,15 +157,18 @@ impl Analyzer<'_> {
         Some(Some(plan))
     }
 
-    fn match_arm_result<'b>(&self, body: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
-        if let ExprKind::Block(block) = &body.kind {
-            if let Some(arm) = self.jump_arm(block, scopes) {
-                return Some(JumpResult::Exit(Box::new(arm)));
-            }
+    fn match_terminal_jump<'b>(&self, expr: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpArm<'b>> {
+        if let ExprKind::Block(block) = &expr.kind {
+            self.jump_arm(block, scopes)
+        } else {
+            cleanup_jump(expr)?;
+            self.terminal_jump(expr, scopes, scopes.len())
         }
-        if cleanup_jump(body).is_some() {
-            let arm = self.terminal_jump(body, scopes, scopes.len())?;
-            return Some(JumpResult::Exit(Box::new(arm)));
+    }
+
+    fn match_arm_result<'b>(&self, body: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
+        if let Some(jump) = self.match_terminal_jump(body, scopes) {
+            return Some(JumpResult::Exit(Box::new(jump)));
         }
         self.jump_result(Some(body), scopes)
     }
