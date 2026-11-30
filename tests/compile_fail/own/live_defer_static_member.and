@@ -1,0 +1,27 @@
+// spec: own.excl, expr.block, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 10:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn overlapping() {
+    var text = String.from("hello")
+    const result = {
+        defer { grow(mut text); }
+        ("label", text.as_str())
+    }
+    println(result.1)
+}
+
+fn separate_and_after_read() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    const result = {
+        defer { grow(mut other); }
+        ("label", text.as_str())
+    }
+    println(result.1)
+    grow(mut text)
+}
+
+fn main() {}

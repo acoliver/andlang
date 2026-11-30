@@ -149,7 +149,7 @@ impl Analyzer<'_> {
     }
 
     fn collect_result_parts<'b>(&self, value: &'b Expr, parts: &mut Vec<ResultPart<'b>>) -> Option<()> {
-        if !self.scoped(value.ty) {
+        if !self.scoped(value.ty) || matches!(value.kind, ExprKind::Str(_) | ExprKind::FnRef(_)) {
             parts.push(ResultPart::Plain(value));
         } else if let Some(id) = self.retained_view_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_))) {
             parts.push(ResultPart::Stable(id, value));
