@@ -42,8 +42,9 @@ enum JumpArm<'b> {
 }
 
 struct JumpSequence<'b> {
-    path: CleanupPath<'b>,
-    inherited: usize,
+    terminal: JumpArm<'b>,
+    prefix: &'b [Stmt],
+    wrappers: Vec<&'b [Stmt]>,
     exits: Vec<StatementExit<'b>>,
 }
 
@@ -512,17 +513,13 @@ impl Analyzer<'_> {
         let end = loop {
             let (prefix, end) = block_end(block)?;
             if !falls_through(prefix, None) {
-                let (jump, operand) = cleanup_jump(end)?;
-                if !operand.is_none_or(normal) {
-                    return None;
-                }
                 let exits = self.statement_exits(prefix, &scopes)?;
-                let result = self.cleanup_result(operand)?;
                 scopes.push(prefix);
-                let path = CleanupPath { scopes, result, jump };
+                let terminal = self.terminal_jump(end, &scopes, scopes.len())?;
                 return Some(JumpArm::Sequence(Box::new(JumpSequence {
-                    path,
-                    inherited: inherited.len(),
+                    terminal,
+                    prefix,
+                    wrappers: scopes[inherited.len()..scopes.len() - 1].to_vec(),
                     exits,
                 })));
             }
@@ -530,21 +527,28 @@ impl Analyzer<'_> {
             let ExprKind::Block(nested) = &end.kind else { break end };
             block = nested;
         };
+        self.terminal_jump(end, &scopes, inherited.len())
+    }
+
+    fn terminal_jump<'b>(
+        &self,
+        end: &'b Expr,
+        scopes: &[&'b [Stmt]],
+        inherited: usize,
+    ) -> Option<JumpArm<'b>> {
         if let ExprKind::If(cond, then, Some(otherwise)) = &end.kind {
             if !normal(cond) {
                 return None;
             }
-            let then_arm = self.jump_arm(then, &scopes)?;
-            let else_arm = self.jump_arm(otherwise, &scopes)?;
             return Some(JumpArm::Conditional(Box::new(JumpConditional {
-                prefixes: scopes.split_off(inherited.len()),
+                prefixes: scopes[inherited..].to_vec(),
                 cond,
-                then_arm,
-                else_arm,
+                then_arm: self.jump_arm(then, scopes)?,
+                else_arm: self.jump_arm(otherwise, scopes)?,
             })));
         }
-        let path = self.finish_cleanup_path(scopes, inherited.len(), end)?;
-        Some(JumpArm::Direct { path, inherited: inherited.len() })
+        let path = self.finish_cleanup_path(scopes.to_vec(), inherited, end)?;
+        Some(JumpArm::Direct { path, inherited })
     }
 
     fn scan_jump_arm(&mut self, arm: JumpArm<'_>, live: &mut LiveSet) {
@@ -569,14 +573,10 @@ impl Analyzer<'_> {
     }
 
     fn scan_jump_sequence(&mut self, sequence: JumpSequence<'_>, live: &mut LiveSet) {
-        let JumpSequence { path, inherited, exits } = sequence;
-        self.seed_cleanup_jump(path.jump, live);
-        self.scan_result_and_cleanup(path.result, path.scopes.iter().copied(), live);
-        // Only the innermost prefix contains conditional exits. The
-        // surrounding prefixes are walked after the sequence has joined.
-        let (stmts, wrappers) = path.scopes[inherited..].split_last().unwrap();
-        self.scan_exit_sequence(stmts, exits, live);
-        for prefix in wrappers.iter().rev() {
+        let JumpSequence { terminal, prefix, wrappers, exits } = sequence;
+        self.scan_jump_arm(terminal, live);
+        self.scan_exit_sequence(prefix, exits, live);
+        for prefix in wrappers.into_iter().rev() {
             self.scan_statements(prefix, true, live);
         }
     }
