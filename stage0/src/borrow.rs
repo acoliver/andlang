@@ -616,7 +616,10 @@ impl Analyzer<'_> {
         // A borrowed array is passed by address even when it is Copy.
         if matches!(arg, CallArg::Borrow(_)) && matches!(value.ty, Ty::Array(_)) {
             let place = place_of(value)?;
-            return self.inline_alias_root(&place).or_else(|| self.stable_ref_projection(&place));
+            return self
+                .inline_alias_root(&place)
+                .or_else(|| self.stable_ref_projection(&place))
+                .or_else(|| self.slice_backing_source(&place));
         }
         // Move checking has already rewritten consumed non-Copy locals.
         let (view, reborrow) = match &value.kind {

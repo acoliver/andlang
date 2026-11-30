@@ -43,7 +43,7 @@ impl Analyzer<'_> {
         Some((var, origins))
     }
 
-    pub(super) fn slice_backing_source(&self, place: &Place) -> Option<LocalId> {
+    pub(in crate::borrow) fn slice_backing_source(&self, place: &Place) -> Option<LocalId> {
         let Root::Local(id) = place.root else { return None };
         if let (Ty::Ref(r), [Proj::Deref, Proj::Index(..), rest @ ..]) =
             (self.f.locals[id].ty, place.path.as_slice())
