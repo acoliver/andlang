@@ -58,6 +58,7 @@ struct JumpConditional<'b> {
 enum StatementEnd<'b> {
     Result { jump: Option<CleanupJump>, operand: Option<&'b Expr> },
     Conditional(StatementExit<'b>),
+    BorrowedTail(&'b Expr),
     Nested(CleanupPath<'b>),
 }
 
@@ -131,17 +132,28 @@ impl Analyzer<'_> {
         if !(jumping || borrowed_tail) {
             return None;
         }
+        self.scan_cleanup_edges(&exit, cond, then_arm, else_arm, live);
+        self.scan_statements(exit.prefix, true, live);
+        Some(())
+    }
+
+    fn scan_cleanup_edges(
+        &mut self,
+        exit: &ConditionalExit<'_>,
+        cond: &Expr,
+        then_arm: CleanupArm<'_>,
+        else_arm: CleanupArm<'_>,
+        live: &mut LiveSet,
+    ) {
         let mut then_live = live.clone();
-        self.scan_cleanup_arm(then_arm, &exit, &mut then_live);
+        self.scan_cleanup_arm(then_arm, exit, &mut then_live);
         if !self.reported {
-            self.scan_cleanup_arm(else_arm, &exit, live);
+            self.scan_cleanup_arm(else_arm, exit, live);
         }
         if !self.reported {
             live.extend(then_live);
             self.scan_live_result(cond, live);
-            self.scan_statements(exit.prefix, true, live);
         }
-        Some(())
     }
 
     fn scan_statement_exits(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
@@ -154,6 +166,7 @@ impl Analyzer<'_> {
         }
         match terminal {
             StatementEnd::Conditional(exit) => self.scan_statement_exit(exit, live),
+            StatementEnd::BorrowedTail(tail) => self.scan_borrowed_tail(stmts, tail, live)?,
             StatementEnd::Nested(path) => self.scan_cleanup_path(path, 1, live),
             StatementEnd::Result { jump, operand } => {
                 if !operand.is_none_or(normal) {
@@ -167,6 +180,18 @@ impl Analyzer<'_> {
             }
         }
         self.scan_exit_sequence(stmts, exits, live);
+        Some(())
+    }
+
+    fn scan_borrowed_tail(&mut self, prefix: &[Stmt], tail: &Expr, live: &mut LiveSet) -> Option<()> {
+        let ExprKind::If(cond, then, otherwise) = &tail.kind else { return None };
+        if !normal(cond) {
+            return None;
+        }
+        let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
+        let then_arm = self.cleanup_arm(&exit, Some(then), &[])?;
+        let else_arm = self.cleanup_arm(&exit, otherwise.as_ref(), &[])?;
+        self.scan_cleanup_edges(&exit, cond, then_arm, else_arm, live);
         Some(())
     }
 
@@ -195,6 +220,9 @@ impl Analyzer<'_> {
             }
             if let Some(exit) = self.statement_exit(prefix, prefix.len(), end, true, &[]) {
                 return (prefix, StatementEnd::Conditional(exit));
+            }
+            if body.tail.is_some() && self.scoped(end.ty) && matches!(end.kind, ExprKind::If(..)) {
+                return (prefix, StatementEnd::BorrowedTail(end));
             }
         }
         (&body.stmts, StatementEnd::Result { jump: None, operand: body.tail.as_deref() })

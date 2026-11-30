@@ -1,0 +1,35 @@
+// spec: own.excl, expr.block, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 11:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn protects_chosen_view(early: bool, choose: bool) {
+    var text = String.from("hello")
+    const result = {
+        if early { grow(mut text); return; }
+        defer { grow(mut text); }
+        if choose { text.as_str() } else { "fallback" }
+    }
+    println(result)
+}
+
+fn keeps_arms_independent(early: bool, choose: bool) {
+    var left = String.from("left")
+    var right = String.from("right")
+    const result = {
+        if early { grow(mut left); return; }
+        defer { println("outer"); }
+        if choose {
+            defer { grow(mut right); }
+            left.as_str()
+        } else {
+            defer { grow(mut left); }
+            right.as_str()
+        }
+    }
+    println(result)
+    grow(mut left)
+}
+
+fn main() {}
