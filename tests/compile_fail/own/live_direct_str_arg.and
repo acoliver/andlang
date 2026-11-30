@@ -1,0 +1,26 @@
+// spec: own.excl, expr.call, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:36
+// expect-error: E0601 at 17:27
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+fn show(view: str, n: usize) { println("{view} {n}"); }
+fn show_after(n: usize, view: str) { show(view, n); }
+
+fn explicit_view() {
+    var text = String.from("hello")
+    show(text.as_str(), append(mut text))
+}
+
+fn implicit_view() {
+    var text = String.from("hello")
+    show(text, append(mut text))
+}
+
+fn mutation_first() {
+    var text = String.from("hello")
+    show_after(append(mut text), text)
+    text.push_str(" done")
+}
+
+fn main() {}

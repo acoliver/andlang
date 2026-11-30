@@ -326,8 +326,8 @@ impl Analyzer<'_> {
         for (i, arg) in args.iter().enumerate().rev() {
             if let Some((owner, place)) = self.direct_argument_borrow(arg) {
                 live.remove(&captured(i, owner));
-                // The reference is formed after evaluating its indices.
-                self.scan_live_indices(place, live);
+                // The borrow is formed after evaluating the source indices.
+                self.scan_live_indices(&place, live);
                 continue;
             }
             if self.reported {
@@ -342,10 +342,17 @@ impl Analyzer<'_> {
         self.argument_slots = start;
     }
 
-    fn direct_argument_borrow<'b>(&self, arg: &'b CallArg) -> Option<(LocalId, &'b Place)> {
+    fn direct_argument_borrow<'b>(&self, arg: &'b CallArg) -> Option<(LocalId, Cow<'b, Place>)> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
-        let ExprKind::AddrOf(place, _) = &value.kind else { return None };
-        let root = self.storage_root(place, false)?;
+        let place = match &value.kind {
+            ExprKind::AddrOf(place, _) => Cow::Borrowed(place),
+            ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args) => {
+                let [CallArg::Borrow(base)] = args.as_slice() else { return None };
+                Cow::Owned(place_of(base)?)
+            }
+            _ => return None,
+        };
+        let root = self.storage_root(&place, false)?;
         self.whole_owner(&Place::local(root)).map(|owner| (owner, place))
     }
 
