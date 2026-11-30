@@ -319,15 +319,19 @@ impl Analyzer<'_> {
         self.argument_slots += args.len();
         let captured = |i, owner| LiveUse::Argument { slot: start + i, owner };
         live.extend(
-            args.iter()
-                .enumerate()
-                .filter_map(|(i, arg)| self.direct_argument_borrow(arg).map(|(owner, _)| captured(i, owner))),
+            args.iter().enumerate().filter_map(|(i, arg)| {
+                self.direct_argument_borrow(arg).map(|(owner, _, _)| captured(i, owner))
+            }),
         );
         for (i, arg) in args.iter().enumerate().rev() {
-            if let Some((owner, place)) = self.direct_argument_borrow(arg) {
+            if let Some((owner, place, slice)) = self.direct_argument_borrow(arg) {
                 live.remove(&captured(i, owner));
-                // The borrow is formed after evaluating the source indices.
-                self.scan_live_indices(&place, live);
+                // The borrow is formed after evaluating the source indices and bounds.
+                if let Some(view) = slice {
+                    self.scan_inline_view(view, &place, live);
+                } else {
+                    self.scan_live_indices(&place, live);
+                }
                 continue;
             }
             if self.reported {
@@ -342,7 +346,10 @@ impl Analyzer<'_> {
         self.argument_slots = start;
     }
 
-    fn direct_argument_borrow<'b>(&self, arg: &'b CallArg) -> Option<(LocalId, Cow<'b, Place>)> {
+    fn direct_argument_borrow<'b>(
+        &self,
+        arg: &'b CallArg,
+    ) -> Option<(LocalId, Cow<'b, Place>, Option<&'b Expr>)> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
         let place = match &value.kind {
             ExprKind::AddrOf(place, _) => Cow::Borrowed(place),
@@ -350,10 +357,13 @@ impl Analyzer<'_> {
                 let [CallArg::Borrow(base)] = args.as_slice() else { return None };
                 Cow::Owned(place_of(base)?)
             }
+            ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)) => Cow::Owned(place_of(base)?),
             _ => return None,
         };
         let root = self.storage_root(&place, false)?;
-        self.whole_owner(&Place::local(root)).map(|owner| (owner, place))
+        let owner = self.whole_owner(&Place::local(root))?;
+        let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
+        Some((owner, place, slice))
     }
 
     fn scan_inline_view(&mut self, view: &Expr, place: &Place, live: &mut LiveSet) {
