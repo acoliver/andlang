@@ -1,0 +1,38 @@
+// spec: own.excl, own.ref, stmt.ref, expr.call, types.slice
+// since: v0.07
+// expect-error: E0601 at 13:17
+// expect-error: E0601 at 20:17
+// no-other-diagnostics
+fn inspect(mut xs: [i64; 2], rows: [i64]) { xs[0] = 3; println("{rows[0]}"); }
+fn store(mut xs: [i64; 2], value: i64) { xs[0] = value; }
+
+fn aliased() {
+    var xs = [1, 2]
+    const view = xs[..]
+    ref alias = view
+    inspect(mut xs, alias)
+}
+
+fn referenced() {
+    var xs = [1, 2]
+    const view = xs[..]
+    const source: ref [i64] = view
+    inspect(mut xs, source)
+}
+
+fn separate_storage() {
+    var xs = [1, 2]
+    const other = [5, 6]
+    const view = other[..]
+    ref alias = view
+    inspect(mut xs, alias)
+}
+
+fn scalar_read() {
+    var xs = [1, 2]
+    const view = xs[..]
+    ref alias = view
+    store(mut xs, alias[0])
+}
+
+fn main() {}

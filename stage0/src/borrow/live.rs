@@ -333,7 +333,7 @@ impl Analyzer<'_> {
         (local.kind == LocalKind::Const && local.ty == Ty::Slice(slice)).then_some(id)
     }
 
-    fn stable_slice_base(&self, base: &Expr) -> Option<LocalId> {
+    pub(super) fn stable_slice_base(&self, base: &Expr) -> Option<LocalId> {
         match (&base.kind, base.ty) {
             (ExprKind::Local(id), Ty::Slice(slice)) => self.stable_slice_local(*id, slice),
             (ExprKind::Deref(_), Ty::Slice(_)) => self.stable_ref_projection(&place_of(base)?),

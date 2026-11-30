@@ -605,6 +605,9 @@ impl Analyzer<'_> {
 
     fn retained_view_binding(&self, arg: &CallArg) -> Option<LocalId> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
+        if let Some(slice) = self.stable_slice_base(value) {
+            return Some(slice);
+        }
         // Move checking has already rewritten consumed non-Copy locals.
         let (view, reborrow) = match &value.kind {
             ExprKind::Local(view) => (*view, false),
