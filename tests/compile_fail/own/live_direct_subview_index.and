@@ -1,0 +1,28 @@
+// spec: own.excl, expr.index, expr.order, types.slice, mem.box
+// since: v0.07
+// expect-error: E0601 at 11:47
+// expect-error: E0601 at 17:42
+// no-other-diagnostics
+struct Row { items: [i64; 2] }
+fn replace(mut b: Box[Row]) -> usize { b = Box.new(Row { items: [3, 4] }); 0 }
+
+fn index_conflict() {
+    var b = Box.new(Row { items: [1, 2] })
+    const item = b.items[..][1..][replace(mut b)]
+    println("{item}")
+}
+
+fn outer_bound_conflict() {
+    var b = Box.new(Row { items: [1, 2] })
+    const item = b.items[..][replace(mut b)..][0]
+    println("{item}")
+}
+
+fn before_and_after_capture() {
+    var b = Box.new(Row { items: [1, 2] })
+    const item = b.items[replace(mut b)..][1..][0]
+    replace(mut b);
+    println("{item}")
+}
+
+fn main() {}

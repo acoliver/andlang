@@ -266,17 +266,35 @@ impl Analyzer<'_> {
         if let Some(id) = self.retained_view_local(base) {
             live.insert(LiveUse::Local(id));
             self.scan_ordered_values([index, base].into_iter(), live);
-        } else if let Some((owner, place)) = self.direct_borrow_source(base) {
-            // A freshly sliced array supplies a pointer before the index runs.
+        } else if let Some((owner, place, source)) = self.indexed_array_slice(base) {
+            // The first slice captures the array pointer; subsequent bounds and
+            // the final index still need that storage.
             let usage = LiveUse::IndexedSlice { slot: self.capture_slots, owner };
             self.capture_slots += 1;
             live.insert(usage);
             self.scan_live_result(index, live);
-            self.scan_direct_borrow(usage, &place, Some(base), live);
+            let mut view = base;
+            while !std::ptr::eq(view, source) {
+                self.scan_slice_bounds(view, live);
+                let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
+                view = base;
+            }
+            self.scan_direct_borrow(usage, &place, Some(source), live);
             self.capture_slots -= 1;
         } else {
             self.scan_linear_result(e, live);
         }
+    }
+
+    fn indexed_array_slice<'b>(&self, mut view: &'b Expr) -> Option<(LocalId, Cow<'b, Place>, &'b Expr)> {
+        while let ExprKind::Slice { base, .. } = &view.kind {
+            if matches!(base.ty, Ty::Array(_)) {
+                let (owner, place) = self.direct_borrow_source(view)?;
+                return Some((owner, place, view));
+            }
+            view = base;
+        }
+        None
     }
 
     fn scan_local_subview(&mut self, view: &Expr, base: &Expr, live: &mut LiveSet) {
