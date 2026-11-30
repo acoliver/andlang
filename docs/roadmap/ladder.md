@@ -277,7 +277,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   supported final jumps or fall through with a trackable result in tail
   position. A standalone `if` can also precede a suffix with no further
   early exits and a trackable tail result. A jump skips the suffix’s
-  result and defer registrations.
+  result and defer registrations. Multiple standalone `if` statements
+  can each have a supported jump and a fallthrough arm; each jump
+  sees only the defers registered before that statement.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

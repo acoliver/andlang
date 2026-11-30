@@ -13,6 +13,13 @@ enum CleanupArm<'b> {
     Fallthrough { block: Option<&'b Block>, result: Vec<ResultPart<'b>> },
 }
 
+struct StatementExit<'b> {
+    index: usize,
+    cond: &'b Expr,
+    then_arm: CleanupArm<'b>,
+    else_arm: CleanupArm<'b>,
+}
+
 struct ConditionalExit<'b> {
     prefix: &'b [Stmt],
     test: &'b Expr,
@@ -35,11 +42,13 @@ struct CleanupPath<'b> {
 
 impl Analyzer<'_> {
     pub(super) fn scan_live_block(&mut self, body: &Block, live: &mut LiveSet) {
-        if let Some(path) = self.cleanup_path(body, Vec::new()) {
+        if let Some(path) = self.cleanup_path(body, None) {
             self.scan_cleanup_path(path, 0, live);
             return;
         }
-        if self.scan_conditional_cleanup(body, live).is_some() {
+        if self.scan_conditional_cleanup(body, live).is_some()
+            || self.scan_statement_exits(body, live).is_some()
+        {
             return;
         }
         let tail = body.tail.as_deref();
@@ -61,14 +70,14 @@ impl Analyzer<'_> {
     fn scan_conditional_cleanup(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
         let exit = self.conditional_exit(body)?;
         let ExprKind::If(cond, then, otherwise) = &exit.test.kind else { return None };
-        if defers(exit.prefix).next().is_none() || !normal(cond) {
+        if defers(exit.prefix).next().is_none() || !normal(cond) || !falls_through(exit.prefix, None) {
             return None;
         }
         let then_arm = self.cleanup_arm(&exit, Some(then))?;
         let else_arm = self.cleanup_arm(&exit, otherwise.as_ref())?;
         let jumping = matches!((&then_arm, &else_arm), (CleanupArm::Jump(_), _) | (_, CleanupArm::Jump(_)));
         let borrowed_tail = exit.returns_arm && self.scoped(exit.test.ty);
-        if !(jumping || borrowed_tail && falls_through(exit.prefix, None)) {
+        if !(jumping || borrowed_tail) {
             return None;
         }
         let mut then_live = live.clone();
@@ -82,6 +91,83 @@ impl Analyzer<'_> {
             self.scan_statements(exit.prefix, true, live);
         }
         Some(())
+    }
+
+    fn scan_statement_exits(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
+        let exits = self.statement_exits(body)?;
+        let result = self.cleanup_result(body.tail.as_deref())?;
+        self.scan_result_and_cleanup(result, [&body.stmts[..]], live);
+        let mut end = body.stmts.len();
+        for exit in exits.into_iter().rev() {
+            self.scan_statements(&body.stmts[exit.index + 1..end], true, live);
+            if self.reported {
+                return Some(());
+            }
+            end = exit.index;
+            self.scan_statement_exit(exit, live);
+        }
+        self.scan_statements(&body.stmts[..end], true, live);
+        Some(())
+    }
+
+    fn statement_exits<'b>(&self, body: &'b Block) -> Option<Vec<StatementExit<'b>>> {
+        defers(&body.stmts).next()?;
+        if !body.tail.as_deref().is_none_or(normal) {
+            return None;
+        }
+        let mut exits = Vec::new();
+        // Validate each prefix before using it as an enclosing cleanup scope.
+        for (index, stmt) in body.stmts.iter().enumerate() {
+            if !falls_through(std::slice::from_ref(stmt), None) {
+                exits.push(self.statement_exit(&body.stmts[..index], index, stmt)?);
+            }
+        }
+        (exits.len() > 1).then_some(exits)
+    }
+
+    fn statement_exit<'b>(
+        &self,
+        prefix: &'b [Stmt],
+        index: usize,
+        stmt: &'b Stmt,
+    ) -> Option<StatementExit<'b>> {
+        let Stmt::Expr(test) = stmt else { return None };
+        let ExprKind::If(cond, then, otherwise) = &test.kind else { return None };
+        if !normal(cond) {
+            return None;
+        }
+        let context = ConditionalExit { prefix, test, suffix: &[], tail: None, returns_arm: false };
+        let then_arm = self.cleanup_arm(&context, Some(then))?;
+        let else_arm = self.cleanup_arm(&context, otherwise.as_ref())?;
+        if !matches!(
+            (&then_arm, &else_arm),
+            (CleanupArm::Jump(_), CleanupArm::Fallthrough { .. })
+                | (CleanupArm::Fallthrough { .. }, CleanupArm::Jump(_))
+        ) {
+            return None;
+        }
+        Some(StatementExit { index, cond, then_arm, else_arm })
+    }
+
+    fn scan_statement_exit(&mut self, exit: StatementExit<'_>, live: &mut LiveSet) {
+        let mut then_live = live.clone();
+        self.scan_statement_arm(exit.then_arm, &mut then_live);
+        if !self.reported {
+            self.scan_statement_arm(exit.else_arm, live);
+        }
+        if !self.reported {
+            live.extend(then_live);
+            self.scan_live_result(exit.cond, live);
+        }
+    }
+
+    fn scan_statement_arm(&mut self, arm: CleanupArm<'_>, live: &mut LiveSet) {
+        // Fallthrough already inherits the later registrations and cleanup.
+        match arm {
+            CleanupArm::Jump(path) => self.scan_cleanup_path(path, 1, live),
+            CleanupArm::Fallthrough { block: Some(block), .. } => self.scan_live_block(block, live),
+            _ => {}
+        }
     }
 
     fn conditional_exit<'b>(&self, body: &'b Block) -> Option<ConditionalExit<'b>> {
@@ -114,7 +200,7 @@ impl Analyzer<'_> {
         block: Option<&'b Block>,
     ) -> Option<CleanupArm<'b>> {
         if let Some(block) = block {
-            if let Some(path) = self.cleanup_path(block, vec![exit.prefix]) {
+            if let Some(path) = self.cleanup_path(block, Some(exit.prefix)) {
                 return Some(CleanupArm::Jump(path));
             }
             let tail = block.tail.as_deref();
@@ -221,18 +307,28 @@ impl Analyzer<'_> {
 
     // Only a chain of unconditional trailing blocks can share this transfer.
     // Earlier jumps might skip some defer registrations.
-    fn cleanup_path<'b>(&self, mut body: &'b Block, mut scopes: Vec<&'b [Stmt]>) -> Option<CleanupPath<'b>> {
+    fn cleanup_path<'b>(
+        &self,
+        mut body: &'b Block,
+        enclosing: Option<&'b [Stmt]>,
+    ) -> Option<CleanupPath<'b>> {
+        let mut scopes = Vec::from_iter(enclosing);
         loop {
             let (prefix, end) = block_end(body)?;
             scopes.push(prefix);
             body = match &end.kind {
                 ExprKind::Block(block) => block,
-                _ => return self.finish_cleanup_path(scopes, end),
+                _ => return self.finish_cleanup_path(scopes, usize::from(enclosing.is_some()), end),
             };
         }
     }
 
-    fn finish_cleanup_path<'b>(&self, scopes: Vec<&'b [Stmt]>, end: &'b Expr) -> Option<CleanupPath<'b>> {
+    fn finish_cleanup_path<'b>(
+        &self,
+        scopes: Vec<&'b [Stmt]>,
+        enclosing: usize,
+        end: &'b Expr,
+    ) -> Option<CleanupPath<'b>> {
         let (jump, operand) = match &end.kind {
             ExprKind::Return(value) => (CleanupJump::Return, value.as_deref()),
             ExprKind::Break(id, value) => {
@@ -241,8 +337,8 @@ impl Analyzer<'_> {
             ExprKind::Continue(id) => (CleanupJump::Loop { id: *id, continuing: true }, None),
             _ => return None,
         };
-        if !scopes.iter().any(|stmts| defers(stmts).next().is_some())
-            || !scopes.iter().all(|stmts| falls_through(stmts, None))
+        if (enclosing == 0 && !scopes.iter().any(|stmts| defers(stmts).next().is_some()))
+            || !scopes[enclosing..].iter().all(|stmts| falls_through(stmts, None))
             || !operand.is_none_or(normal)
         {
             return None;
