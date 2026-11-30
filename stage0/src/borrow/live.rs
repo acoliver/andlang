@@ -314,7 +314,7 @@ impl Analyzer<'_> {
     }
 
     fn scan_place_use(&mut self, place: &Place, live: &mut LiveSet) {
-        live.extend(self.borrowed_place_local(place).map(LiveUse::Local));
+        live.extend(self.reborrow_local(place).map(LiveUse::Local));
         self.scan_live_indices(place, live);
     }
 
@@ -335,7 +335,9 @@ impl Analyzer<'_> {
         }
         let indexed_place = place_of(e).filter(|place| {
             place.path.iter().any(|p| matches!(p, Proj::Index(..)))
-                && (self.owned_projection(place) || self.stable_ref_projection(place).is_some())
+                && (self.owned_projection(place)
+                    || self.stable_ref_projection(place).is_some()
+                    || self.slice_place_backing(place).is_some())
         });
         if let Some(place) = indexed_place {
             self.scan_place_use(&place, live);
