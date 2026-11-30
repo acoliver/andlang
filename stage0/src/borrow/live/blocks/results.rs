@@ -35,7 +35,7 @@ impl Analyzer<'_> {
             Some(value @ Expr { kind: ExprKind::Block(block), .. }) if !normal(value) => {
                 self.forwarded_result(block, scopes).map(JumpResult::Forwarded)
             }
-            Some(value) if self.scoped(value.ty) && matches!(value.kind, ExprKind::If(..)) => {
+            Some(value @ Expr { kind: ExprKind::If(..), .. }) if self.scoped(value.ty) || !normal(value) => {
                 self.conditional_jump_result(value, scopes)
             }
             _ if operand.is_none_or(normal) => self.cleanup_result(operand).map(JumpResult::Parts),

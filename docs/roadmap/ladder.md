@@ -307,9 +307,10 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   even after earlier supported conditional jumps. Supported early exits
   inside the operand run the defers registered on that path without
   inheriting the final jump’s result borrow. These exits are also checked
-  when the block operand produces a non-scoped result. A borrowed `if` operand is
-  checked separately on each arm before joining at the condition. This
-  includes arms that end in another borrowed `if` result. A block
+  when the block operand produces a non-scoped result. An `if` operand
+  with a borrowed result or supported early exits is checked separately
+  on each arm before joining at the condition. This includes arms that
+  end in another borrowed `if` result. A block
   operand can also forward a borrowed `if` result through cleanup.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
