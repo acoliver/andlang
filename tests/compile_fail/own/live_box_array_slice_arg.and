@@ -1,0 +1,21 @@
+// spec: own.excl, mem.box, expr.call, expr.order, types.slice
+// since: v0.07
+// expect-error: E0601 at 10:35
+// no-other-diagnostics
+struct Row { items: [i64; 2] }
+fn replace(mut b: Box[Row]) -> usize { b = Box.new(Row { items: [3, 4] }); 0 }
+fn show(view: [i64], n: usize) { println("{view[0]} {n}"); }
+fn later_argument() {
+    var b = Box.new(Row { items: [1, 2] })
+    show(b.items[..], replace(mut b))
+}
+fn in_bound() {
+    var b = Box.new(Row { items: [1, 2] })
+    show(b.items[replace(mut b)..], 0)
+}
+fn separate_storage() {
+    var b = Box.new(Row { items: [1, 2] })
+    const other = Box.new(Row { items: [5, 6] })
+    show(other.items[..], replace(mut b))
+}
+fn main() {}

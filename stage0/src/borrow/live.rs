@@ -363,8 +363,8 @@ impl Analyzer<'_> {
         slice: Option<&Expr>,
         live: &mut LiveSet,
     ) {
-        // String slicing saves the buffer before evaluating bounds; inline
-        // array slicing can form its borrow after the bounds have run.
+        // String slicing saves the buffer before evaluating bounds, while
+        // fixed-array slicing obtains its pointer after evaluating them.
         let captures_before_bounds = slice.is_some() && self.p.place_ty(self.f, place) == Ty::String;
         if !captures_before_bounds {
             live.remove(&usage);
@@ -398,10 +398,7 @@ impl Analyzer<'_> {
             }
             _ => return None,
         };
-        // Keep the inline array path separate until boxed array bounds are modeled.
-        let follow_owner =
-            !matches!(&value.kind, ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)));
-        let root = self.storage_root(&place, follow_owner)?;
+        let root = self.storage_root(&place, true)?;
         let owner = self.whole_owner(&Place::local(root))?;
         Some((owner, place))
     }
