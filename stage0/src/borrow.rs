@@ -571,12 +571,19 @@ impl Analyzer<'_> {
 
     fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
         let view = match arg {
-            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => {
+            CallArg::Mut(p, _) => self.bound_place_source(p)?,
+            CallArg::MutView(_, p, _) => {
                 self.inline_alias_root(p).or_else(|| self.stable_ref_projection(p))?
             }
             _ => self.retained_view_binding(arg)?,
         };
         self.borrows_owner(view, owner).then_some(view)
+    }
+
+    fn bound_place_source(&self, place: &Place) -> Option<LocalId> {
+        self.inline_alias_root(place)
+            .or_else(|| self.stable_ref_projection(place))
+            .or_else(|| self.slice_place_backing(place).map(|(id, _)| id))
     }
 
     fn inline_alias_root(&self, p: &Place) -> Option<LocalId> {
@@ -627,13 +634,7 @@ impl Analyzer<'_> {
                 Root::Local(view) => (view, false),
                 Root::Static(_) => return None,
             },
-            ExprKind::AddrOf(p, _) => {
-                let source = self
-                    .inline_alias_root(p)
-                    .or_else(|| self.stable_ref_projection(p))
-                    .or_else(|| self.slice_place_backing(p).map(|(id, _)| id))?;
-                (source, true)
-            }
+            ExprKind::AddrOf(p, _) => (self.bound_place_source(p)?, true),
             ExprKind::Field(..) | ExprKind::Index(..) => (self.inline_alias_root(&place_of(value)?)?, false),
             _ => return None,
         };

@@ -1,0 +1,27 @@
+// spec: own.excl, expr.call, stmt.ref, types.slice
+// since: v0.07
+// expect-error: E0601 at 11:16
+// no-other-diagnostics
+fn update(mut xs: [i64; 2], mut item: i64) { xs[0] = 3; item = 5; }
+fn store(mut xs: [i64; 2], item: i64) { xs[0] = item; }
+
+fn overlapping() {
+    var xs = [1, 2]
+    mut ref view = xs[..]
+    update(mut xs, mut view[0])
+}
+
+fn separate_storage() {
+    var xs = [1, 2]
+    var other = [3, 4]
+    mut ref view = other[..]
+    update(mut xs, mut view[0])
+}
+
+fn scalar_snapshot() {
+    var xs = [1, 2]
+    mut ref view = xs[..]
+    store(mut xs, view[0])
+}
+
+fn main() {}
