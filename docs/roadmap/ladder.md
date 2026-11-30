@@ -290,7 +290,10 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   nested standalone `if` may precede a suffix with no further early
   exits. Only fallthrough registers its defers. A trackable borrowed
   suffix result is also supported when the containing arm supplies the
-  enclosing block’s result.
+  enclosing block’s result. A nested arm with no scoped result can
+  also contain successive supported conditionals; each jump unwinds
+  only the defers registered before it, including those in enclosing
+  scopes.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members
