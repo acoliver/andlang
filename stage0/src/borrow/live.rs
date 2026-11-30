@@ -200,11 +200,6 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
-            ExprKind::Field(base, _)
-                if scalar(e.ty) && matches!(base.kind, ExprKind::Struct(..) | ExprKind::Tuple(..)) =>
-            {
-                self.scan_live_result(base, live);
-            }
             ExprKind::Field(..) if scalar(e.ty) => self.scan_scalar_field(e, live),
             ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
                 self.scan_view_index(e, base, index, live);
@@ -278,6 +273,14 @@ impl Analyzer<'_> {
     }
 
     fn scan_scalar_field(&mut self, e: &Expr, live: &mut LiveSet) {
+        let mut base = e;
+        while let ExprKind::Field(parent, _) = &base.kind {
+            base = parent;
+        }
+        if matches!(base.kind, ExprKind::Struct(..) | ExprKind::Tuple(..)) {
+            self.scan_live_result(base, live);
+            return;
+        }
         let indexed_place = place_of(e).filter(|place| {
             place.path.iter().any(|p| matches!(p, Proj::Index(..))) && self.owned_projection(place)
         });
@@ -425,7 +428,17 @@ impl Analyzer<'_> {
     }
 
     fn ordered_member(&self, value: &Expr, formatting: bool) -> bool {
-        self.ordered_value(value) || self.direct_member_view(value, formatting).is_some()
+        self.ordered_value(value)
+            || self.direct_member_view(value, formatting).is_some()
+            || (!formatting
+                && !self.scoped(value.ty)
+                && match &value.kind {
+                    ExprKind::Struct(_, fields) => fields.iter().all(|(_, v)| self.ordered_member(v, false)),
+                    ExprKind::Tuple(values) | ExprKind::Array(values) => {
+                        values.iter().all(|v| self.ordered_member(v, false))
+                    }
+                    _ => false,
+                })
     }
 
     fn scan_ordered_values<'e>(
