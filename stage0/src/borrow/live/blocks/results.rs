@@ -2,6 +2,12 @@
 
 use super::*;
 
+pub(super) struct MatchJumpArm<'b> {
+    arm: &'b crate::ir::Arm,
+    result: JumpResult<'b>,
+    guard_block: Option<ForwardedResult<'b>>,
+}
+
 impl Analyzer<'_> {
     pub(super) fn scan_jump_result(
         &mut self,
@@ -27,12 +33,12 @@ impl Analyzer<'_> {
     fn scan_match_jump_result(
         &mut self,
         scrutinee: &Expr,
-        arms: Vec<(&crate::ir::Arm, JumpResult<'_>)>,
+        arms: Vec<MatchJumpArm<'_>>,
         scopes: &[&[Stmt]],
         live: &mut LiveSet,
     ) {
         let mut joined = LiveSet::new();
-        for (arm, result) in arms.into_iter().rev() {
+        for MatchJumpArm { arm, result, guard_block } in arms.into_iter().rev() {
             let mut arm_live = live.clone();
             self.scan_jump_result(result, scopes, &mut arm_live);
             if self.reported {
@@ -41,7 +47,11 @@ impl Analyzer<'_> {
             if let Some(guard) = &arm.guard {
                 // A false guard continues with the remaining arms.
                 arm_live.extend(joined.iter().copied());
-                self.scan_live_result(guard, &mut arm_live);
+                if let Some(plan) = guard_block {
+                    self.scan_forwarded_result(plan, &mut arm_live);
+                } else {
+                    self.scan_live_result(guard, &mut arm_live);
+                }
                 if self.reported {
                     return;
                 }
@@ -87,19 +97,40 @@ impl Analyzer<'_> {
         arms: &'b [crate::ir::Arm],
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
-        if !normal(scrutinee)
-            || arms
-                .iter()
-                .filter_map(|arm| arm.guard.as_ref())
-                .any(|guard| !scalar(scrutinee.ty) || !normal(guard))
-        {
+        if !normal(scrutinee) {
             return None;
         }
         let arms = arms
             .iter()
-            .map(|arm| Some((arm, self.match_arm_result(&arm.body, scopes)?)))
+            .map(|arm| {
+                let mut guard_block = None;
+                if let Some(guard) = &arm.guard {
+                    if !scalar(scrutinee.ty) {
+                        return None;
+                    }
+                    guard_block = self.plan_match_guard(guard, scopes)?;
+                }
+                let result = self.match_arm_result(&arm.body, scopes)?;
+                Some(MatchJumpArm { arm, result, guard_block })
+            })
             .collect::<Option<_>>()?;
         Some(JumpResult::Match { scrutinee, arms })
+    }
+
+    fn plan_match_guard<'b>(
+        &self,
+        guard: &'b Expr,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<Option<ForwardedResult<'b>>> {
+        if normal(guard) {
+            return Some(None);
+        }
+        let ExprKind::Block(block) = &guard.kind else { return None };
+        let mut plan = self.forwarded_result(block, scopes)?;
+        // Guard completion unwinds only its own scopes. The exit plans
+        // retain the enclosing defers for jumps out of the guard.
+        plan.scopes = plan.scopes.split_off(scopes.len());
+        Some(Some(plan))
     }
 
     fn match_arm_result<'b>(&self, body: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
