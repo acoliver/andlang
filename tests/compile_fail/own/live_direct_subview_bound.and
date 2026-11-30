@@ -1,0 +1,21 @@
+// spec: own.excl, expr.order, types.slice, mem.box
+// since: v0.07
+// expect-error: E0601 at 10:42
+// no-other-diagnostics
+struct Row { items: [i64; 2] }
+fn replace(mut b: Box[Row]) -> usize { b = Box.new(Row { items: [3, 4] }); 0 }
+
+fn outer_bound_conflict() {
+    var b = Box.new(Row { items: [1, 2] })
+    const view = b.items[..][replace(mut b)..]
+    println("{view[0]}")
+}
+
+fn first_bound_and_last_use() {
+    var b = Box.new(Row { items: [1, 2] })
+    const view = b.items[replace(mut b)..][1..]
+    println("{view[0]}")
+    replace(mut b);
+}
+
+fn main() {}
