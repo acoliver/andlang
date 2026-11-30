@@ -1,0 +1,41 @@
+// spec: own.excl, expr.loop, stmt.ref, types.slice
+// since: v0.07
+// expect-error: E0601 at 14:21
+// expect-error: E0601 at 23:17
+// no-other-diagnostics
+fn replace(mut xs: [i64; 2]) { xs = [3, 4]; }
+
+fn next_step() {
+    var xs = [1, 2]
+    const slice = xs[..]
+    ref view = slice
+    ref alias = view
+    for item in alias {
+        replace(mut xs);
+        continue
+    }
+}
+
+fn before_loop() {
+    var xs = [1, 2]
+    const slice = xs[..]
+    ref view = slice
+    replace(mut xs);
+    for item in view { println("{item}"); }
+}
+
+fn last_step() {
+    var xs = [1, 2]
+    var other = [5, 6]
+    const slice = xs[..]
+    ref view = slice
+    for item in view {
+        replace(mut other);
+        println("{item}")
+        replace(mut xs);
+        break
+    }
+    replace(mut xs);
+}
+
+fn main() {}
