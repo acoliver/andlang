@@ -1,0 +1,34 @@
+// spec: own.excl, own.ref, expr.call, types.array
+// since: v0.07
+// expect-error: E0601 at 12:16
+// expect-error: E0601 at 18:16
+// no-other-diagnostics
+fn update(mut xs: [[i64; 2]; 2], row: [i64; 2]) { xs[0][0] = 8; println("{row[0]}"); }
+fn store(mut xs: [[i64; 2]; 2], n: i64) { xs[0][0] = n; }
+
+fn referenced() {
+    var xs = [[1, 2], [3, 4]]
+    const view: ref [[i64; 2]; 2] = xs
+    update(mut xs, view[0])
+}
+
+fn aliased() {
+    var xs = [[1, 2], [3, 4]]
+    ref row = xs[0]
+    update(mut xs, row)
+}
+
+fn separate_storage() {
+    var xs = [[1, 2], [3, 4]]
+    const other = [[5, 6], [7, 8]]
+    const view: ref [[i64; 2]; 2] = other
+    update(mut xs, view[0])
+}
+
+fn scalar_snapshot() {
+    var xs = [[1, 2], [3, 4]]
+    const view: ref [[i64; 2]; 2] = xs
+    store(mut xs, view[0][0])
+}
+
+fn main() {}
