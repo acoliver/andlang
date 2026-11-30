@@ -618,7 +618,9 @@ impl Analyzer<'_> {
                 Root::Local(view) => (view, false),
                 Root::Static(_) => return None,
             },
-            ExprKind::AddrOf(p, _) => (self.inline_alias_root(p)?, true),
+            ExprKind::AddrOf(p, _) => {
+                (self.inline_alias_root(p).or_else(|| self.stable_ref_projection(p))?, true)
+            }
             ExprKind::Field(..) | ExprKind::Index(..) => (self.inline_alias_root(&place_of(value)?)?, false),
             _ => return None,
         };
