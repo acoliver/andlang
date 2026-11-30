@@ -273,7 +273,7 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   cleanup in reverse registration order after the block tail. A final
   direct `return`, `break`, or `continue` also checks registered defers
   across unconditional trailing blocks after evaluating the operand.
-  These transfers cover non-scoped results, stable `str` and slice views,
+  These transfers cover non-scoped results, stable references and views,
   and direct borrows and views whose backing storage can be traced to a
   local owner. Other scoped results and jump paths are not yet tracked.
   Full live-borrow checking remains planned for v0.2 ([own.staging]).
