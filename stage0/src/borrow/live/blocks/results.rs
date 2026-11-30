@@ -14,24 +14,42 @@ impl Analyzer<'_> {
             JumpResult::Parts(parts) => self.scan_result_and_cleanup(parts, scopes.iter().copied(), live),
             JumpResult::Forwarded(plan) => self.scan_forwarded_result(plan, live),
             JumpResult::Match { scrutinee, arms } => {
-                let mut joined = LiveSet::new();
-                for (pat, arm) in arms.into_iter().rev() {
-                    let mut arm_live = live.clone();
-                    self.scan_jump_result(arm, scopes, &mut arm_live);
-                    if self.reported {
-                        return;
-                    }
-                    kill_pattern_bindings(pat, &mut arm_live);
-                    joined.extend(arm_live);
-                }
-                *live = joined;
-                self.scan_live_result(scrutinee, live);
+                self.scan_match_jump_result(scrutinee, arms, scopes, live)
             }
             JumpResult::Conditional { exit, cond, arms } => {
                 let [then_arm, else_arm] = *arms;
                 self.scan_cleanup_edges(&exit, cond, then_arm, else_arm, scopes, live);
             }
         }
+    }
+
+    fn scan_match_jump_result(
+        &mut self,
+        scrutinee: &Expr,
+        arms: Vec<(&crate::ir::Arm, JumpResult<'_>)>,
+        scopes: &[&[Stmt]],
+        live: &mut LiveSet,
+    ) {
+        let mut joined = LiveSet::new();
+        for (arm, result) in arms.into_iter().rev() {
+            let mut arm_live = live.clone();
+            self.scan_jump_result(result, scopes, &mut arm_live);
+            if self.reported {
+                return;
+            }
+            if let Some(guard) = &arm.guard {
+                // A false guard continues with the remaining arms.
+                arm_live.extend(joined.iter().copied());
+                self.scan_live_result(guard, &mut arm_live);
+                if self.reported {
+                    return;
+                }
+            }
+            kill_pattern_bindings(&arm.pat, &mut arm_live);
+            joined.extend(arm_live);
+        }
+        *live = joined;
+        self.scan_live_result(scrutinee, live);
     }
 
     pub(super) fn jump_result<'b>(
@@ -66,12 +84,17 @@ impl Analyzer<'_> {
         arms: &'b [crate::ir::Arm],
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
-        if !normal(scrutinee) || arms.iter().any(|arm| arm.guard.is_some()) {
+        if !normal(scrutinee)
+            || arms
+                .iter()
+                .filter_map(|arm| arm.guard.as_ref())
+                .any(|guard| !scalar(scrutinee.ty) || !normal(guard))
+        {
             return None;
         }
         let arms = arms
             .iter()
-            .map(|arm| Some((&arm.pat, self.jump_result(Some(&arm.body), scopes)?)))
+            .map(|arm| Some((arm, self.jump_result(Some(&arm.body), scopes)?)))
             .collect::<Option<_>>()?;
         Some(JumpResult::Match { scrutinee, arms })
     }

@@ -1,0 +1,46 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 14:32
+// expect-error: E0601 at 37:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn failed_guard_preserves_later_view(choose: bool) {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    const result = loop {
+        defer { println("cleanup"); }
+        break match choose {
+            true if { grow(mut text); false } => "unused",
+            _ => saved,
+        }
+    }
+    println(result)
+}
+
+fn guard_precedes_capture(choose: bool) {
+    var text = String.from("hello")
+    const result = loop {
+        defer { println("cleanup"); }
+        break match choose {
+            true if { grow(mut text); false } => "unused",
+            _ => text.as_str(),
+        }
+    }
+    println(result)
+    grow(mut text)
+}
+
+fn enclosing_cleanup(choose: bool) {
+    var text = String.from("hello")
+    const result = loop {
+        defer { grow(mut text); }
+        break match choose {
+            true if choose => text.as_str(),
+            _ => "fallback",
+        }
+    }
+    println(result)
+}
+
+fn main() {}
