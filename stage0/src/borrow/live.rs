@@ -321,11 +321,14 @@ impl Analyzer<'_> {
         live.extend(
             args.iter()
                 .enumerate()
-                .filter_map(|(i, arg)| self.direct_argument_owner(arg).map(|owner| captured(i, owner))),
+                .filter_map(|(i, arg)| self.direct_argument_borrow(arg).map(|(owner, _)| captured(i, owner))),
         );
         for (i, arg) in args.iter().enumerate().rev() {
-            if let Some(owner) = self.direct_argument_owner(arg) {
+            if let Some((owner, place)) = self.direct_argument_borrow(arg) {
                 live.remove(&captured(i, owner));
+                // The reference is formed after evaluating its indices.
+                self.scan_live_indices(place, live);
+                continue;
             }
             if self.reported {
                 continue;
@@ -339,10 +342,11 @@ impl Analyzer<'_> {
         self.argument_slots = start;
     }
 
-    fn direct_argument_owner(&self, arg: &CallArg) -> Option<LocalId> {
+    fn direct_argument_borrow<'b>(&self, arg: &'b CallArg) -> Option<(LocalId, &'b Place)> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
         let ExprKind::AddrOf(place, _) = &value.kind else { return None };
-        self.whole_owner(place)
+        let root = self.storage_root(place, false)?;
+        self.whole_owner(&Place::local(root)).map(|owner| (owner, place))
     }
 
     fn scan_inline_view(&mut self, view: &Expr, place: &Place, live: &mut LiveSet) {
@@ -359,7 +363,7 @@ impl Analyzer<'_> {
     fn ordered_arg(&self, arg: &CallArg) -> bool {
         match arg {
             CallArg::Borrow(value) | CallArg::Take(value) => {
-                self.ordered_value(value) || self.direct_argument_owner(arg).is_some()
+                self.ordered_value(value) || self.direct_argument_borrow(arg).is_some()
             }
             // Inline storage keeps its address while other arguments run.
             CallArg::Mut(place, _) => self.storage_root(place, false).is_some(),
