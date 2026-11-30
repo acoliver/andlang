@@ -287,7 +287,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   also mix supported jumps with fallthrough without a scoped result
   at multiple levels, including among successive standalone exits. A
   nested standalone `if` may precede a suffix with no further early
-  exits and no scoped result. Only fallthrough registers its defers.
+  exits. Only fallthrough registers its defers. A trackable borrowed
+  suffix result is also supported when the containing arm supplies the
+  enclosing block’s result.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

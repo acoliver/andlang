@@ -10,6 +10,7 @@ enum CleanupJump {
 enum CleanupArm<'b> {
     Jump(JumpArm<'b>),
     Mixed(Box<MixedArm<'b>>, Vec<ResultPart<'b>>),
+    MixedResult(Box<MixedArm<'b>>, Vec<ResultPart<'b>>),
     ArmResult { block: &'b Block, result: Vec<ResultPart<'b>> },
     Fallthrough { block: Option<&'b Block>, result: Vec<ResultPart<'b>> },
 }
@@ -109,7 +110,9 @@ impl Analyzer<'_> {
         }
         let then_arm = self.cleanup_arm(&exit, Some(then))?;
         let else_arm = self.cleanup_arm(&exit, otherwise.as_ref())?;
-        let jumps = |arm: &CleanupArm<'_>| matches!(arm, CleanupArm::Jump(_) | CleanupArm::Mixed(..));
+        let jumps = |arm: &CleanupArm<'_>| {
+            matches!(arm, CleanupArm::Jump(_) | CleanupArm::Mixed(..) | CleanupArm::MixedResult(..))
+        };
         let jumping = jumps(&then_arm) || jumps(&else_arm);
         let borrowed_tail = exit.returns_arm && self.scoped(exit.test.ty);
         if !(jumping || borrowed_tail) {
@@ -266,23 +269,29 @@ impl Analyzer<'_> {
         exit: &ConditionalExit<'b>,
         block: Option<&'b Block>,
     ) -> Option<CleanupArm<'b>> {
-        if let Some(block) = block {
-            if let Some(arm) = self.jump_arm(block, &[exit.prefix]) {
-                return Some(CleanupArm::Jump(arm));
-            }
-            let tail = block.tail.as_deref();
-            if !falls_through(&block.stmts, tail) {
-                let mixed = self.mixed_arm(block, &[exit.prefix])?;
-                return Some(CleanupArm::Mixed(Box::new(mixed), self.cleanup_result(exit.tail)?));
-            }
-            if self.scoped(block.ty) {
-                if !exit.returns_arm {
-                    return None;
-                }
-                return Some(CleanupArm::ArmResult { block, result: self.cleanup_result(Some(tail?))? });
-            }
+        let Some(block) = block else {
+            return Some(CleanupArm::Fallthrough { block: None, result: self.cleanup_result(exit.tail)? });
+        };
+        if let Some(arm) = self.jump_arm(block, &[exit.prefix]) {
+            return Some(CleanupArm::Jump(arm));
         }
-        Some(CleanupArm::Fallthrough { block, result: self.cleanup_result(exit.tail)? })
+        let tail = block.tail.as_deref();
+        let scoped = self.scoped(block.ty);
+        if scoped && !exit.returns_arm {
+            return None;
+        }
+        if !falls_through(&block.stmts, tail) {
+            let mixed = Box::new(self.mixed_arm(block, &[exit.prefix])?);
+            if scoped {
+                let result = self.cleanup_result(Some(mixed.tail?))?;
+                return Some(CleanupArm::MixedResult(mixed, result));
+            }
+            return Some(CleanupArm::Mixed(mixed, self.cleanup_result(exit.tail)?));
+        }
+        if scoped {
+            return Some(CleanupArm::ArmResult { block, result: self.cleanup_result(Some(tail?))? });
+        }
+        Some(CleanupArm::Fallthrough { block: Some(block), result: self.cleanup_result(exit.tail)? })
     }
 
     fn scan_cleanup_arm(&mut self, arm: CleanupArm<'_>, exit: &ConditionalExit<'_>, live: &mut LiveSet) {
@@ -294,6 +303,11 @@ impl Analyzer<'_> {
                 if !self.reported {
                     self.scan_mixed_arm(*arm, live);
                 }
+            }
+            CleanupArm::MixedResult(arm, result) => {
+                self.scan_result_and_cleanup(result, [exit.prefix, arm.prefix, arm.suffix], live);
+                self.scan_statements(arm.suffix, true, live);
+                self.scan_mixed_edges(*arm, live);
             }
             CleanupArm::ArmResult { block, result } => {
                 // The arm's result is formed before either scope unwinds.
@@ -316,7 +330,7 @@ impl Analyzer<'_> {
     fn mixed_arm<'b>(&self, block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<MixedArm<'b>> {
         let ConditionalExit { prefix, test, suffix, tail, .. } = self.conditional_exit(block)?;
         let ExprKind::If(cond, then, otherwise) = &test.kind else { return None };
-        if self.scoped(block.ty) || !normal(cond) || !falls_through(prefix, None) {
+        if !normal(cond) || !falls_through(prefix, None) {
             return None;
         }
         let mut scopes = inherited.to_vec();
@@ -359,6 +373,10 @@ impl Analyzer<'_> {
             }
             self.scan_statements(arm.suffix, true, live);
         }
+        self.scan_mixed_edges(arm, live);
+    }
+
+    fn scan_mixed_edges(&mut self, arm: MixedArm<'_>, live: &mut LiveSet) {
         if self.reported {
             return;
         }
