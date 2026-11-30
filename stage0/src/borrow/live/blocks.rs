@@ -36,7 +36,7 @@ enum JumpArm<'b> {
 }
 
 struct JumpConditional<'b> {
-    prefix: &'b [Stmt],
+    prefixes: Vec<&'b [Stmt]>,
     cond: &'b Expr,
     then_arm: JumpArm<'b>,
     else_arm: JumpArm<'b>,
@@ -401,22 +401,31 @@ impl Analyzer<'_> {
         }
     }
 
-    fn jump_arm<'b>(&self, block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<JumpArm<'b>> {
-        let (prefix, end) = block_end(block)?;
-        if let ExprKind::If(cond, then, Some(otherwise)) = &end.kind {
-            if !normal(cond) || !falls_through(prefix, None) {
+    fn jump_arm<'b>(&self, mut block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<JumpArm<'b>> {
+        let mut scopes = inherited.to_vec();
+        let end = loop {
+            let (prefix, end) = block_end(block)?;
+            if !falls_through(prefix, None) {
                 return None;
             }
-            let mut scopes = inherited.to_vec();
             scopes.push(prefix);
+            let ExprKind::Block(nested) = &end.kind else { break end };
+            block = nested;
+        };
+        if let ExprKind::If(cond, then, Some(otherwise)) = &end.kind {
+            if !normal(cond) {
+                return None;
+            }
+            let then_arm = self.jump_arm(then, &scopes)?;
+            let else_arm = self.jump_arm(otherwise, &scopes)?;
             return Some(JumpArm::Conditional(Box::new(JumpConditional {
-                prefix,
+                prefixes: scopes.split_off(inherited.len()),
                 cond,
-                then_arm: self.jump_arm(then, &scopes)?,
-                else_arm: self.jump_arm(otherwise, &scopes)?,
+                then_arm,
+                else_arm,
             })));
         }
-        let path = self.cleanup_path_from(block, inherited.to_vec())?;
+        let path = self.finish_cleanup_path(scopes, inherited.len(), end)?;
         Some(JumpArm::Direct { path, inherited: inherited.len() })
     }
 
@@ -432,7 +441,9 @@ impl Analyzer<'_> {
                 if !self.reported {
                     live.extend(then_live);
                     self.scan_live_result(branch.cond, live);
-                    self.scan_statements(branch.prefix, true, live);
+                    for prefix in branch.prefixes.into_iter().rev() {
+                        self.scan_statements(prefix, true, live);
+                    }
                 }
             }
         }
