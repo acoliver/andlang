@@ -284,8 +284,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   through unconditional trailing blocks) or in an `if` whose two arms
   take supported jumps. An arm can itself end in a nested `if` whose
   branches both take supported jumps, including through unconditional
-  trailing blocks. Nested tail conditionals can
-  also mix supported jumps with fallthrough without a scoped result
+  trailing blocks. Nested conditionals can also mix supported jumps
+  with fallthrough without a scoped result through those blocks and
   at multiple levels, including among successive standalone exits. A
   nested standalone `if` may precede a suffix with no further early
   exits. Only fallthrough registers its defers. A trackable borrowed

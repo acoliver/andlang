@@ -16,7 +16,7 @@ enum CleanupArm<'b> {
 }
 
 struct MixedArm<'b> {
-    prefix: &'b [Stmt],
+    prefixes: Vec<&'b [Stmt]>,
     suffix: &'b [Stmt],
     tail: Option<&'b Expr>,
     cond: &'b Expr,
@@ -305,7 +305,10 @@ impl Analyzer<'_> {
                 }
             }
             CleanupArm::MixedResult(arm, result) => {
-                self.scan_result_and_cleanup(result, [exit.prefix, arm.prefix, arm.suffix], live);
+                let scopes = std::iter::once(exit.prefix)
+                    .chain(arm.prefixes.iter().copied())
+                    .chain(std::iter::once(arm.suffix));
+                self.scan_result_and_cleanup(result, scopes, live);
                 self.scan_statements(arm.suffix, true, live);
                 self.scan_mixed_edges(*arm, live);
             }
@@ -327,20 +330,34 @@ impl Analyzer<'_> {
         }
     }
 
-    fn mixed_arm<'b>(&self, block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<MixedArm<'b>> {
+    fn mixed_arm<'b>(&self, mut block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<MixedArm<'b>> {
+        let mut scopes = inherited.to_vec();
+        while let Some((prefix, Expr { kind: ExprKind::Block(nested), .. })) = block_end(block) {
+            if self.scoped(block.ty) || self.scoped(nested.ty) || !falls_through(prefix, None) {
+                return None;
+            }
+            scopes.push(prefix);
+            block = nested;
+        }
         let ConditionalExit { prefix, test, suffix, tail, .. } = self.conditional_exit(block)?;
         let ExprKind::If(cond, then, otherwise) = &test.kind else { return None };
         if !normal(cond) || !falls_through(prefix, None) {
             return None;
         }
-        let mut scopes = inherited.to_vec();
         scopes.push(prefix);
         let then_arm = self.mixed_branch(Some(then), &scopes)?;
         let else_arm = self.mixed_branch(otherwise.as_ref(), &scopes)?;
         match (&then_arm, &else_arm) {
             (MixedBranch::Jump(_), MixedBranch::Jump(_))
             | (MixedBranch::Fallthrough(_), MixedBranch::Fallthrough(_)) => None,
-            _ => Some(MixedArm { prefix, suffix, tail, cond, then_arm, else_arm }),
+            _ => Some(MixedArm {
+                prefixes: scopes.split_off(inherited.len()),
+                suffix,
+                tail,
+                cond,
+                then_arm,
+                else_arm,
+            }),
         }
     }
 
@@ -365,7 +382,9 @@ impl Analyzer<'_> {
     fn scan_mixed_arm(&mut self, arm: MixedArm<'_>, live: &mut LiveSet) {
         // Only paths reaching the suffix register its defers. Jump leaves
         // replace this continuation with their own destination and cleanup.
-        self.scan_defers(arm.prefix, live);
+        for prefix in &arm.prefixes {
+            self.scan_defers(prefix, live);
+        }
         self.scan_defers(arm.suffix, live);
         if !self.reported {
             if let Some(tail) = arm.tail {
@@ -388,7 +407,9 @@ impl Analyzer<'_> {
         if !self.reported {
             live.extend(then_live);
             self.scan_live_result(arm.cond, live);
-            self.scan_statements(arm.prefix, true, live);
+            for prefix in arm.prefixes.into_iter().rev() {
+                self.scan_statements(prefix, true, live);
+            }
         }
     }
 
