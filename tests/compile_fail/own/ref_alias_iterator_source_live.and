@@ -1,0 +1,40 @@
+// spec: own.excl, own.ref, stmt.ref, expr.loop
+// since: v0.07
+// expect-error: E0601 at 13:26
+// expect-error: E0601 at 22:39
+// no-other-diagnostics
+fn replace_grid(mut xs: [[[i64; 2]; 2]; 1]) -> usize { xs = [[[5, 6], [7, 8]]]; 0 }
+
+fn next_step() {
+    var xs = [[[1, 2], [3, 4]]]
+    const source: ref [[[i64; 2]; 2]; 1] = xs
+    ref rows = source[0]
+    for item in rows[0] {
+        replace_grid(mut xs);
+        continue
+    }
+}
+
+fn during_preparation() {
+    var xs = [[[1, 2], [3, 4]]]
+    const source: ref [[[i64; 2]; 2]; 1] = xs
+    ref rows = source[0]
+    for item in rows[replace_grid(mut xs)] { println("{item}"); }
+}
+
+fn replace(mut xs: [[i64; 2]; 2]) { xs = [[5, 6], [7, 8]]; }
+
+fn last_step() {
+    var xs = [[1, 2], [3, 4]]
+    const source: ref [[i64; 2]; 2] = xs
+    ref row = source[0]
+    ref alias = row
+    for item in alias {
+        println("{item}")
+        replace(mut xs);
+        break
+    }
+    replace(mut xs);
+}
+
+fn main() {}

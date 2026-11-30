@@ -12,6 +12,9 @@ impl Analyzer<'_> {
                     // Do not infer storage through a reference stored in
                     // the alias: its value may point somewhere else.
                     self.storage_root(p, false)?;
+                    if let Some(reference) = self.alias_ref_source[root] {
+                        return Some((var, self.origins[reference].clone()));
+                    }
                     let owner = self.alias_storage[root]?;
                     self.origins[root]
                         .iter()
@@ -43,7 +46,7 @@ impl Analyzer<'_> {
             IterSrc::Elems(p, _) => {
                 if let Root::Local(id) = p.root {
                     let local = &self.f.locals[id];
-                    if (self.alias_storage[id].is_some() && self.storage_root(p, false).is_some())
+                    if (self.tracks_alias(id) && self.storage_root(p, false).is_some())
                         || (local.kind == LocalKind::Const && self.scoped(local.ty))
                     {
                         live.insert(LiveUse::Local(id));
