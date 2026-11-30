@@ -269,7 +269,7 @@ impl Analyzer<'_> {
     fn scan_scalar_field(&mut self, e: &Expr, live: &mut LiveSet) {
         let indexed_place = place_of(e).filter(|place| {
             place.path.iter().any(|p| matches!(p, Proj::Index(..)))
-                && self.storage_root(place, false).is_some_and(|id| !self.scoped(self.f.locals[id].ty))
+                && self.storage_root(place, true).is_some_and(|id| !self.scoped(self.f.locals[id].ty))
         });
         if let Some(place) = indexed_place {
             live.extend(self.definite_alias(&place).map(LiveUse::Local));
