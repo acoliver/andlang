@@ -267,21 +267,21 @@ impl Analyzer<'_> {
         if let Some(id) = self.retained_view_local(base) {
             live.insert(LiveUse::Local(id));
             self.scan_ordered_values([index, base].into_iter(), live);
-        } else if let Some((owner, place, source)) = self.direct_array_slice(base) {
+        } else if let Some((owner, place, source)) = self.direct_slice_chain(base) {
             // The first slice captures the array pointer; subsequent bounds and
             // the final index still need that storage.
             let usage = LiveUse::IndexedSlice { slot: self.capture_slots, owner };
             self.capture_slots += 1;
             live.insert(usage);
             self.scan_live_result(index, live);
-            self.scan_array_subview(usage, &place, base, source, live);
+            self.scan_slice_chain(usage, &place, base, source, live);
             self.capture_slots -= 1;
         } else {
             self.scan_linear_result(e, live);
         }
     }
 
-    fn scan_array_subview(
+    fn scan_slice_chain(
         &mut self,
         usage: LiveUse,
         place: &Place,
@@ -297,9 +297,9 @@ impl Analyzer<'_> {
         self.scan_direct_borrow(usage, place, Some(source), live);
     }
 
-    fn direct_array_slice<'b>(&self, mut view: &'b Expr) -> Option<(LocalId, Cow<'b, Place>, &'b Expr)> {
+    fn direct_slice_chain<'b>(&self, mut view: &'b Expr) -> Option<(LocalId, Cow<'b, Place>, &'b Expr)> {
         while let ExprKind::Slice { base, .. } = &view.kind {
-            if matches!(base.ty, Ty::Array(_)) {
+            if matches!(base.ty, Ty::Array(_) | Ty::String) {
                 let (owner, place) = self.direct_borrow_source(view)?;
                 return Some((owner, place, view));
             }
@@ -310,12 +310,17 @@ impl Analyzer<'_> {
 
     fn scan_local_subview(&mut self, view: &Expr, base: &Expr, live: &mut LiveSet) {
         let Some(id) = self.subview_local(view) else {
-            if let Some((owner, place, source)) = self.direct_array_slice(view) {
+            if let Some((owner, place, source)) = self.direct_slice_chain(view) {
                 // The source slice has captured its pointer before the subview bounds.
-                let usage = LiveUse::ArraySubview { slot: self.capture_slots, owner };
+                let slot = self.capture_slots;
+                let usage = if view.ty == Ty::Str {
+                    LiveUse::StringSlice { slot, owner }
+                } else {
+                    LiveUse::ArraySubview { slot, owner }
+                };
                 self.capture_slots += 1;
                 live.insert(usage);
-                self.scan_array_subview(usage, &place, view, source, live);
+                self.scan_slice_chain(usage, &place, view, source, live);
                 self.capture_slots -= 1;
             } else {
                 self.scan_linear_result(view, live);
@@ -400,7 +405,7 @@ impl Analyzer<'_> {
             if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
                 let usage = captured(i, owner);
                 if let Some(source) = source {
-                    self.scan_array_subview(usage, &place, value, source, live);
+                    self.scan_slice_chain(usage, &place, value, source, live);
                 } else {
                     let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
                     self.scan_direct_borrow(usage, &place, slice, live);
@@ -447,7 +452,7 @@ impl Analyzer<'_> {
         if let Some((owner, place)) = self.direct_borrow_source(value) {
             return Some((owner, place, value, None));
         }
-        let (owner, place, source) = self.direct_array_slice(value)?;
+        let (owner, place, source) = self.direct_slice_chain(value)?;
         Some((owner, place, value, Some(source)))
     }
 
