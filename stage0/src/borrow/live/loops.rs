@@ -108,20 +108,25 @@ impl Analyzer<'_> {
                 let prepared = LiveUse::SplitText(id);
                 self.prepared_split.push((id, self.value(text)));
                 live.insert(prepared);
-                self.scan_live_result(sep, live);
+                self.scan_string_source(sep, live);
                 live.remove(&prepared);
                 self.prepared_split.pop();
                 if !self.reported {
-                    self.scan_live_result(text, live);
+                    self.scan_string_source(text, live);
                 }
             }
             IterSrc::Chars(text)
             | IterSrc::Bytes(text)
             | IterSrc::CharIndices(text)
             | IterSrc::Lines(text) => {
-                self.scan_live_result(text, live);
+                self.scan_string_source(text, live);
             }
         }
+    }
+
+    fn scan_string_source(&mut self, text: &Expr, live: &mut LiveSet) {
+        live.extend(self.stable_view_base(text).map(LiveUse::Local));
+        self.scan_live_result(text, live);
     }
 
     pub(super) fn loop_target(&self, id: LoopId, continuing: bool) -> LiveSet {

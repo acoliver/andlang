@@ -1,0 +1,38 @@
+// spec: own.excl, own.ref, stmt.ref, expr.loop, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:14
+// expect-error: E0601 at 20:14
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn before_bytes() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    ref alias = view
+    grow(mut text)
+    for b in alias.bytes() { println("{b}"); }
+}
+
+fn before_separator() {
+    var text = String.from(",")
+    const view = text.as_str()
+    ref separator = view
+    grow(mut text)
+    for piece in "a,b".split(separator) { println(piece); }
+}
+
+fn final_iteration() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    const view = text.as_str()
+    ref alias = view
+    grow(mut other)
+    for b in alias.bytes() {
+        println("{b}")
+        grow(mut text)
+        break
+    }
+    grow(mut text)
+}
+
+fn main() {}
