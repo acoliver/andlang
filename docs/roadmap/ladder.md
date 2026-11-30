@@ -309,7 +309,7 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   inheriting the final jump’s result borrow. These exits are also checked
   when the block operand produces a non-scoped result. An `if` operand
   with a borrowed result or supported early exits is checked separately
-  on each arm before joining at the condition. This includes arms that
+  on each arm, including an implicit `else`. This includes arms that
   end in another borrowed `if` result. A block
   operand can also forward a borrowed `if` result through cleanup.
   These transfers cover non-scoped results, stable references and views,

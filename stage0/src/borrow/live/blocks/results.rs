@@ -44,13 +44,13 @@ impl Analyzer<'_> {
     }
 
     fn conditional_jump_result<'b>(&self, value: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
-        let ExprKind::If(cond, then, Some(otherwise)) = &value.kind else { return None };
+        let ExprKind::If(cond, then, otherwise) = &value.kind else { return None };
         if !normal(cond) {
             return None;
         }
         let exit = ConditionalExit { prefix: &[], test: value, suffix: &[], tail: None, returns_arm: true };
         let then_arm = self.cleanup_arm(&exit, Some(then), scopes)?;
-        let else_arm = self.cleanup_arm(&exit, Some(otherwise), scopes)?;
+        let else_arm = self.cleanup_arm(&exit, otherwise.as_ref(), scopes)?;
         Some(JumpResult::Conditional { exit, cond, arms: Box::new([then_arm, else_arm]) })
     }
 }
