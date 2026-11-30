@@ -1,0 +1,43 @@
+// spec: own.excl, expr.interp, expr.order, err.panic
+// since: v0.07
+// expect-error: E0601 at 12:26
+// expect-error: E0601 at 18:34
+// expect-error: E0601 at 25:24
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+
+fn print_parts() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    println("{append(mut text)} {view.len()}")
+}
+
+fn format_parts() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const message = "{append(mut text)} {view.len():02}"
+    println(message)
+}
+
+fn panic_parts() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    panic("{append(mut text)} {view.len()}")
+}
+
+fn read_first() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    println("{view.len()} {append(mut text)}")
+}
+
+fn panicking_arm(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    if flag {
+        panic("size: {append(mut text)}")
+    }
+    println(view)
+}
+
+fn main() {}

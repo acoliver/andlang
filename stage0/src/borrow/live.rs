@@ -191,6 +191,14 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
+            ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts)
+                if parts.iter().filter_map(crate::ir::FmtPart::expr).all(|value| scalar(value.ty)) =>
+            {
+                if matches!(e.kind, ExprKind::Panic(_)) {
+                    live.clear();
+                }
+                self.scan_scalar_values(parts.iter().rev().filter_map(crate::ir::FmtPart::expr), live);
+            }
             ExprKind::Repeat(value, _) if scalar(value.ty) => {
                 // The operand runs once, even for an empty array.
                 self.scan_live_result(value, live);
