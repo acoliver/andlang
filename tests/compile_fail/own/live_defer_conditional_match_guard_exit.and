@@ -1,0 +1,30 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 13:22
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn guard_return(choose: bool, branch: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    return match choose {
+        true if if branch {
+            grow(mut text)
+            return 0;
+        } else { return 1; } => 2,
+        _ => view.len(),
+    }
+}
+
+fn unreachable_arm(choose: bool, branch: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    return match choose {
+        true if if branch { return view.len(); } else { return 0; } => { grow(mut text); 1 },
+        _ => view.len(),
+    }
+}
+
+fn main() {}

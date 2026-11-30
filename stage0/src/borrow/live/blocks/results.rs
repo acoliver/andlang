@@ -161,7 +161,6 @@ impl Analyzer<'_> {
         if let ExprKind::Block(block) = &expr.kind {
             self.jump_arm(block, scopes)
         } else {
-            cleanup_jump(expr)?;
             self.terminal_jump(expr, scopes, scopes.len())
         }
     }
