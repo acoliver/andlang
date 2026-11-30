@@ -1,0 +1,19 @@
+// spec: own.excl, expr.loop, expr.order
+// since: v0.07
+// expect-error: E0601 at 7:31
+// no-other-diagnostics
+fn input_already_borrowed() {
+    var text = String.from("a,b")
+    for piece in text.split({ text.push_str("!"); "," }) {
+        println(piece)
+    }
+}
+
+fn separator_not_yet_borrowed() {
+    var sep = String.from(",")
+    for piece in "a,b".split({ sep.push_str("!"); sep.as_str() }) {
+        println(piece)
+    }
+}
+
+fn main() {}

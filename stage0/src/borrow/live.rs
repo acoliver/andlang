@@ -15,6 +15,7 @@ enum LoopHead<'a> {
 enum LiveUse {
     Local(LocalId),
     Iterator(LoopId),
+    SplitText(LoopId),
 }
 
 type LiveSet = BTreeSet<LiveUse>;
@@ -156,7 +157,7 @@ impl Analyzer<'_> {
                 // The iterator is not live until its source is evaluated.
                 live.remove(&LiveUse::Iterator(*id));
                 if !self.reported {
-                    self.scan_iteration_source(src, live);
+                    self.scan_iteration_source(*id, src, live);
                 }
             }
             ExprKind::Break(id, value) => {
@@ -205,7 +206,7 @@ impl Analyzer<'_> {
         Some((var, origins))
     }
 
-    fn scan_iteration_source(&mut self, src: &IterSrc, live: &mut LiveSet) {
+    fn scan_iteration_source(&mut self, id: LoopId, src: &IterSrc, live: &mut LiveSet) {
         // Preparation is evaluated once, before the first iteration.
         match src {
             IterSrc::Elems(p, _) => {
@@ -218,8 +219,17 @@ impl Analyzer<'_> {
                 self.scan_live_indices(p, live);
             }
             IterSrc::Split(text, sep) => {
+                // The text has already been evaluated when the separator
+                // runs, but the separator's own borrow does not exist yet.
+                let prepared = LiveUse::SplitText(id);
+                self.prepared_split.push((id, self.value(text)));
+                live.insert(prepared);
                 self.scan_live_result(sep, live);
-                self.scan_live_result(text, live);
+                live.remove(&prepared);
+                self.prepared_split.pop();
+                if !self.reported {
+                    self.scan_live_result(text, live);
+                }
             }
             IterSrc::Chars(text)
             | IterSrc::Bytes(text)
@@ -391,6 +401,11 @@ impl Analyzer<'_> {
         let local_name = |id: LocalId| Cow::Owned(format!("`{}`", self.f.locals[id].name));
         match use_ {
             LiveUse::Local(id) => self.borrows_owner(id, owner).then(|| local_name(id)),
+            LiveUse::SplitText(id) => {
+                let (_, origins) = self.prepared_split.iter().rev().find(|(key, _)| *key == id)?;
+                (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner)))
+                    .then_some(Cow::Borrowed("the split input"))
+            }
             LiveUse::Iterator(id) => {
                 let target = self.live_loops.iter().rev().find(|target| target.id == id)?;
                 let (var, origins) = target.source.as_ref()?;
