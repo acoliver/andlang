@@ -378,7 +378,7 @@ impl Analyzer<'_> {
             joined.extend(arm_live);
         }
         *live = joined;
-        self.scan_linear_result(scrutinee, live);
+        self.scan_live_result(scrutinee, live);
     }
 
     fn scan_linear_result(&mut self, e: &Expr, live: &mut LiveSet) {
