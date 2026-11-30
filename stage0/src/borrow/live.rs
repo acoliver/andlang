@@ -224,6 +224,9 @@ impl Analyzer<'_> {
                 if let Some(place) = place_of(base).filter(|p| self.storage_root(p, false).is_some()) {
                     live.extend(self.definite_alias(&place).map(LiveUse::Local));
                     self.scan_inline_view(e, &place, live);
+                } else if let Some((_, place)) = self.direct_borrow_source(e) {
+                    // The fixed-array pointer is formed only after the bounds.
+                    self.scan_inline_view(e, &place, live);
                 } else {
                     self.scan_linear_result(e, live);
                 }
