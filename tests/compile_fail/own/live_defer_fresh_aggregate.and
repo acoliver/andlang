@@ -1,0 +1,39 @@
+// spec: own.excl, expr.block, expr.jump, expr.order, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 12:26
+// expect-error: E0601 at 23:36
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn cleanup_conflict() {
+    var first = String.from("hello")
+    var second = String.from("world")
+    const result = loop {
+        defer { grow(mut second); }
+        break (first.as_str(), [second.as_str()])
+    }
+    println(result.1[0])
+}
+
+fn member_conflict() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    const result = {
+        defer { grow(mut other); }
+        (text.as_str(), { grow(mut text); 0 }, text.as_str())
+    }
+    println(result.0)
+}
+
+fn before_capture_and_after_read() {
+    var text = String.from("hello")
+    var other = String.from("world")
+    const result = {
+        defer { grow(mut other); }
+        ({ grow(mut text); 0 }, text.as_str(), text.as_str())
+    }
+    println(result.2)
+    grow(mut text)
+}
+
+fn main() {}

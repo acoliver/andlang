@@ -7,16 +7,15 @@ enum CleanupJump {
     Loop { id: LoopId, continuing: bool },
 }
 
-enum CleanupResult<'b> {
-    Plain,
-    Stable(LocalId),
+enum ResultPart<'b> {
+    Plain(&'b Expr),
+    Stable(LocalId, &'b Expr),
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
 }
 
 struct CleanupPath<'b> {
     scopes: Vec<&'b [Stmt]>,
-    operand: Option<&'b Expr>,
-    result: CleanupResult<'b>,
+    result: Vec<ResultPart<'b>>,
     jump: CleanupJump,
 }
 
@@ -27,12 +26,14 @@ impl Analyzer<'_> {
             return;
         }
         let tail = body.tail.as_deref();
-        let cleanup = self
-            .cleanup_result(body.ty, tail)
-            .filter(|_| defers(&body.stmts).next().is_some() && falls_through(&body.stmts, tail));
+        let cleanup = if defers(&body.stmts).next().is_some() && falls_through(&body.stmts, tail) {
+            self.cleanup_result(tail)
+        } else {
+            None
+        };
         let skip_defers = cleanup.is_some();
         if let Some(result) = cleanup {
-            self.scan_result_and_cleanup(result, tail, [&body.stmts[..]], live);
+            self.scan_result_and_cleanup(result, [&body.stmts[..]], live);
         } else if let Some(tail) = tail {
             self.scan_live_result(tail, live);
         }
@@ -46,7 +47,7 @@ impl Analyzer<'_> {
         }
         // A jump unwinds inner scopes before outer ones. Backward transfer
         // reaches the outer cleanup first, then the operand and prefixes.
-        self.scan_result_and_cleanup(path.result, path.operand, path.scopes.iter().copied(), live);
+        self.scan_result_and_cleanup(path.result, path.scopes.iter().copied(), live);
         for stmts in path.scopes.into_iter().rev() {
             self.scan_statements(stmts, true, live);
         }
@@ -54,33 +55,32 @@ impl Analyzer<'_> {
 
     fn scan_result_and_cleanup<'b>(
         &mut self,
-        result: CleanupResult<'b>,
-        operand: Option<&Expr>,
+        result: Vec<ResultPart<'b>>,
         scopes: impl IntoIterator<Item = &'b [Stmt]>,
         live: &mut LiveSet,
     ) {
         let slot = self.capture_slots;
-        let capture = match &result {
-            CleanupResult::Captured { owner, .. } => {
-                self.capture_slots += 1;
-                let usage = LiveUse::CleanupResult { slot, owner: *owner };
-                live.insert(usage);
-                Some(usage)
-            }
-            CleanupResult::Stable(id) => {
-                live.insert(LiveUse::Local(*id));
-                None
-            }
-            CleanupResult::Plain => None,
-        };
+        self.capture_slots += result.len();
+        let captured = |i, owner| LiveUse::CleanupResult { slot: slot + i, owner };
+        // The complete result is live during cleanup. Each fresh borrow
+        // stops contributing when we cross its own capture in the operand.
+        live.extend(result.iter().enumerate().filter_map(|(i, part)| match part {
+            ResultPart::Captured { owner, .. } => Some(captured(i, *owner)),
+            ResultPart::Stable(id, _) => Some(LiveUse::Local(*id)),
+            ResultPart::Plain(_) => None,
+        }));
         for stmts in scopes {
             self.scan_defers(stmts, live);
         }
-        if !self.reported {
-            if let (Some(usage), CleanupResult::Captured { place, value, source, .. }) = (capture, result) {
-                self.scan_captured_value(usage, &place, value, source, live);
-            } else if let Some(operand) = operand {
-                self.scan_live_result(operand, live);
+        for (i, part) in result.into_iter().enumerate().rev() {
+            if self.reported {
+                break;
+            }
+            match part {
+                ResultPart::Captured { owner, place, value, source } => {
+                    self.scan_captured_value(captured(i, owner), &place, value, source, live);
+                }
+                ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
             }
         }
         self.capture_slots = slot;
@@ -130,23 +130,44 @@ impl Analyzer<'_> {
             ExprKind::Continue(id) => (CleanupJump::Loop { id: *id, continuing: true }, None),
             _ => return None,
         };
-        let result = self.cleanup_result(operand.map_or(Ty::Unit, |e| e.ty), operand)?;
-        (scopes.iter().any(|stmts| defers(stmts).next().is_some())
-            && scopes.iter().all(|stmts| falls_through(stmts, None))
-            && operand.is_none_or(normal))
-        .then_some(CleanupPath { scopes, operand, result, jump })
+        if !scopes.iter().any(|stmts| defers(stmts).next().is_some())
+            || !scopes.iter().all(|stmts| falls_through(stmts, None))
+            || !operand.is_none_or(normal)
+        {
+            return None;
+        }
+        let result = self.cleanup_result(operand)?;
+        Some(CleanupPath { scopes, result, jump })
     }
 
-    fn cleanup_result<'b>(&self, ty: Ty, value: Option<&'b Expr>) -> Option<CleanupResult<'b>> {
-        if !self.scoped(ty) {
-            return Some(CleanupResult::Plain);
+    fn cleanup_result<'b>(&self, value: Option<&'b Expr>) -> Option<Vec<ResultPart<'b>>> {
+        let mut parts = Vec::new();
+        if let Some(value) = value {
+            self.collect_result_parts(value, &mut parts)?;
         }
-        let value = value?;
-        if let Some(id) = self.retained_view_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_))) {
-            return Some(CleanupResult::Stable(id));
+        Some(parts)
+    }
+
+    fn collect_result_parts<'b>(&self, value: &'b Expr, parts: &mut Vec<ResultPart<'b>>) -> Option<()> {
+        if !self.scoped(value.ty) {
+            parts.push(ResultPart::Plain(value));
+        } else if let Some(id) = self.retained_view_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_))) {
+            parts.push(ResultPart::Stable(id, value));
+        } else if let Some((owner, place, value, source)) = self.direct_value_borrow(value) {
+            parts.push(ResultPart::Captured { owner, place, value, source });
+        } else {
+            // Constructors evaluate their members in written order.
+            match &value.kind {
+                ExprKind::Tuple(values) | ExprKind::Array(values) => {
+                    values.iter().try_for_each(|v| self.collect_result_parts(v, parts))?;
+                }
+                ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
+                    fields.iter().try_for_each(|(_, v)| self.collect_result_parts(v, parts))?;
+                }
+                _ => return None,
+            }
         }
-        let (owner, place, value, source) = self.direct_value_borrow(value)?;
-        Some(CleanupResult::Captured { owner, place, value, source })
+        Some(())
     }
 }
 
