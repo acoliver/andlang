@@ -1,0 +1,32 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// expect-error: E0601 at 10:19
+// expect-error: E0603 at 18:14
+// no-other-diagnostics
+fn touch(mut xs: [i64; 2]) { xs[0] = 0; }
+fn next_iteration() {
+    var xs = [1, 2]
+    for item in xs {
+        touch(mut xs)
+    }
+}
+
+fn through_view() {
+    var xs = [1, 2]
+    const view = xs[..]
+    for item in view {
+        xs = [3, 4]
+        continue
+    }
+}
+
+fn no_next_step() {
+    var xs = [1, 2]
+    for item in xs {
+        touch(mut xs)
+        break
+    }
+    touch(mut xs)
+}
+
+fn main() {}

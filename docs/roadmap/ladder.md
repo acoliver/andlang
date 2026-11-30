@@ -262,8 +262,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   short-circuit operators in those conditions and guards or as statements.
   For standalone `while`, `loop`, and direct `for` expressions it tracks
   fallthrough, `break`, and `continue` edges, plus condition exits for
-  `while`, and exhaustion and source evaluation for `for`. This does
-  not track borrows held by the iterator itself. Full live-borrow
+  `while`, and exhaustion and source evaluation for `for`. Direct
+  element iteration over a whole local also keeps its source borrowed
+  until the next step on paths that continue iterating. Full live-borrow
   checking remains planned for v0.2 ([own.staging]).
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not

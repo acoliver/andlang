@@ -7,7 +7,7 @@ use crate::ir::{BinOp, LoopId};
 enum LoopHead<'a> {
     Infinite,
     While(&'a Expr),
-    Finite { var: LocalId, index: Option<LocalId> },
+    Finite { var: LocalId, index: Option<LocalId>, retains_source: bool },
 }
 
 pub(super) struct LoopTargets {
@@ -110,13 +110,22 @@ impl Analyzer<'_> {
             ExprKind::While(id, cond, body) => self.scan_live_loop(*id, LoopHead::While(cond), body, live),
             ExprKind::Loop(id, body) => self.scan_live_loop(*id, LoopHead::Infinite, body, live),
             ExprKind::For { id, var, start, end, body, .. } => {
-                self.scan_live_loop(*id, LoopHead::Finite { var: *var, index: None }, body, live);
+                self.scan_live_loop(
+                    *id,
+                    LoopHead::Finite { var: *var, index: None, retains_source: false },
+                    body,
+                    live,
+                );
                 // Range bounds run once, in source order, before the loop.
                 self.scan_live_result(end, live);
                 self.scan_live_result(start, live);
             }
             ExprKind::ForEach { id, index, var, src, body } => {
-                self.scan_live_loop(*id, LoopHead::Finite { var: *var, index: *index }, body, live);
+                let retains_source = self.retains_iteration_source(src);
+                let kind = LoopHead::Finite { var: *var, index: *index, retains_source };
+                self.scan_live_loop(*id, kind, body, live);
+                // The iterator is not live until its source is evaluated.
+                live.remove(var);
                 if !self.reported {
                     self.scan_iteration_source(src, live);
                 }
@@ -130,6 +139,14 @@ impl Analyzer<'_> {
             ExprKind::Continue(id) => *live = self.loop_target(*id, true),
             _ => self.scan_linear_result(e, live),
         }
+    }
+
+    fn retains_iteration_source(&self, src: &IterSrc) -> bool {
+        let IterSrc::Elems(p, _) = src else { return false };
+        let Root::Local(id) = p.root else { return false };
+        // Whole local storage only: a projected or aliased source may
+        // reach other storage, including through an unsafe pointer.
+        p.path.is_empty() && !self.alias[id]
     }
 
     fn scan_iteration_source(&mut self, src: &IterSrc, live: &mut BTreeSet<LocalId>) {
@@ -211,7 +228,7 @@ impl Analyzer<'_> {
                     self.scan_live_result(cond, &mut before);
                 }
             }
-            LoopHead::Finite { var, index } => {
+            LoopHead::Finite { var, index, retains_source } => {
                 // Each iteration binds new locals; the source can also
                 // be exhausted before entering the body.
                 before.remove(&var);
@@ -219,6 +236,11 @@ impl Analyzer<'_> {
                     before.remove(&index);
                 }
                 before.extend(exit.iter().copied());
+                // Stepping the iterator uses the same storage as the
+                // element binding, even when the body never reads it.
+                if retains_source {
+                    before.insert(var);
+                }
             }
         }
         before
