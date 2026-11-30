@@ -194,6 +194,14 @@ impl Analyzer<'_> {
 
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
+            ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_)) => {
+                if let Some(place) = place_of(base).filter(|p| self.storage_root(p, false).is_some()) {
+                    live.extend(self.definite_alias(&place).map(LiveUse::Local));
+                    self.scan_inline_view(e, &place, live);
+                } else {
+                    self.scan_linear_result(e, live);
+                }
+            }
             ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts)
                 if parts
                     .iter()
@@ -275,15 +283,15 @@ impl Analyzer<'_> {
             match arg {
                 CallArg::Borrow(value) | CallArg::Take(value) => self.scan_live_result(value, live),
                 CallArg::Mut(place, _) => self.scan_live_indices(place, live),
-                CallArg::MutView(view, place, _) => self.scan_inline_mut_view(view, place, live),
+                CallArg::MutView(view, place, _) => self.scan_inline_view(view, place, live),
             }
         }
     }
 
-    fn scan_inline_mut_view(&mut self, view: &Expr, place: &Place, live: &mut LiveSet) {
+    fn scan_inline_view(&mut self, view: &Expr, place: &Place, live: &mut LiveSet) {
         let ExprKind::Slice { lo, hi, .. } = &view.kind else { unreachable!() };
         self.scan_ordered_values(hi.iter().chain(lo.iter()).map(Box::as_ref), live);
-        // The base and place share index expressions; visit them once.
+        // Walk only the place indices, not the duplicate base expression.
         self.scan_live_indices(place, live);
     }
 
