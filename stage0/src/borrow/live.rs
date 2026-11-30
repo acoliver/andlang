@@ -72,6 +72,7 @@ impl Analyzer<'_> {
                         live.insert(LiveUse::Local(root));
                     }
                 }
+                live.extend(self.stable_ref_projection(p).map(LiveUse::Local));
                 self.scan_live_indices(p, live);
             }
             // Deferred execution is not modeled yet.

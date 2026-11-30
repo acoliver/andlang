@@ -1,0 +1,22 @@
+// spec: own.excl, own.ref, stmt.ref, expr.order
+// since: v0.07
+// expect-error: E0601 at 10:35
+// no-other-diagnostics
+fn replace(mut xs: [i64; 2]) -> usize { xs = [3, 4]; 0 }
+
+fn in_index() {
+    var xs = [1, 2]
+    const source: ref [i64; 2] = xs
+    ref item = source[replace(mut xs)]
+    println("{item}")
+}
+
+fn separate_storage() {
+    var xs = [1, 2]
+    var other = [5, 6]
+    const source: ref [i64; 2] = xs
+    ref item = source[replace(mut other)]
+    println("{item}")
+}
+
+fn main() {}
