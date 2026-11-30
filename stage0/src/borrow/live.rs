@@ -226,7 +226,7 @@ impl Analyzer<'_> {
         let LoopHead::Finite { var, source: Some(src), .. } = kind else { return None };
         let origins = match src {
             IterSrc::Elems(p, _) => {
-                if self.alias[self.inline_local_root(p)?] {
+                if self.alias[self.storage_root(p, true)?] {
                     return None;
                 }
                 self.origins[var].clone()

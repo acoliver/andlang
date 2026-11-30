@@ -264,9 +264,10 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   For standalone `while`, `loop`, and direct `for` expressions it tracks
   fallthrough, `break`, and `continue` edges, plus condition exits for
   `while`, and exhaustion and source evaluation for `for`. Direct
-  element iteration over local storage (including fields and fixed-array
-  projections) and string iteration keep the source borrowed on paths
-  that reach another step, including the separator held by `split`.
+  element iteration over local storage (including fields, fixed-array
+  projections, and owned box contents) and string iteration keep the
+  source borrowed on paths that reach another step, including the
+  separator held by `split`.
   Full live-borrow checking remains planned for v0.2 ([own.staging]).
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not

@@ -1,0 +1,21 @@
+// spec: own.excl, expr.loop, mem.box
+// since: v0.07
+// expect-error: E0603 at 8:17
+// no-other-diagnostics
+fn next_step() {
+    var owner = Box.new([1, 2])
+    for item in owner {
+        owner = Box.new([3, 4])
+        continue
+    }
+}
+
+fn last_step() {
+    var owner = Box.new([1, 2])
+    for item in owner {
+        owner = Box.new([3, 4])
+        break
+    }
+}
+
+fn main() {}

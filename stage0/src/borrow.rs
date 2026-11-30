@@ -559,18 +559,20 @@ impl Analyzer<'_> {
     }
 
     fn inline_alias_root(&self, p: &Place) -> Option<LocalId> {
-        self.inline_local_root(p).filter(|&id| self.alias[id])
+        self.storage_root(p, false).filter(|&id| self.alias[id])
     }
 
     // Fields and fixed-array elements stay inside the root storage.
-    // A dereference or indexing a view can reach other storage instead.
-    fn inline_local_root(&self, p: &Place) -> Option<LocalId> {
+    // A box owns the storage behind its dereference; other pointers and
+    // views can reach unrelated storage.
+    fn storage_root(&self, p: &Place, allow_box: bool) -> Option<LocalId> {
         let Root::Local(id) = p.root else { return None };
         let mut ty = self.f.locals[id].ty;
         for projection in &p.path {
             match projection {
                 Proj::Field(_) => {}
                 Proj::Index(..) if matches!(ty, Ty::Array(_)) => {}
+                Proj::Deref if allow_box && matches!(ty, Ty::Boxed(_)) => {}
                 _ => return None,
             }
             ty = self.p.proj_ty(ty, projection);
