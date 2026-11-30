@@ -138,6 +138,16 @@ impl Analyzer<'_> {
             {
                 self.scan_scalar_args(args, live);
             }
+            ExprKind::CallValue(callee, args)
+                if matches!(callee.ty, Ty::Fn(id) if scalar_call_result(self.p.fn_types[id as usize].ret))
+                    && args.iter().all(scalar_arg) =>
+            {
+                self.scan_scalar_args(args, live);
+                // The callee expression is evaluated before the arguments.
+                if !self.reported {
+                    self.scan_live_result(callee, live);
+                }
+            }
             ExprKind::While(id, cond, body) => self.scan_live_loop(*id, LoopHead::While(cond), body, live),
             ExprKind::Loop(id, body) => self.scan_live_loop(*id, LoopHead::Infinite, body, live),
             ExprKind::For { id, var, start, end, body, .. } => {
