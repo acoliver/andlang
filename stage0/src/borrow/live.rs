@@ -134,15 +134,15 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Call(id, args) | ExprKind::GenericCall(id, _, args)
-                if scalar_call_result(self.p.fns[*id].ret) && args.iter().all(scalar_arg) =>
+                if scalar_call_result(self.p.fns[*id].ret) && args.iter().all(ordered_arg) =>
             {
-                self.scan_scalar_args(args, live);
+                self.scan_ordered_call(e, args, live);
             }
             ExprKind::CallValue(callee, args)
                 if matches!(callee.ty, Ty::Fn(id) if scalar_call_result(self.p.fn_types[id as usize].ret))
-                    && args.iter().all(scalar_arg) =>
+                    && args.iter().all(ordered_arg) =>
             {
-                self.scan_scalar_args(args, live);
+                self.scan_ordered_call(e, args, live);
                 // The callee expression is evaluated before the arguments.
                 if !self.reported {
                     self.scan_live_result(callee, live);
@@ -238,11 +238,14 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_scalar_args(&mut self, args: &[CallArg], live: &mut LiveSet) {
-        // By-value scalars do not keep the borrows used to compute them.
-        let values = args.iter().rev().map(|arg| match arg {
-            CallArg::Borrow(value) | CallArg::Take(value) => value,
-            _ => unreachable!(),
+    fn scan_ordered_call(&mut self, call: &Expr, args: &[CallArg], live: &mut LiveSet) {
+        // The mutable argument is used by the call, after all scalar
+        // arguments have been evaluated. Same-call overlap is checked separately.
+        self.check_live_mut_args(call, live);
+        let values = args.iter().rev().filter_map(|arg| match arg {
+            CallArg::Borrow(value) | CallArg::Take(value) => Some(value),
+            CallArg::Mut(..) => None,
+            CallArg::MutView(..) => unreachable!(),
         });
         self.scan_scalar_values(values, live);
     }
@@ -564,8 +567,12 @@ fn scalar(ty: Ty) -> bool {
     matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char)
 }
 
-fn scalar_arg(arg: &CallArg) -> bool {
-    matches!(arg, CallArg::Borrow(value) | CallArg::Take(value) if scalar(value.ty))
+fn ordered_arg(arg: &CallArg) -> bool {
+    match arg {
+        CallArg::Borrow(value) | CallArg::Take(value) => scalar(value.ty),
+        CallArg::Mut(place, _) => place.path.is_empty(),
+        CallArg::MutView(..) => false,
+    }
 }
 
 fn scalar_call_result(ty: Ty) -> bool {
