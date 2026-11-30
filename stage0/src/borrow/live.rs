@@ -77,6 +77,8 @@ impl Analyzer<'_> {
             live.clear();
         } else {
             self.check_live_store(p, span, live);
+            // A store through an alias still needs the borrowed place.
+            live.extend(self.definite_alias(p).map(LiveUse::Local));
             self.scan_live_indices(p, live);
         }
         if !self.reported {
@@ -291,6 +293,10 @@ impl Analyzer<'_> {
 
     fn mutable_alias_arg(&self, arg: &CallArg) -> Option<LocalId> {
         let (CallArg::Mut(place, _) | CallArg::MutView(_, place, _)) = arg else { return None };
+        self.definite_alias(place)
+    }
+
+    fn definite_alias(&self, place: &Place) -> Option<LocalId> {
         self.inline_alias_root(place).filter(|&id| self.alias_storage[id].is_some())
     }
 

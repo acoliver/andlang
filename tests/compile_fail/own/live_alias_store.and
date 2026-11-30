@@ -1,0 +1,27 @@
+// spec: own.excl, stmt.ref, stmt.assign
+// since: v0.07
+// expect-error: E0603 at 9:9
+// expect-error: E0603 at 16:10
+// no-other-diagnostics
+fn before_store() {
+    var n = 1i64
+    mut ref alias = n
+    n = 2
+    alias = 3
+}
+
+fn before_projected_store() {
+    var ns: [i64; 2] = [1, 2]
+    mut ref alias = ns
+    ns = [3, 4]
+    alias[0] += 1
+}
+
+fn after_store() {
+    var n = 1i64
+    mut ref alias = n
+    alias = 3
+    n = 2
+}
+
+fn main() {}
