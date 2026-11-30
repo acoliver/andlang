@@ -13,6 +13,12 @@ enum CleanupArm<'b> {
     Fallthrough { block: Option<&'b Block>, result: Vec<ResultPart<'b>> },
 }
 
+enum StatementEnd<'b> {
+    Result { jump: Option<CleanupJump>, operand: Option<&'b Expr> },
+    Conditional(StatementExit<'b>),
+    Nested(CleanupPath<'b>),
+}
+
 struct StatementExit<'b> {
     index: usize,
     cond: &'b Expr,
@@ -94,31 +100,25 @@ impl Analyzer<'_> {
     }
 
     fn scan_statement_exits(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
-        let (stmts, terminal, jump, operand) = block_end(body)
-            .and_then(|(prefix, end)| {
-                if let Some((jump, operand)) = cleanup_jump(end) {
-                    Some((prefix, None, Some(jump), operand))
-                } else {
-                    let exit = self.statement_exit(prefix, prefix.len(), end, true)?;
-                    Some((prefix, Some(exit), None, None))
-                }
-            })
-            .unwrap_or((&body.stmts, None, None, body.tail.as_deref()));
-        if !operand.is_none_or(normal) {
-            return None;
-        }
+        let (stmts, terminal) = self.statement_end(body);
         let exits = self.statement_exits(stmts)?;
-        if exits.len() < if jump.is_some() || terminal.is_some() { 1 } else { 2 } {
+        let ordinary_end = matches!(terminal, StatementEnd::Result { jump: None, .. });
+        if exits.len() < if ordinary_end { 2 } else { 1 } {
             return None;
         }
-        let result = self.cleanup_result(operand)?;
-        if let Some(exit) = terminal {
-            self.scan_statement_exit(exit, live);
-        } else {
-            if let Some(jump) = jump {
-                self.seed_cleanup_jump(jump, live);
+        match terminal {
+            StatementEnd::Conditional(exit) => self.scan_statement_exit(exit, live),
+            StatementEnd::Nested(path) => self.scan_cleanup_path(path, 1, live),
+            StatementEnd::Result { jump, operand } => {
+                if !operand.is_none_or(normal) {
+                    return None;
+                }
+                let result = self.cleanup_result(operand)?;
+                if let Some(jump) = jump {
+                    self.seed_cleanup_jump(jump, live);
+                }
+                self.scan_result_and_cleanup(result, [stmts], live);
             }
-            self.scan_result_and_cleanup(result, [stmts], live);
         }
         let mut end = stmts.len();
         for exit in exits.into_iter().rev() {
@@ -131,6 +131,23 @@ impl Analyzer<'_> {
         }
         self.scan_statements(&stmts[..end], true, live);
         Some(())
+    }
+
+    fn statement_end<'b>(&self, body: &'b Block) -> (&'b [Stmt], StatementEnd<'b>) {
+        if let Some((prefix, end)) = block_end(body) {
+            if let Some((jump, operand)) = cleanup_jump(end) {
+                return (prefix, StatementEnd::Result { jump: Some(jump), operand });
+            }
+            if let ExprKind::Block(nested) = &end.kind {
+                if let Some(path) = self.cleanup_path(nested, Some(prefix)) {
+                    return (prefix, StatementEnd::Nested(path));
+                }
+            }
+            if let Some(exit) = self.statement_exit(prefix, prefix.len(), end, true) {
+                return (prefix, StatementEnd::Conditional(exit));
+            }
+        }
+        (&body.stmts, StatementEnd::Result { jump: None, operand: body.tail.as_deref() })
     }
 
     fn statement_exits<'b>(&self, stmts: &'b [Stmt]) -> Option<Vec<StatementExit<'b>>> {

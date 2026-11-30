@@ -280,8 +280,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   result and defer registrations. Multiple standalone `if` statements
   can each have a supported jump and a fallthrough arm; each jump
   sees only the defers registered before that statement. The path that
-  falls through the conditionals can end in a direct jump or in an `if`
-  whose two arms take supported jumps.
+  falls through the conditionals can end in a direct jump (including
+  through unconditional trailing blocks) or in an `if` whose two arms
+  take supported jumps.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members
