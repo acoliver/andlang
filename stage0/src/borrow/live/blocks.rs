@@ -16,6 +16,8 @@ enum CleanupArm<'b> {
 
 struct MixedArm<'b> {
     prefix: &'b [Stmt],
+    suffix: &'b [Stmt],
+    tail: Option<&'b Expr>,
     cond: &'b Expr,
     then_arm: MixedBranch<'b>,
     else_arm: MixedBranch<'b>,
@@ -237,7 +239,6 @@ impl Analyzer<'_> {
     }
 
     fn conditional_exit<'b>(&self, body: &'b Block) -> Option<ConditionalExit<'b>> {
-        defers(&body.stmts).next()?;
         if let Some((prefix, test)) = block_end(body) {
             let borrowed_tail = body.tail.is_some() && self.scoped(test.ty);
             if matches!(test.kind, ExprKind::If(..)) && (borrowed_tail || !normal(test)) {
@@ -313,8 +314,8 @@ impl Analyzer<'_> {
     }
 
     fn mixed_arm<'b>(&self, block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<MixedArm<'b>> {
-        let (prefix, end) = block_end(block)?;
-        let ExprKind::If(cond, then, otherwise) = &end.kind else { return None };
+        let ConditionalExit { prefix, test, suffix, tail, .. } = self.conditional_exit(block)?;
+        let ExprKind::If(cond, then, otherwise) = &test.kind else { return None };
         if self.scoped(block.ty) || !normal(cond) || !falls_through(prefix, None) {
             return None;
         }
@@ -325,7 +326,7 @@ impl Analyzer<'_> {
         match (&then_arm, &else_arm) {
             (MixedBranch::Jump(_), MixedBranch::Jump(_))
             | (MixedBranch::Fallthrough(_), MixedBranch::Fallthrough(_)) => None,
-            _ => Some(MixedArm { prefix, cond, then_arm, else_arm }),
+            _ => Some(MixedArm { prefix, suffix, tail, cond, then_arm, else_arm }),
         }
     }
 
@@ -348,9 +349,16 @@ impl Analyzer<'_> {
     }
 
     fn scan_mixed_arm(&mut self, arm: MixedArm<'_>, live: &mut LiveSet) {
-        // The ordinary continuation runs this scope's defers. Jump leaves
-        // replace it with their destination and all their registered defers.
+        // Only paths reaching the suffix register its defers. Jump leaves
+        // replace this continuation with their own destination and cleanup.
         self.scan_defers(arm.prefix, live);
+        self.scan_defers(arm.suffix, live);
+        if !self.reported {
+            if let Some(tail) = arm.tail {
+                self.scan_live_result(tail, live);
+            }
+            self.scan_statements(arm.suffix, true, live);
+        }
         if self.reported {
             return;
         }

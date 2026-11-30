@@ -285,7 +285,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   take supported jumps. An arm can itself end in a nested `if` when both
   of its branches take supported jumps. Nested tail conditionals can
   also mix supported jumps with fallthrough without a scoped result
-  at multiple levels, including among successive standalone exits.
+  at multiple levels, including among successive standalone exits. A
+  nested standalone `if` may precede a suffix with no further early
+  exits and no scoped result. Only fallthrough registers its defers.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members
