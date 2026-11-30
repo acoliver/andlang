@@ -2,17 +2,24 @@
 
 use super::*;
 
+enum CleanupJump {
+    Return,
+    Loop { id: LoopId, continuing: bool },
+}
+
 impl Analyzer<'_> {
     pub(super) fn scan_live_block(&mut self, body: &Block, live: &mut LiveSet) {
-        let (stmts, tail, returning) = self.cleanup_prefix(body);
+        let (stmts, tail, jump) = self.cleanup_prefix(body);
         let defers = stmts.iter().filter_map(|stmt| match stmt {
             Stmt::Defer(block) => Some(block),
             _ => None,
         });
         let analyze_defers = defers.clone().next().is_some()
-            && (returning || (!self.scoped(body.ty) && falls_through(stmts, tail)));
-        if returning {
-            live.clear();
+            && (jump.is_some() || (!self.scoped(body.ty) && falls_through(stmts, tail)));
+        match jump {
+            Some(CleanupJump::Return) => live.clear(),
+            Some(CleanupJump::Loop { id, continuing }) => *live = self.loop_target(id, continuing),
+            None => {}
         }
         if analyze_defers {
             // Cleanup runs in reverse registration order. Walk it backward
@@ -37,25 +44,31 @@ impl Analyzer<'_> {
         }
     }
 
-    // A final direct return runs every defer registered in this block.
-    // Other jump edges need per-path registration tracking.
-    fn cleanup_prefix<'b>(&self, body: &'b Block) -> (&'b [Stmt], Option<&'b Expr>, bool) {
+    // A final direct jump runs every defer registered in this block.
+    // Other edges need per-path registration tracking.
+    fn cleanup_prefix<'b>(&self, body: &'b Block) -> (&'b [Stmt], Option<&'b Expr>, Option<CleanupJump>) {
         let stmts = body.stmts.as_slice();
         let tail = body.tail.as_deref();
         let (prefix, end) = match (tail, stmts.split_last()) {
             (None, Some((Stmt::Expr(end), prefix))) => (prefix, Some(end)),
             _ => (stmts, tail),
         };
-        if let Some(Expr { kind: ExprKind::Return(value), .. }) = end {
-            let operand = value.as_deref();
-            if operand.is_none_or(|e| !self.scoped(e.ty))
-                && prefix.iter().any(|s| matches!(s, Stmt::Defer(_)))
-                && falls_through(prefix, operand)
-            {
-                return (prefix, operand, true);
+        let (jump, operand) = match end.map(|e| &e.kind) {
+            Some(ExprKind::Return(value)) => (CleanupJump::Return, value.as_deref()),
+            Some(ExprKind::Break(id, value)) => {
+                (CleanupJump::Loop { id: *id, continuing: false }, value.as_deref())
             }
+            Some(ExprKind::Continue(id)) => (CleanupJump::Loop { id: *id, continuing: true }, None),
+            _ => return (stmts, tail, None),
+        };
+        if operand.is_none_or(|e| !self.scoped(e.ty))
+            && prefix.iter().any(|s| matches!(s, Stmt::Defer(_)))
+            && falls_through(prefix, operand)
+        {
+            (prefix, operand, Some(jump))
+        } else {
+            (stmts, tail, None)
         }
-        (stmts, tail, false)
     }
 }
 
