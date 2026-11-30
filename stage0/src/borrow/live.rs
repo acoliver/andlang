@@ -193,30 +193,42 @@ impl Analyzer<'_> {
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
             ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts)
-                if parts.iter().filter_map(crate::ir::FmtPart::expr).all(|value| scalar(value.ty)) =>
+                if parts
+                    .iter()
+                    .filter_map(crate::ir::FmtPart::expr)
+                    .all(|value| self.ordered_value(value)) =>
             {
                 if matches!(e.kind, ExprKind::Panic(_)) {
                     live.clear();
                 }
-                self.scan_scalar_values(parts.iter().rev().filter_map(crate::ir::FmtPart::expr), live);
+                let values = parts.iter().rev().filter_map(crate::ir::FmtPart::expr);
+                // Rendering reads the captured views after evaluating the parts.
+                live.extend(
+                    values.clone().filter_map(|value| self.retained_str_local(value)).map(LiveUse::Local),
+                );
+                self.scan_ordered_values(values, live);
             }
             ExprKind::Repeat(value, _) if scalar(value.ty) => {
                 // The operand runs once, even for an empty array.
                 self.scan_live_result(value, live);
             }
             ExprKind::Tuple(values) | ExprKind::Array(values) if values.iter().all(|v| scalar(v.ty)) => {
-                self.scan_scalar_values(values.iter().rev(), live);
+                self.scan_ordered_values(values.iter().rev(), live);
             }
             ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields)
                 if fields.iter().all(|(_, v)| scalar(v.ty)) =>
             {
-                self.scan_scalar_values(fields.iter().rev().map(|(_, v)| v), live);
+                self.scan_ordered_values(fields.iter().rev().map(|(_, v)| v), live);
             }
             _ => self.scan_linear_result(e, live),
         }
     }
 
-    fn scan_scalar_values<'e>(&mut self, reverse_values: impl Iterator<Item = &'e Expr>, live: &mut LiveSet) {
+    fn scan_ordered_values<'e>(
+        &mut self,
+        reverse_values: impl Iterator<Item = &'e Expr>,
+        live: &mut LiveSet,
+    ) {
         for value in reverse_values {
             if self.reported {
                 break;
@@ -251,14 +263,12 @@ impl Analyzer<'_> {
             CallArg::Mut(..) => None,
             CallArg::MutView(..) => unreachable!(),
         });
-        self.scan_scalar_values(values, live);
+        self.scan_ordered_values(values, live);
     }
 
     fn ordered_arg(&self, arg: &CallArg) -> bool {
         match arg {
-            CallArg::Borrow(value) | CallArg::Take(value) => {
-                scalar(value.ty) || self.retained_str_arg(arg).is_some()
-            }
+            CallArg::Borrow(value) | CallArg::Take(value) => self.ordered_value(value),
             CallArg::Mut(place, _) => place.path.is_empty(),
             CallArg::MutView(..) => false,
         }
@@ -266,6 +276,14 @@ impl Analyzer<'_> {
 
     fn retained_str_arg(&self, arg: &CallArg) -> Option<LocalId> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
+        self.retained_str_local(value)
+    }
+
+    fn ordered_value(&self, value: &Expr) -> bool {
+        scalar(value.ty) || self.retained_str_local(value).is_some()
+    }
+
+    fn retained_str_local(&self, value: &Expr) -> Option<LocalId> {
         let ExprKind::Local(id) = value.kind else { return None };
         (value.ty == Ty::Str && self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
     }

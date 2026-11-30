@@ -1,0 +1,35 @@
+// spec: own.excl, expr.interp, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:33
+// expect-error: E0601 at 18:34
+// expect-error: E0601 at 25:31
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+
+fn print_retained() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    println("{view} {append(mut text)}")
+}
+
+fn format_retained() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const message = "{append(mut text)} {view:>8}"
+    println(message)
+}
+
+fn panic_retained() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    panic("{view} {append(mut text)}")
+}
+
+fn separate_storage() {
+    var text = String.from("hello")
+    const other = String.from("world")
+    const view = other.as_str()
+    println("{view} {append(mut text)}")
+}
+
+fn main() {}
