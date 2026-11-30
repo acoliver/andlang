@@ -714,7 +714,7 @@ impl Analyzer<'_> {
         (self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
     }
 
-    fn subview_local(&self, mut view: &Expr) -> Option<LocalId> {
+    pub(super) fn subview_local(&self, mut view: &Expr) -> Option<LocalId> {
         // Each subview carries the same borrow, but its bounds still run.
         while let ExprKind::Slice { base, .. } = &view.kind {
             if matches!(base.ty, Ty::Array(_) | Ty::String) {
