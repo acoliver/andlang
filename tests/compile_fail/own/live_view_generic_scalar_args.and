@@ -1,0 +1,20 @@
+// spec: own.excl, expr.call, gen.compile
+// since: v0.07
+// expect-error: E0601 at 11:24
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+fn show[T](a: usize, b: usize) { println("{a} {b}"); }
+
+fn read_after_mutation[T]() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    show[T](append(mut text), view.len())
+}
+
+fn read_before_mutation[T]() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    show[T](view.len(), append(mut text))
+}
+
+fn main() {}

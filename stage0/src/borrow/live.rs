@@ -133,7 +133,7 @@ impl Analyzer<'_> {
                     self.scan_live_result(left, live);
                 }
             }
-            ExprKind::Call(id, args)
+            ExprKind::Call(id, args) | ExprKind::GenericCall(id, _, args)
                 if scalar_call_result(self.p.fns[*id].ret) && args.iter().all(scalar_arg) =>
             {
                 self.scan_scalar_args(args, live);
