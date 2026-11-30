@@ -269,6 +269,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   local reference or an explicit alias of inline local storage, and string
   iteration keep the source borrowed on paths that reach another step,
   including the separator held by `split`.
+  For blocks with non-scoped results and no explicit early exits,
+  liveness also follows `defer` cleanup in reverse registration order
+  after the block tail. Cleanup on jump edges is not yet tracked.
   Full live-borrow checking remains planned for v0.2 ([own.staging]).
 - The default `Hasher` is a fixed 64-bit FNV-1a, not the per-process
   randomized hash that [std.modules] describes. Iteration order does not

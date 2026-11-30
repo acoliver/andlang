@@ -1,5 +1,6 @@
 //! Last uses of immutable views in statement sequences and conditional arms.
 
+mod blocks;
 mod calls;
 mod loops;
 
@@ -44,18 +45,6 @@ impl Analyzer<'_> {
         self.scan_live_block(body, &mut BTreeSet::new());
     }
 
-    fn scan_live_block(&mut self, body: &Block, live: &mut LiveSet) {
-        if let Some(tail) = &body.tail {
-            self.scan_live_result(tail, live);
-        }
-        for stmt in body.stmts.iter().rev() {
-            if self.reported {
-                return;
-            }
-            self.scan_live_stmt(stmt, live);
-        }
-    }
-
     fn scan_live_stmt(&mut self, stmt: &Stmt, live: &mut LiveSet) {
         match stmt {
             Stmt::Expr(e) => self.scan_live_result(e, live),
@@ -76,7 +65,7 @@ impl Analyzer<'_> {
                 live.extend(self.alias_initializer_source(p).map(LiveUse::Local));
                 self.scan_live_indices(p, live);
             }
-            // Deferred execution is not modeled yet.
+            // Cleanup on an early exit is not modeled yet.
             Stmt::Defer(_) => live.clear(),
         }
     }
