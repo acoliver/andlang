@@ -17,7 +17,8 @@ enum CleanupArm<'b> {
 }
 
 struct BorrowedSequence<'b> {
-    inherited: Vec<&'b [Stmt]>,
+    scopes: Vec<&'b [Stmt]>,
+    wrapper_start: usize,
     prefix: &'b [Stmt],
     tail: &'b Expr,
     terminal: StatementExit<'b>,
@@ -371,31 +372,42 @@ impl Analyzer<'_> {
 
     fn borrowed_sequence<'b>(
         &self,
-        block: &'b Block,
+        mut block: &'b Block,
         inherited: &[&'b [Stmt]],
     ) -> Option<BorrowedSequence<'b>> {
+        let mut scopes = inherited.to_vec();
+        while let Some(Expr { kind: ExprKind::Block(nested), .. }) = block.tail.as_deref() {
+            if !self.scoped(nested.ty) || !falls_through(&block.stmts, None) {
+                return None;
+            }
+            scopes.push(block.stmts.as_slice());
+            block = nested;
+        }
         let tail = block.tail.as_deref()?;
         let ExprKind::If(cond, then, Some(otherwise)) = &tail.kind else { return None };
         if !self.scoped(tail.ty) || !normal(cond) {
             return None;
         }
         let prefix = &block.stmts[..];
-        let exits = self.statement_exits(prefix, inherited)?;
+        let exits = self.statement_exits(prefix, &scopes)?;
         if exits.is_empty() {
             return None;
         }
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
-        let then_arm = self.cleanup_arm(&exit, Some(then), inherited)?;
-        let else_arm = self.cleanup_arm(&exit, Some(otherwise), inherited)?;
+        let then_arm = self.cleanup_arm(&exit, Some(then), &scopes)?;
+        let else_arm = self.cleanup_arm(&exit, Some(otherwise), &scopes)?;
         let terminal = StatementExit { index: prefix.len(), cond, then_arm, else_arm };
-        Some(BorrowedSequence { inherited: inherited.to_vec(), prefix, tail, terminal, exits })
+        Some(BorrowedSequence { scopes, wrapper_start: inherited.len(), prefix, tail, terminal, exits })
     }
 
     fn scan_borrowed_sequence(&mut self, sequence: BorrowedSequence<'_>, live: &mut LiveSet) {
-        let BorrowedSequence { inherited, prefix, tail, terminal, exits } = sequence;
+        let BorrowedSequence { scopes, wrapper_start, prefix, tail, terminal, exits } = sequence;
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
-        self.scan_cleanup_edges(&exit, terminal.cond, terminal.then_arm, terminal.else_arm, &inherited, live);
+        self.scan_cleanup_edges(&exit, terminal.cond, terminal.then_arm, terminal.else_arm, &scopes, live);
         self.scan_exit_sequence(prefix, exits, live);
+        for wrapper in scopes[wrapper_start..].iter().rev() {
+            self.scan_statements(wrapper, true, live);
+        }
     }
 
     fn scan_cleanup_arm(
