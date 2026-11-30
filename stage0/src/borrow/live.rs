@@ -268,18 +268,23 @@ impl Analyzer<'_> {
         // The argument retains the borrows of the scoped value, whether
         // it is borrowed, copied, or moved.
         live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
-        let values = args.iter().rev().filter_map(|arg| match arg {
-            CallArg::Borrow(value) | CallArg::Take(value) => Some(value),
-            CallArg::Mut(..) => None,
-            CallArg::MutView(..) => unreachable!(),
-        });
-        self.scan_ordered_values(values, live);
+        for arg in args.iter().rev() {
+            if self.reported {
+                break;
+            }
+            match arg {
+                CallArg::Borrow(value) | CallArg::Take(value) => self.scan_live_result(value, live),
+                CallArg::Mut(place, _) => self.scan_live_indices(place, live),
+                CallArg::MutView(..) => unreachable!(),
+            }
+        }
     }
 
     fn ordered_arg(&self, arg: &CallArg) -> bool {
         match arg {
             CallArg::Borrow(value) | CallArg::Take(value) => self.ordered_value(value),
-            CallArg::Mut(place, _) => place.path.is_empty(),
+            // Inline storage keeps its address while other arguments run.
+            CallArg::Mut(place, _) => self.storage_root(place, false).is_some(),
             CallArg::MutView(..) => false,
         }
     }
