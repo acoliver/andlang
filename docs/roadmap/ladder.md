@@ -298,8 +298,9 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   in a direct jump or a conditional whose branches both jump. A tail
   `if` with trackable borrowed results is also checked per arm after
   earlier supported conditional exits, including inside a nested arm that
-  forwards its result to the enclosing block, including through
-  trailing blocks with supported early conditional exits.
+  forwards its result to the enclosing block. A chain of trailing blocks
+  can forward a borrowed `if` result through cleanup, with or without
+  supported early conditional exits.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members

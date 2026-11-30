@@ -116,6 +116,12 @@ impl Analyzer<'_> {
             return;
         }
         let tail = body.tail.as_deref();
+        if self.scoped(body.ty) && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_))) {
+            if let Some(sequence) = self.borrowed_sequence(body, &[]) {
+                self.scan_borrowed_sequence(sequence, live);
+                return;
+            }
+        }
         let cleanup = if defers(&body.stmts).next().is_some() && falls_through(&body.stmts, tail) {
             self.cleanup_result(tail)
         } else {
@@ -398,7 +404,13 @@ impl Analyzer<'_> {
         }
         let prefix = &block.stmts[..];
         let exits = self.statement_exits(prefix, &scopes)?;
-        if exits.is_empty() && wrappers.iter().all(|wrapper| wrapper.exits.is_empty()) {
+        if inherited.is_empty()
+            && !scopes.iter().any(|stmts| defers(stmts).next().is_some())
+            && defers(prefix).next().is_none()
+        {
+            return None;
+        }
+        if exits.is_empty() && wrappers.is_empty() {
             return None;
         }
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
