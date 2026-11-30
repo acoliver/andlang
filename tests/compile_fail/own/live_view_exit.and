@@ -1,0 +1,31 @@
+// spec: own.excl, err.exit, expr.order
+// since: v0.07
+// expect-error: E0601 at 11:5
+// expect-error: E0601 at 18:34
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+
+fn read_in_exit_operand() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    text.push_str("!")
+    std.process.exit(view.len() as! i32)
+}
+
+fn ordered_operand() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    std.process.exit((append(mut text) + view.len()) as! i32)
+}
+
+fn exiting_arm(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    if flag {
+        text.push_str("!")
+        std.process.exit(0)
+    }
+    println(view)
+}
+
+fn main() {}

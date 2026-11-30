@@ -97,14 +97,8 @@ impl Analyzer<'_> {
 
     fn scan_live_result(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
-            ExprKind::Return(value) => {
-                // Returning bypasses the following statements, but its
-                // operand is still evaluated on this path.
-                live.clear();
-                if let Some(value) = value {
-                    self.scan_live_result(value, live);
-                }
-            }
+            ExprKind::Return(value) => self.scan_live_terminator(value.as_deref(), live),
+            ExprKind::Exit(code) => self.scan_live_terminator(Some(code), live),
             ExprKind::Block(block) => self.scan_live_block(block, live),
             ExprKind::If(cond, then, otherwise) => {
                 self.scan_live_if(cond, then, otherwise.as_ref(), live);
@@ -184,6 +178,14 @@ impl Analyzer<'_> {
             }
             ExprKind::Continue(id) => *live = self.loop_target(*id, true),
             _ => self.scan_live_aggregate_or_linear(e, live),
+        }
+    }
+
+    fn scan_live_terminator(&mut self, operand: Option<&Expr>, live: &mut LiveSet) {
+        // Execution skips later statements, but still evaluates the operand.
+        live.clear();
+        if let Some(operand) = operand {
+            self.scan_live_result(operand, live);
         }
     }
 
