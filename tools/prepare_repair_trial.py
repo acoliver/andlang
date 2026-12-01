@@ -8,21 +8,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from check_repair_pilot import MANIFEST, ROOT, repair_prompt, scoring_files_sha256, verify_case
+from check_repair_pilot import MANIFEST, ROOT, load_unambiguous_json, repair_prompt, scoring_files_sha256, verify_case
 from summarize_repair_pilot import MAX_ROUNDS
 
 
-def unique_settings_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate settings key: {key!r}")
-        result[key] = value
-    return result
-
-
 def read_settings(path):
-    return validate_settings(json.loads(path.read_bytes(), object_pairs_hook=unique_settings_object))
+    return validate_settings(load_unambiguous_json(path.read_bytes()))
 
 
 def validate_settings(settings):

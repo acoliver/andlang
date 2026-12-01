@@ -113,7 +113,7 @@ class PrepareTrialTests(unittest.TestCase):
             '{"provider":"test","model":"fixture","revision":"synthetic",'
             '"sampling":{"temperature":0,"temperature":1}}', encoding="utf-8",
         )
-        with self.assertRaisesRegex(ValueError, "duplicate settings key: 'temperature'"):
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key: 'temperature'"):
             preparer.read_settings(settings)
 
     def test_prepare_rejects_nonfinite_sampling_before_preflight(self):
@@ -467,6 +467,17 @@ class FrozenTrialTests(unittest.TestCase):
     def test_summary_requires_outcome_for_every_frozen_case(self):
         self.write_outcomes("short", (2,))
         self.assert_tooling_error(self.summarize(), b"missing outcomes for wrong-call-argument-type")
+
+    def test_summary_rejects_ambiguous_frozen_trial_metadata(self):
+        original = self.trial.read_text(encoding="utf-8")
+        for settings, message in (
+            ('{"revision":"first","revision":"second"}', b"duplicate JSON key: 'revision'"),
+            ('{"sampling":{"temperature":NaN}}', b"JSON numbers must be finite"),
+            ('{"sampling":{"temperature":1e999}}', b"JSON numbers must be finite"),
+        ):
+            with self.subTest(settings=settings):
+                self.trial.write_text(original[:-1] + ', "settings": ' + settings + '}', encoding="utf-8")
+                self.assert_tooling_error(self.summarize(), message)
 
     def test_summary_rejects_outcomes_from_another_trial(self):
         self.record["settings"] = {"revision": "new-model"}

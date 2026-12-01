@@ -7,7 +7,9 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from check_repair_pilot import DIAGNOSTICS_SEPARATOR, MANIFEST, is_source_diagnostic, render_short_diagnostics
+from check_repair_pilot import (
+    DIAGNOSTICS_SEPARATOR, MANIFEST, is_source_diagnostic, load_unambiguous_json, render_short_diagnostics,
+)
 
 MAX_ROUNDS = 3
 
@@ -19,7 +21,10 @@ def read_trial(path):
 
 def read_trial_archive(path):
     data = path.read_bytes()
-    trial = json.loads(data)
+    try:
+        trial = load_unambiguous_json(data)
+    except ValueError as exc:
+        raise ValueError(f"{path}: invalid frozen trial JSON: {exc}") from exc
     if not isinstance(trial, dict) or trial.get("version") != 1 or trial.get("max_rounds") != MAX_ROUNDS:
         raise ValueError(f"{path}: unsupported trial version or round budget")
     case_ids = trial.get("case_ids")

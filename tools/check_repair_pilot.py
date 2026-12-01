@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -16,6 +17,25 @@ PROGRAM_NAME = "main.and"
 DIAGNOSTICS_SEPARATOR = "\nCompiler diagnostics:\n"
 ORACLE_HEADERS = {b"stdout", b"stdout-file", b"stderr", b"stderr-contains", b"exit"}
 OTHER_HEADERS = {b"spec", b"since", b"profile", b"args", b"expect-error", b"expect-warning", b"no-other-diagnostics"}
+
+
+def load_unambiguous_json(data):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON key: {key!r}")
+            result[key] = value
+        return result
+
+    def finite_number(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("JSON numbers must be finite")
+        return value
+
+    return json.loads(data, object_pairs_hook=unique_object,
+                      parse_float=finite_number, parse_constant=finite_number)
 
 
 def is_source_diagnostic(row):
