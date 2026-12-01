@@ -1,7 +1,8 @@
 // spec: own.excl, stmt.assign, expr.block, expr.loop
 // since: v0.07
-// expect-error: E0601 at 11:14
-// expect-error: E0601 at 19:14
+// expect-error: E0601 at 12:14
+// expect-error: E0601 at 20:14
+// expect-error: E0601 at 28:14
 // no-other-diagnostics
 fn grow(mut text: String) { text.push_str("!"); }
 
@@ -19,6 +20,15 @@ fn skipped_index(flag: bool) {
     grow(mut text)
     var rows = [[0, 0], [0, 0]]
     rows[{ while flag {} 0 }][view.len() % 2] = 1
+}
+
+fn skipped_statement(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    grow(mut text)
+    var rows = [0, 0]
+    rows[{ while flag {} 0 }] = 1
+    println(view)
 }
 
 fn main() {}

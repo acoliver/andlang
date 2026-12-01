@@ -41,9 +41,9 @@ fn json_retains_rhs_reads_before_a_potentially_looping_assignment_index() {
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":418,"end":428,"line":13,"column":49}}"#);
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":450,"end":460,"line":14,"column":49}}"#);
     assert!(lines[0].contains(&later_use), "{text}");
-    assert!(!lines[1].contains(r#""later_use":"#), "{text}");
+    assert!(lines[1..].iter().all(|line| !line.contains(r#""later_use":"#)), "{text}");
 }
