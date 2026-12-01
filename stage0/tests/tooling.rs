@@ -676,7 +676,7 @@ fn json_locates_reads_in_pattern_test_inputs_and_after_the_test() {
 fn json_locates_reads_in_terminator_operands() {
     let cases = [
         ("live_view_terminator_input", 2, [(335, 345, 12, 14), (479, 497, 19, 24)].as_slice()),
-        ("live_view_unconditional_loop", 3, [(299, 309, 10, 38)].as_slice()),
+        ("live_view_unconditional_loop", 3, [(313, 323, 10, 40)].as_slice()),
     ];
     for (fixture, count, spans) in cases {
         let path = format!("tests/compile_fail/own/{fixture}.and");

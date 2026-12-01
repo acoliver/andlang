@@ -1,4 +1,4 @@
-// spec: own.excl, expr.loop, expr.jump
+// spec: own.excl, expr.loop, expr.jump, expr.block
 // since: v0.07
 // expect-error: E0601 at 10:12
 // expect-error: E0601 at 19:9
@@ -7,7 +7,7 @@
 fn break_operand() {
     var text = String.from("hello")
     const view = text.as_str()
-    loop { text.push_str("!"); break view.len(); };
+    loop { text.push_str("!"); { break view.len(); } };
 }
 
 fn next_iteration() {
