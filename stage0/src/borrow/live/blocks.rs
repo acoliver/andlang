@@ -684,11 +684,13 @@ impl Analyzer<'_> {
 
     fn element_input_uses(&self, place: &Place, source: Option<Span>) -> Vec<(LiveSet, Span)> {
         let mut uses = Vec::new();
-        if !self.collect_ordered_input_uses(place_indices(place), &mut uses) {
-            return Vec::new();
-        }
+        let indices_finish = self.collect_ordered_input_uses(place_indices(place), &mut uses);
         if self.storage_root(place, false).is_none() {
             uses.clear();
+        }
+        // Earlier inline index reads remain valid even if the source is never formed.
+        if !indices_finish {
+            return uses;
         }
         if let Some(span) = source {
             let reads = self.element_source_reads(place).map(LiveUse::Local).collect();
