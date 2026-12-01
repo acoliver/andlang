@@ -10,6 +10,21 @@ pub enum Severity {
     Warning,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum BorrowOperation {
+    Move,
+    Assign,
+    MutableArgument,
+}
+
+#[derive(Clone, Debug)]
+pub struct BorrowConflict {
+    pub operation: BorrowOperation,
+    pub owner: String,
+    pub live_borrow: String,
+    pub binding: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
     pub severity: Severity,
@@ -17,15 +32,30 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     pub help: Option<String>,
+    pub borrow: Option<BorrowConflict>,
 }
 
 impl Diagnostic {
     pub fn error(code: &'static str, span: Span, message: impl Into<String>) -> Self {
-        Diagnostic { severity: Severity::Error, code, message: message.into(), span, help: None }
+        Diagnostic {
+            severity: Severity::Error,
+            code,
+            message: message.into(),
+            span,
+            help: None,
+            borrow: None,
+        }
     }
 
     pub fn warning(code: &'static str, span: Span, message: impl Into<String>) -> Self {
-        Diagnostic { severity: Severity::Warning, code, message: message.into(), span, help: None }
+        Diagnostic {
+            severity: Severity::Warning,
+            code,
+            message: message.into(),
+            span,
+            help: None,
+            borrow: None,
+        }
     }
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
@@ -82,6 +112,7 @@ pub fn render(d: &Diagnostic, file: &SourceFile, format: Format) -> String {
                 d.help.as_deref(),
                 &file.display_path,
                 Some((d.span, line, col)),
+                d.borrow.as_ref(),
             );
         }
         Format::Short => {
@@ -114,7 +145,7 @@ pub fn render(d: &Diagnostic, file: &SourceFile, format: Format) -> String {
 /// Driver failures have a path but no source span.
 pub fn render_driver_error(code: &str, message: &str, path: &str, format: Format) -> String {
     match format {
-        Format::Json => render_json("error", code, message, None, path, None),
+        Format::Json => render_json("error", code, message, None, path, None, None),
         Format::Human | Format::Short => format!("error[{}]: {}\n", code, message),
     }
 }
@@ -126,6 +157,7 @@ fn render_json(
     help: Option<&str>,
     path: &str,
     span: Option<(Span, u32, u32)>,
+    borrow: Option<&BorrowConflict>,
 ) -> String {
     let mut out = String::from(r#"{"version":1,"severity":"#);
     json_string(&mut out, severity);
@@ -148,8 +180,32 @@ fn render_json(
     } else {
         out.push_str("null");
     }
+    if let Some(borrow) = borrow {
+        json_borrow(&mut out, borrow);
+    }
     out.push_str("}\n");
     out
+}
+
+fn json_borrow(out: &mut String, borrow: &BorrowConflict) {
+    let operation = match borrow.operation {
+        BorrowOperation::Move => "move",
+        BorrowOperation::Assign => "assign",
+        BorrowOperation::MutableArgument => "mutable_argument",
+    };
+    out.push_str(r#","borrow":{"rule":"own.excl","operation":"#);
+    json_string(out, operation);
+    out.push_str(r#","owner":"#);
+    json_string(out, &borrow.owner);
+    out.push_str(r#","live_borrow":"#);
+    json_string(out, &borrow.live_borrow);
+    out.push_str(r#","binding":"#);
+    if let Some(binding) = &borrow.binding {
+        json_string(out, binding);
+    } else {
+        out.push_str("null");
+    }
+    out.push('}');
 }
 
 fn json_string(out: &mut String, text: &str) {

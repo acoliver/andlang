@@ -2,6 +2,7 @@
 
 mod blocks;
 mod calls;
+mod diagnostic;
 mod loops;
 
 use super::*;
@@ -822,12 +823,6 @@ impl Analyzer<'_> {
         linear
     }
 
-    fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(&str, Cow<'_, str>)> {
-        let owner = self.whole_owner(p)?;
-        let borrower = live.iter().find_map(|&use_| self.borrower_name(use_, owner))?;
-        Some((&self.f.locals[owner].name, borrower))
-    }
-
     fn borrower_name(&self, use_: LiveUse, owner: LocalId) -> Option<Cow<'_, str>> {
         let local_name = |id: LocalId| Cow::Owned(format!("`{}`", self.f.locals[id].name));
         match use_ {
@@ -875,54 +870,6 @@ impl Analyzer<'_> {
                 } else {
                     Cow::Borrowed("the iterator")
                 })
-            }
-        }
-    }
-
-    fn check_live_expr(&mut self, e: &Expr, live: &LiveSet) {
-        if self.reported || live.is_empty() {
-            return;
-        }
-        if let ExprKind::Move(p) | ExprKind::Take(p) = &e.kind {
-            if let Some((owner, view)) = self.live_borrow_of(p, live) {
-                self.error(
-                    "E0603",
-                    e.loc.span,
-                    format!("cannot move `{owner}` while {view} still borrows it"),
-                    "use the view for the last time before moving its owner",
-                );
-                return;
-            }
-        }
-        e.for_each_child(&mut |child| self.check_live_expr(child, live));
-        if !self.reported {
-            self.check_live_mut_args(e, live);
-        }
-    }
-
-    fn check_live_store(&mut self, p: &Place, span: Span, live: &LiveSet) {
-        if let Some((owner, view)) = self.live_borrow_of(p, live) {
-            self.error(
-                "E0603",
-                span,
-                format!("cannot assign to `{owner}` while {view} still borrows it"),
-                "use the view for the last time before assigning to its owner",
-            );
-        }
-    }
-
-    fn check_live_mut_args(&mut self, e: &Expr, live: &LiveSet) {
-        let Some(args) = call_args(e) else { return };
-        for arg in args {
-            let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
-            if let Some((owner, view)) = self.live_borrow_of(p, live) {
-                self.error(
-                    "E0601",
-                    loc.span,
-                    format!("`{owner}` is passed as `mut` while {view} still borrows it"),
-                    "use the view for the last time before the mutable call",
-                );
-                return;
             }
         }
     }

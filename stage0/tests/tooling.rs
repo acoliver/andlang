@@ -131,3 +131,26 @@ fn json_driver_error_has_no_span_and_timings_do_not_mix_with_json() {
     assert_eq!(conflict.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&conflict.stderr).contains("cannot combine"));
 }
+
+#[test]
+fn json_explains_the_live_borrow_selected_by_the_checker() {
+    for (path, evidence) in [
+        (
+            "tests/compile_fail/own/live_defer_match_guard_registrations.and",
+            r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"`view`","binding":"view"}"#,
+        ),
+        (
+            "tests/compile_fail/own/live_defer_match_jump_operand.and",
+            r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"the outgoing result","binding":null}"#,
+        ),
+    ] {
+        let out = cli(&["check", "--format=json", path]);
+        assert_eq!(out.status.code(), Some(1));
+        let text = std::str::from_utf8(&out.stderr).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.contains(r#""code":"E0601""#), "{text}");
+        assert!(text.contains(evidence), "{text}");
+        let short = cli(&["check", "--error-format=short", path]);
+        assert!(!std::str::from_utf8(&short.stderr).unwrap().contains(evidence));
+    }
+}

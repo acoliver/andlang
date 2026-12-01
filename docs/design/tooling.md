@@ -65,6 +65,16 @@ if there are no diagnostics. Version 1 fields:
 | `path` | Display path, not canonicalized; library diagnostics use their `std/…` path |
 | `span` | `start` and `end` are zero-based UTF-8 byte offsets in a half-open range (after any stripped BOM); `line` and `column` locate its start, one-based with Unicode scalar columns. For invalid UTF-8 the range points to the first invalid byte. Driver errors with no source location use `null`. |
 
+Live-borrow conflicts can add a `borrow` object. It contains the spec
+`rule` (`own.excl`), `operation` (`move`, `assign`, or `mutable_argument`),
+`owner` name, a display label `live_borrow`, and `binding` (the selected
+local's name, or `null` for an implicit borrow such as an outgoing result).
+The primary `span` marks the conflicting operation. This evidence comes
+from the live-borrow checker, not from parsing diagnostic text. It does
+not yet report the borrow's creation site or the later use that keeps it
+live; names are not unique symbol identifiers. Other diagnostics may omit
+this object, including other diagnostics with the same error code.
+
 Generated derive diagnostics use their remapped user location. Consumers
 should key on version, severity, code and span rather than message wording
 or JSON key order. Stage0 does not emit secondary spans or machine-applicable

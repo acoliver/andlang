@@ -120,10 +120,14 @@ impl Analyzer<'_> {
     }
 
     fn error(&mut self, code: &'static str, span: Span, msg: String, help: &str) {
+        self.report_error(Diagnostic::error(code, span, msg).with_help(help));
+    }
+
+    fn report_error(&mut self, diagnostic: Diagnostic) {
         // One report per function: later ones are usually consequences.
         if self.report && !self.reported {
             self.reported = true;
-            self.diags.push(Diagnostic::error(code, span, msg).with_help(help));
+            self.diags.push(diagnostic);
         }
     }
 

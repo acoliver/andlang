@@ -1,0 +1,89 @@
+//! Explain the conflict selected by the live-borrow check.
+
+use super::*;
+use crate::diag::{BorrowConflict, BorrowOperation};
+
+impl Analyzer<'_> {
+    fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
+        let owner = self.whole_owner(p)?;
+        live.iter()
+            .find_map(|&use_| self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned())))
+    }
+
+    fn report_live_conflict(
+        &mut self,
+        conflict: (LocalId, LiveUse, String),
+        operation: BorrowOperation,
+        code: &'static str,
+        span: Span,
+        help: &str,
+    ) {
+        let (owner, use_, view) = conflict;
+        let owner = self.f.locals[owner].name.clone();
+        let binding = match use_ {
+            LiveUse::Local(id) => Some(self.f.locals[id].name.clone()),
+            _ => None,
+        };
+        let msg = match operation {
+            BorrowOperation::Move => format!("cannot move `{owner}` while {view} still borrows it"),
+            BorrowOperation::Assign => format!("cannot assign to `{owner}` while {view} still borrows it"),
+            BorrowOperation::MutableArgument => {
+                format!("`{owner}` is passed as `mut` while {view} still borrows it")
+            }
+        };
+        let mut diagnostic = Diagnostic::error(code, span, msg).with_help(help);
+        diagnostic.borrow = Some(BorrowConflict { operation, owner, live_borrow: view, binding });
+        self.report_error(diagnostic);
+    }
+
+    pub(super) fn check_live_expr(&mut self, e: &Expr, live: &LiveSet) {
+        if self.reported || live.is_empty() {
+            return;
+        }
+        if let ExprKind::Move(p) | ExprKind::Take(p) = &e.kind {
+            if let Some(conflict) = self.live_borrow_of(p, live) {
+                self.report_live_conflict(
+                    conflict,
+                    BorrowOperation::Move,
+                    "E0603",
+                    e.loc.span,
+                    "use the view for the last time before moving its owner",
+                );
+                return;
+            }
+        }
+        e.for_each_child(&mut |child| self.check_live_expr(child, live));
+        if !self.reported {
+            self.check_live_mut_args(e, live);
+        }
+    }
+
+    pub(super) fn check_live_store(&mut self, p: &Place, span: Span, live: &LiveSet) {
+        if let Some(conflict) = self.live_borrow_of(p, live) {
+            self.report_live_conflict(
+                conflict,
+                BorrowOperation::Assign,
+                "E0603",
+                span,
+                "use the view for the last time before assigning to its owner",
+            );
+        }
+    }
+
+    pub(super) fn check_live_mut_args(&mut self, e: &Expr, live: &LiveSet) {
+        let Some(args) = call_args(e) else { return };
+        for arg in args {
+            let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
+            if let Some(conflict) = self.live_borrow_of(p, live) {
+                self.report_live_conflict(
+                    conflict,
+                    BorrowOperation::MutableArgument,
+                    "E0601",
+                    loc.span,
+                    "use the view for the last time before the mutable call",
+                );
+                return;
+            }
+        }
+    }
+}
