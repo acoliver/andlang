@@ -625,7 +625,7 @@ impl Analyzer<'_> {
                     self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span))
                 }
                 Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
-                    if self.report && matches!(place.root, Root::Local(_)) && place.path.is_empty() =>
+                    if self.report && self.linear_assignment_target(place) =>
                 {
                     self.linear_local_reads(value).map(|reads| (reads, value.loc.span))
                 }
@@ -644,6 +644,17 @@ impl Analyzer<'_> {
             }
         }
         self.pending_view_uses.truncate(use_depth);
+    }
+
+    fn linear_assignment_target(&self, place: &Place) -> bool {
+        // Inline fields and array elements stay in local storage. A target
+        // index can still branch or jump even when the RHS is straight-line.
+        if self.storage_root(place, false).is_none() {
+            return false;
+        }
+        let mut linear = true;
+        place.for_each_index(&mut |index| linear = linear && self.linear_local_reads(index).is_some());
+        linear
     }
 
     fn linear_local_reads(&self, expr: &Expr) -> Option<LiveSet> {
