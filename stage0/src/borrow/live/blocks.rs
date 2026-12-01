@@ -263,6 +263,15 @@ impl Analyzer<'_> {
             if body.tail.is_some() && self.scoped(end.ty) && matches!(end.kind, ExprKind::If(..)) {
                 return (prefix, StatementEnd::BorrowedTail(end));
             }
+            // A discarded non-borrowed value can share tail lowering: it adds
+            // no result borrow to the cleanup edges.
+            if body.tail.is_none()
+                && matches!(end.kind, ExprKind::Match { .. })
+                && !self.scoped(end.ty)
+                && !normal(end)
+            {
+                return (prefix, StatementEnd::Result { jump: None, operand: Some(end) });
+            }
         }
         (&body.stmts, StatementEnd::Result { jump: None, operand: body.tail.as_deref() })
     }
