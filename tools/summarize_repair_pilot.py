@@ -325,14 +325,15 @@ def main():
         )
         if excluded != short_excluded:
             raise ValueError("paired outcome files must declare identical exclusions and reasons")
-        if codes is not None and excluded:
-            codes = {case: code for case, code in codes.items() if case not in excluded}
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
-    summary = summarize(structured, short, codes)
+    included_codes = None if codes is None else {case: codes[case] for case in structured}
+    summary = summarize(structured, short, included_codes)
     summary["outcome_files_sha256"] = {"json": json_hash, "short": short_hash}
     if excluded:
         summary["excluded_cases"] = dict(sorted(excluded.items()))
+        if codes is not None:
+            summary["excluded_seed_error_counts"] = dict(sorted(Counter(codes[case] for case in excluded).items()))
     if args.trial is not None:
         summary["trial_sha256"] = trial_hash
     else:
