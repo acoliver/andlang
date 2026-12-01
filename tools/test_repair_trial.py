@@ -43,6 +43,18 @@ class OracleRedactionTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_manifest_rejects_lone_surrogates_in_public_fields(self):
+        valid = {"id": "café", "requirement": "Preserve the output 🔍"}
+        self.assertEqual(pilot.load_cases(json.dumps([valid])), [valid])
+        for field, message in (
+            ("id", "repair case ID must be valid UTF-8 text"),
+            ("requirement", "café: requirement must be valid UTF-8 text"),
+        ):
+            with self.subTest(field=field):
+                data = json.dumps([{**valid, field: "\ud800"}]).encode("utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    pilot.load_cases(data)
+
     def test_manifest_requires_utf8(self):
         text = '[{"id":"fixture","requirement":"Preserve café"}]'
         self.assertEqual(pilot.load_cases(text.encode("utf-8")), json.loads(text))

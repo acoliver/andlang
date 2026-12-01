@@ -70,12 +70,20 @@ def load_cases(data):
     for case in cases:
         if not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"].strip():
             raise ValueError("each repair case must have a nonempty string ID")
+        try:
+            case["id"].encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("repair case ID must be valid UTF-8 text") from exc
         if case["id"] in ids:
             raise ValueError(f"duplicate repair case ID: {case['id']!r}")
         if "requirement" in case:
             requirement = case["requirement"]
             if not isinstance(requirement, str) or not requirement.strip():
                 raise ValueError(f"{case['id']}: requirement must be a nonempty string when supplied")
+            try:
+                requirement.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ValueError(f"{case['id']}: requirement must be valid UTF-8 text") from exc
         ids.add(case["id"])
     return cases
 
