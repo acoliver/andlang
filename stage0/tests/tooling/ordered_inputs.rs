@@ -88,6 +88,7 @@ fn json_locates_ordered_reads_only_before_a_potentially_looping_operand() {
         ("string_slice", 402, 416, 13, 26),
         ("array_slice", 436, 450, 14, 26),
         ("array_index", 435, 445, 14, 38),
+        ("boxed_index", 502, 512, 15, 41),
         ("temporary_array_index", 354, 369, 12, 19),
     ] {
         let path = format!("tests/compile_fail/own/live_view_{fixture}_prefix.and");

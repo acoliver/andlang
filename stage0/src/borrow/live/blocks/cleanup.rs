@@ -163,8 +163,9 @@ impl Analyzer<'_> {
             }
             ExprKind::Index(base, index) if self.plain_array_read(base, input.ty) => {
                 if let Some(place) = place_of(input) {
-                    // For an inline place, only its index expressions are evaluated before the load.
-                    self.storage_root(&place, false).is_some()
+                    // Collect the indices of owned storage without treating the base as a value read.
+                    (self.storage_root(&place, false).is_some()
+                        || (scalar(input.ty) && self.owned_projection(&place)))
                         && self.collect_ordered_input_uses(place_indices(&place), uses)
                 } else {
                     // A temporary array must be evaluated before its index.
