@@ -27,12 +27,16 @@ def run_program(compiler, directory, *args):
     )
 
 
+class BehaviorMismatch(ValueError):
+    """A candidate ran but did not match the case oracle."""
+
+
 def check_behavior(compiler, case, directory):
     result = run_program(compiler, directory, "run")
     expected = (case["exit"], case["stdout"].encode("utf-8"), b"")
     actual = (result.returncode, result.stdout, result.stderr)
     if actual != expected:
-        raise ValueError(f"expected behavior {expected!r}, got {actual!r}")
+        raise BehaviorMismatch(f"expected behavior {expected!r}, got {actual!r}")
 
 
 def verify_case(compiler, case, directory):

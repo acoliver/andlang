@@ -119,5 +119,52 @@ class FrozenTrialTests(unittest.TestCase):
                 self.record[key] = expected
 
 
+class RetryFeedbackTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.compiler = self.root / "compiler"
+        self.candidate = self.root / "candidate.and"
+        self.candidate.write_text("candidate", encoding="utf-8")
+
+    def score(self, script, *flags):
+        self.compiler.write_text("#!/bin/sh\n" + script, encoding="utf-8")
+        self.compiler.chmod(0o700)
+        return subprocess.run(
+            [sys.executable, TOOLS / "score_repair_pilot.py", "--stage0", self.compiler,
+             *flags, "unknown-print-function", self.candidate],
+            capture_output=True,
+        )
+
+    def test_retry_feedback_uses_only_the_selected_compiler_diagnostics(self):
+        script = 'test "$1" = check || exit 9\nprintf "%s\\n" "$2" >&2\nexit 1\n'
+        for arm in ("json", "short"):
+            with self.subTest(arm=arm):
+                result = self.score(script, "--retry-feedback", arm)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (1, f"--error-format={arm}\n".encode(), b""))
+
+    def test_retry_feedback_hides_behavior_details_in_both_arms(self):
+        script = 'if [ "$1" = run ]; then echo private-actual-output; echo private-stderr >&2; exit 3; fi\n'
+        feedback = b"The candidate passed the compiler check but did not preserve the required behavior.\n"
+        for arm in ("json", "short"):
+            with self.subTest(arm=arm):
+                result = self.score(script, "--retry-feedback", arm)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, feedback, b""))
+        result = self.score(script)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"expected behavior", result.stderr)
+
+    def test_retry_feedback_success_is_silent(self):
+        result = self.score('if [ "$1" = run ]; then echo "Hello, world!"; fi\n', "--retry-feedback", "json")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+
+    def test_retry_feedback_tooling_failure_is_not_forwarded(self):
+        result = self.score('echo private-tooling-error >&2\nexit 9\n', "--retry-feedback", "short")
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"compiler exited 9", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

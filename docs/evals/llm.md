@@ -167,6 +167,15 @@ unchanged, using `main.and` as the filename, and exits 0 if `check` passed,
 is not a repair success; the reviewed candidate must still pass the
 behavior check. Do not pass the scorer's expected-output details to the model.
 
+For trusted, reviewed source, `--retry-feedback json` or
+`--retry-feedback short` combines checking and scoring. On exit 1, send
+only stdout back to the model: it contains either the assigned compiler
+diagnostics or a fixed notice that the behavior check failed. The notice
+is identical across arms and includes no actual or expected output or
+exit status. Exit 0 means both checks passed and produces no feedback.
+Exit 2 is a tooling error; do not forward it. Unlike `--check-only`, this
+mode executes candidates that pass the compiler check and is not a sandbox.
+
 For a single paired trial of the full pilot, record one JSONL outcome per
 case in each arm, for example `{"id":"nonexhaustive-range-match","first_pass_round":2}`.
 Record the first round that passed both checks (1–3), or `null` if a case

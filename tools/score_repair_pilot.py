@@ -9,16 +9,21 @@ import sys
 import tempfile
 from pathlib import Path
 
-from check_repair_pilot import MANIFEST, PROGRAM_NAME, check_behavior, run_program
+from check_repair_pilot import MANIFEST, PROGRAM_NAME, BehaviorMismatch, check_behavior, run_program
 from summarize_repair_pilot import read_trial
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage0", type=Path, required=True, help="built andlang executable")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--check-only", choices=("json", "short"),
         help="write compiler feedback to stdout without executing the candidate",
+    )
+    mode.add_argument(
+        "--retry-feedback", choices=("json", "short"),
+        help="score reviewed source and write only model-facing retry feedback to stdout",
     )
     parser.add_argument("--trial", type=Path, help="verify inputs against a frozen trial.json")
     parser.add_argument("case", help="case ID from the pilot manifest")
@@ -46,7 +51,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="andlang-repair-score-") as work:
             directory = Path(work)
             (directory / PROGRAM_NAME).write_bytes(source)
-            format_name = args.check_only or "json"
+            format_name = args.check_only or args.retry_feedback or "json"
             checked = run_program(compiler, directory, "check", f"--error-format={format_name}")
             if checked.returncode not in (0, 1):
                 parser.exit(2, f"{args.case}: compiler exited {checked.returncode}: {checked.stderr!r}\n")
@@ -54,12 +59,20 @@ def main():
                 sys.stdout.buffer.write(checked.stderr)
                 return checked.returncode
             if checked.returncode != 0:
+                if args.retry_feedback:
+                    sys.stdout.buffer.write(checked.stderr)
+                    return 1
                 parser.exit(1, f"{args.case}: candidate check failed: {checked.stderr!r}\n")
             check_behavior(compiler, cases[args.case], directory)
     except (OSError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"{args.case}: could not score candidate: {exc}\n")
-    except ValueError as exc:
+    except BehaviorMismatch as exc:
+        if args.retry_feedback:
+            print("The candidate passed the compiler check but did not preserve the required behavior.")
+            return 1
         parser.exit(1, f"{args.case}: {exc}\n")
+    if args.retry_feedback:
+        return 0
     print(f"{args.case}: candidate passed check and behavior")
 
 
