@@ -111,13 +111,10 @@ impl Analyzer<'_> {
                 self.collect_entry_input_uses(operand, uses)
             }
             ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) if scalar_call_result(input.ty) => {
-                // Stop at arguments whose evaluation or retained borrow we do not model here.
-                args.iter().all(|arg| match arg {
-                    CallArg::Borrow(value) | CallArg::Take(value) if scalar(value.ty) => {
-                        self.collect_entry_input_uses(value, uses)
-                    }
-                    _ => false,
-                })
+                self.collect_scalar_call_args(args, uses)
+            }
+            ExprKind::CallValue(callee, args) if scalar_call_result(input.ty) => {
+                self.collect_entry_input_uses(callee, uses) && self.collect_scalar_call_args(args, uses)
             }
             ExprKind::Repeat(value, _) => {
                 // Even a zero-length array evaluates its operand once.
@@ -137,6 +134,16 @@ impl Analyzer<'_> {
             }
             _ => false,
         }
+    }
+
+    fn collect_scalar_call_args(&self, args: &[CallArg], uses: &mut Vec<(LiveSet, Span)>) -> bool {
+        // Stop at arguments whose evaluation or retained borrow we do not model here.
+        args.iter().all(|arg| match arg {
+            CallArg::Borrow(value) | CallArg::Take(value) if scalar(value.ty) => {
+                self.collect_entry_input_uses(value, uses)
+            }
+            _ => false,
+        })
     }
 
     fn collect_test_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) {
