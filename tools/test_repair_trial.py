@@ -147,6 +147,37 @@ class SeedPreflightTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid JSON source diagnostic"):
                     pilot.verify_case("fixture-compiler", case, root / "preflight")
 
+    def test_preflight_rejects_staged_source_rewrites_in_each_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"original")
+            span = {"start": 0, "end": 1, "line": 1, "column": 1}
+            case = {"id": "fixture", "source": "fixture.and", "original": "original", "seed": "broken",
+                    "exit": 0, "stdout": "", "error": {"code": "E0601", "span": span}}
+            row = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
+                   "span": span, "message": "fixture error"}
+            results = [subprocess.CompletedProcess([], 0),
+                       subprocess.CompletedProcess([], 1, stderr=json.dumps(row).encode() + b"\n"),
+                       subprocess.CompletedProcess([], 1, stderr=pilot.render_short_diagnostics([row]).encode())]
+            for index, label in enumerate(("known-good check", "JSON seed check", "short seed check")):
+                checks = iter(enumerate(results))
+
+                def check(_compiler, directory, *_):
+                    step, result = next(checks)
+                    if step == index:
+                        (directory / pilot.PROGRAM_NAME).write_bytes(b"changed")
+                    return result
+
+                with (
+                    self.subTest(check=label), patch.object(pilot, "ROOT", root),
+                    patch.object(pilot, "run_program", side_effect=check) as run,
+                    patch.object(pilot, "run_behavior") as behavior,
+                ):
+                    with self.assertRaisesRegex(ValueError, f"staged source changed during {label}"):
+                        pilot.verify_case("fixture-compiler", case, root / str(index))
+                    self.assertEqual(run.call_count, index + 1)
+                    self.assertEqual(behavior.call_count, int(index > 0))
+
     def test_preflight_rejects_fixture_drift_after_diagnostic_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

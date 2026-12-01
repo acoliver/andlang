@@ -309,8 +309,14 @@ def verify_case(compiler, case, directory):
     directory.mkdir()
     program = directory / PROGRAM_NAME
 
+    def check_staged_source(expected, option, label):
+        checked = run_program(compiler, directory, "check", option)
+        if program.read_bytes() != expected:
+            raise ValueError(f"staged source changed during {label}")
+        return checked
+
     program.write_bytes(source)
-    checked = run_program(compiler, directory, "check", "--format=json")
+    checked = check_staged_source(source, "--format=json", "known-good check")
     if checked.returncode != 0:
         raise ValueError(f"known-good check failed: {checked.stderr!r}")
     known_good = read_source_diagnostics(checked.stderr, "known-good check")
@@ -319,7 +325,7 @@ def verify_case(compiler, case, directory):
     run_behavior(compiler, oracle, directory)
 
     program.write_bytes(seeded_source)
-    broken = run_program(compiler, directory, "check", "--format=json")
+    broken = check_staged_source(seeded_source, "--format=json", "JSON seed check")
     if broken.returncode != 1:
         raise ValueError(f"seed check exited {broken.returncode}, expected 1")
     diagnostics = read_source_diagnostics(broken.stderr, "seed check")
@@ -341,7 +347,7 @@ def verify_case(compiler, case, directory):
         if actual_value != expected_value:
             raise ValueError(f"borrow {key}: expected {expected_value!r}, got {actual_value!r}")
 
-    short = run_program(compiler, directory, "check", "--error-format=short")
+    short = check_staged_source(seeded_source, "--error-format=short", "short seed check")
     short_diagnostics = short.stderr.decode("utf-8")
     if short.returncode != 1:
         raise ValueError(f"short seed check exited {short.returncode}, expected 1")
