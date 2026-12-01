@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -15,6 +16,20 @@ PROGRAM_NAME = "main.and"
 DIAGNOSTICS_SEPARATOR = "\nCompiler diagnostics:\n"
 ORACLE_HEADERS = {b"stdout", b"stdout-file", b"stderr", b"stderr-contains", b"exit"}
 OTHER_HEADERS = {b"spec", b"since", b"profile", b"args", b"expect-error", b"expect-warning", b"no-other-diagnostics"}
+
+
+def is_source_diagnostic(row):
+    if not isinstance(row, dict) or row.get("version") != 1 or row.get("path") != PROGRAM_NAME:
+        return False
+    prefix = {"error": "E", "warning": "W"}
+    severity, code, span, message = (row.get(key) for key in ("severity", "code", "span", "message"))
+    return (
+        isinstance(severity, str) and severity in prefix
+        and isinstance(code, str) and re.fullmatch(prefix[severity] + r"[0-9]{4}", code) is not None
+        and isinstance(span, dict)
+        and all(type(span.get(key)) is int and span[key] > 0 for key in ("line", "column"))
+        and isinstance(message, str) and bool(message.strip())
+    )
 
 
 def scoring_files_sha256():
@@ -108,7 +123,9 @@ def verify_case(compiler, case, directory):
     if broken.returncode != 1:
         raise ValueError(f"seed check exited {broken.returncode}, expected 1")
     diagnostics = [json.loads(line) for line in broken.stderr.splitlines()]
-    errors = [diag for diag in diagnostics if diag.get("severity") == "error"]
+    if not all(is_source_diagnostic(diag) for diag in diagnostics):
+        raise ValueError("seed check returned an invalid JSON source diagnostic")
+    errors = [diag for diag in diagnostics if diag["severity"] == "error"]
     expected_error = case["error"]
     if len(errors) != 1 or any(errors[0].get(key) != value for key, value in expected_error.items()):
         raise ValueError(f"seed diagnostic: expected one error {expected_error!r}, got {errors!r}")

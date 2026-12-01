@@ -4,11 +4,10 @@
 import argparse
 import hashlib
 import json
-import re
 from collections import Counter
 from pathlib import Path
 
-from check_repair_pilot import DIAGNOSTICS_SEPARATOR, MANIFEST, PROGRAM_NAME
+from check_repair_pilot import DIAGNOSTICS_SEPARATOR, MANIFEST, PROGRAM_NAME, is_source_diagnostic
 
 MAX_ROUNDS = 3
 
@@ -77,8 +76,8 @@ def validate_diagnostic_pair(json_diag, short_diag, label):
         rows = [json.loads(line) for line in json_diag.split("\n") if line.strip()]
     except ValueError as exc:
         raise ValueError(f"{label}: expected JSON Lines compiler diagnostics in the JSON arm") from exc
-    if any(not isinstance(row, dict) or row.get("version") != 1 for row in rows):
-        raise ValueError(f"{label}: expected version 1 compiler diagnostics in the JSON arm")
+    if not all(is_source_diagnostic(row) for row in rows):
+        raise ValueError(f"{label}: expected valid version 1 JSON source diagnostics")
     errors = [row for row in rows if row.get("severity") == "error"]
     if len(errors) != 1:
         raise ValueError(f"{label}: expected one compiler error in the JSON arm")
@@ -88,15 +87,6 @@ def validate_diagnostic_pair(json_diag, short_diag, label):
         code = row.get("code")
         severity = row.get("severity")
         message = row.get("message")
-        if (
-            row.get("path") != PROGRAM_NAME or not isinstance(span, dict)
-            or any(type(span.get(key)) is not int or span[key] < 1 for key in ("line", "column"))
-            or severity not in ("error", "warning")
-            or not isinstance(code, str) or not re.fullmatch(r"[EW][0-9]{4}", code)
-            or code[0] != severity[0].upper()
-            or not isinstance(message, str) or not message.strip()
-        ):
-            raise ValueError(f"{label}: expected a valid JSON seed diagnostic")
         expected.append(f"{PROGRAM_NAME}:{span['line']}:{span['column']}: {severity}[{code}]: {message}\n")
     if short_diag != "".join(expected):
         raise ValueError(f"{label}: short arm does not match the rendered JSON seed diagnostics")

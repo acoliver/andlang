@@ -16,6 +16,7 @@ from check_repair_pilot import (
     BehaviorBuildError,
     BehaviorMismatch,
     check_behavior,
+    is_source_diagnostic,
     run_program,
     scoring_files_sha256,
 )
@@ -34,20 +35,6 @@ def has_source_error(stderr, format_name):
     except ValueError:
         return False
     return all(is_source_diagnostic(row) for row in rows) and any(row["severity"] == "error" for row in rows)
-
-
-def is_source_diagnostic(row):
-    if not isinstance(row, dict) or row.get("version") != 1 or row.get("path") != PROGRAM_NAME:
-        return False
-    prefix = {"error": "E", "warning": "W"}
-    severity, code, span, message = (row.get(key) for key in ("severity", "code", "span", "message"))
-    return (
-        isinstance(severity, str) and severity in prefix
-        and isinstance(code, str) and re.fullmatch(prefix[severity] + r"[0-9]{4}", code) is not None
-        and isinstance(span, dict)
-        and all(type(span.get(key)) is int and span[key] > 0 for key in ("line", "column"))
-        and isinstance(message, str) and bool(message.strip())
-    )
 
 
 def main():

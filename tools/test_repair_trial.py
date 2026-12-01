@@ -42,6 +42,21 @@ class OracleRedactionTests(unittest.TestCase):
         self.assertEqual(pilot.redact_behavior_headers(source), source)
 
 
+class SeedPreflightTests(unittest.TestCase):
+    def test_non_object_seed_diagnostic_is_a_preflight_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"original")
+            case = {"source": "fixture.and", "original": "original", "seed": "broken"}
+            results = [subprocess.CompletedProcess([], 0),
+                       subprocess.CompletedProcess([], 1, stderr=b"null\n")]
+            with patch.object(pilot, "ROOT", root), \
+                    patch.object(pilot, "run_program", side_effect=results), \
+                    patch.object(pilot, "check_behavior"):
+                with self.assertRaisesRegex(ValueError, "invalid JSON source diagnostic"):
+                    pilot.verify_case("fixture-compiler", case, root / "preflight")
+
+
 class PrepareTrialTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
