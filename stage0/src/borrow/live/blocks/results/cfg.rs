@@ -163,8 +163,8 @@ impl<'b> Cfg<'b> {
     ) -> Node {
         let mut scopes = inherited.to_vec();
         scopes.push(exit.prefix);
-        let then_node = self.result_arm(then_arm, &scopes, exit.suffix, dest);
-        let else_node = self.result_arm(else_arm, &scopes, exit.suffix, dest);
+        let then_node = self.result_arm(then_arm, &scopes, exit, dest);
+        let else_node = self.result_arm(else_arm, &scopes, exit, dest);
         self.node(Op::Eval(cond), [then_node, else_node])
     }
 
@@ -184,7 +184,7 @@ impl<'b> Cfg<'b> {
         &mut self,
         arm: CleanupArm<'b>,
         scopes: &[&'b [Stmt]],
-        suffix: &'b [Stmt],
+        exit: &ConditionalExit<'b>,
         dest: Node,
     ) -> Node {
         match arm {
@@ -200,11 +200,11 @@ impl<'b> Cfg<'b> {
                 self.result_suffix(result, scopes, &block.stmts, block.tail.as_deref(), dest)
             }
             CleanupArm::Fallthrough { block, result } => {
-                let next = self.result_suffix(result, scopes, suffix, None, dest);
+                let next = self.result_suffix(result, scopes, exit.suffix, exit.tail, dest);
                 block.map_or(next, |block| self.node(Op::Block(block), [next]))
             }
             CleanupArm::Mixed(plan, result) => {
-                let next = self.result_suffix(result, scopes, suffix, None, dest);
+                let next = self.result_suffix(result, scopes, exit.suffix, exit.tail, dest);
                 self.mixed(*plan, next)
             }
             CleanupArm::MixedResult(plan, result) => self.mixed_result(*plan, result, scopes, dest),
