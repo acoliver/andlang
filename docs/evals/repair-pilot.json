@@ -86,5 +86,21 @@
     "error": {"code": "E0203", "span": {"start": 197, "end": 198, "line": 8, "column": 16}},
     "stdout": "a\nb\nc\n",
     "exit": 0
+  },
+  {
+    "id": "mutation-before-deferred-view-read",
+    "source": "tests/run/ref/deferred_view_last_use.and",
+    "original": "    defer { text.push_str(\"!\"); }\n    defer { println(view); }",
+    "seed": "    defer { println(view); }\n    defer { text.push_str(\"!\"); }",
+    "error": {"code": "E0601", "span": {"start": 222, "end": 226, "line": 9, "column": 13}},
+    "borrow": {
+      "rule": "own.excl",
+      "operation": "mutable_argument",
+      "binding": "view",
+      "creation": {"start": 138, "end": 151, "line": 6, "column": 18},
+      "later_use": {"start": 193, "end": 206, "line": 8, "column": 13}
+    },
+    "stdout": "hello\nhello!\n",
+    "exit": 0
   }
 ]
