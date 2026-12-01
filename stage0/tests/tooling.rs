@@ -642,3 +642,21 @@ fn json_distinguishes_guaranteed_reads_from_short_circuited_reads() {
     }
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_locates_reads_in_pattern_test_inputs_and_after_the_test() {
+    let path = "tests/compile_fail/own/live_view_pattern_test_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    for (i, start, end, row, column) in [(0, 337, 347, 13, 8), (2, 669, 693, 28, 5)] {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+        );
+        assert!(lines[i].contains(&later_use), "{}", lines[i]);
+    }
+    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
+}

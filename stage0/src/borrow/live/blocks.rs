@@ -631,6 +631,7 @@ impl Analyzer<'_> {
                         expr.kind,
                         ExprKind::If(..)
                             | ExprKind::Match { .. }
+                            | ExprKind::Is(..)
                             | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
                     ) && normal(expr)
                 });
@@ -669,7 +670,7 @@ impl Analyzer<'_> {
 
     fn record_control_input_uses(&mut self, expr: &Expr) {
         let mut input = match &expr.kind {
-            ExprKind::Binary(BinOp::And | BinOp::Or, ..) => expr,
+            ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
             ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
             ExprKind::Match { scrutinee, .. } => scrutinee,
             ExprKind::For { start, end, .. } => {
@@ -697,9 +698,9 @@ impl Analyzer<'_> {
             },
             _ => return,
         };
-        // Only the left operand is guaranteed to be evaluated.
-        while let ExprKind::Binary(BinOp::And | BinOp::Or, left, _) = &input.kind {
-            input = left;
+        // Follow only the input evaluated before a test can select a path.
+        while let ExprKind::Binary(BinOp::And | BinOp::Or, first, _) | ExprKind::Is(first, ..) = &input.kind {
+            input = first;
         }
         if let Some(reads) = self.linear_local_reads(input) {
             self.record_statement_uses(reads, input.loc.span);

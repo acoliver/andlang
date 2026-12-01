@@ -1,0 +1,31 @@
+// spec: own.excl, expr.is, expr.order
+// since: v0.07
+// expect-error: E0601 at 12:14
+// expect-error: E0601 at 19:14
+// expect-error: E0601 at 26:14
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn test_input() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    grow(mut text)
+    if view.len() is 0 { return; }
+}
+
+fn skipped_input(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    grow(mut text)
+    if flag && view.len() is 0 { return; }
+}
+
+fn after_test(n: i32) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    grow(mut text)
+    const zero = n is 0
+    println("{zero} {view}")
+}
+
+fn main() {}
