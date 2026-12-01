@@ -2,7 +2,7 @@
 
 This is a partial execution of the [paired repair pilot](../llm.md), not a
 baseline or a comparison result for the full corpus. All 50 case pairs passed
-preflight and were frozen; one pair completed and a second was excluded.
+preflight and were frozen; two pairs completed and one was excluded.
 
 - Corpus revision: `4485da51f91ba914ac72c803cf4516bc0c343410`
 - Frozen `trial.json` SHA-256: `25fcdcd164f1dfaaf0b8b7e789da0761f0f5f72546ee842b0a2e3007738fad91`
@@ -20,18 +20,20 @@ preflight and were frozen; one pair completed and a second was excluded.
 |---|---|---|
 | `unknown-print-function` | Fail, fail, fail | Fail, fail, fail |
 | `wrong-call-argument-type` | Fail, fail, not scored | Fail, fail, not scored |
+| `wrong-exit-status-type` | Fail, fail, fail | Fail, fail, fail |
 
 Responses were reviewed before scoring, and no code was extracted from prose
-or Markdown. All ten scored responses failed the compiler check; none reached
+or Markdown. All sixteen scored responses failed the compiler check; none reached
 the behavior check. On `unknown-print-function`, the JSON arm summarized
 the language reference, while the short-text arm returned explanatory prose
-with a fenced repair.
+with a fenced repair. For `wrong-exit-status-type`, all six replies had
+backticks in prose or Markdown that the compiler rejected with `E0203`.
 
 For `wrong-call-argument-type`, the short-text arm's third-round input was
 10,073 tokens, above the snapshot's 8,192-token context limit. Neither
 third-round reply was scored. The pair is excluded in both arms rather than
 truncating the history or counting the runner limitation as a repair failure.
-The remaining 48 pairs are unrun, so no full-corpus summary was generated.
+The remaining 47 pairs are unrun, so no full-corpus summary was generated.
 
 The local archive under `.llxprt/repair-trial-25fcdcd1/` holds the frozen
 prompt exports, settings, responses, feedback streams, scorer statuses, and
