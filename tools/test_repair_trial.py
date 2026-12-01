@@ -8,6 +8,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import prepare_repair_trial as preparer
 
 from check_repair_pilot import MANIFEST
 
@@ -20,6 +23,79 @@ def digest(path):
 
 def write_jsonl(path, rows):
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+
+class PrepareTrialTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.compiler = root / "stage0"
+        self.compiler.write_bytes(b"fixture compiler")
+        self.output = root / "trial"
+        self.manifest = root / "manifest.json"
+        self.manifest.write_text(json.dumps([{"id": "fixture"}]), encoding="utf-8")
+        spec = root / "docs/spec/core/language.md"
+        spec.parent.mkdir(parents=True)
+        spec.write_text("fixture specification", encoding="utf-8")
+        self.settings = {
+            "provider": "test-only", "model": "fixture", "revision": "synthetic",
+            "sampling": {"temperature": 0},
+        }
+        self.sample = {
+            "id": "fixture", "filename": "main.and", "source": "fixture source",
+            "requirement": "fixture requirement",
+            "diagnostics": {"json": "JSON-only diagnostic\n", "short": "short-only diagnostic\n"},
+        }
+        paths = patch.multiple(preparer, ROOT=root, MANIFEST=self.manifest)
+        paths.start()
+        self.addCleanup(paths.stop)
+
+    def test_prepare_freezes_matched_prompts_and_settings(self):
+        with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
+                patch.object(preparer, "verify_case", return_value=self.sample) as verify:
+            self.assertEqual(preparer.prepare(self.compiler, self.settings, self.output), 1)
+            verify.assert_called_once()
+        trial = json.loads((self.output / "trial.json").read_bytes())
+        self.assertEqual(trial["corpus_revision"], "fixture-revision")
+        self.assertEqual(trial["case_ids"], ["fixture"])
+        self.assertEqual(trial["settings"], self.settings)
+        self.assertEqual(trial["max_rounds"], 3)
+        self.assertEqual(trial["manifest_sha256"], digest(self.manifest))
+        self.assertEqual(trial["compiler_sha256"], digest(self.compiler))
+        prefixes = []
+        for arm, diagnostics in self.sample["diagnostics"].items():
+            path = self.output / f"{arm}-prompts.jsonl"
+            self.assertEqual(trial["prompt_files_sha256"][path.name], digest(path))
+            row = json.loads(path.read_bytes())
+            self.assertEqual(set(row), {"id", "prompt"})
+            self.assertEqual(row["id"], "fixture")
+            prefix, separator, feedback = row["prompt"].rpartition("\nCompiler diagnostics:\n")
+            self.assertTrue(separator)
+            self.assertEqual(feedback, diagnostics)
+            for key in ("source", "requirement"):
+                self.assertIn(self.sample[key], prefix)
+            self.assertIn("fixture specification", prefix)
+            prefixes.append(prefix)
+        self.assertEqual(prefixes[0], prefixes[1])
+
+    def test_prepare_refuses_checkout_drift_without_publishing(self):
+        with patch.object(preparer, "git_revision", side_effect=["before", "after"]), \
+                patch.object(preparer, "verify_case", return_value=self.sample):
+            with self.assertRaisesRegex(ValueError, "changed during preflight"):
+                preparer.prepare(self.compiler, self.settings, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_prepare_refuses_compiler_drift_without_publishing(self):
+        def replace_compiler(*_):
+            self.compiler.write_bytes(b"changed compiler")
+            return self.sample
+
+        with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
+                patch.object(preparer, "verify_case", side_effect=replace_compiler):
+            with self.assertRaisesRegex(ValueError, "changed during preflight"):
+                preparer.prepare(self.compiler, self.settings, self.output)
+        self.assertFalse(self.output.exists())
 
 
 class FrozenTrialTests(unittest.TestCase):
