@@ -51,7 +51,7 @@ class PrepareTrialTests(unittest.TestCase):
         self.compiler.write_bytes(b"fixture compiler")
         self.output = root / "trial"
         self.manifest = root / "manifest.json"
-        self.manifest.write_text(json.dumps([{"id": "fixture"}]), encoding="utf-8")
+        self.manifest.write_text(json.dumps([{"id": "fixture", "error": {"code": "E0601"}}]), encoding="utf-8")
         spec = root / "docs/spec/core/language.md"
         spec.parent.mkdir(parents=True)
         spec.write_text("fixture specification", encoding="utf-8")
@@ -76,6 +76,7 @@ class PrepareTrialTests(unittest.TestCase):
         trial = json.loads((self.output / "trial.json").read_bytes())
         self.assertEqual(trial["corpus_revision"], "fixture-revision")
         self.assertEqual(trial["case_ids"], ["fixture"])
+        self.assertEqual(trial["seed_error_codes"], {"fixture": "E0601"})
         self.assertEqual(trial["settings"], self.settings)
         self.assertEqual(trial["max_rounds"], 3)
         self.assertEqual(trial["manifest_sha256"], digest(self.manifest))
@@ -165,12 +166,27 @@ class FrozenTrialTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads(result.stdout)
         self.assertEqual(summary["cases"], 2)
+        self.assertNotIn("seed_error_counts", summary)
         self.assertEqual(summary["trial_sha256"], digest(self.trial))
         self.assertEqual(
             [(row["json_passed"], row["short_passed"]) for row in summary["rounds"]],
             [(1, 0), (1, 1), (1, 2)],
         )
         self.assertEqual(summary["rounds"][2]["short_only"], [self.case_ids[1]])
+
+    def test_summary_counts_frozen_seed_errors(self):
+        self.record["seed_error_codes"] = dict.fromkeys(self.case_ids, "E0601")
+        self.write_trial()
+        self.write_outcomes("json", (1, None))
+        self.write_outcomes("short", (2, 3))
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["seed_error_counts"], {"E0601": 2})
+
+    def test_summary_rejects_missing_frozen_seed_error(self):
+        self.record["seed_error_codes"] = {self.case_ids[0]: "E0601"}
+        self.write_trial()
+        self.assert_tooling_error(self.summarize(), b"expected one seed error code per frozen case")
 
     def test_summary_rejects_changed_prompt(self):
         self.prompts["short"].write_bytes(b"changed\n")

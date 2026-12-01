@@ -137,9 +137,9 @@ python3 tools/prepare_repair_trial.py --stage0 target/debug/andlang \
 The preparer runs preflight once and writes `json-prompts.jsonl`,
 `short-prompts.jsonl`, and `trial.json` to a new directory. The manifest
 records the checkout revision, corpus manifest and compiler hashes, case
-IDs, three-round budget, supplied settings, and hashes of both prompt
-files. It does not call a model or verify that a provider uses the
-recorded settings. Retain `trial.json` with the results and send only
+IDs and their preflight-verified seed error codes, three-round budget,
+supplied settings, and hashes of both prompt files. It does not call a
+model or verify that a provider uses the recorded settings. Retain `trial.json` with the results and send only
 the assigned `prompt` to the model.
 
 To score a reviewed candidate against the same stdout, stderr, and exit
@@ -203,7 +203,10 @@ trial hash in its output. Compute the digest with `shasum -a 256 trial/trial.jso
 Without `--trial`, omit the header; the summary uses the current corpus manifest.
 Either mode requires exactly one outcome per case in each arm and reports
 cumulative success counts and the cases that passed in only one arm by each
-round. It does not execute candidates or verify which prompts a model saw.
+round. `seed_error_counts` describes the initial seeded diagnostics, not
+errors produced by model repairs. It uses the frozen codes (or the current
+manifest without `--trial`) and is omitted for older archives without codes.
+The summary does not execute candidates or verify which prompts a model saw.
 
 ## Targets
 

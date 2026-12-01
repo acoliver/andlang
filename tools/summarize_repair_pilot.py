@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+from collections import Counter
 from pathlib import Path
 
 from check_repair_pilot import MANIFEST
@@ -23,6 +24,13 @@ def read_trial(path):
         or len(set(case_ids)) != len(case_ids)
     ):
         raise ValueError(f"{path}: trial must have nonempty, unique case IDs")
+    if "seed_error_codes" in trial:
+        codes = trial["seed_error_codes"]
+        if (
+            not isinstance(codes, dict) or codes.keys() != set(case_ids)
+            or any(not isinstance(code, str) or not code for code in codes.values())
+        ):
+            raise ValueError(f"{path}: expected one seed error code per frozen case")
     hashes = trial.get("prompt_files_sha256")
     if not isinstance(hashes, dict) or hashes.keys() != {"json-prompts.jsonl", "short-prompts.jsonl"}:
         raise ValueError(f"{path}: expected hashes for both prompt exports")
@@ -95,16 +103,20 @@ def main():
         if args.trial is not None:
             trial, trial_hash = read_trial(args.trial)
             case_ids = set(trial["case_ids"])
+            codes = trial.get("seed_error_codes")
         else:
             manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
             case_ids = {case["id"] for case in manifest}
             if not case_ids or len(case_ids) != len(manifest):
                 raise ValueError("repair manifest must have nonempty, unique case IDs")
+            codes = {case["id"]: case["error"]["code"] for case in manifest}
         structured = read_outcomes(args.json_outcomes, case_ids, trial_hash=trial_hash, arm="json")
         short = read_outcomes(args.short_outcomes, case_ids, trial_hash=trial_hash, arm="short")
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
     summary = summarize(structured, short)
+    if codes is not None:
+        summary["seed_error_counts"] = dict(sorted(Counter(codes.values()).items()))
     if args.trial is not None:
         summary["trial_sha256"] = trial_hash
     print(json.dumps(summary, indent=2))

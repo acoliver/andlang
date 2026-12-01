@@ -75,6 +75,7 @@ def prepare(compiler, settings, output):
         "settings": settings,
         "max_rounds": MAX_ROUNDS,
         "case_ids": case_ids,
+        "seed_error_codes": {case["id"]: case["error"]["code"] for case in cases},
         "prompt_files_sha256": {name: sha256(data) for name, data in payloads.items()},
     }
     output.mkdir()
