@@ -176,7 +176,14 @@ def check_behavior(compiler, case, directory):
         raise ValueError("exit must be an integer")
     if not isinstance(stdout, str):
         raise ValueError("stdout must be a string")
-    expected = (exit_status, stdout.encode("utf-8"))
+    try:
+        expected = (exit_status, stdout.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("stdout must be valid UTF-8 text") from exc
+    try:
+        stderr_fragments = None if fragments is None else [fragment.encode("utf-8") for fragment in fragments]
+    except UnicodeEncodeError as exc:
+        raise ValueError("stderr_contains must contain valid UTF-8 text") from exc
     executable = directory / "candidate-bin"
     built = run_program(compiler, directory, "build", "-o", executable)
     if built.returncode != 0:
@@ -187,8 +194,8 @@ def check_behavior(compiler, case, directory):
         raise BehaviorMismatch("candidate exceeded the execution timeout") from exc
     actual = (result.returncode, result.stdout)
     stderr_matches = (
-        not result.stderr if fragments is None
-        else all(fragment.encode("utf-8") in result.stderr for fragment in fragments)
+        not result.stderr if stderr_fragments is None
+        else all(fragment in result.stderr for fragment in stderr_fragments)
     )
     if actual != expected or not stderr_matches:
         raise BehaviorMismatch(

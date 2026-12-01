@@ -1012,6 +1012,19 @@ class BehaviorStderrTests(unittest.TestCase):
                 pilot.check_behavior("fixture-compiler", {"stderr_contains": [" "]}, Path("unused"))
             build.assert_not_called()
 
+    def test_invalid_oracle_unicode_is_rejected_before_build_or_execution(self):
+        for field, value in (("stdout", "\ud800"), ("stderr_contains", ["valid", "\ud800"])):
+            with (
+                self.subTest(field=field),
+                patch.object(pilot, "run_program") as build,
+                patch.object(pilot.subprocess, "run") as run,
+            ):
+                case = {"exit": 0, "stdout": "", field: value}
+                with self.assertRaisesRegex(ValueError, rf"{field} must .*valid UTF-8 text"):
+                    pilot.check_behavior("fixture-compiler", case, Path("unused"))
+                build.assert_not_called()
+                run.assert_not_called()
+
     def test_invalid_exit_or_stdout_is_rejected_before_build(self):
         for case, message in (
             ({"stdout": ""}, "exit must be an integer"),
