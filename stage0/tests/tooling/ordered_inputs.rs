@@ -81,6 +81,7 @@ fn json_locates_ordered_reads_only_before_a_potentially_looping_operand() {
         ("contains", 461, 471, 14, 47),
         ("slice_index", 439, 449, 14, 38),
         ("array_index", 435, 445, 14, 38),
+        ("temporary_array_index", 354, 369, 12, 19),
     ] {
         let path = format!("tests/compile_fail/own/live_view_{fixture}_prefix.and");
         let out = cli(&["check", "--format=json", &path]);

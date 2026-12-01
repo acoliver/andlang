@@ -123,12 +123,16 @@ impl Analyzer<'_> {
                 self.collect_ordered_input_uses([base.as_ref(), index.as_ref()], uses)
                     && input.ty != Ty::Never
             }
-            ExprKind::Index(base, _) if self.plain_array_read(base, input.ty) => {
-                // For an inline place, only its index expressions are evaluated before the load.
-                place_of(input).is_some_and(|place| {
+            ExprKind::Index(base, index) if self.plain_array_read(base, input.ty) => {
+                if let Some(place) = place_of(input) {
+                    // For an inline place, only its index expressions are evaluated before the load.
                     self.storage_root(&place, false).is_some()
                         && self.collect_ordered_input_uses(place_indices(&place), uses)
-                })
+                } else {
+                    // A temporary array must be evaluated before its index.
+                    self.collect_ordered_input_uses([base.as_ref(), index.as_ref()], uses)
+                        && input.ty != Ty::Never
+                }
             }
             ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
                 [CallArg::Borrow(base), CallArg::Borrow(needle)] => {
