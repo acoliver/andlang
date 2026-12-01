@@ -414,5 +414,15 @@
     "error": {"code": "E0401", "span": {"start": 562, "end": 567, "line": 25, "column": 49}},
     "stdout": "len 8 first 3 last 6\nsum 31 10 8 17 5\ncopy: 3 30\nzeros 4 0\nempty 0 true\n(1,2) (10,2) (7,8) \ngrid 0 5\nbumped 30 101 104 1\ndoubled 60 12\ntail 4 12 18 10\nfilled 1 0 0 0 5\ncontains true false\n0=3 1=1 2=4 3=1 \n5 4 5 \n",
     "exit": 0
+  },
+  {
+    "id": "insufficient-bound-for-generic-cmp",
+    "requirement": "Keep smallest generic and use the total-order cmp method to return the lesser operand. Preserve the Option ordering, including None before Some, and keep the other comparisons unchanged.",
+    "source": "tests/run/option/compare.and",
+    "original": "smallest[T: Ord]",
+    "seed": "smallest[T: PartialOrd]",
+    "error": {"code": "E0403", "span": {"start": 436, "end": 439, "line": 12, "column": 10}},
+    "stdout": "true true true false\ntrue true true true\ntrue true true true\ntrue false\ntrue true\ntrue 2\n",
+    "exit": 0
   }
 ]
