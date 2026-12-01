@@ -234,5 +234,15 @@
     "stdout": "before\n",
     "stderr_contains": ["panic: custom failure 42\n"],
     "exit": 101
+  },
+  {
+    "id": "unknown-leading-trim-method",
+    "requirement": "The middle bracketed value must strip only leading whitespace; keep its trailing whitespace and leave the other output unchanged.",
+    "source": "tests/run/string/strings.and",
+    "original": "t.trim_start()",
+    "seed": "t.trimstart()",
+    "error": {"code": "E0403", "span": {"start": 1182, "end": 1191, "line": 43, "column": 31}},
+    "stdout": "empty 0 true\nabcdé len 6 last byte 195\npopped é -> abcd\ntruncated ab\ncleared [] true\nhello, world!\ntrue true true 13\nHEY!\n[padded text] [padded text \t] [  padded text]\ntrue true true false\nfind 3 true\nrest main.and\nabc STRASSE ǆ Ǆ\ntrue true true true\nmain src and\nC:\\temp\\{x}\nsay \"hi\"\nfirst line\n  indented\nlast\n> [first line]\n> [  indented]\n> [last]\n0:a(1) 1:é(2) 3:€(3) 6:😀(4) \nbytes 131\n[a][b][][c]\nq 113 true false true 7 15\ntrue true true true true\nA z é true\nA 😀 true\n42 -7 2.5 x\nn=ff pct=45.7% 14\nletters 10\n",
+    "exit": 0
   }
 ]
