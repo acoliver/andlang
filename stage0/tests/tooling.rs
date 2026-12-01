@@ -469,3 +469,20 @@ fn json_locates_a_later_view_read_in_an_assignment_target_index() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":258,"end":272,"line":10,"column":11}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
+
+#[test]
+fn json_locates_a_common_read_after_a_fallthrough_if() {
+    let path = "tests/compile_fail/own/live_view_after_if_join.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":372,"end":385,"line":13,"column":5}}"#);
+    assert!(lines[0].contains(r#""binding":"view""#) && lines[0].contains(&later_use), "{}", lines[0]);
+    assert!(
+        lines[1].contains(r#""binding":"view""#) && !lines[1].contains(r#""later_use":"#),
+        "{}",
+        lines[1]
+    );
+}

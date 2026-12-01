@@ -631,9 +631,12 @@ impl Analyzer<'_> {
                 }
                 _ => None,
             };
-            if evidence.is_none() {
-                // A lexical successor is not necessarily reached across a
-                // control-flow boundary. Only discard this block's evidence.
+            let joins_normally = matches!(stmt, Stmt::Expr(expr)
+                if matches!(expr.kind, ExprKind::If(..)) && normal(expr));
+            if evidence.is_none() && !joins_normally {
+                // Only discard this block's evidence. A falling-through
+                // if keeps the common continuation, but contributes no
+                // branch-specific reads to the evidence before the if.
                 self.pending_view_uses.truncate(use_depth);
             }
             if !skip_defers || !matches!(stmt, Stmt::Defer(_)) {
