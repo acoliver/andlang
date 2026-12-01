@@ -792,6 +792,11 @@ class FrozenTrialTests(unittest.TestCase):
         self.write_excluded_outcome("short", "different reason")
         self.assert_tooling_error(self.summarize(), b"identical exclusions and reasons")
 
+    def test_summary_rejects_lone_surrogate_in_paired_exclusion_reason(self):
+        for arm in self.outcomes:
+            self.write_excluded_outcome(arm, "backend unavailable\ud800")
+        self.assert_tooling_error(self.summarize(), b":3: excluded_reason must be valid UTF-8 text")
+
     def test_summary_rejects_blank_exclusion_reason(self):
         self.write_excluded_outcome("json", " ")
         self.assert_tooling_error(self.summarize(), b"excluded_reason must be a nonempty string")

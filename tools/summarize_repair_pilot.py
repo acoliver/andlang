@@ -183,6 +183,10 @@ def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
             reason = row["excluded_reason"]
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError(f"{path}:{line_no}: excluded_reason must be a nonempty string")
+            try:
+                reason.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ValueError(f"{path}:{line_no}: excluded_reason must be valid UTF-8 text") from exc
             excluded[case_id] = reason.strip()
             continue
         if "attempts" in row:
