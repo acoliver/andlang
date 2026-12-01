@@ -110,6 +110,22 @@ usage error, I/O error, or timeout. It executes the candidate locally:
 the temporary directory separates build artifacts but is not a sandbox.
 Only use this command with trusted, reviewed source.
 
+For a single paired trial of the full pilot, record one JSONL outcome per
+case in each arm, for example `{"id":"nonexhaustive-range-match","first_pass_round":2}`.
+Record the first round that passed both checks (1–3), or `null` if a case
+was attempted but never passed within the budget. Do not use `null` for an
+excluded or unrun case. Keep the corpus revision and run settings with the
+outcome files.
+
+```sh
+python3 tools/summarize_repair_pilot.py \
+  --json-outcomes json-results.jsonl --short-outcomes short-results.jsonl
+```
+
+The summary requires exactly one outcome per current manifest case in
+each arm. It reports cumulative success counts and the case IDs that
+passed in only one arm by each round. It does not execute candidates.
+
 ## Targets
 
 | Milestone | Target |
