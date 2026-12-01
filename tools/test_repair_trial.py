@@ -1460,6 +1460,18 @@ exit 1
         result = self.score(f"printf '%s\\n' '{valid}' >&2\nexit 1\n", "--retry-feedback", "short")
         self.assertEqual((result.returncode, result.stdout), (1, (valid + "\n").encode()))
 
+    def test_short_retry_accepts_crlf_but_rejects_bare_cr(self):
+        diagnostic = "main.and:1:1: error[E0305]: unknown name"
+        warning = "main.and:2:1: warning[W0801]: warning"
+        for separator, expected_status in (("\\r\\n", 1), ("\\r", 2)):
+            with self.subTest(separator=separator):
+                result = self.score(
+                    f"printf '%s{separator}%s\\n' '{diagnostic}' '{warning}' >&2\nexit 1\n",
+                    "--retry-feedback", "short",
+                )
+                expected_output = f"{diagnostic}\r\n{warning}\n".encode() if expected_status == 1 else b""
+                self.assertEqual((result.returncode, result.stdout), (expected_status, expected_output))
+
     def test_short_retry_rejects_malformed_headers_after_a_valid_error(self):
         local = "main.and:1:1: error[E0305]: unknown name"
         for malformed in (

@@ -33,6 +33,9 @@ def source_check_status(stderr, format_name):
             stderr.decode("utf-8")
         except UnicodeDecodeError:
             return None
+        # A bare CR can hide a diagnostic from the line-anchored header checks.
+        if b"\r" in stderr.replace(b"\r\n", b"\n"):
+            return None
         if not stderr.strip():
             return 0
         # Short messages can have continuation lines, but the first line must
