@@ -40,6 +40,26 @@ Each model is run under:
 - Repair success rate within k rounds.
 - Context tokens used by the spec.
 
+## Diagnostic and repair gates
+
+- **Now (stage0):** `cargo test --test tooling` must pass before changing
+  the diagnostic interface. Pin the version, codes, severity, locations,
+  help, and status for representative cases, and preserve human/short
+  diagnostics and ordering. Use `andlang check --format=json FILE` in the
+  repair loop; it does not require a working C compiler. Do not treat
+  `help` text as a machine-applicable fix.
+- **When running the repair eval:** start from known-good programs with
+  independent expected behavior. Seed one documented defect per case and
+  verify the initial check rejects it with the expected code and primary
+  location. Freeze the corpus, model/version, prompts, sampling settings,
+  and three-round budget when comparing reports. Report success at each
+  round, first-error code distribution, and cases excluded; a repair only
+  counts when both `check` and the original behavioral tests pass. Compare
+  structured feedback to short text on the same cases. Investigate and
+  explain regressions against the recorded repair baseline before changing
+  default feedback. This is an evaluation protocol, not a model run in
+  stage0 CI.
+
 ## Targets
 
 | Milestone | Target |

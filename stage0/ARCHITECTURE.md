@@ -32,6 +32,11 @@ typed IR           every expression has a resolved type and a source location;
 cc → executable    (driver.rs runs the phases, the C compiler and the cache)
 ```
 
+The CLI's `check` stops before `emit_c`; `check --syntax-only` stops after
+parsing the user's source. The library's `driver::compile` still emits C
+unless called with `syntax_only`. See the
+[timing baseline](../docs/evals/compile-speed.md#stage0-timing-baseline).
+
 ## Rules
 
 1. **One direction.** A phase reads only its input representation and

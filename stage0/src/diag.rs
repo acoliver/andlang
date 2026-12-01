@@ -1,5 +1,5 @@
 //! Diagnostics: error codes from docs/spec/errors.md, source locations, and
-//! two output formats (human, and a one-line `short` format used by tests).
+//! human, short and versioned JSON output.
 
 use crate::source::{SourceFile, Span};
 use std::fmt::Write as _;
@@ -62,6 +62,8 @@ pub enum Format {
     Human,
     /// `path:line:col: error[E0305]: message`, one per line.
     Short,
+    /// One versioned JSON object per line.
+    Json,
 }
 
 pub fn render(d: &Diagnostic, file: &SourceFile, format: Format) -> String {
@@ -72,6 +74,16 @@ pub fn render(d: &Diagnostic, file: &SourceFile, format: Format) -> String {
     };
     let mut out = String::new();
     match format {
+        Format::Json => {
+            out = render_json(
+                sev,
+                d.code,
+                &d.message,
+                d.help.as_deref(),
+                &file.display_path,
+                Some((d.span, line, col)),
+            );
+        }
         Format::Short => {
             let _ =
                 writeln!(out, "{}:{}:{}: {}[{}]: {}", file.display_path, line, col, sev, d.code, d.message);
@@ -97,4 +109,80 @@ pub fn render(d: &Diagnostic, file: &SourceFile, format: Format) -> String {
         }
     }
     out
+}
+
+/// Driver failures have a path but no source span.
+pub fn render_driver_error(code: &str, message: &str, path: &str, format: Format) -> String {
+    match format {
+        Format::Json => render_json("error", code, message, None, path, None),
+        Format::Human | Format::Short => format!("error[{}]: {}\n", code, message),
+    }
+}
+
+fn render_json(
+    severity: &str,
+    code: &str,
+    message: &str,
+    help: Option<&str>,
+    path: &str,
+    span: Option<(Span, u32, u32)>,
+) -> String {
+    let mut out = String::from(r#"{"version":1,"severity":"#);
+    json_string(&mut out, severity);
+    out.push_str(r#","code":"#);
+    json_string(&mut out, code);
+    out.push_str(r#","message":"#);
+    json_string(&mut out, message);
+    out.push_str(r#","path":"#);
+    json_string(&mut out, path);
+    out.push_str(r#","span":"#);
+    if let Some((span, line, col)) = span {
+        let _ =
+            write!(out, r#"{{"start":{},"end":{},"line":{},"column":{}}}"#, span.start, span.end, line, col);
+    } else {
+        out.push_str("null");
+    }
+    out.push_str(r#","help":"#);
+    if let Some(help) = help {
+        json_string(&mut out, help);
+    } else {
+        out.push_str("null");
+    }
+    out.push_str("}\n");
+    out
+}
+
+fn json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str(r#"\""#),
+            '\\' => out.push_str(r"\\"),
+            '\n' => out.push_str(r"\n"),
+            '\r' => out.push_str(r"\r"),
+            '\t' => out.push_str(r"\t"),
+            '\0'..='\u{1f}' => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_escapes_strings_and_uses_scalar_columns() {
+        let file = SourceFile::new("é\"\\\t.and", "αβ\nλxyz".into());
+        let d =
+            Diagnostic::error("E1234", Span::new(7, 10), "bad\n\r\x08\x0c").with_help("try \"é\"\0\u{1f}");
+        let expected = concat!(
+            r#"{"version":1,"severity":"error","code":"E1234","message":"bad\n\r\u0008\u000c","path":"é\"\\\t.and","span":{"start":7,"end":10,"line":2,"column":2},"help":"try \"é\"\u0000\u001f"}"#,
+            "\n",
+        );
+        assert_eq!(render(&d, &file, Format::Json), expected);
+    }
 }

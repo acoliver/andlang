@@ -1,7 +1,7 @@
 //! `andlang` command-line interface (stage0).
 
 use stage0::diag::{self, Format};
-use stage0::driver::{self, LoadError, Profile};
+use stage0::driver::{self, CompileMode, LoadError, Profile, Timings};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
@@ -10,12 +10,14 @@ andlang (stage0) - the Andlang bootstrap compiler
 Usage:
   andlang run <file.and> [-- <args>...]     compile and run
   andlang build <file.and> [-o <out>]       compile to an executable
-  andlang check <file.and> [--syntax-only]  report diagnostics only
+  andlang check <file.and> [--syntax-only]  check without generating code
   andlang emit-c <file.and> [-o <out.c>]    write the generated C
 
 Options:
   --release              optimize (-O2) instead of the debug default (-O1)
-  --error-format=FORMAT  `human` (default) or `short` (path:line:col: error[CODE]: msg)
+  --error-format=FORMAT  `human` (default), `short`, or `json`
+  --format=json          alias for --error-format=json (JSON Lines on stderr)
+  --timings              report stage wall times on stderr (not with JSON diagnostics)
   -h, --help             show this help
   -V, --version          show the version
 
@@ -31,6 +33,7 @@ struct Options {
     release: bool,
     syntax_only: bool,
     format: Format,
+    timings: bool,
     run_args: Vec<String>,
 }
 
@@ -42,6 +45,7 @@ fn parse_args() -> Result<Options, String> {
     let mut release = false;
     let mut syntax_only = false;
     let mut format = Format::Human;
+    let mut timings = false;
     let mut run_args = Vec::new();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -55,9 +59,11 @@ fn parse_args() -> Result<Options, String> {
             }
             "--release" => release = true,
             "--syntax-only" => syntax_only = true,
+            "--timings" => timings = true,
             "-o" => out = Some(args.next().ok_or("`-o` needs a path")?),
             "--error-format=short" => format = Format::Short,
             "--error-format=human" => format = Format::Human,
+            "--error-format=json" | "--format=json" => format = Format::Json,
             "--" => {
                 run_args.extend(args.by_ref());
             }
@@ -72,11 +78,17 @@ fn parse_args() -> Result<Options, String> {
         return Err(format!("unknown command `{}`", command));
     }
     let file = file.ok_or("no source file given")?;
-    Ok(Options { command, file, out, release, syntax_only, format, run_args })
+    if timings && format == Format::Json {
+        return Err("cannot combine `--timings` with JSON diagnostics".into());
+    }
+    Ok(Options { command, file, out, release, syntax_only, format, timings, run_args })
 }
 
-fn driver_error(code: &str, msg: &str) {
-    eprintln!("error[{}]: {}", code, msg);
+impl Options {
+    fn driver_error(&self, code: &str, msg: &str, path: &str) -> ExitCode {
+        eprint!("{}", diag::render_driver_error(code, msg, path, self.format));
+        ExitCode::from(1)
+    }
 }
 
 fn main() -> ExitCode {
@@ -88,11 +100,19 @@ fn main() -> ExitCode {
         }
     };
 
-    let file = match driver::load(&opts.file) {
+    let mut timings = Timings::new(opts.timings);
+    let status = execute(&opts, &mut timings);
+    if opts.timings {
+        eprint!("{}", timings);
+    }
+    status
+}
+
+fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
+    let file = match timings.measure("load", || driver::load(&opts.file)) {
         Ok(f) => f,
         Err(LoadError::Unreadable(msg)) => {
-            driver_error("E0003", &msg);
-            return ExitCode::from(1);
+            return opts.driver_error("E0003", &msg, &opts.file);
         }
         Err(LoadError::NotUtf8(f, at)) => {
             eprint!("{}", diag::render(&driver::utf8_error(at), &f, opts.format));
@@ -100,8 +120,12 @@ fn main() -> ExitCode {
         }
     };
 
-    let syntax_only = opts.syntax_only && opts.command == "check";
-    let compiled = driver::compile(&file, syntax_only);
+    let mode = match opts.command.as_str() {
+        "check" if opts.syntax_only => CompileMode::SyntaxOnly,
+        "check" => CompileMode::Check,
+        _ => CompileMode::EmitC,
+    };
+    let compiled = driver::compile_with_mode(&file, mode, timings);
     eprint!("{}", compiled.render_diagnostics(&file, opts.format));
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
@@ -115,8 +139,7 @@ fn main() -> ExitCode {
         match &opts.out {
             Some(path) => {
                 if let Err(e) = std::fs::write(path, &c) {
-                    driver_error("E0003", &format!("cannot write `{}`: {}", path, e));
-                    return ExitCode::from(1);
+                    return opts.driver_error("E0003", &format!("cannot write `{}`: {}", path, e), path);
                 }
             }
             None => print!("{}", c),
@@ -125,19 +148,16 @@ fn main() -> ExitCode {
     }
 
     let profile = if opts.release { Profile::Release } else { Profile::Debug };
-    let exe = match driver::build_executable(&opts.file, &c, profile) {
+    let built = timings.measure("build-executable", || driver::build_executable(&opts.file, &c, profile));
+    let exe = match built {
         Ok(p) => p,
-        Err(msg) => {
-            driver_error("E0002", &msg);
-            return ExitCode::from(1);
-        }
+        Err(msg) => return opts.driver_error("E0002", &msg, &opts.file),
     };
 
     if opts.command == "build" {
         let out = opts.out.clone().unwrap_or_else(|| driver::unit_name(&opts.file));
         if let Err(e) = std::fs::copy(&exe, &out) {
-            driver_error("E0003", &format!("cannot write `{}`: {}", out, e));
-            return ExitCode::from(1);
+            return opts.driver_error("E0003", &format!("cannot write `{}`: {}", out, e), &out);
         }
         return ExitCode::SUCCESS;
     }
@@ -145,10 +165,11 @@ fn main() -> ExitCode {
     // run
     match Command::new(&exe).args(&opts.run_args).status() {
         Ok(status) => ExitCode::from(exit_code(status)),
-        Err(e) => {
-            driver_error("E0002", &format!("cannot run `{}`: {}", exe.display(), e));
-            ExitCode::from(1)
-        }
+        Err(e) => opts.driver_error(
+            "E0002",
+            &format!("cannot run `{}`: {}", exe.display(), e),
+            &exe.to_string_lossy(),
+        ),
     }
 }
 

@@ -23,7 +23,8 @@ they are designed as carefully as the language.
 
 - Every diagnostic has a stable code (`E0412`), a primary span, optional
   secondary spans, and optional fixes.
-- `--format=json` emits one JSON object per diagnostic (schema versioned).
+- `--format=json` emits one JSON object per diagnostic. See the
+  [stage0 schema](#stage0-check-and-json-diagnostics) for the implemented subset.
 - Fixes are marked `machine-applicable` only when applying them is
   guaranteed to compile and preserve meaning. `andlang check --fix` applies
   them.
@@ -43,6 +44,34 @@ they are designed as carefully as the language.
 | E09xx | `unsafe`, FFI, attributes |
 | E10xx | `comptime` |
 | W0xxx | Warnings |
+
+### Stage0 check and JSON diagnostics
+
+`andlang check FILE` runs the same front end as `emit-c`, including flow
+and borrow checks, but does not emit C, invoke `CC`, or touch the build cache.
+`--syntax-only` stops after lexing and parsing the user file. `check` writes
+nothing to stdout; it exits 0 on success (including warnings), 1 on a
+compiler or I/O error, and 2 for invalid CLI usage.
+
+`--format=json` (also `--error-format=json`) writes UTF-8 JSON Lines to
+stderr: one object per compiler diagnostic, in report order, and no output
+if there are no diagnostics. Version 1 fields:
+
+| Field | Meaning |
+|---|---|
+| `version` | Integer schema version, currently `1` |
+| `severity`, `code` | `error` or `warning`, and the diagnostic code |
+| `message`, `help` | Message text and optional advisory text (`null` when absent); help is not an edit |
+| `path` | Display path, not canonicalized; library diagnostics use their `std/…` path |
+| `span` | `start` and `end` are zero-based UTF-8 byte offsets in a half-open range (after any stripped BOM); `line` and `column` locate its start, one-based with Unicode scalar columns. For invalid UTF-8 the range points to the first invalid byte. Driver errors with no source location use `null`. |
+
+Generated derive diagnostics use their remapped user location. Consumers
+should key on version, severity, code and span rather than message wording
+or JSON key order. Stage0 does not emit secondary spans or machine-applicable
+fixes. Usage errors and a `run` program's own stderr are outside this
+format; use `check` for a compiler-only stream. `--timings` cannot be
+combined with JSON. The default human format and `--error-format=short`
+are unchanged.
 
 ## LLM onboarding
 

@@ -3,9 +3,11 @@
 
 use crate::diag::{self, Diagnostic, Diagnostics, Format};
 use crate::source::{SourceFile, Span};
-use crate::{check, emit_c, flow, lexer, parser};
+use crate::{ast, check, derive, emit_c, flow, ir, lexer, parser};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 pub enum LoadError {
     /// E0003: the file could not be read at all.
@@ -90,25 +92,88 @@ fn library_span(span: Span, mut base: usize) -> Option<(&'static str, &'static s
     None
 }
 
-/// Runs the front end. With `syntax_only`, stops after parsing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CompileMode {
+    SyntaxOnly,
+    Check,
+    EmitC,
+}
+
+/// Stage wall times in execution order. Disabled runs do not read the clock.
+#[derive(Default)]
+pub struct Timings(Option<Vec<(&'static str, Duration)>>);
+
+impl Timings {
+    pub fn new(enabled: bool) -> Self {
+        Self(enabled.then(Vec::new))
+    }
+
+    pub fn measure<T>(&mut self, stage: &'static str, f: impl FnOnce() -> T) -> T {
+        if let Some(stages) = &mut self.0 {
+            let start = Instant::now();
+            let result = f();
+            stages.push((stage, start.elapsed()));
+            result
+        } else {
+            f()
+        }
+    }
+}
+
+impl fmt::Display for Timings {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(stages) = &self.0 {
+            for &(stage, elapsed) in stages {
+                writeln!(out, "timing {} {} ns", stage, elapsed.as_nanos())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Compiles to C. With `syntax_only`, stops after parsing instead.
 pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
-    let (tokens, mut diags) = lexer::lex(&file.text);
+    let mode = if syntax_only { CompileMode::SyntaxOnly } else { CompileMode::EmitC };
+    compile_with_mode(file, mode, &mut Timings::default())
+}
+
+/// Shares the front end across modes. Only `EmitC` runs the C emitter.
+pub fn compile_with_mode(file: &SourceFile, mode: CompileMode, timings: &mut Timings) -> Compiled {
+    let (tokens, mut diags) = timings.measure("lex", || lexer::lex(&file.text));
     // Lexical errors (an unterminated string swallows the rest of the line)
     // would cause misleading follow-on syntax errors, so stop here.
     if diags.has_errors() {
         return Compiled { c_source: None, diags, std_base: None };
     }
-    let (mut ast, pdiags) = parser::parse(tokens);
+    let (mut ast, pdiags) = timings.measure("parse", || parser::parse(tokens));
     diags.extend(pdiags);
-    if syntax_only || diags.has_errors() {
+    if mode == CompileMode::SyntaxOnly || diags.has_errors() {
         return Compiled { c_source: None, diags, std_base: None };
     }
+    let derive_base = file.text.len() + 1;
+    let (combined, derived, std_base) = timings.measure("expand", || expand(file, &mut ast, derive_base));
+    let (program, cdiags) = timings.measure("check", || check_program(&ast, &combined, std_base));
+    diags.extend(cdiags);
+    let program =
+        program.and_then(|mut p| check_ownership(&mut p, &combined, &mut diags, timings).then_some(p));
+    remap_derived(&mut diags, &derived, derive_base);
+    let c_source = match (mode, program) {
+        (CompileMode::EmitC, Some(p)) => Some(timings.measure("emit-c", || emit_program(&p, std_base))),
+        _ => None,
+    };
+    Compiled { c_source, diags, std_base: Some(std_base) }
+}
+
+fn expand(
+    file: &SourceFile,
+    ast: &mut ast::File,
+    derive_base: usize,
+) -> (SourceFile, Vec<derive::Derived>, usize) {
     // Derived impls ([trait.derive]) and then the prelude are parsed with
     // spans after the user's text, and checked against a source that
     // appends them, so the user's lines and columns are unchanged and spans
     // tell user code from generated and standard code.
-    let derive_base = file.text.len() + 1;
-    let (derived_text, derived) = crate::derive::generate(&ast, &file.text);
+    let (derived_text, derived) = derive::generate(ast, &file.text);
     let (mut dtoks, dl) = lexer::lex(&derived_text);
     lexer::shift(&mut dtoks, derive_base);
     let (dast, dp) = parser::parse(dtoks);
@@ -128,7 +193,10 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
     ast.items.extend(prelude.items);
     let combined =
         SourceFile::new(file.display_path.clone(), format!("{}\n{}\n{}", file.text, derived_text, PRELUDE));
-    let file = &combined;
+    (combined, derived, std_base)
+}
+
+fn check_program(ast: &ast::File, file: &SourceFile, std_base: usize) -> (Option<ir::Program>, Diagnostics) {
     let name = unit_name(&file.display_path);
     // Panic locations use the path relative to the package root; for a
     // single-file program the package root is the file's directory.
@@ -136,37 +204,39 @@ pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| file.display_path.clone());
-    let (mut program, cdiags) = check::check(&ast, file, &name, &name, &file_name, std_base);
-    diags.extend(cdiags);
-    if let Some(p) = &mut program {
-        let fdiags = flow::check(p, file);
-        let failed = fdiags.has_errors();
-        diags.extend(fdiags);
-        if !failed {
-            let bdiags = crate::borrow::check(p);
-            if bdiags.has_errors() {
-                program = None;
-            }
-            diags.extend(bdiags);
-        } else {
-            program = None;
-        }
+    check::check(ast, file, &name, &name, &file_name, std_base)
+}
+
+fn check_ownership(
+    p: &mut ir::Program,
+    file: &SourceFile,
+    diags: &mut Diagnostics,
+    timings: &mut Timings,
+) -> bool {
+    let fdiags = timings.measure("flow", || flow::check(p, file));
+    let failed = fdiags.has_errors();
+    diags.extend(fdiags);
+    if failed {
+        return false;
     }
-    remap_derived(&mut diags, &derived, derive_base);
-    let c_source = program.map(|p| {
-        emit_c::emit(&p, &|span| {
-            let (path, text, local) = library_span(span, std_base)?;
-            let (line, col) = SourceFile::new(path, text.into()).line_col(local.start);
-            Some((path, line, col))
-        })
-    });
-    Compiled { c_source, diags, std_base: Some(std_base) }
+    let bdiags = timings.measure("borrow", || crate::borrow::check(p));
+    let failed = bdiags.has_errors();
+    diags.extend(bdiags);
+    !failed
+}
+
+fn emit_program(p: &ir::Program, std_base: usize) -> String {
+    emit_c::emit(p, &|span| {
+        let (path, text, local) = library_span(span, std_base)?;
+        let (line, col) = SourceFile::new(path, text.into()).line_col(local.start);
+        Some((path, line, col))
+    })
 }
 
 /// Diagnostics inside generated derive code are reported at the `@derive`
 /// attribute. If the checker already explained why the trait cannot be
 /// derived (E0715), the consequences inside the generated code are dropped.
-fn remap_derived(diags: &mut Diagnostics, derived: &[crate::derive::Derived], base: usize) {
+fn remap_derived(diags: &mut Diagnostics, derived: &[derive::Derived], base: usize) {
     let explained: Vec<Span> = diags.items.iter().filter(|d| d.code == "E0715").map(|d| d.span).collect();
     let mut out = Vec::new();
     for mut d in std::mem::take(&mut diags.items) {

@@ -120,6 +120,24 @@ Targeted tests for costs specific to Andlang's design decisions:
 Any regression of more than 3% geomean between releases needs an
 explanation in the release notes.
 
+## Backend gates
+
+Keep C11 as the reference while evaluating an alternative backend. Before
+promoting a candidate:
+
+1. Pass the conformance suite, including compile-fail tests; for the same
+   front end, `check` diagnostics must not depend on the selected backend.
+   Keep the existing deterministic C output test green. Compare the
+   candidate's stdout, stderr (including panic locations), and exit status
+   against the reference on the run and maturity corpus. A mismatch blocks
+   promotion regardless of timings.
+2. Compare like-for-like runtime, peak memory, and binary size on the
+   maturity suite using the measurement protocol above. Use the milestone's
+   runtime target and explain regressions rather than dropping benchmarks.
+3. Measure front end, emission, and cold/warm build costs separately using
+   the [stage0 timing procedure](compile-speed.md#stage0-timing-baseline).
+   A claimed build-speed win must show up in end-to-end timings as well.
+
 ## Running
 
 `python3 tools/bench.py` builds every benchmark under `tests/maturity`

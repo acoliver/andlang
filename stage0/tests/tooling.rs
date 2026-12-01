@@ -1,0 +1,133 @@
+//! CLI and driver contracts independent of the conformance harness.
+
+use stage0::{driver, source::SourceFile};
+use std::path::Path;
+use std::process::{Command, Output};
+
+const HELLO: &str = "tests/run/hello.and";
+const UNKNOWN: &str = "tests/compile_fail/unknown_function.and";
+const WARNING: &str = "tests/check/bitwise_comparison_warning.and";
+
+fn cli(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn stages(out: &Output) -> Vec<&str> {
+    std::str::from_utf8(&out.stderr)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("timing "))
+        .map(|line| {
+            let (stage, duration) = line.split_once(' ').unwrap();
+            assert!(duration.strip_suffix(" ns").unwrap().parse::<u128>().is_ok());
+            stage
+        })
+        .collect()
+}
+
+#[test]
+fn compile_api_still_emits_c_unless_syntax_only() {
+    let file = SourceFile::new("hello.and", "fn main() {}".into());
+    let compiled = driver::compile(&file, false);
+    assert!(compiled.c_source.is_some());
+    assert!(!compiled.diags.has_errors());
+    let syntax = driver::compile(&file, true);
+    assert!(syntax.c_source.is_none());
+    assert!(!syntax.diags.has_errors());
+}
+
+#[test]
+fn check_stops_before_codegen_and_syntax_only_stops_before_semantics() {
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("check-cache-{}", std::process::id()));
+    let check = Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .env("CC", "andlang-tooling-test-no-such-cc")
+        .env("ANDLANG_CACHE_DIR", &cache)
+        .args(["check", "--timings", HELLO])
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+    assert!(check.stdout.is_empty());
+    assert!(!cache.exists());
+    let front_end = ["load", "lex", "parse", "expand", "check", "flow", "borrow"];
+    assert_eq!(stages(&check), front_end);
+
+    let emit = cli(&["emit-c", "--timings", HELLO]);
+    assert!(emit.status.success() && !emit.stdout.is_empty());
+    assert_eq!(stages(&emit), [front_end.as_slice(), &["emit-c"]].concat());
+
+    let syntax = cli(&["check", "--syntax-only", "--timings", UNKNOWN]);
+    assert!(syntax.status.success());
+    assert_eq!(stages(&syntax), ["load", "lex", "parse"]);
+
+    let lex_error = cli(&["check", "--timings", "tests/compile_fail/unterminated_string.and"]);
+    assert_eq!(lex_error.status.code(), Some(1));
+    assert_eq!(stages(&lex_error), ["load", "lex"]);
+
+    let quiet = cli(&["check", HELLO]);
+    assert!(quiet.status.success() && quiet.stdout.is_empty() && quiet.stderr.is_empty());
+}
+
+#[test]
+fn check_and_emit_c_preserve_front_end_diagnostics() {
+    for path in [
+        UNKNOWN,
+        WARNING,
+        "tests/compile_fail/own/struct_moves.and",
+        "tests/compile_fail/derive/not_derivable.and",
+    ] {
+        for format in ["--error-format=human", "--error-format=short", "--format=json"] {
+            let check = cli(&["check", format, path]);
+            let emit = cli(&["emit-c", format, path]);
+            assert_eq!(check.status.code(), Some(i32::from(path != WARNING)), "{path}");
+            assert_eq!(check.status, emit.status, "{path}");
+            assert!(!check.stderr.is_empty(), "{path}");
+            assert_eq!(check.stderr, emit.stderr, "{path}");
+            assert!(check.stdout.is_empty());
+        }
+    }
+}
+
+#[test]
+fn json_contract_for_warning_and_error() {
+    let cases = [
+        (
+            UNKNOWN,
+            1,
+            r#"{"version":1,"severity":"error","code":"E0305","message":"unknown name `printn`","path":"tests/compile_fail/unknown_function.and","span":{"start":107,"end":113,"line":6,"column":5},"help":"a similar name exists: `print`"}"#,
+        ),
+        (
+            WARNING,
+            0,
+            r#"{"version":1,"severity":"warning","code":"W0201","message":"`&` mixed with `==` without parentheses","path":"tests/check/bitwise_comparison_warning.and","span":{"start":170,"end":179,"line":8,"column":15},"help":"add parentheses to make the intended grouping explicit"}"#,
+        ),
+    ];
+    for (path, status, expected) in cases {
+        let out = cli(&["check", "--format=json", path]);
+        assert_eq!(out.status.code(), Some(status), "{out:?}");
+        assert!(out.stdout.is_empty());
+        assert_eq!(std::str::from_utf8(&out.stderr).unwrap(), format!("{expected}\n"));
+        let alias = cli(&["check", "--error-format=json", path]);
+        assert_eq!(out.stderr, alias.stderr);
+    }
+}
+
+#[test]
+fn json_driver_error_has_no_span_and_timings_do_not_mix_with_json() {
+    let missing = "tests/tooling-no-such-file.and";
+    let out = cli(&["check", "--format=json", missing]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let err = std::str::from_utf8(&out.stderr).unwrap();
+    assert!(err.starts_with(r#"{"version":1,"severity":"error","code":"E0003","message":"cannot read"#));
+    assert!(err.ends_with(&format!("\",\"path\":\"{missing}\",\"span\":null,\"help\":null}}\n")));
+    assert_eq!(err.lines().count(), 1);
+
+    let conflict = cli(&["check", "--format=json", "--timings", HELLO]);
+    assert_eq!(conflict.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("cannot combine"));
+}

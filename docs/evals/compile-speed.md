@@ -40,3 +40,60 @@ For each test project, measure:
 
 CI fails if `cold`, `body_edit` or `cache_size` regress by more than 10%
 against the previous release on the reference machine.
+## Stage0 timing baseline
+
+`--timings` reports elapsed wall time as `timing STAGE N ns` on stderr,
+one line per stage that ran, even if a stage returned diagnostics. No
+clock is sampled without the flag. The stage boundaries are:
+
+| Stage | Includes |
+|---|---|
+| `load`, `lex`, `parse` | Read/decode/index the user source, lex it, parse it |
+| `expand` | Generate derives, lex and parse derives and prelude, index the combined source |
+| `check`, `flow`, `borrow` | Type checking and typed IR construction (including exhaustiveness), then the two ownership passes |
+| `emit-c` | C generation, not writing or printing the result |
+| `build-executable` | Executable cache lookup; on a miss, also write C and invoke the C compiler/linker. Does not include the final `build -o` copy or execution. |
+
+From the repository root, build the instrumented compiler and sample these
+commands (e.g. with a subprocess runner that saves stderr and measures
+end-to-end wall time around each invocation):
+
+```sh
+cargo build --release
+bin=./target/release/andlang
+source=tests/maturity/k_nucleotide/main.and  # also run with tests/run/hello.and
+"$bin" check --syntax-only --timings "$source"
+"$bin" check --timings "$source"
+"$bin" emit-c --timings "$source" > /dev/null
+work=$(mktemp -d)
+CC=cc ANDLANG_CACHE_DIR="$work/cache" "$bin" build --release --timings "$source" -o "$work/program"
+```
+
+Use a fresh cache directory for each **cold** build sample, and reuse the
+same directory and input for **warm** samples after one successful build.
+Cold here refers to the executable cache, not the OS file cache. Discard
+three warmups per case and take at least ten samples; report each stage's
+median and a separate median for total subprocess wall time (which includes
+startup and output). Do not sum stage medians as a proxy for wall time. Run
+serially on an otherwise idle machine, recording revision, OS, CPU, Rust
+and C compiler versions, and build flags. These single-file timings do not
+measure incrementality or set CI thresholds.
+
+### First local sample
+
+Apple M2 Max, macOS 26.4, Rust 1.100.1 release build, Apple Clang 21.0.0,
+Andlang `build --release` (`-O2`); tooling changes on top of `0dc3c77`.
+Medians in ms, 15 measured runs per case after three warmups:
+
+| Input | Syntax-only wall | Check wall | Emit-C wall (emitter only) | Cold build wall (cache + cc) | Warm build wall (cache step) |
+|---|---:|---:|---:|---:|---:|
+| `tests/run/hello.and` | 3.029 | 13.827 | 13.950 (0.149) | 99.089 (84.720) | 14.334 (0.090) |
+| `tests/maturity/k_nucleotide/main.and` | 3.455 | 14.452 | 16.793 (2.223) | 260.458 (243.469) | 17.938 (0.187) |
+
+| Input (`check`) | Load | Lex | Parse | Expand | Type check | Flow | Borrow |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Hello | 0.028 | 0.008 | 0.013 | 4.517 | 3.974 | 0.380 | 0.507 |
+| k-nucleotide | 0.036 | 0.105 | 0.134 | 4.348 | 4.370 | 0.438 | 0.545 |
+
+`check` recorded no emitter or executable build stage. These numbers are
+an attribution baseline, not a speedup claim against an earlier compiler.
