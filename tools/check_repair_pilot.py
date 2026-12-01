@@ -216,12 +216,18 @@ def run_behavior(compiler, oracle, directory, *, expected_compiler_digest=None):
     executable = directory / "candidate-bin"
     if executable.exists() or executable.is_symlink():
         raise BehaviorBuildError("behavior build output already exists")
+
+    def verify_compiler(message):
+        if (
+            expected_compiler_digest is not None
+            and hashlib.sha256(compiler.read_bytes()).hexdigest() != expected_compiler_digest
+        ):
+            raise BehaviorBuildError(message)
+
+    verify_compiler("compiler binary does not match the trial snapshot before behavior build")
     built = run_program(compiler, directory, "build", "-o", executable)
-    if (
-        expected_compiler_digest is not None
-        and hashlib.sha256(compiler.read_bytes()).hexdigest() != expected_compiler_digest
-    ):
-        raise BehaviorBuildError("compiler binary changed during behavior build")
+    verify_compiler("compiler binary changed during behavior build")
+
     if built.returncode != 0:
         raise BehaviorBuildError(f"behavior build failed (exit {built.returncode}): {built.stderr!r}")
     if not matches_staged_source(program, source):

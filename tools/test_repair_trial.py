@@ -1422,6 +1422,22 @@ def mock_behavior_build(_compiler, directory, *_):
 
 
 class BehaviorStderrTests(unittest.TestCase):
+    def test_compiler_digest_mismatch_prevents_build_or_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / pilot.PROGRAM_NAME).write_bytes(b"fixture")
+            compiler = directory / "compiler"
+            compiler.write_bytes(b"initial compiler")
+            expected_digest = digest(compiler)
+            compiler.write_bytes(b"changed compiler")
+            oracle = pilot.prepare_behavior_oracle({"exit": 0, "stdout": ""})
+            with (patch.object(pilot, "run_program") as build,
+                  patch.object(pilot.subprocess, "run") as run):
+                with self.assertRaisesRegex(pilot.BehaviorBuildError, "trial snapshot before behavior build"):
+                    pilot.run_behavior(compiler, oracle, directory, expected_compiler_digest=expected_digest)
+                build.assert_not_called()
+                run.assert_not_called()
+
     def test_preexisting_artifact_prevents_build_or_execution(self):
         for artifact in ("regular file", "dangling symlink"):
             with self.subTest(artifact=artifact), tempfile.TemporaryDirectory() as tmp:
