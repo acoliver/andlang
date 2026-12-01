@@ -209,6 +209,37 @@ class FrozenTrialTests(unittest.TestCase):
         self.write_trial()
         self.assert_tooling_error(self.summarize(), b"expected one seed error code per frozen case")
 
+    def write_excluded_outcome(self, arm, reason):
+        write_jsonl(self.outcomes[arm], [
+            {"trial_sha256": digest(self.trial), "arm": arm},
+            {"id": self.case_ids[0], "first_pass_round": 1},
+            {"id": self.case_ids[1], "excluded_reason": reason},
+        ])
+
+    def test_summary_reports_paired_exclusions_outside_denominators(self):
+        self.record["seed_error_codes"] = dict(zip(self.case_ids, ("E0305", "E0401")))
+        self.write_trial()
+        for arm in self.outcomes:
+            self.write_excluded_outcome(arm, "backend unavailable")
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary["cases"], 1)
+        self.assertEqual(summary["excluded_cases"], {self.case_ids[1]: "backend unavailable"})
+        self.assertEqual(summary["seed_error_counts"], {"E0305": 1})
+        for row in summary["rounds"]:
+            self.assertEqual(row["passed_by_seed_error"], {"E0305": {"json_passed": 1, "short_passed": 1}})
+
+    def test_summary_rejects_mismatched_paired_exclusions(self):
+        self.write_excluded_outcome("json", "backend unavailable")
+        self.assert_tooling_error(self.summarize(), b"identical exclusions and reasons")
+        self.write_excluded_outcome("short", "different reason")
+        self.assert_tooling_error(self.summarize(), b"identical exclusions and reasons")
+
+    def test_summary_rejects_blank_exclusion_reason(self):
+        self.write_excluded_outcome("json", " ")
+        self.assert_tooling_error(self.summarize(), b"excluded_reason must be a nonempty string")
+
     def test_summary_rejects_changed_prompt(self):
         self.prompts["short"].write_bytes(b"changed\n")
         self.assert_tooling_error(self.summarize(), b"does not match the frozen prompt hash")

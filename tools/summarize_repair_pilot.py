@@ -47,6 +47,7 @@ def read_trial(path):
 
 def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
     outcomes = {}
+    excluded = {}
     lines = iter(enumerate(path.read_text(encoding="utf-8").splitlines(), 1))
     if trial_hash is not None:
         _, header = next(lines, (1, "null"))
@@ -61,20 +62,27 @@ def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
             row = json.loads(line)
         except ValueError as exc:
             raise ValueError(f"{path}:{line_no}: {exc}") from exc
-        if not isinstance(row, dict) or row.keys() != {"id", "first_pass_round"}:
-            raise ValueError(f"{path}:{line_no}: expected id and first_pass_round")
-        case_id, first = row["id"], row["first_pass_round"]
+        if not isinstance(row, dict) or row.keys() not in ({"id", "first_pass_round"}, {"id", "excluded_reason"}):
+            raise ValueError(f"{path}:{line_no}: expected id and either first_pass_round or excluded_reason")
+        case_id = row["id"]
         if not isinstance(case_id, str) or case_id not in case_ids:
             raise ValueError(f"{path}:{line_no}: unknown case ID {case_id!r}")
-        if case_id in outcomes:
+        if case_id in outcomes or case_id in excluded:
             raise ValueError(f"{path}:{line_no}: duplicate outcome for {case_id}")
+        if "excluded_reason" in row:
+            reason = row["excluded_reason"]
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError(f"{path}:{line_no}: excluded_reason must be a nonempty string")
+            excluded[case_id] = reason.strip()
+            continue
+        first = row["first_pass_round"]
         if first is not None and (type(first) is not int or not 1 <= first <= MAX_ROUNDS):
             raise ValueError(f"{path}:{line_no}: first_pass_round must be null or an integer from 1 to {MAX_ROUNDS}")
         outcomes[case_id] = first
-    missing = case_ids - outcomes.keys()
+    missing = case_ids - outcomes.keys() - excluded.keys()
     if missing:
         raise ValueError(f"{path}: missing outcomes for {', '.join(sorted(missing))}")
-    return outcomes
+    return outcomes, excluded
 
 
 def summarize(structured, short, codes=None):
@@ -122,11 +130,17 @@ def main():
             if not case_ids or len(case_ids) != len(manifest):
                 raise ValueError("repair manifest must have nonempty, unique case IDs")
             codes = {case["id"]: case["error"]["code"] for case in manifest}
-        structured = read_outcomes(args.json_outcomes, case_ids, trial_hash=trial_hash, arm="json")
-        short = read_outcomes(args.short_outcomes, case_ids, trial_hash=trial_hash, arm="short")
+        structured, excluded = read_outcomes(args.json_outcomes, case_ids, trial_hash=trial_hash, arm="json")
+        short, short_excluded = read_outcomes(args.short_outcomes, case_ids, trial_hash=trial_hash, arm="short")
+        if excluded != short_excluded:
+            raise ValueError("paired outcome files must declare identical exclusions and reasons")
+        if codes is not None and excluded:
+            codes = {case: code for case, code in codes.items() if case not in excluded}
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
     summary = summarize(structured, short, codes)
+    if excluded:
+        summary["excluded_cases"] = dict(sorted(excluded.items()))
     if args.trial is not None:
         summary["trial_sha256"] = trial_hash
     print(json.dumps(summary, indent=2))

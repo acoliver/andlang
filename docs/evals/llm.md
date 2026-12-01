@@ -186,8 +186,12 @@ For a single paired trial of the full pilot, record one JSONL outcome per
 case in each arm, for example `{"id":"nonexhaustive-range-match","first_pass_round":2}`.
 Record the first round that passed both checks (1–3), or `null` if a case
 was attempted but never passed within the budget. Do not use `null` for an
-excluded or unrun case. Keep the corpus revision and run settings with the
-outcome files.
+excluded or unrun case. To exclude a pair with a documented reason, replace
+its outcome row in **both** files with the same exclusion record, for
+example `{"id":"nonexhaustive-range-match","excluded_reason":"backend unavailable"}`.
+Do not exclude a case simply because its repair failed. Excluded pairs
+appear in `excluded_cases` and do not count toward pass denominators.
+Keep the corpus revision and run settings with the outcome files.
 
 ```sh
 python3 tools/summarize_repair_pilot.py \
@@ -201,10 +205,10 @@ With `--trial`, put a header on the first line of each outcome file:
 or the other arm, verifies both archived prompt hashes, and includes the
 trial hash in its output. Compute the digest with `shasum -a 256 trial/trial.json`.
 Without `--trial`, omit the header; the summary uses the current corpus manifest.
-Either mode requires exactly one outcome per case in each arm and reports
-cumulative success counts and the cases that passed in only one arm by each
-round. `seed_error_counts` gives the denominator for each initial error
-code. Each round's `passed_by_seed_error` gives cumulative passes for both
+Either mode requires exactly one outcome or exclusion per case in each arm.
+The summary reports cumulative success counts and the cases that passed
+in only one arm by each round. `seed_error_counts` gives the denominator
+for each initial error code. Each round's `passed_by_seed_error` gives cumulative passes for both
 arms within those groups, including groups with zero passes. The grouping
 uses the frozen seed codes (or the current manifest without `--trial`),
 not errors produced by model repairs. Older archives without codes omit
