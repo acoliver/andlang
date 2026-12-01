@@ -133,11 +133,7 @@ class FrozenTrialTests(unittest.TestCase):
             }) + "\n",
             "short": "main.and:2:3: error[E0601]: fixture error\n",
         }
-        for arm, path in self.prompts.items():
-            write_jsonl(path, (
-                {"id": case, "prompt": f"Repair {case}{pilot.DIAGNOSTICS_SEPARATOR}{self.seed_diagnostics[arm]}"}
-                for case in self.case_ids
-            ))
+        self.write_prompt_exports(dict.fromkeys(self.case_ids, "E0601"))
         self.record = {
             "version": 1,
             "max_rounds": 3,
@@ -150,6 +146,20 @@ class FrozenTrialTests(unittest.TestCase):
         self.outcomes = {arm: self.root / f"{arm}-outcomes.jsonl" for arm in self.prompts}
         for arm, rounds in [("json", (1, None)), ("short", (2, 3))]:
             self.write_outcomes(arm, rounds)
+
+    def write_prompt_exports(self, codes):
+        for arm, path in self.prompts.items():
+            write_jsonl(path, (
+                {"id": case, "prompt": f"Repair {case}{pilot.DIAGNOSTICS_SEPARATOR}"
+                 + self.seed_diagnostics[arm].replace("E0601", codes[case])}
+                for case in self.case_ids
+            ))
+
+    def write_seed_codes(self, codes):
+        self.write_prompt_exports(codes)
+        self.record["seed_error_codes"] = codes
+        self.record["prompt_files_sha256"] = {path.name: digest(path) for path in self.prompts.values()}
+        self.write_trial()
 
     def write_outcomes(self, arm, rounds):
         header = {"trial_sha256": digest(self.trial), "arm": arm}
@@ -200,8 +210,7 @@ class FrozenTrialTests(unittest.TestCase):
         )
 
     def test_summary_reports_seed_groups_without_successes(self):
-        self.record["seed_error_codes"] = dict(zip(self.case_ids, ("E0601", "E0305")))
-        self.write_trial()
+        self.write_seed_codes(dict(zip(self.case_ids, ("E0601", "E0305"))))
         self.write_outcomes("json", (1, None))
         self.write_outcomes("short", (2, None))
         result = self.summarize()
@@ -219,6 +228,15 @@ class FrozenTrialTests(unittest.TestCase):
         self.write_trial()
         self.assert_tooling_error(self.summarize(), b"expected one seed error code per frozen case")
 
+    def test_summary_rejects_seed_code_metadata_that_disagrees_with_prompts(self):
+        self.record["seed_error_codes"] = dict(zip(self.case_ids, ("E0305", "E0601")))
+        self.write_trial()
+        self.write_outcomes("json", (1, None))
+        self.write_outcomes("short", (2, 3))
+        result = self.summarize()
+        self.assert_tooling_error(result, b"frozen seed error code 'E0305' does not match 'E0601' in prompts")
+        self.assertIn(self.case_ids[0].encode(), result.stderr)
+
     def write_excluded_outcome(self, arm, reason):
         write_jsonl(self.outcomes[arm], [
             {"trial_sha256": digest(self.trial), "arm": arm},
@@ -227,8 +245,7 @@ class FrozenTrialTests(unittest.TestCase):
         ])
 
     def test_summary_reports_paired_exclusions_outside_denominators(self):
-        self.record["seed_error_codes"] = dict(zip(self.case_ids, ("E0305", "E0401")))
-        self.write_trial()
+        self.write_seed_codes(dict(zip(self.case_ids, ("E0305", "E0401"))))
         for arm in self.outcomes:
             self.write_excluded_outcome(arm, "backend unavailable")
         result = self.summarize()

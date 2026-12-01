@@ -25,8 +25,8 @@ def read_trial(path):
         or len(set(case_ids)) != len(case_ids)
     ):
         raise ValueError(f"{path}: trial must have nonempty, unique case IDs")
+    codes = trial.get("seed_error_codes")
     if "seed_error_codes" in trial:
-        codes = trial["seed_error_codes"]
         if (
             not isinstance(codes, dict) or codes.keys() != set(case_ids)
             or any(not isinstance(code, str) or not code for code in codes.values())
@@ -59,7 +59,9 @@ def read_trial(path):
     ):
         if json_context != short_context or json_diag == short_diag:
             raise ValueError(f"{path}: {case}: prompt arms must share context and differ in compiler diagnostics")
-        validate_diagnostic_pair(json_diag, short_diag, f"{path}: {case}")
+        code = validate_diagnostic_pair(json_diag, short_diag, f"{path}: {case}")
+        if codes is not None and codes[case] != code:
+            raise ValueError(f"{path}: {case}: frozen seed error code {codes[case]!r} does not match {code!r} in prompts")
     return trial, hashlib.sha256(data).hexdigest()
 
 
@@ -86,6 +88,7 @@ def validate_diagnostic_pair(json_diag, short_diag, label):
     short_errors = [line for line in short_diag.splitlines() if ": error[" in line]
     if len(short_errors) != 1 or not short_errors[0].startswith(prefix):
         raise ValueError(f"{label}: expected the same seed error code and location in the short arm")
+    return code
 
 
 def first_pass_from_attempts(attempts):

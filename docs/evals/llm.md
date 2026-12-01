@@ -240,8 +240,9 @@ in only one arm by each round. `seed_error_counts` gives the denominator
 for each initial error code. Each round's `passed_by_seed_error` gives cumulative passes for both
 arms within those groups, including groups with zero passes. The grouping
 uses the frozen seed codes (or the current manifest without `--trial`),
-not errors produced by model repairs. Older archives without codes omit
-both fields.
+not errors produced by model repairs. When present, frozen seed codes
+must agree with the archived prompt diagnostics. Older archives without
+codes omit both fields.
 The summary does not execute candidates or verify which prompts a model saw.
 
 ## Targets
