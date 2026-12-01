@@ -35,15 +35,19 @@ impl Analyzer<'_> {
         // even across nested calls. A borrow begins at its own argument.
         let start = self.capture_slots;
         self.capture_slots += args.len();
-        let captured = |i, owner| LiveUse::Argument { slot: start + i, owner };
-        live.extend(
-            args.iter().enumerate().filter_map(|(i, arg)| {
-                self.direct_argument_borrow(arg).map(|(owner, ..)| captured(i, owner))
-            }),
-        );
+        let captured = |i, owner, value: &Expr, source: Option<&Expr>| LiveUse::Argument {
+            slot: start + i,
+            owner,
+            creation: source.unwrap_or(value).loc.span,
+            later_use: call.loc.span,
+        };
+        live.extend(args.iter().enumerate().filter_map(|(i, arg)| {
+            self.direct_argument_borrow(arg)
+                .map(|(owner, _, value, source)| captured(i, owner, value, source))
+        }));
         for (i, arg) in args.iter().enumerate().rev() {
             if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
-                self.scan_captured_value(captured(i, owner), &place, value, source, live);
+                self.scan_captured_value(captured(i, owner, value, source), &place, value, source, live);
                 continue;
             }
             if self.reported {

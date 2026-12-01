@@ -41,7 +41,13 @@ impl Analyzer<'_> {
             owner_decl,
             binding_decl: local.map(|l| l.decl),
             creation: match use_ {
-                LiveUse::CleanupResult { creation, .. } => Some(creation),
+                LiveUse::CleanupResult { creation, .. } | LiveUse::Argument { creation, .. } => {
+                    Some(creation)
+                }
+                _ => None,
+            },
+            later_use: match use_ {
+                LiveUse::Argument { later_use, .. } => Some(later_use),
                 _ => None,
             },
         });

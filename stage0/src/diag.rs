@@ -26,6 +26,7 @@ pub struct BorrowConflict {
     pub owner_decl: Span,
     pub binding_decl: Option<Span>,
     pub creation: Option<Span>,
+    pub later_use: Option<Span>,
 }
 
 #[derive(Clone, Debug)]
@@ -146,6 +147,7 @@ pub(crate) fn render_with_locations<'a>(
                             locate(b.owner_decl),
                             b.binding_decl.and_then(&locate),
                             b.creation.and_then(&locate),
+                            b.later_use.and_then(&locate),
                         ],
                     )
                 }),
@@ -193,7 +195,7 @@ fn render_json(
     help: Option<&str>,
     path: &str,
     span: Option<(Span, u32, u32)>,
-    borrow: Option<(&BorrowConflict, [Option<Location<'_>>; 3])>,
+    borrow: Option<(&BorrowConflict, [Option<Location<'_>>; 4])>,
 ) -> String {
     let mut out = String::from(r#"{"version":1,"severity":"#);
     json_string(&mut out, severity);
@@ -223,7 +225,7 @@ fn render_json(
     out
 }
 
-fn json_borrow(out: &mut String, borrow: &BorrowConflict, locations: [Option<Location<'_>>; 3]) {
+fn json_borrow(out: &mut String, borrow: &BorrowConflict, locations: [Option<Location<'_>>; 4]) {
     let operation = match borrow.operation {
         BorrowOperation::Move => "move",
         BorrowOperation::Assign => "assign",
@@ -241,7 +243,8 @@ fn json_borrow(out: &mut String, borrow: &BorrowConflict, locations: [Option<Loc
     } else {
         out.push_str("null");
     }
-    for (key, location) in ["owner_decl", "binding_decl", "creation"].into_iter().zip(locations) {
+    for (key, location) in ["owner_decl", "binding_decl", "creation", "later_use"].into_iter().zip(locations)
+    {
         if let Some(Location { path, span, line, column }) = location {
             let _ = write!(out, r#","{key}":{{"path":"#);
             json_string(out, path);

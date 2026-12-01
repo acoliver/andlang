@@ -21,7 +21,7 @@ enum LiveUse {
     Local(LocalId),
     Iterator(LoopId),
     SplitText(LoopId),
-    Argument { slot: usize, owner: LocalId },
+    Argument { slot: usize, owner: LocalId, creation: Span, later_use: Span },
     CleanupResult { slot: usize, owner: LocalId, creation: Span },
     FormattedView { slot: usize, owner: LocalId },
     AggregateMember { slot: usize, owner: LocalId },

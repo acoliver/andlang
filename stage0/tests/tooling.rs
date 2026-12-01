@@ -183,3 +183,18 @@ fn json_explains_the_live_borrow_selected_by_the_checker() {
         assert!(!std::str::from_utf8(&short.stderr).unwrap().contains(evidence));
     }
 }
+
+#[test]
+fn json_locates_the_capture_and_call_for_an_earlier_argument() {
+    let path = "tests/compile_fail/own/boxed_array_argument_order.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1);
+    assert!(text.contains(r#""live_borrow":"an earlier argument""#), "{text}");
+    for (key, start, end, column) in [("creation", 408, 417, 10), ("later_use", 403, 434, 5)] {
+        let field =
+            format!(r#""{key}":{{"path":"{path}","start":{start},"end":{end},"line":12,"column":{column}}}"#);
+        assert!(text.contains(&field), "{text}");
+    }
+}
