@@ -62,7 +62,13 @@ class PrepareTrialTests(unittest.TestCase):
         self.sample = {
             "id": "fixture", "filename": "main.and", "source": "fixture source",
             "requirement": "fixture requirement",
-            "diagnostics": {"json": "JSON-only diagnostic\n", "short": "short-only diagnostic\n"},
+            "diagnostics": {
+                "json": json.dumps({
+                    "version": 1, "severity": "error", "code": "E0601", "path": "main.and",
+                    "span": {"line": 2, "column": 3}, "message": "fixture error",
+                }) + "\n",
+                "short": "main.and:2:3: error[E0601]: fixture error\n",
+            },
         }
         paths = patch.multiple(preparer, ROOT=root, MANIFEST=self.manifest)
         paths.start()
@@ -96,6 +102,14 @@ class PrepareTrialTests(unittest.TestCase):
             self.assertIn("fixture specification", prefix)
             prefixes.append(prefix)
         self.assertEqual(prefixes[0], prefixes[1])
+
+    def test_prepare_rejects_mismatched_seed_messages_before_publishing(self):
+        self.sample["diagnostics"]["short"] = "main.and:2:3: error[E0601]: different error\n"
+        with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
+                patch.object(preparer, "verify_case", return_value=self.sample):
+            with self.assertRaisesRegex(ValueError, "fixture:.*same seed error message"):
+                preparer.prepare(self.compiler, self.settings, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_prepare_refuses_checkout_drift_without_publishing(self):
         with patch.object(preparer, "git_revision", side_effect=["before", "after"]), \
