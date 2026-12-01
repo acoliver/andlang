@@ -1,0 +1,24 @@
+// spec: own.ref.return, types.slice
+// since: v0.07
+
+// A method returning a view of an array field of `self` views the
+// caller's value, not a copy of it.
+struct Buf { data: [i32; 4], n: usize }
+
+impl Buf {
+    fn view(self) -> [i32] {
+        self.data[..self.n]
+    }
+}
+
+fn sum(xs: [i32]) -> i32 {
+    var s: i32 = 0
+    for x in xs { s += x }
+    s
+}
+
+fn main() {
+    const b = Buf { data: [1, 2, 3, 4], n: 3 }
+    const v = b.view()
+    println("{sum(v)} {v.len()}")
+}
