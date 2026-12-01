@@ -1,0 +1,24 @@
+// spec: expr.loop, expr.jump
+// since: v0.03
+fn main() {
+    // `loop` is an expression; its value is the value of `break expr`.
+    var n = 0
+    const seven = loop {
+        n += 1
+        if n == 7 { break n }
+    }
+    println("{seven}")
+    var p: u32 = 1
+    const big = loop {
+        p *= 2
+        if p > 1000 { break p }
+    }
+    println("first power of 2 above 1000: {big}")
+    // `break` without a value: the loop has type `()`.
+    var runs = 0
+    loop {
+        runs += 1
+        if runs == 3 { break }
+    }
+    println("unit loop ran {runs} times")
+}

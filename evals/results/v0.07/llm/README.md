@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 36 original prompts.
+One first-round attempt per format for each of the 37 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -42,8 +42,9 @@ in that directory records the prompt hashes and run configuration.
 | `missing-scoped-on-borrowing-struct` | [source](2026-12-01-scoped-struct-smoke/candidate.and) | [source](2026-12-01-scoped-struct-smoke/candidate.and) | Pass | Pass |
 | `wrong-result-unwrap-or-fallback-type` | [source](2026-12-01-result-fallback-smoke/candidate.and) | [source](2026-12-01-result-fallback-smoke/candidate.and) | Pass | Pass |
 | `integer-countdown-condition` | [source](2026-12-01-countdown-smoke/candidate.and) | [source](2026-12-01-countdown-smoke/candidate.and) | Pass | Pass |
+| `missing-power-search-break-value` | [source](2026-12-01-power-search-smoke/candidate.and) | [source](2026-12-01-power-search-smoke/candidate.and) | Pass | Pass |
 
-Each format passed `andlang check` on **36/36** and behavior on **33/36**.
+Each format passed `andlang check` on **37/37** and behavior on **34/37**.
 Both arms failed the underspecified refill and exit-status cases, as well
 as the [deferred interpolation case](2026-12-01-expect-interp-smoke/README.md),
 where removing the format specifier changed evaluation timing. These smoke
