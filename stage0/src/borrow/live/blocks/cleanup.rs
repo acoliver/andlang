@@ -95,6 +95,12 @@ impl Analyzer<'_> {
                 }
             } else if let Some(reads) = self.linear_local_reads(input) {
                 uses.push((reads, input.loc.span));
+            } else if matches!(input.kind, ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..)) {
+                // The first operand runs even if the rest of the test is skipped.
+                self.collect_test_input_uses(input, uses);
+                if !witness_falls_through(input) {
+                    return false;
+                }
             } else {
                 return false;
             }
