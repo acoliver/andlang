@@ -150,7 +150,23 @@ def check_behavior(compiler, case, directory):
         )
 
 
+def validate_seed_error(error):
+    code = error.get("code") if isinstance(error, dict) else None
+    span = error.get("span") if isinstance(error, dict) else None
+    if not isinstance(code, str) or not re.fullmatch(r"E[0-9]{4}", code):
+        raise ValueError("seed error must pin an error code")
+    if (
+        not isinstance(span, dict) or span.keys() != {"start", "end", "line", "column"}
+        or any(type(value) is not int for value in span.values())
+        or not 0 <= span["start"] <= span["end"]
+        or span["line"] < 1 or span["column"] < 1
+    ):
+        raise ValueError("seed error must pin a valid byte span, line, and column")
+    return error
+
+
 def verify_case(compiler, case, directory):
+    expected_error = validate_seed_error(case.get("error"))
     directory.mkdir()
     source = (ROOT / case["source"]).read_bytes()
     original = case["original"].encode("utf-8")
@@ -174,7 +190,6 @@ def verify_case(compiler, case, directory):
     if not all(is_source_diagnostic(diag) for diag in diagnostics):
         raise ValueError("seed check returned an invalid JSON source diagnostic")
     errors = [diag for diag in diagnostics if diag["severity"] == "error"]
-    expected_error = case["error"]
     if len(errors) != 1 or any(errors[0].get(key) != value for key, value in expected_error.items()):
         raise ValueError(f"seed diagnostic: expected one error {expected_error!r}, got {errors!r}")
     if errors[0].get("version") != 1 or errors[0].get("path") != PROGRAM_NAME:

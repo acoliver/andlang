@@ -60,7 +60,8 @@ class SeedPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "fixture.and").write_bytes(b"original")
-            case = {"source": "fixture.and", "original": "original", "seed": "broken"}
+            case = {"source": "fixture.and", "original": "original", "seed": "broken",
+                    "error": {"code": "E0601", "span": {"start": 0, "end": 1, "line": 1, "column": 1}}}
             results = [subprocess.CompletedProcess([], 0),
                        subprocess.CompletedProcess([], 1, stderr=b"null\n")]
             with patch.object(pilot, "ROOT", root), \
@@ -73,7 +74,7 @@ class SeedPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "fixture.and").write_bytes(b"original")
-            span = {"line": 1, "column": 1}
+            span = {"start": 0, "end": 1, "line": 1, "column": 1}
             case = {"source": "fixture.and", "original": "original", "seed": "broken",
                     "error": {"code": "E0601", "span": span}}
             diagnostic = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
@@ -86,6 +87,21 @@ class SeedPreflightTests(unittest.TestCase):
                     patch.object(pilot, "check_behavior"):
                 with self.assertRaisesRegex(ValueError, "short arm does not match"):
                     pilot.verify_case("fixture-compiler", case, root / "preflight")
+
+    def test_invalid_seed_pin_stops_preflight_before_compiler_invocation(self):
+        for error, message in (
+            (None, "must pin an error code"),
+            ({"code": "W0801"}, "must pin an error code"),
+            ({"code": "E0601"}, "must pin a valid byte span"),
+            ({"code": "E0601", "span": {"start": 4, "end": 2, "line": 1, "column": 1}},
+             "must pin a valid byte span"),
+            ({"code": "E0601", "span": {"start": 0, "end": 2, "line": True, "column": 1}},
+             "must pin a valid byte span"),
+        ):
+            with self.subTest(error=error), patch.object(pilot, "run_program") as compiler:
+                with self.assertRaisesRegex(ValueError, message):
+                    pilot.verify_case("fixture-compiler", {"error": error}, Path("unused"))
+                compiler.assert_not_called()
 
 
 class PrepareTrialTests(unittest.TestCase):
