@@ -97,7 +97,8 @@ existing string or slice view. A block can forward this
 evidence from its tail. An `if` or `match` reports it only when all arms
 trace to the same capture. A shared reference to an immutable
 local string or slice view can also inherit the backing borrow’s capture.
-Other indirect copies do not yet carry this evidence.
+Reading a view through a named immutable shared reference can preserve
+that capture too. Other indirect copies do not yet carry this evidence.
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. Locations without
 tracked evidence are omitted; names are not unique symbol identifiers.

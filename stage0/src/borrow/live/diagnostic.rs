@@ -42,6 +42,11 @@ impl Analyzer<'_> {
                         && matches!(local.ty, Ty::Str | Ty::Slice(_)))
                     .then_some(self.binding_captures[source])?
                 }
+                ExprKind::Deref(reference)
+                    if matches!(reference.ty, Ty::Ref(_)) && matches!(value.ty, Ty::Str | Ty::Slice(_)) =>
+                {
+                    self.copied_binding_capture(reference)
+                }
                 _ => self.copied_binding_capture(value),
             })
     }
