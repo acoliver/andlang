@@ -1,8 +1,22 @@
 # Repair pilot: local MLX checkpoint
 
-This is a partial execution of the [paired repair pilot](../llm.md), not a
-baseline or a comparison result for the full corpus. All 50 case pairs passed
-preflight and were frozen; twelve pairs completed and thirty-seven were excluded.
+All 50 cases in the [paired repair pilot](../llm.md) were attempted in both
+arms. Twelve pairs completed all three rounds; 38 were excluded because a
+retry exceeded the pinned model's 8,192-token context limit. No pairs remain
+unrun.
+
+| Round | Included pairs | JSON cumulative passes | Short-text cumulative passes |
+|---|---:|---:|---:|
+| 1 | 12 | 0 | 0 |
+| 2 | 12 | 0 | 0 |
+| 3 | 12 | 0 | 0 |
+
+The final difference was 0 percentage points among the 12 included pairs.
+That is not evidence that the formats perform equally: neither arm produced
+any passing repairs, and 38 of 50 pairs (76%) were excluded. The JSON prompt
+triggered 37 exclusions (21 in round two, 16 in round three), and the
+short-text prompt triggered one in round three. These counts identify the
+first over-limit prompt encountered, not whether the other prompt would fit.
 
 - Corpus revision: `4485da51f91ba914ac72c803cf4516bc0c343410`
 - Frozen `trial.json` SHA-256: `25fcdcd164f1dfaaf0b8b7e789da0761f0f5f72546ee842b0a2e3007738fad91`
@@ -67,10 +81,12 @@ preflight and were frozen; twelve pairs completed and thirty-seven were excluded
 | `duplicate-enum-discriminant` | Fail, fail, not scored | Fail, fail, not scored |
 | `partial-move-from-struct-with-drop` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `immutable-range-bound-updated-in-loop` | Fail, fail, not scored | Fail, fail, not scored |
+| `hex-format-on-string-prefix` | Fail, not scored, not scored | Fail, not scored, not scored |
 
 Responses were reviewed before scoring, and no code was extracted from prose
-or Markdown. All 180 scored responses failed the compiler check; none reached
-the behavior check. On `unknown-print-function`, the JSON arm summarized
+or Markdown. All 182 scored replies (91 per arm, including attempts before
+exclusion) failed the compiler check; none reached the behavior check.
+On `unknown-print-function`, the JSON arm summarized
 the language reference, while the short-text arm returned explanatory prose
 with a fenced repair. For `wrong-exit-status-type`, all six replies had
 backticks in prose or Markdown that the compiler rejected with `E0203`.
@@ -237,8 +253,15 @@ reached 8,253 tokens, exceeding the 8,192-token context limit. Neither
 third-round reply was generated or scored, so the pair was excluded
 from both arms.
 
-One pair remains unrun, so no full-corpus summary was generated.
+For `hex-format-on-string-prefix`, the round-two JSON prompt reached 13,915
+tokens, so neither second-round reply was generated or scored and the pair
+was excluded from both arms.
+
+The validated summary counts 36 scored attempts per arm for the 12 included
+pairs. Attempts made before a paired exclusion are retained in the raw
+archive but do not enter the comparison denominators.
 
 The local archive under `.llxprt/repair-trial-25fcdcd1/` holds the frozen
 prompt exports, settings, responses, feedback streams, scorer statuses, and
-the paired exclusion records. It is not included in the repository.
+the paired exclusion records, `json-outcomes.jsonl`, `short-outcomes.jsonl`,
+and the validated `summary.json`. The archive is not included in the repository.
