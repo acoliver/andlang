@@ -222,6 +222,16 @@ def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
     return outcomes, excluded, hashlib.sha256(data).hexdigest()
 
 
+def pass_difference(round_no, paired_cases, json_only, short_only):
+    delta = json_only - short_only
+    return {
+        "round": round_no,
+        "paired_cases": paired_cases,
+        "json_minus_short_passes": delta,
+        "json_minus_short_percentage_points": 100 * delta / paired_cases if paired_cases else None,
+    }
+
+
 def summarize(structured, short, codes=None):
     seed_counts = dict(sorted(Counter(codes.values()).items())) if codes is not None else None
     rounds = []
@@ -282,13 +292,15 @@ def summarize(structured, short, codes=None):
         rounds.append(row)
     summary = {"cases": len(structured), "rounds": rounds}
     final = rounds[-1]
-    delta = len(final["json_only"]) - len(final["short_only"])
-    summary["final_comparison"] = {
-        "round": final["round"],
-        "paired_cases": len(structured),
-        "json_minus_short_passes": delta,
-        "json_minus_short_percentage_points": 100 * delta / len(structured) if structured else None,
-    }
+    summary["final_comparison"] = pass_difference(
+        final["round"], len(structured), len(final["json_only"]), len(final["short_only"]),
+    )
+    if seed_counts is not None:
+        paired = final["paired_by_seed_error"]
+        summary["final_comparison_by_seed_error"] = {
+            code: pass_difference(final["round"], count, paired[code]["json_only"], paired[code]["short_only"])
+            for code, count in seed_counts.items()
+        }
     summary["first_pass_rounds_by_case"] = {
         case: {"json": structured[case], "short": short[case]} for case in sorted(structured)
     }

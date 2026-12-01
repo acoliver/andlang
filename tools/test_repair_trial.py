@@ -780,6 +780,7 @@ class FrozenTrialTests(unittest.TestCase):
             {"json": 1, "short": 0}, {"json": 0, "short": 1}, {"json": 0, "short": 1},
         ])
         self.assertNotIn("seed_error_counts", summary)
+        self.assertNotIn("final_comparison_by_seed_error", summary)
         self.assertTrue(all("passed_by_seed_error" not in row for row in summary["rounds"]))
         self.assertTrue(all("paired_by_seed_error" not in row for row in summary["rounds"]))
         self.assertTrue(all("scored_attempts_by_seed_error" not in row for row in summary["rounds"]))
@@ -875,6 +876,21 @@ class FrozenTrialTests(unittest.TestCase):
             {"both_passed": 1, "neither_passed": 0, "json_only": 0, "short_only": 1},
         ])
 
+    def test_summary_reports_final_pass_difference_within_each_seed_group(self):
+        self.write_seed_codes(dict(zip(self.case_ids, ("E0601", "E0305"))))
+        self.write_outcomes("json", (1, None))
+        self.write_outcomes("short", (None, 3))
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary["final_comparison"]["json_minus_short_passes"], 0)
+        self.assertEqual(summary["final_comparison_by_seed_error"], {
+            "E0601": {"round": 3, "paired_cases": 1, "json_minus_short_passes": 1,
+                      "json_minus_short_percentage_points": 100.0},
+            "E0305": {"round": 3, "paired_cases": 1, "json_minus_short_passes": -1,
+                      "json_minus_short_percentage_points": -100.0},
+        })
+
     def test_summary_reports_seed_groups_without_successes(self):
         self.write_seed_codes(dict(zip(self.case_ids, ("E0601", "E0305"))))
         self.write_outcomes("json", (1, None))
@@ -939,6 +955,7 @@ class FrozenTrialTests(unittest.TestCase):
         self.assertEqual(summary["first_pass_rounds_by_case"], {self.case_ids[0]: {"json": 1, "short": 1}})
         self.assertEqual(summary["seed_error_counts"], {"E0305": 1})
         self.assertEqual(summary["excluded_seed_error_counts"], {"E0401": 1})
+        self.assertEqual(summary["final_comparison_by_seed_error"], {"E0305": summary["final_comparison"]})
         for row in summary["rounds"]:
             self.assertEqual(row["scored_attempts_by_seed_error"], {"E0305": row["scored_attempts"]})
             self.assertEqual(row["new_passes_by_seed_error"], {"E0305": row["new_passes"]})
