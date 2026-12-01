@@ -29,9 +29,7 @@ jobs:
       - name: Build stage0
         run: cargo build
       - name: Repair pilot fixtures and trial tooling (no model calls)
-        run: |
-          python3 tools/test_repair_trial.py
-          python3 tools/check_repair_pilot.py --stage0 target/debug/andlang
+        run: ANDLANG_STAGE0=target/debug/andlang python3 tools/test_repair_trial.py
       - name: Every andlang code block in the docs parses (tree-sitter and stage0)
         run: python3 tools/check_doc_examples.py -v --stage0 target/debug/andlang
       - name: Links and spec labels

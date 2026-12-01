@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -291,6 +292,50 @@ fi
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"behavior build failed", result.stderr)
         self.assertIn(b"backend-unavailable", result.stderr)
+
+
+@unittest.skipUnless(os.environ.get("ANDLANG_STAGE0"), "set ANDLANG_STAGE0 for compiler-backed preflight")
+class CompilerTrialTests(unittest.TestCase):
+    def test_prepared_prompts_match_frozen_scorer_feedback(self):
+        compiler = Path(os.environ["ANDLANG_STAGE0"]).resolve()
+        cases = json.loads(MANIFEST.read_bytes())
+        case = next(case for case in cases if case["id"] == "mutation-during-match-result-cleanup")
+        settings = {
+            "provider": "test-only", "model": "fixture", "revision": "synthetic",
+            "sampling": {"temperature": 0},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            trial = directory / "trial"
+            self.assertEqual(preparer.prepare(compiler, settings, trial), len(cases))
+            candidate = directory / "seeded.and"
+            original = (pilot.ROOT / case["source"]).read_bytes()
+            seeded = original.replace(case["original"].encode(), case["seed"].encode(), 1)
+            candidate.write_bytes(pilot.redact_behavior_headers(seeded))
+            cmd = [sys.executable, TOOLS / "score_repair_pilot.py", "--stage0", compiler,
+                   "--trial", trial / "trial.json"]
+            prefixes = []
+            for arm in ("json", "short"):
+                rows = [json.loads(line) for line in (trial / f"{arm}-prompts.jsonl").read_bytes().splitlines()]
+                prompt = next(row["prompt"] for row in rows if row["id"] == case["id"])
+                prefix, separator, feedback = prompt.rpartition("\nCompiler diagnostics:\n")
+                self.assertTrue(separator)
+                self.assertIn(case["requirement"], prefix)
+                self.assertTrue(prefix.endswith(candidate.read_bytes().decode("utf-8")))
+                prefixes.append(prefix)
+                result = subprocess.run(
+                    [*cmd, "--retry-feedback", arm, case["id"], candidate],
+                    capture_output=True, timeout=90,
+                )
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, feedback.encode(), b""))
+            self.assertEqual(prefixes[0], prefixes[1])
+
+            candidate.write_bytes(original)
+            result = subprocess.run(
+                [*cmd, "--retry-feedback", "json", case["id"], candidate],
+                capture_output=True, timeout=90,
+            )
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
 
 if __name__ == "__main__":
