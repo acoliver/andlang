@@ -674,6 +674,10 @@ impl Analyzer<'_> {
             ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
             ExprKind::Match { scrutinee, .. } => scrutinee,
             ExprKind::Return(Some(value)) | ExprKind::Break(_, Some(value)) | ExprKind::Exit(value) => value,
+            ExprKind::Panic(parts) => {
+                self.record_panic_input_uses(parts);
+                return;
+            }
             ExprKind::For { start, end, .. } => {
                 self.record_ordered_input_uses(start, end);
                 return;
@@ -705,6 +709,19 @@ impl Analyzer<'_> {
         }
         if let Some(reads) = self.linear_local_reads(input) {
             self.record_statement_uses(reads, input.loc.span);
+        }
+    }
+
+    fn record_panic_input_uses(&mut self, parts: &[crate::ir::FmtPart]) {
+        // A non-linear operand may bypass later fields. Keep only the
+        // straight-line prefix and prefer its first read in evaluation order.
+        let prefix: Vec<_> = parts
+            .iter()
+            .filter_map(crate::ir::FmtPart::expr)
+            .map_while(|value| self.linear_local_reads(value).map(|reads| (reads, value.loc.span)))
+            .collect();
+        for (reads, span) in prefix.into_iter().rev() {
+            self.record_statement_uses(reads, span);
         }
     }
 
