@@ -16,6 +16,7 @@ from check_repair_pilot import (
     BehaviorMismatch,
     check_behavior,
     run_program,
+    scoring_files_sha256,
 )
 from summarize_repair_pilot import read_trial
 
@@ -47,6 +48,8 @@ def main():
                 raise ValueError(f"case is not in the frozen trial: {args.case}")
             if hashlib.sha256(compiler.read_bytes()).hexdigest() != trial.get("compiler_sha256"):
                 raise ValueError("compiler binary does not match the frozen trial")
+            if "scoring_files_sha256" in trial and trial["scoring_files_sha256"] != scoring_files_sha256():
+                raise ValueError("scoring tools do not match the frozen trial")
         cases = {case["id"]: case for case in json.loads(manifest)}
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{args.case}: could not validate scoring inputs: {exc}\n")

@@ -2,6 +2,7 @@
 """Validate the local repair pilot without calling a model."""
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -14,6 +15,12 @@ PROGRAM_NAME = "main.and"
 DIAGNOSTICS_SEPARATOR = "\nCompiler diagnostics:\n"
 ORACLE_HEADERS = {b"stdout", b"stdout-file", b"stderr", b"stderr-contains", b"exit"}
 OTHER_HEADERS = {b"spec", b"since", b"profile", b"args", b"expect-error", b"expect-warning", b"no-other-diagnostics"}
+
+
+def scoring_files_sha256():
+    tools = Path(__file__).resolve().parent
+    names = ("check_repair_pilot.py", "score_repair_pilot.py", "summarize_repair_pilot.py")
+    return {name: hashlib.sha256((tools / name).read_bytes()).hexdigest() for name in names}
 
 
 def redact_behavior_headers(source):

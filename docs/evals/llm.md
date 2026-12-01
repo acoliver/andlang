@@ -173,11 +173,11 @@ python3 tools/prepare_repair_trial.py --stage0 target/debug/andlang \
 
 The preparer runs preflight once, checks seed diagnostic parity, and writes `json-prompts.jsonl`,
 `short-prompts.jsonl`, and `trial.json` to a new directory. The manifest
-records the checkout revision, corpus manifest and compiler hashes, case
-IDs and their preflight-verified seed error codes, three-round budget,
-supplied settings, and hashes of both prompt files. It does not call a
-model or verify that a provider uses the recorded settings. Retain `trial.json` with the results and send only
-the assigned `prompt` to the model.
+records the checkout revision; hashes of the corpus manifest, compiler,
+scoring tools, and both prompt files; case IDs and their preflight-verified
+seed error codes; the three-round budget; and supplied settings. It does not
+call a model or verify that a provider uses the recorded settings. Retain
+`trial.json` with the results and send only the assigned `prompt` to the model.
 
 To select a first-round prompt from a frozen trial without copying JSONL
 metadata or the other arm, run:
@@ -202,8 +202,10 @@ For a frozen trial, add `--trial trial/trial.json` to the scorer command.
 Before checking or running the candidate, it verifies the prompt hashes,
 identical context in each pair, and matching short renderings of the JSON
 diagnostics (including warnings). It also checks case membership and
-the current corpus manifest and compiler hashes. A mismatch is a tooling
-error, not a failed repair.
+the current corpus manifest and compiler hashes. It checks the local
+scoring tools against their recorded hashes when present; older trials
+without those hashes still work. A mismatch is a tooling error, not a
+failed repair. This does not pin the runtime environment or C toolchain.
 
 Runtime stderr must be empty unless a case specifies `stderr_contains`.
 For such cases, every listed fragment must appear; source frames can move

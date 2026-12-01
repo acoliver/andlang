@@ -87,6 +87,11 @@ class PrepareTrialTests(unittest.TestCase):
         self.assertEqual(trial["max_rounds"], 3)
         self.assertEqual(trial["manifest_sha256"], digest(self.manifest))
         self.assertEqual(trial["compiler_sha256"], digest(self.compiler))
+        self.assertEqual(trial["scoring_files_sha256"], {
+            name: digest(TOOLS / name) for name in (
+                "check_repair_pilot.py", "score_repair_pilot.py", "summarize_repair_pilot.py",
+            )
+        })
         prefixes = []
         for arm, diagnostics in self.sample["diagnostics"].items():
             path = self.output / f"{arm}-prompts.jsonl"
@@ -126,6 +131,15 @@ class PrepareTrialTests(unittest.TestCase):
         with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
                 patch.object(preparer, "verify_case", side_effect=replace_compiler):
             with self.assertRaisesRegex(ValueError, "changed during preflight"):
+                preparer.prepare(self.compiler, self.settings, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_prepare_refuses_scoring_tool_drift_without_publishing(self):
+        hashes = [{"fixture": "before"}, {"fixture": "after"}]
+        with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
+                patch.object(preparer, "verify_case", return_value=self.sample), \
+                patch.object(preparer, "scoring_files_sha256", side_effect=hashes):
+            with self.assertRaisesRegex(ValueError, "scoring tools changed during preflight"):
                 preparer.prepare(self.compiler, self.settings, self.output)
         self.assertFalse(self.output.exists())
 
@@ -436,6 +450,16 @@ class FrozenTrialTests(unittest.TestCase):
                 self.write_trial()
                 self.assert_tooling_error(subprocess.run(command, capture_output=True), message)
                 self.record[key] = expected
+
+    def test_scorer_rejects_scoring_tool_drift_before_reading_candidate(self):
+        hashes = pilot.scoring_files_sha256()
+        self.record["scoring_files_sha256"] = {**hashes, "check_repair_pilot.py": "0" * 64}
+        self.write_trial()
+        result = subprocess.run([
+            sys.executable, TOOLS / "score_repair_pilot.py", "--trial", self.trial,
+            "--stage0", self.compiler, "--retry-feedback", "json", self.case_ids[0], self.root / "missing.and",
+        ], capture_output=True)
+        self.assert_tooling_error(result, b"scoring tools do not match the frozen trial")
 
 
 class BehaviorStderrTests(unittest.TestCase):

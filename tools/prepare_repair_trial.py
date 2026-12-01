@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from check_repair_pilot import MANIFEST, ROOT, repair_prompt, verify_case
+from check_repair_pilot import MANIFEST, ROOT, repair_prompt, scoring_files_sha256, verify_case
 from summarize_repair_pilot import MAX_ROUNDS, validate_diagnostic_pair
 
 
@@ -48,6 +48,7 @@ def prepare(compiler, settings, output):
         raise ValueError("repair manifest must have nonempty, unique case IDs")
     spec = (ROOT / "docs/spec/core/language.md").read_text(encoding="utf-8")
     compiler_hash = sha256(compiler.read_bytes())
+    scoring_hashes = scoring_files_sha256()
     prompts = {"json": [], "short": []}
     with tempfile.TemporaryDirectory(prefix="andlang-repair-trial-") as tmp:
         for index, case in enumerate(cases):
@@ -67,6 +68,9 @@ def prepare(compiler, settings, output):
     if git_revision() != revision or sha256(compiler.read_bytes()) != compiler_hash:
         raise ValueError("checkout or compiler changed during preflight")
 
+    if scoring_files_sha256() != scoring_hashes:
+        raise ValueError("scoring tools changed during preflight")
+
     payloads = {
         f"{arm}-prompts.jsonl": "".join(json.dumps(row) + "\n" for row in records).encode("utf-8")
         for arm, records in prompts.items()
@@ -76,6 +80,7 @@ def prepare(compiler, settings, output):
         "corpus_revision": revision,
         "manifest_sha256": sha256(manifest),
         "compiler_sha256": compiler_hash,
+        "scoring_files_sha256": scoring_hashes,
         "settings": settings,
         "max_rounds": MAX_ROUNDS,
         "case_ids": case_ids,
