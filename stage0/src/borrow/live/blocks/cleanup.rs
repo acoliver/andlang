@@ -86,19 +86,20 @@ impl Analyzer<'_> {
         &self,
         inputs: impl IntoIterator<Item = &'b Expr>,
         uses: &mut Vec<(LiveSet, Span)>,
-    ) {
+    ) -> bool {
         // An input that may not finish blocks evidence from subsequent inputs.
         for input in inputs {
             if let ExprKind::Block(block) = &input.kind {
                 if !self.collect_block_entry_uses(block, uses) {
-                    break;
+                    return false;
                 }
             } else if let Some(reads) = self.linear_local_reads(input) {
                 uses.push((reads, input.loc.span));
             } else {
-                break;
+                return false;
             }
         }
+        true
     }
 
     pub(super) fn collect_test_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) {

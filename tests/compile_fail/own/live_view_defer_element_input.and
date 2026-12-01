@@ -1,4 +1,4 @@
-// spec: own.excl, stmt.defer, expr.loop, types.slice
+// spec: own.excl, stmt.defer, expr.loop, types.slice, expr.block
 // since: v0.07
 // expect-error: E0603 at 12:18
 // expect-error: E0601 at 20:22
@@ -16,7 +16,7 @@ fn source_index() {
     var text = String.from("hello")
     const view = text.as_str()
     const rows = [[1, 2], [3, 4]]
-    defer { for item in rows[view.len() % 2] { println("{item}"); } }
+    defer { for item in rows[{ view.len() % 2 }] { println("{item}"); } }
     defer { grow(mut text); }
 }
 

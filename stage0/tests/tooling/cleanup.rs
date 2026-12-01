@@ -185,7 +185,7 @@ fn json_locates_deferred_element_iterator_inputs() {
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
-    let expected = [("rows", 307, 314, 11, 25), ("view", 530, 544, 19, 30)];
+    let expected = [("rows", 319, 326, 11, 25), ("view", 544, 558, 19, 32)];
     for (line, (binding, start, end, row, column)) in lines.iter().zip(expected) {
         let later_use = format!(
             r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#

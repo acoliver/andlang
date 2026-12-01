@@ -719,11 +719,12 @@ impl Analyzer<'_> {
 
     fn element_input_uses(&self, place: &Place, source: Option<Span>) -> Vec<(LiveSet, Span)> {
         let mut uses = Vec::new();
-        for projection in &place.path {
-            if let Proj::Index(index, _) = projection {
-                let Some(reads) = self.linear_local_reads(index) else { return Vec::new() };
-                uses.push((reads, index.loc.span));
-            }
+        let indices = place.path.iter().filter_map(|projection| match projection {
+            Proj::Index(index, _) => Some(index.as_ref()),
+            _ => None,
+        });
+        if !self.collect_ordered_input_uses(indices, &mut uses) {
+            return Vec::new();
         }
         if self.storage_root(place, false).is_none() {
             uses.clear();
