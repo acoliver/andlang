@@ -1153,6 +1153,15 @@ exit 1
         self.assertEqual((bare_cr.returncode, bare_cr.stdout), (2, b""))
         self.assertIn(b"without a source error transcript", bare_cr.stderr)
 
+    def test_retry_feedback_rejects_blank_json_records(self):
+        row = {"version": 1, "severity": "error", "path": "main.and", "code": "E0305",
+               "span": {"line": 1, "column": 1}, "message": "unknown name"}
+        transcript = json.dumps(row)
+        result = self.score(f"printf '%s\\n' '{transcript}' '' '{transcript}' >&2\nexit 1\n",
+                            "--retry-feedback", "json")
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"without a source error transcript", result.stderr)
+
     def test_retry_feedback_rejects_ambiguous_json_diagnostics(self):
         fields = '"version":1,"severity":"error","path":"main.and","code":"E0305",'
         fields += '"span":{"line":1,"column":1},"message":"unknown name"'

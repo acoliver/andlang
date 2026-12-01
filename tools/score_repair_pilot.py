@@ -15,9 +15,8 @@ from check_repair_pilot import (
     BehaviorBuildError,
     BehaviorMismatch,
     check_behavior,
-    is_source_diagnostic,
     load_cases,
-    load_unambiguous_json,
+    read_source_diagnostics,
     run_program,
     scoring_files_sha256,
 )
@@ -40,10 +39,8 @@ def source_check_status(stderr, format_name):
             return 0
         return None
     try:
-        rows = [load_unambiguous_json(line) for line in stderr.split(b"\n") if line.strip()]
+        rows = read_source_diagnostics(stderr, "candidate check")
     except ValueError:
-        return None
-    if not all(is_source_diagnostic(row) for row in rows):
         return None
     return int(any(row["severity"] == "error" for row in rows))
 

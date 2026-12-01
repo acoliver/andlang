@@ -97,7 +97,7 @@ def is_source_diagnostic(row):
     )
 
 
-def read_preflight_diagnostics(stderr, label):
+def read_source_diagnostics(stderr, label):
     records = stderr.removesuffix(b"\n").split(b"\n") if stderr else []
     try:
         rows = [load_unambiguous_json(line) for line in records]
@@ -277,7 +277,7 @@ def verify_case(compiler, case, directory):
     checked = run_program(compiler, directory, "check", "--format=json")
     if checked.returncode != 0:
         raise ValueError(f"known-good check failed: {checked.stderr!r}")
-    known_good = read_preflight_diagnostics(checked.stderr, "known-good check")
+    known_good = read_source_diagnostics(checked.stderr, "known-good check")
     if any(row["severity"] == "error" for row in known_good):
         raise ValueError("known-good check exited 0 with an error diagnostic")
     check_behavior(compiler, case, directory)
@@ -286,7 +286,7 @@ def verify_case(compiler, case, directory):
     broken = run_program(compiler, directory, "check", "--format=json")
     if broken.returncode != 1:
         raise ValueError(f"seed check exited {broken.returncode}, expected 1")
-    diagnostics = read_preflight_diagnostics(broken.stderr, "seed check")
+    diagnostics = read_source_diagnostics(broken.stderr, "seed check")
     errors = [diag for diag in diagnostics if diag["severity"] == "error"]
     if len(errors) != 1 or any(errors[0].get(key) != value for key, value in expected_error.items()):
         raise ValueError(f"seed diagnostic: expected one error {expected_error!r}, got {errors!r}")
