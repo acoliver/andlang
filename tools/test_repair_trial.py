@@ -383,6 +383,16 @@ class FrozenTrialTests(unittest.TestCase):
             })
             self.assertEqual(row["passed_by_seed_error"], {"E0305": {"json_passed": 1, "short_passed": 1}})
 
+    def test_summary_preserves_unicode_line_separator_in_exclusion_reason(self):
+        reason = "backend unavailable\u2028retry not possible"
+        for arm, path in self.outcomes.items():
+            self.write_excluded_outcome(arm, reason)
+            data = path.read_text(encoding="utf-8").replace(r"\u2028", "\u2028")
+            path.write_bytes(data.replace("\n", "\r\n").encode("utf-8"))
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["excluded_cases"], {self.case_ids[1]: reason})
+
     def test_summary_rejects_mismatched_paired_exclusions(self):
         self.write_excluded_outcome("json", "backend unavailable")
         self.assert_tooling_error(self.summarize(), b"identical exclusions and reasons")

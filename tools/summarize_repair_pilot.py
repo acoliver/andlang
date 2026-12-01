@@ -117,7 +117,9 @@ def first_pass_from_attempts(attempts):
 def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
     outcomes = {}
     excluded = {}
-    lines = iter(enumerate(path.read_text(encoding="utf-8").splitlines(), 1))
+    # Unicode line separators are valid inside JSON strings, not record delimiters.
+    with path.open(encoding="utf-8", newline="\n") as stream:
+        lines = iter(enumerate(stream.readlines(), 1))
     if trial_hash is not None:
         _, header = next(lines, (1, "null"))
         try:
