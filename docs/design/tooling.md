@@ -95,8 +95,9 @@ borrow in its initializer. A direct copy of another immutable binding
 can inherit its tracked creation location, as can a subview of an
 existing string or slice view. A block can forward this
 evidence from its tail, and a conditional reports it only when both
-branches trace to the same capture. Indirect copies do not yet carry
-this evidence.
+branches trace to the same capture. A shared reference to an immutable
+local string or slice view can also inherit the backing borrow’s capture.
+Other indirect copies do not yet carry this evidence.
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. Locations without
 tracked evidence are omitted; names are not unique symbol identifiers.

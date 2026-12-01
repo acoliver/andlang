@@ -25,6 +25,16 @@ impl Analyzer<'_> {
                     let capture = self.initializer_capture(then.tail.as_deref()?)?;
                     (self.initializer_capture(otherwise.tail.as_deref()?) == Some(capture)).then_some(capture)
                 }
+                ExprKind::AddrOf(place, false) if place.path.is_empty() => {
+                    // Taking a shared reference to the descriptor preserves
+                    // the view's backing borrow as well as borrowing the slot.
+                    let Root::Local(source) = place.root else { return None };
+                    let local = &self.f.locals[source];
+                    (local.kind == LocalKind::Const
+                        && !self.alias[source]
+                        && matches!(local.ty, Ty::Str | Ty::Slice(_)))
+                    .then_some(self.binding_captures[source])?
+                }
                 _ => self.copied_binding_capture(value),
             })
     }

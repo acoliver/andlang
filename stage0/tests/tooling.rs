@@ -161,7 +161,7 @@ fn json_explains_the_live_borrow_selected_by_the_checker() {
             r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"xs","live_borrow":"`source`","binding":"source""#,
             (221, 223, 8, 9),
             Some((267, 273, 10, 11)),
-            None,
+            Some((250, 256, 9, 18)),
         ),
         (
             "tests/compile_fail/own/live_defer_match_jump_operand.and",
