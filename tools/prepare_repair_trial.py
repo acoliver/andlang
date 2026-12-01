@@ -6,6 +6,7 @@ import hashlib
 import json
 import subprocess
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from check_repair_pilot import (
@@ -36,6 +37,8 @@ def sha256(data):
 
 def prepare(compiler, settings, output):
     validate_settings(settings)
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(f"trial output already exists: {output}")
     revision = git_revision()
     manifest = MANIFEST.read_bytes()
     cases = load_cases(manifest)
@@ -77,10 +80,16 @@ def prepare(compiler, settings, output):
         "seed_error_codes": {case["id"]: case["error"]["code"] for case in cases},
         "prompt_files_sha256": {name: sha256(data) for name, data in payloads.items()},
     }
+    payloads["trial.json"] = (json.dumps(trial, indent=2) + "\n").encode("utf-8")
     output.mkdir()
-    for name, data in payloads.items():
-        (output / name).write_bytes(data)
-    (output / "trial.json").write_text(json.dumps(trial, indent=2) + "\n", encoding="utf-8")
+    with ExitStack() as rollback:
+        rollback.callback(output.rmdir)
+        for name, data in payloads.items():
+            path = output / name
+            with path.open("xb") as stream:
+                rollback.callback(path.unlink)
+                stream.write(data)
+        rollback.pop_all()
     return len(cases)
 
 

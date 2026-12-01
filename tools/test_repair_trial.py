@@ -325,6 +325,33 @@ class PrepareTrialTests(unittest.TestCase):
             prefixes.append(prefix)
         self.assertEqual(prefixes[0], prefixes[1])
 
+    def test_prepare_refuses_existing_output_before_preflight(self):
+        self.output.mkdir()
+        existing = self.output / "trial.json"
+        existing.write_bytes(b"previous trial")
+        with patch.object(preparer, "verify_case") as verify:
+            with self.assertRaisesRegex(FileExistsError, "trial output already exists"):
+                preparer.prepare(self.compiler, self.settings, self.output)
+            verify.assert_not_called()
+        self.assertEqual(existing.read_bytes(), b"previous trial")
+
+    def test_prepare_cleans_partial_output_after_write_failure(self):
+        open_path = Path.open
+
+        def fail_manifest_write(path, mode, *args, **kwargs):
+            if path == self.output / "trial.json" and mode == "xb":
+                self.assertTrue((self.output / "json-prompts.jsonl").is_file())
+                self.assertTrue((self.output / "short-prompts.jsonl").is_file())
+                raise OSError("fixture write failure")
+            return open_path(path, mode, *args, **kwargs)
+
+        with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
+                patch.object(preparer, "verify_case", return_value=self.sample), \
+                patch.object(Path, "open", fail_manifest_write):
+            with self.assertRaisesRegex(OSError, "fixture write failure"):
+                preparer.prepare(self.compiler, self.settings, self.output)
+        self.assertFalse(self.output.exists())
+
     def test_prepare_refuses_checkout_drift_without_publishing(self):
         with patch.object(preparer, "git_revision", side_effect=["before", "after"]), \
                 patch.object(preparer, "verify_case", return_value=self.sample):
