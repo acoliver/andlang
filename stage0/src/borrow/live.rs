@@ -362,16 +362,8 @@ impl Analyzer<'_> {
             if self.reported {
                 return;
             }
-            // This consumer is known only while traversing the operand
-            // that precedes it. A jump may bypass the consumer entirely.
-            let tracked = self.report && blocks::normal(index);
-            if tracked {
-                self.pending_view_uses.push((id, e.loc.span));
-            }
-            self.scan_live_result(index, live);
-            if tracked {
-                self.pending_view_uses.pop();
-            }
+            let use_span = (self.report && blocks::normal(index)).then_some(e.loc.span);
+            self.with_pending_view_use(id, use_span, |this| this.scan_live_result(index, live));
             if !self.reported {
                 self.scan_live_result(base, live);
             }
@@ -391,6 +383,18 @@ impl Analyzer<'_> {
             self.capture_slots -= 1;
         } else {
             self.scan_linear_result(e, live);
+        }
+    }
+
+    fn with_pending_view_use(&mut self, id: LocalId, span: Option<Span>, scan: impl FnOnce(&mut Self)) {
+        // The evidence is valid only while checking operands that cannot
+        // jump past this consumer.
+        if let Some(span) = span {
+            self.pending_view_uses.push((id, span));
+        }
+        scan(self);
+        if span.is_some() {
+            self.pending_view_uses.pop();
         }
     }
 
@@ -449,7 +453,10 @@ impl Analyzer<'_> {
         };
         // The saved base still points into its owner while the bounds run.
         live.insert(LiveUse::Local(id));
-        self.scan_slice_bounds(view, live);
+        let ExprKind::Slice { lo, hi, .. } = &view.kind else { unreachable!() };
+        let use_span =
+            (self.report && lo.iter().chain(hi).all(|bound| blocks::normal(bound))).then_some(view.loc.span);
+        self.with_pending_view_use(id, use_span, |this| this.scan_slice_bounds(view, live));
         if !self.reported {
             self.scan_live_result(base, live);
         }

@@ -101,7 +101,7 @@ trace to the same capture. A shared reference to an immutable
 local string or slice view can also inherit the backing borrow’s capture.
 Reading a view through a named immutable shared reference can preserve
 that capture too. Other indirect copies do not yet carry this evidence.
-When a conflict occurs while evaluating an index or query operand for a
+When a conflict occurs while evaluating an index, slice bound, or query operand for a
 named view, `later_use` can identify the enclosing operation that still
 needs the view. This location is not tracked across statements or when
 that operand contains a jump that could bypass the operation.

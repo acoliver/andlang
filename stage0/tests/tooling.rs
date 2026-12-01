@@ -341,6 +341,15 @@ fn json_locates_the_operation_that_still_needs_a_named_view() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":309,"end":332,"line":11,"column":18}}"#);
     assert!(text.contains(&later_use), "{text}");
 
+    let path = "tests/compile_fail/own/live_indirect_slice_subview.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let lines: Vec<_> = std::str::from_utf8(&out.stderr).unwrap().lines().collect();
+    assert_eq!(lines.len(), 2);
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":395,"end":419,"line":13,"column":18}}"#);
+    assert!(lines[0].contains(r#""binding":"view""#) && lines[0].contains(&later_use), "{}", lines[0]);
+    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
+
     let out =
         cli(&["check", "--format=json", "tests/compile_fail/own/live_defer_match_guard_registrations.and"]);
     assert_eq!(out.status.code(), Some(1));
