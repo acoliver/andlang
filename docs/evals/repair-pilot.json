@@ -374,5 +374,15 @@
     "error": {"code": "E0401", "span": {"start": 636, "end": 637, "line": 18, "column": 27}},
     "stdout": "make 1\nmake 2\ndrop 2\noption 1\nmake 3\nmake 4\ndrop 3\nresult 4\ndrop 4\ndrop 1\n",
     "exit": 0
+  },
+  {
+    "id": "integer-countdown-condition",
+    "requirement": "Print the countdown from 10 through 1, stopping before zero. Keep liftoff and the later divisibility count unchanged.",
+    "source": "tests/run/loop/while_loop.and",
+    "original": "while n > 0 {",
+    "seed": "while n {",
+    "error": {"code": "E0440", "span": {"start": 134, "end": 135, "line": 6, "column": 11}},
+    "stdout": "10 9 8 7 6 5 4 3 2 1 liftoff\ncount 3\n",
+    "exit": 0
   }
 ]
