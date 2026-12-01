@@ -2,7 +2,7 @@
 
 This is a partial execution of the [paired repair pilot](../llm.md), not a
 baseline or a comparison result for the full corpus. All 50 case pairs passed
-preflight and were frozen; nine pairs completed and twenty-five were excluded.
+preflight and were frozen; nine pairs completed and twenty-six were excluded.
 
 - Corpus revision: `4485da51f91ba914ac72c803cf4516bc0c343410`
 - Frozen `trial.json` SHA-256: `25fcdcd164f1dfaaf0b8b7e789da0761f0f5f72546ee842b0a2e3007738fad91`
@@ -52,9 +52,10 @@ preflight and were frozen; nine pairs completed and twenty-five were excluded.
 | `value-on-labeled-for-break` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `wrong-explicit-generic-array-length` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `missing-scoped-on-borrowing-struct` | Fail, fail, fail | Fail, fail, fail |
+| `wrong-result-unwrap-or-fallback-type` | Fail, not scored, not scored | Fail, not scored, not scored |
 
 Responses were reviewed before scoring, and no code was extracted from prose
-or Markdown. All 128 scored responses failed the compiler check; none reached
+or Markdown. All 130 scored responses failed the compiler check; none reached
 the behavior check. On `unknown-print-function`, the JSON arm summarized
 the language reference, while the short-text arm returned explanatory prose
 with a fenced repair. For `wrong-exit-status-type`, all six replies had
@@ -172,7 +173,12 @@ reached 9,290 tokens, exceeding the 8,192-token context limit. Neither
 second-round reply was generated or scored, so the pair was excluded
 from both arms.
 
-The remaining 16 pairs are unrun, so no full-corpus summary was generated.
+For `wrong-result-unwrap-or-fallback-type`, the round-two JSON input
+reached 10,254 tokens, exceeding the 8,192-token context limit. Neither
+second-round reply was generated or scored, so the pair was excluded
+from both arms.
+
+The remaining 15 pairs are unrun, so no full-corpus summary was generated.
 
 The local archive under `.llxprt/repair-trial-25fcdcd1/` holds the frozen
 prompt exports, settings, responses, feedback streams, scorer statuses, and
