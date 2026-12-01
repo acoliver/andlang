@@ -255,8 +255,10 @@ or the other arm, verifies both archived prompt hashes, and includes the
 trial hash in its output. Compute the digest with `shasum -a 256 trial/trial.json`.
 Without `--trial`, omit the header; the summary uses the current corpus manifest.
 Either mode requires exactly one outcome or exclusion per case in each arm.
-The summary reports cumulative success counts and the cases that passed
-in only one arm by each round. `seed_error_counts` gives the denominator
+The summary reports cumulative success counts by round. `json_only` and
+`short_only` list cases that passed in just one arm; `both_passed` and
+`neither_passed` count cases that passed in both or neither. Paired
+exclusions are outside these counts. `seed_error_counts` gives the denominator
 for each initial error code. Each round's `passed_by_seed_error` gives cumulative passes for both
 arms within those groups, including groups with zero passes. The grouping
 uses the frozen seed codes (or the current manifest without `--trial`),

@@ -172,6 +172,8 @@ def summarize(structured, short, codes=None):
             "round": round_no,
             "json_passed": len(json_pass),
             "short_passed": len(short_pass),
+            "both_passed": len(json_pass & short_pass),
+            "neither_passed": len(structured.keys() - (json_pass | short_pass)),
             "json_only": sorted(json_pass - short_pass),
             "short_only": sorted(short_pass - json_pass),
         }

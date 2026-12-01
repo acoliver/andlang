@@ -207,6 +207,10 @@ class FrozenTrialTests(unittest.TestCase):
             [(row["json_passed"], row["short_passed"]) for row in summary["rounds"]],
             [(1, 0), (1, 1), (1, 2)],
         )
+        self.assertEqual(
+            [(row["both_passed"], row["neither_passed"]) for row in summary["rounds"]],
+            [(0, 1), (1, 1), (1, 0)],
+        )
         self.assertEqual(summary["rounds"][2]["short_only"], [self.case_ids[1]])
 
     def test_summary_counts_frozen_seed_errors(self):
@@ -269,6 +273,7 @@ class FrozenTrialTests(unittest.TestCase):
         self.assertEqual(summary["excluded_cases"], {self.case_ids[1]: "backend unavailable"})
         self.assertEqual(summary["seed_error_counts"], {"E0305": 1})
         for row in summary["rounds"]:
+            self.assertEqual((row["both_passed"], row["neither_passed"]), (1, 0))
             self.assertEqual(row["passed_by_seed_error"], {"E0305": {"json_passed": 1, "short_passed": 1}})
 
     def test_summary_rejects_mismatched_paired_exclusions(self):
