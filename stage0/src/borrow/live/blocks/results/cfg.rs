@@ -360,15 +360,15 @@ impl Analyzer<'_> {
         let (stmts, terminal) = self.statement_end(body);
         defers(stmts).next()?;
         let exits = self.statement_exits(stmts, &[])?;
-        let borrowed_match_tail = matches!(
+        let structured_match_tail = matches!(
             &terminal,
             StatementEnd::Result { jump: None, operand: Some(tail) }
-                if matches!(tail.kind, ExprKind::Match { .. }) && self.scoped(tail.ty)
+                if matches!(tail.kind, ExprKind::Match { .. }) && (self.scoped(tail.ty) || !normal(tail))
         );
         // Even one exit can bypass defer registration. Only the fallthrough
         // edge should see the cleanup registered after that exit.
-        // A borrowed match tail also needs arm-specific cleanup without an earlier exit.
-        if exits.is_empty() && !borrowed_match_tail {
+        // A match tail carrying a borrow or containing an exit also needs arm-specific cleanup.
+        if exits.is_empty() && !structured_match_tail {
             return None;
         }
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
