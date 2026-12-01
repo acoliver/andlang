@@ -112,18 +112,18 @@ impl<'b> Cfg<'b> {
                     // not for the cleanup nodes or sibling jump arms.
                     next = self.node(Op::Statements(stmts, operand), [next]);
                 }
-                self.prepend_scopes(scopes, next)
+                self.prepend_scopes(scopes, next, None)
             }
             JumpArm::Conditional(branch) => {
                 let then_node = self.jump(branch.then_arm);
                 let else_node = self.jump(branch.else_arm);
                 let next = self.node(Op::Eval(branch.cond), [then_node, else_node]);
-                self.prepend_scopes(branch.prefixes.into_iter(), next)
+                self.prepend_scopes(branch.prefixes.into_iter(), next, Some(branch.cond))
             }
             JumpArm::Sequence(seq) => {
                 let next = self.jump(seq.terminal);
                 let next = self.prefix(seq.prefix, seq.exits, next);
-                self.prepend_scopes(seq.wrappers.into_iter(), next)
+                self.prepend_scopes(seq.wrappers.into_iter(), next, None)
             }
         }
     }
@@ -132,9 +132,10 @@ impl<'b> Cfg<'b> {
         &mut self,
         scopes: impl DoubleEndedIterator<Item = &'b [Stmt]>,
         mut next: Node,
+        mut condition: Option<&'b Expr>,
     ) -> Node {
         for stmts in scopes.rev() {
-            next = self.node(Op::Statements(stmts, None), [next]);
+            next = self.node(Op::Statements(stmts, condition.take()), [next]);
         }
         next
     }
@@ -274,7 +275,7 @@ impl<'b> Cfg<'b> {
         let then_node = self.mixed_branch(arm.then_arm, next);
         let else_node = self.mixed_branch(arm.else_arm, next);
         let next = self.node(Op::Eval(arm.cond), [then_node, else_node]);
-        self.prepend_scopes(arm.prefixes.into_iter(), next)
+        self.prepend_scopes(arm.prefixes.into_iter(), next, Some(arm.cond))
     }
 
     fn mixed_branch(&mut self, branch: MixedBranch<'b>, next: Node) -> Node {
@@ -333,7 +334,7 @@ impl Analyzer<'_> {
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
         let entry = cfg.lower_result(result, scopes, dest);
-        let entry = cfg.prepend_scopes([prefix].into_iter().filter(|stmts| !stmts.is_empty()), entry);
+        let entry = cfg.prepend_scopes([prefix].into_iter().filter(|stmts| !stmts.is_empty()), entry, None);
         self.scan_cfg(cfg, entry, live);
     }
 

@@ -129,7 +129,9 @@ the cleanup CFG. For a terminal operand reached after conditional
 exits, the location applies only to the statement segment after the last
 exit check. A read in an exit check’s condition can supply a location
 in the immediately preceding segment, but not across an earlier exit
-check that can bypass it. Arm tails can likewise supply a location on the arm’s
+check that can bypass it. Nested branch conditions can likewise supply a
+location in their own prefix, but not before entry into the enclosing
+arm. Arm tails can likewise supply a location on the arm’s
 fallthrough path only, whether the tail returns a borrow or just reads one.
 A tail forwarded through nested blocks can supply a location in the
 innermost block after its last exit check.
