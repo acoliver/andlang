@@ -1,0 +1,8 @@
+// spec: err.panic
+// since: v0.05
+
+fn main() {
+    println("before")
+    const code = 42
+    panic("custom failure {code}")
+}
