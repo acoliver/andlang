@@ -92,7 +92,8 @@ preparation directly captures its text before evaluating the separator.
 A read of a previously bound view is not reported as a creation site.
 For a named immutable binding, `creation` can instead point to the direct
 borrow in its initializer. A direct copy of another immutable binding
-can inherit its tracked creation location. A block can forward this
+can inherit its tracked creation location, as can a subview of an
+existing string or slice view. A block can forward this
 evidence from its tail, and a conditional reports it only when both
 branches trace to the same capture. Indirect copies do not yet carry
 this evidence.

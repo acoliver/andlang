@@ -16,6 +16,9 @@ impl Analyzer<'_> {
             .map(|(owner, _, value, source)| (owner, source.unwrap_or(value).loc.span))
             .or_else(|| match &value.kind {
                 ExprKind::Block(block) => self.initializer_capture(block.tail.as_deref()?),
+                ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Str | Ty::Slice(_)) => {
+                    self.initializer_capture(base)
+                }
                 ExprKind::If(_, then, Some(otherwise)) => {
                     // A single creation span is valid only if both results
                     // trace back to the very same capture.
