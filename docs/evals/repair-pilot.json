@@ -47,8 +47,8 @@
     "source": "tests/run/match/pattern_bounds.and",
     "original": "0..=255 => 5",
     "seed": "0..=254 => 5",
-    "error": {"code": "E0801", "span": {"start": 507, "end": 508, "line": 22, "column": 11}},
-    "stdout": "1 1 2 3 7 5\n",
+    "error": {"code": "E0801", "span": {"start": 509, "end": 510, "line": 22, "column": 11}},
+    "stdout": "1 1 2 3 7 5 5\n",
     "exit": 0
   },
   {

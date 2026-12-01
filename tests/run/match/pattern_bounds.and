@@ -1,6 +1,6 @@
 // spec: pat.forms, pat.exhaustive, expr.match
 // since: v0.07
-// stdout: 1 1 2 3 7 5\n
+// stdout: 1 1 2 3 7 5 5\n
 // Range patterns with a bound at the type's limit (no test is needed for
 // it, or for a range covering the whole type) and an or-pattern whose
 // alternative always matches. The output is that of a Rust twin.
@@ -25,5 +25,5 @@ fn whole(b: u8) -> i32 {
 }
 
 fn main() {
-    println("{low(0)} {low(9)} {low(10)} {low(255)} {any(3)} {whole(42)}")
+    println("{low(0)} {low(9)} {low(10)} {low(255)} {any(3)} {whole(42)} {whole(255)}")
 }
