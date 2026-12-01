@@ -548,3 +548,19 @@ fn json_locates_range_bound_reads_in_evaluation_order() {
     }
     assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
 }
+
+#[test]
+fn json_locates_string_iterator_inputs_before_the_loop() {
+    let path = "tests/compile_fail/own/indirect_str_iterator_live.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for (line, (start, end, row, column)) in lines.into_iter().zip([(355, 360, 13, 14), (552, 561, 21, 30)]) {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+        );
+        assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
+    }
+}
