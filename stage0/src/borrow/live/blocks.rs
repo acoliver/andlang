@@ -369,7 +369,7 @@ impl Analyzer<'_> {
             }
             return Some(CleanupArm::Mixed(plan, self.cleanup_result(exit.tail)?));
         }
-        if scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::If(..))) {
+        if scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::If(..) | ExprKind::Match { .. })) {
             let prefix = block.stmts.as_slice();
             scopes.push(prefix);
             return Some(CleanupArm::ConditionalResult { prefix, result: self.jump_result(tail, &scopes)? });
