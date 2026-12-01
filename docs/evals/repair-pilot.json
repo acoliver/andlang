@@ -384,5 +384,15 @@
     "error": {"code": "E0440", "span": {"start": 134, "end": 135, "line": 6, "column": 11}},
     "stdout": "10 9 8 7 6 5 4 3 2 1 liftoff\ncount 3\n",
     "exit": 0
+  },
+  {
+    "id": "missing-power-search-break-value",
+    "requirement": "Keep big as the value produced by the loop that doubles p. Return the first power of two strictly above 1000 from that loop, without hard-coding it. Leave the other loop examples unchanged.",
+    "source": "tests/run/loop/loop_break_value.and",
+    "original": "break p }",
+    "seed": "break }",
+    "error": {"code": "E0703", "span": {"start": 452, "end": 455, "line": 17, "column": 44}},
+    "stdout": "7\nfirst power of 2 above 1000: 1024\nunit loop ran 3 times\n",
+    "exit": 0
   }
 ]
