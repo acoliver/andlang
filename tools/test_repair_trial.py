@@ -1250,6 +1250,18 @@ class BehaviorTimeoutTests(unittest.TestCase):
             with self.assertRaisesRegex(pilot.BehaviorMismatch, "candidate exceeded the execution timeout"):
                 pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
 
+    def test_execution_timeout_with_source_rewrite_is_a_tooling_failure(self):
+        def execute(*_, **__):
+            (self.directory / pilot.PROGRAM_NAME).write_bytes(b"changed")
+            raise subprocess.TimeoutExpired([self.directory / "candidate-bin"], 30)
+
+        with (
+            patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)),
+            patch.object(pilot.subprocess, "run", side_effect=execute),
+        ):
+            with self.assertRaisesRegex(pilot.BehaviorToolError, "source changed during behavior execution"):
+                pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, self.directory)
+
     def test_build_timeout_remains_a_tooling_failure(self):
         timeout = subprocess.TimeoutExpired(["fixture-compiler", "build"], 30)
         with patch.object(pilot, "run_program", side_effect=timeout):

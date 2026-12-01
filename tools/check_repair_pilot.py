@@ -215,12 +215,17 @@ def run_behavior(compiler, oracle, directory):
         raise BehaviorBuildError(f"behavior build failed (exit {built.returncode}): {built.stderr!r}")
     if program.read_bytes() != source:
         raise BehaviorBuildError("candidate source changed during behavior build")
+
+    def verify_execution_source():
+        if program.is_symlink() or program.read_bytes() != source:
+            raise BehaviorToolError("candidate source changed during behavior execution")
+
     try:
         result = subprocess.run([executable], cwd=directory, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired as exc:
+        verify_execution_source()
         raise BehaviorMismatch("candidate exceeded the execution timeout") from exc
-    if program.is_symlink() or program.read_bytes() != source:
-        raise BehaviorToolError("candidate source changed during behavior execution")
+    verify_execution_source()
     actual = (result.returncode, result.stdout)
     stderr_matches = (
         not result.stderr if stderr_fragments is None
