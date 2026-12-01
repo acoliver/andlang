@@ -127,10 +127,7 @@ impl Analyzer<'_> {
         if !normal(scrutinee) {
             return None;
         }
-        // A plain value temporary does not borrow any storage that the
-        // remaining pattern tests or bindings still need after a guard.
-        let guard_supported = scalar(scrutinee.ty)
-            || (self.p.is_copy(scrutinee.ty) && !self.scoped(scrutinee.ty) && place_of(scrutinee).is_none());
+        let guard_supported = self.supports_match_guard(scrutinee);
         let arms = arms
             .iter()
             .map(|arm| {
@@ -149,6 +146,24 @@ impl Analyzer<'_> {
             })
             .collect::<Option<_>>()?;
         Some(JumpResult::Match { scrutinee, arms })
+    }
+
+    fn supports_match_guard(&self, scrutinee: &Expr) -> bool {
+        if scalar(scrutinee.ty) {
+            return true;
+        }
+        if !self.p.is_copy(scrutinee.ty) || self.scoped(scrutinee.ty) {
+            return false;
+        }
+        // Later patterns can reuse a temporary or an immutable owned local
+        // without tracking a loan into storage that a guard could change.
+        match &scrutinee.kind {
+            ExprKind::Local(id) => {
+                let local = &self.f.locals[*id];
+                local.kind == LocalKind::Const && !local.pattern && !self.alias[*id]
+            }
+            _ => place_of(scrutinee).is_none(),
+        }
     }
 
     fn plan_match_guard<'b>(&self, guard: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<GuardPlan<'b>> {
