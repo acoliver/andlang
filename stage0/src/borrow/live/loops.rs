@@ -136,6 +136,15 @@ impl Analyzer<'_> {
         Some((owner, source.unwrap_or(value).loc.span))
     }
 
+    fn split_capture(&self, input: &Expr, other: &Expr) -> Option<(LocalId, Span)> {
+        let (owner, span) = self.iterator_capture(input)?;
+        let origins = self.value(other);
+        // A split can hold two borrows of the same owner. Don't pick one
+        // creation site when the other input also borrows that owner.
+        (!origins.contains(&Origin::Local(owner)) && !origins.contains(&Origin::Param(owner)))
+            .then_some((owner, span))
+    }
+
     fn scan_string_source(&mut self, text: &Expr, live: &mut LiveSet) {
         live.extend(self.stable_view_base(text).map(LiveUse::Local));
         self.scan_live_result(text, live);
@@ -162,7 +171,7 @@ impl Analyzer<'_> {
         let report = self.report;
         self.report = false;
         let source = self.iteration_borrow(kind);
-        let capture = match kind {
+        let captures = match kind {
             LoopHead::Finite {
                 source:
                     Some(
@@ -172,8 +181,11 @@ impl Analyzer<'_> {
                         | IterSrc::Lines(text),
                     ),
                 ..
-            } => self.iterator_capture(text),
-            _ => None,
+            } => [self.iterator_capture(text), None],
+            LoopHead::Finite { source: Some(IterSrc::Split(text, separator)), .. } => {
+                [self.split_capture(text, separator), self.split_capture(separator, text)]
+            }
+            _ => [None; 2],
         };
         self.live_loops.push(LoopTargets {
             id,
@@ -181,7 +193,7 @@ impl Analyzer<'_> {
             head: BTreeSet::new(),
             exit: live.clone(),
             source,
-            capture,
+            captures,
         });
         // At the fixed point, every continue sees the same set as a
         // fallthrough back edge. Breaks use the loop's exit instead.

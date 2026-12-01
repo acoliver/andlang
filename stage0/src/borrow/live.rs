@@ -38,7 +38,7 @@ pub(super) struct LoopTargets {
     head: LiveSet,
     exit: LiveSet,
     source: Option<(LocalId, Origins)>,
-    capture: Option<(LocalId, Span)>,
+    captures: [Option<(LocalId, Span)>; 2],
 }
 
 impl Analyzer<'_> {

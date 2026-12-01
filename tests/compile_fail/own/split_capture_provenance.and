@@ -1,0 +1,23 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// expect-error: E0601 at 10:9
+// expect-error: E0601 at 18:9
+// no-other-diagnostics
+fn separate_inputs() {
+    var text = String.from("a,b")
+    var sep = String.from(",")
+    for piece in text.split(sep) {
+        sep.push_str("!")
+        continue
+    }
+}
+
+fn shared_owner() {
+    var text = String.from("a,b")
+    for piece in text.split(text) {
+        text.push_str("!")
+        continue
+    }
+}
+
+fn main() {}

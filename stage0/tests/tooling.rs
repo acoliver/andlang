@@ -317,3 +317,16 @@ fn json_reports_creation_only_when_branch_results_agree() {
         assert!(!lines[1].contains(r#""creation":"#), "{}", lines[1]);
     }
 }
+
+#[test]
+fn json_reports_split_capture_only_for_an_unambiguous_input() {
+    let path = "tests/compile_fail/own/split_capture_provenance.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    let creation = format!(r#""creation":{{"path":"{path}","start":247,"end":250,"line":9,"column":29}}"#);
+    assert!(lines[0].contains(r#""owner":"sep""#) && lines[0].contains(&creation), "{}", lines[0]);
+    assert!(lines[1].contains(r#""owner":"text""#) && !lines[1].contains(r#""creation":"#), "{}", lines[1]);
+}

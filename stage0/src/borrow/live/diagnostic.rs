@@ -112,7 +112,9 @@ impl Analyzer<'_> {
                 | LiveUse::ArraySubview { creation, .. } => Some(creation),
                 LiveUse::Local(id) => capture_span(self.binding_captures[id]),
                 LiveUse::SplitText { capture, .. } => capture_span(capture),
-                LiveUse::Iterator(_) => capture_span(iterator.and_then(|target| target.capture)),
+                LiveUse::Iterator(_) => {
+                    iterator.and_then(|target| target.captures.into_iter().find_map(capture_span))
+                }
             },
             later_use: match use_ {
                 LiveUse::Argument { later_use, .. }

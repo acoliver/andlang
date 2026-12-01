@@ -89,6 +89,8 @@ own bounds. For iterator-source conflicts, including split preparation,
 it does not mark a particular iteration. `creation` is also available
 when a string iterator directly captures its source view, or when split
 preparation directly captures its text before evaluating the separator.
+During split iteration, `creation` can point to either directly captured
+input. It is omitted if both inputs borrow the conflicting owner.
 A read of a previously bound view is not reported as a creation site.
 For a named immutable binding, `creation` can instead point to the direct
 borrow in its initializer. A direct copy of another immutable binding
