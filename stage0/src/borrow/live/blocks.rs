@@ -631,9 +631,19 @@ impl Analyzer<'_> {
                 continue;
             }
             let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
+            if let (Some(value), Some(place)) = (expr, target) {
+                let mut uses = Vec::new();
+                let inputs = std::iter::once(value).chain(place_indices(place));
+                if !self.collect_ordered_input_uses(inputs, &mut uses) {
+                    self.pending_view_uses.truncate(use_depth);
+                }
+                self.scan_live_stmt(stmt, live);
+                self.record_prefix_uses(uses);
+                continue;
+            }
             let evidence =
                 expr.and_then(|expr| self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span)));
-            let preserves_witness = (self.pending_view_uses.len() > use_depth || target.is_some())
+            let preserves_witness = self.pending_view_uses.len() > use_depth
                 && expr.is_some_and(|expr| match &expr.kind {
                     ExprKind::Block(block) => self.block_preserves_witness(block),
                     _ => test_falls_through(expr),
@@ -645,10 +655,6 @@ impl Analyzer<'_> {
                 self.pending_view_uses.truncate(use_depth);
             }
             self.scan_live_stmt(stmt, live);
-            if let Some(place) = target.filter(|_| evidence.is_some() || preserves_witness) {
-                // Push the target reads first so RHS reads take precedence.
-                self.record_place_index_uses(place);
-            }
             if let Some((reads, span)) = evidence {
                 self.record_statement_uses(reads, span);
             } else if let Some(expr) = expr {
@@ -662,7 +668,7 @@ impl Analyzer<'_> {
         match stmt {
             Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) => (Some(expr), None),
             Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
-                if self.supported_inline_place(place) =>
+                if self.storage_root(place, false).is_some() =>
             {
                 (Some(value), Some(place))
             }
@@ -697,21 +703,6 @@ impl Analyzer<'_> {
             uses.push((reads, span));
         }
         uses
-    }
-
-    fn record_place_index_uses(&mut self, place: &Place) {
-        let mut uses = Vec::new();
-        self.collect_ordered_input_uses(place_indices(place), &mut uses);
-        self.record_prefix_uses(uses);
-    }
-
-    fn supported_inline_place(&self, place: &Place) -> bool {
-        // A target index can still branch or jump even when the RHS is straight-line.
-        self.storage_root(place, false).is_some()
-            && place_indices(place).all(|index| match &index.kind {
-                ExprKind::Block(block) => self.block_preserves_witness(block),
-                _ => self.linear_local_reads(index).is_some(),
-            })
     }
 
     fn linear_local_reads(&self, expr: &Expr) -> Option<LiveSet> {
