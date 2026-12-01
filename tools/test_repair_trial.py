@@ -307,6 +307,15 @@ class PrepareTrialTests(unittest.TestCase):
                 revision.assert_not_called()
                 self.assertFalse(self.output.exists())
 
+    def test_prepare_rejects_sampling_that_changes_during_serialization(self):
+        for sampling in ({"options": [{1: "value"}]}, {"stop": ("end",)}):
+            with self.subTest(sampling=sampling), patch.object(preparer, "git_revision") as revision:
+                self.settings["sampling"] = sampling
+                with self.assertRaisesRegex(ValueError, "round-trip through JSON"):
+                    preparer.prepare(self.compiler, self.settings, self.output)
+                revision.assert_not_called()
+                self.assertFalse(self.output.exists())
+
     def test_prepare_freezes_matched_prompts_and_settings(self):
         with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
                 patch.object(preparer, "verify_case", return_value=self.sample) as verify:

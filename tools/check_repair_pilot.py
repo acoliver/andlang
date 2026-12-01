@@ -48,9 +48,11 @@ def validate_settings(settings):
     if not isinstance(settings["sampling"], dict) or not settings["sampling"]:
         raise ValueError("settings.sampling must record the actual decoding settings")
     try:
-        json.dumps(settings, allow_nan=False)
+        encoded = json.dumps(settings, allow_nan=False)
     except (TypeError, ValueError) as exc:
         raise ValueError("settings must be JSON-serializable and contain only finite numbers") from exc
+    if load_unambiguous_json(encoded) != settings:
+        raise ValueError("settings must round-trip through JSON without changing values or object keys")
     return settings
 
 
