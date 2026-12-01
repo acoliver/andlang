@@ -404,5 +404,15 @@
     "error": {"code": "E0403", "span": {"start": 445, "end": 446, "line": 20, "column": 35}},
     "stdout": "1 2.5 three true\n3 2\nfalse hi\n1 3 5 4\n11 22\n4 8\n250 -127\n",
     "exit": 0
+  },
+  {
+    "id": "boolean-last-array-index",
+    "requirement": "Compute the last element of a using its length, without hard-coding the index or changing the array. Preserve the first element and the remaining output.",
+    "source": "tests/run/array/arrays.and",
+    "original": "last {a[a.len() - 1]}",
+    "seed": "last {a[false]}",
+    "error": {"code": "E0401", "span": {"start": 562, "end": 567, "line": 25, "column": 49}},
+    "stdout": "len 8 first 3 last 6\nsum 31 10 8 17 5\ncopy: 3 30\nzeros 4 0\nempty 0 true\n(1,2) (10,2) (7,8) \ngrid 0 5\nbumped 30 101 104 1\ndoubled 60 12\ntail 4 12 18 10\nfilled 1 0 0 0 5\ncontains true false\n0=3 1=1 2=4 3=1 \n5 4 5 \n",
+    "exit": 0
   }
 ]
