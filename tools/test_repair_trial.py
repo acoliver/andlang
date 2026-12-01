@@ -923,6 +923,17 @@ class FrozenTrialTests(unittest.TestCase):
                 self.assert_tooling_error(result, message)
                 self.assertIn(self.case_ids[0].encode(), result.stderr)
 
+    def test_show_prompt_preserves_section_marker_in_short_diagnostic_message(self):
+        marker = pilot.DIAGNOSTICS_SEPARATOR
+        row = json.loads(self.seed_diagnostics["json"])
+        row["message"] += marker + "still part of the diagnostic"
+        diagnostics = {"json": json.dumps(row) + "\n", "short": pilot.render_short_diagnostics([row])}
+        expected = f"Repair {self.case_ids[0]}{marker}{diagnostics['short']}".encode("utf-8")
+        self.seed_diagnostics = diagnostics
+        self.write_seed_codes(dict.fromkeys(self.case_ids, "E0601"))
+        result = self.show_prompt("short", self.case_ids[0])
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, expected, b""))
+
     def test_summary_rejects_swapped_or_mismatched_seed_diagnostics(self):
         json_feedback, short_feedback = (self.seed_diagnostics[arm] for arm in ("json", "short"))
         warning = json.dumps({

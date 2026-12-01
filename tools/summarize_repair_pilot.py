@@ -84,7 +84,6 @@ def read_trial_archive(path):
         raise ValueError(f"{path}: expected hashes for both prompt exports")
     if not all(is_sha256(digest) for digest in hashes.values()):
         raise ValueError(f"{path}: prompt_files_sha256 must contain lowercase SHA-256 digests")
-    prompt_parts = {}
     prompt_exports = {}
     for name, digest in hashes.items():
         prompt_file = path.parent / name
@@ -106,7 +105,6 @@ def read_trial_archive(path):
             rows.append(row)
         if [row["id"] for row in rows] != case_ids:
             raise ValueError(f"{prompt_file}: case IDs do not match the frozen trial")
-        parts = []
         for row in rows:
             prompt = row.get("prompt")
             if not isinstance(prompt, str):
@@ -115,16 +113,19 @@ def read_trial_archive(path):
                 prompt.encode("utf-8")
             except UnicodeEncodeError as exc:
                 raise ValueError(f"{prompt_file}: {row['id']}: prompt must be valid UTF-8 text") from exc
-            context, separator, diagnostics = prompt.rpartition(DIAGNOSTICS_SEPARATOR)
-            if not separator or not context.strip() or not diagnostics.strip():
+            if DIAGNOSTICS_SEPARATOR not in prompt:
                 raise ValueError(f"{prompt_file}: {row['id']}: expected context and compiler diagnostics")
-            parts.append((context, diagnostics))
-        prompt_parts[name] = parts
         prompt_exports[name] = {row["id"]: row["prompt"] for row in rows}
-    for case, (json_context, json_diag), (short_context, short_diag) in zip(
-        case_ids, prompt_parts["json-prompts.jsonl"], prompt_parts["short-prompts.jsonl"], strict=True
-    ):
-        if json_context != short_context or json_diag == short_diag:
+    for case in case_ids:
+        json_prompt = prompt_exports["json-prompts.jsonl"][case]
+        short_prompt = prompt_exports["short-prompts.jsonl"][case]
+        # JSON escapes message newlines; rendered short diagnostics need not.
+        context, separator, json_diag = json_prompt.rpartition(DIAGNOSTICS_SEPARATOR)
+        if not context.strip() or not json_diag.strip():
+            raise ValueError(f"{path}: {case}: expected context and compiler diagnostics")
+        prefix = context + separator
+        short_diag = short_prompt.removeprefix(prefix)
+        if short_diag == short_prompt or not short_diag.strip() or short_diag == json_diag:
             raise ValueError(f"{path}: {case}: prompt arms must share context and differ in compiler diagnostics")
         code = validate_diagnostic_pair(json_diag, short_diag, f"{path}: {case}")
         if codes is not None and codes[case] != code:
