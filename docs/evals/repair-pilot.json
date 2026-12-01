@@ -19,6 +19,7 @@
   },
   {
     "id": "wrong-exit-status-type",
+    "requirement": "After printing the computed result, terminate the process with status 3.",
     "source": "tests/run/expr/process_exit.and",
     "original": "std.process.exit(3)",
     "seed": "std.process.exit(true)",
