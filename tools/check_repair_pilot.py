@@ -31,8 +31,16 @@ class BehaviorMismatch(ValueError):
     """A candidate ran but did not match the case oracle."""
 
 
+class BehaviorBuildError(ValueError):
+    """Stage0 could not produce an executable for the behavior check."""
+
+
 def check_behavior(compiler, case, directory):
-    result = run_program(compiler, directory, "run")
+    executable = directory / "candidate-bin"
+    built = run_program(compiler, directory, "build", "-o", executable)
+    if built.returncode != 0:
+        raise BehaviorBuildError(f"behavior build failed (exit {built.returncode}): {built.stderr!r}")
+    result = subprocess.run([executable], cwd=directory, capture_output=True, timeout=30)
     expected = (case["exit"], case["stdout"].encode("utf-8"), b"")
     actual = (result.returncode, result.stdout, result.stderr)
     if actual != expected:

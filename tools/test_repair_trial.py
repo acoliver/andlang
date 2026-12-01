@@ -137,6 +137,17 @@ class RetryFeedbackTests(unittest.TestCase):
             capture_output=True,
         )
 
+    def score_behavior(self, script, *flags):
+        build = f'''if [ "$1" = build ]; then
+    cat > "$3" <<'CANDIDATE'
+#!/bin/sh
+{script}
+CANDIDATE
+    chmod 700 "$3"
+fi
+'''
+        return self.score(build, *flags)
+
     def test_retry_feedback_uses_only_the_selected_compiler_diagnostics(self):
         script = 'test "$1" = check || exit 9\nprintf "%s\\n" "$2" >&2\nexit 1\n'
         for arm in ("json", "short"):
@@ -146,24 +157,31 @@ class RetryFeedbackTests(unittest.TestCase):
                                  (1, f"--error-format={arm}\n".encode(), b""))
 
     def test_retry_feedback_hides_behavior_details_in_both_arms(self):
-        script = 'if [ "$1" = run ]; then echo private-actual-output; echo private-stderr >&2; exit 3; fi\n'
+        script = "echo private-actual-output; echo private-stderr >&2; exit 3"
         feedback = b"The candidate passed the compiler check but did not preserve the required behavior.\n"
         for arm in ("json", "short"):
             with self.subTest(arm=arm):
-                result = self.score(script, "--retry-feedback", arm)
+                result = self.score_behavior(script, "--retry-feedback", arm)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (1, feedback, b""))
-        result = self.score(script)
+        result = self.score_behavior(script)
         self.assertEqual(result.returncode, 1)
         self.assertIn(b"expected behavior", result.stderr)
 
     def test_retry_feedback_success_is_silent(self):
-        result = self.score('if [ "$1" = run ]; then echo "Hello, world!"; fi\n', "--retry-feedback", "json")
+        result = self.score_behavior('echo "Hello, world!"', "--retry-feedback", "json")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_retry_feedback_tooling_failure_is_not_forwarded(self):
         result = self.score('echo private-tooling-error >&2\nexit 9\n', "--retry-feedback", "short")
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"compiler exited 9", result.stderr)
+
+    def test_retry_feedback_does_not_count_build_failure_as_behavior_mismatch(self):
+        script = 'if [ "$1" = build ]; then echo backend-unavailable >&2; exit 1; fi\n'
+        result = self.score(script, "--retry-feedback", "json")
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"behavior build failed", result.stderr)
+        self.assertIn(b"backend-unavailable", result.stderr)
 
 
 if __name__ == "__main__":

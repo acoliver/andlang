@@ -9,7 +9,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from check_repair_pilot import MANIFEST, PROGRAM_NAME, BehaviorMismatch, check_behavior, run_program
+from check_repair_pilot import (
+    MANIFEST,
+    PROGRAM_NAME,
+    BehaviorBuildError,
+    BehaviorMismatch,
+    check_behavior,
+    run_program,
+)
 from summarize_repair_pilot import read_trial
 
 
@@ -64,7 +71,7 @@ def main():
                     return 1
                 parser.exit(1, f"{args.case}: candidate check failed: {checked.stderr!r}\n")
             check_behavior(compiler, cases[args.case], directory)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (BehaviorBuildError, OSError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"{args.case}: could not score candidate: {exc}\n")
     except BehaviorMismatch as exc:
         if args.retry_feedback:
