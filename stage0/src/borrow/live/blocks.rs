@@ -886,8 +886,15 @@ fn cleanup_steps<'b>(
     scopes: impl IntoIterator<Item = &'b [Stmt]>,
 ) -> impl Iterator<Item = (&'b Block, Option<&'b Block>)> {
     // Backward order visits outer scopes first and defers in registration order.
-    // The previous block in this walk is the next to execute during cleanup.
-    scopes.into_iter().flat_map(defers).scan(None, |successor, block| Some((block, successor.replace(block))))
+    scopes.into_iter().flat_map(defers).scan(None, |successor, block| {
+        let next = *successor;
+        // Empty defers cannot bypass a read or supply one. Keep visiting
+        // them, but don't let them hide the next nonempty cleanup body.
+        if !(block.stmts.is_empty() && block.tail.is_none()) {
+            *successor = Some(block);
+        }
+        Some((block, next))
+    })
 }
 
 fn block_end(block: &Block) -> Option<(&[Stmt], &Expr)> {

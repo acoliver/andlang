@@ -155,7 +155,8 @@ reads in a skippable right operand.
 Deferred element iterators can report the written
 source place or a read in a straight-line local fixed-array index.
 Inner scopes unwind first, and each scope runs its defers in reverse
-registration order. The witness is omitted if the transfer is not tracked.
+registration order. An empty defer does not interrupt the witness search.
+The witness is omitted if the transfer is not tracked.
 A panic message can also supply the first tracked read in its
 straight-line interpolation prefix.
 A straight-line `while` condition can likewise supply a location before
