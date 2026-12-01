@@ -101,7 +101,7 @@ impl Analyzer<'_> {
             ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
                 self.collect_ordered_input_uses(elements, uses) && input.ty != Ty::Never
             }
-            ExprKind::Struct(_, fields) => {
+            ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
                 self.collect_ordered_input_uses(fields.iter().map(|(_, value)| value), uses)
                     && input.ty != Ty::Never
             }
