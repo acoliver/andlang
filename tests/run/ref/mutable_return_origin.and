@@ -1,0 +1,14 @@
+// spec: own.ref, own.ref.return
+// since: v0.07
+// stdout: 7 20\n
+fn select(mut target: i32, fallback: i32) -> mut ref i32 {
+    target
+}
+
+fn main() {
+    var target: i32 = 2
+    const fallback: i32 = 20
+    const selected = select(mut target, fallback)
+    selected += 5
+    println("{target} {fallback}")
+}

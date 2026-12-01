@@ -176,5 +176,15 @@
     "error": {"code": "E0450", "span": {"start": 1272, "end": 1277, "line": 46, "column": 13}},
     "stdout": "ok 7\nerror: divide by zero\nerror: divide by zero\n4 -1\ntrue false false true\nhere\ndefault\ntrue false false true\n5 0\ninner none\n",
     "exit": 0
+  },
+  {
+    "id": "mutable-return-from-shared-parameter",
+    "requirement": "Return a mutable reference to target without modifying it inside select. Keep fallback shared and unchanged.",
+    "source": "tests/run/ref/mutable_return_origin.and",
+    "original": "    target\n",
+    "seed": "    fallback\n",
+    "error": {"code": "E0612", "span": {"start": 130, "end": 138, "line": 5, "column": 5}},
+    "stdout": "7 20\n",
+    "exit": 0
   }
 ]
