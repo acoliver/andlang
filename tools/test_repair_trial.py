@@ -706,6 +706,16 @@ exit 1
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
                                  (0, (transcript + "\n").encode(), b""))
 
+    def test_retry_feedback_rejects_ambiguous_json_diagnostics(self):
+        fields = '"version":1,"severity":"error","path":"main.and","code":"E0305",'
+        fields += '"span":{"line":1,"column":1},"message":"unknown name"'
+        for extra in ('"severity":"warning",', '"extra":NaN,'):
+            with self.subTest(extra=extra):
+                transcript = "{" + extra + fields + "}"
+                result = self.score(f"printf '%s\\n' '{transcript}' >&2\nexit 1\n", "--retry-feedback", "json")
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+                self.assertIn(b"without a source error transcript", result.stderr)
+
     def test_retry_feedback_hides_behavior_details_in_both_arms(self):
         script = "echo private-actual-output; echo private-stderr >&2; exit 3"
         feedback = b"The candidate passed the compiler check but did not preserve the required behavior.\n"

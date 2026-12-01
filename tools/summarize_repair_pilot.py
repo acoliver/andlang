@@ -86,7 +86,7 @@ def read_trial_archive(path):
 
 def validate_diagnostic_pair(json_diag, short_diag, label):
     try:
-        rows = [json.loads(line) for line in json_diag.split("\n") if line.strip()]
+        rows = [load_unambiguous_json(line) for line in json_diag.split("\n") if line.strip()]
     except ValueError as exc:
         raise ValueError(f"{label}: expected JSON Lines compiler diagnostics in the JSON arm") from exc
     if not all(is_source_diagnostic(row) for row in rows):

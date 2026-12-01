@@ -17,6 +17,7 @@ from check_repair_pilot import (
     BehaviorMismatch,
     check_behavior,
     is_source_diagnostic,
+    load_unambiguous_json,
     run_program,
     scoring_files_sha256,
 )
@@ -39,7 +40,7 @@ def source_check_status(stderr, format_name):
             return 0
         return None
     try:
-        rows = [json.loads(line) for line in stderr.splitlines() if line.strip()]
+        rows = [load_unambiguous_json(line) for line in stderr.splitlines() if line.strip()]
     except ValueError:
         return None
     if not all(is_source_diagnostic(row) for row in rows):
