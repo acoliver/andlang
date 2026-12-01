@@ -256,19 +256,6 @@ impl Analyzer<'_> {
         Some(())
     }
 
-    fn scan_exit_sequence(&mut self, stmts: &[Stmt], exits: Vec<StatementExit<'_>>, live: &mut LiveSet) {
-        let mut end = stmts.len();
-        for exit in exits.into_iter().rev() {
-            self.scan_statements(&stmts[exit.index + 1..end], true, live);
-            if self.reported {
-                return;
-            }
-            end = exit.index;
-            self.scan_statement_exit(exit, live);
-        }
-        self.scan_statements(&stmts[..end], true, live);
-    }
-
     fn statement_end<'b>(&self, body: &'b Block) -> (&'b [Stmt], StatementEnd<'b>) {
         if let Some((prefix, end)) = block_end(body) {
             if let Some((jump, operand)) = cleanup_jump(end) {
@@ -328,28 +315,6 @@ impl Analyzer<'_> {
             return None;
         }
         Some(StatementExit { index, cond, then_arm, else_arm })
-    }
-
-    fn scan_statement_exit(&mut self, exit: StatementExit<'_>, live: &mut LiveSet) {
-        let mut then_live = live.clone();
-        self.scan_statement_arm(exit.then_arm, &mut then_live);
-        if !self.reported {
-            self.scan_statement_arm(exit.else_arm, live);
-        }
-        if !self.reported {
-            live.extend(then_live);
-            self.scan_live_result(exit.cond, live);
-        }
-    }
-
-    fn scan_statement_arm(&mut self, arm: CleanupArm<'_>, live: &mut LiveSet) {
-        // Fallthrough already inherits the later registrations and cleanup.
-        match arm {
-            CleanupArm::Jump(arm) => self.scan_jump_arm(arm, live),
-            CleanupArm::Mixed(arm, _) => self.scan_mixed_plan(*arm, live),
-            CleanupArm::Fallthrough { block: Some(block), .. } => self.scan_live_block(block, live),
-            _ => {}
-        }
     }
 
     fn conditional_exit<'b>(&self, body: &'b Block) -> Option<ConditionalExit<'b>> {
@@ -536,68 +501,6 @@ impl Analyzer<'_> {
             exits,
             tail_exit,
         })
-    }
-
-    fn scan_mixed_plan(&mut self, plan: MixedPlan<'_>, live: &mut LiveSet) {
-        match plan {
-            MixedPlan::Conditional(arm) => self.scan_mixed_arm(arm, live),
-            MixedPlan::Sequence { block, exits, tail_exit } => {
-                // Enclosing fallthrough cleanup is already in live. Each
-                // jump replans cleanup using only the scopes it has reached.
-                self.scan_defers(&block.stmts, live);
-                if !self.reported {
-                    if let Some(exit) = tail_exit {
-                        self.scan_statement_exit(exit, live);
-                    } else if let Some(tail) = &block.tail {
-                        self.scan_live_result(tail, live);
-                    }
-                    self.scan_exit_sequence(&block.stmts, exits, live);
-                }
-            }
-        }
-    }
-
-    fn scan_mixed_arm(&mut self, arm: MixedArm<'_>, live: &mut LiveSet) {
-        // Only paths reaching the suffix register its defers. Jump leaves
-        // replace this continuation with their own destination and cleanup.
-        for prefix in &arm.prefixes {
-            self.scan_defers(prefix, live);
-        }
-        self.scan_defers(arm.suffix, live);
-        if !self.reported {
-            if let Some(tail) = arm.tail {
-                self.scan_live_result(tail, live);
-            }
-            self.scan_statements(arm.suffix, true, live);
-        }
-        self.scan_mixed_edges(arm, live);
-    }
-
-    fn scan_mixed_edges(&mut self, arm: MixedArm<'_>, live: &mut LiveSet) {
-        if self.reported {
-            return;
-        }
-        let mut then_live = live.clone();
-        self.scan_mixed_branch(arm.then_arm, &mut then_live);
-        if !self.reported {
-            self.scan_mixed_branch(arm.else_arm, live);
-        }
-        if !self.reported {
-            live.extend(then_live);
-            self.scan_live_result(arm.cond, live);
-            for prefix in arm.prefixes.into_iter().rev() {
-                self.scan_statements(prefix, true, live);
-            }
-        }
-    }
-
-    fn scan_mixed_branch(&mut self, branch: MixedBranch<'_>, live: &mut LiveSet) {
-        match branch {
-            MixedBranch::Jump(jump) => self.scan_jump_arm(jump, live),
-            MixedBranch::Mixed(arm) => self.scan_mixed_plan(*arm, live),
-            MixedBranch::Fallthrough(Some(block)) => self.scan_live_block(block, live),
-            MixedBranch::Fallthrough(None) => {}
-        }
     }
 
     fn jump_arm<'b>(&self, mut block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<JumpArm<'b>> {

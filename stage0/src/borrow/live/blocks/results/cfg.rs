@@ -327,17 +327,33 @@ impl Analyzer<'_> {
         self.scan_cfg(cfg, entry, live);
     }
 
-    pub(in crate::borrow::live::blocks) fn scan_jump_arm(&mut self, arm: JumpArm<'_>, live: &mut LiveSet) {
-        if let JumpArm::Direct { path, inherited } = arm {
-            self.scan_cleanup_path(path, inherited, live);
-            return;
-        }
+    pub(in crate::borrow::live::blocks) fn scan_statement_exit(
+        &mut self,
+        exit: StatementExit<'_>,
+        live: &mut LiveSet,
+    ) {
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
-        let entry = cfg.jump(arm);
+        let dest = cfg.node(Op::Continuation, []);
+        let entry = cfg.statement_exit(exit, dest);
+        self.scan_cfg(cfg, entry, live);
+    }
+
+    pub(in crate::borrow::live::blocks) fn scan_exit_sequence<'b>(
+        &mut self,
+        stmts: &'b [Stmt],
+        exits: Vec<StatementExit<'b>>,
+        live: &mut LiveSet,
+    ) {
+        let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
+        let dest = cfg.node(Op::Continuation, []);
+        let entry = cfg.prefix(stmts, exits, dest);
         self.scan_cfg(cfg, entry, live);
     }
 
     fn scan_cfg(&mut self, cfg: Cfg<'_>, entry: Node, live: &mut LiveSet) {
+        if self.reported {
+            return;
+        }
         let saved = self.capture_slots;
         self.capture_slots = cfg.next_capture;
         let mut facts: Vec<LiveSet> = Vec::with_capacity(cfg.nodes.len());
