@@ -19,16 +19,13 @@ impl Analyzer<'_> {
 
     fn record_cleanup_successor(&mut self, block: &Block, successor: Option<&Block>) {
         let Some(successor) = successor else { return };
+        let mut uses = Vec::new();
         // Do not attach a successor read if this defer could bypass it.
-        if !self.block_preserves_witness(block) {
+        if !self.collect_block_entry_uses(block, &mut uses) {
             return;
         }
-        self.record_block_entry_uses(successor);
-    }
-
-    fn record_block_entry_uses(&mut self, block: &Block) {
-        let mut uses = Vec::new();
-        self.collect_block_entry_uses(block, &mut uses);
+        uses.clear();
+        self.collect_block_entry_uses(successor, &mut uses);
         self.record_prefix_uses(&mut uses);
     }
 
@@ -221,11 +218,6 @@ impl Analyzer<'_> {
             };
         }
         self.collect_entry_input_uses(input, uses);
-    }
-
-    fn block_preserves_witness(&self, block: &Block) -> bool {
-        // A successor is reachable if the same scan can traverse the entire prefix.
-        self.collect_block_entry_uses(block, &mut Vec::new())
     }
 
     fn block_witness_inputs<'b>(&'b self, block: &'b Block) -> impl Iterator<Item = Option<&'b Expr>> + 'b {
