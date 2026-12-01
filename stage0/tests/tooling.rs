@@ -606,3 +606,21 @@ fn json_locates_later_reads_through_conditional_initializers() {
     }
     assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
 }
+
+#[test]
+fn json_locates_later_reads_through_conditional_assignments() {
+    let path = "tests/compile_fail/own/live_view_conditional_assignment.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    for (line, (start, end, row, column)) in lines.iter().zip([(434, 463, 15, 5), (603, 613, 23, 15)]) {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+        );
+        assert!(line.contains(&later_use), "{line}");
+    }
+    assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
+}

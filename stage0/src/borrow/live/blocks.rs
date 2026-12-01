@@ -622,21 +622,13 @@ impl Analyzer<'_> {
             if self.reported {
                 break;
             }
-            let evidence = match stmt {
-                Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) if self.report => {
-                    self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span))
-                }
-                Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
-                    if self.report && self.linear_inline_place(place) =>
-                {
-                    self.linear_local_reads(value).map(|reads| (reads, value.loc.span))
-                }
-                _ => None,
-            };
-            let joins_normally = self.report
-                && self.pending_view_uses.len() > use_depth
-                && matches!(stmt, Stmt::Expr(expr) | Stmt::Let(_, Some(expr))
-                    if matches!(expr.kind, ExprKind::If(..) | ExprKind::Match { .. }) && normal(expr));
+            let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
+            let evidence =
+                expr.and_then(|expr| self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span)));
+            let joins_normally = self.pending_view_uses.len() > use_depth
+                && expr.is_some_and(|expr| {
+                    matches!(expr.kind, ExprKind::If(..) | ExprKind::Match { .. }) && normal(expr)
+                });
             if evidence.is_none() && !joins_normally {
                 // Only discard this block's evidence. A fallthrough join
                 // keeps the common continuation without propagating
@@ -647,17 +639,27 @@ impl Analyzer<'_> {
                 self.scan_live_stmt(stmt, live);
             }
             if let Some((reads, span)) = evidence {
-                if let Stmt::Assign(place, _) | Stmt::CompoundAssign(place, _, _, _) = stmt {
+                if let Some(place) = target {
                     self.record_place_index_uses(place);
                 }
                 self.record_statement_uses(reads, span);
-            } else if let Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) = stmt {
-                if self.report {
-                    self.record_control_input_uses(expr);
-                }
+            } else if let Some(expr) = expr {
+                self.record_control_input_uses(expr);
             }
         }
         self.pending_view_uses.truncate(use_depth);
+    }
+
+    fn statement_use_inputs<'b>(&self, stmt: &'b Stmt) -> (Option<&'b Expr>, Option<&'b Place>) {
+        match stmt {
+            Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) => (Some(expr), None),
+            Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
+                if self.linear_inline_place(place) =>
+            {
+                (Some(value), Some(place))
+            }
+            _ => (None, None),
+        }
     }
 
     fn record_control_input_uses(&mut self, expr: &Expr) {

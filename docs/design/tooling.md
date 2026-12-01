@@ -111,8 +111,9 @@ Assignment targets can include inline fields and fixed-array elements
 with straight-line indices. The location points to the right-hand side
 or to the target index that reads the view, in evaluation order. A read
 after an `if` or `match` can also be reported before it, including when
-it initializes a local, if no branch, guard, or operand can jump past the
-read.
+it initializes a local or supplies the right-hand side of an assignment
+to a local place with straight-line indices. No branch, guard, or operand
+can jump past the read.
 A read in a straight-line `if` condition or `match` scrutinee can also
 be reported before selection, even if an arm or guard exits early.
 A straight-line `while` condition can likewise supply a location before
