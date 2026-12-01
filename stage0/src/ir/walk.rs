@@ -238,7 +238,7 @@ pub fn mentions(e: &Expr, place: &Place) -> bool {
             _ => false,
         }),
         ExprKind::ForEach { src, body, .. } => {
-            matches!(src, IterSrc::Elems(p, _) if p.overlaps(place)) || block_mentions(body, place)
+            matches!(src, IterSrc::Elems(p, ..) if p.overlaps(place)) || block_mentions(body, place)
         }
         ExprKind::If(_, t, el) => {
             block_mentions(t, place) || el.as_ref().is_some_and(|b| block_mentions(b, place))
@@ -439,7 +439,7 @@ macro_rules! traversals {
         impl IterSrc {
             pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
                 match self {
-                    IterSrc::Elems(p, _) => p.$index(f),
+                    IterSrc::Elems(p, ..) => p.$index(f),
                     IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => f(x),
                     IterSrc::Split(a, b) => {
                         f(a);

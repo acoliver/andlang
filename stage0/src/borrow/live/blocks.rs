@@ -677,7 +677,10 @@ impl Analyzer<'_> {
                     self.record_ordered_input_uses(text, sep);
                     return;
                 }
-                IterSrc::Elems(place, _) => {
+                IterSrc::Elems(place, _, source) => {
+                    if let Some(span) = source {
+                        self.record_element_source_use(place, *span);
+                    }
                     if self.linear_inline_place(place) {
                         self.record_place_index_uses(place);
                     }
@@ -689,6 +692,15 @@ impl Analyzer<'_> {
         // The input is evaluated before any arm, guard, or loop body.
         if let Some(reads) = self.linear_local_reads(input) {
             self.record_statement_uses(reads, input.loc.span);
+        }
+    }
+
+    fn record_element_source_use(&mut self, place: &Place, span: Span) {
+        let mut linear = true;
+        place.for_each_index(&mut |index| linear = linear && self.linear_local_reads(index).is_some());
+        if linear {
+            let uses: Vec<_> = self.element_source_reads(place).map(|id| (id, span)).collect();
+            self.pending_view_uses.extend(uses);
         }
     }
 

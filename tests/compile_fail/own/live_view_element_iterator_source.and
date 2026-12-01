@@ -1,0 +1,10 @@
+// spec: own.excl, expr.loop, types.slice
+// since: v0.07
+// expect-error: E0603 at 8:10
+// no-other-diagnostics
+fn main() {
+    var xs = [[1, 2], [3, 4]]
+    const rows = xs[..]
+    xs = [[5, 6], [7, 8]]
+    for item in rows[0] { println("{item}"); }
+}

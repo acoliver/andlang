@@ -152,7 +152,12 @@ impl FnChecker<'_, '_> {
                 }
                 return Some(Src::Proto(Recv::Place(p, t)));
             };
-            return Some(Src::Builtin((IterSrc::Elems(p, mode == ParamMode::Mut), et, true, None)));
+            return Some(Src::Builtin((
+                IterSrc::Elems(p, mode == ParamMode::Mut, Some(e.span)),
+                et,
+                true,
+                None,
+            )));
         }
         if mode == ParamMode::Mut {
             if let A::Index { .. } = &e.kind {
@@ -183,7 +188,7 @@ impl FnChecker<'_, '_> {
         let hidden = self.declare("(iterable)", e.span, v.ty, LocalKind::Const);
         self.scopes.last_mut().unwrap().pop();
         Some(Src::Builtin((
-            IterSrc::Elems(ir::Place::local(hidden), false),
+            IterSrc::Elems(ir::Place::local(hidden), false, None),
             et,
             true,
             Some(ir::Stmt::Let(hidden, Some(v))),

@@ -6,7 +6,7 @@ impl Analyzer<'_> {
     fn iteration_borrow(&self, kind: LoopHead<'_>) -> Option<(LocalId, Origins)> {
         let LoopHead::Finite { var, source: Some(src), .. } = kind else { return None };
         let origins = match src {
-            IterSrc::Elems(p, _) => {
+            IterSrc::Elems(p, ..) => {
                 if let Some(slice) = self.slice_backing_source(p) {
                     return Some((var, self.origins[slice].clone()));
                 }
@@ -96,16 +96,8 @@ impl Analyzer<'_> {
     ) {
         // Preparation is evaluated once, before the first iteration.
         match src {
-            IterSrc::Elems(p, _) => {
-                live.extend(self.slice_backing_source(p).map(LiveUse::Local));
-                if let Root::Local(id) = p.root {
-                    let local = &self.f.locals[id];
-                    if (self.tracks_alias(id) && self.storage_root(p, false).is_some())
-                        || (local.kind == LocalKind::Const && self.scoped(local.ty))
-                    {
-                        live.insert(LiveUse::Local(id));
-                    }
-                }
+            IterSrc::Elems(p, ..) => {
+                live.extend(self.element_source_reads(p).map(LiveUse::Local));
                 self.scan_live_indices(p, live);
             }
             IterSrc::Split(text, sep) => {
@@ -129,6 +121,19 @@ impl Analyzer<'_> {
                 self.scan_string_source(text, live);
             }
         }
+    }
+
+    pub(super) fn element_source_reads(&self, place: &Place) -> impl Iterator<Item = LocalId> {
+        let root = match place.root {
+            Root::Local(id) => {
+                let local = &self.f.locals[id];
+                ((self.tracks_alias(id) && self.storage_root(place, false).is_some())
+                    || (local.kind == LocalKind::Const && self.scoped(local.ty)))
+                .then_some(id)
+            }
+            Root::Static(_) => None,
+        };
+        self.slice_backing_source(place).into_iter().chain(root)
     }
 
     fn iterator_capture(&self, text: &Expr) -> Option<(LocalId, Span)> {

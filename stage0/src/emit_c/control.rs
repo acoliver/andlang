@@ -563,7 +563,7 @@ impl<'a> FnEmitter<'a> {
             Str(String, Option<String>),
         }
         let s = match src {
-            IterSrc::Elems(p, _) => {
+            IterSrc::Elems(p, ..) => {
                 let (lv, t) = lv!(self.lvalue(p));
                 let (ptr, len) = self.seq_parts(&lv, t);
                 let et = c_type(self.prog, self.func.locals[var].ty);

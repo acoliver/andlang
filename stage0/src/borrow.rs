@@ -760,7 +760,7 @@ impl Analyzer<'_> {
             self.depth[i] = depth + 1;
         }
         let o = match src {
-            IterSrc::Elems(p, _) => {
+            IterSrc::Elems(p, ..) => {
                 self.alias[var] = true;
                 let mut o = self.place_origins(p);
                 o.extend(self.read_place(p));

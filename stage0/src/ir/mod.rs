@@ -552,8 +552,9 @@ pub struct FmtSpec {
 #[derive(Debug, Clone)]
 pub enum IterSrc {
     /// The elements of an array or slice place, by pointer (`true`:
-    /// exclusive, `for x in mut xs`).
-    Elems(Place, bool),
+    /// exclusive, `for x in mut xs`). The span is present for a source
+    /// written as a place, not for a temporary lowered to a hidden local.
+    Elems(Place, bool, Option<Span>),
     /// `s.chars()`, `s.bytes()`, `s.char_indices()` on a `str` value.
     Chars(Box<Expr>),
     Bytes(Box<Expr>),

@@ -120,7 +120,9 @@ bounds and string iterator inputs can supply a location in source order
 when evaluation through that input is straight-line. A split reads its
 text before its separator. An index into a local fixed array used as an
 element iterator source can also supply a location when all source indices
-are straight-line. Reads only in an arm or loop body are not
+are straight-line. When the source place itself reads a named borrow,
+`later_use` can point to the whole place, including its projections.
+Reads only in an arm or loop body are not
 propagated to the preceding code. Other control-flow boundaries still
 stop this evidence.
 The primary `span` marks the conflicting operation. This evidence comes

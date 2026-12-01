@@ -404,7 +404,7 @@ impl Analyzer<'_> {
         match &mut e.kind {
             ExprKind::ForEach { id, index, var, src, body } => {
                 match src {
-                    IterSrc::Elems(place, _) => {
+                    IterSrc::Elems(place, ..) => {
                         self.proj_indices(place, s);
                         let place = place.clone();
                         self.use_place(&place, span, false, false, s);
