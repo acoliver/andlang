@@ -14,9 +14,10 @@ from check_repair_pilot import (
     PROGRAM_NAME,
     BehaviorBuildError,
     BehaviorMismatch,
-    check_behavior,
     load_cases,
+    prepare_behavior_oracle,
     read_source_diagnostics,
+    run_behavior,
     run_program,
     scoring_files_sha256,
 )
@@ -86,6 +87,7 @@ def main():
         parser.error(f"unknown repair case: {args.case}")
 
     try:
+        oracle = None if args.check_only else prepare_behavior_oracle(cases[args.case])
         source = args.candidate.read_bytes()
         with tempfile.TemporaryDirectory(prefix="andlang-repair-score-") as work:
             directory = Path(work)
@@ -105,7 +107,7 @@ def main():
                     sys.stdout.buffer.write(checked.stderr)
                     return 1
                 parser.exit(1, f"{args.case}: candidate check failed: {checked.stderr!r}\n")
-            check_behavior(compiler, cases[args.case], directory)
+            run_behavior(compiler, oracle, directory)
     except (BehaviorBuildError, OSError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"{args.case}: could not score candidate: {exc}\n")
     except BehaviorMismatch as exc:

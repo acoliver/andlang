@@ -173,7 +173,7 @@ class BehaviorBuildError(ValueError):
     """Stage0 could not produce an executable for the behavior check."""
 
 
-def check_behavior(compiler, case, directory):
+def prepare_behavior_oracle(case):
     fragments = case.get("stderr_contains")
     if "stderr_contains" in case and (
         not isinstance(fragments, list) or not fragments
@@ -194,6 +194,15 @@ def check_behavior(compiler, case, directory):
         stderr_fragments = None if fragments is None else [fragment.encode("utf-8") for fragment in fragments]
     except UnicodeEncodeError as exc:
         raise ValueError("stderr_contains must contain valid UTF-8 text") from exc
+    return expected, stderr_fragments
+
+
+def check_behavior(compiler, case, directory):
+    run_behavior(compiler, prepare_behavior_oracle(case), directory)
+
+
+def run_behavior(compiler, oracle, directory):
+    expected, stderr_fragments = oracle
     executable = directory / "candidate-bin"
     built = run_program(compiler, directory, "build", "-o", executable)
     if built.returncode != 0:
@@ -209,7 +218,7 @@ def check_behavior(compiler, case, directory):
     )
     if actual != expected or not stderr_matches:
         raise BehaviorMismatch(
-            f"expected behavior {expected!r} with stderr containing {fragments!r} "
+            f"expected behavior {expected!r} with stderr containing {stderr_fragments!r} "
             f"(null means empty), got {actual!r} with stderr {result.stderr!r}"
         )
 

@@ -1117,6 +1117,26 @@ class RetryFeedbackTests(unittest.TestCase):
         self.candidate = self.root / "candidate.and"
         self.candidate.write_text("candidate", encoding="utf-8")
 
+    def test_invalid_oracle_stops_scoring_before_candidate_check(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+
+        import score_repair_pilot as scorer
+
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps([{"id": "fixture", "exit": 0, "stdout": "\ud800"}]), encoding="utf-8")
+        stderr, stdout = StringIO(), StringIO()
+        argv = ["score_repair_pilot.py", "--stage0", str(self.compiler), "--retry-feedback", "json",
+                "fixture", str(self.candidate)]
+        with (patch.object(scorer, "MANIFEST", manifest), patch.object(sys, "argv", argv),
+              patch.object(scorer, "run_program") as run, redirect_stderr(stderr), redirect_stdout(stdout)):
+            with self.assertRaises(SystemExit) as exc:
+                scorer.main()
+        self.assertEqual(exc.exception.code, 2)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("invalid behavior oracle: stdout must be valid UTF-8 text", stderr.getvalue())
+        run.assert_not_called()
+
     def score(self, script, *flags):
         self.compiler.write_text("#!/bin/sh\n" + script, encoding="utf-8")
         self.compiler.chmod(0o700)
