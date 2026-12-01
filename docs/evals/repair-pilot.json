@@ -156,5 +156,15 @@
     },
     "stdout": "cleanup\nhello!\ncleanup\nfallback\n",
     "exit": 0
+  },
+  {
+    "id": "return-view-of-local-copy",
+    "requirement": "Return a view of the first n elements of the caller's array field, not an owned copy or a view of temporary storage.",
+    "source": "tests/run/ref/view_of_self.and",
+    "original": "fn view(self) -> [i32] { self.data[..self.n] }",
+    "seed": "fn view(self) -> [i32] {\n        const data = self.data\n        data[..self.n]\n    }",
+    "error": {"code": "E0613", "span": {"start": 294, "end": 308, "line": 11, "column": 9}},
+    "stdout": "6 3\n",
+    "exit": 0
   }
 ]
