@@ -89,13 +89,17 @@ impl Analyzer<'_> {
             return true;
         }
         // Selection evaluates the selector, but no individual arm is guaranteed.
-        match input.kind {
+        match &input.kind {
             ExprKind::If(..)
             | ExprKind::Match { .. }
             | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
             | ExprKind::Is(..) => {
                 self.collect_test_input_uses(input, uses);
                 witness_falls_through(input)
+            }
+            ExprKind::Panic(parts) => {
+                self.collect_ordered_input_uses(parts.iter().filter_map(crate::ir::FmtPart::expr), uses);
+                false
             }
             _ => false,
         }

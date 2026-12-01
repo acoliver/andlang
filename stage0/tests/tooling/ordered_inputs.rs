@@ -11,7 +11,7 @@ fn json_locates_the_first_view_read_in_a_panic_message() {
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
-    for (i, start, end, row, col) in [(0, 402, 416, 14, 27), (2, 758, 768, 28, 21)] {
+    for (i, start, end, row, col) in [(0, 404, 418, 14, 29), (2, 762, 772, 28, 21)] {
         let later_use = format!(
             r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{col}}}"#
         );
