@@ -564,3 +564,15 @@ fn json_locates_string_iterator_inputs_before_the_loop() {
         assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
     }
 }
+
+#[test]
+fn json_locates_a_read_in_an_element_iterator_source_index() {
+    let path = "tests/compile_fail/own/live_view_element_iterator_index.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":316,"end":330,"line":11,"column":22}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}

@@ -627,7 +627,7 @@ impl Analyzer<'_> {
                     self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span))
                 }
                 Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
-                    if self.report && self.linear_assignment_target(place) =>
+                    if self.report && self.linear_inline_place(place) =>
                 {
                     self.linear_local_reads(value).map(|reads| (reads, value.loc.span))
                 }
@@ -648,7 +648,7 @@ impl Analyzer<'_> {
             }
             if let Some((reads, span)) = evidence {
                 if let Stmt::Assign(place, _) | Stmt::CompoundAssign(place, _, _, _) = stmt {
-                    self.record_target_index_uses(place);
+                    self.record_place_index_uses(place);
                 }
                 self.record_statement_uses(reads, span);
             } else if let Stmt::Expr(expr) = stmt {
@@ -677,7 +677,12 @@ impl Analyzer<'_> {
                     self.record_ordered_input_uses(text, sep);
                     return;
                 }
-                IterSrc::Elems(..) => return,
+                IterSrc::Elems(place, _) => {
+                    if self.linear_inline_place(place) {
+                        self.record_place_index_uses(place);
+                    }
+                    return;
+                }
             },
             _ => return,
         };
@@ -696,9 +701,8 @@ impl Analyzer<'_> {
         self.record_statement_uses(first_reads, first.loc.span);
     }
 
-    fn record_target_index_uses(&mut self, place: &Place) {
-        // Backward order keeps the earliest read at the top of the stack:
-        // first the last index, then the earlier indices, then the RHS.
+    fn record_place_index_uses(&mut self, place: &Place) {
+        // Push indices in reverse so the earliest index read is found first.
         for projection in place.path.iter().rev() {
             if let Proj::Index(index, _) = projection {
                 if let Some(reads) = self.linear_local_reads(index) {
@@ -708,7 +712,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn linear_assignment_target(&self, place: &Place) -> bool {
+    fn linear_inline_place(&self, place: &Place) -> bool {
         // Inline fields and array elements stay in local storage. A target
         // index can still branch or jump even when the RHS is straight-line.
         if self.storage_root(place, false).is_none() {
