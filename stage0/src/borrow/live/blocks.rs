@@ -621,7 +621,7 @@ impl Analyzer<'_> {
                 break;
             }
             let evidence = match stmt {
-                Stmt::Expr(expr) if self.report => {
+                Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) if self.report => {
                     self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span))
                 }
                 _ => None,

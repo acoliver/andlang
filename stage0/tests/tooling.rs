@@ -412,3 +412,14 @@ fn json_locates_the_nearest_read_in_a_straight_line_sequence() {
         lines[1]
     );
 }
+
+#[test]
+fn json_locates_a_later_named_view_read_in_an_initializer() {
+    let path = "tests/compile_fail/own/live_view_later_initializer.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":330,"end":340,"line":11,"column":20}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
