@@ -213,37 +213,7 @@ impl Analyzer<'_> {
         Some(())
     }
 
-    fn scan_statement_exits(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
-        let (stmts, terminal) = self.statement_end(body);
-        defers(stmts).next()?;
-        let exits = self.statement_exits(stmts, &[])?;
-        let ordinary_end = matches!(terminal, StatementEnd::Result { jump: None, .. });
-        if exits.len() < if ordinary_end { 2 } else { 1 } {
-            return None;
-        }
-        match terminal {
-            StatementEnd::Conditional(exit) => self.scan_statement_exit(exit, live),
-            StatementEnd::BorrowedTail(tail) => self.scan_borrowed_tail(stmts, tail, live)?,
-            StatementEnd::Nested(path) => self.scan_cleanup_path(path, 1, live),
-            StatementEnd::Result { jump, operand } => {
-                if let Some(jump) = jump {
-                    let result = self.jump_result(operand, &[stmts])?;
-                    self.seed_cleanup_jump(jump, live);
-                    self.scan_jump_result(result, &[stmts], live);
-                } else {
-                    if !operand.is_none_or(normal) {
-                        return None;
-                    }
-                    let result = self.cleanup_result(operand)?;
-                    self.scan_result_and_cleanup(result, [stmts], live);
-                }
-            }
-        }
-        self.scan_exit_sequence(stmts, exits, live);
-        Some(())
-    }
-
-    fn scan_borrowed_tail(&mut self, prefix: &[Stmt], tail: &Expr, live: &mut LiveSet) -> Option<()> {
+    fn borrowed_tail<'b>(&self, prefix: &'b [Stmt], tail: &'b Expr) -> Option<JumpResult<'b>> {
         let ExprKind::If(cond, then, otherwise) = &tail.kind else { return None };
         if !normal(cond) {
             return None;
@@ -251,9 +221,7 @@ impl Analyzer<'_> {
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
         let then_arm = self.cleanup_arm(&exit, Some(then), &[])?;
         let else_arm = self.cleanup_arm(&exit, otherwise.as_ref(), &[])?;
-        let result = JumpResult::Conditional { exit, cond, arms: Box::new([then_arm, else_arm]) };
-        self.scan_jump_result(result, &[], live);
-        Some(())
+        Some(JumpResult::Conditional { exit, cond, arms: Box::new([then_arm, else_arm]) })
     }
 
     fn statement_end<'b>(&self, body: &'b Block) -> (&'b [Stmt], StatementEnd<'b>) {

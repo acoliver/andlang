@@ -327,27 +327,49 @@ impl Analyzer<'_> {
         self.scan_cfg(cfg, entry, live);
     }
 
-    pub(in crate::borrow::live::blocks) fn scan_statement_exit(
+    pub(in crate::borrow::live::blocks) fn scan_statement_exits(
         &mut self,
-        exit: StatementExit<'_>,
+        body: &Block,
         live: &mut LiveSet,
-    ) {
+    ) -> Option<()> {
+        let (stmts, terminal) = self.statement_end(body);
+        defers(stmts).next()?;
+        let exits = self.statement_exits(stmts, &[])?;
+        let ordinary_end = matches!(terminal, StatementEnd::Result { jump: None, .. });
+        if exits.len() < if ordinary_end { 2 } else { 1 } {
+            return None;
+        }
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
-        let entry = cfg.statement_exit(exit, dest);
+        let terminal = self.lower_statement_end(&mut cfg, terminal, stmts, dest)?;
+        let entry = cfg.prefix(stmts, exits, terminal);
         self.scan_cfg(cfg, entry, live);
+        Some(())
     }
 
-    pub(in crate::borrow::live::blocks) fn scan_exit_sequence<'b>(
-        &mut self,
+    fn lower_statement_end<'b>(
+        &self,
+        cfg: &mut Cfg<'b>,
+        terminal: StatementEnd<'b>,
         stmts: &'b [Stmt],
-        exits: Vec<StatementExit<'b>>,
-        live: &mut LiveSet,
-    ) {
-        let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
-        let dest = cfg.node(Op::Continuation, []);
-        let entry = cfg.prefix(stmts, exits, dest);
-        self.scan_cfg(cfg, entry, live);
+        dest: Node,
+    ) -> Option<Node> {
+        Some(match terminal {
+            StatementEnd::Conditional(exit) => cfg.statement_exit(exit, dest),
+            StatementEnd::BorrowedTail(tail) => cfg.lower_result(self.borrowed_tail(stmts, tail)?, &[], dest),
+            StatementEnd::Nested(path) => cfg.jump(JumpArm::Direct { path, inherited: 1 }),
+            StatementEnd::Result { jump: Some(jump), operand } => {
+                let result = self.jump_result(operand, &[stmts])?;
+                let dest = cfg.node(Op::Destination(jump), []);
+                cfg.lower_result(result, &[stmts], dest)
+            }
+            StatementEnd::Result { jump: None, operand } => {
+                if !operand.is_none_or(normal) {
+                    return None;
+                }
+                cfg.result(self.cleanup_result(operand)?, &[stmts], dest)
+            }
+        })
     }
 
     fn scan_cfg(&mut self, cfg: Cfg<'_>, entry: Node, live: &mut LiveSet) {
