@@ -218,3 +218,24 @@ fn json_locates_capture_and_consumer_for_retained_members() {
         }
     }
 }
+
+#[test]
+fn json_locates_slice_capture_and_consumer() {
+    for (fixture, label, line, column, start, capture_end, use_end) in [
+        ("live_direct_slice_index", "the indexed slice", 12, 15, 389, 395, 411),
+        ("live_direct_subview_bound", "the array subview", 10, 18, 323, 334, 352),
+        ("live_string_slice_bound", "the string slice", 12, 19, 414, 438, 438),
+    ] {
+        let path = format!("tests/compile_fail/own/{fixture}.and");
+        let out = cli(&["check", "--format=json", &path]);
+        assert_eq!(out.status.code(), Some(1));
+        let text = std::str::from_utf8(&out.stderr).unwrap().lines().next().unwrap();
+        assert!(text.contains(&format!(r#""live_borrow":"{label}""#)), "{text}");
+        for (key, end) in [("creation", capture_end), ("later_use", use_end)] {
+            let field = format!(
+                r#""{key}":{{"path":"{path}","start":{start},"end":{end},"line":{line},"column":{column}}}"#
+            );
+            assert!(text.contains(&field), "{text}");
+        }
+    }
+}

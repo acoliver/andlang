@@ -25,9 +25,9 @@ enum LiveUse {
     CleanupResult { slot: usize, owner: LocalId, creation: Span },
     FormattedView { slot: usize, owner: LocalId, creation: Span, later_use: Span },
     AggregateMember { slot: usize, owner: LocalId, creation: Span, later_use: Span },
-    StringSlice { slot: usize, owner: LocalId },
-    IndexedSlice { slot: usize, owner: LocalId },
-    ArraySubview { slot: usize, owner: LocalId },
+    StringSlice { slot: usize, owner: LocalId, creation: Span, later_use: Span },
+    IndexedSlice { slot: usize, owner: LocalId, creation: Span, later_use: Span },
+    ArraySubview { slot: usize, owner: LocalId, creation: Span, later_use: Span },
 }
 
 type LiveSet = BTreeSet<LiveUse>;
@@ -358,7 +358,12 @@ impl Analyzer<'_> {
         } else if let Some((owner, place, source)) = self.direct_slice_chain(base) {
             // The first slice captures the array pointer; subsequent bounds and
             // the final index still need that storage.
-            let usage = LiveUse::IndexedSlice { slot: self.capture_slots, owner };
+            let usage = LiveUse::IndexedSlice {
+                slot: self.capture_slots,
+                owner,
+                creation: source.loc.span,
+                later_use: e.loc.span,
+            };
             self.capture_slots += 1;
             live.insert(usage);
             self.scan_live_result(index, live);
@@ -406,10 +411,12 @@ impl Analyzer<'_> {
             if let Some((owner, place, source)) = self.direct_slice_chain(view) {
                 // The source view has captured its pointer before the subview bounds.
                 let slot = self.capture_slots;
+                let creation = source.loc.span;
+                let later_use = view.loc.span;
                 let usage = if view.ty == Ty::Str {
-                    LiveUse::StringSlice { slot, owner }
+                    LiveUse::StringSlice { slot, owner, creation, later_use }
                 } else {
-                    LiveUse::ArraySubview { slot, owner }
+                    LiveUse::ArraySubview { slot, owner, creation, later_use }
                 };
                 self.capture_slots += 1;
                 live.insert(usage);
@@ -441,7 +448,12 @@ impl Analyzer<'_> {
             self.scan_linear_result(view, live);
             return;
         };
-        let usage = LiveUse::StringSlice { slot: self.capture_slots, owner };
+        let usage = LiveUse::StringSlice {
+            slot: self.capture_slots,
+            owner,
+            creation: view.loc.span,
+            later_use: view.loc.span,
+        };
         self.capture_slots += 1;
         live.insert(usage);
         self.scan_direct_borrow(usage, &place, Some(view), live);

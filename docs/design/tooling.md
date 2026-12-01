@@ -79,8 +79,12 @@ member can report `creation`, the location of its capture expression
 interpolation part, or aggregate member, `later_use` points to the
 call, formatting operation, or aggregate constructor that needs the
 borrow after evaluating the other inputs. It does not identify a last use
-inside a callee or a subsequent read of the assembled aggregate. The
-primary `span` marks the conflicting operation. This evidence comes from
+inside a callee or a subsequent read of the assembled aggregate. For a
+directly captured temporary slice, `creation` marks the source capture and
+`later_use` marks the operation that still needs the backing storage after
+evaluating an index, bound, or other operand. Both can point to the same
+expression when a string slice captures its buffer before evaluating its
+own bounds. The primary `span` marks the conflicting operation. This evidence comes from
 the live-borrow checker, not from parsing diagnostic text. Locations without
 tracked evidence are omitted; names are not unique symbol identifiers.
 Other diagnostics may omit the whole object, even with the same error code.

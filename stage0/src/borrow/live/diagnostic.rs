@@ -44,13 +44,19 @@ impl Analyzer<'_> {
                 LiveUse::CleanupResult { creation, .. }
                 | LiveUse::Argument { creation, .. }
                 | LiveUse::FormattedView { creation, .. }
-                | LiveUse::AggregateMember { creation, .. } => Some(creation),
+                | LiveUse::AggregateMember { creation, .. }
+                | LiveUse::StringSlice { creation, .. }
+                | LiveUse::IndexedSlice { creation, .. }
+                | LiveUse::ArraySubview { creation, .. } => Some(creation),
                 _ => None,
             },
             later_use: match use_ {
                 LiveUse::Argument { later_use, .. }
                 | LiveUse::FormattedView { later_use, .. }
-                | LiveUse::AggregateMember { later_use, .. } => Some(later_use),
+                | LiveUse::AggregateMember { later_use, .. }
+                | LiveUse::StringSlice { later_use, .. }
+                | LiveUse::IndexedSlice { later_use, .. }
+                | LiveUse::ArraySubview { later_use, .. } => Some(later_use),
                 _ => None,
             },
         });
