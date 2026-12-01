@@ -1121,18 +1121,38 @@ class FrozenTrialTests(unittest.TestCase):
 
 
 class BehaviorStderrTests(unittest.TestCase):
+    def test_build_rewrite_prevents_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            program = directory / pilot.PROGRAM_NAME
+            program.write_bytes(b"original")
+
+            def rewrite(*_):
+                program.write_bytes(b"changed")
+                return subprocess.CompletedProcess([], 0)
+
+            with (patch.object(pilot, "run_program", side_effect=rewrite),
+                  patch.object(pilot.subprocess, "run") as run):
+                with self.assertRaisesRegex(pilot.BehaviorBuildError, "source changed during behavior build"):
+                    pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
+                run.assert_not_called()
+
     def test_stderr_requires_each_fragment_and_allows_source_frames(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        directory = Path(tmp.name)
+        (directory / pilot.PROGRAM_NAME).write_bytes(b"fixture")
         case = {"exit": 101, "stdout": "before\n", "stderr_contains": ["panic: ", "custom failure 42\n"]}
         run = subprocess.CompletedProcess([], 101, b"before\n", b"panic: custom failure 42\n  at main.and:12:5\n")
         with patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)), \
                 patch.object(pilot.subprocess, "run", return_value=run):
-            pilot.check_behavior("fixture-compiler", case, Path("unused"))
+            pilot.check_behavior("fixture-compiler", case, directory)
             case["stderr_contains"][1] = "wrong message"
             with self.assertRaises(pilot.BehaviorMismatch):
-                pilot.check_behavior("fixture-compiler", case, Path("unused"))
+                pilot.check_behavior("fixture-compiler", case, directory)
             del case["stderr_contains"]
             with self.assertRaises(pilot.BehaviorMismatch):
-                pilot.check_behavior("fixture-compiler", case, Path("unused"))
+                pilot.check_behavior("fixture-compiler", case, directory)
 
     def test_empty_stderr_fragment_is_invalid(self):
         with patch.object(pilot, "run_program") as build:
@@ -1167,8 +1187,14 @@ class BehaviorStderrTests(unittest.TestCase):
 
 
 class BehaviorTimeoutTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        (self.directory / pilot.PROGRAM_NAME).write_bytes(b"fixture")
+
     def test_execution_timeout_is_a_behavior_failure(self):
-        directory = Path("unused")
+        directory = self.directory
         executable = directory / "candidate-bin"
         timeout = subprocess.TimeoutExpired([executable], 30, output=b"private output")
         with patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)), \
@@ -1180,7 +1206,7 @@ class BehaviorTimeoutTests(unittest.TestCase):
         timeout = subprocess.TimeoutExpired(["fixture-compiler", "build"], 30)
         with patch.object(pilot, "run_program", side_effect=timeout):
             with self.assertRaises(subprocess.TimeoutExpired):
-                pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, Path("unused"))
+                pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, self.directory)
 
 
 class RetryFeedbackTests(unittest.TestCase):

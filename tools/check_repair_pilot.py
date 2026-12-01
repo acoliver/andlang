@@ -203,10 +203,14 @@ def check_behavior(compiler, case, directory):
 
 def run_behavior(compiler, oracle, directory):
     expected, stderr_fragments = oracle
+    program = directory / PROGRAM_NAME
+    source = program.read_bytes()
     executable = directory / "candidate-bin"
     built = run_program(compiler, directory, "build", "-o", executable)
     if built.returncode != 0:
         raise BehaviorBuildError(f"behavior build failed (exit {built.returncode}): {built.stderr!r}")
+    if program.read_bytes() != source:
+        raise BehaviorBuildError("candidate source changed during behavior build")
     try:
         result = subprocess.run([executable], cwd=directory, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired as exc:
