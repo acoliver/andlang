@@ -1,0 +1,1 @@
+{"source": "// spec: lex.comment, lex.semi\n// since: v0.01\n                    \n/// Doc comment on an item.\nfn main() {\n    /* block /* nested */ comment */\n    println(\"a\") // trailing comment\n    println(\"b\");\n    ;\n    println(\"c\")\n}\n"}
