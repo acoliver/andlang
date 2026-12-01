@@ -1289,6 +1289,25 @@ class FrozenTrialTests(unittest.TestCase):
         write_jsonl(self.outcomes["json"], [{"id": self.case_ids[0], "first_pass_round": 1}])
         self.assert_tooling_error(self.summarize(), b"expected frozen trial SHA-256 and arm 'json'")
 
+    def test_scorer_withholds_feedback_if_frozen_compiler_changes_during_check(self):
+        self.compiler.write_text(
+            '#!/bin/sh\n'
+            'printf "\\n" >> "$0"\n'
+            'printf "main.and:1:1: error[E0305]: unknown name\\n" >&2\n'
+            'exit 1\n',
+            encoding="utf-8",
+        )
+        self.compiler.chmod(0o700)
+        self.record["compiler_sha256"] = digest(self.compiler)
+        self.write_trial()
+        candidate = self.root / "candidate.and"
+        candidate.write_text("fixture candidate", encoding="utf-8")
+        result = subprocess.run([
+            sys.executable, TOOLS / "score_repair_pilot.py", "--trial", self.trial,
+            "--stage0", self.compiler, "--retry-feedback", "short", self.case_ids[0], candidate,
+        ], capture_output=True)
+        self.assert_tooling_error(result, b"compiler binary changed during candidate check")
+
     def test_scorer_rejects_changed_inputs_before_reading_candidate(self):
         command = [
             sys.executable, TOOLS / "score_repair_pilot.py", "--trial", self.trial,

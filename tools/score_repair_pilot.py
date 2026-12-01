@@ -126,6 +126,8 @@ def main():
             program.write_bytes(source)
             format_name = args.check_only or args.retry_feedback or "json"
             checked = run_program(compiler, directory, "check", f"--error-format={format_name}")
+            if trial is not None and hashlib.sha256(compiler.read_bytes()).hexdigest() != trial["compiler_sha256"]:
+                parser.exit(2, f"{args.case}: compiler binary changed during candidate check\n")
             if not matches_staged_source(program, source):
                 parser.exit(2, f"{args.case}: candidate source changed during compiler check\n")
             if checked.stdout:
