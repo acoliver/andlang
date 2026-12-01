@@ -81,6 +81,32 @@ class SeedPreflightTests(unittest.TestCase):
             with self.subTest(version=version):
                 self.assertFalse(pilot.is_source_diagnostic({**row, "version": version}))
 
+    def test_known_good_check_reconciles_diagnostics_before_behavior(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"original")
+            span = {"start": 0, "end": 1, "line": 1, "column": 1}
+            case = {"source": "fixture.and", "original": "original", "seed": "broken",
+                    "error": {"code": "E0601", "span": span}}
+            error = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
+                     "span": span, "message": "fixture error"}
+            warning = {**error, "severity": "warning", "code": "W0801"}
+            for feedback, message in ((error, "exited 0 with an error diagnostic"),
+                                      ({**warning, "path": None}, "invalid JSON source diagnostic"),
+                                      (warning, "seed check exited 0")):
+                checked = subprocess.CompletedProcess([], 0, stderr=json.dumps(feedback).encode() + b"\n")
+                with self.subTest(feedback=feedback), patch.object(pilot, "ROOT", root), \
+                        patch.object(pilot, "run_program", return_value=checked) as run, \
+                        patch.object(pilot, "check_behavior") as behavior:
+                    with self.assertRaisesRegex(ValueError, message):
+                        pilot.verify_case("fixture-compiler", case, root / message)
+                    if feedback == warning:
+                        behavior.assert_called_once()
+                        self.assertEqual(run.call_count, 2)
+                    else:
+                        behavior.assert_not_called()
+                        run.assert_called_once()
+
     def test_non_object_seed_diagnostic_is_a_preflight_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

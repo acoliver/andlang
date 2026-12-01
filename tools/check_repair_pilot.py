@@ -97,6 +97,17 @@ def is_source_diagnostic(row):
     )
 
 
+def read_preflight_diagnostics(stderr, label):
+    records = stderr.removesuffix(b"\n").split(b"\n") if stderr else []
+    try:
+        rows = [load_unambiguous_json(line) for line in records]
+    except ValueError as exc:
+        raise ValueError(f"{label} returned invalid JSON diagnostics: {exc}") from exc
+    if not all(is_source_diagnostic(row) for row in rows):
+        raise ValueError(f"{label} returned an invalid JSON source diagnostic")
+    return rows
+
+
 def render_short_diagnostics(rows):
     return "".join(
         f"{row['path']}:{row['span']['line']}:{row['span']['column']}: "
@@ -266,16 +277,16 @@ def verify_case(compiler, case, directory):
     checked = run_program(compiler, directory, "check", "--format=json")
     if checked.returncode != 0:
         raise ValueError(f"known-good check failed: {checked.stderr!r}")
+    known_good = read_preflight_diagnostics(checked.stderr, "known-good check")
+    if any(row["severity"] == "error" for row in known_good):
+        raise ValueError("known-good check exited 0 with an error diagnostic")
     check_behavior(compiler, case, directory)
 
     program.write_bytes(seeded_source)
     broken = run_program(compiler, directory, "check", "--format=json")
     if broken.returncode != 1:
         raise ValueError(f"seed check exited {broken.returncode}, expected 1")
-    records = broken.stderr.removesuffix(b"\n").split(b"\n")
-    diagnostics = [load_unambiguous_json(line) for line in records]
-    if not all(is_source_diagnostic(diag) for diag in diagnostics):
-        raise ValueError("seed check returned an invalid JSON source diagnostic")
+    diagnostics = read_preflight_diagnostics(broken.stderr, "seed check")
     errors = [diag for diag in diagnostics if diag["severity"] == "error"]
     if len(errors) != 1 or any(errors[0].get(key) != value for key, value in expected_error.items()):
         raise ValueError(f"seed diagnostic: expected one error {expected_error!r}, got {errors!r}")
