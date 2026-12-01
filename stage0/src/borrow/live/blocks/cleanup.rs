@@ -105,6 +105,11 @@ impl Analyzer<'_> {
                 self.collect_ordered_input_uses([left.as_ref(), right.as_ref()], uses)
                     && input.ty != Ty::Never
             }
+            ExprKind::Unary(_, operand) | ExprKind::Convert(_, operand)
+                if scalar(input.ty) && scalar(operand.ty) =>
+            {
+                self.collect_entry_input_uses(operand, uses)
+            }
             ExprKind::Repeat(value, _) => {
                 // Even a zero-length array evaluates its operand once.
                 self.collect_entry_input_uses(value, uses) && input.ty != Ty::Never
