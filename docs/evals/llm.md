@@ -180,9 +180,12 @@ python3 tools/summarize_repair_pilot.py \
   --json-outcomes json-results.jsonl --short-outcomes short-results.jsonl
 ```
 
-With `--trial`, the summary verifies the two adjacent prompt files against
-the frozen hashes, uses the frozen case list, and records the SHA-256 of
-`trial.json`. Without it, the summary uses the current corpus manifest.
+With `--trial`, put a header on the first line of each outcome file:
+`{"trial_sha256":"<SHA-256 of trial.json>","arm":"json"}` or the same with
+`"arm":"short"`. The summary rejects outcomes labeled with another trial
+or the other arm, verifies both archived prompt hashes, and includes the
+trial hash in its output. Compute the digest with `shasum -a 256 trial/trial.json`.
+Without `--trial`, omit the header; the summary uses the current corpus manifest.
 Either mode requires exactly one outcome per case in each arm and reports
 cumulative success counts and the cases that passed in only one arm by each
 round. It does not execute candidates or verify which prompts a model saw.

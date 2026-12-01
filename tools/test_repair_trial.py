@@ -45,9 +45,12 @@ class FrozenTrialTests(unittest.TestCase):
         self.write_trial()
         self.outcomes = {arm: self.root / f"{arm}-outcomes.jsonl" for arm in self.prompts}
         for arm, rounds in [("json", (1, None)), ("short", (2, 3))]:
-            write_jsonl(self.outcomes[arm], (
-                {"id": case, "first_pass_round": first} for case, first in zip(self.case_ids, rounds)
-            ))
+            self.write_outcomes(arm, rounds)
+
+    def write_outcomes(self, arm, rounds):
+        header = {"trial_sha256": digest(self.trial), "arm": arm}
+        rows = [{"id": case, "first_pass_round": first} for case, first in zip(self.case_ids, rounds)]
+        write_jsonl(self.outcomes[arm], [header, *rows])
 
     def write_trial(self):
         self.trial.write_text(json.dumps(self.record), encoding="utf-8")
@@ -86,8 +89,21 @@ class FrozenTrialTests(unittest.TestCase):
         self.assert_tooling_error(self.summarize(), b"case IDs do not match the frozen trial")
 
     def test_summary_requires_outcome_for_every_frozen_case(self):
-        write_jsonl(self.outcomes["short"], [{"id": self.case_ids[0], "first_pass_round": 2}])
+        self.write_outcomes("short", (2,))
         self.assert_tooling_error(self.summarize(), b"missing outcomes for wrong-call-argument-type")
+
+    def test_summary_rejects_outcomes_from_another_trial(self):
+        self.record["settings"] = {"revision": "new-model"}
+        self.write_trial()
+        self.assert_tooling_error(self.summarize(), b"expected frozen trial SHA-256 and arm 'json'")
+
+    def test_summary_rejects_swapped_arms(self):
+        self.outcomes["json"], self.outcomes["short"] = self.outcomes["short"], self.outcomes["json"]
+        self.assert_tooling_error(self.summarize(), b"expected frozen trial SHA-256 and arm 'json'")
+
+    def test_frozen_summary_requires_outcome_header(self):
+        write_jsonl(self.outcomes["json"], [{"id": self.case_ids[0], "first_pass_round": 1}])
+        self.assert_tooling_error(self.summarize(), b"expected frozen trial SHA-256 and arm 'json'")
 
     def test_scorer_rejects_changed_inputs_before_reading_candidate(self):
         command = [

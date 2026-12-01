@@ -37,9 +37,18 @@ def read_trial(path):
     return trial, hashlib.sha256(data).hexdigest()
 
 
-def read_outcomes(path, case_ids):
+def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
     outcomes = {}
-    for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    lines = iter(enumerate(path.read_text(encoding="utf-8").splitlines(), 1))
+    if trial_hash is not None:
+        _, header = next(lines, (1, "null"))
+        try:
+            header = json.loads(header)
+        except ValueError as exc:
+            raise ValueError(f"{path}:1: {exc}") from exc
+        if header != {"trial_sha256": trial_hash, "arm": arm}:
+            raise ValueError(f"{path}:1: expected frozen trial SHA-256 and arm {arm!r}")
+    for line_no, line in lines:
         try:
             row = json.loads(line)
         except ValueError as exc:
@@ -82,6 +91,7 @@ def main():
     parser.add_argument("--trial", type=Path, help="frozen trial.json next to its prompt exports")
     args = parser.parse_args()
     try:
+        trial_hash = None
         if args.trial is not None:
             trial, trial_hash = read_trial(args.trial)
             case_ids = set(trial["case_ids"])
@@ -90,8 +100,8 @@ def main():
             case_ids = {case["id"] for case in manifest}
             if not case_ids or len(case_ids) != len(manifest):
                 raise ValueError("repair manifest must have nonempty, unique case IDs")
-        structured = read_outcomes(args.json_outcomes, case_ids)
-        short = read_outcomes(args.short_outcomes, case_ids)
+        structured = read_outcomes(args.json_outcomes, case_ids, trial_hash=trial_hash, arm="json")
+        short = read_outcomes(args.short_outcomes, case_ids, trial_hash=trial_hash, arm="short")
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
     summary = summarize(structured, short)
