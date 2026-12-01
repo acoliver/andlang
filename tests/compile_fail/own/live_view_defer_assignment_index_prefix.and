@@ -1,0 +1,29 @@
+// spec: own.excl, stmt.defer, stmt.assign, expr.block, expr.loop
+// since: v0.07
+// expect-error: E0601 at 15:22
+// expect-error: E0601 at 23:18
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn rhs_read(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer {
+        var rows: [[usize; 2]; 2] = [[0, 0], [0, 0]]
+        rows[view.len() % 2][{ while flag {} 0 }] = view.len()
+    }
+    defer { grow(mut text); }
+}
+
+fn skipped_defer(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    defer {
+        grow(mut text)
+        var rows = [0, 0]
+        rows[{ while flag {} 0 }] = 1
+    }
+}
+
+fn main() {}
