@@ -24,7 +24,7 @@ enum CleanupArm<'b> {
 struct ForwardedResult<'b> {
     scopes: Vec<&'b [Stmt]>,
     prefixes: Vec<SequencePrefix<'b>>,
-    result: Vec<ResultPart<'b>>,
+    result: Box<JumpResult<'b>>,
     tail: &'b Expr,
 }
 
@@ -191,10 +191,17 @@ impl Analyzer<'_> {
             if let ExprKind::Block(nested) = &tail.kind {
                 body = nested;
             } else {
-                if !normal(tail) || !scopes.iter().any(|stmts| defers(stmts).next().is_some()) {
+                if !scopes.iter().any(|stmts| defers(stmts).next().is_some()) {
                     return None;
                 }
-                break (self.cleanup_result(Some(tail))?, tail);
+                let result = if matches!(tail.kind, ExprKind::Match { .. }) {
+                    self.jump_result(Some(tail), &scopes)?
+                } else if normal(tail) {
+                    JumpResult::Parts(self.cleanup_result(Some(tail))?)
+                } else {
+                    return None;
+                };
+                break (Box::new(result), tail);
             }
         };
         Some(ForwardedResult { scopes, prefixes, result, tail })
