@@ -454,5 +454,15 @@
     "error": {"code": "E0715", "span": {"start": 414, "end": 417, "line": 12, "column": 39}},
     "stdout": "Point { x: 1, y: 2 } false true Less Point { x: 0, y: 0 }\ntrue\nNamed { name: \"ann\", tags: 3 } true\nCircle(1.5) Rect(w: 2, h: 3) Empty true true true\nMeters(2.5) Unit true\nPair { a: 1, b: \"x\" } true\n",
     "exit": 0
+  },
+  {
+    "id": "wrong-box-constructor-element-type",
+    "requirement": "Keep b a Box[u8] containing 250, so adding 10 with wrapping arithmetic prints 4. Preserve the other examples and output.",
+    "source": "tests/run/box/expected_type.and",
+    "original": "Box.new(250)",
+    "seed": "Box.new(250i64)",
+    "error": {"code": "E0401", "span": {"start": 373, "end": 388, "line": 13, "column": 24}},
+    "stdout": "-2147483648\n4\n2 0\n-15\n",
+    "exit": 0
   }
 ]
