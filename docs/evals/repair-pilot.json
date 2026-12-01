@@ -444,5 +444,15 @@
     "error": {"code": "E0412", "span": {"start": 482, "end": 488, "line": 23, "column": 41}},
     "stdout": "b a c base | 2 1 3\nx y | 5 6 9\n",
     "exit": 0
+  },
+  {
+    "id": "total-order-derive-on-float-enum",
+    "requirement": "Keep the Circle payload floating-point and preserve Shape’s partial ordering and other working traits. Do not require a total order for the float payload. Leave the remaining examples and output unchanged.",
+    "source": "tests/run/derive/all.and",
+    "original": "@derive(Debug, PartialEq, PartialOrd, Clone, Default)\nenum Shape",
+    "seed": "@derive(Debug, PartialEq, PartialOrd, Ord, Clone, Default)\nenum Shape",
+    "error": {"code": "E0715", "span": {"start": 414, "end": 417, "line": 12, "column": 39}},
+    "stdout": "Point { x: 1, y: 2 } false true Less Point { x: 0, y: 0 }\ntrue\nNamed { name: \"ann\", tags: 3 } true\nCircle(1.5) Rect(w: 2, h: 3) Empty true true true\nMeters(2.5) Unit true\nPair { a: 1, b: \"x\" } true\n",
+    "exit": 0
   }
 ]

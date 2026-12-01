@@ -62,7 +62,7 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records forty-two single-edit seeds
+The [pilot manifest](repair-pilot.json) records forty-three single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 an empty inclusive range pattern, an incomplete variant pattern, a float
 literal in an integer pattern, a read of a moved field, and a mutation
@@ -88,9 +88,11 @@ field evaluation order when restoring a missing field or fixing a duplicate.
 A missing `mut` argument marker case checks mutation through a returned
 reference to the caller’s array field. A missing comparison bound case
 checks generic ordering and display for three types; another distinguishes
-total-order `cmp` from a partial-order bound. An enum cast case
-distinguishes wrapping an enum tag from widening it. A labeled break case
-checks that repairing an invalid break value preserves the outer-loop exit.
+total-order `cmp` from a partial-order bound. A derive case checks
+that a float-bearing enum retains its partial ordering and payload. An enum
+cast case distinguishes wrapping an enum tag from widening it. A labeled
+break case checks that repairing an invalid break value preserves the
+outer-loop exit.
 A countdown case checks that a corrected boolean condition includes 1
 but excludes 0. A loop-result case checks that a repair restores the
 computed break value rather than just making the result printable. A tuple
