@@ -504,5 +504,15 @@
     "error": {"code": "E0532", "span": {"start": 1749, "end": 1752, "line": 86, "column": 19}},
     "stdout": "-- reverse order\nmake 1\nmake 2\nusing 1 2\ndrop 2\ndrop 1\n-- partial move\nmake 3\nmake 4\nmoved 4\ndrop 4\ndrop 3\n-- drop impl on the whole\nmake 5\nmake 6\npair 5\ndrop pair 5 6\ndrop 5\ndrop 6\n-- assignment\nmake 7\nmake 8\ndrop 7\nnow 8\ndrop 8\n-- temporaries\nmake 9\nmake 10\nid 9 then 10\ndrop 10\ndrop 9\nmake 11\ndrop 11\nin if\n-- enums\nmake 12\nmake 13\ntwo 12 13\nmake 14\none 14\ndrop 14\nempty\ndrop 12\ndrop 13\n-- arrays and boxes\nmake 15\nmake 16\nmake 17\nmake 18\narr 3 box 18\nmake 19\nunboxed 19\ndrop 19\ndrop 18\ndrop 15\ndrop 16\ndrop 17\n-- returns and loops\nmake 10\nmake 11\ndrop 11\nmake 10\nmake 11\ndrop 10\npicked 10 11\nmake 20\nmake 30\niter 30\ndrop 30\nmake 31\ndrop 31\nmake 32\ndrop 32\ndefer in early\ndrop 20\nearly 2\nmake 40\nconsume 40\ndrop 40\nmaybe end true\nmake 40\nmaybe end false\ndrop 40\nmake 50\nsome 50\ndrop 50\n-- defer order\nmake 60\nblock body 60\nmake 61\ndefer 2 61\ndrop 61\ndefer 1\ndrop 60\ndefer in loop 1\ndefer in loop 2\nend\ndrop 11\ndrop 10\n",
     "exit": 0
+  },
+  {
+    "id": "immutable-range-bound-updated-in-loop",
+    "requirement": "Keep the loop starting at 0 with the initial upper bound 3. Set end to 100 in the loop body without extending the range, so it prints 0, 1, and 2 before reporting end as 100. Preserve the other examples.",
+    "source": "tests/run/loop/for_range.and",
+    "original": "var end = 3",
+    "seed": "const end = 3",
+    "error": {"code": "E0503", "span": {"start": 754, "end": 757, "line": 26, "column": 9}},
+    "stdout": "0 1 2 3 4 \n1 2 3 4 5 \nreached 255\n256 values\n-6\n0 1 2 end 100\n14\n",
+    "exit": 0
   }
 ]

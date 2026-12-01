@@ -62,7 +62,7 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records forty-eight single-edit seeds
+The [pilot manifest](repair-pilot.json) records forty-nine single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 an empty inclusive range pattern, an incomplete variant pattern, a float
 literal in an integer pattern, a read of a moved field, and a mutation
@@ -96,7 +96,8 @@ that a float-bearing enum retains its partial ordering and payload. An enum
 cast case distinguishes wrapping an enum tag from widening it. A duplicate
 enum tag case checks implicit tag increments and tag-to-variant conversion.
 A labeled break case checks that repairing an invalid break value preserves
-the outer-loop exit.
+the outer-loop exit. A range-bound case checks that updating the bound
+variable does not change the range already selected for iteration.
 A countdown case checks that a corrected boolean condition includes 1
 but excludes 0. A loop-result case checks that a repair restores the
 computed break value rather than just making the result printable. A tuple
