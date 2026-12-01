@@ -49,6 +49,10 @@ def read_trial_archive(path):
         or type(trial.get("max_rounds")) is not int or trial["max_rounds"] != MAX_ROUNDS
     ):
         raise ValueError(f"{path}: unsupported trial version or round budget")
+    if "corpus_revision" in trial:
+        revision = trial["corpus_revision"]
+        if not isinstance(revision, str) or re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision) is None:
+            raise ValueError(f"{path}: corpus_revision must be a full lowercase Git object ID")
     try:
         validate_provenance_hashes(trial)
         if "settings" in trial:

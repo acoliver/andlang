@@ -931,6 +931,21 @@ class FrozenTrialTests(unittest.TestCase):
                 self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
                                           b"unsupported trial version or round budget")
 
+    def test_show_prompt_checks_full_corpus_revision_when_present(self):
+        for revision in ("main", "abc1234", "A" * 40, None):
+            with self.subTest(revision=revision):
+                self.record["corpus_revision"] = revision
+                self.write_trial()
+                self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
+                                          b"corpus_revision must be a full lowercase Git object ID")
+        for length in (40, 64):
+            with self.subTest(length=length):
+                self.record["corpus_revision"] = "a" * length
+                self.write_trial()
+                expected = json.loads(self.prompts["json"].read_bytes().splitlines()[0])["prompt"].encode("utf-8")
+                result = self.show_prompt("json", self.case_ids[0])
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, expected, b""))
+
     def test_show_prompt_rejects_lone_surrogate_in_frozen_case_id(self):
         self.record["case_ids"] = ["\ud800", self.case_ids[1]]
         self.write_trial()
