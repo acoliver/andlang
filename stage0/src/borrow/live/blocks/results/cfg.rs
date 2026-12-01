@@ -193,13 +193,15 @@ impl<'b> Cfg<'b> {
                 let next = self.lower_result(result, &scopes, dest);
                 self.node(Op::Statements(prefix, None), [next])
             }
-            CleanupArm::ArmResult { block, result } => self.result_suffix(result, scopes, &block.stmts, dest),
+            CleanupArm::ArmResult { block, result } => {
+                self.result_suffix(result, scopes, &block.stmts, block.tail.as_deref(), dest)
+            }
             CleanupArm::Fallthrough { block, result } => {
-                let next = self.result_suffix(result, scopes, suffix, dest);
+                let next = self.result_suffix(result, scopes, suffix, None, dest);
                 block.map_or(next, |block| self.node(Op::Block(block), [next]))
             }
             CleanupArm::Mixed(plan, result) => {
-                let next = self.result_suffix(result, scopes, suffix, dest);
+                let next = self.result_suffix(result, scopes, suffix, None, dest);
                 self.mixed(*plan, next)
             }
             CleanupArm::MixedResult(plan, result) => self.mixed_result(*plan, result, scopes, dest),
@@ -211,11 +213,12 @@ impl<'b> Cfg<'b> {
         result: Vec<ResultPart<'b>>,
         scopes: &[&'b [Stmt]],
         suffix: &'b [Stmt],
+        tail: Option<&'b Expr>,
         dest: Node,
     ) -> Node {
         let scopes: Vec<_> = scopes.iter().copied().chain([suffix]).collect();
         let next = self.result(result, &scopes, dest);
-        self.node(Op::Statements(suffix, None), [next])
+        self.node(Op::Statements(suffix, tail), [next])
     }
 
     fn mixed_result(
@@ -228,13 +231,13 @@ impl<'b> Cfg<'b> {
         match plan {
             MixedPlan::Conditional(arm) => {
                 let scopes: Vec<_> = scopes.iter().copied().chain(arm.prefixes.iter().copied()).collect();
-                let next = self.result_suffix(result, &scopes, arm.suffix, dest);
+                let next = self.result_suffix(result, &scopes, arm.suffix, arm.tail, dest);
                 self.mixed_edges(arm, next)
             }
             MixedPlan::Sequence { block, exits, .. } => {
                 let scopes: Vec<_> = scopes.iter().copied().chain([block.stmts.as_slice()]).collect();
                 let next = self.result(result, &scopes, dest);
-                self.prefix(&block.stmts, exits, next)
+                self.prefix_with_tail(&block.stmts, exits, next, block.tail.as_deref())
             }
         }
     }

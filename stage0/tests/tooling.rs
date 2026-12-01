@@ -733,3 +733,17 @@ fn json_locates_terminal_operand_only_after_the_conditional_exit_check() {
     assert!(lines[0].contains(&later_use), "{}", lines[0]);
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_locates_a_borrowed_arm_tail_only_on_its_fallthrough_path() {
+    let path = "tests/compile_fail/own/live_view_cfg_arm_tail.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":439,"end":443,"line":15,"column":9}}"#);
+    assert!(lines[0].contains(&later_use), "{}", lines[0]);
+    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
+}
