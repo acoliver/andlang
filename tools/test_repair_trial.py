@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Regression tests for frozen repair trial validation and reporting."""
+
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from check_repair_pilot import MANIFEST
+
+TOOLS = Path(__file__).resolve().parent
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_jsonl(path, rows):
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+
+class FrozenTrialTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.trial = self.root / "trial.json"
+        self.compiler = self.root / "fixture-compiler"
+        self.compiler.write_bytes(b"not an executable")
+        self.case_ids = ["unknown-print-function", "wrong-call-argument-type"]
+        self.prompts = {arm: self.root / f"{arm}-prompts.jsonl" for arm in ("json", "short")}
+        for arm, path in self.prompts.items():
+            write_jsonl(path, ({"id": case, "prompt": arm} for case in self.case_ids))
+        self.record = {
+            "version": 1,
+            "max_rounds": 3,
+            "case_ids": self.case_ids,
+            "manifest_sha256": digest(MANIFEST),
+            "compiler_sha256": digest(self.compiler),
+            "prompt_files_sha256": {path.name: digest(path) for path in self.prompts.values()},
+        }
+        self.write_trial()
+        self.outcomes = {arm: self.root / f"{arm}-outcomes.jsonl" for arm in self.prompts}
+        for arm, rounds in [("json", (1, None)), ("short", (2, 3))]:
+            write_jsonl(self.outcomes[arm], (
+                {"id": case, "first_pass_round": first} for case, first in zip(self.case_ids, rounds)
+            ))
+
+    def write_trial(self):
+        self.trial.write_text(json.dumps(self.record), encoding="utf-8")
+
+    def summarize(self):
+        return subprocess.run(
+            [sys.executable, TOOLS / "summarize_repair_pilot.py", "--trial", self.trial,
+             "--json-outcomes", self.outcomes["json"], "--short-outcomes", self.outcomes["short"]],
+            capture_output=True,
+        )
+
+    def assert_tooling_error(self, result, message):
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(message, result.stderr)
+
+    def test_summary_uses_frozen_cases_and_hash(self):
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary["cases"], 2)
+        self.assertEqual(summary["trial_sha256"], digest(self.trial))
+        self.assertEqual(
+            [(row["json_passed"], row["short_passed"]) for row in summary["rounds"]],
+            [(1, 0), (1, 1), (1, 2)],
+        )
+        self.assertEqual(summary["rounds"][2]["short_only"], [self.case_ids[1]])
+
+    def test_summary_rejects_changed_prompt(self):
+        self.prompts["short"].write_bytes(b"changed\n")
+        self.assert_tooling_error(self.summarize(), b"does not match the frozen prompt hash")
+
+    def test_summary_rejects_changed_case_list_even_with_matching_hashes(self):
+        self.record["case_ids"] = list(reversed(self.case_ids))
+        self.write_trial()
+        self.assert_tooling_error(self.summarize(), b"case IDs do not match the frozen trial")
+
+    def test_summary_requires_outcome_for_every_frozen_case(self):
+        write_jsonl(self.outcomes["short"], [{"id": self.case_ids[0], "first_pass_round": 2}])
+        self.assert_tooling_error(self.summarize(), b"missing outcomes for wrong-call-argument-type")
+
+    def test_scorer_rejects_changed_inputs_before_reading_candidate(self):
+        command = [
+            sys.executable, TOOLS / "score_repair_pilot.py", "--trial", self.trial,
+            "--stage0", self.compiler, "--check-only", "json", self.case_ids[0], self.root / "missing.and",
+        ]
+        for key, message in [("manifest_sha256", b"current corpus manifest"), ("compiler_sha256", b"compiler binary")]:
+            with self.subTest(key=key):
+                expected = self.record[key]
+                self.record[key] = "0" * 64
+                self.write_trial()
+                self.assert_tooling_error(subprocess.run(command, capture_output=True), message)
+                self.record[key] = expected
+
+
+if __name__ == "__main__":
+    unittest.main()
