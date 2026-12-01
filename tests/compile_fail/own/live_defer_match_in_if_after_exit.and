@@ -1,0 +1,24 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.match, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 8:17
+// no-other-diagnostics
+fn check(enabled: bool, skip: bool, choose: bool) {
+    var text = String.from("hello")
+    const view = {
+        defer { text.push_str("!"); }
+        if enabled {
+            if skip {
+                return
+            }
+            match choose {
+                true => text.as_str(),
+                false => "fallback",
+            }
+        } else {
+            "disabled"
+        }
+    }
+    println(view)
+}
+
+fn main() {}
