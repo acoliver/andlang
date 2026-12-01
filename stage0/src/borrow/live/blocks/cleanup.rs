@@ -101,6 +101,10 @@ impl Analyzer<'_> {
             ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
                 self.collect_ordered_input_uses(elements, uses) && input.ty != Ty::Never
             }
+            ExprKind::Struct(_, fields) => {
+                self.collect_ordered_input_uses(fields.iter().map(|(_, value)| value), uses)
+                    && input.ty != Ty::Never
+            }
             ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
                 self.collect_ordered_input_uses(parts.iter().filter_map(crate::ir::FmtPart::expr), uses)
                     && !matches!(input.kind, ExprKind::Panic(_))

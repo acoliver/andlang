@@ -64,7 +64,9 @@ fn json_locates_interpolation_reads_only_before_a_potentially_looping_field() {
 
 #[test]
 fn json_locates_aggregate_reads_only_before_a_potentially_looping_element() {
-    for (fixture, start, end, column) in [("array", 368, 378, 33), ("tuple", 356, 366, 21)] {
+    for (fixture, start, end, row, column) in
+        [("array", 368, 378, 12, 33), ("tuple", 356, 366, 12, 21), ("struct", 416, 426, 14, 35)]
+    {
         let path = format!("tests/compile_fail/own/live_view_{fixture}_prefix.and");
         let out = cli(&["check", "--format=json", &path]);
         assert_eq!(out.status.code(), Some(1));
@@ -73,7 +75,7 @@ fn json_locates_aggregate_reads_only_before_a_potentially_looping_element() {
         assert_eq!(lines.len(), 2, "{text}");
         assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
         let later_use = format!(
-            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":12,"column":{column}}}"#
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
         );
         assert!(lines[0].contains(&later_use), "{text}");
         assert!(!lines[1].contains(r#""later_use":"#), "{text}");
