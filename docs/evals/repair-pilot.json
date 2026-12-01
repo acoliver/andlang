@@ -213,5 +213,15 @@
     "error": {"code": "E0614", "span": {"start": 110, "end": 132, "line": 5, "column": 18}},
     "stdout": "1 7\n3 -42\n",
     "exit": 0
+  },
+  {
+    "id": "mutable-field-borrow-from-const-owner",
+    "requirement": "Keep the scoped mutable reference to the counter field so both updates affect the original counter. Preserve the rest of the program.",
+    "source": "tests/run/ref/ref_bindings.and",
+    "original": "    var c = Counter",
+    "seed": "    const c = Counter",
+    "error": {"code": "E0604", "span": {"start": 917, "end": 923, "line": 47, "column": 21}},
+    "stdout": "hits 10 name main label main\nxs 1 20 3\ntemporary kept alive 20\nlonger apple\ntoken hello at 0\nwindow all sum 24\nwindow hello sum 23\n",
+    "exit": 0
   }
 ]
