@@ -511,6 +511,29 @@ class FrozenTrialTests(unittest.TestCase):
                 self.write_trial()
                 self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]), message)
 
+    def test_show_prompt_requires_utf8_jsonl_with_lf_or_crlf_records(self):
+        for path in self.prompts.values():
+            rows = list(map(json.loads, path.read_bytes().splitlines()))
+            rows[0]["prompt"] = "Café\u2028" + rows[0]["prompt"]
+            write_jsonl(path, rows)
+            self.record["prompt_files_sha256"][path.name] = digest(path)
+        path = self.prompts["short"]
+        records = list(map(json.loads, path.read_bytes().splitlines()))
+        text = "\n".join(json.dumps(row, ensure_ascii=False) for row in records) + "\n"
+        for data, error in (
+            (text.replace("\n", "\r\n").encode(), None),
+            (text.replace("\n", "\r").encode(), b"Extra data"),
+            (text.encode("utf-16"), b"prompt export must be UTF-8 JSON Lines"),
+        ):
+            path.write_bytes(data)
+            self.record["prompt_files_sha256"][path.name] = digest(path)
+            self.write_trial()
+            result = self.show_prompt("short", self.case_ids[0])
+            if error is None:
+                self.assertEqual((result.returncode, result.stdout), (0, records[0]["prompt"].encode()))
+            else:
+                self.assert_tooling_error(result, error)
+
     def test_show_prompt_rejects_non_utf8_text_in_an_unselected_case(self):
         for path in self.prompts.values():
             rows = list(map(json.loads, path.read_bytes().splitlines()))

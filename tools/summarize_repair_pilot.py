@@ -83,7 +83,11 @@ def read_trial_archive(path):
         if hashlib.sha256(prompts).hexdigest() != digest:
             raise ValueError(f"{prompt_file}: does not match the frozen prompt hash")
         rows = []
-        for line_no, line in enumerate(prompts.splitlines(), 1):
+        try:
+            text = prompts.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{prompt_file}: prompt export must be UTF-8 JSON Lines") from exc
+        for line_no, line in enumerate(StringIO(text, newline="\n"), 1):
             try:
                 row = load_unambiguous_json(line)
             except ValueError as exc:
