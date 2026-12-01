@@ -103,6 +103,26 @@ class SeedPreflightTests(unittest.TestCase):
                     pilot.verify_case("fixture-compiler", {"error": error}, Path("unused"))
                 compiler.assert_not_called()
 
+    def test_invalid_seed_source_stops_preflight_before_compiler_invocation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"original")
+            case = {"source": "fixture.and", "original": "original", "seed": "x",
+                    "error": {"code": "E0601", "span": {"start": 0, "end": 2, "line": 1, "column": 1}}}
+            for changes, message in (
+                ({"source": None}, "source must be a nonempty path"),
+                ({"original": ""}, "original must be a nonempty string"),
+                ({"seed": False}, "seed must be a string"),
+                ({}, "byte span exceeds the seeded source length"),
+            ):
+                with self.subTest(changes=changes), patch.object(pilot, "ROOT", root), \
+                        patch.object(pilot, "run_program") as compiler:
+                    directory = root / "preflight"
+                    with self.assertRaisesRegex(ValueError, message):
+                        pilot.verify_case("fixture-compiler", {**case, **changes}, directory)
+                    compiler.assert_not_called()
+                    self.assertFalse(directory.exists())
+
 
 class PrepareTrialTests(unittest.TestCase):
     def setUp(self):

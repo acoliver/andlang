@@ -167,12 +167,21 @@ def validate_seed_error(error):
 
 def verify_case(compiler, case, directory):
     expected_error = validate_seed_error(case.get("error"))
-    directory.mkdir()
-    source = (ROOT / case["source"]).read_bytes()
-    original = case["original"].encode("utf-8")
-    seed = case["seed"].encode("utf-8")
+    source_path = case.get("source")
+    original = case.get("original")
+    seed = case.get("seed")
+    if not isinstance(source_path, str) or not source_path.strip():
+        raise ValueError("source must be a nonempty path")
+    if not isinstance(original, str) or not original or not isinstance(seed, str):
+        raise ValueError("original must be a nonempty string and seed must be a string")
+    source = (ROOT / source_path).read_bytes()
+    original, seed = original.encode("utf-8"), seed.encode("utf-8")
     if original == seed or source.count(original) != 1:
         raise ValueError("seed must replace exactly one occurrence with different bytes")
+    seeded_source = redact_behavior_headers(source.replace(original, seed, 1))
+    if expected_error["span"]["end"] > len(seeded_source):
+        raise ValueError("seed error byte span exceeds the seeded source length")
+    directory.mkdir()
     program = directory / PROGRAM_NAME
 
     program.write_bytes(source)
@@ -181,7 +190,6 @@ def verify_case(compiler, case, directory):
         raise ValueError(f"known-good check failed: {checked.stderr!r}")
     check_behavior(compiler, case, directory)
 
-    seeded_source = redact_behavior_headers(source.replace(original, seed, 1))
     program.write_bytes(seeded_source)
     broken = run_program(compiler, directory, "check", "--format=json")
     if broken.returncode != 1:
