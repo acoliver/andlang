@@ -85,9 +85,17 @@ def validate_diagnostic_pair(json_diag, short_diag, label):
     ):
         raise ValueError(f"{label}: expected a valid JSON seed error code and location")
     prefix = f"{PROGRAM_NAME}:{span['line']}:{span['column']}: error[{code}]: "
-    short_errors = [line for line in short_diag.splitlines() if ": error[" in line]
-    if len(short_errors) != 1 or not short_errors[0].startswith(prefix):
+    short_lines = short_diag.split("\n")
+    short_errors = [index for index, line in enumerate(short_lines) if ": error[" in line]
+    if len(short_errors) != 1 or not short_lines[short_errors[0]].startswith(prefix):
         raise ValueError(f"{label}: expected the same seed error code and location in the short arm")
+    message = error.get("message")
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError(f"{label}: expected a JSON seed error message")
+    expected_lines = (prefix + message).split("\n")
+    start = short_errors[0]
+    if short_lines[start:start + len(expected_lines)] != expected_lines:
+        raise ValueError(f"{label}: expected the same seed error message in the short arm")
     return code
 
 

@@ -129,9 +129,9 @@ class FrozenTrialTests(unittest.TestCase):
         self.seed_diagnostics = {
             "json": json.dumps({
                 "version": 1, "severity": "error", "code": "E0601", "path": "main.and",
-                "span": {"line": 2, "column": 3}, "message": "fixture error",
+                "span": {"line": 2, "column": 3}, "message": "fixture error\nwith details",
             }) + "\n",
-            "short": "main.and:2:3: error[E0601]: fixture error\n",
+            "short": "main.and:2:3: error[E0601]: fixture error\nwith details\n",
         }
         self.write_prompt_exports(dict.fromkeys(self.case_ids, "E0601"))
         self.record = {
@@ -332,6 +332,8 @@ class FrozenTrialTests(unittest.TestCase):
             ((short_feedback, json_feedback), b"expected JSON Lines compiler diagnostics in the JSON arm"),
             ((json_feedback, short_feedback.replace("E0601", "E0401")), b"same seed error code and location"),
             ((json_feedback, short_feedback.replace(":2:3:", ":2:4:")), b"same seed error code and location"),
+            ((json_feedback, short_feedback.replace("with details", "different advice")),
+             b"same seed error message in the short arm"),
         ]:
             with self.subTest(diagnostics=diagnostics):
                 for path, feedback in zip(self.prompts.values(), diagnostics, strict=True):
