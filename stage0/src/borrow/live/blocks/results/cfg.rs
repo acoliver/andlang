@@ -333,8 +333,13 @@ impl Analyzer<'_> {
     ) {
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
+        let condition = match &result {
+            JumpResult::Conditional { cond, .. } => Some(*cond),
+            _ => None,
+        };
         let entry = cfg.lower_result(result, scopes, dest);
-        let entry = cfg.prepend_scopes([prefix].into_iter().filter(|stmts| !stmts.is_empty()), entry, None);
+        let entry =
+            cfg.prepend_scopes([prefix].into_iter().filter(|stmts| !stmts.is_empty()), entry, condition);
         self.scan_cfg(cfg, entry, live);
     }
 

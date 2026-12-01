@@ -803,3 +803,15 @@ fn json_locates_a_nested_cfg_condition_only_inside_its_outer_arm() {
     assert!(lines[0].contains(&later_use), "{}", lines[0]);
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_locates_the_outer_cleanup_cfg_condition() {
+    let path = "tests/compile_fail/own/live_view_cfg_root_condition.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":318,"end":332,"line":12,"column":8}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
