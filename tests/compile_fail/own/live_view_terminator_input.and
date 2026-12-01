@@ -1,4 +1,4 @@
-// spec: own.excl, expr.jump, err.exit
+// spec: own.excl, expr.jump, err.exit, expr.block
 // since: v0.07
 // expect-error: E0601 at 11:14
 // expect-error: E0601 at 18:14
@@ -9,14 +9,14 @@ fn before_return() -> usize {
     var text = String.from("hello")
     const view = text.as_str()
     grow(mut text)
-    return view.len()
+    { return view.len() }
 }
 
 fn before_exit() {
     var text = String.from("hello")
     const view = text.as_str()
     grow(mut text)
-    std.process.exit(view.len() as! i32)
+    { std.process.exit(view.len() as! i32) }
 }
 
 fn main() {}

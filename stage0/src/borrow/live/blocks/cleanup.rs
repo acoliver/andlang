@@ -101,6 +101,10 @@ impl Analyzer<'_> {
                 self.collect_ordered_input_uses(parts.iter().filter_map(crate::ir::FmtPart::expr), uses);
                 false
             }
+            ExprKind::Return(Some(value)) | ExprKind::Break(_, Some(value)) | ExprKind::Exit(value) => {
+                self.collect_test_input_uses(value, uses);
+                false
+            }
             _ => false,
         }
     }
