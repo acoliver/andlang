@@ -615,7 +615,9 @@ class FrozenTrialTests(unittest.TestCase):
             path.write_bytes(data.replace("\n", "\r\n").encode("utf-8"))
         result = self.summarize()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["excluded_cases"], {self.case_ids[1]: reason})
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary["excluded_cases"], {self.case_ids[1]: reason})
+        self.assertEqual(summary["outcome_files_sha256"], {arm: digest(path) for arm, path in self.outcomes.items()})
 
     def test_summary_rejects_mismatched_paired_exclusions(self):
         self.write_excluded_outcome("json", "backend unavailable")

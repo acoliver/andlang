@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from collections import Counter
+from io import StringIO
 from pathlib import Path
 
 from check_repair_pilot import (
@@ -142,8 +143,8 @@ def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
     outcomes = {}
     excluded = {}
     # Unicode line separators are valid inside JSON strings, not record delimiters.
-    with path.open(encoding="utf-8", newline="\n") as stream:
-        lines = iter(enumerate(stream.readlines(), 1))
+    data = path.read_bytes()
+    lines = enumerate(StringIO(data.decode("utf-8"), newline="\n"), 1)
     if trial_hash is not None:
         _, header = next(lines, (1, "null"))
         try:
@@ -185,7 +186,7 @@ def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
     missing = case_ids - outcomes.keys() - excluded.keys()
     if missing:
         raise ValueError(f"{path}: missing outcomes for {', '.join(sorted(missing))}")
-    return outcomes, excluded
+    return outcomes, excluded, hashlib.sha256(data).hexdigest()
 
 
 def summarize(structured, short, codes=None):
@@ -262,8 +263,12 @@ def main():
             manifest = load_cases(MANIFEST.read_bytes())
             case_ids = {case["id"] for case in manifest}
             codes = {case["id"]: case["error"]["code"] for case in manifest}
-        structured, excluded = read_outcomes(args.json_outcomes, case_ids, trial_hash=trial_hash, arm="json")
-        short, short_excluded = read_outcomes(args.short_outcomes, case_ids, trial_hash=trial_hash, arm="short")
+        structured, excluded, json_hash = read_outcomes(
+            args.json_outcomes, case_ids, trial_hash=trial_hash, arm="json",
+        )
+        short, short_excluded, short_hash = read_outcomes(
+            args.short_outcomes, case_ids, trial_hash=trial_hash, arm="short",
+        )
         if excluded != short_excluded:
             raise ValueError("paired outcome files must declare identical exclusions and reasons")
         if codes is not None and excluded:
@@ -271,6 +276,7 @@ def main():
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
     summary = summarize(structured, short, codes)
+    summary["outcome_files_sha256"] = {"json": json_hash, "short": short_hash}
     if excluded:
         summary["excluded_cases"] = dict(sorted(excluded.items()))
     if args.trial is not None:
