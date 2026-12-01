@@ -195,6 +195,26 @@ class FrozenTrialTests(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertIn(message, result.stderr)
 
+    def show_prompt(self, arm, case):
+        return subprocess.run(
+            [sys.executable, TOOLS / "show_repair_prompt.py", "--trial", self.trial, "--arm", arm, case],
+            capture_output=True,
+        )
+
+    def test_show_prompt_emits_only_the_selected_prompt_bytes(self):
+        for arm, path in self.prompts.items():
+            for row in map(json.loads, path.read_bytes().splitlines()):
+                with self.subTest(arm=arm, case=row["id"]):
+                    result = self.show_prompt(arm, row["id"])
+                    self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                     (0, row["prompt"].encode("utf-8"), b""))
+
+    def test_show_prompt_rejects_unknown_case_and_drift_in_other_arm(self):
+        self.assert_tooling_error(self.show_prompt("json", "unknown-case"), b"case is not in the frozen trial")
+        self.prompts["short"].write_bytes(b"changed\n")
+        self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
+                                  b"does not match the frozen prompt hash")
+
     def test_summary_uses_frozen_cases_and_hash(self):
         result = self.summarize()
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -14,6 +14,11 @@ MAX_ROUNDS = 3
 
 
 def read_trial(path):
+    trial, digest, _ = read_trial_archive(path)
+    return trial, digest
+
+
+def read_trial_archive(path):
     data = path.read_bytes()
     trial = json.loads(data)
     if not isinstance(trial, dict) or trial.get("version") != 1 or trial.get("max_rounds") != MAX_ROUNDS:
@@ -36,6 +41,7 @@ def read_trial(path):
     if not isinstance(hashes, dict) or hashes.keys() != {"json-prompts.jsonl", "short-prompts.jsonl"}:
         raise ValueError(f"{path}: expected hashes for both prompt exports")
     prompt_parts = {}
+    prompt_exports = {}
     for name, digest in hashes.items():
         prompt_file = path.parent / name
         prompts = prompt_file.read_bytes()
@@ -54,6 +60,7 @@ def read_trial(path):
                 raise ValueError(f"{prompt_file}: {row['id']}: expected context and compiler diagnostics")
             parts.append((context, diagnostics))
         prompt_parts[name] = parts
+        prompt_exports[name] = {row["id"]: row["prompt"] for row in rows}
     for case, (json_context, json_diag), (short_context, short_diag) in zip(
         case_ids, prompt_parts["json-prompts.jsonl"], prompt_parts["short-prompts.jsonl"], strict=True
     ):
@@ -62,7 +69,7 @@ def read_trial(path):
         code = validate_diagnostic_pair(json_diag, short_diag, f"{path}: {case}")
         if codes is not None and codes[case] != code:
             raise ValueError(f"{path}: {case}: frozen seed error code {codes[case]!r} does not match {code!r} in prompts")
-    return trial, hashlib.sha256(data).hexdigest()
+    return trial, hashlib.sha256(data).hexdigest(), prompt_exports
 
 
 def validate_diagnostic_pair(json_diag, short_diag, label):

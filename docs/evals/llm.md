@@ -179,6 +179,17 @@ supplied settings, and hashes of both prompt files. It does not call a
 model or verify that a provider uses the recorded settings. Retain `trial.json` with the results and send only
 the assigned `prompt` to the model.
 
+To select a first-round prompt from a frozen trial without copying JSONL
+metadata or the other arm, run:
+
+```sh
+python3 tools/show_repair_prompt.py --trial trial/trial.json \
+  --arm json nonexhaustive-range-match
+```
+
+The command validates both prompt exports before writing only the selected
+prompt to stdout, without adding a newline or calling a model.
+
 To score a reviewed candidate against the same stdout, stderr, and exit
 status checks used by preflight, run:
 
