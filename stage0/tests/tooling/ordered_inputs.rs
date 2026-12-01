@@ -9,9 +9,9 @@ fn json_locates_the_first_view_read_in_a_panic_message() {
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(lines.len(), 4, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
-    for (i, start, end, row, col) in [(0, 404, 418, 14, 29), (2, 762, 772, 28, 21)] {
+    for (i, start, end, row, col) in [(0, 436, 450, 15, 29), (2, 794, 804, 29, 21), (3, 962, 966, 36, 17)] {
         let later_use = format!(
             r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{col}}}"#
         );

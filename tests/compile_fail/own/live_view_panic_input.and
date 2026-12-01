@@ -1,8 +1,9 @@
 // spec: own.excl, err.panic, expr.interp, expr.block, expr.if, expr.match
 // since: v0.07
-// expect-error: E0601 at 13:14
-// expect-error: E0601 at 20:14
-// expect-error: E0601 at 27:14
+// expect-error: E0601 at 14:14
+// expect-error: E0601 at 21:14
+// expect-error: E0601 at 28:14
+// expect-error: E0601 at 35:14
 // no-other-diagnostics
 fn grow(mut text: String) { text.push_str("!"); }
 
@@ -26,4 +27,11 @@ fn scrutinee() {
     const view = text.as_str()
     grow(mut text)
     panic("{match { view.len() } { 0 => 0, _ => 1 }}")
+}
+
+fn terminating_selector() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    grow(mut text)
+    if (panic("{view}")) {}
 }

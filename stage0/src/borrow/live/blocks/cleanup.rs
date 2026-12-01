@@ -121,11 +121,7 @@ impl Analyzer<'_> {
                 _ => break,
             };
         }
-        if let ExprKind::Block(block) = &input.kind {
-            self.collect_block_entry_uses(block, uses);
-        } else {
-            uses.extend(self.linear_local_reads(input).map(|reads| (reads, input.loc.span)));
-        }
+        self.collect_entry_input_uses(input, uses);
     }
 
     pub(super) fn block_preserves_witness(&self, block: &Block) -> bool {
