@@ -301,6 +301,7 @@ def verify_case(compiler, case, directory):
                 validate_seed_location(span, seeded_source)
             except ValueError as exc:
                 raise ValueError(f"borrow {key}: {exc}") from exc
+    oracle = prepare_behavior_oracle(case)
     directory.mkdir()
     program = directory / PROGRAM_NAME
 
@@ -311,7 +312,7 @@ def verify_case(compiler, case, directory):
     known_good = read_source_diagnostics(checked.stderr, "known-good check")
     if any(row["severity"] == "error" for row in known_good):
         raise ValueError("known-good check exited 0 with an error diagnostic")
-    check_behavior(compiler, case, directory)
+    run_behavior(compiler, oracle, directory)
 
     program.write_bytes(seeded_source)
     broken = run_program(compiler, directory, "check", "--format=json")

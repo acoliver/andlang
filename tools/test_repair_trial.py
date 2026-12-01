@@ -93,12 +93,26 @@ class SeedPreflightTests(unittest.TestCase):
             with self.subTest(version=version):
                 self.assertFalse(pilot.is_source_diagnostic({**row, "version": version}))
 
+    def test_invalid_oracle_stops_preflight_before_compiler_or_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"original")
+            case = {"source": "fixture.and", "original": "original", "seed": "broken",
+                    "error": {"code": "E0601", "span": {"start": 0, "end": 1, "line": 1, "column": 1}},
+                    "exit": 0, "stdout": "", "stderr_contains": ["\ud800"]}
+            directory = root / "preflight"
+            with patch.object(pilot, "ROOT", root), patch.object(pilot, "run_program") as run:
+                with self.assertRaisesRegex(ValueError, "stderr_contains must contain valid UTF-8 text"):
+                    pilot.verify_case("fixture-compiler", case, directory)
+            run.assert_not_called()
+            self.assertFalse(directory.exists())
+
     def test_known_good_check_reconciles_diagnostics_before_behavior(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "fixture.and").write_bytes(b"original")
             span = {"start": 0, "end": 1, "line": 1, "column": 1}
-            case = {"source": "fixture.and", "original": "original", "seed": "broken",
+            case = {"source": "fixture.and", "original": "original", "seed": "broken", "exit": 0, "stdout": "",
                     "error": {"code": "E0601", "span": span}}
             error = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
                      "span": span, "message": "fixture error"}
@@ -109,7 +123,7 @@ class SeedPreflightTests(unittest.TestCase):
                 checked = subprocess.CompletedProcess([], 0, stderr=json.dumps(feedback).encode() + b"\n")
                 with self.subTest(feedback=feedback), patch.object(pilot, "ROOT", root), \
                         patch.object(pilot, "run_program", return_value=checked) as run, \
-                        patch.object(pilot, "check_behavior") as behavior:
+                        patch.object(pilot, "run_behavior") as behavior:
                     with self.assertRaisesRegex(ValueError, message):
                         pilot.verify_case("fixture-compiler", case, root / message)
                     if feedback == warning:
@@ -123,13 +137,13 @@ class SeedPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "fixture.and").write_bytes(b"original")
-            case = {"source": "fixture.and", "original": "original", "seed": "broken",
+            case = {"source": "fixture.and", "original": "original", "seed": "broken", "exit": 0, "stdout": "",
                     "error": {"code": "E0601", "span": {"start": 0, "end": 1, "line": 1, "column": 1}}}
             results = [subprocess.CompletedProcess([], 0),
                        subprocess.CompletedProcess([], 1, stderr=b"null\n")]
             with patch.object(pilot, "ROOT", root), \
                     patch.object(pilot, "run_program", side_effect=results), \
-                    patch.object(pilot, "check_behavior"):
+                    patch.object(pilot, "run_behavior"):
                 with self.assertRaisesRegex(ValueError, "invalid JSON source diagnostic"):
                     pilot.verify_case("fixture-compiler", case, root / "preflight")
 
@@ -138,7 +152,7 @@ class SeedPreflightTests(unittest.TestCase):
             root = Path(tmp)
             (root / "fixture.and").write_bytes(b"original")
             span = {"start": 0, "end": 1, "line": 1, "column": 1}
-            case = {"source": "fixture.and", "original": "original", "seed": "broken",
+            case = {"source": "fixture.and", "original": "original", "seed": "broken", "exit": 0, "stdout": "",
                     "error": {"code": "E0601", "span": span}}
             diagnostic = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
                           "span": span, "message": "fixture error"}
@@ -147,7 +161,7 @@ class SeedPreflightTests(unittest.TestCase):
                        subprocess.CompletedProcess([], 1, stderr=b"main.and:1:1: error[E0601]: fixture error\nExtra advice.\n")]
             with patch.object(pilot, "ROOT", root), \
                     patch.object(pilot, "run_program", side_effect=results), \
-                    patch.object(pilot, "check_behavior"):
+                    patch.object(pilot, "run_behavior"):
                 with self.assertRaisesRegex(ValueError, "short arm does not match"):
                     pilot.verify_case("fixture-compiler", case, root / "preflight")
 
@@ -156,7 +170,7 @@ class SeedPreflightTests(unittest.TestCase):
             root = Path(tmp)
             (root / "fixture.and").write_bytes(b"original")
             span = {"start": 0, "end": 1, "line": 1, "column": 1}
-            case = {"id": "fixture", "source": "fixture.and", "original": "original", "seed": "broken",
+            case = {"id": "fixture", "source": "fixture.and", "original": "original", "seed": "broken", "exit": 0, "stdout": "",
                     "error": {"code": "E0601", "span": span}, "borrow": {"binding": None}}
             for binding in ({}, {"binding": None}):
                 diagnostic = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
@@ -166,7 +180,7 @@ class SeedPreflightTests(unittest.TestCase):
                            subprocess.CompletedProcess([], 1, stderr=b"main.and:1:1: error[E0601]: fixture error\n")]
                 with self.subTest(binding=binding), patch.object(pilot, "ROOT", root), patch.object(
                     pilot, "run_program", side_effect=results,
-                ), patch.object(pilot, "check_behavior"):
+                ), patch.object(pilot, "run_behavior"):
                     if not binding:
                         with self.assertRaisesRegex(ValueError, "borrow binding: missing from seed diagnostic"):
                             pilot.verify_case("fixture-compiler", case, root / "missing")
