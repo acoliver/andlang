@@ -335,6 +335,8 @@ def verify_case(compiler, case, directory):
         checked = run_program(compiler, directory, "check", option)
         if not matches_staged_source(program, expected):
             raise ValueError(f"staged source changed during {label}")
+        if checked.stdout:
+            raise ValueError(f"{label} returned unexpected stdout")
         return checked
 
     program.write_bytes(source)

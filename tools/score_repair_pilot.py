@@ -98,6 +98,8 @@ def main():
             checked = run_program(compiler, directory, "check", f"--error-format={format_name}")
             if not matches_staged_source(program, source):
                 parser.exit(2, f"{args.case}: candidate source changed during compiler check\n")
+            if checked.stdout:
+                parser.exit(2, f"{args.case}: compiler check returned unexpected stdout\n")
             if checked.returncode not in (0, 1):
                 parser.exit(2, f"{args.case}: compiler exited {checked.returncode}: {checked.stderr!r}\n")
             if source_check_status(checked.stderr, format_name) != checked.returncode:

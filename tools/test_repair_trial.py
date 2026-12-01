@@ -107,6 +107,24 @@ class SeedPreflightTests(unittest.TestCase):
             run.assert_not_called()
             self.assertFalse(directory.exists())
 
+    def test_known_good_check_rejects_unexpected_stdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"original")
+            span = {"start": 0, "end": 1, "line": 1, "column": 1}
+            case = {"source": "fixture.and", "original": "original", "seed": "broken",
+                    "exit": 0, "stdout": "", "error": {"code": "E0601", "span": span}}
+            checked = subprocess.CompletedProcess([], 0, stdout=b"unexpected output")
+            with (
+                patch.object(pilot, "ROOT", root),
+                patch.object(pilot, "run_program", return_value=checked) as run,
+                patch.object(pilot, "run_behavior") as behavior,
+            ):
+                with self.assertRaisesRegex(ValueError, "known-good check returned unexpected stdout"):
+                    pilot.verify_case("fixture-compiler", case, root / "preflight")
+                run.assert_called_once()
+                behavior.assert_not_called()
+
     def test_known_good_check_reconciles_diagnostics_before_behavior(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1546,6 +1564,20 @@ exit 1
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"candidate source changed during compiler check", result.stderr)
         self.assertNotIn(b"unexpected build", result.stderr)
+
+    def test_retry_feedback_rejects_unexpected_compiler_stdout(self):
+        for status, diagnostic in (
+            (0, ""),
+            (1, "main.and:1:1: error[E0305]: unknown name"),
+        ):
+            with self.subTest(status=status):
+                script = "printf 'private unexpected output\\n'\n"
+                if diagnostic:
+                    script += f"printf '%s\\n' '{diagnostic}' >&2\n"
+                result = self.score(script + f"exit {status}\n", "--retry-feedback", "short")
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+                self.assertIn(b"compiler check returned unexpected stdout", result.stderr)
+                self.assertNotIn(b"private unexpected output", result.stderr)
 
     def test_retry_feedback_tooling_failure_is_not_forwarded(self):
         result = self.score('echo private-tooling-error >&2\nexit 9\n', "--retry-feedback", "short")
