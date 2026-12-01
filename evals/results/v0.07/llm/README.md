@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 24 original prompts.
+One first-round attempt per format for each of the 25 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -30,8 +30,9 @@ in that directory records the prompt hashes and run configuration.
 | `unknown-leading-trim-method` | [source](2026-12-01-leading-trim-smoke/candidate.json) | [source](2026-12-01-leading-trim-smoke/candidate.json) | Pass | Pass |
 | `invalid-format-in-deferred-expect-message` | [source](2026-12-01-expect-interp-smoke/candidate.and) | [source](2026-12-01-expect-interp-smoke/candidate.and) | Pass | Fail |
 | `uninitialized-loop-accumulator` | [source](2026-12-01-loop-accumulator-smoke/candidate.and) | [source](2026-12-01-loop-accumulator-smoke/candidate.and) | Pass | Pass |
+| `missing-field-in-struct-update-base` | [source](2026-12-01-struct-base-smoke/candidate.and) | [source](2026-12-01-struct-base-smoke/candidate.and) | Pass | Pass |
 
-Each format passed `andlang check` on **24/24** and behavior on **21/24**.
+Each format passed `andlang check` on **25/25** and behavior on **22/25**.
 Both arms failed the underspecified refill and exit-status cases, as well
 as the [deferred interpolation case](2026-12-01-expect-interp-smoke/README.md),
 where removing the format specifier changed evaluation timing. These smoke
