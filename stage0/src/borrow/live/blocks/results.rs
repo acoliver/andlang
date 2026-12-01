@@ -121,12 +121,16 @@ impl Analyzer<'_> {
         if !normal(scrutinee) {
             return None;
         }
+        // A plain value temporary does not borrow any storage that the
+        // remaining pattern tests or bindings still need after a guard.
+        let guard_supported = scalar(scrutinee.ty)
+            || (self.p.is_copy(scrutinee.ty) && !self.scoped(scrutinee.ty) && place_of(scrutinee).is_none());
         let arms = arms
             .iter()
             .map(|arm| {
                 let mut guard_block = None;
                 if let Some(guard) = &arm.guard {
-                    if !scalar(scrutinee.ty) {
+                    if !guard_supported {
                         return None;
                     }
                     if let Some(jump) = self.match_terminal_jump(guard, scopes) {

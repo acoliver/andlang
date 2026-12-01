@@ -313,8 +313,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   end in another borrowed `if` result. A block operand can also forward
   a borrowed `if` result through cleanup. Unguarded `match` jump operands
   with trackable borrowed results are checked separately on each arm. For
-  scalar scrutinees, guards preserve borrows needed by later arms when
-  they fail. Supported early exits in guard blocks and direct jumps
+  scalar scrutinees and non-scoped copy temporaries, guards preserve
+  borrows needed by later arms when they fail. Supported early exits in guard blocks and direct jumps
   used as guards check the defers they unwind, not the continuation
   of the match. A guard block ending in a supported jump, or an `if`
   guard whose branches both take supported jumps, skips its arm body.
