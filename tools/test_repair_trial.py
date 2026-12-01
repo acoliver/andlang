@@ -511,6 +511,16 @@ class FrozenTrialTests(unittest.TestCase):
                 self.write_trial()
                 self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]), message)
 
+    def test_show_prompt_rejects_non_utf8_text_in_an_unselected_case(self):
+        for path in self.prompts.values():
+            rows = list(map(json.loads, path.read_bytes().splitlines()))
+            rows[1]["prompt"] = "\ud800" + rows[1]["prompt"]
+            write_jsonl(path, rows)
+            self.record["prompt_files_sha256"][path.name] = digest(path)
+        self.write_trial()
+        self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
+                                  f"{self.case_ids[1]}: prompt must be valid UTF-8 text".encode())
+
     def test_summary_uses_frozen_cases_and_hash(self):
         result = self.summarize()
         self.assertEqual(result.returncode, 0, result.stderr)

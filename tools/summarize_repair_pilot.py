@@ -98,6 +98,10 @@ def read_trial_archive(path):
             prompt = row.get("prompt")
             if not isinstance(prompt, str):
                 raise ValueError(f"{prompt_file}: {row['id']}: expected a prompt string")
+            try:
+                prompt.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise ValueError(f"{prompt_file}: {row['id']}: prompt must be valid UTF-8 text") from exc
             context, separator, diagnostics = prompt.rpartition(DIAGNOSTICS_SEPARATOR)
             if not separator or not context.strip() or not diagnostics.strip():
                 raise ValueError(f"{prompt_file}: {row['id']}: expected context and compiler diagnostics")
