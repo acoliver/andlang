@@ -14,9 +14,7 @@ enum Op<'b> {
     Destination(CleanupJump),
     ResultUse(LiveSet),
     Capture(ResultPart<'b>, Option<LiveUse>),
-    LegacyResult(JumpResult<'b>, &'b [&'b [Stmt]]),
-    LegacyJump(JumpArm<'b>),
-    LegacyGuardBlock(ForwardedResult<'b>),
+    LegacyResult(JumpResult<'b>, Vec<&'b [Stmt]>),
     LegacyMixed(Box<MixedPlan<'b>>),
     Continuation,
 }
@@ -65,29 +63,74 @@ impl<'b> Cfg<'b> {
         next
     }
 
-    fn jump(&mut self, jump: JumpArm<'b>) -> Node {
-        if let JumpArm::Conditional(branch) = jump {
-            let then_node = self.jump(branch.then_arm);
-            let else_node = self.jump(branch.else_arm);
-            let mut next = self.node(Op::Eval(branch.cond), [then_node, else_node]);
-            for stmts in branch.prefixes.into_iter().rev() {
-                next = self.node(Op::Statements(stmts), [next]);
-            }
-            return next;
+    fn prefix(&mut self, stmts: &'b [Stmt], exits: Vec<StatementExit<'b>>, mut next: Node) -> Node {
+        let mut end = stmts.len();
+        for exit in exits.into_iter().rev() {
+            next = self.node(Op::Statements(&stmts[exit.index + 1..end]), [next]);
+            end = exit.index;
+            let then_node = self.statement_arm(exit.then_arm, next);
+            let else_node = self.statement_arm(exit.else_arm, next);
+            next = self.node(Op::Eval(exit.cond), [then_node, else_node]);
         }
-        let JumpArm::Direct {
-            path: CleanupPath { scopes, result: JumpResult::Parts(parts), jump },
-            inherited,
-        } = jump
-        else {
-            return self.node(Op::LegacyJump(jump), []);
-        };
-        let dest = self.node(Op::Destination(jump), []);
-        let mut next = self.result(parts, &scopes, dest);
-        for stmts in scopes.into_iter().skip(inherited).rev() {
+        self.node(Op::Statements(&stmts[..end]), [next])
+    }
+
+    fn statement_arm(&mut self, arm: CleanupArm<'b>, next: Node) -> Node {
+        match arm {
+            CleanupArm::Jump(jump) => self.jump(jump),
+            CleanupArm::Mixed(plan, _) => self.node(Op::LegacyMixed(plan), [next]),
+            CleanupArm::Fallthrough { block: Some(block), .. } => self.node(Op::Block(block), [next]),
+            _ => next,
+        }
+    }
+
+    fn forwarded(&mut self, plan: ForwardedResult<'b>, dest: Node) -> Node {
+        let mut next = self.result(plan.result, &plan.scopes, dest);
+        for prefix in plan.prefixes.into_iter().rev() {
+            next = self.prefix(prefix.stmts, prefix.exits, next);
+        }
+        next
+    }
+
+    fn jump(&mut self, jump: JumpArm<'b>) -> Node {
+        match jump {
+            JumpArm::Direct { path, inherited } => {
+                let dest = self.node(Op::Destination(path.jump), []);
+                let next = self.lower_result(path.result, &path.scopes, dest);
+                self.prepend_scopes(path.scopes.into_iter().skip(inherited), next)
+            }
+            JumpArm::Conditional(branch) => {
+                let then_node = self.jump(branch.then_arm);
+                let else_node = self.jump(branch.else_arm);
+                let next = self.node(Op::Eval(branch.cond), [then_node, else_node]);
+                self.prepend_scopes(branch.prefixes.into_iter(), next)
+            }
+            JumpArm::Sequence(seq) => {
+                let next = self.jump(seq.terminal);
+                let next = self.prefix(seq.prefix, seq.exits, next);
+                self.prepend_scopes(seq.wrappers.into_iter(), next)
+            }
+        }
+    }
+
+    fn prepend_scopes(
+        &mut self,
+        scopes: impl DoubleEndedIterator<Item = &'b [Stmt]>,
+        mut next: Node,
+    ) -> Node {
+        for stmts in scopes.rev() {
             next = self.node(Op::Statements(stmts), [next]);
         }
         next
+    }
+
+    fn lower_result(&mut self, result: JumpResult<'b>, scopes: &[&'b [Stmt]], dest: Node) -> Node {
+        match result {
+            JumpResult::Parts(parts) => self.result(parts, scopes, dest),
+            JumpResult::Exit(jump) => self.jump(*jump),
+            JumpResult::Forwarded(plan) => self.forwarded(plan, dest),
+            result => self.node(Op::LegacyResult(result, scopes.to_vec()), [dest]),
+        }
     }
 
     fn mixed_branch(&mut self, branch: MixedBranch<'b>, next: Node) -> Node {
@@ -108,7 +151,7 @@ impl<'b> Cfg<'b> {
                 let else_node = self.mixed_branch(plan.else_arm, next);
                 self.node(Op::Eval(plan.cond), [then_node, else_node])
             }
-            GuardPlan::Block(plan) => self.node(Op::LegacyGuardBlock(plan), [next]),
+            GuardPlan::Block(plan) => self.forwarded(plan, next),
         }
     }
 
@@ -119,11 +162,7 @@ impl<'b> Cfg<'b> {
             let next = match transfer {
                 MatchArmTransfer::GuardExit(jump) => self.jump(jump),
                 MatchArmTransfer::Body { result, guard_plan } => {
-                    let body = match result {
-                        JumpResult::Parts(parts) => self.result(parts, scopes, dest),
-                        JumpResult::Exit(jump) => self.jump(*jump),
-                        result => self.node(Op::LegacyResult(result, scopes), [dest]),
-                    };
+                    let body = self.lower_result(result, scopes, dest);
                     arm.guard.as_ref().map_or(body, |guard| self.guard(guard, guard_plan, body, later))
                 }
             };
@@ -179,9 +218,7 @@ impl Analyzer<'_> {
                 self.scan_live_result(value, live);
             }
             Op::Capture(..) => unreachable!("captured result has a loan"),
-            Op::LegacyResult(result, scopes) => self.scan_jump_result(result, scopes, live),
-            Op::LegacyJump(jump) => self.scan_jump_arm(jump, live),
-            Op::LegacyGuardBlock(plan) => self.scan_forwarded_result(plan, live),
+            Op::LegacyResult(result, scopes) => self.scan_jump_result(result, &scopes, live),
             Op::LegacyMixed(plan) => self.scan_mixed_plan(*plan, live),
             Op::Continuation => live.extend(continuation.iter().copied()),
         }
