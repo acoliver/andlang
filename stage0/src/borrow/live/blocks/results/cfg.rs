@@ -141,6 +141,7 @@ impl<'b> Cfg<'b> {
             JumpResult::Parts(parts) => self.result(parts, scopes, dest),
             JumpResult::Exit(jump) => self.jump(*jump),
             JumpResult::Forwarded(plan) => self.forwarded(plan, dest),
+            JumpResult::Match { scrutinee, arms } => self.lower_match(scrutinee, arms, scopes, dest),
             result => self.node(Op::LegacyResult(result, scopes.to_vec()), [dest]),
         }
     }
@@ -195,8 +196,13 @@ impl<'b> Cfg<'b> {
         }
     }
 
-    fn lower_match(&mut self, scrutinee: &'b Expr, arms: Vec<MatchJumpArm<'b>>, scopes: &'b [&'b [Stmt]]) {
-        let dest = self.node(Op::Continuation, []);
+    fn lower_match(
+        &mut self,
+        scrutinee: &'b Expr,
+        arms: Vec<MatchJumpArm<'b>>,
+        scopes: &[&'b [Stmt]],
+        dest: Node,
+    ) -> Node {
         let mut later = self.node(Op::Join, []);
         for MatchJumpArm { arm, transfer } in arms.into_iter().rev() {
             let next = match transfer {
@@ -209,7 +215,7 @@ impl<'b> Cfg<'b> {
             let matched = self.node(Op::Bind(&arm.pat), [next]);
             later = self.node(Op::Join, [matched, later]);
         }
-        self.node(Op::Eval(scrutinee), [later]);
+        self.node(Op::Eval(scrutinee), [later])
     }
 }
 
@@ -218,12 +224,13 @@ impl Analyzer<'_> {
         &mut self,
         scrutinee: &'b Expr,
         arms: Vec<MatchJumpArm<'b>>,
-        scopes: &'b [&'b [Stmt]],
+        scopes: &[&'b [Stmt]],
         live: &mut LiveSet,
     ) {
         let saved = self.capture_slots;
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: saved };
-        cfg.lower_match(scrutinee, arms, scopes);
+        let dest = cfg.node(Op::Continuation, []);
+        let entry = cfg.lower_match(scrutinee, arms, scopes, dest);
         self.capture_slots = cfg.next_capture;
         let mut facts: Vec<LiveSet> = Vec::with_capacity(cfg.nodes.len());
         // Every edge points to a previously emitted node. One backward
@@ -238,7 +245,7 @@ impl Analyzer<'_> {
         }
         self.capture_slots = saved;
         if !self.reported {
-            *live = facts.pop().expect("a match CFG has a scrutinee");
+            *live = std::mem::take(&mut facts[entry]);
         }
     }
 
