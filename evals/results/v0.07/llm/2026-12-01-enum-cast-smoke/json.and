@@ -1,0 +1,20 @@
+// spec: types.conv, types.enum
+// since: v0.07
+// Unsuffixed literals convert when no value is lost (2^24 to `f32`), C-like
+// enums convert through their tag type, and `char`, `u8` and `bool`
+// convert as integers. The output is that of a Rust twin.
+enum Small: u16 { A = 1, B = 300 }
+
+fn main() {
+    const y = 16777216 as f32
+    const z = 7 as f64
+    const w = 2.5 as f32
+    const t = Small.B as u32
+    const u = Small.B as! u8
+    const v = Small.A as u16
+    const n = 300 as! u8
+    const r = 'a' as u32
+    const q = 65u8 as char
+    const s = true as i32
+    println("{y} {z} {w} {t} {u} {v} {n} {r} {q} {s}")
+}
