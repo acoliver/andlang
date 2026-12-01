@@ -9,6 +9,7 @@ enum Op<'b> {
     Join,
     Eval(&'b Expr),
     Block(&'b Block),
+    Cleanup(&'b Block, Option<&'b Block>),
     Bind(&'b crate::ir::Pat),
     Statements(&'b [Stmt], Option<&'b Expr>),
     Destination(CleanupJump),
@@ -45,8 +46,10 @@ impl<'b> Cfg<'b> {
 
     fn cleanup(&mut self, scopes: impl IntoIterator<Item = &'b [Stmt]>, mut next: Node) -> Node {
         for scope in scopes {
+            let mut successor = None;
             for block in defers(scope) {
-                next = self.node(Op::Block(block), [next]);
+                next = self.node(Op::Cleanup(block, successor), [next]);
+                successor = Some(block);
             }
         }
         next
@@ -434,6 +437,7 @@ impl Analyzer<'_> {
             Op::Join => {}
             Op::Eval(expr) => self.scan_live_result(expr, live),
             Op::Block(block) => self.scan_live_block(block, live),
+            Op::Cleanup(block, successor) => self.scan_cleanup_block(block, successor, live),
             Op::Bind(pat) => kill_pattern_bindings(pat, live),
             Op::Statements(stmts, operand) => self.scan_statements(stmts, true, operand, live),
             Op::Destination(jump) => self.seed_cleanup_jump(jump, live),

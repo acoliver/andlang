@@ -597,12 +597,47 @@ impl Analyzer<'_> {
     }
 
     fn scan_defers(&mut self, stmts: &[Stmt], live: &mut LiveSet) {
-        // Cleanup runs in reverse registration order.
+        // Backward analysis visits defers in registration order.
+        let mut successor = None;
         for block in defers(stmts) {
             if self.reported {
                 return;
             }
-            self.scan_live_block(block, live);
+            self.scan_cleanup_block(block, successor, live);
+            successor = Some(block);
+        }
+    }
+
+    fn scan_cleanup_block(&mut self, block: &Block, successor: Option<&Block>, live: &mut LiveSet) {
+        let depth = self.pending_view_uses.len();
+        if self.report {
+            self.record_cleanup_successor(block, successor);
+        }
+        self.scan_live_block(block, live);
+        self.pending_view_uses.truncate(depth);
+    }
+
+    fn record_cleanup_successor(&mut self, block: &Block, successor: Option<&Block>) {
+        let Some(successor) = successor else { return };
+        let expr = match successor.stmts.first() {
+            Some(Stmt::Expr(expr)) => expr,
+            None => match successor.tail.as_deref() {
+                Some(expr) => expr,
+                None => return,
+            },
+            _ => return,
+        };
+        // Only a straight-line cleanup body can carry a witness from the next defer.
+        if !block
+            .stmts
+            .iter()
+            .all(|stmt| matches!(stmt, Stmt::Expr(expr) if self.linear_local_reads(expr).is_some()))
+            || !block.tail.as_deref().is_none_or(|tail| self.linear_local_reads(tail).is_some())
+        {
+            return;
+        }
+        if let Some(reads) = self.linear_local_reads(expr) {
+            self.record_statement_uses(reads, expr.loc.span);
         }
     }
 

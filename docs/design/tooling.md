@@ -136,6 +136,9 @@ fallthrough path only, whether the tail returns a borrow or just reads one.
 A tail forwarded through nested blocks can supply a location in the
 innermost block after its last exit check.
 These locations do not apply to cleanup or to sibling arms.
+During cleanup, a straight-line defer can point to a read in the first
+expression of the next defer to run in the same scope. The witness follows
+reverse registration order and is omitted if that transfer is not tracked.
 A panic message can also supply the first tracked read in its
 straight-line interpolation prefix.
 A straight-line `while` condition can likewise supply a location before

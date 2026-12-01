@@ -917,3 +917,21 @@ fn json_preserves_a_return_witness_across_defer_registration() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":437,"end":447,"line":15,"column":16}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
+
+#[test]
+fn json_locates_a_read_in_the_next_defer_to_run() {
+    let path = "tests/compile_fail/own/live_view_defer_successor.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    for (line, (start, end, row, column)) in lines.iter().zip([(330, 343, 12, 13), (506, 519, 20, 17)]) {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+        );
+        assert!(line.contains(&later_use), "{line}");
+    }
+    assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
+}
