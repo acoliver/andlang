@@ -1151,7 +1151,34 @@ class FrozenTrialTests(unittest.TestCase):
         self.assert_tooling_error(result, b"scoring tools do not match the frozen trial")
 
 
+def mock_behavior_build(_compiler, directory, *_):
+    (directory / "candidate-bin").write_bytes(b"fixture executable")
+    return subprocess.CompletedProcess([], 0)
+
+
 class BehaviorStderrTests(unittest.TestCase):
+    def test_successful_build_must_produce_a_regular_executable(self):
+        for artifact in ("missing", "symlink", "directory"):
+            with self.subTest(artifact=artifact), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                (directory / pilot.PROGRAM_NAME).write_bytes(b"fixture")
+                executable = directory / "candidate-bin"
+
+                def build(*_):
+                    if artifact == "symlink":
+                        target = directory / "other-bin"
+                        target.write_bytes(b"fixture executable")
+                        executable.symlink_to(target)
+                    elif artifact == "directory":
+                        executable.mkdir()
+                    return subprocess.CompletedProcess([], 0)
+
+                with (patch.object(pilot, "run_program", side_effect=build),
+                      patch.object(pilot.subprocess, "run") as run):
+                    with self.assertRaisesRegex(pilot.BehaviorBuildError, "regular executable file"):
+                        pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
+                    run.assert_not_called()
+
     def test_build_rewrite_prevents_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -1179,7 +1206,7 @@ class BehaviorStderrTests(unittest.TestCase):
                 return subprocess.CompletedProcess([], 0, b"", b"")
 
             with (
-                patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)),
+                patch.object(pilot, "run_program", side_effect=mock_behavior_build),
                 patch.object(pilot.subprocess, "run", side_effect=execute),
             ):
                 with self.assertRaisesRegex(pilot.BehaviorToolError, "source changed during behavior execution"):
@@ -1192,7 +1219,7 @@ class BehaviorStderrTests(unittest.TestCase):
         (directory / pilot.PROGRAM_NAME).write_bytes(b"fixture")
         case = {"exit": 101, "stdout": "before\n", "stderr_contains": ["panic: ", "custom failure 42\n"]}
         run = subprocess.CompletedProcess([], 101, b"before\n", b"panic: custom failure 42\n  at main.and:12:5\n")
-        with patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)), \
+        with patch.object(pilot, "run_program", side_effect=mock_behavior_build), \
                 patch.object(pilot.subprocess, "run", return_value=run):
             pilot.check_behavior("fixture-compiler", case, directory)
             case["stderr_contains"][1] = "wrong message"
@@ -1245,7 +1272,7 @@ class BehaviorTimeoutTests(unittest.TestCase):
         directory = self.directory
         executable = directory / "candidate-bin"
         timeout = subprocess.TimeoutExpired([executable], 30, output=b"private output")
-        with patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)), \
+        with patch.object(pilot, "run_program", side_effect=mock_behavior_build), \
                 patch.object(pilot.subprocess, "run", side_effect=timeout):
             with self.assertRaisesRegex(pilot.BehaviorMismatch, "candidate exceeded the execution timeout"):
                 pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
@@ -1256,7 +1283,7 @@ class BehaviorTimeoutTests(unittest.TestCase):
             raise subprocess.TimeoutExpired([self.directory / "candidate-bin"], 30)
 
         with (
-            patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)),
+            patch.object(pilot, "run_program", side_effect=mock_behavior_build),
             patch.object(pilot.subprocess, "run", side_effect=execute),
         ):
             with self.assertRaisesRegex(pilot.BehaviorToolError, "source changed during behavior execution"):

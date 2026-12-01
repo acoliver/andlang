@@ -220,6 +220,9 @@ def run_behavior(compiler, oracle, directory):
     if not matches_staged_source(program, source):
         raise BehaviorBuildError("candidate source changed during behavior build")
 
+    if executable.is_symlink() or not executable.is_file():
+        raise BehaviorBuildError("behavior build did not produce a regular executable file")
+
     def verify_execution_source():
         if not matches_staged_source(program, source):
             raise BehaviorToolError("candidate source changed during behavior execution")
