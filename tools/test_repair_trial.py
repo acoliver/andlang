@@ -292,6 +292,7 @@ class FrozenTrialTests(unittest.TestCase):
         self.assertEqual(summary["cases"], 2)
         self.assertNotIn("seed_error_counts", summary)
         self.assertTrue(all("passed_by_seed_error" not in row for row in summary["rounds"]))
+        self.assertTrue(all("paired_by_seed_error" not in row for row in summary["rounds"]))
         self.assertEqual(summary["trial_sha256"], digest(self.trial))
         self.assertEqual(
             [(row["json_passed"], row["short_passed"]) for row in summary["rounds"]],
@@ -316,6 +317,19 @@ class FrozenTrialTests(unittest.TestCase):
             [row["passed_by_seed_error"]["E0601"] for row in summary["rounds"]],
             [{"json_passed": 1, "short_passed": count} for count in (0, 1, 2)],
         )
+
+    def test_summary_counts_paired_outcomes_by_seed_error_and_round(self):
+        self.write_seed_codes(dict.fromkeys(self.case_ids, "E0601"))
+        self.write_outcomes("json", (1, None))
+        self.write_outcomes("short", (2, 3))
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rounds = json.loads(result.stdout)["rounds"]
+        self.assertEqual([row["paired_by_seed_error"]["E0601"] for row in rounds], [
+            {"both_passed": 0, "neither_passed": 1, "json_only": 1, "short_only": 0},
+            {"both_passed": 1, "neither_passed": 1, "json_only": 0, "short_only": 0},
+            {"both_passed": 1, "neither_passed": 0, "json_only": 0, "short_only": 1},
+        ])
 
     def test_summary_reports_seed_groups_without_successes(self):
         self.write_seed_codes(dict(zip(self.case_ids, ("E0601", "E0305"))))
@@ -364,6 +378,9 @@ class FrozenTrialTests(unittest.TestCase):
         self.assertEqual(summary["seed_error_counts"], {"E0305": 1})
         for row in summary["rounds"]:
             self.assertEqual((row["both_passed"], row["neither_passed"]), (1, 0))
+            self.assertEqual(row["paired_by_seed_error"], {
+                "E0305": {"both_passed": 1, "neither_passed": 0, "json_only": 0, "short_only": 0},
+            })
             self.assertEqual(row["passed_by_seed_error"], {"E0305": {"json_passed": 1, "short_passed": 1}})
 
     def test_summary_rejects_mismatched_paired_exclusions(self):

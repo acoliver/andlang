@@ -279,11 +279,13 @@ The summary reports cumulative success counts by round. `json_only` and
 `neither_passed` count cases that passed in both or neither. Paired
 exclusions are outside these counts. `seed_error_counts` gives the denominator
 for each initial error code. Each round's `passed_by_seed_error` gives cumulative passes for both
-arms within those groups, including groups with zero passes. The grouping
+arms within those groups, including groups with zero passes.
+`paired_by_seed_error` breaks each group down into both, neither, JSON-only,
+and short-only passes by round. The grouping
 uses the frozen seed codes (or the current manifest without `--trial`),
 not errors produced by model repairs. When present, frozen seed codes
 must agree with the archived prompt diagnostics. Older archives without
-codes omit both fields.
+codes omit all seed-code breakdowns.
 The summary does not execute candidates or verify which prompts a model saw.
 
 ## Targets

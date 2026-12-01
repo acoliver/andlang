@@ -168,20 +168,33 @@ def summarize(structured, short, codes=None):
     for round_no in range(1, MAX_ROUNDS + 1):
         json_pass = {case for case, first in structured.items() if first is not None and first <= round_no}
         short_pass = {case for case, first in short.items() if first is not None and first <= round_no}
+        paired = {
+            "both_passed": json_pass & short_pass,
+            "neither_passed": structured.keys() - (json_pass | short_pass),
+            "json_only": json_pass - short_pass,
+            "short_only": short_pass - json_pass,
+        }
         row = {
             "round": round_no,
             "json_passed": len(json_pass),
             "short_passed": len(short_pass),
-            "both_passed": len(json_pass & short_pass),
-            "neither_passed": len(structured.keys() - (json_pass | short_pass)),
-            "json_only": sorted(json_pass - short_pass),
-            "short_only": sorted(short_pass - json_pass),
+            "both_passed": len(paired["both_passed"]),
+            "neither_passed": len(paired["neither_passed"]),
+            "json_only": sorted(paired["json_only"]),
+            "short_only": sorted(paired["short_only"]),
         }
         if seed_counts is not None:
             json_counts = Counter(codes[case] for case in json_pass)
             short_counts = Counter(codes[case] for case in short_pass)
             row["passed_by_seed_error"] = {
                 code: {"json_passed": json_counts[code], "short_passed": short_counts[code]}
+                for code in seed_counts
+            }
+            paired_counts = {
+                outcome: Counter(codes[case] for case in cases) for outcome, cases in paired.items()
+            }
+            row["paired_by_seed_error"] = {
+                code: {outcome: counts[code] for outcome, counts in paired_counts.items()}
                 for code in seed_counts
             }
         rounds.append(row)
