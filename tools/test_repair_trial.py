@@ -1447,6 +1447,19 @@ exit 1
                 result = self.score(f"printf '%s\\n' '{transcript}' >&2\nexit 1\n", "--retry-feedback", arm)
                 self.assertEqual((result.returncode, result.stdout), (2, b""))
 
+    def test_short_retry_rejects_leading_noise_and_foreign_source_headers(self):
+        local = "main.and:1:1: error[E0305]: unknown name"
+        for transcript in (
+            f"private tooling detail\n{local}",
+            f"{local}\nother.and:2:1: warning[W0801]: private tooling detail",
+        ):
+            with self.subTest(transcript=transcript):
+                result = self.score(f"printf '%s\\n' '{transcript}' >&2\nexit 1\n", "--retry-feedback", "short")
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+        valid = local + "\nwith details\nmain.and:2:1: warning[W0801]: warning"
+        result = self.score(f"printf '%s\\n' '{valid}' >&2\nexit 1\n", "--retry-feedback", "short")
+        self.assertEqual((result.returncode, result.stdout), (1, (valid + "\n").encode()))
+
     def test_exit_zero_with_error_is_not_forwarded_or_executed(self):
         error = {"version": 1, "severity": "error", "path": "main.and", "code": "E0305",
                  "span": {"line": 1, "column": 1}, "message": "unknown name"}

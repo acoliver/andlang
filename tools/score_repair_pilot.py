@@ -35,16 +35,20 @@ def source_check_status(stderr, format_name):
             return None
         if not stderr.strip():
             return 0
-        path = re.escape(PROGRAM_NAME.encode("utf-8"))
-        location = rb"^" + path + rb":[1-9][0-9]*:[1-9][0-9]*: "
-        # Short messages may span multiple lines; reject recognizable driver diagnostics.
-        if re.search(rb"^(?:error|warning)\[[EW][0-9]{4}\]:", stderr, re.M):
+        # Short messages can have continuation lines, but the first line must
+        # be a source header and any other diagnostic headers must also be local.
+        header = re.compile(
+            rb"^(?P<path>[^\r\n]+?):[1-9][0-9]*:[1-9][0-9]*: "
+            rb"(?P<diagnostic>error\[E[0-9]{4}\]|warning\[W[0-9]{4}\]): \S",
+            re.M,
+        )
+        if not header.match(stderr) or re.search(rb"^(?:error|warning)\[[EW][0-9]{4}\]:", stderr, re.M):
             return None
-        if re.search(location + rb"error\[E[0-9]{4}\]: \S", stderr, re.M):
-            return 1
-        if re.search(location + rb"warning\[W[0-9]{4}\]: \S", stderr, re.M):
-            return 0
-        return None
+        matches = list(header.finditer(stderr))
+        path = PROGRAM_NAME.encode("utf-8")
+        if any(match["path"] != path for match in matches):
+            return None
+        return int(any(match["diagnostic"].startswith(b"error") for match in matches))
     try:
         rows = read_source_diagnostics(stderr, "candidate check")
     except ValueError:
