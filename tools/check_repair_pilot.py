@@ -275,7 +275,9 @@ def verify_case(compiler, case, directory):
     for key, expected_value in borrow_pins.items():
         if key in ("creation", "later_use"):
             expected_value = {"path": PROGRAM_NAME, **expected_value}
-        actual_value = borrow.get(key)
+        if key not in borrow:
+            raise ValueError(f"borrow {key}: missing from seed diagnostic")
+        actual_value = borrow[key]
         if actual_value != expected_value:
             raise ValueError(f"borrow {key}: expected {expected_value!r}, got {actual_value!r}")
 

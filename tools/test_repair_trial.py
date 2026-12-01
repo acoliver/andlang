@@ -97,6 +97,29 @@ class SeedPreflightTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "short arm does not match"):
                     pilot.verify_case("fixture-compiler", case, root / "preflight")
 
+    def test_pinned_null_binding_requires_an_explicit_json_field(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"original")
+            span = {"start": 0, "end": 1, "line": 1, "column": 1}
+            case = {"id": "fixture", "source": "fixture.and", "original": "original", "seed": "broken",
+                    "error": {"code": "E0601", "span": span}, "borrow": {"binding": None}}
+            for binding in ({}, {"binding": None}):
+                diagnostic = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
+                              "span": span, "message": "fixture error", "borrow": binding}
+                results = [subprocess.CompletedProcess([], 0),
+                           subprocess.CompletedProcess([], 1, stderr=json.dumps(diagnostic).encode() + b"\n"),
+                           subprocess.CompletedProcess([], 1, stderr=b"main.and:1:1: error[E0601]: fixture error\n")]
+                with self.subTest(binding=binding), patch.object(pilot, "ROOT", root), patch.object(
+                    pilot, "run_program", side_effect=results,
+                ), patch.object(pilot, "check_behavior"):
+                    if not binding:
+                        with self.assertRaisesRegex(ValueError, "borrow binding: missing from seed diagnostic"):
+                            pilot.verify_case("fixture-compiler", case, root / "missing")
+                    else:
+                        row = pilot.verify_case("fixture-compiler", case, root / "explicit")
+                        self.assertIsNone(json.loads(row["diagnostics"]["json"])["borrow"]["binding"])
+
     def test_invalid_seed_pin_stops_preflight_before_compiler_invocation(self):
         for error, message in (
             (None, "must pin an error code"),
