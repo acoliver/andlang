@@ -119,6 +119,9 @@ impl Analyzer<'_> {
             ExprKind::FloatCall(_, values) => {
                 self.collect_ordered_input_uses(values, uses) && input.ty != Ty::Never
             }
+            ExprKind::StrCall(crate::ir::StrFn::Len | crate::ir::StrFn::IsEmpty, args) => {
+                self.collect_entry_input_uses(&args[0], uses) && input.ty != Ty::Never
+            }
             ExprKind::Repeat(value, _) => {
                 // Even a zero-length array evaluates its operand once.
                 self.collect_entry_input_uses(value, uses) && input.ty != Ty::Never

@@ -218,6 +218,9 @@ impl Analyzer<'_> {
             ExprKind::StrCall(crate::ir::StrFn::ByteAt, args) => {
                 self.scan_view_index(e, &args[0], &args[1], live);
             }
+            ExprKind::StrCall(crate::ir::StrFn::Len | crate::ir::StrFn::IsEmpty, args) => {
+                self.scan_live_result(&args[0], live);
+            }
             ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
                 self.scan_view_index(e, base, index, live);
             }
