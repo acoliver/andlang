@@ -119,7 +119,9 @@ impl Analyzer<'_> {
             ExprKind::FloatCall(_, values) | ExprKind::StrCall(_, values) => {
                 self.collect_ordered_input_uses(values, uses) && input.ty != Ty::Never
             }
-            ExprKind::Index(..) | ExprKind::Slice { .. } => self.collect_projection_inputs(input, uses),
+            ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } => {
+                self.collect_projection_inputs(input, uses)
+            }
             ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
                 [CallArg::Borrow(base), CallArg::Borrow(needle)] => {
                     self.collect_ordered_input_uses([base, needle], uses) && input.ty != Ty::Never
@@ -148,6 +150,9 @@ impl Analyzer<'_> {
 
     fn collect_projection_inputs(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) -> bool {
         match &input.kind {
+            ExprKind::Field(base, _) if scalar(input.ty) && place_of(input).is_none() => {
+                self.collect_entry_input_uses(base, uses)
+            }
             ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
                 self.collect_ordered_input_uses([base.as_ref(), index.as_ref()], uses)
                     && input.ty != Ty::Never
