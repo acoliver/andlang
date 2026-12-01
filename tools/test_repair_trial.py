@@ -1289,6 +1289,28 @@ class FrozenTrialTests(unittest.TestCase):
         write_jsonl(self.outcomes["json"], [{"id": self.case_ids[0], "first_pass_round": 1}])
         self.assert_tooling_error(self.summarize(), b"expected frozen trial SHA-256 and arm 'json'")
 
+    def test_frozen_scorer_rejects_compiler_drift_during_behavior_build(self):
+        sentinel = self.root / "launched"
+        self.compiler.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = check ]; then exit 0; fi\n'
+            'printf "\\n" >> "$0"\n'
+            f'''printf '#!/bin/sh\\ntouch "%s"\\n' '{sentinel}' > "$3"\n'''
+            'chmod 700 "$3"\n',
+            encoding="utf-8",
+        )
+        self.compiler.chmod(0o700)
+        self.record["compiler_sha256"] = digest(self.compiler)
+        self.write_trial()
+        candidate = self.root / "candidate.and"
+        candidate.write_text("fixture candidate", encoding="utf-8")
+        result = subprocess.run([
+            sys.executable, TOOLS / "score_repair_pilot.py", "--trial", self.trial,
+            "--stage0", self.compiler, "--retry-feedback", "short", self.case_ids[0], candidate,
+        ], capture_output=True)
+        self.assert_tooling_error(result, b"compiler binary changed during behavior build")
+        self.assertFalse(sentinel.exists())
+
     def test_scorer_withholds_feedback_if_frozen_compiler_changes_during_check(self):
         self.compiler.write_text(
             '#!/bin/sh\n'

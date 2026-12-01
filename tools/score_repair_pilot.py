@@ -145,7 +145,10 @@ def main():
                     sys.stdout.buffer.write(checked.stderr)
                     return 1
                 parser.exit(1, f"{args.case}: candidate check failed: {checked.stderr!r}\n")
-            run_behavior(compiler, oracle, directory)
+            run_behavior(
+                compiler, oracle, directory,
+                expected_compiler_digest=trial["compiler_sha256"] if trial is not None else None,
+            )
     except (BehaviorToolError, OSError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"{args.case}: could not score candidate: {exc}\n")
     except BehaviorMismatch as exc:

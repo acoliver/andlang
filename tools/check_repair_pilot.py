@@ -209,7 +209,7 @@ def check_behavior(compiler, case, directory):
     run_behavior(compiler, prepare_behavior_oracle(case), directory)
 
 
-def run_behavior(compiler, oracle, directory):
+def run_behavior(compiler, oracle, directory, *, expected_compiler_digest=None):
     expected, stderr_fragments = oracle
     program = directory / PROGRAM_NAME
     source = program.read_bytes()
@@ -217,6 +217,11 @@ def run_behavior(compiler, oracle, directory):
     if executable.exists() or executable.is_symlink():
         raise BehaviorBuildError("behavior build output already exists")
     built = run_program(compiler, directory, "build", "-o", executable)
+    if (
+        expected_compiler_digest is not None
+        and hashlib.sha256(compiler.read_bytes()).hexdigest() != expected_compiler_digest
+    ):
+        raise BehaviorBuildError("compiler binary changed during behavior build")
     if built.returncode != 0:
         raise BehaviorBuildError(f"behavior build failed (exit {built.returncode}): {built.stderr!r}")
     if not matches_staged_source(program, source):
