@@ -155,3 +155,21 @@ fn json_locates_deferred_range_bounds_in_evaluation_order() {
     }
     assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
 }
+
+#[test]
+fn json_locates_deferred_string_iterator_inputs_in_evaluation_order() {
+    let path = "tests/compile_fail/own/live_view_defer_string_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    for (line, (start, end, row, column)) in
+        lines.iter().zip([(336, 340, 12, 22), (518, 522, 19, 25), (710, 714, 26, 37)])
+    {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+        );
+        assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
+    }
+}

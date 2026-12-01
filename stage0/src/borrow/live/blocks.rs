@@ -634,6 +634,17 @@ impl Analyzer<'_> {
                     uses.extend(self.linear_prefix_uses([start.as_ref(), end.as_ref()].into_iter()));
                     break;
                 }
+                ExprKind::ForEach { src, .. } => match src {
+                    IterSrc::Chars(text)
+                    | IterSrc::Bytes(text)
+                    | IterSrc::CharIndices(text)
+                    | IterSrc::Lines(text) => text,
+                    IterSrc::Split(text, sep) => {
+                        uses.extend(self.linear_prefix_uses([text.as_ref(), sep.as_ref()].into_iter()));
+                        break;
+                    }
+                    IterSrc::Elems(..) => break,
+                },
                 ExprKind::If(cond, ..)
                 | ExprKind::Match { scrutinee: cond, .. }
                 | ExprKind::While(_, cond, _) => cond,

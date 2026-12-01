@@ -146,7 +146,9 @@ condition or `match` scrutinee at the end of the prefix can also supply
 a location for its first straight-line operand. Reads only in an arm,
 loop body, or skippable short-circuit operand do not. A deferred range
 `for` can also supply a location in its bounds, in evaluation order,
-when evaluation through that bound is straight-line.
+when evaluation through that bound is straight-line. Deferred string
+iterator inputs also follow evaluation order: `split` reads its text
+before its separator.
 Inner scopes unwind first, and each scope runs its defers in reverse
 registration order. The witness is omitted if the transfer is not tracked.
 A panic message can also supply the first tracked read in its
