@@ -40,6 +40,9 @@ impl Analyzer<'_> {
             let selector = match &expr.kind {
                 ExprKind::Block(nested) => {
                     uses.extend(self.cleanup_entry_uses(nested));
+                    if self.cleanup_block_falls_through(nested) {
+                        continue;
+                    }
                     break;
                 }
                 ExprKind::For { start, end, .. } => {
@@ -74,6 +77,15 @@ impl Analyzer<'_> {
             break;
         }
         uses
+    }
+
+    fn cleanup_block_falls_through(&self, block: &Block) -> bool {
+        self.cleanup_inputs(block).all(|input| {
+            input.is_some_and(|expr| match &expr.kind {
+                ExprKind::Block(nested) => self.cleanup_block_falls_through(nested),
+                _ => test_falls_through(expr) || self.linear_local_reads(expr).is_some(),
+            })
+        })
     }
 
     fn cleanup_inputs<'b>(&'b self, block: &'b Block) -> impl Iterator<Item = Option<&'b Expr>> + 'b {
