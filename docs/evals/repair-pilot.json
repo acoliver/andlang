@@ -484,5 +484,15 @@
     "error": {"code": "E0401", "span": {"start": 218, "end": 255, "line": 7, "column": 5}},
     "stdout": "local\n0\n",
     "exit": 0
+  },
+  {
+    "id": "duplicate-enum-discriminant",
+    "requirement": "Keep Low and Mid at tags 1 and 2, and High and Max at 10 and 11. Preserve the implicit tag increments and the behavior of Level.from_tag for both recognized and unrecognized tags.",
+    "source": "tests/run/enum/tags.and",
+    "original": "High = 10",
+    "seed": "High = 2",
+    "error": {"code": "E0413", "span": {"start": 249, "end": 253, "line": 9, "column": 5}},
+    "stdout": "1 2 10 11\n0 -> none\n1 -> 1 ok\n2 -> 2 ok\n3 -> none\n4 -> none\n5 -> none\n6 -> none\n7 -> none\n8 -> none\n9 -> none\n10 -> 10 ok\n11 -> 11 ok\n12 -> none\nplain 2\n",
+    "exit": 0
   }
 ]
