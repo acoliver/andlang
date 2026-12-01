@@ -370,6 +370,20 @@ class PrepareTrialTests(unittest.TestCase):
                 revision.assert_not_called()
                 self.assertFalse(self.output.exists())
 
+    def test_prepare_rejects_lone_surrogates_in_settings_before_preflight(self):
+        self.settings["sampling"]["stop"] = ["café", "🔍"]
+        self.assertEqual(pilot.validate_settings(self.settings), self.settings)
+        for invalid in (
+            {**self.settings, "revision": "\ud800"},
+            {**self.settings, "sampling": {"stop": ["\ud800"]}},
+            {**self.settings, "sampling": {"options": {"\ud800": 1}}},
+        ):
+            with self.subTest(settings=invalid), patch.object(preparer, "git_revision") as revision:
+                with self.assertRaisesRegex(ValueError, "settings must contain only valid UTF-8 text"):
+                    preparer.prepare(self.compiler, invalid, self.output)
+                revision.assert_not_called()
+                self.assertFalse(self.output.exists())
+
     def test_prepare_rejects_sampling_that_changes_during_serialization(self):
         for sampling in ({"options": [{1: "value"}]}, {"stop": ("end",)}):
             with self.subTest(sampling=sampling), patch.object(preparer, "git_revision") as revision:
