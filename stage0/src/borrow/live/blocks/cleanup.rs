@@ -65,6 +65,9 @@ impl Analyzer<'_> {
             };
             let selector = first_test_operand(selector);
             uses.extend(self.linear_local_reads(selector).map(|reads| (reads, selector.loc.span)));
+            if matches!(expr.kind, ExprKind::If(..) | ExprKind::Match { .. }) && normal(expr) {
+                continue;
+            }
             break;
         }
         uses
