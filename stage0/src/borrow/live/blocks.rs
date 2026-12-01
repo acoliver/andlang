@@ -617,8 +617,26 @@ impl Analyzer<'_> {
         {
             return;
         }
-        let uses = self.linear_prefix_uses(self.cleanup_inputs(successor).map_while(|expr| expr));
+        let uses = self.cleanup_entry_uses(successor);
         self.record_prefix_uses(uses);
+    }
+
+    fn cleanup_entry_uses(&self, block: &Block) -> Vec<(LiveSet, Span)> {
+        let mut uses = Vec::new();
+        for expr in self.cleanup_inputs(block).map_while(|expr| expr) {
+            if let Some(reads) = self.linear_local_reads(expr) {
+                uses.push((reads, expr.loc.span));
+                continue;
+            }
+            // The selector runs before any arm can bypass subsequent reads.
+            let selector = match &expr.kind {
+                ExprKind::If(cond, ..) | ExprKind::Match { scrutinee: cond, .. } => cond,
+                _ => break,
+            };
+            uses.extend(self.linear_local_reads(selector).map(|reads| (reads, selector.loc.span)));
+            break;
+        }
+        uses
     }
 
     fn cleanup_inputs<'b>(&'b self, block: &'b Block) -> impl Iterator<Item = Option<&'b Expr>> + 'b {

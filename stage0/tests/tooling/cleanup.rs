@@ -105,3 +105,21 @@ fn json_locates_deferred_assignment_reads_in_evaluation_order() {
         assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
     }
 }
+
+#[test]
+fn json_locates_the_next_defers_branch_selector() {
+    let path = "tests/compile_fail/own/live_view_defer_selector.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    for (line, (start, end, row, column)) in lines.iter().zip([(377, 391, 14, 12), (581, 591, 23, 25)]) {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+        );
+        assert!(line.contains(&later_use), "{line}");
+    }
+    assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
+}
