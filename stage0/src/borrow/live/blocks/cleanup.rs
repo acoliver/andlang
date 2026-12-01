@@ -37,18 +37,8 @@ impl Analyzer<'_> {
     fn collect_block_entry_uses(&self, block: &Block, uses: &mut Vec<(LiveSet, Span)>) -> bool {
         for input in self.block_witness_inputs(block) {
             let Some(expr) = input else { return false };
-            if let Some(reads) = self.linear_local_reads(expr) {
-                uses.push((reads, expr.loc.span));
-                continue;
-            }
-            // Only the input before selection or the first iteration is guaranteed.
-            let selector = match &expr.kind {
-                ExprKind::Block(nested) => {
-                    if self.collect_block_entry_uses(nested, uses) {
-                        continue;
-                    }
-                    return false;
-                }
+            // Only the input before the first iteration is guaranteed.
+            let loop_input = match &expr.kind {
                 ExprKind::For { start, end, .. } => {
                     self.collect_ordered_input_uses([start.as_ref(), end.as_ref()], uses);
                     return false;
@@ -67,16 +57,15 @@ impl Analyzer<'_> {
                         return false;
                     }
                 },
-                ExprKind::If(cond, ..)
-                | ExprKind::Match { scrutinee: cond, .. }
-                | ExprKind::While(_, cond, _) => cond,
-                ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
-                _ => return false,
+                ExprKind::While(_, cond, _) => cond,
+                _ => {
+                    if self.collect_entry_input_uses(expr, uses) {
+                        continue;
+                    }
+                    return false;
+                }
             };
-            self.collect_test_input_uses(selector, uses);
-            if test_falls_through(expr) {
-                continue;
-            }
+            self.collect_test_input_uses(loop_input, uses);
             return false;
         }
         true
@@ -88,28 +77,28 @@ impl Analyzer<'_> {
         uses: &mut Vec<(LiveSet, Span)>,
     ) -> bool {
         // An input that may not finish blocks evidence from subsequent inputs.
-        for input in inputs {
-            if let ExprKind::Block(block) = &input.kind {
-                if !self.collect_block_entry_uses(block, uses) {
-                    return false;
-                }
-            } else if let Some(reads) = self.linear_local_reads(input) {
-                uses.push((reads, input.loc.span));
-            } else {
-                // Selection evaluates the selector, but no individual arm is guaranteed.
-                let selector = match &input.kind {
-                    ExprKind::If(cond, ..) => cond,
-                    ExprKind::Match { scrutinee, .. } => scrutinee,
-                    ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => input,
-                    _ => return false,
-                };
-                self.collect_test_input_uses(selector, uses);
-                if !witness_falls_through(input) {
-                    return false;
-                }
-            }
+        inputs.into_iter().all(|input| self.collect_entry_input_uses(input, uses))
+    }
+
+    fn collect_entry_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) -> bool {
+        if let ExprKind::Block(block) = &input.kind {
+            return self.collect_block_entry_uses(block, uses);
         }
-        true
+        if let Some(reads) = self.linear_local_reads(input) {
+            uses.push((reads, input.loc.span));
+            return true;
+        }
+        // Selection evaluates the selector, but no individual arm is guaranteed.
+        match input.kind {
+            ExprKind::If(..)
+            | ExprKind::Match { .. }
+            | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
+            | ExprKind::Is(..) => {
+                self.collect_test_input_uses(input, uses);
+                witness_falls_through(input)
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn collect_test_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) {
