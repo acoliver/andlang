@@ -1,0 +1,22 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 15:22
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn nested_guard(choose: bool, branch: bool, early: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("outer cleanup"); }
+    return match choose {
+        true if if branch {
+            if early { grow(mut text); return 0; }
+            defer { println(view); }
+            grow(mut text)
+            true
+        } else { false } => view.len(),
+        _ => 0,
+    }
+}
+
+fn main() {}

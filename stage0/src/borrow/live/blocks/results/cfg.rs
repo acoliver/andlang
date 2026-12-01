@@ -15,7 +15,6 @@ enum Op<'b> {
     ResultUse(LiveSet),
     Capture(ResultPart<'b>, Option<LiveUse>),
     LegacyResult(JumpResult<'b>, Vec<&'b [Stmt]>),
-    LegacyMixed(Box<MixedPlan<'b>>),
     Continuation,
 }
 
@@ -56,15 +55,26 @@ impl<'b> Cfg<'b> {
         let mut next = self.node(Op::ResultUse(uses), [dest]);
         // Forward flow: evaluate the operand, then unwind inner scopes
         // first and run each scope's defers in reverse registration order.
+        next = self.cleanup(scopes.iter().copied(), next);
+        for (part, capture) in parts.into_iter().rev() {
+            next = self.node(Op::Capture(part, capture), [next]);
+        }
+        next
+    }
+
+    fn cleanup(&mut self, scopes: impl IntoIterator<Item = &'b [Stmt]>, mut next: Node) -> Node {
         for scope in scopes {
             for block in defers(scope) {
                 next = self.node(Op::Block(block), [next]);
             }
         }
-        for (part, capture) in parts.into_iter().rev() {
-            next = self.node(Op::Capture(part, capture), [next]);
-        }
         next
+    }
+
+    fn statement_exit(&mut self, exit: StatementExit<'b>, next: Node) -> Node {
+        let then_node = self.statement_arm(exit.then_arm, next);
+        let else_node = self.statement_arm(exit.else_arm, next);
+        self.node(Op::Eval(exit.cond), [then_node, else_node])
     }
 
     fn prefix(&mut self, stmts: &'b [Stmt], exits: Vec<StatementExit<'b>>, mut next: Node) -> Node {
@@ -72,9 +82,7 @@ impl<'b> Cfg<'b> {
         for exit in exits.into_iter().rev() {
             next = self.node(Op::Statements(&stmts[exit.index + 1..end]), [next]);
             end = exit.index;
-            let then_node = self.statement_arm(exit.then_arm, next);
-            let else_node = self.statement_arm(exit.else_arm, next);
-            next = self.node(Op::Eval(exit.cond), [then_node, else_node]);
+            next = self.statement_exit(exit, next);
         }
         self.node(Op::Statements(&stmts[..end]), [next])
     }
@@ -82,7 +90,7 @@ impl<'b> Cfg<'b> {
     fn statement_arm(&mut self, arm: CleanupArm<'b>, next: Node) -> Node {
         match arm {
             CleanupArm::Jump(jump) => self.jump(jump),
-            CleanupArm::Mixed(plan, _) => self.node(Op::LegacyMixed(plan), [next]),
+            CleanupArm::Mixed(plan, _) => self.mixed(*plan, next),
             CleanupArm::Fallthrough { block: Some(block), .. } => self.node(Op::Block(block), [next]),
             _ => next,
         }
@@ -137,12 +145,40 @@ impl<'b> Cfg<'b> {
         }
     }
 
+    fn mixed(&mut self, plan: MixedPlan<'b>, next: Node) -> Node {
+        match plan {
+            MixedPlan::Conditional(arm) => {
+                // Only fallthrough reaches the suffix and its cleanup.
+                let mut next = self.cleanup(arm.prefixes.iter().copied().chain([arm.suffix]), next);
+                if let Some(tail) = arm.tail {
+                    next = self.node(Op::Eval(tail), [next]);
+                }
+                next = self.node(Op::Statements(arm.suffix), [next]);
+                let then_node = self.mixed_branch(arm.then_arm, next);
+                let else_node = self.mixed_branch(arm.else_arm, next);
+                let next = self.node(Op::Eval(arm.cond), [then_node, else_node]);
+                self.prepend_scopes(arm.prefixes.into_iter(), next)
+            }
+            MixedPlan::Sequence { block, exits, tail_exit } => {
+                let next = self.cleanup([block.stmts.as_slice()], next);
+                let next = if let Some(exit) = tail_exit {
+                    self.statement_exit(exit, next)
+                } else if let Some(tail) = &block.tail {
+                    self.node(Op::Eval(tail), [next])
+                } else {
+                    next
+                };
+                self.prefix(&block.stmts, exits, next)
+            }
+        }
+    }
+
     fn mixed_branch(&mut self, branch: MixedBranch<'b>, next: Node) -> Node {
         match branch {
             MixedBranch::Jump(jump) => self.jump(jump),
             MixedBranch::Fallthrough(Some(block)) => self.node(Op::Block(block), [next]),
             MixedBranch::Fallthrough(None) => next,
-            MixedBranch::Mixed(plan) => self.node(Op::LegacyMixed(plan), [next]),
+            MixedBranch::Mixed(plan) => self.mixed(*plan, next),
         }
     }
 
@@ -223,7 +259,6 @@ impl Analyzer<'_> {
             }
             Op::Capture(..) => unreachable!("captured result has a loan"),
             Op::LegacyResult(result, scopes) => self.scan_jump_result(result, &scopes, live),
-            Op::LegacyMixed(plan) => self.scan_mixed_plan(*plan, live),
             Op::Continuation => live.extend(continuation.iter().copied()),
         }
     }
