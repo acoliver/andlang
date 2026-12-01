@@ -1,0 +1,11 @@
+// spec: own.excl, stmt.defer
+// since: v0.07
+
+fn main() {
+    var text = String.from("hello")
+    const snapshot = text.clone()
+    const view = snapshot.as_str()
+    defer { println(text); }
+    defer { println(view); }
+    defer { text.push_str("!"); }
+}
