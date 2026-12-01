@@ -119,6 +119,10 @@ impl Analyzer<'_> {
             ExprKind::FloatCall(_, values) | ExprKind::StrCall(_, values) => {
                 self.collect_ordered_input_uses(values, uses) && input.ty != Ty::Never
             }
+            ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
+                self.collect_ordered_input_uses([base.as_ref(), index.as_ref()], uses)
+                    && input.ty != Ty::Never
+            }
             ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
                 [CallArg::Borrow(base), CallArg::Borrow(needle)] => {
                     self.collect_ordered_input_uses([base, needle], uses) && input.ty != Ty::Never
