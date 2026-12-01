@@ -104,11 +104,11 @@ that capture too. Other indirect copies do not yet carry this evidence.
 When evaluating an input conflicts with a named view, `later_use` can
 identify the operation that still needs the view: an index, slice,
 query, call, formatting operation, or aggregate constructor. A conflict in
-a straight-line expression statement, local initializer, or assignment to
-an unprojected local can also point to the nearest tracked read in a later
-statement of those kinds or the block tail. For an assignment, the location
-points to its right-hand side. This evidence does not cross branches, jumps,
-or other statement kinds.
+a straight-line expression statement, local initializer, or simple or
+compound assignment to a whole local can also point to the nearest tracked
+read in a later statement of those kinds or the block tail. For an
+assignment, the location points to its right-hand side. This evidence
+does not cross branches, jumps, or other statement kinds.
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. Locations without
 tracked evidence are omitted; names are not unique symbol identifiers.

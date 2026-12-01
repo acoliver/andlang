@@ -1,0 +1,14 @@
+// spec: own.excl, stmt.assign
+// since: v0.07
+// expect-error: E0601 at 10:22
+// no-other-diagnostics
+fn grow(mut text: String) -> usize { text.push_str("!"); 1 }
+fn main() {
+    var text = String.from("hello")
+    var size: usize = 0
+    const view = text.as_str()
+    size += grow(mut text)
+    size += 1
+    size += view.len()
+    println("{size}")
+}

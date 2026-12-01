@@ -624,7 +624,7 @@ impl Analyzer<'_> {
                 Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) if self.report => {
                     self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span))
                 }
-                Stmt::Assign(place, value)
+                Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
                     if self.report && matches!(place.root, Root::Local(_)) && place.path.is_empty() =>
                 {
                     self.linear_local_reads(value).map(|reads| (reads, value.loc.span))

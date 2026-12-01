@@ -434,3 +434,14 @@ fn json_locates_a_later_named_view_read_in_an_assignment() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":261,"end":271,"line":11,"column":12}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
+
+#[test]
+fn json_locates_a_later_named_view_read_in_a_compound_assignment() {
+    let path = "tests/compile_fail/own/live_view_later_compound_assignment.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":320,"end":330,"line":12,"column":13}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
