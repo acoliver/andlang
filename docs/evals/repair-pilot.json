@@ -494,5 +494,15 @@
     "error": {"code": "E0413", "span": {"start": 249, "end": 253, "line": 9, "column": 5}},
     "stdout": "1 2 10 11\n0 -> none\n1 -> 1 ok\n2 -> 2 ok\n3 -> none\n4 -> none\n5 -> none\n6 -> none\n7 -> none\n8 -> none\n9 -> none\n10 -> 10 ok\n11 -> 11 ok\n12 -> none\nplain 2\n",
     "exit": 0
+  },
+  {
+    "id": "partial-move-from-struct-with-drop",
+    "requirement": "Keep the partial-move example moving field b out of the struct, with the moved value dropped before the remaining field. Preserve the separate Pair example and its whole-struct destructor.",
+    "source": "tests/run/drop/drop_order.and",
+    "original": "const p = Plain { a: n(3), b: n(4) }",
+    "seed": "const p = Pair { a: n(3), b: n(4) }",
+    "error": {"code": "E0532", "span": {"start": 1749, "end": 1752, "line": 86, "column": 19}},
+    "stdout": "-- reverse order\nmake 1\nmake 2\nusing 1 2\ndrop 2\ndrop 1\n-- partial move\nmake 3\nmake 4\nmoved 4\ndrop 4\ndrop 3\n-- drop impl on the whole\nmake 5\nmake 6\npair 5\ndrop pair 5 6\ndrop 5\ndrop 6\n-- assignment\nmake 7\nmake 8\ndrop 7\nnow 8\ndrop 8\n-- temporaries\nmake 9\nmake 10\nid 9 then 10\ndrop 10\ndrop 9\nmake 11\ndrop 11\nin if\n-- enums\nmake 12\nmake 13\ntwo 12 13\nmake 14\none 14\ndrop 14\nempty\ndrop 12\ndrop 13\n-- arrays and boxes\nmake 15\nmake 16\nmake 17\nmake 18\narr 3 box 18\nmake 19\nunboxed 19\ndrop 19\ndrop 18\ndrop 15\ndrop 16\ndrop 17\n-- returns and loops\nmake 10\nmake 11\ndrop 11\nmake 10\nmake 11\ndrop 10\npicked 10 11\nmake 20\nmake 30\niter 30\ndrop 30\nmake 31\ndrop 31\nmake 32\ndrop 32\ndefer in early\ndrop 20\nearly 2\nmake 40\nconsume 40\ndrop 40\nmaybe end true\nmake 40\nmaybe end false\ndrop 40\nmake 50\nsome 50\ndrop 50\n-- defer order\nmake 60\nblock body 60\nmake 61\ndefer 2 61\ndrop 61\ndefer 1\ndrop 60\ndefer in loop 1\ndefer in loop 2\nend\ndrop 11\ndrop 10\n",
+    "exit": 0
   }
 ]
