@@ -843,3 +843,21 @@ fn json_locates_a_borrowed_sequence_condition_after_an_exit_check() {
     assert!(lines[0].contains(&later_use), "{}", lines[0]);
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_locates_terminal_conditions_after_early_exit_checks() {
+    let path = "tests/compile_fail/own/live_view_cfg_terminal_condition.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    for (i, start, end, row, column) in [(0, 456, 470, 16, 12), (2, 1015, 1029, 39, 8)] {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+        );
+        assert!(lines[i].contains(&later_use), "{}", lines[i]);
+    }
+    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
+}

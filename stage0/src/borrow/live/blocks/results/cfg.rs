@@ -371,9 +371,17 @@ impl Analyzer<'_> {
         dest: Node,
     ) -> Option<(Node, Option<&'b Expr>)> {
         Some(match terminal {
-            StatementEnd::Conditional(exit) => (cfg.statement_exit(exit, dest), None),
+            StatementEnd::Conditional(exit) => {
+                let cond = exit.cond;
+                (cfg.statement_exit(exit, dest), Some(cond))
+            }
             StatementEnd::BorrowedTail(tail) => {
-                (cfg.lower_result(self.borrowed_tail(stmts, tail)?, &[], dest), None)
+                let result = self.borrowed_tail(stmts, tail)?;
+                let witness = match &result {
+                    JumpResult::Conditional { cond, .. } => Some(*cond),
+                    _ => None,
+                };
+                (cfg.lower_result(result, &[], dest), witness)
             }
             StatementEnd::Nested(path) => (cfg.jump(JumpArm::Direct { path, inherited: 1 }), None),
             StatementEnd::Result { jump: Some(jump), operand } => {
