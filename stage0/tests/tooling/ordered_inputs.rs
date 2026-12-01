@@ -69,6 +69,7 @@ fn json_locates_aggregate_reads_only_before_a_potentially_looping_element() {
         ("tuple", 356, 366, 12, 21),
         ("struct", 416, 426, 14, 35),
         ("variant", 425, 435, 14, 40),
+        ("repeat", 368, 378, 12, 33),
     ] {
         let path = format!("tests/compile_fail/own/live_view_{fixture}_prefix.and");
         let out = cli(&["check", "--format=json", &path]);

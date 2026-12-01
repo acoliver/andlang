@@ -101,6 +101,10 @@ impl Analyzer<'_> {
             ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
                 self.collect_ordered_input_uses(elements, uses) && input.ty != Ty::Never
             }
+            ExprKind::Repeat(value, _) => {
+                // Even a zero-length array evaluates its operand once.
+                self.collect_entry_input_uses(value, uses) && input.ty != Ty::Never
+            }
             ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
                 self.collect_ordered_input_uses(fields.iter().map(|(_, value)| value), uses)
                     && input.ty != Ty::Never
