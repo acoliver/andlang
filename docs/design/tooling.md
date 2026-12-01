@@ -73,15 +73,17 @@ When source locations are available, `owner_decl` and `binding_decl`
 identify the declaration of each name. Each has its own `path`, `start`,
 `end`, `line`, and `column`, with the same conventions as the primary
 location. An implicit borrow does not have a `binding_decl`. A directly
-captured outgoing result or argument can report `creation`, the location
-of its capture expression (the initial slice in a chain of slices). A
-captured argument also reports `later_use`: the call that needs the
-argument after evaluating the other arguments. It is not a claim about
-the last use inside the callee. The primary `span` marks the conflicting
-operation. This evidence comes from the live-borrow checker, not from
-parsing diagnostic text. Locations without tracked evidence are omitted;
-names are not unique symbol identifiers. Other diagnostics may omit the
-whole object, including diagnostics with the same error code.
+captured outgoing result, argument, interpolation part, or aggregate
+member can report `creation`, the location of its capture expression
+(the initial slice in a chain of slices). For a captured argument,
+interpolation part, or aggregate member, `later_use` points to the
+call, formatting operation, or aggregate constructor that needs the
+borrow after evaluating the other inputs. It does not identify a last use
+inside a callee or a subsequent read of the assembled aggregate. The
+primary `span` marks the conflicting operation. This evidence comes from
+the live-borrow checker, not from parsing diagnostic text. Locations without
+tracked evidence are omitted; names are not unique symbol identifiers.
+Other diagnostics may omit the whole object, even with the same error code.
 
 Generated derive diagnostics use their remapped user location. Consumers
 should key on version, severity, code and span rather than message wording

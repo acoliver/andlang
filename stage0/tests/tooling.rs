@@ -198,3 +198,23 @@ fn json_locates_the_capture_and_call_for_an_earlier_argument() {
         assert!(text.contains(&field), "{text}");
     }
 }
+
+#[test]
+fn json_locates_capture_and_consumer_for_retained_members() {
+    for (fixture, label, creation, later_use) in [
+        ("live_direct_format_view", "an earlier interpolation part", (381, 394, 15), (371, 421, 5)),
+        ("live_direct_aggregate_view", "an aggregate member", (406, 412, 19), (405, 430, 18)),
+    ] {
+        let path = format!("tests/compile_fail/own/{fixture}.and");
+        let out = cli(&["check", "--format=json", &path]);
+        assert_eq!(out.status.code(), Some(1));
+        let text = std::str::from_utf8(&out.stderr).unwrap().lines().next().unwrap();
+        assert!(text.contains(&format!(r#""live_borrow":"{label}""#)), "{text}");
+        for (key, (start, end, column)) in [("creation", creation), ("later_use", later_use)] {
+            let field = format!(
+                r#""{key}":{{"path":"{path}","start":{start},"end":{end},"line":12,"column":{column}}}"#
+            );
+            assert!(text.contains(&field), "{text}");
+        }
+    }
+}

@@ -23,8 +23,8 @@ enum LiveUse {
     SplitText(LoopId),
     Argument { slot: usize, owner: LocalId, creation: Span, later_use: Span },
     CleanupResult { slot: usize, owner: LocalId, creation: Span },
-    FormattedView { slot: usize, owner: LocalId },
-    AggregateMember { slot: usize, owner: LocalId },
+    FormattedView { slot: usize, owner: LocalId, creation: Span, later_use: Span },
+    AggregateMember { slot: usize, owner: LocalId, creation: Span, later_use: Span },
     StringSlice { slot: usize, owner: LocalId },
     IndexedSlice { slot: usize, owner: LocalId },
     ArraySubview { slot: usize, owner: LocalId },
@@ -252,7 +252,7 @@ impl Analyzer<'_> {
                     live.clear();
                 }
                 let values = parts.iter().rev().filter_map(crate::ir::FmtPart::expr);
-                self.scan_retained_values(values, true, live);
+                self.scan_retained_values(e, values, true, live);
             }
             ExprKind::Repeat(value, _) if scalar(value.ty) => {
                 // The operand runs once, even for an empty array.
@@ -261,12 +261,12 @@ impl Analyzer<'_> {
             ExprKind::Tuple(values) | ExprKind::Array(values)
                 if values.iter().all(|v| self.ordered_member(v, false)) =>
             {
-                self.scan_retained_values(values.iter().rev(), false, live);
+                self.scan_retained_values(e, values.iter().rev(), false, live);
             }
             ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields)
                 if fields.iter().all(|(_, v)| self.ordered_member(v, false)) =>
             {
-                self.scan_retained_values(fields.iter().rev().map(|(_, v)| v), false, live);
+                self.scan_retained_values(e, fields.iter().rev().map(|(_, v)| v), false, live);
             }
             _ => self.scan_linear_result(e, live),
         }
@@ -450,6 +450,7 @@ impl Analyzer<'_> {
 
     fn scan_retained_values<'e>(
         &mut self,
+        consumer: &Expr,
         values: impl Iterator<Item = &'e Expr>,
         formatting: bool,
         live: &mut LiveSet,
@@ -457,24 +458,26 @@ impl Analyzer<'_> {
         let values: Vec<_> = values.map(|v| (v, self.direct_member_view(v, formatting))).collect();
         let start = self.capture_slots;
         self.capture_slots += values.len();
-        let captured = |i, owner| {
+        let captured = |i, owner, value: &Expr, source: Option<&Expr>| {
             let slot = start + i;
+            let creation = source.unwrap_or(value).loc.span;
+            let later_use = consumer.loc.span;
             if formatting {
-                LiveUse::FormattedView { slot, owner }
+                LiveUse::FormattedView { slot, owner, creation, later_use }
             } else {
-                LiveUse::AggregateMember { slot, owner }
+                LiveUse::AggregateMember { slot, owner, creation, later_use }
             }
         };
         // Rendering or assembly still needs the views after evaluation.
         live.extend(values.iter().enumerate().filter_map(|(i, (value, direct))| {
             direct
                 .as_ref()
-                .map(|(owner, ..)| captured(i, *owner))
+                .map(|(owner, _, value, source)| captured(i, *owner, value, *source))
                 .or_else(|| self.retained_view_local(value).map(LiveUse::Local))
         }));
         for (i, (value, direct)) in values.into_iter().enumerate() {
             if let Some((owner, place, _, source)) = direct {
-                self.scan_captured_value(captured(i, owner), &place, value, source, live);
+                self.scan_captured_value(captured(i, owner, value, source), &place, value, source, live);
             } else if !self.reported {
                 self.scan_live_result(value, live);
             }
