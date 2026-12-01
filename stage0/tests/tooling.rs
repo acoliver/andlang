@@ -707,3 +707,15 @@ fn json_locates_a_return_operand_read_before_deferred_cleanup() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":325,"end":335,"line":12,"column":12}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
+
+#[test]
+fn json_locates_a_return_operand_read_in_a_cleanup_cfg_arm() {
+    let path = "tests/compile_fail/own/live_view_cfg_return_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":387,"end":397,"line":14,"column":16}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}

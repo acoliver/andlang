@@ -124,7 +124,9 @@ when the test falls through. A read in a straight-line `return`, `break`,
 or `std.process.exit` operand can supply a location before the jump,
 without carrying evidence from statements the jump bypasses. On a direct
 jump with deferred cleanup, the operand can supply a location for
-preceding statements in its block, not for operations in cleanup. A panic
+preceding statements in its block, including a jump arm lowered into
+the cleanup CFG. The operand location does not apply to cleanup or to
+sibling arms. A panic
 message can also supply the first tracked read in its straight-line
 interpolation prefix.
 A straight-line `while` condition can likewise supply a location before

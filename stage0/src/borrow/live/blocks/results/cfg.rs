@@ -10,7 +10,7 @@ enum Op<'b> {
     Eval(&'b Expr),
     Block(&'b Block),
     Bind(&'b crate::ir::Pat),
-    Statements(&'b [Stmt]),
+    Statements(&'b [Stmt], Option<&'b Expr>),
     Destination(CleanupJump),
     ResultUse(LiveSet),
     Capture(ResultPart<'b>, usize),
@@ -61,11 +61,11 @@ impl<'b> Cfg<'b> {
     fn prefix(&mut self, stmts: &'b [Stmt], exits: Vec<StatementExit<'b>>, mut next: Node) -> Node {
         let mut end = stmts.len();
         for exit in exits.into_iter().rev() {
-            next = self.node(Op::Statements(&stmts[exit.index + 1..end]), [next]);
+            next = self.node(Op::Statements(&stmts[exit.index + 1..end], None), [next]);
             end = exit.index;
             next = self.statement_exit(exit, next);
         }
-        self.node(Op::Statements(&stmts[..end]), [next])
+        self.node(Op::Statements(&stmts[..end], None), [next])
     }
 
     fn statement_arm(&mut self, arm: CleanupArm<'b>, next: Node) -> Node {
@@ -89,8 +89,18 @@ impl<'b> Cfg<'b> {
         match jump {
             JumpArm::Direct { path, inherited } => {
                 let dest = self.node(Op::Destination(path.jump), []);
-                let next = self.lower_result(path.result, &path.scopes, dest);
-                self.prepend_scopes(path.scopes.into_iter().skip(inherited), next)
+                let operand = match &path.result {
+                    JumpResult::Parts(_) => path.operand,
+                    _ => None,
+                };
+                let mut next = self.lower_result(path.result, &path.scopes, dest);
+                let mut scopes = path.scopes.into_iter().skip(inherited);
+                if let Some(stmts) = scopes.next_back() {
+                    // The operand is a witness only for its own prefix,
+                    // not for the cleanup nodes or sibling jump arms.
+                    next = self.node(Op::Statements(stmts, operand), [next]);
+                }
+                self.prepend_scopes(scopes, next)
             }
             JumpArm::Conditional(branch) => {
                 let then_node = self.jump(branch.then_arm);
@@ -112,7 +122,7 @@ impl<'b> Cfg<'b> {
         mut next: Node,
     ) -> Node {
         for stmts in scopes.rev() {
-            next = self.node(Op::Statements(stmts), [next]);
+            next = self.node(Op::Statements(stmts, None), [next]);
         }
         next
     }
@@ -171,7 +181,7 @@ impl<'b> Cfg<'b> {
             CleanupArm::ConditionalResult { prefix, result } => {
                 let scopes: Vec<_> = scopes.iter().copied().chain([prefix]).collect();
                 let next = self.lower_result(result, &scopes, dest);
-                self.node(Op::Statements(prefix), [next])
+                self.node(Op::Statements(prefix, None), [next])
             }
             CleanupArm::ArmResult { block, result } => self.result_suffix(result, scopes, &block.stmts, dest),
             CleanupArm::Fallthrough { block, result } => {
@@ -195,7 +205,7 @@ impl<'b> Cfg<'b> {
     ) -> Node {
         let scopes: Vec<_> = scopes.iter().copied().chain([suffix]).collect();
         let next = self.result(result, &scopes, dest);
-        self.node(Op::Statements(suffix), [next])
+        self.node(Op::Statements(suffix, None), [next])
     }
 
     fn mixed_result(
@@ -227,7 +237,7 @@ impl<'b> Cfg<'b> {
                 if let Some(tail) = arm.tail {
                     next = self.node(Op::Eval(tail), [next]);
                 }
-                next = self.node(Op::Statements(arm.suffix), [next]);
+                next = self.node(Op::Statements(arm.suffix, None), [next]);
                 self.mixed_edges(arm, next)
             }
             MixedPlan::Sequence { block, exits, tail_exit } => {
@@ -385,7 +395,7 @@ impl Analyzer<'_> {
             Op::Eval(expr) => self.scan_live_result(expr, live),
             Op::Block(block) => self.scan_live_block(block, live),
             Op::Bind(pat) => kill_pattern_bindings(pat, live),
-            Op::Statements(stmts) => self.scan_statements(stmts, true, None, live),
+            Op::Statements(stmts, operand) => self.scan_statements(stmts, true, operand, live),
             Op::Destination(jump) => self.seed_cleanup_jump(jump, live),
             Op::ResultUse(uses) => live.extend(uses),
             Op::Capture(part, slot) => self.scan_result_part(part, slot, live),
