@@ -58,14 +58,24 @@ impl<'b> Cfg<'b> {
         self.node(Op::Eval(exit.cond), [then_node, else_node])
     }
 
-    fn prefix(&mut self, stmts: &'b [Stmt], exits: Vec<StatementExit<'b>>, mut next: Node) -> Node {
+    fn prefix(&mut self, stmts: &'b [Stmt], exits: Vec<StatementExit<'b>>, next: Node) -> Node {
+        self.prefix_with_tail(stmts, exits, next, None)
+    }
+
+    fn prefix_with_tail(
+        &mut self,
+        stmts: &'b [Stmt],
+        exits: Vec<StatementExit<'b>>,
+        mut next: Node,
+        mut tail: Option<&'b Expr>,
+    ) -> Node {
         let mut end = stmts.len();
         for exit in exits.into_iter().rev() {
-            next = self.node(Op::Statements(&stmts[exit.index + 1..end], None), [next]);
+            next = self.node(Op::Statements(&stmts[exit.index + 1..end], tail.take()), [next]);
             end = exit.index;
             next = self.statement_exit(exit, next);
         }
-        self.node(Op::Statements(&stmts[..end], None), [next])
+        self.node(Op::Statements(&stmts[..end], tail), [next])
     }
 
     fn statement_arm(&mut self, arm: CleanupArm<'b>, next: Node) -> Node {
@@ -335,8 +345,8 @@ impl Analyzer<'_> {
         }
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
-        let terminal = self.lower_statement_end(&mut cfg, terminal, stmts, dest)?;
-        let entry = cfg.prefix(stmts, exits, terminal);
+        let (terminal, operand) = self.lower_statement_end(&mut cfg, terminal, stmts, dest)?;
+        let entry = cfg.prefix_with_tail(stmts, exits, terminal, operand);
         self.scan_cfg(cfg, entry, live);
         Some(())
     }
@@ -347,21 +357,24 @@ impl Analyzer<'_> {
         terminal: StatementEnd<'b>,
         stmts: &'b [Stmt],
         dest: Node,
-    ) -> Option<Node> {
+    ) -> Option<(Node, Option<&'b Expr>)> {
         Some(match terminal {
-            StatementEnd::Conditional(exit) => cfg.statement_exit(exit, dest),
-            StatementEnd::BorrowedTail(tail) => cfg.lower_result(self.borrowed_tail(stmts, tail)?, &[], dest),
-            StatementEnd::Nested(path) => cfg.jump(JumpArm::Direct { path, inherited: 1 }),
+            StatementEnd::Conditional(exit) => (cfg.statement_exit(exit, dest), None),
+            StatementEnd::BorrowedTail(tail) => {
+                (cfg.lower_result(self.borrowed_tail(stmts, tail)?, &[], dest), None)
+            }
+            StatementEnd::Nested(path) => (cfg.jump(JumpArm::Direct { path, inherited: 1 }), None),
             StatementEnd::Result { jump: Some(jump), operand } => {
                 let result = self.jump_result(operand, &[stmts])?;
                 let dest = cfg.node(Op::Destination(jump), []);
-                cfg.lower_result(result, &[stmts], dest)
+                let witness = if matches!(result, JumpResult::Parts(_)) { operand } else { None };
+                (cfg.lower_result(result, &[stmts], dest), witness)
             }
             StatementEnd::Result { jump: None, operand } => {
                 if !operand.is_none_or(normal) {
                     return None;
                 }
-                cfg.result(self.cleanup_result(operand)?, &[stmts], dest)
+                (cfg.result(self.cleanup_result(operand)?, &[stmts], dest), operand)
             }
         })
     }

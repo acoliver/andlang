@@ -125,10 +125,11 @@ or `std.process.exit` operand can supply a location before the jump,
 without carrying evidence from statements the jump bypasses. On a direct
 jump with deferred cleanup, the operand can supply a location for
 preceding statements in its block, including a jump arm lowered into
-the cleanup CFG. The operand location does not apply to cleanup or to
-sibling arms. A panic
-message can also supply the first tracked read in its straight-line
-interpolation prefix.
+the cleanup CFG. For a terminal operand reached after conditional
+exits, the location applies only to the statement segment after the last
+exit check. The location does not apply to cleanup or to sibling arms.
+A panic message can also supply the first tracked read in its
+straight-line interpolation prefix.
 A straight-line `while` condition can likewise supply a location before
 the loop, since the first condition check precedes the body. Range `for`
 bounds and string iterator inputs can supply a location in source order
