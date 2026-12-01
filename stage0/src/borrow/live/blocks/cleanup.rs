@@ -119,6 +119,35 @@ impl Analyzer<'_> {
             ExprKind::FloatCall(_, values) | ExprKind::StrCall(_, values) => {
                 self.collect_ordered_input_uses(values, uses) && input.ty != Ty::Never
             }
+            ExprKind::Index(..) | ExprKind::Slice { .. } => self.collect_projection_inputs(input, uses),
+            ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
+                [CallArg::Borrow(base), CallArg::Borrow(needle)] => {
+                    self.collect_ordered_input_uses([base, needle], uses) && input.ty != Ty::Never
+                }
+                _ => false,
+            },
+            ExprKind::Repeat(value, _) => {
+                // Even a zero-length array evaluates its operand once.
+                self.collect_entry_input_uses(value, uses) && input.ty != Ty::Never
+            }
+            ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
+                self.collect_ordered_input_uses(fields.iter().map(|(_, value)| value), uses)
+                    && input.ty != Ty::Never
+            }
+            ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
+                self.collect_ordered_input_uses(parts.iter().filter_map(crate::ir::FmtPart::expr), uses)
+                    && !matches!(input.kind, ExprKind::Panic(_))
+            }
+            ExprKind::Return(Some(value)) | ExprKind::Break(_, Some(value)) | ExprKind::Exit(value) => {
+                self.collect_test_input_uses(value, uses);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn collect_projection_inputs(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) -> bool {
+        match &input.kind {
             ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
                 self.collect_ordered_input_uses([base.as_ref(), index.as_ref()], uses)
                     && input.ty != Ty::Never
@@ -142,28 +171,14 @@ impl Analyzer<'_> {
                     uses,
                 ) && input.ty != Ty::Never
             }
-            ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
-                [CallArg::Borrow(base), CallArg::Borrow(needle)] => {
-                    self.collect_ordered_input_uses([base, needle], uses) && input.ty != Ty::Never
-                }
-                _ => false,
-            },
-            ExprKind::Repeat(value, _) => {
-                // Even a zero-length array evaluates its operand once.
-                self.collect_entry_input_uses(value, uses) && input.ty != Ty::Never
-            }
-            ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
-                self.collect_ordered_input_uses(fields.iter().map(|(_, value)| value), uses)
-                    && input.ty != Ty::Never
-            }
-            ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
-                self.collect_ordered_input_uses(parts.iter().filter_map(crate::ir::FmtPart::expr), uses)
-                    && !matches!(input.kind, ExprKind::Panic(_))
-            }
-            ExprKind::Return(Some(value)) | ExprKind::Break(_, Some(value)) | ExprKind::Exit(value) => {
-                self.collect_test_input_uses(value, uses);
-                false
-            }
+            ExprKind::Slice { base, lo, hi, .. } if matches!(base.ty, Ty::Array(_)) => place_of(base)
+                .is_some_and(|place| {
+                    self.storage_root(&place, false).is_some()
+                        && self.collect_ordered_input_uses(
+                            place_indices(&place).chain(lo.as_deref()).chain(hi.as_deref()),
+                            uses,
+                        )
+                }),
             _ => false,
         }
     }
