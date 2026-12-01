@@ -78,6 +78,14 @@ They are not counted in the original-prompt totals.
 | `wrong-exit-status-type` | [source](2026-12-01-exit-recheck/json.and) | [source](2026-12-01-exit-recheck/short.and) | Pass | Pass |
 | `invalid-format-in-deferred-expect-message` | [source](2026-12-01-expect-order-recheck/json.and) | [source](2026-12-01-expect-order-recheck/short.and) | Pass | Pass |
 
-The first 15 cases and the first two clarified rechecks were replayed with the local
-scorer in `6aa1be3`. Later pairs were scored separately with the same
-stage0 binary.
+## Archive replay
+
+The [full replay](replay-50.json) reproduced all 100 original arm outcomes
+and all six clarified recheck outcomes with the recorded stage0 binary and
+the current scoring oracle. The record pins the archive revision, manifest
+and compiler hashes, and the source hash of each candidate. For candidates
+archived as JSON, the source hash covers the decoded `source` field. No
+model calls were made, and the replay is not a three-round trial.
+
+An earlier replay of the first 15 cases and first two clarified rechecks
+was recorded in `6aa1be3`.
