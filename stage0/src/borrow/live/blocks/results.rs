@@ -8,8 +8,14 @@ pub(super) struct MatchJumpArm<'b> {
 }
 
 enum MatchArmTransfer<'b> {
-    Body { result: JumpResult<'b>, guard_block: Option<ForwardedResult<'b>> },
+    Body { result: JumpResult<'b>, guard_plan: GuardPlan<'b> },
     GuardExit(JumpArm<'b>),
+}
+
+enum GuardPlan<'b> {
+    Plain,
+    Block(ForwardedResult<'b>),
+    Conditional(Box<MixedArm<'b>>),
 }
 
 impl Analyzer<'_> {
@@ -46,8 +52,8 @@ impl Analyzer<'_> {
             let mut arm_live = live.clone();
             match transfer {
                 MatchArmTransfer::GuardExit(jump) => self.scan_jump_arm(jump, &mut arm_live),
-                MatchArmTransfer::Body { result, guard_block } => {
-                    self.scan_match_arm(arm, result, guard_block, scopes, &joined, &mut arm_live);
+                MatchArmTransfer::Body { result, guard_plan } => {
+                    self.scan_match_arm(arm, result, guard_plan, scopes, &joined, &mut arm_live);
                 }
             }
             if self.reported {
@@ -64,7 +70,7 @@ impl Analyzer<'_> {
         &mut self,
         arm: &crate::ir::Arm,
         result: JumpResult<'_>,
-        guard_block: Option<ForwardedResult<'_>>,
+        guard_plan: GuardPlan<'_>,
         scopes: &[&[Stmt]],
         later: &LiveSet,
         live: &mut LiveSet,
@@ -76,10 +82,10 @@ impl Analyzer<'_> {
         if let Some(guard) = &arm.guard {
             // A false guard continues with the remaining arms.
             live.extend(later.iter().copied());
-            if let Some(plan) = guard_block {
-                self.scan_forwarded_result(plan, live);
-            } else {
-                self.scan_live_result(guard, live);
+            match guard_plan {
+                GuardPlan::Plain => self.scan_live_result(guard, live),
+                GuardPlan::Block(plan) => self.scan_forwarded_result(plan, live),
+                GuardPlan::Conditional(plan) => self.scan_mixed_edges(*plan, live),
             }
         }
     }
@@ -128,7 +134,7 @@ impl Analyzer<'_> {
         let arms = arms
             .iter()
             .map(|arm| {
-                let mut guard_block = None;
+                let mut guard_plan = GuardPlan::Plain;
                 if let Some(guard) = &arm.guard {
                     if !guard_supported {
                         return None;
@@ -136,29 +142,40 @@ impl Analyzer<'_> {
                     if let Some(jump) = self.match_terminal_jump(guard, scopes) {
                         return Some(MatchJumpArm { arm, transfer: MatchArmTransfer::GuardExit(jump) });
                     }
-                    guard_block = self.plan_match_guard(guard, scopes)?;
+                    guard_plan = self.plan_match_guard(guard, scopes)?;
                 }
                 let result = self.match_arm_result(&arm.body, scopes)?;
-                Some(MatchJumpArm { arm, transfer: MatchArmTransfer::Body { result, guard_block } })
+                Some(MatchJumpArm { arm, transfer: MatchArmTransfer::Body { result, guard_plan } })
             })
             .collect::<Option<_>>()?;
         Some(JumpResult::Match { scrutinee, arms })
     }
 
-    fn plan_match_guard<'b>(
-        &self,
-        guard: &'b Expr,
-        scopes: &[&'b [Stmt]],
-    ) -> Option<Option<ForwardedResult<'b>>> {
+    fn plan_match_guard<'b>(&self, guard: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<GuardPlan<'b>> {
         if normal(guard) {
-            return Some(None);
+            return Some(GuardPlan::Plain);
+        }
+        if let ExprKind::If(cond, then, otherwise) = &guard.kind {
+            if !normal(cond) {
+                return None;
+            }
+            let then_arm = self.mixed_branch(Some(then), scopes)?;
+            let else_arm = self.mixed_branch(otherwise.as_ref(), scopes)?;
+            return Some(GuardPlan::Conditional(Box::new(MixedArm {
+                prefixes: Vec::new(),
+                suffix: &[],
+                tail: None,
+                cond,
+                then_arm,
+                else_arm,
+            })));
         }
         let ExprKind::Block(block) = &guard.kind else { return None };
         let mut plan = self.forwarded_result(block, scopes)?;
         // Guard completion unwinds only its own scopes. The exit plans
         // retain the enclosing defers for jumps out of the guard.
         plan.scopes = plan.scopes.split_off(scopes.len());
-        Some(Some(plan))
+        Some(GuardPlan::Block(plan))
     }
 
     fn match_terminal_jump<'b>(&self, expr: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpArm<'b>> {

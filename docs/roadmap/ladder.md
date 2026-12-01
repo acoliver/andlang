@@ -314,11 +314,12 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   a borrowed `if` result through cleanup. Unguarded `match` jump operands
   with trackable borrowed results are checked separately on each arm. For
   scalar scrutinees and non-scoped copy temporaries, guards preserve
-  borrows needed by later arms when they fail. Supported early exits in guard blocks and direct jumps
-  used as guards check the defers they unwind, not the continuation
-  of the match. A guard block ending in a supported jump, or an `if`
-  guard whose branches both take supported jumps, skips its arm body.
-  Supported jumps within a `match` arm run their own cleanup, even for scalar operands.
+  borrows needed by later arms when they fail. Supported jumps in guard
+  blocks and `if` guards check the defers they unwind rather than the
+  match continuation. An `if` branch that completes normally continues
+  the match without running enclosing cleanup. Guards that always jump
+  skip their arm bodies. Supported jumps within a `match` arm run their
+  own cleanup, even for scalar operands.
   These transfers cover non-scoped results, stable references and views,
   and direct borrows and views traceable to a local owner. They also
   cover stable aggregate locals and aggregate literals whose members
