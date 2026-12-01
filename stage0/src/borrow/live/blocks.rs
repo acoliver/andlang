@@ -134,6 +134,7 @@ enum JumpResult<'b> {
 struct CleanupPath<'b> {
     scopes: Vec<&'b [Stmt]>,
     result: JumpResult<'b>,
+    operand: Option<&'b Expr>,
     jump: CleanupJump,
 }
 
@@ -532,8 +533,11 @@ impl Analyzer<'_> {
             JumpResult::Parts(parts) => {
                 self.seed_cleanup_jump(path.jump, live);
                 self.scan_result_and_cleanup(parts, path.scopes.iter().copied(), live);
+                // The operand runs before cleanup, so expose its witness
+                // only while scanning the statements that precede it.
+                let mut operand = path.operand;
                 for stmts in path.scopes.into_iter().rev() {
-                    self.scan_statements(stmts, true, None, live);
+                    self.scan_statements(stmts, true, operand.take(), live);
                 }
             }
             _ => self.scan_result_cfg(
@@ -812,7 +816,7 @@ impl Analyzer<'_> {
             return None;
         }
         let result = self.jump_result(operand, &scopes)?;
-        Some(CleanupPath { scopes, result, jump })
+        Some(CleanupPath { scopes, result, operand, jump })
     }
 
     fn cleanup_result<'b>(&self, value: Option<&'b Expr>) -> Option<Vec<ResultPart<'b>>> {

@@ -122,7 +122,9 @@ is not propagated before the expression. An `is` pattern test can
 likewise supply the span of its tested operand, or preserve a later read
 when the test falls through. A read in a straight-line `return`, `break`,
 or `std.process.exit` operand can supply a location before the jump,
-without carrying evidence from statements the jump bypasses. A panic
+without carrying evidence from statements the jump bypasses. On a direct
+jump with deferred cleanup, the operand can supply a location for
+preceding statements in its block, not for operations in cleanup. A panic
 message can also supply the first tracked read in its straight-line
 interpolation prefix.
 A straight-line `while` condition can likewise supply a location before
