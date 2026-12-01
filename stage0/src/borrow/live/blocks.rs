@@ -640,10 +640,25 @@ impl Analyzer<'_> {
                 self.scan_live_stmt(stmt, live);
             }
             if let Some((reads, span)) = evidence {
+                if let Stmt::Assign(place, _) | Stmt::CompoundAssign(place, _, _, _) = stmt {
+                    self.record_target_index_uses(place);
+                }
                 self.record_statement_uses(reads, span);
             }
         }
         self.pending_view_uses.truncate(use_depth);
+    }
+
+    fn record_target_index_uses(&mut self, place: &Place) {
+        // Backward order keeps the earliest read at the top of the stack:
+        // first the last index, then the earlier indices, then the RHS.
+        for projection in place.path.iter().rev() {
+            if let Proj::Index(index, _) = projection {
+                if let Some(reads) = self.linear_local_reads(index) {
+                    self.record_statement_uses(reads, index.loc.span);
+                }
+            }
+        }
     }
 
     fn linear_assignment_target(&self, place: &Place) -> bool {

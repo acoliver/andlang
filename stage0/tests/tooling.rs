@@ -457,3 +457,15 @@ fn json_locates_a_later_view_read_in_a_projected_assignment() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":281,"end":291,"line":11,"column":17}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
+
+#[test]
+fn json_locates_a_later_view_read_in_an_assignment_target_index() {
+    let path = "tests/compile_fail/own/live_view_later_assignment_index.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert!(text.contains(r#""operation":"assign","owner":"text""#), "{text}");
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":258,"end":272,"line":10,"column":11}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
