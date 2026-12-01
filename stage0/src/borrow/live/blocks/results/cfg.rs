@@ -401,7 +401,9 @@ impl Analyzer<'_> {
                 if !operand.is_none_or(normal) {
                     return None;
                 }
-                (cfg.result(self.cleanup_result(operand)?, &[stmts], dest), operand)
+                let result = self.jump_result(operand, &[stmts])?;
+                let witness = result_input(&result, operand);
+                (cfg.lower_result(result, &[stmts], dest), witness)
             }
         })
     }
