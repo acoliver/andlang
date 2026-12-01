@@ -2,7 +2,7 @@
 
 This is a partial execution of the [paired repair pilot](../llm.md), not a
 baseline or a comparison result for the full corpus. All 50 case pairs passed
-preflight and were frozen; ten pairs completed and thirty were excluded.
+preflight and were frozen; ten pairs completed and thirty-one were excluded.
 
 - Corpus revision: `4485da51f91ba914ac72c803cf4516bc0c343410`
 - Frozen `trial.json` SHA-256: `25fcdcd164f1dfaaf0b8b7e789da0761f0f5f72546ee842b0a2e3007738fad91`
@@ -58,9 +58,10 @@ preflight and were frozen; ten pairs completed and thirty were excluded.
 | `out-of-range-tuple-field` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `boolean-last-array-index` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `insufficient-bound-for-generic-cmp` | Fail, not scored, not scored | Fail, not scored, not scored |
+| `wrong-type-for-generic-default` | Fail, not scored, not scored | Fail, not scored, not scored |
 
 Responses were reviewed before scoring, and no code was extracted from prose
-or Markdown. All 144 scored responses failed the compiler check; none reached
+or Markdown. All 146 scored responses failed the compiler check; none reached
 the behavior check. On `unknown-print-function`, the JSON arm summarized
 the language reference, while the short-text arm returned explanatory prose
 with a fenced repair. For `wrong-exit-status-type`, all six replies had
@@ -199,7 +200,11 @@ For `insufficient-bound-for-generic-cmp`, the round-two JSON input reached
 9,165 tokens, exceeding the 8,192-token context limit. Neither second-round
 reply was generated or scored, so the pair was excluded from both arms.
 
-The remaining 10 pairs are unrun, so no full-corpus summary was generated.
+For `wrong-type-for-generic-default`, the round-two JSON input reached 8,262
+tokens, exceeding the 8,192-token context limit. Neither second-round
+reply was generated or scored, so the pair was excluded from both arms.
+
+The remaining 9 pairs are unrun, so no full-corpus summary was generated.
 
 The local archive under `.llxprt/repair-trial-25fcdcd1/` holds the frozen
 prompt exports, settings, responses, feedback streams, scorer statuses, and
