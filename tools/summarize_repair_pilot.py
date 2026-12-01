@@ -4,10 +4,11 @@
 import argparse
 import hashlib
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
-from check_repair_pilot import DIAGNOSTICS_SEPARATOR, MANIFEST
+from check_repair_pilot import DIAGNOSTICS_SEPARATOR, MANIFEST, PROGRAM_NAME
 
 MAX_ROUNDS = 3
 
@@ -58,7 +59,33 @@ def read_trial(path):
     ):
         if json_context != short_context or json_diag == short_diag:
             raise ValueError(f"{path}: {case}: prompt arms must share context and differ in compiler diagnostics")
+        validate_diagnostic_pair(json_diag, short_diag, f"{path}: {case}")
     return trial, hashlib.sha256(data).hexdigest()
+
+
+def validate_diagnostic_pair(json_diag, short_diag, label):
+    try:
+        rows = [json.loads(line) for line in json_diag.split("\n") if line.strip()]
+    except ValueError as exc:
+        raise ValueError(f"{label}: expected JSON Lines compiler diagnostics in the JSON arm") from exc
+    if any(not isinstance(row, dict) or row.get("version") != 1 for row in rows):
+        raise ValueError(f"{label}: expected version 1 compiler diagnostics in the JSON arm")
+    errors = [row for row in rows if row.get("severity") == "error"]
+    if len(errors) != 1:
+        raise ValueError(f"{label}: expected one compiler error in the JSON arm")
+    error = errors[0]
+    span = error.get("span")
+    code = error.get("code")
+    if (
+        error.get("path") != PROGRAM_NAME or not isinstance(span, dict)
+        or any(type(span.get(key)) is not int or span[key] < 1 for key in ("line", "column"))
+        or not isinstance(code, str) or not re.fullmatch(r"E[0-9]{4}", code)
+    ):
+        raise ValueError(f"{label}: expected a valid JSON seed error code and location")
+    prefix = f"{PROGRAM_NAME}:{span['line']}:{span['column']}: error[{code}]: "
+    short_errors = [line for line in short_diag.splitlines() if ": error[" in line]
+    if len(short_errors) != 1 or not short_errors[0].startswith(prefix):
+        raise ValueError(f"{label}: expected the same seed error code and location in the short arm")
 
 
 def first_pass_from_attempts(attempts):

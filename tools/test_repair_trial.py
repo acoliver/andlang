@@ -126,9 +126,16 @@ class FrozenTrialTests(unittest.TestCase):
         self.compiler.write_bytes(b"not an executable")
         self.case_ids = ["unknown-print-function", "wrong-call-argument-type"]
         self.prompts = {arm: self.root / f"{arm}-prompts.jsonl" for arm in ("json", "short")}
+        self.seed_diagnostics = {
+            "json": json.dumps({
+                "version": 1, "severity": "error", "code": "E0601", "path": "main.and",
+                "span": {"line": 2, "column": 3}, "message": "fixture error",
+            }) + "\n",
+            "short": "main.and:2:3: error[E0601]: fixture error\n",
+        }
         for arm, path in self.prompts.items():
             write_jsonl(path, (
-                {"id": case, "prompt": f"Repair {case}{pilot.DIAGNOSTICS_SEPARATOR}{arm}\n"}
+                {"id": case, "prompt": f"Repair {case}{pilot.DIAGNOSTICS_SEPARATOR}{self.seed_diagnostics[arm]}"}
                 for case in self.case_ids
             ))
         self.record = {
@@ -289,7 +296,7 @@ class FrozenTrialTests(unittest.TestCase):
             ("No diagnostic section", b"expected context and compiler diagnostics"),
             (f"Repair changed task{pilot.DIAGNOSTICS_SEPARATOR}short\n",
              b"prompt arms must share context and differ in compiler diagnostics"),
-            (f"Repair {self.case_ids[0]}{pilot.DIAGNOSTICS_SEPARATOR}json\n",
+            (f"Repair {self.case_ids[0]}{pilot.DIAGNOSTICS_SEPARATOR}{self.seed_diagnostics['json']}",
              b"prompt arms must share context and differ in compiler diagnostics"),
         ]:
             with self.subTest(prompt=prompt):
@@ -301,6 +308,25 @@ class FrozenTrialTests(unittest.TestCase):
                 result = self.summarize()
                 self.assert_tooling_error(result, message)
                 self.assertIn(self.case_ids[0].encode(), result.stderr)
+
+    def test_summary_rejects_swapped_or_mismatched_seed_diagnostics(self):
+        json_feedback, short_feedback = (self.seed_diagnostics[arm] for arm in ("json", "short"))
+        for diagnostics, message in [
+            ((short_feedback, json_feedback), b"expected JSON Lines compiler diagnostics in the JSON arm"),
+            ((json_feedback, short_feedback.replace("E0601", "E0401")), b"same seed error code and location"),
+            ((json_feedback, short_feedback.replace(":2:3:", ":2:4:")), b"same seed error code and location"),
+        ]:
+            with self.subTest(diagnostics=diagnostics):
+                for path, feedback in zip(self.prompts.values(), diagnostics, strict=True):
+                    write_jsonl(path, (
+                        {"id": case, "prompt": f"Repair {case}{pilot.DIAGNOSTICS_SEPARATOR}{feedback}"}
+                        for case in self.case_ids
+                    ))
+                    self.record["prompt_files_sha256"][path.name] = digest(path)
+                self.write_trial()
+                self.write_outcomes("json", (1, None))
+                self.write_outcomes("short", (2, 3))
+                self.assert_tooling_error(self.summarize(), message)
 
     def test_summary_requires_outcome_for_every_frozen_case(self):
         self.write_outcomes("short", (2,))
