@@ -1,6 +1,7 @@
-// spec: own.excl, stmt.assign, expr.index, expr.block
+// spec: own.excl, stmt.assign, expr.index, expr.block, expr.loop
 // since: v0.07
-// expect-error: E0603 at 9:12
+// expect-error: E0603 at 10:12
+// expect-error: E0603 at 19:12
 // no-other-diagnostics
 fn main() {
     var text = String.from("hello")
@@ -8,5 +9,17 @@ fn main() {
     const view = text.as_str()
     text = String.from("world")
     sizes[{ view.len() % 2 }] = { 1 }
+    println("{sizes[0]}")
+}
+
+fn looping_rhs(flag: bool) {
+    var text = String.from("hello")
+    var sizes = [0, 0]
+    const view = text.as_str()
+    text = String.from("world")
+    sizes[{ view.len() % 2 }] = {
+        while flag { println("waiting"); }
+        1
+    }
     println("{sizes[0]}")
 }

@@ -467,10 +467,16 @@ fn json_locates_a_later_view_read_in_an_assignment_target_index() {
     let out = cli(&["check", "--format=json", path]);
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
-    assert!(text.contains(r#""operation":"assign","owner":"text""#), "{text}");
-    assert!(text.contains(r#""binding":"view""#), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":272,"end":286,"line":10,"column":13}}"#);
-    assert!(text.contains(&later_use), "{text}");
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for line in &lines {
+        assert!(line.contains(r#""code":"E0603""#), "{line}");
+        assert!(line.contains(r#""operation":"assign","owner":"text""#), "{line}");
+        assert!(line.contains(r#""binding":"view""#), "{line}");
+    }
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":316,"end":330,"line":11,"column":13}}"#);
+    assert!(lines[0].contains(&later_use), "{}", lines[0]);
+    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
 
 #[test]
