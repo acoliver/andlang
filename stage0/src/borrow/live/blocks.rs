@@ -664,12 +664,25 @@ impl Analyzer<'_> {
         let input = match &expr.kind {
             ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
             ExprKind::Match { scrutinee, .. } => scrutinee,
+            ExprKind::For { start, end, .. } => {
+                self.record_range_input_uses(start, end);
+                return;
+            }
             _ => return,
         };
         // The input is evaluated before any arm, guard, or loop body.
         if let Some(reads) = self.linear_local_reads(input) {
             self.record_statement_uses(reads, input.loc.span);
         }
+    }
+
+    fn record_range_input_uses(&mut self, start: &Expr, end: &Expr) {
+        let Some(start_reads) = self.linear_local_reads(start) else { return };
+        // Record in reverse evaluation order so the start wins when both read the view.
+        if let Some(end_reads) = self.linear_local_reads(end) {
+            self.record_statement_uses(end_reads, end.loc.span);
+        }
+        self.record_statement_uses(start_reads, start.loc.span);
     }
 
     fn record_target_index_uses(&mut self, place: &Place) {
