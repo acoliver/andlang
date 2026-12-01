@@ -635,7 +635,7 @@ impl Analyzer<'_> {
             };
             let joins_normally = self.report
                 && self.pending_view_uses.len() > use_depth
-                && matches!(stmt, Stmt::Expr(expr)
+                && matches!(stmt, Stmt::Expr(expr) | Stmt::Let(_, Some(expr))
                     if matches!(expr.kind, ExprKind::If(..) | ExprKind::Match { .. }) && normal(expr));
             if evidence.is_none() && !joins_normally {
                 // Only discard this block's evidence. A fallthrough join
@@ -651,7 +651,7 @@ impl Analyzer<'_> {
                     self.record_place_index_uses(place);
                 }
                 self.record_statement_uses(reads, span);
-            } else if let Stmt::Expr(expr) = stmt {
+            } else if let Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) = stmt {
                 if self.report {
                     self.record_control_input_uses(expr);
                 }

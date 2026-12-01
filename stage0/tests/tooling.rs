@@ -588,3 +588,21 @@ fn json_locates_the_source_place_of_an_element_iterator() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":221,"end":228,"line":9,"column":17}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
+
+#[test]
+fn json_locates_later_reads_through_conditional_initializers() {
+    let path = "tests/compile_fail/own/live_view_conditional_initializer.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    for (line, (start, end, row, column)) in lines.iter().zip([(394, 415, 14, 5), (547, 557, 21, 21)]) {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+        );
+        assert!(line.contains(&later_use), "{line}");
+    }
+    assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
+}
