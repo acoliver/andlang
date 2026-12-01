@@ -394,5 +394,15 @@
     "error": {"code": "E0703", "span": {"start": 452, "end": 455, "line": 17, "column": 44}},
     "stdout": "7\nfirst power of 2 above 1000: 1024\nunit loop ran 3 times\n",
     "exit": 0
+  },
+  {
+    "id": "out-of-range-tuple-field",
+    "requirement": "Print the four fields of t in order, ending with its boolean field. Preserve the tuple and the remaining examples and output.",
+    "source": "tests/run/tuple/tuples.and",
+    "original": "{t.3}",
+    "seed": "{t.4}",
+    "error": {"code": "E0403", "span": {"start": 445, "end": 446, "line": 20, "column": 35}},
+    "stdout": "1 2.5 three true\n3 2\nfalse hi\n1 3 5 4\n11 22\n4 8\n250 -127\n",
+    "exit": 0
   }
 ]
