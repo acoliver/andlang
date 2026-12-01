@@ -152,7 +152,7 @@ impl Analyzer<'_> {
         match &input.kind {
             ExprKind::Field(..) if scalar(input.ty) => match place_of(input) {
                 Some(place) => {
-                    self.storage_root(&place, false).is_some()
+                    (self.storage_root(&place, false).is_some() || self.owned_projection(&place))
                         && self.collect_ordered_input_uses(place_indices(&place), uses)
                 }
                 None => self.collect_entry_input_uses(field_base(input), uses),
