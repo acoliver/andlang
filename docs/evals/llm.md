@@ -144,6 +144,11 @@ python3 tools/score_repair_pilot.py --stage0 target/debug/andlang \
   nonexhaustive-range-match candidate.and
 ```
 
+For a frozen trial, add `--trial trial/trial.json` to the scorer command.
+It verifies both archived prompt exports, case membership, and the hashes
+of the current corpus manifest and compiler binary before checking or
+running the candidate. A mismatch is a tooling error, not a failed repair.
+
 The scorer returns 0 only if the candidate passes both `check` and the
 behavior check, 1 for a failed check or behavior mismatch, and 2 for a
 usage error, I/O error, or timeout. It executes the candidate locally:

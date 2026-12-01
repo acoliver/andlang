@@ -2,6 +2,7 @@
 """Check and run one trusted candidate against the repair pilot's behavior oracle."""
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from check_repair_pilot import MANIFEST, PROGRAM_NAME, check_behavior, run_program
+from summarize_repair_pilot import read_trial
 
 
 def main():
@@ -18,14 +20,27 @@ def main():
         "--check-only", choices=("json", "short"),
         help="write compiler feedback to stdout without executing the candidate",
     )
+    parser.add_argument("--trial", type=Path, help="verify inputs against a frozen trial.json")
     parser.add_argument("case", help="case ID from the pilot manifest")
     parser.add_argument("candidate", type=Path, help="reviewed Andlang source to execute locally")
     args = parser.parse_args()
-    cases = {case["id"]: case for case in json.loads(MANIFEST.read_text(encoding="utf-8"))}
+    compiler = args.stage0.resolve()
+    try:
+        manifest = MANIFEST.read_bytes()
+        if args.trial is not None:
+            trial, _ = read_trial(args.trial)
+            if hashlib.sha256(manifest).hexdigest() != trial.get("manifest_sha256"):
+                raise ValueError("current corpus manifest does not match the frozen trial")
+            if args.case not in trial["case_ids"]:
+                raise ValueError(f"case is not in the frozen trial: {args.case}")
+            if hashlib.sha256(compiler.read_bytes()).hexdigest() != trial.get("compiler_sha256"):
+                raise ValueError("compiler binary does not match the frozen trial")
+        cases = {case["id"]: case for case in json.loads(manifest)}
+    except (OSError, ValueError) as exc:
+        parser.exit(2, f"{args.case}: could not validate scoring inputs: {exc}\n")
     if args.case not in cases:
         parser.error(f"unknown repair case: {args.case}")
 
-    compiler = args.stage0.resolve()
     try:
         source = args.candidate.read_bytes()
         with tempfile.TemporaryDirectory(prefix="andlang-repair-score-") as work:

@@ -34,7 +34,7 @@ def read_trial(path):
         rows = [json.loads(line) for line in prompts.splitlines()]
         if any(not isinstance(row, dict) for row in rows) or [row.get("id") for row in rows] != case_ids:
             raise ValueError(f"{prompt_file}: case IDs do not match the frozen trial")
-    return set(case_ids), hashlib.sha256(data).hexdigest()
+    return trial, hashlib.sha256(data).hexdigest()
 
 
 def read_outcomes(path, case_ids):
@@ -83,7 +83,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.trial is not None:
-            case_ids, trial_hash = read_trial(args.trial)
+            trial, trial_hash = read_trial(args.trial)
+            case_ids = set(trial["case_ids"])
         else:
             manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
             case_ids = {case["id"] for case in manifest}
