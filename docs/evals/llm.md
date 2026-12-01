@@ -168,12 +168,16 @@ outcome files.
 
 ```sh
 python3 tools/summarize_repair_pilot.py \
+  --trial trial/trial.json \
   --json-outcomes json-results.jsonl --short-outcomes short-results.jsonl
 ```
 
-The summary requires exactly one outcome per current manifest case in
-each arm. It reports cumulative success counts and the case IDs that
-passed in only one arm by each round. It does not execute candidates.
+With `--trial`, the summary verifies the two adjacent prompt files against
+the frozen hashes, uses the frozen case list, and records the SHA-256 of
+`trial.json`. Without it, the summary uses the current corpus manifest.
+Either mode requires exactly one outcome per case in each arm and reports
+cumulative success counts and the cases that passed in only one arm by each
+round. It does not execute candidates or verify which prompts a model saw.
 
 ## Targets
 

@@ -2,12 +2,39 @@
 """Compare recorded repair outcomes on the same pilot cases without running code."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
 from check_repair_pilot import MANIFEST
 
 MAX_ROUNDS = 3
+
+
+def read_trial(path):
+    data = path.read_bytes()
+    trial = json.loads(data)
+    if not isinstance(trial, dict) or trial.get("version") != 1 or trial.get("max_rounds") != MAX_ROUNDS:
+        raise ValueError(f"{path}: unsupported trial version or round budget")
+    case_ids = trial.get("case_ids")
+    if (
+        not isinstance(case_ids, list) or not case_ids
+        or any(not isinstance(case, str) or not case for case in case_ids)
+        or len(set(case_ids)) != len(case_ids)
+    ):
+        raise ValueError(f"{path}: trial must have nonempty, unique case IDs")
+    hashes = trial.get("prompt_files_sha256")
+    if not isinstance(hashes, dict) or hashes.keys() != {"json-prompts.jsonl", "short-prompts.jsonl"}:
+        raise ValueError(f"{path}: expected hashes for both prompt exports")
+    for name, digest in hashes.items():
+        prompt_file = path.parent / name
+        prompts = prompt_file.read_bytes()
+        if hashlib.sha256(prompts).hexdigest() != digest:
+            raise ValueError(f"{prompt_file}: does not match the frozen prompt hash")
+        rows = [json.loads(line) for line in prompts.splitlines()]
+        if any(not isinstance(row, dict) for row in rows) or [row.get("id") for row in rows] != case_ids:
+            raise ValueError(f"{prompt_file}: case IDs do not match the frozen trial")
+    return set(case_ids), hashlib.sha256(data).hexdigest()
 
 
 def read_outcomes(path, case_ids):
@@ -52,17 +79,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json-outcomes", type=Path, required=True)
     parser.add_argument("--short-outcomes", type=Path, required=True)
+    parser.add_argument("--trial", type=Path, help="frozen trial.json next to its prompt exports")
     args = parser.parse_args()
     try:
-        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-        case_ids = {case["id"] for case in manifest}
-        if not case_ids or len(case_ids) != len(manifest):
-            raise ValueError("repair manifest must have nonempty, unique case IDs")
+        if args.trial is not None:
+            case_ids, trial_hash = read_trial(args.trial)
+        else:
+            manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+            case_ids = {case["id"] for case in manifest}
+            if not case_ids or len(case_ids) != len(manifest):
+                raise ValueError("repair manifest must have nonempty, unique case IDs")
         structured = read_outcomes(args.json_outcomes, case_ids)
         short = read_outcomes(args.short_outcomes, case_ids)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
-    print(json.dumps(summarize(structured, short), indent=2))
+    summary = summarize(structured, short)
+    if args.trial is not None:
+        summary["trial_sha256"] = trial_hash
+    print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":
