@@ -107,6 +107,24 @@ class PrepareTrialTests(unittest.TestCase):
         paths.start()
         self.addCleanup(paths.stop)
 
+    def test_read_settings_rejects_duplicate_nested_keys(self):
+        settings = self.output.with_name("settings.json")
+        settings.write_text(
+            '{"provider":"test","model":"fixture","revision":"synthetic",'
+            '"sampling":{"temperature":0,"temperature":1}}', encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate settings key: 'temperature'"):
+            preparer.read_settings(settings)
+
+    def test_prepare_rejects_nonfinite_sampling_before_preflight(self):
+        for value in (float("nan"), float("inf"), -float("inf")):
+            with self.subTest(value=value), patch.object(preparer, "git_revision") as revision:
+                self.settings["sampling"]["temperature"] = value
+                with self.assertRaisesRegex(ValueError, "only finite numbers"):
+                    preparer.prepare(self.compiler, self.settings, self.output)
+                revision.assert_not_called()
+                self.assertFalse(self.output.exists())
+
     def test_prepare_freezes_matched_prompts_and_settings(self):
         with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
                 patch.object(preparer, "verify_case", return_value=self.sample) as verify:

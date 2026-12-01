@@ -164,7 +164,8 @@ in one directory. Commit any tracked changes first. Supply a non-secret
 JSON settings file with `provider`, `model`, `revision`, and a `sampling`
 object recording the actual decoding settings (such as temperature, top-p,
 seed, and output limit if supported). Do not substitute a model alias for
-an unknown revision.
+an unknown revision. Settings must use unique JSON object keys and finite
+numbers.
 
 ```sh
 python3 tools/prepare_repair_trial.py --stage0 target/debug/andlang \

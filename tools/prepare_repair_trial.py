@@ -12,8 +12,20 @@ from check_repair_pilot import MANIFEST, ROOT, repair_prompt, scoring_files_sha2
 from summarize_repair_pilot import MAX_ROUNDS
 
 
+def unique_settings_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate settings key: {key!r}")
+        result[key] = value
+    return result
+
+
 def read_settings(path):
-    settings = json.loads(path.read_bytes())
+    return validate_settings(json.loads(path.read_bytes(), object_pairs_hook=unique_settings_object))
+
+
+def validate_settings(settings):
     if not isinstance(settings, dict) or settings.keys() != {"provider", "model", "revision", "sampling"}:
         raise ValueError("settings must contain provider, model, revision, and sampling")
     for key in ("provider", "model", "revision"):
@@ -21,6 +33,10 @@ def read_settings(path):
             raise ValueError(f"settings.{key} must be a nonempty string")
     if not isinstance(settings["sampling"], dict) or not settings["sampling"]:
         raise ValueError("settings.sampling must record the actual decoding settings")
+    try:
+        json.dumps(settings, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("settings must be JSON-serializable and contain only finite numbers") from exc
     return settings
 
 
@@ -40,6 +56,7 @@ def sha256(data):
 
 
 def prepare(compiler, settings, output):
+    validate_settings(settings)
     revision = git_revision()
     manifest = MANIFEST.read_bytes()
     cases = json.loads(manifest)
