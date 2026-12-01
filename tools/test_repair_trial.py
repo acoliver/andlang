@@ -26,6 +26,21 @@ def write_jsonl(path, rows):
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
+class OracleRedactionTests(unittest.TestCase):
+    def test_redacts_only_oracle_headers_and_preserves_byte_offsets(self):
+        spec = b"// spec: items.fn\r\n"
+        stdout = "// stdout : café".encode("utf-8")
+        stderr = b"// stderr-contains: private"
+        body = b"\r\nfn main() {}\r\n// stdout: ordinary source comment\r\n"
+        original = spec + stdout + b"\r\n" + stderr + b"\r\n" + body
+        expected = spec + b" " * len(stdout) + b"\r\n" + b" " * len(stderr) + b"\r\n" + body
+        self.assertEqual(pilot.redact_behavior_headers(original), expected)
+
+    def test_ordinary_comment_ends_header(self):
+        source = b"// spec: items.fn\n// Ordinary comment\n// exit: 3\nfn main() {}\n"
+        self.assertEqual(pilot.redact_behavior_headers(source), source)
+
+
 class PrepareTrialTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

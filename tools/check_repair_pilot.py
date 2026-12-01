@@ -4,7 +4,6 @@
 import argparse
 import json
 import os
-import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -12,9 +11,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "docs/evals/repair-pilot.json"
 PROGRAM_NAME = "main.and"
-BEHAVIOR_DIRECTIVE = re.compile(
-    rb"^// (?:stdout(?:-file)?|stderr(?:-file)?|exit):[^\r\n]*", re.MULTILINE
-)
+ORACLE_HEADERS = {b"stdout", b"stdout-file", b"stderr", b"stderr-contains", b"exit"}
+OTHER_HEADERS = {b"spec", b"since", b"profile", b"args", b"expect-error", b"expect-warning", b"no-other-diagnostics"}
+
+
+def redact_behavior_headers(source):
+    # Follow the conformance reader: the first non-directive ends the header.
+    # Work in bytes so multibyte text and CRLF do not shift diagnostic spans.
+    offset = 0
+    redacted = bytearray(source)
+    for line in source.splitlines(keepends=True):
+        if not line.startswith(b"// "):
+            break
+        content = line.removesuffix(b"\n").removesuffix(b"\r")
+        key = content[3:].partition(b":")[0].strip()
+        if key in ORACLE_HEADERS:
+            redacted[offset:offset + len(content)] = b" " * len(content)
+        elif key not in OTHER_HEADERS:
+            break
+        offset += len(line)
+    return bytes(redacted)
 
 
 def run_program(compiler, directory, *args):
@@ -65,9 +81,7 @@ def verify_case(compiler, case, directory):
         raise ValueError(f"known-good check failed: {checked.stderr!r}")
     check_behavior(compiler, case, directory)
 
-    seeded_source = source.replace(original, seed, 1)
-    # Hide the test oracle without invalidating the pinned diagnostic offsets.
-    seeded_source = BEHAVIOR_DIRECTIVE.sub(lambda m: b" " * len(m[0]), seeded_source)
+    seeded_source = redact_behavior_headers(source.replace(original, seed, 1))
     program.write_bytes(seeded_source)
     broken = run_program(compiler, directory, "check", "--format=json")
     if broken.returncode != 1:

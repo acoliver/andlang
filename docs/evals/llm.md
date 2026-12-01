@@ -102,8 +102,9 @@ identical in both arms and included in rendered prompts; the expected
 stdout and process status remain private to the scorer.
 The compiler uses the relative filename `main.and` for both formats, so
 temporary directory names do not enter the inputs. Expected-output and
-exit-status comments are blanked without moving diagnostic offsets, and
-the export excludes the seed edits and expected behavior.
+exit-status directives in the conformance header are blanked without
+moving diagnostic offsets. The program body is not redacted, and the
+export excludes the seed edits and expected behavior.
 
 Add `--render-prompts` to a single-format export to prepare first-round
 model inputs:
