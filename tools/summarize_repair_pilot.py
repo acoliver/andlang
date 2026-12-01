@@ -10,7 +10,7 @@ from io import StringIO
 from pathlib import Path
 
 from check_repair_pilot import (
-    DIAGNOSTICS_SEPARATOR, MANIFEST, is_source_diagnostic, load_cases, load_unambiguous_json,
+    DIAGNOSTICS_SEPARATOR, MANIFEST, load_cases, load_unambiguous_json, read_source_diagnostics,
     render_short_diagnostics, validate_settings,
 )
 
@@ -125,11 +125,9 @@ def read_trial_archive(path):
 
 def validate_diagnostic_pair(json_diag, short_diag, label):
     try:
-        rows = [load_unambiguous_json(line) for line in json_diag.split("\n") if line.strip()]
+        rows = read_source_diagnostics(json_diag.encode("utf-8"), "archived seed check")
     except ValueError as exc:
-        raise ValueError(f"{label}: expected JSON Lines compiler diagnostics in the JSON arm") from exc
-    if not all(is_source_diagnostic(row) for row in rows):
-        raise ValueError(f"{label}: expected valid version 1 JSON source diagnostics")
+        raise ValueError(f"{label}: expected JSON Lines compiler diagnostics in the JSON arm: {exc}") from exc
     errors = [row for row in rows if row.get("severity") == "error"]
     if len(errors) != 1:
         raise ValueError(f"{label}: expected one compiler error in the JSON arm")

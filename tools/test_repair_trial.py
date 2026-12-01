@@ -837,6 +837,7 @@ class FrozenTrialTests(unittest.TestCase):
         }) + "\n"
         for diagnostics, message in [
             ((short_feedback, json_feedback), b"expected JSON Lines compiler diagnostics in the JSON arm"),
+            ((json_feedback + "\n", short_feedback), b"expected JSON Lines compiler diagnostics in the JSON arm"),
             ((json_feedback, short_feedback.replace("E0601", "E0401")), b"short arm does not match the rendered JSON seed diagnostics"),
             ((json_feedback, short_feedback.replace(":2:3:", ":2:4:")), b"short arm does not match the rendered JSON seed diagnostics"),
             ((json_feedback, short_feedback.replace("with details", "different advice")),
