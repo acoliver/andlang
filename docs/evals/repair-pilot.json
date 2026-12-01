@@ -364,5 +364,15 @@
     "error": {"code": "E0611", "span": {"start": 371, "end": 375, "line": 10, "column": 5}},
     "stdout": "hits 10 name main label main\nxs 1 20 3\ntemporary kept alive 20\nlonger apple\ntoken hello at 0\nwindow all sum 24\nwindow hello sum 23\n",
     "exit": 0
+  },
+  {
+    "id": "wrong-result-unwrap-or-fallback-type",
+    "requirement": "Keep the Result fallback as an owned Item with id 4, constructed through item so its construction is observable. Preserve receiver evaluation, drop order, and the Option example.",
+    "source": "tests/run/option/unwrap_or_order.and",
+    "original": "r.unwrap_or(item(4))",
+    "seed": "r.unwrap_or(4)",
+    "error": {"code": "E0401", "span": {"start": 636, "end": 637, "line": 18, "column": 27}},
+    "stdout": "make 1\nmake 2\ndrop 2\noption 1\nmake 3\nmake 4\ndrop 3\nresult 4\ndrop 4\ndrop 1\n",
+    "exit": 0
   }
 ]
