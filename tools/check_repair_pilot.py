@@ -344,6 +344,9 @@ def verify_case(compiler, case, directory):
     if short_diagnostics != render_short_diagnostics(diagnostics):
         raise ValueError("short arm does not match the rendered JSON seed diagnostics")
 
+    if (root / relative_path).resolve() != fixture_path or fixture_path.read_bytes() != source:
+        raise ValueError("source fixture changed during preflight")
+
     return {
         "id": case["id"],
         "filename": PROGRAM_NAME,

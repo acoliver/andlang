@@ -147,6 +147,35 @@ class SeedPreflightTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid JSON source diagnostic"):
                     pilot.verify_case("fixture-compiler", case, root / "preflight")
 
+    def test_preflight_rejects_fixture_drift_after_diagnostic_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = root / "fixture.and"
+            fixture.write_bytes(b"original")
+            span = {"start": 0, "end": 1, "line": 1, "column": 1}
+            case = {"id": "fixture", "source": fixture.name, "original": "original", "seed": "broken",
+                    "exit": 0, "stdout": "", "error": {"code": "E0601", "span": span}}
+            diagnostic = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
+                          "span": span, "message": "fixture error"}
+
+            def short_check():
+                fixture.write_bytes(b"changed")
+                return subprocess.CompletedProcess([], 1, stderr=b"main.and:1:1: error[E0601]: fixture error\n")
+
+            results = iter((subprocess.CompletedProcess([], 0),
+                            subprocess.CompletedProcess([], 1, stderr=json.dumps(diagnostic).encode() + b"\n")))
+
+            def run_program(_compiler, _directory, *args):
+                return short_check() if "--error-format=short" in args else next(results)
+
+            with (
+                patch.object(pilot, "ROOT", root),
+                patch.object(pilot, "run_program", side_effect=run_program),
+                patch.object(pilot, "run_behavior"),
+            ):
+                with self.assertRaisesRegex(ValueError, "source fixture changed during preflight"):
+                    pilot.verify_case("fixture-compiler", case, root / "preflight")
+
     def test_seed_preflight_rejects_extra_short_feedback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
