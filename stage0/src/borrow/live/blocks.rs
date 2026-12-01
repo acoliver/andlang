@@ -678,7 +678,7 @@ impl Analyzer<'_> {
 
     fn record_control_input_uses(&mut self, expr: &Expr) {
         let mut uses = Vec::new();
-        self.collect_statement_entry_uses(expr, &mut uses);
+        self.collect_entry_input_uses(expr, &mut uses);
         self.record_prefix_uses(uses);
     }
 

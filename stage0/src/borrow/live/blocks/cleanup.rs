@@ -37,14 +37,14 @@ impl Analyzer<'_> {
     fn collect_block_entry_uses(&self, block: &Block, uses: &mut Vec<(LiveSet, Span)>) -> bool {
         for input in self.block_witness_inputs(block) {
             let Some(expr) = input else { return false };
-            if !self.collect_statement_entry_uses(expr, uses) {
+            if !self.collect_entry_input_uses(expr, uses) {
                 return false;
             }
         }
         true
     }
 
-    pub(super) fn collect_statement_entry_uses(&self, expr: &Expr, uses: &mut Vec<(LiveSet, Span)>) -> bool {
+    pub(super) fn collect_entry_input_uses(&self, expr: &Expr, uses: &mut Vec<(LiveSet, Span)>) -> bool {
         // Record only the inputs evaluated before a loop can start iterating.
         let loop_input = match &expr.kind {
             ExprKind::For { start, end, .. } => {
@@ -66,7 +66,7 @@ impl Analyzer<'_> {
                 }
             },
             ExprKind::While(_, cond, _) => cond,
-            _ => return self.collect_entry_input_uses(expr, uses),
+            _ => return self.collect_non_loop_input_uses(expr, uses),
         };
         self.collect_test_input_uses(loop_input, uses);
         false
@@ -81,7 +81,7 @@ impl Analyzer<'_> {
         inputs.into_iter().all(|input| self.collect_entry_input_uses(input, uses))
     }
 
-    fn collect_entry_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) -> bool {
+    fn collect_non_loop_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) -> bool {
         if let ExprKind::Block(block) = &input.kind {
             return self.collect_block_entry_uses(block, uses);
         }

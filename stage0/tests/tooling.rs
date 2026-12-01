@@ -675,7 +675,11 @@ fn json_locates_reads_in_pattern_test_inputs_and_after_the_test() {
 #[test]
 fn json_locates_reads_in_terminator_operands() {
     let cases = [
-        ("live_view_terminator_input", 2, [(335, 345, 12, 14), (479, 497, 19, 24)].as_slice()),
+        (
+            "live_view_terminator_input",
+            3,
+            [(378, 388, 13, 14), (522, 540, 20, 24), (676, 690, 27, 18)].as_slice(),
+        ),
         ("live_view_unconditional_loop", 3, [(313, 323, 10, 40)].as_slice()),
     ];
     for (fixture, count, spans) in cases {
