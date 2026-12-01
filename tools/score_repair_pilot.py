@@ -12,7 +12,7 @@ from pathlib import Path
 from check_repair_pilot import (
     MANIFEST,
     PROGRAM_NAME,
-    BehaviorBuildError,
+    BehaviorToolError,
     BehaviorMismatch,
     load_cases,
     prepare_behavior_oracle,
@@ -111,7 +111,7 @@ def main():
                     return 1
                 parser.exit(1, f"{args.case}: candidate check failed: {checked.stderr!r}\n")
             run_behavior(compiler, oracle, directory)
-    except (BehaviorBuildError, OSError, subprocess.TimeoutExpired) as exc:
+    except (BehaviorToolError, OSError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"{args.case}: could not score candidate: {exc}\n")
     except BehaviorMismatch as exc:
         if args.retry_feedback:

@@ -1168,6 +1168,23 @@ class BehaviorStderrTests(unittest.TestCase):
                     pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
                 run.assert_not_called()
 
+    def test_execution_rewrite_invalidates_matching_behavior(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            program = directory / pilot.PROGRAM_NAME
+            program.write_bytes(b"original")
+
+            def execute(*_, **__):
+                program.write_bytes(b"changed")
+                return subprocess.CompletedProcess([], 0, b"", b"")
+
+            with (
+                patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)),
+                patch.object(pilot.subprocess, "run", side_effect=execute),
+            ):
+                with self.assertRaisesRegex(pilot.BehaviorToolError, "source changed during behavior execution"):
+                    pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
+
     def test_stderr_requires_each_fragment_and_allows_source_frames(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

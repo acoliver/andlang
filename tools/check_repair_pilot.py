@@ -169,7 +169,11 @@ class BehaviorMismatch(ValueError):
     """A candidate ran but did not match the case oracle."""
 
 
-class BehaviorBuildError(ValueError):
+class BehaviorToolError(ValueError):
+    """The harness could not obtain a trustworthy behavior result."""
+
+
+class BehaviorBuildError(BehaviorToolError):
     """Stage0 could not produce an executable for the behavior check."""
 
 
@@ -215,6 +219,8 @@ def run_behavior(compiler, oracle, directory):
         result = subprocess.run([executable], cwd=directory, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired as exc:
         raise BehaviorMismatch("candidate exceeded the execution timeout") from exc
+    if program.is_symlink() or program.read_bytes() != source:
+        raise BehaviorToolError("candidate source changed during behavior execution")
     actual = (result.returncode, result.stdout)
     stderr_matches = (
         not result.stderr if stderr_fragments is None
