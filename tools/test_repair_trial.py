@@ -931,6 +931,13 @@ class FrozenTrialTests(unittest.TestCase):
                 self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
                                           b"unsupported trial version or round budget")
 
+    def test_show_prompt_rejects_lone_surrogate_in_frozen_case_id(self):
+        self.record["case_ids"] = ["\ud800", self.case_ids[1]]
+        self.write_trial()
+        self.prompts["json"].unlink()
+        self.assert_tooling_error(self.show_prompt("short", self.case_ids[1]),
+                                  b"trial case IDs must be valid UTF-8 text")
+
     def test_show_prompt_rejects_blank_case_ids(self):
         self.record["case_ids"] = [" \t"]
         self.write_trial()

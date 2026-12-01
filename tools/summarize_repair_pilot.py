@@ -62,6 +62,11 @@ def read_trial_archive(path):
         or len(set(case_ids)) != len(case_ids)
     ):
         raise ValueError(f"{path}: trial must have nonempty, unique case IDs")
+    for case in case_ids:
+        try:
+            case.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError(f"{path}: trial case IDs must be valid UTF-8 text") from exc
     codes = trial.get("seed_error_codes")
     if "seed_error_codes" in trial:
         if not isinstance(codes, dict) or codes.keys() != set(case_ids):
