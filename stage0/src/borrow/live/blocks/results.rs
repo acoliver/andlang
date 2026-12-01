@@ -76,7 +76,7 @@ impl Analyzer<'_> {
                 MatchArmTransfer::GuardExit(_)
                     | MatchArmTransfer::Body {
                         result: JumpResult::Parts(_) | JumpResult::Exit(_),
-                        guard_plan: GuardPlan::Plain,
+                        guard_plan: GuardPlan::Plain | GuardPlan::Conditional(_),
                     }
             )
         });
