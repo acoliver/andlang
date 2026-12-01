@@ -13,7 +13,7 @@ enum Op<'b> {
     Statements(&'b [Stmt]),
     Destination(CleanupJump),
     ResultUse(LiveSet),
-    Capture(ResultPart<'b>, Option<LiveUse>),
+    Capture(ResultPart<'b>, usize),
     Continuation,
 }
 
@@ -30,33 +30,15 @@ impl<'b> Cfg<'b> {
     }
 
     fn result(&mut self, parts: Vec<ResultPart<'b>>, scopes: &[&'b [Stmt]], dest: Node) -> Node {
-        let mut uses = LiveSet::new();
-        let parts: Vec<_> = parts
-            .into_iter()
-            .map(|part| {
-                let capture = match &part {
-                    ResultPart::Captured { owner, value, source, .. } => {
-                        let slot = self.next_capture;
-                        self.next_capture += 1;
-                        Some(LiveUse::CleanupResult {
-                            slot,
-                            owner: *owner,
-                            creation: source.unwrap_or(value).loc.span,
-                        })
-                    }
-                    ResultPart::Stable(id, _) => Some(LiveUse::Local(*id)),
-                    ResultPart::Plain(_) => None,
-                };
-                uses.extend(capture);
-                (part, capture)
-            })
-            .collect();
+        let slot = self.next_capture;
+        self.next_capture += parts.len();
+        let uses = parts.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)).collect();
         let mut next = self.node(Op::ResultUse(uses), [dest]);
         // Forward flow: evaluate the operand, then unwind inner scopes
         // first and run each scope's defers in reverse registration order.
         next = self.cleanup(scopes.iter().copied(), next);
-        for (part, capture) in parts.into_iter().rev() {
-            next = self.node(Op::Capture(part, capture), [next]);
+        for (i, part) in parts.into_iter().enumerate().rev() {
+            next = self.node(Op::Capture(part, slot + i), [next]);
         }
         next
     }
@@ -406,13 +388,7 @@ impl Analyzer<'_> {
             Op::Statements(stmts) => self.scan_statements(stmts, true, live),
             Op::Destination(jump) => self.seed_cleanup_jump(jump, live),
             Op::ResultUse(uses) => live.extend(uses),
-            Op::Capture(ResultPart::Captured { place, value, source, .. }, Some(loan)) => {
-                self.scan_captured_value(loan, &place, value, source, live);
-            }
-            Op::Capture(ResultPart::Plain(value) | ResultPart::Stable(_, value), _) => {
-                self.scan_live_result(value, live);
-            }
-            Op::Capture(..) => unreachable!("captured result has a loan"),
+            Op::Capture(part, slot) => self.scan_result_part(part, slot, live),
             Op::Continuation => live.extend(continuation.iter().copied()),
         }
     }

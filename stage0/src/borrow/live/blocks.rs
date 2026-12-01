@@ -108,6 +108,20 @@ enum ResultPart<'b> {
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
 }
 
+impl ResultPart<'_> {
+    fn cleanup_use(&self, slot: usize) -> Option<LiveUse> {
+        match self {
+            Self::Captured { owner, value, source, .. } => Some(LiveUse::CleanupResult {
+                slot,
+                owner: *owner,
+                creation: source.unwrap_or(value).loc.span,
+            }),
+            Self::Stable(id, _) => Some(LiveUse::Local(*id)),
+            Self::Plain(_) => None,
+        }
+    }
+}
+
 enum JumpResult<'b> {
     Exit(Box<JumpArm<'b>>),
     BorrowedSequence(Box<BorrowedSequence<'b>>),
@@ -546,18 +560,9 @@ impl Analyzer<'_> {
     ) {
         let slot = self.capture_slots;
         self.capture_slots += result.len();
-        let captured = |i, owner, value: &Expr, source: Option<&Expr>| LiveUse::CleanupResult {
-            slot: slot + i,
-            owner,
-            creation: source.unwrap_or(value).loc.span,
-        };
         // The complete result is live during cleanup. Each fresh borrow
         // stops contributing when we cross its own capture in the operand.
-        live.extend(result.iter().enumerate().filter_map(|(i, part)| match part {
-            ResultPart::Captured { owner, value, source, .. } => Some(captured(i, *owner, value, *source)),
-            ResultPart::Stable(id, _) => Some(LiveUse::Local(*id)),
-            ResultPart::Plain(_) => None,
-        }));
+        live.extend(result.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)));
         for stmts in scopes {
             self.scan_defers(stmts, live);
         }
@@ -565,14 +570,25 @@ impl Analyzer<'_> {
             if self.reported {
                 break;
             }
-            match part {
-                ResultPart::Captured { owner, place, value, source } => {
-                    self.scan_captured_value(captured(i, owner, value, source), &place, value, source, live);
-                }
-                ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
-            }
+            self.scan_result_part(part, slot + i, live);
         }
         self.capture_slots = slot;
+    }
+
+    fn scan_result_part(&mut self, part: ResultPart<'_>, slot: usize, live: &mut LiveSet) {
+        let usage = part.cleanup_use(slot);
+        match part {
+            ResultPart::Captured { place, value, source, .. } => {
+                self.scan_captured_value(
+                    usage.expect("captured result has a loan"),
+                    &place,
+                    value,
+                    source,
+                    live,
+                );
+            }
+            ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
+        }
     }
 
     fn scan_defers(&mut self, stmts: &[Stmt], live: &mut LiveSet) {
