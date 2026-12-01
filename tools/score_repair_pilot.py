@@ -26,6 +26,11 @@ from summarize_repair_pilot import read_trial
 def source_check_status(stderr, format_name):
     """Return the exit status supported by the transcript, or None if invalid."""
     if format_name == "short":
+        # Keep the original bytes for feedback, but reject text the model cannot decode.
+        try:
+            stderr.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
         if not stderr.strip():
             return 0
         path = re.escape(PROGRAM_NAME.encode("utf-8"))

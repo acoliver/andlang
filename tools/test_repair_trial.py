@@ -1143,6 +1143,14 @@ exit 1
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
                                  (0, (transcript + "\n").encode(), b""))
 
+    def test_retry_feedback_requires_utf8_short_diagnostics(self):
+        prefix = "main.and:1:1: error[E0305]: unknown name "
+        valid = self.score(f"printf '%s\\n' '{prefix}café' >&2\nexit 1\n", "--retry-feedback", "short")
+        self.assertEqual((valid.returncode, valid.stdout), (1, f"{prefix}café\n".encode("utf-8")))
+        invalid = self.score(f"printf '%s\\377\\n' '{prefix}' >&2\nexit 1\n", "--retry-feedback", "short")
+        self.assertEqual((invalid.returncode, invalid.stdout), (2, b""))
+        self.assertIn(b"without a source error transcript", invalid.stderr)
+
     def test_retry_feedback_requires_lf_between_json_records(self):
         row = {"version": 1, "severity": "error", "path": "main.and", "code": "E0305",
                "span": {"line": 1, "column": 1}, "message": "unknown name"}
