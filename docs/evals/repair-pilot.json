@@ -314,5 +314,15 @@
     "error": {"code": "E0813", "span": {"start": 1172, "end": 1191, "line": 45, "column": 9}},
     "stdout": "-1 negative\n0 zero\n5 digit\n25 tens\n50 tens\n75 tens\n100 limit\n101 big\n102 big\norigin\naxis\naxis\nfirst\nleft\nfourth\nnum zero\nnum digit\nnum\nadditive\nstrong op\nop\n(\n)\nend\nboth one none\nwrap on 5\n1 2\n",
     "exit": 0
+  },
+  {
+    "id": "lossy-enum-tag-cast",
+    "requirement": "Keep t as the full enum tag. Convert Small.B to an unsigned 8-bit value for u, wrapping the tag modulo 256. Leave the other conversions and output unchanged.",
+    "source": "tests/run/types/cast_forms.and",
+    "original": "Small.B as! u8",
+    "seed": "Small.B as u8",
+    "error": {"code": "E0420", "span": {"start": 469, "end": 482, "line": 14, "column": 15}},
+    "stdout": "16777216 7 2.5 300 44 1 44 97 A 1\n",
+    "exit": 0
   }
 ]
