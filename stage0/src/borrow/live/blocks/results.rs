@@ -67,22 +67,28 @@ impl Analyzer<'_> {
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
         let plan = self.jump_result(Some(test), scopes)?;
-        let JumpResult::Match { arms, .. } = &plan else { return None };
-        // Forwarded result plans can carry enclosing defers on fallthrough.
-        // A statement must leave those defers pending until the enclosing exit.
-        let supported = arms.iter().all(|arm| match &arm.transfer {
+        Self::statement_match_fallthrough_is_local(&plan).then_some(plan)
+    }
+
+    fn statement_match_fallthrough_is_local(plan: &JumpResult<'_>) -> bool {
+        let JumpResult::Match { arms, .. } = plan else { return false };
+        // An arm's forwarded result can carry enclosing defers. Keep those
+        // pending on fallthrough; only a jump may unwind the enclosing scopes.
+        arms.iter().all(|arm| match &arm.transfer {
             MatchArmTransfer::GuardExit(_) => true,
             MatchArmTransfer::Body { result: JumpResult::Parts(_) | JumpResult::Exit(_), guard_plan } => {
                 match guard_plan {
                     GuardPlan::Plain | GuardPlan::Conditional(_) => true,
-                    // The guard planner removes enclosing scopes from the
-                    // fallthrough plan, but not from nested result plans.
-                    GuardPlan::Block(plan) => matches!(*plan.result, JumpResult::Parts(_)),
+                    // The block guard already trimmed its enclosing scopes.
+                    // Its result must not reintroduce them on fallthrough.
+                    GuardPlan::Block(plan) => {
+                        matches!(*plan.result, JumpResult::Parts(_))
+                            || Self::statement_match_fallthrough_is_local(&plan.result)
+                    }
                 }
             }
             _ => false,
-        });
-        supported.then_some(plan)
+        })
     }
 
     fn match_jump_result<'b>(

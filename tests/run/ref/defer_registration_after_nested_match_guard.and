@@ -1,0 +1,30 @@
+// spec: own.excl, expr.if, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: early hello!\nguard\nouter\nguard\nhello\nhello!\nouter\n
+fn check(choose: bool, early: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("outer"); }
+    match choose {
+        true if {
+            defer { println("guard"); }
+            match early {
+                true => {
+                    text.push_str("!")
+                    println("early {text}")
+                    return
+                },
+                false => false,
+            }
+        } => (),
+        _ => (),
+    };
+    defer { println(text); }
+    defer { text.push_str("!"); }
+    defer { println(view); }
+}
+
+fn main() {
+    check(true, true)
+    check(true, false)
+}
