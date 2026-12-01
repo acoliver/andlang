@@ -1,5 +1,8 @@
 //! CLI and driver contracts independent of the conformance harness.
 
+#[path = "tooling/cleanup.rs"]
+mod cleanup;
+
 use stage0::{driver, source::SourceFile};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -902,94 +905,6 @@ fn json_locates_a_jump_sequence_operand_only_after_the_exit_check() {
     assert_eq!(lines.len(), 2, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
     let later_use = format!(r#""later_use":{{"path":"{path}","start":438,"end":448,"line":15,"column":16}}"#);
-    assert!(lines[0].contains(&later_use), "{}", lines[0]);
-    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
-}
-
-#[test]
-fn json_preserves_a_return_witness_across_defer_registration() {
-    let path = "tests/compile_fail/own/live_view_cfg_defer_registration.and";
-    let out = cli(&["check", "--format=json", path]);
-    assert_eq!(out.status.code(), Some(1));
-    let text = std::str::from_utf8(&out.stderr).unwrap();
-    assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.contains(r#""binding":"view""#), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":437,"end":447,"line":15,"column":16}}"#);
-    assert!(text.contains(&later_use), "{text}");
-}
-
-#[test]
-fn json_locates_a_read_in_the_next_defer_to_run() {
-    let path = "tests/compile_fail/own/live_view_defer_successor.and";
-    let out = cli(&["check", "--format=json", path]);
-    assert_eq!(out.status.code(), Some(1));
-    let text = std::str::from_utf8(&out.stderr).unwrap();
-    let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 3, "{text}");
-    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
-    for (line, (start, end, row, column)) in lines.iter().zip([(330, 343, 12, 13), (506, 519, 20, 17)]) {
-        let later_use = format!(
-            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
-        );
-        assert!(line.contains(&later_use), "{line}");
-    }
-    assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
-}
-
-#[test]
-fn json_locates_the_next_defer_across_cleanup_scopes() {
-    let path = "tests/compile_fail/own/live_view_defer_outer_successor.and";
-    let out = cli(&["check", "--format=json", path]);
-    assert_eq!(out.status.code(), Some(1));
-    let text = std::str::from_utf8(&out.stderr).unwrap();
-    let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
-    for (line, (start, end, row)) in lines.iter().zip([(298, 311, 11), (516, 529, 23)]) {
-        let later_use = format!(
-            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":13}}"#
-        );
-        assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
-    }
-}
-
-#[test]
-fn json_locates_the_first_read_in_a_defer_successor_prefix() {
-    let path = "tests/compile_fail/own/live_view_defer_successor_prefix.and";
-    let out = cli(&["check", "--format=json", path]);
-    assert_eq!(out.status.code(), Some(1));
-    let text = std::str::from_utf8(&out.stderr).unwrap();
-    let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
-    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":336,"end":359,"line":13,"column":9}}"#);
-    assert!(lines[0].contains(&later_use), "{}", lines[0]);
-    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
-}
-
-#[test]
-fn json_locates_a_straight_line_defer_initializer_read() {
-    let path = "tests/compile_fail/own/live_view_defer_initializer.and";
-    let out = cli(&["check", "--format=json", path]);
-    assert_eq!(out.status.code(), Some(1));
-    let text = std::str::from_utf8(&out.stderr).unwrap();
-    let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
-    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":346,"end":356,"line":13,"column":22}}"#);
-    assert!(lines[0].contains(&later_use), "{}", lines[0]);
-    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
-}
-
-#[test]
-fn json_locates_a_straight_line_defer_assignment_read() {
-    let path = "tests/compile_fail/own/live_view_defer_assignment.and";
-    let out = cli(&["check", "--format=json", path]);
-    assert_eq!(out.status.code(), Some(1));
-    let text = std::str::from_utf8(&out.stderr).unwrap();
-    let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
-    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":351,"end":361,"line":13,"column":17}}"#);
     assert!(lines[0].contains(&later_use), "{}", lines[0]);
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }

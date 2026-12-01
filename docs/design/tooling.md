@@ -139,7 +139,9 @@ These locations do not apply to cleanup or to sibling arms.
 During cleanup, a straight-line defer can point to the first tracked read
 in the next defer’s straight-line prefix on the same cleanup path, even
 across scopes. This includes straight-line local initializers and
-right-hand sides of simple or compound assignments to whole locals.
+assignments to whole locals, inline fields, and fixed-array elements with
+straight-line indices. For those assignments, the right-hand side
+precedes the target indices in evaluation order.
 Inner scopes unwind first, and each scope runs its defers in reverse
 registration order. The witness is omitted if the transfer is not tracked.
 A panic message can also supply the first tracked read in its

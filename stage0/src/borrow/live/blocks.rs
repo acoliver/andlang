@@ -611,12 +611,32 @@ impl Analyzer<'_> {
     fn record_cleanup_successor(&mut self, block: &Block, successor: Option<&Block>) {
         let Some(successor) = successor else { return };
         // Only a straight-line cleanup body can carry a witness from the next defer.
-        if !cleanup_inputs(block)
+        if !self
+            .cleanup_inputs(block)
             .all(|input| input.is_some_and(|expr| self.linear_local_reads(expr).is_some()))
         {
             return;
         }
-        self.record_linear_prefix_uses(cleanup_inputs(successor).map_while(|expr| expr));
+        let uses = self.linear_prefix_uses(self.cleanup_inputs(successor).map_while(|expr| expr));
+        self.record_prefix_uses(uses);
+    }
+
+    fn cleanup_inputs<'b>(&'b self, block: &'b Block) -> impl Iterator<Item = Option<&'b Expr>> + 'b {
+        block
+            .stmts
+            .iter()
+            .flat_map(|stmt| {
+                let (value, target) = self.statement_use_inputs(stmt);
+                // The RHS runs before the target indices and store.
+                let indices = target.into_iter().flat_map(|place| {
+                    place.path.iter().filter_map(|proj| match proj {
+                        Proj::Index(index, _) => Some(Some(index.as_ref())),
+                        _ => None,
+                    })
+                });
+                std::iter::once(value).chain(indices)
+            })
+            .chain(block.tail.as_deref().map(Some))
     }
 
     fn scan_statements(
@@ -735,13 +755,15 @@ impl Analyzer<'_> {
     fn record_panic_input_uses(&mut self, parts: &[crate::ir::FmtPart]) {
         // A non-linear operand may bypass later fields. Keep only the
         // straight-line prefix and prefer its first read in evaluation order.
-        self.record_linear_prefix_uses(parts.iter().filter_map(crate::ir::FmtPart::expr));
+        let uses = self.linear_prefix_uses(parts.iter().filter_map(crate::ir::FmtPart::expr));
+        self.record_prefix_uses(uses);
     }
 
-    fn record_linear_prefix_uses<'b>(&mut self, exprs: impl Iterator<Item = &'b Expr>) {
-        let prefix: Vec<_> = exprs
-            .map_while(|value| self.linear_local_reads(value).map(|reads| (reads, value.loc.span)))
-            .collect();
+    fn linear_prefix_uses<'b>(&self, exprs: impl Iterator<Item = &'b Expr>) -> Vec<(LiveSet, Span)> {
+        exprs.map_while(|value| self.linear_local_reads(value).map(|reads| (reads, value.loc.span))).collect()
+    }
+
+    fn record_prefix_uses(&mut self, prefix: Vec<(LiveSet, Span)>) {
         for (reads, span) in prefix.into_iter().rev() {
             self.record_statement_uses(reads, span);
         }
@@ -886,22 +908,6 @@ fn defers(stmts: &[Stmt]) -> impl Iterator<Item = &Block> {
         Stmt::Defer(block) => Some(block),
         _ => None,
     })
-}
-
-fn cleanup_inputs(block: &Block) -> impl Iterator<Item = Option<&Expr>> {
-    block
-        .stmts
-        .iter()
-        .map(|stmt| match stmt {
-            Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) => Some(expr),
-            Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
-                if matches!(place.root, Root::Local(_)) && place.path.is_empty() =>
-            {
-                Some(value)
-            }
-            _ => None,
-        })
-        .chain(block.tail.as_deref().map(Some))
 }
 
 fn cleanup_steps<'b>(

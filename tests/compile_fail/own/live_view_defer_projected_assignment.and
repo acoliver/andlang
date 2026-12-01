@@ -1,0 +1,32 @@
+// spec: own.excl, stmt.defer, stmt.assign
+// since: v0.07
+// expect-error: E0601 at 16:18
+// expect-error: E0601 at 29:22
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn index_read() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer {
+        var sizes: [usize; 2] = [0, 0]
+        sizes[view.len() % 2] = 1
+    }
+    defer {
+        grow(mut text)
+        var counts = [0, 0]
+        counts[0] += 1
+    }
+}
+
+fn rhs_first() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer {
+        var sizes: [usize; 2] = [0, 0]
+        sizes[view.len() % 2] += view.len()
+    }
+    defer { grow(mut text); }
+}
+
+fn main() {}
