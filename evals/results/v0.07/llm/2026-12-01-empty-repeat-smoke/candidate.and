@@ -1,0 +1,11 @@
+// spec: types.array, own.ref.return
+// since: v0.07
+// The element expression still runs, but the empty result holds no borrow.
+fn empty() -> [str; 0] {
+    const text = String.from("local")
+    [{ println(text); text.as_str() }; 0]
+}
+fn main() {
+    const xs = empty()
+    println("{xs.len()}")
+}
