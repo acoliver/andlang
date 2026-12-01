@@ -193,8 +193,9 @@ impl<'b> Cfg<'b> {
             CleanupArm::ForwardedResult(plan) => self.forwarded(plan, dest),
             CleanupArm::ConditionalResult { prefix, result } => {
                 let scopes: Vec<_> = scopes.iter().copied().chain([prefix]).collect();
+                let condition = result_condition(&result);
                 let next = self.lower_result(result, &scopes, dest);
-                self.node(Op::Statements(prefix, None), [next])
+                self.node(Op::Statements(prefix, condition), [next])
             }
             CleanupArm::ArmResult { block, result } => {
                 self.result_suffix(result, scopes, &block.stmts, block.tail.as_deref(), dest)
@@ -323,6 +324,13 @@ impl<'b> Cfg<'b> {
     }
 }
 
+fn result_condition<'b>(result: &JumpResult<'b>) -> Option<&'b Expr> {
+    match result {
+        JumpResult::Conditional { cond, .. } => Some(*cond),
+        _ => None,
+    }
+}
+
 impl Analyzer<'_> {
     pub(in crate::borrow::live::blocks) fn scan_result_cfg<'b>(
         &mut self,
@@ -333,10 +341,7 @@ impl Analyzer<'_> {
     ) {
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
-        let condition = match &result {
-            JumpResult::Conditional { cond, .. } => Some(*cond),
-            _ => None,
-        };
+        let condition = result_condition(&result);
         let entry = cfg.lower_result(result, scopes, dest);
         let entry =
             cfg.prepend_scopes([prefix].into_iter().filter(|stmts| !stmts.is_empty()), entry, condition);
@@ -377,10 +382,7 @@ impl Analyzer<'_> {
             }
             StatementEnd::BorrowedTail(tail) => {
                 let result = self.borrowed_tail(stmts, tail)?;
-                let witness = match &result {
-                    JumpResult::Conditional { cond, .. } => Some(*cond),
-                    _ => None,
-                };
+                let witness = result_condition(&result);
                 (cfg.lower_result(result, &[], dest), witness)
             }
             StatementEnd::Nested(path) => (cfg.jump(JumpArm::Direct { path, inherited: 1 }), None),
