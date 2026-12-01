@@ -103,6 +103,20 @@ class SeedPreflightTests(unittest.TestCase):
                     pilot.verify_case("fixture-compiler", {"error": error}, Path("unused"))
                 compiler.assert_not_called()
 
+    def test_seed_location_counts_unicode_columns_and_lf_rows(self):
+        source = "first\r\né🙂x\r\n".encode("utf-8")
+        start = source.index(b"x")
+        span = {"start": start, "end": start + 1, "line": 2, "column": 3}
+        pilot.validate_seed_location(span, source)
+        with self.assertRaisesRegex(ValueError, "expected 2:3"):
+            pilot.validate_seed_location({**span, "column": 7}, source)
+        for invalid in ({**span, "start": start - 1}, {**span, "start": 7, "end": 8}):
+            with self.subTest(span=invalid), self.assertRaisesRegex(ValueError, "UTF-8 character boundaries"):
+                pilot.validate_seed_location(invalid, source)
+        pilot.validate_seed_location(
+            {"start": len(source), "end": len(source), "line": 3, "column": 1}, source,
+        )
+
     def test_invalid_seed_source_stops_preflight_before_compiler_invocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

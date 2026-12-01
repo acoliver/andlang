@@ -165,6 +165,19 @@ def validate_seed_error(error):
     return error
 
 
+def validate_seed_location(span, source):
+    start, end = span["start"], span["end"]
+    if end > len(source):
+        raise ValueError("seed error byte span exceeds the seeded source length")
+    if any(offset < len(source) and (source[offset] & 0xC0) == 0x80 for offset in (start, end)):
+        raise ValueError("seed error byte span must start and end at UTF-8 character boundaries")
+    line_start = source.rfind(b"\n", 0, start) + 1
+    location = (source.count(b"\n", 0, start) + 1, len(source[line_start:start].decode("utf-8")) + 1)
+    if location != (span["line"], span["column"]):
+        line, column = location
+        raise ValueError(f"seed error line and column do not match its byte offset; expected {line}:{column}")
+
+
 def verify_case(compiler, case, directory):
     expected_error = validate_seed_error(case.get("error"))
     source_path = case.get("source")
@@ -179,8 +192,8 @@ def verify_case(compiler, case, directory):
     if original == seed or source.count(original) != 1:
         raise ValueError("seed must replace exactly one occurrence with different bytes")
     seeded_source = redact_behavior_headers(source.replace(original, seed, 1))
-    if expected_error["span"]["end"] > len(seeded_source):
-        raise ValueError("seed error byte span exceeds the seeded source length")
+    prompt_source = seeded_source.decode("utf-8")
+    validate_seed_location(expected_error["span"], seeded_source)
     directory.mkdir()
     program = directory / PROGRAM_NAME
 
@@ -222,7 +235,7 @@ def verify_case(compiler, case, directory):
         "id": case["id"],
         "filename": PROGRAM_NAME,
         **({"requirement": case["requirement"]} if "requirement" in case else {}),
-        "source": seeded_source.decode("utf-8"),
+        "source": prompt_source,
         "diagnostics": {
             "json": broken.stderr.decode("utf-8"),
             "short": short_diagnostics,
