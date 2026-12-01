@@ -137,6 +137,26 @@ class SeedPreflightTests(unittest.TestCase):
                     compiler.assert_not_called()
                     self.assertFalse(directory.exists())
 
+    def test_invalid_borrow_pins_fail_before_compiler_invocation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_text("original", encoding="utf-8")
+            span = {"start": 0, "end": 2, "line": 1, "column": 1}
+            case = {"source": "fixture.and", "original": "original", "seed": "éx",
+                    "error": {"code": "E0601", "span": span}}
+            with patch.object(pilot, "ROOT", root), patch.object(pilot, "run_program") as compiler:
+                for borrow, message in (
+                    ([], "borrow pins must be an object"),
+                    ({"creation": {}}, "borrow creation: must pin a valid byte span"),
+                    ({"later_use": {**span, "start": 1}}, "borrow later_use:.*UTF-8 character boundaries"),
+                    ({"creation": {**span, "column": 2}}, "borrow creation:.*expected 1:1"),
+                    ({"later_use": {**span, "end": 4}}, "borrow later_use:.*exceeds the seeded source length"),
+                ):
+                    with self.subTest(borrow=borrow), self.assertRaisesRegex(ValueError, message):
+                        pilot.verify_case("fixture-compiler", {**case, "borrow": borrow}, root / "preflight")
+                compiler.assert_not_called()
+                self.assertFalse((root / "preflight").exists())
+
 
 class PrepareTrialTests(unittest.TestCase):
     def setUp(self):

@@ -155,14 +155,18 @@ def validate_seed_error(error):
     span = error.get("span") if isinstance(error, dict) else None
     if not isinstance(code, str) or not re.fullmatch(r"E[0-9]{4}", code):
         raise ValueError("seed error must pin an error code")
-    if (
-        not isinstance(span, dict) or span.keys() != {"start", "end", "line", "column"}
-        or any(type(value) is not int for value in span.values())
-        or not 0 <= span["start"] <= span["end"]
-        or span["line"] < 1 or span["column"] < 1
-    ):
+    if not valid_pinned_span(span):
         raise ValueError("seed error must pin a valid byte span, line, and column")
     return error
+
+
+def valid_pinned_span(span):
+    return (
+        isinstance(span, dict) and span.keys() == {"start", "end", "line", "column"}
+        and all(type(value) is int for value in span.values())
+        and 0 <= span["start"] <= span["end"]
+        and span["line"] >= 1 and span["column"] >= 1
+    )
 
 
 def validate_seed_location(span, source):
@@ -194,6 +198,18 @@ def verify_case(compiler, case, directory):
     seeded_source = redact_behavior_headers(source.replace(original, seed, 1))
     prompt_source = seeded_source.decode("utf-8")
     validate_seed_location(expected_error["span"], seeded_source)
+    borrow_pins = case.get("borrow", {})
+    if not isinstance(borrow_pins, dict):
+        raise ValueError("borrow pins must be an object")
+    for key in ("creation", "later_use"):
+        if key in borrow_pins:
+            span = borrow_pins[key]
+            if not valid_pinned_span(span):
+                raise ValueError(f"borrow {key}: must pin a valid byte span, line, and column")
+            try:
+                validate_seed_location(span, seeded_source)
+            except ValueError as exc:
+                raise ValueError(f"borrow {key}: {exc}") from exc
     directory.mkdir()
     program = directory / PROGRAM_NAME
 
@@ -216,8 +232,10 @@ def verify_case(compiler, case, directory):
     if errors[0].get("version") != 1 or errors[0].get("path") != PROGRAM_NAME:
         raise ValueError(f"unexpected diagnostic version or source path: {errors[0]!r}")
 
-    borrow = errors[0].get("borrow") or {}
-    for key, expected_value in case.get("borrow", {}).items():
+    borrow = errors[0].get("borrow")
+    if borrow_pins and not isinstance(borrow, dict):
+        raise ValueError("seed diagnostic must contain a borrow object")
+    for key, expected_value in borrow_pins.items():
         if key in ("creation", "later_use"):
             expected_value = {"path": PROGRAM_NAME, **expected_value}
         actual_value = borrow.get(key)
