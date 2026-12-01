@@ -633,7 +633,7 @@ impl Analyzer<'_> {
             let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
             let evidence =
                 expr.and_then(|expr| self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span)));
-            let preserves_witness = self.pending_view_uses.len() > use_depth
+            let preserves_witness = (self.pending_view_uses.len() > use_depth || target.is_some())
                 && expr.is_some_and(|expr| match &expr.kind {
                     ExprKind::Block(block) => self.block_preserves_witness(block),
                     _ => test_falls_through(expr),
@@ -645,10 +645,11 @@ impl Analyzer<'_> {
                 self.pending_view_uses.truncate(use_depth);
             }
             self.scan_live_stmt(stmt, live);
+            if let Some(place) = target.filter(|_| evidence.is_some() || preserves_witness) {
+                // Push the target reads first so RHS reads take precedence.
+                self.record_place_index_uses(place);
+            }
             if let Some((reads, span)) = evidence {
-                if let Some(place) = target {
-                    self.record_place_index_uses(place);
-                }
                 self.record_statement_uses(reads, span);
             } else if let Some(expr) = expr {
                 self.record_control_input_uses(expr);
