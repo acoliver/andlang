@@ -631,12 +631,14 @@ impl Analyzer<'_> {
                 }
                 _ => None,
             };
-            let joins_normally = matches!(stmt, Stmt::Expr(expr)
-                if matches!(expr.kind, ExprKind::If(..)) && normal(expr));
+            let joins_normally = self.report
+                && self.pending_view_uses.len() > use_depth
+                && matches!(stmt, Stmt::Expr(expr)
+                    if matches!(expr.kind, ExprKind::If(..) | ExprKind::Match { .. }) && normal(expr));
             if evidence.is_none() && !joins_normally {
-                // Only discard this block's evidence. A falling-through
-                // if keeps the common continuation, but contributes no
-                // branch-specific reads to the evidence before the if.
+                // Only discard this block's evidence. A fallthrough join
+                // keeps the common continuation without propagating
+                // arm-specific reads before the branch.
                 self.pending_view_uses.truncate(use_depth);
             }
             if !skip_defers || !matches!(stmt, Stmt::Defer(_)) {

@@ -1,0 +1,31 @@
+// spec: own.excl, expr.match, expr.jump
+// since: v0.07
+// expect-error: E0601 at 11:14
+// expect-error: E0601 at 23:14
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn common_read(n: i32) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    grow(mut text)
+    match n {
+        x if x > 0 => println("positive"),
+        _ => println("other"),
+    }
+    println(view)
+}
+
+fn bypassed_read(n: i32) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    println("start")
+    grow(mut text)
+    match n {
+        0 if (return) => println("unreachable"),
+        _ => println("other"),
+    }
+    println(view)
+}
+
+fn main() {}

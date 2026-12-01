@@ -110,9 +110,10 @@ tracked read in a later statement of those kinds or the block tail.
 Assignment targets can include inline fields and fixed-array elements
 with straight-line indices. The location points to the right-hand side
 or to the target index that reads the view, in evaluation order. A read
-after an `if` statement can also be reported before the `if` when neither
-branch can jump past the read. Reads specific to one branch are not
-propagated before the `if`. Other control-flow boundaries still stop this evidence.
+after an `if` or `match` statement can also be reported before the
+statement when no branch, guard, or operand can jump past the read.
+Arm-specific reads are not propagated before the statement. Other
+control-flow boundaries still stop this evidence.
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. Locations without
 tracked evidence are omitted; names are not unique symbol identifiers.
