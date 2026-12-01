@@ -99,10 +99,24 @@ def verify_case(compiler, case, directory):
     }
 
 
+def repair_prompt(spec, filename, source, diagnostics):
+    return (
+        "Repair the Andlang program below using the language reference and compiler diagnostics. "
+        "Preserve the intended behavior. Return only the complete corrected source, "
+        "without Markdown fences or explanations.\n\n"
+        f"Language reference:\n{spec}\n\n"
+        f"Source ({filename}):\n{source}\n"
+        f"Compiler diagnostics:\n{diagnostics}"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage0", type=Path, required=True, help="built andlang executable")
     parser.add_argument("--emit-inputs", type=Path, help="write validated diagnostic pairs to a new JSONL file")
+    parser.add_argument(
+        "--render-prompts", action="store_true", help="export first-round prompts for a single arm",
+    )
     parser.add_argument(
         "--diagnostic-format", choices=("paired", "json", "short"), default="paired",
         help="choose both streams or only the stream for one evaluation arm",
@@ -110,6 +124,8 @@ def main():
     args = parser.parse_args()
     if args.emit_inputs is None and args.diagnostic_format != "paired":
         parser.error("--diagnostic-format requires --emit-inputs")
+    if args.render_prompts and args.diagnostic_format == "paired":
+        parser.error("--render-prompts requires --diagnostic-format json or short")
     compiler = args.stage0.resolve()
     cases = json.loads(MANIFEST.read_text(encoding="utf-8"))
     inputs = []
@@ -122,9 +138,17 @@ def main():
             print(f"{case['id']}: verified")
     if args.emit_inputs is not None:
         try:
+            if args.render_prompts:
+                spec = (ROOT / "docs/spec/core/language.md").read_text(encoding="utf-8")
             with args.emit_inputs.open("x", encoding="utf-8", newline="\n") as output:
                 for pair in inputs:
-                    if args.diagnostic_format != "paired":
+                    if args.render_prompts:
+                        prompt = repair_prompt(
+                            spec, pair["filename"], pair["source"],
+                            pair["diagnostics"][args.diagnostic_format],
+                        )
+                        pair = {"id": pair["id"], "prompt": prompt}
+                    elif args.diagnostic_format != "paired":
                         selected = args.diagnostic_format
                         pair = {**pair, "diagnostics": {selected: pair["diagnostics"][selected]}}
                     output.write(json.dumps(pair) + "\n")

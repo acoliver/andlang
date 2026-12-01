@@ -96,6 +96,21 @@ temporary directory names do not enter the inputs. Expected-output and
 exit-status comments are blanked without moving diagnostic offsets, and
 the export excludes the seed edits and expected behavior.
 
+Add `--render-prompts` to a single-format export to prepare first-round
+model inputs:
+
+```sh
+python3 tools/check_repair_pilot.py --stage0 target/debug/andlang \
+  --emit-inputs json-prompts.jsonl --diagnostic-format json --render-prompts
+```
+
+Repeat with `--diagnostic-format short` and a different output file.
+Send only the `prompt` field in a fresh conversation for each case and
+arm; the `id` is for bookkeeping. The prompt includes the same core
+language reference, instructions, and source in both arms, followed by
+only the selected diagnostics. This prepares prompts but makes no model
+calls.
+
 To score a reviewed candidate against the same stdout, stderr, and exit
 status checks used by preflight, run:
 
