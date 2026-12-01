@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 22 original prompts.
+One first-round attempt per format for each of the 23 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -28,12 +28,15 @@ in that directory records the prompt hashes and run configuration.
 | `mutable-field-borrow-from-const-owner` | [source](2026-12-01-const-owner-smoke/candidate.json) | [source](2026-12-01-const-owner-smoke/candidate.json) | Pass | Pass |
 | `panic-message-payload-type` | [source](2026-12-01-panic-message-smoke/candidate.and) | [source](2026-12-01-panic-message-smoke/candidate.and) | Pass | Pass |
 | `unknown-leading-trim-method` | [source](2026-12-01-leading-trim-smoke/candidate.json) | [source](2026-12-01-leading-trim-smoke/candidate.json) | Pass | Pass |
+| `invalid-format-in-deferred-expect-message` | [source](2026-12-01-expect-interp-smoke/candidate.and) | [source](2026-12-01-expect-interp-smoke/candidate.and) | Pass | Fail |
 
-Each format passed `andlang check` on **22/22** and behavior on **20/22**.
-The two behavior failures in both arms were the underspecified refill value
-and exit status. These smoke results do not establish a format advantage:
-provider model revision and sampling settings were not exposed, and the
-planned three-round comparison was not run.
+Each format passed `andlang check` on **23/23** and behavior on **20/23**.
+Both arms failed the underspecified refill and exit-status cases, as well
+as the [deferred interpolation case](2026-12-01-expect-interp-smoke/README.md),
+where removing the format specifier changed evaluation timing. These smoke
+results do not establish a format advantage: provider model revision and
+sampling settings were not exposed, and the planned three-round comparison
+was not run.
 
 ## Rechecks with clarified requirements
 
