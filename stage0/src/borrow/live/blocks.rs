@@ -877,13 +877,6 @@ fn place_indices(place: &Place) -> impl Iterator<Item = &Expr> {
     })
 }
 
-fn first_test_operand(mut input: &Expr) -> &Expr {
-    while let ExprKind::Binary(BinOp::And | BinOp::Or, first, _) | ExprKind::Is(first, ..) = &input.kind {
-        input = first;
-    }
-    input
-}
-
 fn cleanup_steps<'b>(
     scopes: impl IntoIterator<Item = &'b [Stmt]>,
 ) -> impl Iterator<Item = (&'b Block, Option<&'b Block>)> {

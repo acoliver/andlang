@@ -113,7 +113,16 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn collect_test_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) {
-        let input = first_test_operand(input);
+        let mut input = input;
+        // Follow only the expressions evaluated before any branch is selected.
+        loop {
+            input = match &input.kind {
+                ExprKind::Binary(BinOp::And | BinOp::Or, first, _) | ExprKind::Is(first, ..) => first,
+                ExprKind::If(cond, ..) => cond,
+                ExprKind::Match { scrutinee, .. } => scrutinee,
+                _ => break,
+            };
+        }
         if let ExprKind::Block(block) = &input.kind {
             self.collect_block_entry_uses(block, uses);
         } else {
