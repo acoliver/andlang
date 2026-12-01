@@ -29,7 +29,7 @@ impl Analyzer<'_> {
     fn record_block_entry_uses(&mut self, block: &Block) {
         let mut uses = Vec::new();
         self.collect_block_entry_uses(block, &mut uses);
-        self.record_prefix_uses(uses);
+        self.record_prefix_uses(&mut uses);
     }
 
     // Returns whether the whole block was traversed, so callers can continue
@@ -86,7 +86,9 @@ impl Analyzer<'_> {
             return self.collect_block_entry_uses(block, uses);
         }
         if let Some(reads) = self.linear_local_reads(input) {
-            uses.push((reads, input.loc.span));
+            if !reads.is_empty() {
+                uses.push((reads, input.loc.span));
+            }
             return true;
         }
         // Selection evaluates the selector, but no individual arm is guaranteed.

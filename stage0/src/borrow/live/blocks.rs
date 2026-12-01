@@ -608,11 +608,11 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) {
         let use_depth = self.pending_view_uses.len();
+        let mut uses = Vec::new();
         if self.report {
             if let Some(tail) = tail {
-                let mut uses = Vec::new();
                 self.collect_entry_input_uses(tail, &mut uses);
-                self.record_prefix_uses(uses);
+                self.record_prefix_uses(&mut uses);
             }
         }
         for stmt in stmts.iter().rev() {
@@ -629,7 +629,6 @@ impl Analyzer<'_> {
                 continue;
             }
             let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
-            let mut uses = Vec::new();
             let preserves_witness = match (expr, target) {
                 (Some(value), Some(place)) => {
                     let inputs = std::iter::once(value).chain(place_indices(place));
@@ -643,7 +642,7 @@ impl Analyzer<'_> {
                 self.pending_view_uses.truncate(use_depth);
             }
             self.scan_live_stmt(stmt, live);
-            self.record_prefix_uses(uses);
+            self.record_prefix_uses(&mut uses);
         }
         self.pending_view_uses.truncate(use_depth);
     }
@@ -660,8 +659,8 @@ impl Analyzer<'_> {
         }
     }
 
-    fn record_prefix_uses(&mut self, prefix: Vec<(LiveSet, Span)>) {
-        for (reads, span) in prefix.into_iter().rev() {
+    fn record_prefix_uses(&mut self, prefix: &mut Vec<(LiveSet, Span)>) {
+        for (reads, span) in prefix.drain(..).rev() {
             self.record_statement_uses(reads, span);
         }
     }
