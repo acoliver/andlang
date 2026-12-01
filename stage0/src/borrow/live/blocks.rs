@@ -613,6 +613,8 @@ impl Analyzer<'_> {
             if let Some(tail) = tail {
                 if let Some(reads) = self.linear_local_reads(tail) {
                     self.record_statement_uses(reads, tail.loc.span);
+                } else {
+                    self.record_branch_input_uses(tail);
                 }
             }
         }
@@ -649,9 +651,25 @@ impl Analyzer<'_> {
                     self.record_target_index_uses(place);
                 }
                 self.record_statement_uses(reads, span);
+            } else if let Stmt::Expr(expr) = stmt {
+                if self.report {
+                    self.record_branch_input_uses(expr);
+                }
             }
         }
         self.pending_view_uses.truncate(use_depth);
+    }
+
+    fn record_branch_input_uses(&mut self, expr: &Expr) {
+        let input = match &expr.kind {
+            ExprKind::If(cond, ..) => cond,
+            ExprKind::Match { scrutinee, .. } => scrutinee,
+            _ => return,
+        };
+        // Selection reads its input before any guard or arm can jump.
+        if let Some(reads) = self.linear_local_reads(input) {
+            self.record_statement_uses(reads, input.loc.span);
+        }
     }
 
     fn record_target_index_uses(&mut self, place: &Place) {
