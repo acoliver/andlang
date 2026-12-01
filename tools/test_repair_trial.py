@@ -1369,6 +1369,19 @@ exit 1
         result = self.score_behavior('echo "Hello, world!"', "--retry-feedback", "json")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
+    def test_retry_feedback_rejects_source_changed_during_check(self):
+        script = """if [ "$1" = check ]; then
+    printf 'different candidate' > main.and
+    exit 0
+fi
+printf 'unexpected build' >&2
+exit 1
+"""
+        result = self.score(script, "--retry-feedback", "json")
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"candidate source changed during compiler check", result.stderr)
+        self.assertNotIn(b"unexpected build", result.stderr)
+
     def test_retry_feedback_tooling_failure_is_not_forwarded(self):
         result = self.score('echo private-tooling-error >&2\nexit 9\n', "--retry-feedback", "short")
         self.assertEqual((result.returncode, result.stdout), (2, b""))

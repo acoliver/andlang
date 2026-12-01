@@ -91,9 +91,12 @@ def main():
         source = args.candidate.read_bytes()
         with tempfile.TemporaryDirectory(prefix="andlang-repair-score-") as work:
             directory = Path(work)
-            (directory / PROGRAM_NAME).write_bytes(source)
+            program = directory / PROGRAM_NAME
+            program.write_bytes(source)
             format_name = args.check_only or args.retry_feedback or "json"
             checked = run_program(compiler, directory, "check", f"--error-format={format_name}")
+            if program.read_bytes() != source:
+                parser.exit(2, f"{args.case}: candidate source changed during compiler check\n")
             if checked.returncode not in (0, 1):
                 parser.exit(2, f"{args.case}: compiler exited {checked.returncode}: {checked.stderr!r}\n")
             if source_check_status(checked.stderr, format_name) != checked.returncode:
