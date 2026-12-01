@@ -291,17 +291,22 @@ fn json_locates_iteration_that_still_needs_the_source() {
 }
 
 #[test]
-fn json_reports_creation_only_when_conditional_results_agree() {
-    let path = "tests/compile_fail/own/live_conditional_view_creation.and";
-    let out = cli(&["check", "--format=json", path]);
-    assert_eq!(out.status.code(), Some(1));
-    let text = std::str::from_utf8(&out.stderr).unwrap();
-    let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
-    for line in &lines {
-        assert!(line.contains(r#""code":"E0601""#), "{line}");
+fn json_reports_creation_only_when_branch_results_agree() {
+    for (fixture, start, end) in
+        [("live_conditional_view_creation", 274, 287), ("live_match_view_creation", 277, 290)]
+    {
+        let path = format!("tests/compile_fail/own/{fixture}.and");
+        let out = cli(&["check", "--format=json", &path]);
+        assert_eq!(out.status.code(), Some(1));
+        let text = std::str::from_utf8(&out.stderr).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        for line in &lines {
+            assert!(line.contains(r#""code":"E0601""#), "{line}");
+        }
+        let creation =
+            format!(r#""creation":{{"path":"{path}","start":{start},"end":{end},"line":9,"column":18}}"#);
+        assert!(lines[0].contains(&creation), "{}", lines[0]);
+        assert!(!lines[1].contains(r#""creation":"#), "{}", lines[1]);
     }
-    let creation = format!(r#""creation":{{"path":"{path}","start":274,"end":287,"line":9,"column":18}}"#);
-    assert!(lines[0].contains(&creation), "{}", lines[0]);
-    assert!(!lines[1].contains(r#""creation":"#), "{}", lines[1]);
 }

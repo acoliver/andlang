@@ -25,6 +25,13 @@ impl Analyzer<'_> {
                     let capture = self.initializer_capture(then.tail.as_deref()?)?;
                     (self.initializer_capture(otherwise.tail.as_deref()?) == Some(capture)).then_some(capture)
                 }
+                ExprKind::Match { arms, .. } => {
+                    let (first, rest) = arms.split_first()?;
+                    let capture = self.initializer_capture(&first.body)?;
+                    rest.iter()
+                        .all(|arm| self.initializer_capture(&arm.body) == Some(capture))
+                        .then_some(capture)
+                }
                 ExprKind::AddrOf(place, false) if place.path.is_empty() => {
                     // Taking a shared reference to the descriptor preserves
                     // the view's backing borrow as well as borrowing the slot.

@@ -94,8 +94,8 @@ For a named immutable binding, `creation` can instead point to the direct
 borrow in its initializer. A direct copy of another immutable binding
 can inherit its tracked creation location, as can a subview of an
 existing string or slice view. A block can forward this
-evidence from its tail, and a conditional reports it only when both
-branches trace to the same capture. A shared reference to an immutable
+evidence from its tail. An `if` or `match` reports it only when all arms
+trace to the same capture. A shared reference to an immutable
 local string or slice view can also inherit the backing borrow’s capture.
 Other indirect copies do not yet carry this evidence.
 The primary `span` marks the conflicting operation. This evidence comes
