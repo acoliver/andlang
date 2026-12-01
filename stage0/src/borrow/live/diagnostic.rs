@@ -19,9 +19,10 @@ impl Analyzer<'_> {
         help: &str,
     ) {
         let (owner, use_, view) = conflict;
+        let owner_decl = self.f.locals[owner].decl;
         let owner = self.f.locals[owner].name.clone();
-        let binding = match use_ {
-            LiveUse::Local(id) => Some(self.f.locals[id].name.clone()),
+        let local = match use_ {
+            LiveUse::Local(id) => Some(&self.f.locals[id]),
             _ => None,
         };
         let msg = match operation {
@@ -32,7 +33,14 @@ impl Analyzer<'_> {
             }
         };
         let mut diagnostic = Diagnostic::error(code, span, msg).with_help(help);
-        diagnostic.borrow = Some(BorrowConflict { operation, owner, live_borrow: view, binding });
+        diagnostic.borrow = Some(BorrowConflict {
+            operation,
+            owner,
+            live_borrow: view,
+            binding: local.map(|l| l.name.clone()),
+            owner_decl,
+            binding_decl: local.map(|l| l.decl),
+        });
         self.report_error(diagnostic);
     }
 

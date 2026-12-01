@@ -71,13 +71,22 @@ impl Compiled {
     }
 
     fn render_diagnostic(&self, d: &Diagnostic, file: &SourceFile, format: Format) -> String {
+        let locate = |span| {
+            if let Some((path, text, span)) = self.std_base.and_then(|base| library_span(span, base)) {
+                let source = SourceFile::new(path, text.into());
+                let (line, column) = source.line_col(span.start);
+                Some(diag::Location { path, span, line, column })
+            } else {
+                diag::location_in(file, span)
+            }
+        };
         if let Some(base) = self.std_base {
             if let Some((path, text, span)) = library_span(d.span, base) {
                 let d = Diagnostic { span, ..d.clone() };
-                return diag::render(&d, &SourceFile::new(path, text.into()), format);
+                return diag::render_with_locations(&d, &SourceFile::new(path, text.into()), format, locate);
             }
         }
-        diag::render(d, file, format)
+        diag::render_with_locations(d, file, format, locate)
     }
 }
 

@@ -134,14 +134,18 @@ fn json_driver_error_has_no_span_and_timings_do_not_mix_with_json() {
 
 #[test]
 fn json_explains_the_live_borrow_selected_by_the_checker() {
-    for (path, evidence) in [
+    for (path, evidence, owner, binding) in [
         (
             "tests/compile_fail/own/live_defer_match_guard_registrations.and",
-            r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"`view`","binding":"view"}"#,
+            r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"`view`","binding":"view""#,
+            (251, 255, 8, 9),
+            Some((289, 293, 9, 11)),
         ),
         (
             "tests/compile_fail/own/live_defer_match_jump_operand.and",
-            r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"the outgoing result","binding":null}"#,
+            r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"the outgoing result","binding":null"#,
+            (221, 225, 8, 9),
+            None,
         ),
     ] {
         let out = cli(&["check", "--format=json", path]);
@@ -150,6 +154,17 @@ fn json_explains_the_live_borrow_selected_by_the_checker() {
         assert_eq!(text.lines().count(), 1);
         assert!(text.contains(r#""code":"E0601""#), "{text}");
         assert!(text.contains(evidence), "{text}");
+        let location = |key, (start, end, line, column)| {
+            format!(
+                r#""{key}":{{"path":"{path}","start":{start},"end":{end},"line":{line},"column":{column}}}"#
+            )
+        };
+        assert!(text.contains(&location("owner_decl", owner)), "{text}");
+        if let Some(binding) = binding {
+            assert!(text.contains(&location("binding_decl", binding)), "{text}");
+        } else {
+            assert!(!text.contains("binding_decl"), "{text}");
+        }
         let short = cli(&["check", "--error-format=short", path]);
         assert!(!std::str::from_utf8(&short.stderr).unwrap().contains(evidence));
     }

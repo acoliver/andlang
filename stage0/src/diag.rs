@@ -23,6 +23,8 @@ pub struct BorrowConflict {
     pub owner: String,
     pub live_borrow: String,
     pub binding: Option<String>,
+    pub owner_decl: Span,
+    pub binding_decl: Option<Span>,
 }
 
 #[derive(Clone, Debug)]
@@ -97,6 +99,30 @@ pub enum Format {
 }
 
 pub fn render(d: &Diagnostic, file: &SourceFile, format: Format) -> String {
+    render_with_locations(d, file, format, |span| location_in(file, span))
+}
+
+pub(crate) struct Location<'a> {
+    pub path: &'a str,
+    pub span: Span,
+    pub line: u32,
+    pub column: u32,
+}
+
+pub(crate) fn location_in(file: &SourceFile, span: Span) -> Option<Location<'_>> {
+    if span.start >= span.end || span.end > file.text.len() {
+        return None;
+    }
+    let (line, column) = file.line_col(span.start);
+    Some(Location { path: &file.display_path, span, line, column })
+}
+
+pub(crate) fn render_with_locations<'a>(
+    d: &Diagnostic,
+    file: &SourceFile,
+    format: Format,
+    locate: impl Fn(Span) -> Option<Location<'a>>,
+) -> String {
     let (line, col) = file.line_col(d.span.start);
     let sev = match d.severity {
         Severity::Error => "error",
@@ -112,7 +138,7 @@ pub fn render(d: &Diagnostic, file: &SourceFile, format: Format) -> String {
                 d.help.as_deref(),
                 &file.display_path,
                 Some((d.span, line, col)),
-                d.borrow.as_ref(),
+                d.borrow.as_ref().map(|b| (b, [locate(b.owner_decl), b.binding_decl.and_then(locate)])),
             );
         }
         Format::Short => {
@@ -157,7 +183,7 @@ fn render_json(
     help: Option<&str>,
     path: &str,
     span: Option<(Span, u32, u32)>,
-    borrow: Option<&BorrowConflict>,
+    borrow: Option<(&BorrowConflict, [Option<Location<'_>>; 2])>,
 ) -> String {
     let mut out = String::from(r#"{"version":1,"severity":"#);
     json_string(&mut out, severity);
@@ -180,14 +206,14 @@ fn render_json(
     } else {
         out.push_str("null");
     }
-    if let Some(borrow) = borrow {
-        json_borrow(&mut out, borrow);
+    if let Some((borrow, locations)) = borrow {
+        json_borrow(&mut out, borrow, locations);
     }
     out.push_str("}\n");
     out
 }
 
-fn json_borrow(out: &mut String, borrow: &BorrowConflict) {
+fn json_borrow(out: &mut String, borrow: &BorrowConflict, locations: [Option<Location<'_>>; 2]) {
     let operation = match borrow.operation {
         BorrowOperation::Move => "move",
         BorrowOperation::Assign => "assign",
@@ -204,6 +230,17 @@ fn json_borrow(out: &mut String, borrow: &BorrowConflict) {
         json_string(out, binding);
     } else {
         out.push_str("null");
+    }
+    for (key, location) in ["owner_decl", "binding_decl"].into_iter().zip(locations) {
+        if let Some(Location { path, span, line, column }) = location {
+            let _ = write!(out, r#","{key}":{{"path":"#);
+            json_string(out, path);
+            let _ = write!(
+                out,
+                r#","start":{},"end":{},"line":{line},"column":{column}}}"#,
+                span.start, span.end
+            );
+        }
     }
     out.push('}');
 }

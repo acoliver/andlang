@@ -69,6 +69,10 @@ Live-borrow conflicts can add a `borrow` object. It contains the spec
 `rule` (`own.excl`), `operation` (`move`, `assign`, or `mutable_argument`),
 `owner` name, a display label `live_borrow`, and `binding` (the selected
 local's name, or `null` for an implicit borrow such as an outgoing result).
+When source locations are available, `owner_decl` and `binding_decl`
+identify the declaration of each name. Each has its own `path`, `start`,
+`end`, `line`, and `column`, with the same conventions as the primary
+location. An implicit borrow does not have a `binding_decl`.
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. It does
 not yet report the borrow's creation site or the later use that keeps it
