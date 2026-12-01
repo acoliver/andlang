@@ -264,5 +264,15 @@
     "error": {"code": "E0510", "span": {"start": 175, "end": 183, "line": 9, "column": 9}},
     "stdout": "10 16\n",
     "exit": 0
+  },
+  {
+    "id": "missing-field-in-struct-update-base",
+    "requirement": "Keep the field expressions in their existing evaluation order. The struct update based on local must inherit third with value 9.",
+    "source": "tests/run/struct/literal_order.and",
+    "original": "const local = T { first: 0, second: 0, third: 9 }",
+    "seed": "const local = T { first: 0, second: 0 }",
+    "error": {"code": "E0511", "span": {"start": 609, "end": 610, "line": 25, "column": 19}},
+    "stdout": "b a c base | 2 1 3\nx y | 5 6 9\n",
+    "exit": 0
   }
 ]
