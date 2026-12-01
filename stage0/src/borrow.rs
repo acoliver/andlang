@@ -57,6 +57,7 @@ pub fn check(p: &Program) -> Diagnostics {
             live_loops: Vec::new(),
             prepared_split: Vec::new(),
             capture_slots: 0,
+            binding_captures: vec![None; f.locals.len()],
         };
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
@@ -104,6 +105,7 @@ struct Analyzer<'a> {
     live_loops: Vec<live::LoopTargets>,
     prepared_split: Vec<(crate::ir::LoopId, Origins)>,
     capture_slots: usize,
+    binding_captures: Vec<Option<(LocalId, Span)>>,
 }
 
 impl Analyzer<'_> {
@@ -329,6 +331,7 @@ impl Analyzer<'_> {
                 if let Some(e) = init {
                     self.expr(e, depth);
                     if self.scoped(e.ty) {
+                        self.record_binding_capture(*id, e);
                         let o = self.value(e);
                         self.stored(&o, *id, e.loc.span);
                         self.add(*id, &o);

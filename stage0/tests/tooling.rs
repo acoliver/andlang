@@ -140,6 +140,13 @@ fn json_explains_the_live_borrow_selected_by_the_checker() {
             r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"`view`","binding":"view""#,
             (251, 255, 8, 9),
             Some((289, 293, 9, 11)),
+            Some((296, 309, 9, 18)),
+        ),
+        (
+            "tests/compile_fail/own/live_ref_slice_index.and",
+            r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"xs","live_borrow":"`source`","binding":"source""#,
+            (221, 223, 8, 9),
+            Some((267, 273, 10, 11)),
             None,
         ),
         (

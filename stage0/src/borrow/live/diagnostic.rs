@@ -4,6 +4,16 @@ use super::*;
 use crate::diag::{BorrowConflict, BorrowOperation};
 
 impl Analyzer<'_> {
+    pub(in crate::borrow) fn record_binding_capture(&mut self, id: LocalId, value: &Expr) {
+        // Only a direct initializer of an immutable binding proves where
+        // the borrow was formed; a copy or join need not form a new borrow.
+        if self.report && self.f.locals[id].kind == LocalKind::Const {
+            self.binding_captures[id] = self
+                .direct_value_borrow(value)
+                .map(|(owner, _, value, source)| (owner, source.unwrap_or(value).loc.span));
+        }
+    }
+
     fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
         let owner = self.whole_owner(p)?;
         live.iter()
@@ -55,9 +65,9 @@ impl Analyzer<'_> {
                 | LiveUse::StringSlice { creation, .. }
                 | LiveUse::IndexedSlice { creation, .. }
                 | LiveUse::ArraySubview { creation, .. } => Some(creation),
+                LiveUse::Local(id) => capture_span(self.binding_captures[id]),
                 LiveUse::SplitText { capture, .. } => capture_span(capture),
                 LiveUse::Iterator(_) => capture_span(iterator.and_then(|target| target.capture)),
-                _ => None,
             },
             later_use: match use_ {
                 LiveUse::Argument { later_use, .. }
