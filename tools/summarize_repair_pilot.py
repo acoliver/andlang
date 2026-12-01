@@ -215,6 +215,14 @@ def summarize(structured, short, codes=None):
             "short_only": sorted(paired["short_only"]),
         }
         if seed_counts is not None:
+            previous_passes = rounds[-1]["passed_by_seed_error"] if rounds else {}
+            row["scored_attempts_by_seed_error"] = {
+                code: {
+                    arm: count - previous_passes.get(code, {}).get(f"{arm}_passed", 0)
+                    for arm in ("json", "short")
+                }
+                for code, count in seed_counts.items()
+            }
             json_counts = Counter(codes[case] for case in json_pass)
             short_counts = Counter(codes[case] for case in short_pass)
             row["passed_by_seed_error"] = {

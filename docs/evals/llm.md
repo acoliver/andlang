@@ -286,8 +286,9 @@ used in each arm: through the first pass for successful cases, or the full
 budget for cases without a pass. It excludes paired exclusions and does not
 count tooling retries or measure model calls. Each round also reports its
 own `scored_attempts` for cases still active at the start of that round,
-not a cumulative count. `seed_error_counts` gives the
-denominator for each initial error code. Each round's `passed_by_seed_error`
+not a cumulative count. `scored_attempts_by_seed_error` splits those attempts
+by the initial error code. `seed_error_counts` gives the total number of
+included cases for each initial error code. Each round's `passed_by_seed_error`
 gives cumulative passes for both arms within those groups, including groups
 with zero passes.
 `paired_by_seed_error` breaks each group down into both, neither, JSON-only,
