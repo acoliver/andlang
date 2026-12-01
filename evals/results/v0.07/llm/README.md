@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 21 original prompts.
+One first-round attempt per format for each of the 22 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -27,8 +27,9 @@ in that directory records the prompt hashes and run configuration.
 | `borrow-of-temporary-formatted-number` | [source](2026-12-01-temporary-view-smoke/candidate.and) | [source](2026-12-01-temporary-view-smoke/candidate.and) | Pass | Pass |
 | `mutable-field-borrow-from-const-owner` | [source](2026-12-01-const-owner-smoke/candidate.json) | [source](2026-12-01-const-owner-smoke/candidate.json) | Pass | Pass |
 | `panic-message-payload-type` | [source](2026-12-01-panic-message-smoke/candidate.and) | [source](2026-12-01-panic-message-smoke/candidate.and) | Pass | Pass |
+| `unknown-leading-trim-method` | [source](2026-12-01-leading-trim-smoke/candidate.json) | [source](2026-12-01-leading-trim-smoke/candidate.json) | Pass | Pass |
 
-Each format passed `andlang check` on **21/21** and behavior on **19/21**.
+Each format passed `andlang check` on **22/22** and behavior on **20/22**.
 The two behavior failures in both arms were the underspecified refill value
 and exit status. These smoke results do not establish a format advantage:
 provider model revision and sampling settings were not exposed, and the
