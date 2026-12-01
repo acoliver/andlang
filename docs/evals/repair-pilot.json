@@ -104,5 +104,24 @@
     },
     "stdout": "hello\nhello!\n",
     "exit": 0
+  },
+  {
+    "id": "missing-result-propagation",
+    "requirement": "If either division fails, return its error rather than computing a sum or aborting. Otherwise, return the sum of the two quotients.",
+    "source": "tests/run/option/option_result.and",
+    "original": "const x = checked_div(a, b)?",
+    "seed": "const x = checked_div(a, b)",
+    "error": {"code": "E0401", "span": {"start": 482, "end": 483, "line": 16, "column": 10}},
+    "stdout": "ok 7\nerror: divide by zero\nerror: divide by zero\n4 -1\ntrue false false true\nhere\ndefault\ntrue false false true\n5 0\ninner none\n",
+    "exit": 0
+  },
+  {
+    "id": "extra-closure-parameter",
+    "source": "tests/run/closure/partial_move.and",
+    "original": "const n = apply(k => {",
+    "seed": "const n = apply((k: i32, unused: i32) => {",
+    "error": {"code": "E0401", "span": {"start": 387, "end": 595, "line": 14, "column": 21}},
+    "stdout": "4 6\n",
+    "exit": 0
   }
 ]
