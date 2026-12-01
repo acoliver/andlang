@@ -101,6 +101,10 @@ impl Analyzer<'_> {
             ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
                 self.collect_ordered_input_uses(elements, uses) && input.ty != Ty::Never
             }
+            ExprKind::Binary(_, left, right) if scalar(left.ty) && scalar(right.ty) => {
+                self.collect_ordered_input_uses([left.as_ref(), right.as_ref()], uses)
+                    && input.ty != Ty::Never
+            }
             ExprKind::Repeat(value, _) => {
                 // Even a zero-length array evaluates its operand once.
                 self.collect_entry_input_uses(value, uses) && input.ty != Ty::Never

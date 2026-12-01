@@ -63,13 +63,14 @@ fn json_locates_interpolation_reads_only_before_a_potentially_looping_field() {
 }
 
 #[test]
-fn json_locates_aggregate_reads_only_before_a_potentially_looping_element() {
+fn json_locates_ordered_reads_only_before_a_potentially_looping_operand() {
     for (fixture, start, end, row, column) in [
         ("array", 368, 378, 12, 33),
         ("tuple", 356, 366, 12, 21),
         ("struct", 416, 426, 14, 35),
         ("variant", 425, 435, 14, 40),
         ("repeat", 368, 378, 12, 33),
+        ("binary", 350, 360, 12, 19),
     ] {
         let path = format!("tests/compile_fail/own/live_view_{fixture}_prefix.and");
         let out = cli(&["check", "--format=json", &path]);
