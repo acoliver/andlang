@@ -133,9 +133,9 @@ For model-facing inputs, add `--diagnostic-format json` or
 corresponding key. Both exports still validate both formats and contain
 identical seeded sources. Keep the default paired export for inspection,
 not as input to either arm.
-Cases may include a public `requirement` to state intended behavior that
-cannot be inferred from the seeded source. For example, the moved-field
-case specifies the new field value before it is incremented. This text is
+Cases may include a nonempty public `requirement` string to state intended
+behavior that cannot be inferred from the seeded source. For example, the
+moved-field case specifies the new field value before it is incremented. This text is
 identical in both arms and included in rendered prompts; the expected
 stdout and process status remain private to the scorer.
 The compiler uses the relative filename `main.and` for both formats, so

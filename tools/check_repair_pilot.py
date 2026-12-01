@@ -63,6 +63,10 @@ def load_cases(data):
             raise ValueError("each repair case must have a nonempty string ID")
         if case["id"] in ids:
             raise ValueError(f"duplicate repair case ID: {case['id']!r}")
+        if "requirement" in case:
+            requirement = case["requirement"]
+            if not isinstance(requirement, str) or not requirement.strip():
+                raise ValueError(f"{case['id']}: requirement must be a nonempty string when supplied")
         ids.add(case["id"])
     return cases
 

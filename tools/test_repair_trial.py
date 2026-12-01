@@ -54,6 +54,15 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, message):
                 pilot.load_cases(data)
 
+    def test_public_requirement_must_be_nonempty_text_when_present(self):
+        for requirement in (None, False, [], {"stdout": "private"}, " \n"):
+            with self.subTest(requirement=requirement):
+                data = json.dumps([{"id": "fixture", "requirement": requirement}])
+                with self.assertRaisesRegex(ValueError, "fixture: requirement must be a nonempty string"):
+                    pilot.load_cases(data)
+        case = {"id": "fixture", "requirement": "Preserve the output.\nKeep the input order."}
+        self.assertEqual(pilot.load_cases(json.dumps([case])), [case])
+
 
 class SeedPreflightTests(unittest.TestCase):
     def test_non_object_seed_diagnostic_is_a_preflight_error(self):
