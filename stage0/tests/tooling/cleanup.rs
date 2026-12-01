@@ -203,3 +203,15 @@ fn json_locates_a_read_after_fallthrough_joins_in_the_next_defer() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":410,"end":433,"line":14,"column":9}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
+
+#[test]
+fn json_locates_a_read_after_fallthrough_tests_in_the_next_defer() {
+    let path = "tests/compile_fail/own/live_view_defer_test_join.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":363,"end":393,"line":13,"column":9}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}

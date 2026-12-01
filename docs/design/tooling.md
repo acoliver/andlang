@@ -148,8 +148,9 @@ loop body, or skippable short-circuit operand do not. A deferred range
 `for` can also supply a location in its bounds, in evaluation order,
 when evaluation through that bound is straight-line. Deferred string
 iterator inputs also follow evaluation order: `split` reads its text
-before its separator. The scan can also continue past an `if` or `match`
-that falls through, without recording reads specific to its arms.
+before its separator. The scan can continue past fallthrough `if`, `match`,
+`is`, `&&`, and `||` expressions without recording arm-specific reads or
+reads in a skippable right operand.
 Deferred element iterators can report the written
 source place or a read in a straight-line local fixed-array index.
 Inner scopes unwind first, and each scope runs its defers in reverse

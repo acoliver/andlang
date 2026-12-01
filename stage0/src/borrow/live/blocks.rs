@@ -628,16 +628,8 @@ impl Analyzer<'_> {
             let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
             let evidence =
                 expr.and_then(|expr| self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span)));
-            let joins_normally = self.pending_view_uses.len() > use_depth
-                && expr.is_some_and(|expr| {
-                    matches!(
-                        expr.kind,
-                        ExprKind::If(..)
-                            | ExprKind::Match { .. }
-                            | ExprKind::Is(..)
-                            | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
-                    ) && normal(expr)
-                });
+            let joins_normally =
+                self.pending_view_uses.len() > use_depth && expr.is_some_and(test_falls_through);
             if evidence.is_none() && !joins_normally {
                 // Only discard this block's evidence. A fallthrough join
                 // keeps the common continuation without propagating
@@ -871,6 +863,16 @@ fn defers(stmts: &[Stmt]) -> impl Iterator<Item = &Block> {
         Stmt::Defer(block) => Some(block),
         _ => None,
     })
+}
+
+fn test_falls_through(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::If(..)
+            | ExprKind::Match { .. }
+            | ExprKind::Is(..)
+            | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
+    ) && normal(expr)
 }
 
 fn first_test_operand(mut input: &Expr) -> &Expr {
