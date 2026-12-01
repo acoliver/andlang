@@ -1,0 +1,19 @@
+// spec: types.option, types.result, expr.order, own.drop
+// since: v0.07
+// The receiver and fallback are evaluated in order, even on success.
+// The unused owned value is dropped before the call returns.
+struct Item { id: i32 }
+impl Drop for Item {
+    fn drop(mut self) { println("drop {self.id}") }
+}
+fn item(id: i32) -> Item {
+    println("make {id}")
+    Item { id: id }
+}
+fn main() {
+    const a = Some(item(1)).unwrap_or(item(2))
+    println("option {a.id}")
+    const r: Result[Item, Item] = Err(item(3))
+    const b = r.unwrap_or(item(4))
+    println("result {b.id}")
+}
