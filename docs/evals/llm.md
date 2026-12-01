@@ -62,7 +62,7 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records forty-one single-edit seeds
+The [pilot manifest](repair-pilot.json) records forty-two single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 an empty inclusive range pattern, an incomplete variant pattern, a float
 literal in an integer pattern, a read of a moved field, and a mutation
@@ -83,7 +83,8 @@ stderr, and a deferred `expect` message case checks that interpolation can
 return from the caller on failure without running on success. A
 `Result.unwrap_or` case checks fallback construction and drop order. An
 uninitialized loop accumulator case checks both zero and nonzero iterations.
-The missing struct field case checks inherited values and evaluation order.
+The struct update cases check inherited values and preservation of
+field evaluation order when restoring a missing field or fixing a duplicate.
 A missing `mut` argument marker case checks mutation through a returned
 reference to the caller’s array field. A missing comparison bound case
 checks generic ordering and display for three types; another distinguishes
