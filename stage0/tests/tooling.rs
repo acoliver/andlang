@@ -481,7 +481,7 @@ fn json_locates_a_common_read_after_a_fallthrough_if() {
     let stderr = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = stderr.lines().collect();
     assert_eq!(lines.len(), 2, "{stderr}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":415,"end":428,"line":15,"column":5}}"#);
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":443,"end":456,"line":17,"column":5}}"#);
     assert!(lines[0].contains(r#""binding":"view""#) && lines[0].contains(&later_use), "{}", lines[0]);
     assert!(
         lines[1].contains(r#""binding":"view""#) && !lines[1].contains(r#""later_use":"#),

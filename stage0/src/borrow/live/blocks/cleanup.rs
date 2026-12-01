@@ -20,7 +20,7 @@ impl Analyzer<'_> {
     fn record_cleanup_successor(&mut self, block: &Block, successor: Option<&Block>) {
         let Some(successor) = successor else { return };
         // Do not attach a successor read if this defer could bypass it.
-        if !self.cleanup_block_falls_through(block) {
+        if !self.block_preserves_witness(block) {
             return;
         }
         let mut uses = Vec::new();
@@ -79,10 +79,10 @@ impl Analyzer<'_> {
         true
     }
 
-    fn cleanup_block_falls_through(&self, block: &Block) -> bool {
+    pub(super) fn block_preserves_witness(&self, block: &Block) -> bool {
         self.cleanup_inputs(block).all(|input| {
             input.is_some_and(|expr| match &expr.kind {
-                ExprKind::Block(nested) => self.cleanup_block_falls_through(nested),
+                ExprKind::Block(nested) => self.block_preserves_witness(nested),
                 _ => test_falls_through(expr) || self.linear_local_reads(expr).is_some(),
             })
         })

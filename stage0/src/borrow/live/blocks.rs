@@ -633,9 +633,12 @@ impl Analyzer<'_> {
             let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
             let evidence =
                 expr.and_then(|expr| self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span)));
-            let joins_normally =
-                self.pending_view_uses.len() > use_depth && expr.is_some_and(test_falls_through);
-            if evidence.is_none() && !joins_normally {
+            let preserves_witness = self.pending_view_uses.len() > use_depth
+                && expr.is_some_and(|expr| match &expr.kind {
+                    ExprKind::Block(block) => self.block_preserves_witness(block),
+                    _ => test_falls_through(expr),
+                });
+            if evidence.is_none() && !preserves_witness {
                 // Only discard this block's evidence. A fallthrough join
                 // keeps the common continuation without propagating
                 // arm-specific reads before the branch.
