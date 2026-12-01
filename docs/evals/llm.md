@@ -82,7 +82,11 @@ a working C compiler. This is a corpus preflight, not a model run.
 Pass `--emit-inputs PATH` to write a new JSONL file after all cases pass.
 Each record contains the case ID, filename, seeded source, and the two
 raw diagnostic streams under `diagnostics.json` and `diagnostics.short`.
-Give each evaluation arm the same source and only its assigned stream.
+For model-facing inputs, add `--diagnostic-format json` or
+`--diagnostic-format short` to export only that arm’s stream under the
+corresponding key. Both exports still validate both formats and contain
+identical seeded sources. Keep the default paired export for inspection,
+not as input to either arm.
 The compiler uses the relative filename `main.and` for both formats, so
 temporary directory names do not enter the inputs. Expected-output and
 exit-status comments are blanked without moving diagnostic offsets, and
