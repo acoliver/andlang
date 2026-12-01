@@ -719,7 +719,7 @@ fn falls_through(stmts: &[Stmt], tail: Option<&Expr>) -> bool {
     ok && tail.is_none_or(normal)
 }
 
-fn normal(e: &Expr) -> bool {
+pub(super) fn normal(e: &Expr) -> bool {
     if e.ty == Ty::Never
         || matches!(
             e.kind,

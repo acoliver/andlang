@@ -57,6 +57,7 @@ pub fn check(p: &Program) -> Diagnostics {
             live_loops: Vec::new(),
             prepared_split: Vec::new(),
             capture_slots: 0,
+            pending_view_uses: Vec::new(),
             binding_captures: vec![None; f.locals.len()],
         };
         for &id in &f.params {
@@ -105,6 +106,7 @@ struct Analyzer<'a> {
     live_loops: Vec<live::LoopTargets>,
     prepared_split: Vec<(crate::ir::LoopId, Origins)>,
     capture_slots: usize,
+    pending_view_uses: Vec<(LocalId, Span)>,
     binding_captures: Vec<Option<(LocalId, Span)>>,
 }
 

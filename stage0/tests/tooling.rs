@@ -330,3 +330,20 @@ fn json_reports_split_capture_only_for_an_unambiguous_input() {
     assert!(lines[0].contains(r#""owner":"sep""#) && lines[0].contains(&creation), "{}", lines[0]);
     assert!(lines[1].contains(r#""owner":"text""#) && !lines[1].contains(r#""creation":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_locates_the_operation_that_still_needs_a_named_view() {
+    let path = "tests/compile_fail/own/live_ref_slice_index.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert!(text.contains(r#""binding":"source""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":309,"end":332,"line":11,"column":18}}"#);
+    assert!(text.contains(&later_use), "{text}");
+
+    let out =
+        cli(&["check", "--format=json", "tests/compile_fail/own/live_defer_match_guard_registrations.and"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert!(!text.contains(r#""later_use":"#), "{text}");
+}

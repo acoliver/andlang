@@ -125,7 +125,10 @@ impl Analyzer<'_> {
                 | LiveUse::ArraySubview { later_use, .. }
                 | LiveUse::SplitText { later_use, .. } => Some(later_use),
                 LiveUse::Iterator(_) => iterator.map(|target| target.span),
-                _ => None,
+                LiveUse::Local(id) => {
+                    self.pending_view_uses.iter().rev().find_map(|&(view, span)| (view == id).then_some(span))
+                }
+                LiveUse::CleanupResult { .. } => None,
             },
         });
         self.report_error(diagnostic);

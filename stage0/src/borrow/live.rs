@@ -359,7 +359,22 @@ impl Analyzer<'_> {
     fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
         if let Some(id) = self.retained_view_local(base) {
             live.insert(LiveUse::Local(id));
-            self.scan_ordered_values([index, base].into_iter(), live);
+            if self.reported {
+                return;
+            }
+            // This consumer is known only while traversing the operand
+            // that precedes it. A jump may bypass the consumer entirely.
+            let tracked = self.report && blocks::normal(index);
+            if tracked {
+                self.pending_view_uses.push((id, e.loc.span));
+            }
+            self.scan_live_result(index, live);
+            if tracked {
+                self.pending_view_uses.pop();
+            }
+            if !self.reported {
+                self.scan_live_result(base, live);
+            }
         } else if let Some((owner, place, source)) = self.direct_slice_chain(base) {
             // The first slice captures the array pointer; subsequent bounds and
             // the final index still need that storage.
