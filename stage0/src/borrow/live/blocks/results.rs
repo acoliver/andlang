@@ -163,7 +163,10 @@ impl Analyzer<'_> {
             Root::Static(id) => self.p.statics[id].ty,
             Root::Local(id) => {
                 let local = &self.f.locals[id];
-                if local.kind != LocalKind::Const || local.pattern || self.alias[id] {
+                if !matches!(local.kind, LocalKind::Const | LocalKind::Param(ParamMode::Take))
+                    || local.pattern
+                    || self.alias[id]
+                {
                     return false;
                 }
                 local.ty

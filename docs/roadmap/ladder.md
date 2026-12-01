@@ -314,11 +314,11 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   a borrowed `if` result through cleanup. Unguarded `match` jump operands
   with trackable borrowed results are checked separately on each arm. For
   scalar scrutinees and non-scoped copy values in temporaries, immutable
-  owned locals, or immutable statics, guards preserve borrows needed by
-  later arms when they fail. This includes fields and fixed-array
-  elements of those locals and statics. Supported
-  jumps in guard blocks and `if` guards check the defers they unwind rather
-  than the match continuation. An `if` branch that completes normally continues
+  owned locals, `take` parameters, or immutable statics, guards preserve
+  borrows needed by later arms when they fail. This includes fields and
+  fixed-array elements of those places. Supported jumps in guard blocks
+  and `if` guards check the defers they unwind rather than the match
+  continuation. An `if` branch that completes normally continues
   the match without running enclosing cleanup. Guards that always jump
   skip their arm bodies. Supported jumps within a `match` arm run their
   own cleanup, even for scalar operands.
