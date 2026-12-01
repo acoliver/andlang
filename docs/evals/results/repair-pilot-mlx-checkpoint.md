@@ -2,7 +2,7 @@
 
 This is a partial execution of the [paired repair pilot](../llm.md), not a
 baseline or a comparison result for the full corpus. All 50 case pairs passed
-preflight and were frozen; six pairs completed and eighteen were excluded.
+preflight and were frozen; six pairs completed and nineteen were excluded.
 
 - Corpus revision: `4485da51f91ba914ac72c803cf4516bc0c343410`
 - Frozen `trial.json` SHA-256: `25fcdcd164f1dfaaf0b8b7e789da0761f0f5f72546ee842b0a2e3007738fad91`
@@ -42,9 +42,10 @@ preflight and were frozen; six pairs completed and eighteen were excluded.
 | `unknown-leading-trim-method` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `invalid-format-in-deferred-expect-message` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `uninitialized-loop-accumulator` | Fail, fail, fail | Fail, fail, fail |
+| `missing-field-in-struct-update-base` | Fail, fail, not scored | Fail, fail, not scored |
 
 Responses were reviewed before scoring, and no code was extracted from prose
-or Markdown. All 92 scored responses failed the compiler check; none reached
+or Markdown. All 96 scored responses failed the compiler check; none reached
 the behavior check. On `unknown-print-function`, the JSON arm summarized
 the language reference, while the short-text arm returned explanatory prose
 with a fenced repair. For `wrong-exit-status-type`, all six replies had
@@ -132,7 +133,12 @@ JSON input reached 9,816 tokens, exceeding the 8,192-token context limit.
 Neither second-round reply was generated or scored, so the pair was
 excluded from both arms.
 
-The remaining 26 pairs are unrun, so no full-corpus summary was generated.
+For `missing-field-in-struct-update-base`, the round-three JSON input
+reached 19,717 tokens, exceeding the 8,192-token context limit. Neither
+third-round reply was generated or scored, so the pair was excluded
+from both arms.
+
+The remaining 25 pairs are unrun, so no full-corpus summary was generated.
 
 The local archive under `.llxprt/repair-trial-25fcdcd1/` holds the frozen
 prompt exports, settings, responses, feedback streams, scorer statuses, and
