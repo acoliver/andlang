@@ -627,7 +627,12 @@ impl Analyzer<'_> {
                 expr.and_then(|expr| self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span)));
             let joins_normally = self.pending_view_uses.len() > use_depth
                 && expr.is_some_and(|expr| {
-                    matches!(expr.kind, ExprKind::If(..) | ExprKind::Match { .. }) && normal(expr)
+                    matches!(
+                        expr.kind,
+                        ExprKind::If(..)
+                            | ExprKind::Match { .. }
+                            | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
+                    ) && normal(expr)
                 });
             if evidence.is_none() && !joins_normally {
                 // Only discard this block's evidence. A fallthrough join
@@ -663,7 +668,8 @@ impl Analyzer<'_> {
     }
 
     fn record_control_input_uses(&mut self, expr: &Expr) {
-        let input = match &expr.kind {
+        let mut input = match &expr.kind {
+            ExprKind::Binary(BinOp::And | BinOp::Or, ..) => expr,
             ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
             ExprKind::Match { scrutinee, .. } => scrutinee,
             ExprKind::For { start, end, .. } => {
@@ -691,7 +697,10 @@ impl Analyzer<'_> {
             },
             _ => return,
         };
-        // The input is evaluated before any arm, guard, or loop body.
+        // Only the left operand is guaranteed to be evaluated.
+        while let ExprKind::Binary(BinOp::And | BinOp::Or, left, _) = &input.kind {
+            input = left;
+        }
         if let Some(reads) = self.linear_local_reads(input) {
             self.record_statement_uses(reads, input.loc.span);
         }
