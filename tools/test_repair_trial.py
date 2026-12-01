@@ -1460,6 +1460,21 @@ exit 1
         result = self.score(f"printf '%s\\n' '{valid}' >&2\nexit 1\n", "--retry-feedback", "short")
         self.assertEqual((result.returncode, result.stdout), (1, (valid + "\n").encode()))
 
+    def test_short_retry_rejects_malformed_headers_after_a_valid_error(self):
+        local = "main.and:1:1: error[E0305]: unknown name"
+        for malformed in (
+            "main.and:0:1: error[E0305]: invalid location",
+            "main.and:1:0: warning[W0801]: invalid location",
+            "main.and:1:1: warning[E0305]: invalid code prefix",
+            "main.and:1:1: error[E305]: truncated code",
+            "main.and:1:1: error[E0305]: ",
+        ):
+            with self.subTest(header=malformed):
+                transcript = f"{local}\n{malformed}"
+                result = self.score(f"printf '%s\\n' '{transcript}' >&2\nexit 1\n", "--retry-feedback", "short")
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+                self.assertIn(b"without a source error transcript", result.stderr)
+
     def test_exit_zero_with_error_is_not_forwarded_or_executed(self):
         error = {"version": 1, "severity": "error", "path": "main.and", "code": "E0305",
                  "span": {"line": 1, "column": 1}, "message": "unknown name"}

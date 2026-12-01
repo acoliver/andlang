@@ -38,17 +38,26 @@ def source_check_status(stderr, format_name):
         # Short messages can have continuation lines, but the first line must
         # be a source header and any other diagnostic headers must also be local.
         header = re.compile(
-            rb"^(?P<path>[^\r\n]+?):[1-9][0-9]*:[1-9][0-9]*: "
-            rb"(?P<diagnostic>error\[E[0-9]{4}\]|warning\[W[0-9]{4}\]): \S",
+            rb"^(?P<path>[^\r\n]+?):(?P<line>[0-9]+):(?P<column>[0-9]+): "
+            rb"(?P<severity>error|warning)\[(?P<code>[^\]\r\n]*)\]:(?P<message>[^\r\n]*)",
             re.M,
         )
         if not header.match(stderr) or re.search(rb"^(?:error|warning)\[[EW][0-9]{4}\]:", stderr, re.M):
             return None
-        matches = list(header.finditer(stderr))
         path = PROGRAM_NAME.encode("utf-8")
-        if any(match["path"] != path for match in matches):
-            return None
-        return int(any(match["diagnostic"].startswith(b"error") for match in matches))
+        has_error = False
+        for match in header.finditer(stderr):
+            is_error = match["severity"] == b"error"
+            code = rb"E[0-9]{4}" if is_error else rb"W[0-9]{4}"
+            if (
+                match["path"] != path
+                or match["line"].startswith(b"0") or match["column"].startswith(b"0")
+                or not re.fullmatch(code, match["code"])
+                or not re.match(rb" \S", match["message"])
+            ):
+                return None
+            has_error |= is_error
+        return int(has_error)
     try:
         rows = read_source_diagnostics(stderr, "candidate check")
     except ValueError:
