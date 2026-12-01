@@ -111,7 +111,8 @@ impl Analyzer<'_> {
             IterSrc::Split(text, sep) => {
                 // The text has already been evaluated when the separator
                 // runs, but the separator's own borrow does not exist yet.
-                let prepared = LiveUse::SplitText { id, later_use: span };
+                let prepared =
+                    LiveUse::SplitText { id, later_use: span, capture: self.iterator_capture(text) };
                 self.prepared_split.push((id, self.value(text)));
                 live.insert(prepared);
                 self.scan_string_source(sep, live);
@@ -128,6 +129,11 @@ impl Analyzer<'_> {
                 self.scan_string_source(text, live);
             }
         }
+    }
+
+    fn iterator_capture(&self, text: &Expr) -> Option<(LocalId, Span)> {
+        let (owner, _, value, source) = self.direct_value_borrow(text)?;
+        Some((owner, source.unwrap_or(value).loc.span))
     }
 
     fn scan_string_source(&mut self, text: &Expr, live: &mut LiveSet) {
@@ -156,7 +162,27 @@ impl Analyzer<'_> {
         let report = self.report;
         self.report = false;
         let source = self.iteration_borrow(kind);
-        self.live_loops.push(LoopTargets { id, span, head: BTreeSet::new(), exit: live.clone(), source });
+        let capture = match kind {
+            LoopHead::Finite {
+                source:
+                    Some(
+                        IterSrc::Chars(text)
+                        | IterSrc::Bytes(text)
+                        | IterSrc::CharIndices(text)
+                        | IterSrc::Lines(text),
+                    ),
+                ..
+            } => self.iterator_capture(text),
+            _ => None,
+        };
+        self.live_loops.push(LoopTargets {
+            id,
+            span,
+            head: BTreeSet::new(),
+            exit: live.clone(),
+            source,
+            capture,
+        });
         // At the fixed point, every continue sees the same set as a
         // fallthrough back edge. Breaks use the loop's exit instead.
         let mut head = BTreeSet::new();

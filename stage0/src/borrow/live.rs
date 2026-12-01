@@ -20,7 +20,7 @@ enum LoopHead<'a> {
 enum LiveUse {
     Local(LocalId),
     Iterator(LoopId),
-    SplitText { id: LoopId, later_use: Span },
+    SplitText { id: LoopId, later_use: Span, capture: Option<(LocalId, Span)> },
     Argument { slot: usize, owner: LocalId, creation: Span, later_use: Span },
     CleanupResult { slot: usize, owner: LocalId, creation: Span },
     FormattedView { slot: usize, owner: LocalId, creation: Span, later_use: Span },
@@ -38,6 +38,7 @@ pub(super) struct LoopTargets {
     head: LiveSet,
     exit: LiveSet,
     source: Option<(LocalId, Origins)>,
+    capture: Option<(LocalId, Span)>,
 }
 
 impl Analyzer<'_> {

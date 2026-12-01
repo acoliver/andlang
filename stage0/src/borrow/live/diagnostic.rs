@@ -18,9 +18,16 @@ impl Analyzer<'_> {
         span: Span,
         help: &str,
     ) {
-        let (owner, use_, view) = conflict;
-        let owner_decl = self.f.locals[owner].decl;
-        let owner = self.f.locals[owner].name.clone();
+        let (owner_id, use_, view) = conflict;
+        let owner_decl = self.f.locals[owner_id].decl;
+        let owner = self.f.locals[owner_id].name.clone();
+        let iterator = match use_ {
+            LiveUse::Iterator(id) => self.live_loops.iter().rev().find(|target| target.id == id),
+            _ => None,
+        };
+        let capture_span = |capture: Option<(LocalId, Span)>| {
+            capture.filter(|(captured, _)| *captured == owner_id).map(|(_, span)| span)
+        };
         let local = match use_ {
             LiveUse::Local(id) => Some(&self.f.locals[id]),
             _ => None,
@@ -48,6 +55,8 @@ impl Analyzer<'_> {
                 | LiveUse::StringSlice { creation, .. }
                 | LiveUse::IndexedSlice { creation, .. }
                 | LiveUse::ArraySubview { creation, .. } => Some(creation),
+                LiveUse::SplitText { capture, .. } => capture_span(capture),
+                LiveUse::Iterator(_) => capture_span(iterator.and_then(|target| target.capture)),
                 _ => None,
             },
             later_use: match use_ {
@@ -58,9 +67,7 @@ impl Analyzer<'_> {
                 | LiveUse::IndexedSlice { later_use, .. }
                 | LiveUse::ArraySubview { later_use, .. }
                 | LiveUse::SplitText { later_use, .. } => Some(later_use),
-                LiveUse::Iterator(id) => {
-                    self.live_loops.iter().rev().find(|target| target.id == id).map(|target| target.span)
-                }
+                LiveUse::Iterator(_) => iterator.map(|target| target.span),
                 _ => None,
             },
         });

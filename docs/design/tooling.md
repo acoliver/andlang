@@ -86,7 +86,10 @@ evaluating an index, bound, or other operand. Both can point to the same
 expression when a string slice captures its buffer before evaluating its
 own bounds. For iterator-source conflicts, including split preparation,
 `later_use` marks the enclosing loop whose iteration needs the storage;
-it does not mark a particular iteration or a borrow creation site.
+it does not mark a particular iteration. `creation` is also available
+when a string iterator directly captures its source view, or when split
+preparation directly captures its text before evaluating the separator.
+A read of a previously bound view is not reported as a creation site.
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. Locations without
 tracked evidence are omitted; names are not unique symbol identifiers.

@@ -242,19 +242,29 @@ fn json_locates_slice_capture_and_consumer() {
 
 #[test]
 fn json_locates_iteration_that_still_needs_the_source() {
-    for (fixture, label, start, end, line) in [
-        ("string_iterator_source_live", "the iterator", 193, 249, 8),
-        ("split_source_order", "the split input", 180, 263, 7),
+    for (fixture, label, start, end, line, capture, column) in [
+        ("string_iterator_source_live", "the iterator", 193, 249, 8, 202, 14),
+        ("split_source_order", "the split input", 180, 263, 7, 193, 18),
     ] {
         let path = format!("tests/compile_fail/own/{fixture}.and");
         let out = cli(&["check", "--format=json", &path]);
         assert_eq!(out.status.code(), Some(1));
-        let text = std::str::from_utf8(&out.stderr).unwrap().lines().next().unwrap();
+        let stderr = std::str::from_utf8(&out.stderr).unwrap();
+        let mut lines = stderr.lines();
+        let text = lines.next().unwrap();
         assert!(text.contains(&format!(r#""live_borrow":"{label}""#)), "{text}");
-        let field = format!(
-            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{line},"column":5}}"#
-        );
-        assert!(text.contains(&field), "{text}");
-        assert!(!text.contains(r#""creation":"#), "{text}");
+        for (key, start, end, column) in
+            [("later_use", start, end, 5), ("creation", capture, capture + 4, column)]
+        {
+            let field = format!(
+                r#""{key}":{{"path":"{path}","start":{start},"end":{end},"line":{line},"column":{column}}}"#
+            );
+            assert!(text.contains(&field), "{text}");
+        }
+        if fixture == "string_iterator_source_live" {
+            let named_view = lines.next().unwrap();
+            assert!(named_view.contains(r#""code":"E0603""#), "{named_view}");
+            assert!(!named_view.contains(r#""creation":"#), "{named_view}");
+        }
     }
 }
