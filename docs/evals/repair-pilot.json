@@ -514,5 +514,15 @@
     "error": {"code": "E0503", "span": {"start": 754, "end": 757, "line": 26, "column": 9}},
     "stdout": "0 1 2 3 4 \n1 2 3 4 5 \nreached 255\n256 values\n-6\n0 1 2 end 100\n14\n",
     "exit": 0
+  },
+  {
+    "id": "hex-format-on-string-prefix",
+    "requirement": "Keep hello as a string and print only its first two characters in the first bracketed field on that line, using format precision. Preserve the other formatting examples and output.",
+    "source": "tests/run/fmt/specs.and",
+    "original": "{hello:.2}",
+    "seed": "{hello:.2x}",
+    "error": {"code": "E0703", "span": {"start": 937, "end": 942, "line": 22, "column": 16}},
+    "stdout": "[ab   ] [12   ] [  mid  ] [*****3] [+7] [-0003]\n[0xff] [0x000000ff] [FF] [10] [0b101] [ff] [00000101]\n[1.2345e3] [0e0] [1e-7] [1.23e3] [1.234e3] [1.2e3] [1.2e3] [2e3]\n[3.142] [    2.50] [2.50    ] [+1.2] [-001.500] [0] [2] [0.2]\n[he] [h    ] [\"a\\\"b\"] [\"x\"] ['c'] ['\\n']\n[true ] [x    ] [    é] [  ü  ] [q    ]\n[NaN] [+inf] [-0000inf] [+1.5e1] [00001.50e1] [1e100]\n[5] [0o10] [0xFF] [8000000000000000] [9.999e0] [1.23456789012345678e17]\n[   -7] [00007] [00007] [-0e0] [1.0] [1.00] [     2.000]\n[ 200] [0x00c8] [  -5   ] [+0]\n",
+    "exit": 0
   }
 ]
