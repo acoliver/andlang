@@ -1,0 +1,12 @@
+// spec: err.exit, types.unit, expr.if
+// since: v0.02
+fn main() {
+    println("computing")
+    const answer = 6 * 7
+    // `std.process.exit` has type `Never`, which coerces to any type, so it
+    // can be used as one branch of an `if` expression.
+    const checked: i64 = if answer == 42 { answer } else { std.process.exit(1) }
+    println("result {checked}")
+    std.process.exit(0)
+    println("not reached")
+}
