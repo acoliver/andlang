@@ -134,6 +134,12 @@ impl Analyzer<'_> {
                         && input.ty != Ty::Never
                 }
             }
+            ExprKind::Slice { base, lo, hi, .. } if matches!(base.ty, Ty::Str | Ty::Slice(_)) => {
+                self.collect_ordered_input_uses(
+                    std::iter::once(base.as_ref()).chain(lo.as_deref()).chain(hi.as_deref()),
+                    uses,
+                ) && input.ty != Ty::Never
+            }
             ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
                 [CallArg::Borrow(base), CallArg::Borrow(needle)] => {
                     self.collect_ordered_input_uses([base, needle], uses) && input.ty != Ty::Never
