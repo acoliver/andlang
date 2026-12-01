@@ -113,14 +113,14 @@ def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
     if trial_hash is not None:
         _, header = next(lines, (1, "null"))
         try:
-            header = json.loads(header)
+            header = load_unambiguous_json(header)
         except ValueError as exc:
             raise ValueError(f"{path}:1: {exc}") from exc
         if header != {"trial_sha256": trial_hash, "arm": arm}:
             raise ValueError(f"{path}:1: expected frozen trial SHA-256 and arm {arm!r}")
     for line_no, line in lines:
         try:
-            row = json.loads(line)
+            row = load_unambiguous_json(line)
         except ValueError as exc:
             raise ValueError(f"{path}:{line_no}: {exc}") from exc
         if not isinstance(row, dict) or row.keys() not in (

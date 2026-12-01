@@ -273,6 +273,7 @@ or the other arm, verifies both archived prompt hashes, and includes the
 trial hash in its output. Compute the digest with `shasum -a 256 trial/trial.json`.
 Without `--trial`, omit the header; the summary uses the current corpus manifest.
 Either mode requires exactly one outcome or exclusion per case in each arm.
+Duplicate JSON keys in an outcome row or its header are rejected.
 The summary reports cumulative success counts by round. `json_only` and
 `short_only` list cases that passed in just one arm; `both_passed` and
 `neither_passed` count cases that passed in both or neither. Paired

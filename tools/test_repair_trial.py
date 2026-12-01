@@ -484,6 +484,17 @@ class FrozenTrialTests(unittest.TestCase):
         self.write_trial()
         self.assert_tooling_error(self.summarize(), b"expected frozen trial SHA-256 and arm 'json'")
 
+    def test_summary_rejects_duplicate_fields_in_outcome_stream(self):
+        path = self.outcomes["json"]
+        original = path.read_text(encoding="utf-8").splitlines()
+        for index, field in ((0, "arm"), (1, "first_pass_round")):
+            with self.subTest(field=field):
+                lines = original.copy()
+                lines[index] = '{' + json.dumps(field) + ': null, ' + lines[index][1:]
+                path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                message = f"{path}:{index + 1}: duplicate JSON key: {field!r}"
+                self.assert_tooling_error(self.summarize(), message.encode())
+
     def test_summary_rejects_swapped_arms(self):
         self.outcomes["json"], self.outcomes["short"] = self.outcomes["short"], self.outcomes["json"]
         self.assert_tooling_error(self.summarize(), b"expected frozen trial SHA-256 and arm 'json'")
