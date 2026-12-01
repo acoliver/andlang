@@ -98,7 +98,7 @@ impl Analyzer<'_> {
                 self.collect_test_input_uses(input, uses);
                 witness_falls_through(input)
             }
-            ExprKind::Array(elements) => {
+            ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
                 self.collect_ordered_input_uses(elements, uses) && input.ty != Ty::Never
             }
             ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
