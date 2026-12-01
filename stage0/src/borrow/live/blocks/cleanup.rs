@@ -152,7 +152,7 @@ impl Analyzer<'_> {
         match &input.kind {
             ExprKind::Field(..) if scalar(input.ty) => match place_of(input) {
                 Some(place) => {
-                    (self.storage_root(&place, false).is_some() || self.owned_projection(&place))
+                    self.owned_or_inline_place(&place)
                         && self.collect_ordered_input_uses(place_indices(&place), uses)
                 }
                 None => self.collect_entry_input_uses(field_base(input), uses),
@@ -183,7 +183,7 @@ impl Analyzer<'_> {
             }
             ExprKind::Slice { base, lo, hi, .. } if matches!(base.ty, Ty::Array(_)) => place_of(base)
                 .is_some_and(|place| {
-                    (self.storage_root(&place, false).is_some() || self.owned_projection(&place))
+                    self.owned_or_inline_place(&place)
                         && self.collect_ordered_input_uses(
                             place_indices(&place).chain(lo.as_deref()).chain(hi.as_deref()),
                             uses,
@@ -191,6 +191,10 @@ impl Analyzer<'_> {
                 }),
             _ => false,
         }
+    }
+
+    fn owned_or_inline_place(&self, place: &Place) -> bool {
+        self.storage_root(place, false).is_some() || self.owned_projection(place)
     }
 
     fn collect_scalar_call_args(&self, args: &[CallArg], uses: &mut Vec<(LiveSet, Span)>) -> bool {
