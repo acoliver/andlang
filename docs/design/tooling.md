@@ -104,9 +104,9 @@ that capture too. Other indirect copies do not yet carry this evidence.
 When evaluating an input conflicts with a named view, `later_use` can
 identify the operation that still needs the view: an index, slice,
 query, call, formatting operation, or aggregate constructor. A conflict in
-a straight-line expression statement can also point to a read in the
-immediately following expression statement or block tail. The compiler
-does not infer these locations across branches or jumps.
+a straight-line expression statement can also point to the nearest
+tracked read in a later expression statement or the block tail. This
+evidence does not cross branches, jumps, or non-expression statements.
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. Locations without
 tracked evidence are omitted; names are not unique symbol identifiers.

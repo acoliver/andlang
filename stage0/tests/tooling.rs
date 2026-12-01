@@ -395,3 +395,20 @@ fn json_locates_a_named_views_read_in_the_next_statement() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":339,"end":352,"line":13,"column":5}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
+
+#[test]
+fn json_locates_the_nearest_read_in_a_straight_line_sequence() {
+    let path = "tests/compile_fail/own/live_view_later_statement.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":319,"end":332,"line":12,"column":5}}"#);
+    assert!(lines[0].contains(r#""binding":"view""#) && lines[0].contains(&later_use), "{}", lines[0]);
+    assert!(
+        lines[1].contains(r#""binding":"view""#) && !lines[1].contains(r#""later_use":"#),
+        "{}",
+        lines[1]
+    );
+}

@@ -608,41 +608,49 @@ impl Analyzer<'_> {
         tail: Option<&Expr>,
         live: &mut LiveSet,
     ) {
-        for (i, stmt) in stmts.iter().enumerate().rev() {
-            if self.reported {
-                return;
-            }
-            if !skip_defers || !matches!(stmt, Stmt::Defer(_)) {
-                let use_depth = self.pending_view_uses.len();
-                if self.report {
-                    let next = match stmts.get(i + 1) {
-                        Some(Stmt::Expr(expr)) => Some(expr),
-                        None => tail,
-                        _ => None,
-                    };
-                    self.record_adjacent_view_uses(stmt, next);
+        let use_depth = self.pending_view_uses.len();
+        if self.report {
+            if let Some(tail) = tail {
+                if let Some(reads) = self.linear_local_reads(tail) {
+                    self.record_statement_uses(reads, tail.loc.span);
                 }
-                self.scan_live_stmt(stmt, live);
+            }
+        }
+        for stmt in stmts.iter().rev() {
+            if self.reported {
+                break;
+            }
+            let evidence = match stmt {
+                Stmt::Expr(expr) if self.report => {
+                    self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span))
+                }
+                _ => None,
+            };
+            if evidence.is_none() {
+                // A lexical successor is not necessarily reached across a
+                // control-flow boundary. Only discard this block's evidence.
                 self.pending_view_uses.truncate(use_depth);
             }
+            if !skip_defers || !matches!(stmt, Stmt::Defer(_)) {
+                self.scan_live_stmt(stmt, live);
+            }
+            if let Some((reads, span)) = evidence {
+                self.record_statement_uses(reads, span);
+            }
         }
+        self.pending_view_uses.truncate(use_depth);
     }
 
-    fn record_adjacent_view_uses(&mut self, stmt: &Stmt, next: Option<&Expr>) {
-        let (Stmt::Expr(expr), Some(next)) = (stmt, next) else { return };
-        // Do not carry a lexical successor's location across branches or
-        // jumps. Liveness itself still comes from the normal transfer.
+    fn linear_local_reads(&self, expr: &Expr) -> Option<LiveSet> {
         let mut reads = LiveSet::new();
-        if !self.collect_view_reads(expr, &mut reads) {
-            return;
-        }
-        reads.clear();
-        if self.collect_view_reads(next, &mut reads) {
-            self.pending_view_uses.extend(reads.into_iter().filter_map(|usage| match usage {
-                LiveUse::Local(id) => Some((id, next.loc.span)),
-                _ => None,
-            }));
-        }
+        self.collect_view_reads(expr, &mut reads).then_some(reads)
+    }
+
+    fn record_statement_uses(&mut self, reads: LiveSet, span: Span) {
+        self.pending_view_uses.extend(reads.into_iter().filter_map(|usage| match usage {
+            LiveUse::Local(id) => Some((id, span)),
+            _ => None,
+        }));
     }
 
     // Only a chain of unconditional trailing blocks can share this transfer.
