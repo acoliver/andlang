@@ -1,0 +1,28 @@
+// spec: own.excl, stmt.defer, expr.interp, expr.block, expr.loop
+// since: v0.07
+// expect-error: E0601 at 13:18
+// expect-error: E0601 at 23:18
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn fallthrough() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    defer {
+        grow(mut text)
+        println("{ { 1 } }")
+    }
+}
+
+fn may_loop(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    defer {
+        grow(mut text)
+        println("{ { while flag {} 1 } }")
+    }
+}
+
+fn main() {}

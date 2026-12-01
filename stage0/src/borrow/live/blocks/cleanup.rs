@@ -222,12 +222,8 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn block_preserves_witness(&self, block: &Block) -> bool {
-        self.block_witness_inputs(block).all(|input| {
-            input.is_some_and(|expr| match &expr.kind {
-                ExprKind::Block(nested) => self.block_preserves_witness(nested),
-                _ => test_falls_through(expr) || self.linear_local_reads(expr).is_some(),
-            })
-        })
+        // A successor is reachable if the same scan can traverse the entire prefix.
+        self.collect_block_entry_uses(block, &mut Vec::new())
     }
 
     fn block_witness_inputs<'b>(&'b self, block: &'b Block) -> impl Iterator<Item = Option<&'b Expr>> + 'b {

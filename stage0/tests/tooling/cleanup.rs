@@ -300,3 +300,17 @@ fn json_retains_deferred_assignment_rhs_evidence_before_a_looping_index() {
     assert!(lines[0].contains(&later_use), "{text}");
     assert!(!lines[1].contains(r#""later_use":"#), "{text}");
 }
+
+#[test]
+fn json_preserves_cleanup_witness_past_fallthrough_interpolation() {
+    let path = "tests/compile_fail/own/live_view_defer_ordered_print.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":319,"end":332,"line":11,"column":13}}"#);
+    assert!(lines[0].contains(&later_use), "{text}");
+    assert!(!lines[1].contains(r#""later_use":"#), "{text}");
+}
