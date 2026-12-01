@@ -241,6 +241,22 @@ class SeedPreflightTests(unittest.TestCase):
                 self.assertFalse((root / "preflight").exists())
 
 
+class ExportTests(unittest.TestCase):
+    def test_failed_export_removes_only_the_new_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "inputs.jsonl"
+            with self.assertRaisesRegex(OSError, "fixture write failure"):
+                with pilot.new_output_file(path, "x", encoding="utf-8") as output:
+                    output.write('{"id":"partial"}\n')
+                    raise OSError("fixture write failure")
+            self.assertFalse(path.exists())
+            path.write_bytes(b"existing export")
+            with self.assertRaises(FileExistsError):
+                with pilot.new_output_file(path, "x", encoding="utf-8"):
+                    self.fail("export unexpectedly opened an existing file")
+            self.assertEqual(path.read_bytes(), b"existing export")
+
+
 class PrepareTrialTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

@@ -10,7 +10,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from check_repair_pilot import (
-    MANIFEST, ROOT, load_cases, load_unambiguous_json, repair_prompt, scoring_files_sha256,
+    MANIFEST, ROOT, load_cases, load_unambiguous_json, new_output_file, repair_prompt, scoring_files_sha256,
     validate_settings, verify_case,
 )
 from summarize_repair_pilot import MAX_ROUNDS
@@ -86,9 +86,9 @@ def prepare(compiler, settings, output):
         rollback.callback(output.rmdir)
         for name, data in payloads.items():
             path = output / name
-            with path.open("xb") as stream:
-                rollback.callback(path.unlink)
+            with new_output_file(path, "xb") as stream:
                 stream.write(data)
+            rollback.callback(path.unlink, missing_ok=True)
         rollback.pop_all()
     return len(cases)
 

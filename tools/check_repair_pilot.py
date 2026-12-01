@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -312,6 +313,18 @@ def repair_prompt(spec, filename, source, diagnostics, requirement=None):
     )
 
 
+@contextmanager
+def new_output_file(path, mode, **options):
+    # An exclusive open makes it safe to clean up our own partial output.
+    stream = path.open(mode, **options)
+    try:
+        with stream:
+            yield stream
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage0", type=Path, required=True, help="built andlang executable")
@@ -328,6 +341,8 @@ def main():
         parser.error("--diagnostic-format requires --emit-inputs")
     if args.render_prompts and args.diagnostic_format == "paired":
         parser.error("--render-prompts requires --diagnostic-format json or short")
+    if args.emit_inputs is not None and (args.emit_inputs.exists() or args.emit_inputs.is_symlink()):
+        parser.exit(1, f"cannot export inputs: output already exists: {args.emit_inputs}\n")
     compiler = args.stage0.resolve()
     try:
         cases = load_cases(MANIFEST.read_bytes())
@@ -345,7 +360,7 @@ def main():
         try:
             if args.render_prompts:
                 spec = (ROOT / "docs/spec/core/language.md").read_text(encoding="utf-8")
-            with args.emit_inputs.open("x", encoding="utf-8", newline="\n") as output:
+            with new_output_file(args.emit_inputs, "x", encoding="utf-8", newline="\n") as output:
                 for pair in inputs:
                     if args.render_prompts:
                         prompt = repair_prompt(
