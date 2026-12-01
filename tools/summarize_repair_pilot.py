@@ -44,7 +44,10 @@ def read_trial_archive(path):
         trial = load_unambiguous_json(data)
     except ValueError as exc:
         raise ValueError(f"{path}: invalid frozen trial JSON: {exc}") from exc
-    if not isinstance(trial, dict) or trial.get("version") != 1 or trial.get("max_rounds") != MAX_ROUNDS:
+    if (
+        not isinstance(trial, dict) or type(trial.get("version")) is not int or trial["version"] != 1
+        or type(trial.get("max_rounds")) is not int or trial["max_rounds"] != MAX_ROUNDS
+    ):
         raise ValueError(f"{path}: unsupported trial version or round budget")
     try:
         validate_provenance_hashes(trial)

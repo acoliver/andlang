@@ -75,7 +75,10 @@ def load_cases(data):
 
 
 def is_source_diagnostic(row):
-    if not isinstance(row, dict) or row.get("version") != 1 or row.get("path") != PROGRAM_NAME:
+    if (
+        not isinstance(row, dict) or type(row.get("version")) is not int
+        or row["version"] != 1 or row.get("path") != PROGRAM_NAME
+    ):
         return False
     prefix = {"error": "E", "warning": "W"}
     severity, code, span, message = (row.get(key) for key in ("severity", "code", "span", "message"))

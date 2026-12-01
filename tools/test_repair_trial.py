@@ -65,6 +65,14 @@ class ManifestTests(unittest.TestCase):
 
 
 class SeedPreflightTests(unittest.TestCase):
+    def test_source_diagnostic_requires_integer_version(self):
+        row = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
+               "span": {"line": 1, "column": 1}, "message": "fixture error"}
+        self.assertTrue(pilot.is_source_diagnostic(row))
+        for version in (True, 1.0):
+            with self.subTest(version=version):
+                self.assertFalse(pilot.is_source_diagnostic({**row, "version": version}))
+
     def test_non_object_seed_diagnostic_is_a_preflight_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -791,6 +799,15 @@ class FrozenTrialTests(unittest.TestCase):
             with self.subTest(settings=settings):
                 self.trial.write_text(original[:-1] + ', "settings": ' + settings + '}', encoding="utf-8")
                 self.assert_tooling_error(self.summarize(), message)
+
+    def test_show_prompt_requires_integer_trial_version_and_budget(self):
+        original = self.record.copy()
+        for field, value in (("version", True), ("version", 1.0), ("max_rounds", 3.0)):
+            with self.subTest(field=field, value=value):
+                self.record = {**original, field: value}
+                self.write_trial()
+                self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
+                                          b"unsupported trial version or round budget")
 
     def test_show_prompt_rejects_invalid_provenance_hashes(self):
         original = self.record.copy()
