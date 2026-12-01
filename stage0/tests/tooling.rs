@@ -543,7 +543,7 @@ fn json_locates_range_bound_reads_in_evaluation_order() {
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
-    for (line, (start, end, row, column)) in lines.iter().zip([(345, 355, 12, 14), (493, 503, 19, 17)]) {
+    for (line, (start, end, row, column)) in lines.iter().zip([(359, 369, 12, 16), (516, 526, 19, 24)]) {
         let later_use = format!(
             r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
         );

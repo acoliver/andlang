@@ -50,7 +50,7 @@ impl Analyzer<'_> {
                     return false;
                 }
                 ExprKind::For { start, end, .. } => {
-                    uses.extend(self.linear_prefix_uses([start.as_ref(), end.as_ref()].into_iter()));
+                    self.collect_ordered_input_uses(start, end, uses);
                     return false;
                 }
                 ExprKind::ForEach { src, .. } => match src {
@@ -59,7 +59,7 @@ impl Analyzer<'_> {
                     | IterSrc::CharIndices(text)
                     | IterSrc::Lines(text) => text,
                     IterSrc::Split(text, sep) => {
-                        uses.extend(self.linear_prefix_uses([text.as_ref(), sep.as_ref()].into_iter()));
+                        self.collect_ordered_input_uses(text, sep, uses);
                         return false;
                     }
                     IterSrc::Elems(place, _, source) => {
@@ -80,6 +80,25 @@ impl Analyzer<'_> {
             return false;
         }
         true
+    }
+
+    pub(super) fn collect_ordered_input_uses(
+        &self,
+        first: &Expr,
+        second: &Expr,
+        uses: &mut Vec<(LiveSet, Span)>,
+    ) {
+        for input in [first, second] {
+            if let ExprKind::Block(block) = &input.kind {
+                if !self.collect_block_entry_uses(block, uses) {
+                    break;
+                }
+            } else if let Some(reads) = self.linear_local_reads(input) {
+                uses.push((reads, input.loc.span));
+            } else {
+                break;
+            }
+        }
     }
 
     pub(super) fn collect_test_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) {

@@ -741,12 +741,9 @@ impl Analyzer<'_> {
     }
 
     fn record_ordered_input_uses(&mut self, first: &Expr, second: &Expr) {
-        let Some(first_reads) = self.linear_local_reads(first) else { return };
-        // Record in reverse order so the first use wins when both read the view.
-        if let Some(second_reads) = self.linear_local_reads(second) {
-            self.record_statement_uses(second_reads, second.loc.span);
-        }
-        self.record_statement_uses(first_reads, first.loc.span);
+        let mut uses = Vec::new();
+        self.collect_ordered_input_uses(first, second, &mut uses);
+        self.record_prefix_uses(uses);
     }
 
     fn record_place_index_uses(&mut self, place: &Place) {

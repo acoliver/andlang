@@ -1,4 +1,4 @@
-// spec: own.excl, expr.loop, expr.order
+// spec: own.excl, expr.loop, expr.order, expr.block
 // since: v0.07
 // expect-error: E0601 at 11:14
 // expect-error: E0601 at 18:14
@@ -9,14 +9,14 @@ fn both_bounds() {
     var text = String.from("hello")
     const view = text.as_str()
     grow(mut text)
-    for i in view.len()..view.len() {}
+    for i in { view.len() }..view.len() {}
 }
 
 fn end_bound() {
     var text = String.from("hello")
     const view = text.as_str()
     grow(mut text)
-    for i in 0..view.len() {}
+    for i in { 0 }..({ view.len() }) {}
 }
 
 fn body_only() {

@@ -148,7 +148,7 @@ fn json_locates_deferred_range_bounds_in_evaluation_order() {
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
-    for (line, (start, end, row, column)) in lines.iter().zip([(347, 357, 12, 22), (533, 543, 19, 25)]) {
+    for (line, (start, end, row, column)) in lines.iter().zip([(361, 371, 12, 24), (556, 566, 19, 32)]) {
         let later_use = format!(
             r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
         );
