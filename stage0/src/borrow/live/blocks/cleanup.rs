@@ -95,14 +95,18 @@ impl Analyzer<'_> {
                 }
             } else if let Some(reads) = self.linear_local_reads(input) {
                 uses.push((reads, input.loc.span));
-            } else if matches!(input.kind, ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..)) {
-                // The first operand runs even if the rest of the test is skipped.
-                self.collect_test_input_uses(input, uses);
+            } else {
+                // Selection evaluates the selector, but no individual arm is guaranteed.
+                let selector = match &input.kind {
+                    ExprKind::If(cond, ..) => cond,
+                    ExprKind::Match { scrutinee, .. } => scrutinee,
+                    ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => input,
+                    _ => return false,
+                };
+                self.collect_test_input_uses(selector, uses);
                 if !witness_falls_through(input) {
                     return false;
                 }
-            } else {
-                return false;
             }
         }
         true

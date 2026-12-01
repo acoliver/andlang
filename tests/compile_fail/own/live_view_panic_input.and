@@ -1,7 +1,8 @@
-// spec: own.excl, err.panic, expr.interp, expr.block
+// spec: own.excl, err.panic, expr.interp, expr.block, expr.if, expr.match
 // since: v0.07
-// expect-error: E0601 at 12:14
-// expect-error: E0601 at 19:14
+// expect-error: E0601 at 13:14
+// expect-error: E0601 at 20:14
+// expect-error: E0601 at 27:14
 // no-other-diagnostics
 fn grow(mut text: String) { text.push_str("!"); }
 
@@ -10,7 +11,7 @@ fn main() {
     const view = text.as_str()
     const n = 1
     grow(mut text)
-    panic("{n}: { { view.len() > 0 } && n > 0 } {view}")
+    panic("{n}: {if { view.len() > 0 } && n > 0 { 1 } else { 0 }} {view}")
 }
 
 fn skipped(flag: bool) {
@@ -18,4 +19,11 @@ fn skipped(flag: bool) {
     const view = text.as_str()
     grow(mut text)
     panic("{flag && view.len() > 0}")
+}
+
+fn scrutinee() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    grow(mut text)
+    panic("{match { view.len() } { 0 => 0, _ => 1 }}")
 }
