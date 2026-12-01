@@ -38,6 +38,10 @@ impl Analyzer<'_> {
             }
             // Only the input before selection or the first iteration is guaranteed.
             let selector = match &expr.kind {
+                ExprKind::Block(nested) => {
+                    uses.extend(self.cleanup_entry_uses(nested));
+                    break;
+                }
                 ExprKind::For { start, end, .. } => {
                     uses.extend(self.linear_prefix_uses([start.as_ref(), end.as_ref()].into_iter()));
                     break;

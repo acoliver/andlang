@@ -232,3 +232,15 @@ fn json_locates_the_next_read_across_an_empty_defer() {
         assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
     }
 }
+
+#[test]
+fn json_locates_the_first_read_inside_a_nested_cleanup_block() {
+    let path = "tests/compile_fail/own/live_view_defer_nested_successor.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":348,"end":361,"line":14,"column":13}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
