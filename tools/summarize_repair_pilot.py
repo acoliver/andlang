@@ -264,6 +264,14 @@ def summarize(structured, short, codes=None):
             }
         rounds.append(row)
     summary = {"cases": len(structured), "rounds": rounds}
+    final = rounds[-1]
+    delta = len(final["json_only"]) - len(final["short_only"])
+    summary["final_comparison"] = {
+        "round": final["round"],
+        "paired_cases": len(structured),
+        "json_minus_short_passes": delta,
+        "json_minus_short_percentage_points": 100 * delta / len(structured) if structured else None,
+    }
     first_pass = {"json_earlier": [], "short_earlier": [], "same_round": []}
     for case in sorted(structured):
         json_round, short_round = structured[case], short[case]

@@ -749,6 +749,10 @@ class FrozenTrialTests(unittest.TestCase):
             [(0, 1), (1, 1), (1, 0)],
         )
         self.assertEqual(summary["rounds"][2]["short_only"], [self.case_ids[1]])
+        self.assertEqual(summary["final_comparison"], {
+            "round": 3, "paired_cases": 2,
+            "json_minus_short_passes": -1, "json_minus_short_percentage_points": -50.0,
+        })
 
     def test_legacy_summary_records_manifest_hash(self):
         manifest = MANIFEST.read_bytes()
@@ -885,6 +889,19 @@ class FrozenTrialTests(unittest.TestCase):
                 "E0305": {"both_passed": 1, "neither_passed": 0, "json_only": 0, "short_only": 0},
             })
             self.assertEqual(row["passed_by_seed_error"], {"E0305": {"json_passed": 1, "short_passed": 1}})
+
+    def test_summary_reports_no_percentage_difference_when_all_pairs_are_excluded(self):
+        for arm, path in self.outcomes.items():
+            write_jsonl(path, [
+                {"trial_sha256": digest(self.trial), "arm": arm},
+                *({"id": case, "excluded_reason": "backend unavailable"} for case in self.case_ids),
+            ])
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["final_comparison"], {
+            "round": 3, "paired_cases": 0,
+            "json_minus_short_passes": 0, "json_minus_short_percentage_points": None,
+        })
 
     def test_summary_preserves_unicode_line_separator_in_exclusion_reason(self):
         reason = "backend unavailable\u2028retry not possible"

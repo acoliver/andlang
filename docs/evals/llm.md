@@ -279,7 +279,11 @@ records the SHA-256 of the exact bytes read for each arm in `outcome_files_sha25
 The summary reports cumulative success counts by round. `json_only` and
 `short_only` list cases that passed in just one arm; `both_passed` and
 `neither_passed` count cases that passed in both or neither. Paired
-exclusions are outside these counts. For cases that pass in both arms,
+exclusions are outside these counts. `final_comparison` reports the JSON
+minus short-text pass difference at the end of round three, both as a count
+and in percentage points over included pairs. The percentage-point difference
+is `null` if all pairs were excluded. This describes the recorded trial, not
+an estimate of performance on other cases. For cases that pass in both arms,
 `first_pass_comparison` lists which arm passed in an earlier round or
 whether both passed in the same round. `scored_attempts` totals the rounds
 used in each arm: through the first pass for successful cases, or the full
