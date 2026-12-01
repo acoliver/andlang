@@ -116,6 +116,26 @@ language reference, instructions, and source in both arms, followed by
 only the selected diagnostics. This prepares prompts but makes no model
 calls.
 
+For a recorded comparison, freeze both prompt exports and the run settings
+in one directory. Commit any tracked changes first. Supply a non-secret
+JSON settings file with `provider`, `model`, `revision`, and a `sampling`
+object recording the actual decoding settings (such as temperature, top-p,
+seed, and output limit if supported). Do not substitute a model alias for
+an unknown revision.
+
+```sh
+python3 tools/prepare_repair_trial.py --stage0 target/debug/andlang \
+  --settings model-settings.json --output trial
+```
+
+The preparer runs preflight once and writes `json-prompts.jsonl`,
+`short-prompts.jsonl`, and `trial.json` to a new directory. The manifest
+records the checkout revision, corpus manifest and compiler hashes, case
+IDs, three-round budget, supplied settings, and hashes of both prompt
+files. It does not call a model or verify that a provider uses the
+recorded settings. Retain `trial.json` with the results and send only
+the assigned `prompt` to the model.
+
 To score a reviewed candidate against the same stdout, stderr, and exit
 status checks used by preflight, run:
 
