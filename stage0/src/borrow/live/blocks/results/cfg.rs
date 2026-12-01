@@ -385,7 +385,7 @@ impl Analyzer<'_> {
             Op::Eval(expr) => self.scan_live_result(expr, live),
             Op::Block(block) => self.scan_live_block(block, live),
             Op::Bind(pat) => kill_pattern_bindings(pat, live),
-            Op::Statements(stmts) => self.scan_statements(stmts, true, live),
+            Op::Statements(stmts) => self.scan_statements(stmts, true, None, live),
             Op::Destination(jump) => self.seed_cleanup_jump(jump, live),
             Op::ResultUse(uses) => live.extend(uses),
             Op::Capture(part, slot) => self.scan_result_part(part, slot, live),

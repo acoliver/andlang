@@ -384,3 +384,14 @@ fn json_locates_consumers_of_named_interpolation_and_aggregate_members() {
         }
     }
 }
+
+#[test]
+fn json_locates_a_named_views_read_in_the_next_statement() {
+    let path = "tests/compile_fail/own/live_view_call.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert!(text.contains(r#""binding":"live""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":339,"end":352,"line":13,"column":5}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}

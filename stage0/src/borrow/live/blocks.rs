@@ -170,7 +170,7 @@ impl Analyzer<'_> {
         } else if let Some(tail) = tail {
             self.scan_live_result(tail, live);
         }
-        self.scan_statements(&body.stmts, skip_defers, live);
+        self.scan_statements(&body.stmts, skip_defers, tail, live);
     }
 
     fn forwarded_result<'b>(
@@ -533,7 +533,7 @@ impl Analyzer<'_> {
                 self.seed_cleanup_jump(path.jump, live);
                 self.scan_result_and_cleanup(parts, path.scopes.iter().copied(), live);
                 for stmts in path.scopes.into_iter().rev() {
-                    self.scan_statements(stmts, true, live);
+                    self.scan_statements(stmts, true, None, live);
                 }
             }
             _ => self.scan_result_cfg(
@@ -601,14 +601,47 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_statements(&mut self, stmts: &[Stmt], skip_defers: bool, live: &mut LiveSet) {
-        for stmt in stmts.iter().rev() {
+    fn scan_statements(
+        &mut self,
+        stmts: &[Stmt],
+        skip_defers: bool,
+        tail: Option<&Expr>,
+        live: &mut LiveSet,
+    ) {
+        for (i, stmt) in stmts.iter().enumerate().rev() {
             if self.reported {
                 return;
             }
             if !skip_defers || !matches!(stmt, Stmt::Defer(_)) {
+                let use_depth = self.pending_view_uses.len();
+                if self.report {
+                    let next = match stmts.get(i + 1) {
+                        Some(Stmt::Expr(expr)) => Some(expr),
+                        None => tail,
+                        _ => None,
+                    };
+                    self.record_adjacent_view_uses(stmt, next);
+                }
                 self.scan_live_stmt(stmt, live);
+                self.pending_view_uses.truncate(use_depth);
             }
+        }
+    }
+
+    fn record_adjacent_view_uses(&mut self, stmt: &Stmt, next: Option<&Expr>) {
+        let (Stmt::Expr(expr), Some(next)) = (stmt, next) else { return };
+        // Do not carry a lexical successor's location across branches or
+        // jumps. Liveness itself still comes from the normal transfer.
+        let mut reads = LiveSet::new();
+        if !self.collect_view_reads(expr, &mut reads) {
+            return;
+        }
+        reads.clear();
+        if self.collect_view_reads(next, &mut reads) {
+            self.pending_view_uses.extend(reads.into_iter().filter_map(|usage| match usage {
+                LiveUse::Local(id) => Some((id, next.loc.span)),
+                _ => None,
+            }));
         }
     }
 
