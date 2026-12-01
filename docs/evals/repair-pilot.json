@@ -294,5 +294,15 @@
     "error": {"code": "E0702", "span": {"start": 778, "end": 779, "line": 26, "column": 10}},
     "stdout": "p = (1, 2), q = (1, 3)\nfalse true true false\ncomparing (1, 2) and (1, 3)\nmax (1, 3)\ncomparing 3 and 2\nmax 3\ncomparing 2.5 and 7\nmax 7\n3\npt: (1, 2)\n",
     "exit": 0
+  },
+  {
+    "id": "empty-inclusive-match-range",
+    "requirement": "Keep the low branch matching exactly 0 through 9 inclusive, returning 1. Preserve the high range and fallback behavior.",
+    "source": "tests/run/match/pattern_bounds.and",
+    "original": "0..=9 => 1",
+    "seed": "9..=0 => 1",
+    "error": {"code": "E0812", "span": {"start": 346, "end": 351, "line": 9, "column": 9}},
+    "stdout": "1 1 2 3 7 5 5\n",
+    "exit": 0
   }
 ]
