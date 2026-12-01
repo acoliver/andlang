@@ -20,7 +20,7 @@ enum LoopHead<'a> {
 enum LiveUse {
     Local(LocalId),
     Iterator(LoopId),
-    SplitText(LoopId),
+    SplitText { id: LoopId, later_use: Span },
     Argument { slot: usize, owner: LocalId, creation: Span, later_use: Span },
     CleanupResult { slot: usize, owner: LocalId, creation: Span },
     FormattedView { slot: usize, owner: LocalId, creation: Span, later_use: Span },
@@ -34,6 +34,7 @@ type LiveSet = BTreeSet<LiveUse>;
 
 pub(super) struct LoopTargets {
     id: LoopId,
+    span: Span,
     head: LiveSet,
     exit: LiveSet,
     source: Option<(LocalId, Origins)>,
@@ -152,13 +153,16 @@ impl Analyzer<'_> {
                     self.scan_live_result(callee, live);
                 }
             }
-            ExprKind::While(id, cond, body) => self.scan_live_loop(*id, LoopHead::While(cond), body, live),
-            ExprKind::Loop(id, body) => self.scan_live_loop(*id, LoopHead::Infinite, body, live),
+            ExprKind::While(id, cond, body) => {
+                self.scan_live_loop(*id, LoopHead::While(cond), body, e.loc.span, live)
+            }
+            ExprKind::Loop(id, body) => self.scan_live_loop(*id, LoopHead::Infinite, body, e.loc.span, live),
             ExprKind::For { id, var, start, end, body, .. } => {
                 self.scan_live_loop(
                     *id,
                     LoopHead::Finite { var: *var, index: None, source: None },
                     body,
+                    e.loc.span,
                     live,
                 );
                 // Range bounds run once, in source order, before the loop.
@@ -167,11 +171,11 @@ impl Analyzer<'_> {
             }
             ExprKind::ForEach { id, index, var, src, body } => {
                 let kind = LoopHead::Finite { var: *var, index: *index, source: Some(src) };
-                self.scan_live_loop(*id, kind, body, live);
+                self.scan_live_loop(*id, kind, body, e.loc.span, live);
                 // The iterator is not live until its source is evaluated.
                 live.remove(&LiveUse::Iterator(*id));
                 if !self.reported {
-                    self.scan_iteration_source(*id, src, live);
+                    self.scan_iteration_source(*id, src, e.loc.span, live);
                 }
             }
             ExprKind::Break(id, value) => {
@@ -868,7 +872,7 @@ impl Analyzer<'_> {
             LiveUse::ArraySubview { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("the array subview"))
             }
-            LiveUse::SplitText(id) => {
+            LiveUse::SplitText { id, .. } => {
                 let (_, origins) = self.prepared_split.iter().rev().find(|(key, _)| *key == id)?;
                 (origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner)))
                     .then_some(Cow::Borrowed("the split input"))

@@ -56,7 +56,11 @@ impl Analyzer<'_> {
                 | LiveUse::AggregateMember { later_use, .. }
                 | LiveUse::StringSlice { later_use, .. }
                 | LiveUse::IndexedSlice { later_use, .. }
-                | LiveUse::ArraySubview { later_use, .. } => Some(later_use),
+                | LiveUse::ArraySubview { later_use, .. }
+                | LiveUse::SplitText { later_use, .. } => Some(later_use),
+                LiveUse::Iterator(id) => {
+                    self.live_loops.iter().rev().find(|target| target.id == id).map(|target| target.span)
+                }
                 _ => None,
             },
         });

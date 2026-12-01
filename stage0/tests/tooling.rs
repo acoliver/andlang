@@ -239,3 +239,22 @@ fn json_locates_slice_capture_and_consumer() {
         }
     }
 }
+
+#[test]
+fn json_locates_iteration_that_still_needs_the_source() {
+    for (fixture, label, start, end, line) in [
+        ("string_iterator_source_live", "the iterator", 193, 249, 8),
+        ("split_source_order", "the split input", 180, 263, 7),
+    ] {
+        let path = format!("tests/compile_fail/own/{fixture}.and");
+        let out = cli(&["check", "--format=json", &path]);
+        assert_eq!(out.status.code(), Some(1));
+        let text = std::str::from_utf8(&out.stderr).unwrap().lines().next().unwrap();
+        assert!(text.contains(&format!(r#""live_borrow":"{label}""#)), "{text}");
+        let field = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{line},"column":5}}"#
+        );
+        assert!(text.contains(&field), "{text}");
+        assert!(!text.contains(r#""creation":"#), "{text}");
+    }
+}

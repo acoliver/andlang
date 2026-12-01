@@ -84,8 +84,11 @@ directly captured temporary slice, `creation` marks the source capture and
 `later_use` marks the operation that still needs the backing storage after
 evaluating an index, bound, or other operand. Both can point to the same
 expression when a string slice captures its buffer before evaluating its
-own bounds. The primary `span` marks the conflicting operation. This evidence comes from
-the live-borrow checker, not from parsing diagnostic text. Locations without
+own bounds. For iterator-source conflicts, including split preparation,
+`later_use` marks the enclosing loop whose iteration needs the storage;
+it does not mark a particular iteration or a borrow creation site.
+The primary `span` marks the conflicting operation. This evidence comes
+from the live-borrow checker, not from parsing diagnostic text. Locations without
 tracked evidence are omitted; names are not unique symbol identifiers.
 Other diagnostics may omit the whole object, even with the same error code.
 

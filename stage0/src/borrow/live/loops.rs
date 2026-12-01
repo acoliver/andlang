@@ -87,7 +87,13 @@ impl Analyzer<'_> {
         Some(ty)
     }
 
-    pub(super) fn scan_iteration_source(&mut self, id: LoopId, src: &IterSrc, live: &mut LiveSet) {
+    pub(super) fn scan_iteration_source(
+        &mut self,
+        id: LoopId,
+        src: &IterSrc,
+        span: Span,
+        live: &mut LiveSet,
+    ) {
         // Preparation is evaluated once, before the first iteration.
         match src {
             IterSrc::Elems(p, _) => {
@@ -105,7 +111,7 @@ impl Analyzer<'_> {
             IterSrc::Split(text, sep) => {
                 // The text has already been evaluated when the separator
                 // runs, but the separator's own borrow does not exist yet.
-                let prepared = LiveUse::SplitText(id);
+                let prepared = LiveUse::SplitText { id, later_use: span };
                 self.prepared_split.push((id, self.value(text)));
                 live.insert(prepared);
                 self.scan_string_source(sep, live);
@@ -144,12 +150,13 @@ impl Analyzer<'_> {
         id: LoopId,
         kind: LoopHead<'_>,
         body: &Block,
+        span: Span,
         live: &mut LiveSet,
     ) {
         let report = self.report;
         self.report = false;
         let source = self.iteration_borrow(kind);
-        self.live_loops.push(LoopTargets { id, head: BTreeSet::new(), exit: live.clone(), source });
+        self.live_loops.push(LoopTargets { id, span, head: BTreeSet::new(), exit: live.clone(), source });
         // At the fixed point, every continue sees the same set as a
         // fallthrough back edge. Breaks use the loop's exit instead.
         let mut head = BTreeSet::new();
