@@ -1,0 +1,31 @@
+// spec: expr.op, types.option, types.result, trait.derive
+// since: v0.07
+
+// `Option` and `Result` compare as `@derive` would make them: variants in
+// declaration order (`None` before `Some`, `Ok` before `Err`), then their
+// payloads; directly, through a generic bound, and nested.
+fn same[T: PartialEq](a: T, b: T) -> bool {
+    a == b
+}
+
+fn smallest[T: Ord](take a: T, take b: T) -> T {
+    if a.cmp(b) == Ordering.Greater { b } else { a }
+}
+
+fn main() {
+    const one: i32? = Some(1)
+    const none: i32? = None
+    println("{one == Some(1)} {one != Some(2)} {none == None} {none == one}")
+    println("{none < one} {one < Some(2)} {one > none} {Some(5) >= Some(5)}")
+    const ok: Result[i32, String] = Ok(3)
+    const err: Result[i32, String] = Err(String.from("bad"))
+    const bad = String.from("bad")
+    const same_err = err == Err(bad)
+    println("{ok == Ok(3)} {ok < err} {same_err} {ok > Ok(2)}")
+    println("{same(one, Some(1))} {same(none, one)}")
+    const nested: Option[i32?] = Some(None)
+    println("{nested < Some(Some(0))} {nested > None}")
+    const m = smallest(Some(4), None)
+    const k = smallest(Some(4), Some(2))
+    println("{m.is_none()} {k.unwrap()}")
+}
