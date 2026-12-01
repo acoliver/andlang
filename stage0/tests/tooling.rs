@@ -926,7 +926,14 @@ fn json_omits_the_call_witness_when_an_argument_can_loop() {
     let out = cli(&["check", "--format=json", path]);
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
-    assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.contains(r#""code":"E0601"#) && text.contains(r#""binding":"view""#), "{text}");
-    assert!(!text.contains(r#""later_use":"#), "{text}");
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for line in &lines {
+        assert!(line.contains(r#""code":"E0601"#), "{line}");
+        assert!(!line.contains(r#""later_use":"#), "{line}");
+    }
+    assert!(lines[0].contains(r#""binding":"view""#), "{text}");
+    assert!(lines[1].contains(r#""live_borrow":"an earlier argument","binding":null"#), "{text}");
+    let creation = format!(r#""creation":{{"path":"{path}","start":521,"end":534,"line":21,"column":10}}"#);
+    assert!(lines[1].contains(&creation), "{text}");
 }

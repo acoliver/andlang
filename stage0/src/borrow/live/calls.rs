@@ -32,7 +32,11 @@ impl Analyzer<'_> {
         // it is borrowed, copied, or moved.
         live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
         let use_depth = self.pending_view_uses.len();
-        self.record_pending_call_uses(call, args);
+        let later_use = (self.report && !self.reported && args.iter().all(argument_falls_through))
+            .then_some(call.loc.span);
+        if let Some(span) = later_use {
+            self.record_pending_call_uses(span, args);
+        }
         // Distinct slots keep repeated borrows of one owner independent,
         // even across nested calls. A borrow begins at its own argument.
         let start = self.capture_slots;
@@ -41,7 +45,7 @@ impl Analyzer<'_> {
             slot: start + i,
             owner,
             creation: source.unwrap_or(value).loc.span,
-            later_use: call.loc.span,
+            later_use,
         };
         live.extend(args.iter().enumerate().filter_map(|(i, arg)| {
             self.direct_argument_borrow(arg)
@@ -70,24 +74,19 @@ impl Analyzer<'_> {
         self.pending_view_uses.truncate(use_depth);
     }
 
-    fn record_pending_call_uses(&mut self, call: &Expr, args: &[CallArg]) {
-        if !self.report || self.reported {
-            return;
-        }
-        // An argument can jump or loop before reaching the call.
-        let mut normal = true;
-        for arg in args {
-            arg.for_each_expr(&mut |e| normal = normal && blocks::witness_falls_through(e));
-        }
-        if !normal {
-            return;
-        }
+    fn record_pending_call_uses(&mut self, span: Span, args: &[CallArg]) {
         for arg in args {
             let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { continue };
             let ExprKind::Local(id) = value.kind else { continue };
             if self.retained_view_arg(arg) == Some(id) {
-                self.pending_view_uses.push((id, call.loc.span));
+                self.pending_view_uses.push((id, span));
             }
         }
     }
+}
+
+fn argument_falls_through(arg: &CallArg) -> bool {
+    let mut falls_through = true;
+    arg.for_each_expr(&mut |e| falls_through = falls_through && blocks::witness_falls_through(e));
+    falls_through
 }

@@ -78,10 +78,12 @@ member can report `creation`, the location of its capture expression
 (the initial slice in a chain of slices). For a captured argument,
 interpolation part, or aggregate member, `later_use` points to the
 call, formatting operation, or aggregate constructor that needs the
-borrow after evaluating the other inputs. It does not identify a last use
-inside a callee or a subsequent read of the assembled aggregate. For a
-directly captured temporary slice, `creation` marks the source capture and
-`later_use` marks the operation that still needs the backing storage after
+borrow after evaluating the other inputs. For calls, the location is
+omitted if an argument could jump or loop before reaching the call. It
+does not identify a last use inside a callee or a subsequent read of the
+assembled aggregate. For a directly captured temporary slice, `creation`
+marks the source capture and `later_use` marks the operation that still
+needs the backing storage after
 evaluating an index, bound, or other operand. Both can point to the same
 expression when a string slice captures its buffer before evaluating its
 own bounds. For iterator-source conflicts, including split preparation,

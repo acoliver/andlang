@@ -1,6 +1,7 @@
 // spec: own.excl, expr.call, expr.loop
 // since: v0.07
-// expect-error: E0601 at 12:18
+// expect-error: E0601 at 13:18
+// expect-error: E0601 at 22:18
 // no-other-diagnostics
 fn grow(mut text: String) { text.push_str("!"); }
 fn show(view: str, n: usize) { println("{view} {n}"); }
@@ -9,6 +10,15 @@ fn check(flag: bool) {
     var text = String.from("hello")
     const view = text.as_str()
     show(view, {
+        grow(mut text)
+        while flag { println("waiting"); }
+        0
+    })
+}
+
+fn direct_capture(flag: bool) {
+    var text = String.from("hello")
+    show(text.as_str(), {
         grow(mut text)
         while flag { println("waiting"); }
         0
