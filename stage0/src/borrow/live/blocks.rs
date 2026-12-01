@@ -628,11 +628,15 @@ impl Analyzer<'_> {
                 uses.push((reads, expr.loc.span));
                 continue;
             }
-            // The selector runs before any arm can bypass subsequent reads.
+            // Only the input before selection or the first iteration is guaranteed.
             let selector = match &expr.kind {
-                ExprKind::If(cond, ..) | ExprKind::Match { scrutinee: cond, .. } => cond,
+                ExprKind::If(cond, ..)
+                | ExprKind::Match { scrutinee: cond, .. }
+                | ExprKind::While(_, cond, _) => cond,
+                ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
                 _ => break,
             };
+            let selector = first_test_operand(selector);
             uses.extend(self.linear_local_reads(selector).map(|reads| (reads, selector.loc.span)));
             break;
         }
@@ -727,7 +731,7 @@ impl Analyzer<'_> {
     }
 
     fn record_control_input_uses(&mut self, expr: &Expr) {
-        let mut input = match &expr.kind {
+        let input = match &expr.kind {
             ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
             ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
             ExprKind::Match { scrutinee, .. } => scrutinee,
@@ -761,10 +765,7 @@ impl Analyzer<'_> {
             },
             _ => return,
         };
-        // Follow only the input evaluated before a test can select a path.
-        while let ExprKind::Binary(BinOp::And | BinOp::Or, first, _) | ExprKind::Is(first, ..) = &input.kind {
-            input = first;
-        }
+        let input = first_test_operand(input);
         if let Some(reads) = self.linear_local_reads(input) {
             self.record_statement_uses(reads, input.loc.span);
         }
@@ -926,6 +927,13 @@ fn defers(stmts: &[Stmt]) -> impl Iterator<Item = &Block> {
         Stmt::Defer(block) => Some(block),
         _ => None,
     })
+}
+
+fn first_test_operand(mut input: &Expr) -> &Expr {
+    while let ExprKind::Binary(BinOp::And | BinOp::Or, first, _) | ExprKind::Is(first, ..) = &input.kind {
+        input = first;
+    }
+    input
 }
 
 fn cleanup_steps<'b>(

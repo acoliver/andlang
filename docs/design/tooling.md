@@ -141,9 +141,10 @@ in the next defer’s straight-line prefix on the same cleanup path, even
 across scopes. This includes straight-line local initializers and
 assignments to whole locals, inline fields, and fixed-array elements with
 straight-line indices. For those assignments, the right-hand side
-precedes the target indices in evaluation order. A straight-line `if`
+precedes the target indices in evaluation order. An `if` or `while`
 condition or `match` scrutinee at the end of the prefix can also supply
-a location; reads in the arms do not.
+a location for its first straight-line operand. Reads only in an arm,
+loop body, or skippable short-circuit operand do not.
 Inner scopes unwind first, and each scope runs its defers in reverse
 registration order. The witness is omitted if the transfer is not tracked.
 A panic message can also supply the first tracked read in its

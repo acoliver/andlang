@@ -123,3 +123,17 @@ fn json_locates_the_next_defers_branch_selector() {
     }
     assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
 }
+
+#[test]
+fn json_locates_only_the_guaranteed_read_in_a_deferred_loop_condition() {
+    let path = "tests/compile_fail/own/live_view_defer_loop_condition.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":332,"end":346,"line":12,"column":15}}"#);
+    assert!(lines[0].contains(&later_use), "{}", lines[0]);
+    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
+}
