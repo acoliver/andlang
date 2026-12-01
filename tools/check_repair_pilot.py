@@ -299,7 +299,7 @@ def resolve_source_fixture(root, source_path):
     return fixture_path
 
 
-def verify_case(compiler, case, directory, *, expected_fixture=None):
+def verify_case(compiler, case, directory, *, expected_fixture=None, expected_compiler_digest=None):
     expected_error = validate_seed_error(case.get("error"))
     source_path = case.get("source")
     original = case.get("original")
@@ -344,7 +344,16 @@ def verify_case(compiler, case, directory, *, expected_fixture=None):
     program = directory / PROGRAM_NAME
 
     def check_staged_source(expected, option, label):
+        def verify_compiler(when):
+            if (
+                expected_compiler_digest is not None
+                and hashlib.sha256(compiler.read_bytes()).hexdigest() != expected_compiler_digest
+            ):
+                raise ValueError(f"compiler binary does not match the trial snapshot {when} {label}")
+
+        verify_compiler("before")
         checked = run_program(compiler, directory, "check", option)
+        verify_compiler("after")
         if not matches_staged_source(program, expected):
             raise ValueError(f"staged source changed during {label}")
         if checked.stdout:
@@ -358,7 +367,7 @@ def verify_case(compiler, case, directory, *, expected_fixture=None):
     known_good = read_source_diagnostics(checked.stderr, "known-good check")
     if any(row["severity"] == "error" for row in known_good):
         raise ValueError("known-good check exited 0 with an error diagnostic")
-    run_behavior(compiler, oracle, directory)
+    run_behavior(compiler, oracle, directory, expected_compiler_digest=expected_compiler_digest)
 
     program.write_bytes(seeded_source)
     broken = check_staged_source(seeded_source, "--format=json", "JSON seed check")

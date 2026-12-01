@@ -66,7 +66,8 @@ def prepare(compiler, settings, output):
         for index, case in enumerate(cases):
             try:
                 row = verify_case(
-                    compiler, case, Path(tmp).resolve() / str(index), expected_fixture=fixtures[case["source"]],
+                    compiler, case, Path(tmp).resolve() / str(index),
+                    expected_fixture=fixtures[case["source"]], expected_compiler_digest=compiler_hash,
                 )
             except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 raise ValueError(f"{case['id']}: {exc}") from exc

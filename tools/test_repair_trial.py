@@ -165,6 +165,32 @@ class SeedPreflightTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid JSON source diagnostic"):
                     pilot.verify_case("fixture-compiler", case, root / "preflight")
 
+    def test_preflight_stops_if_compiler_changes_during_known_good_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"original")
+            compiler = root / "compiler"
+            compiler.write_bytes(b"initial compiler")
+            expected_digest = digest(compiler)
+            case = {"id": "fixture", "source": "fixture.and", "original": "original", "seed": "broken",
+                    "exit": 0, "stdout": "", "error": {
+                        "code": "E0601", "span": {"start": 0, "end": 1, "line": 1, "column": 1},
+                    }}
+
+            def check(*_):
+                compiler.write_bytes(b"changed compiler")
+                return subprocess.CompletedProcess([], 0)
+
+            with (
+                patch.object(pilot, "ROOT", root),
+                patch.object(pilot, "run_program", side_effect=check) as run,
+                patch.object(pilot, "run_behavior") as behavior,
+            ):
+                with self.assertRaisesRegex(ValueError, "compiler binary does not match the trial snapshot after known-good check"):
+                    pilot.verify_case(compiler, case, root / "preflight", expected_compiler_digest=expected_digest)
+                run.assert_called_once()
+                behavior.assert_not_called()
+
     def test_preflight_rejects_staged_source_rewrites_in_each_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -512,6 +538,7 @@ class PrepareTrialTests(unittest.TestCase):
             self.assertEqual(preparer.prepare(self.compiler, self.settings, self.output), 1)
             verify.assert_called_once()
             self.assertEqual(verify.call_args.kwargs["expected_fixture"], (self.fixture.resolve(), digest(self.fixture)))
+            self.assertEqual(verify.call_args.kwargs["expected_compiler_digest"], digest(self.compiler))
         trial = json.loads((self.output / "trial.json").read_bytes())
         self.assertEqual(trial["corpus_revision"], "fixture-revision")
         self.assertEqual(trial["case_ids"], ["fixture"])
@@ -614,7 +641,7 @@ class PrepareTrialTests(unittest.TestCase):
         cases.append({**cases[0], "id": "other", "source": other.name})
         self.manifest.write_text(json.dumps(cases), encoding="utf-8")
 
-        def verify(_compiler, case, _directory, *, expected_fixture):
+        def verify(_compiler, case, _directory, **_snapshots):
             if case["id"] == "other":
                 self.fixture.write_bytes(b"changed after the first check")
             return {**self.sample, "id": case["id"]}
