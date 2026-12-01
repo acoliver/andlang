@@ -600,6 +600,32 @@ exit 1
                 result = self.score(f"printf '%s\\n' '{transcript}' >&2\nexit 1\n", "--retry-feedback", arm)
                 self.assertEqual((result.returncode, result.stdout), (2, b""))
 
+    def test_exit_zero_with_error_is_not_forwarded_or_executed(self):
+        error = {"version": 1, "severity": "error", "path": "main.and", "code": "E0305",
+                 "span": {"line": 1, "column": 1}, "message": "unknown name"}
+        for arm, transcript in (("json", json.dumps(error)), ("short", "main.and:1:1: error[E0305]: unknown name")):
+            with self.subTest(arm=arm):
+                script = (
+                    'test "$1" = check || { echo unexpected-build >&2; exit 9; }\n'
+                    f"printf '%s\\n' '{transcript}' >&2\n"
+                )
+                result = self.score(script, "--retry-feedback", arm)
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+                self.assertIn(b"exited 0 with inconsistent diagnostics", result.stderr)
+                self.assertNotIn(b"unexpected-build", result.stderr)
+
+    def test_check_only_exit_zero_preserves_source_warnings(self):
+        warning = {"version": 1, "severity": "warning", "path": "main.and", "code": "W0801",
+                   "span": {"line": 1, "column": 1}, "message": "unreachable match arm"}
+        for arm, transcript in (
+            ("json", json.dumps(warning)),
+            ("short", "main.and:1:1: warning[W0801]: unreachable match arm"),
+        ):
+            with self.subTest(arm=arm):
+                result = self.score(f"printf '%s\\n' '{transcript}' >&2\n", "--check-only", arm)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (0, (transcript + "\n").encode(), b""))
+
     def test_retry_feedback_hides_behavior_details_in_both_arms(self):
         script = "echo private-actual-output; echo private-stderr >&2; exit 3"
         feedback = b"The candidate passed the compiler check but did not preserve the required behavior.\n"

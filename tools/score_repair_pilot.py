@@ -23,18 +23,28 @@ from check_repair_pilot import (
 from summarize_repair_pilot import read_trial
 
 
-def has_source_error(stderr, format_name):
+def source_check_status(stderr, format_name):
+    """Return the exit status supported by the transcript, or None if invalid."""
     if format_name == "short":
+        if not stderr.strip():
+            return 0
         path = re.escape(PROGRAM_NAME.encode("utf-8"))
-        pattern = rb"^" + path + rb":[1-9][0-9]*:[1-9][0-9]*: error\[E[0-9]{4}\]: \S"
+        location = rb"^" + path + rb":[1-9][0-9]*:[1-9][0-9]*: "
         # Short messages may span multiple lines; reject recognizable driver diagnostics.
-        driver = rb"^(?:error|warning)\[[EW][0-9]{4}\]:"
-        return re.search(pattern, stderr, re.M) is not None and not re.search(driver, stderr, re.M)
+        if re.search(rb"^(?:error|warning)\[[EW][0-9]{4}\]:", stderr, re.M):
+            return None
+        if re.search(location + rb"error\[E[0-9]{4}\]: \S", stderr, re.M):
+            return 1
+        if re.search(location + rb"warning\[W[0-9]{4}\]: \S", stderr, re.M):
+            return 0
+        return None
     try:
         rows = [json.loads(line) for line in stderr.splitlines() if line.strip()]
     except ValueError:
-        return False
-    return all(is_source_diagnostic(row) for row in rows) and any(row["severity"] == "error" for row in rows)
+        return None
+    if not all(is_source_diagnostic(row) for row in rows):
+        return None
+    return int(any(row["severity"] == "error" for row in rows))
 
 
 def main():
@@ -81,8 +91,9 @@ def main():
             checked = run_program(compiler, directory, "check", f"--error-format={format_name}")
             if checked.returncode not in (0, 1):
                 parser.exit(2, f"{args.case}: compiler exited {checked.returncode}: {checked.stderr!r}\n")
-            if checked.returncode == 1 and not has_source_error(checked.stderr, format_name):
-                parser.exit(2, f"{args.case}: compiler exited 1 without a source error transcript: {checked.stderr!r}\n")
+            if source_check_status(checked.stderr, format_name) != checked.returncode:
+                detail = "without a source error transcript" if checked.returncode == 1 else "with inconsistent diagnostics"
+                parser.exit(2, f"{args.case}: compiler exited {checked.returncode} {detail}: {checked.stderr!r}\n")
             if args.check_only:
                 sys.stdout.buffer.write(checked.stderr)
                 return checked.returncode
