@@ -1,0 +1,13 @@
+// spec: own.ref.where, own.scoped
+// since: v0.07
+// stdout: 1 7\n3 -42\n
+fn show(n: i32) {
+    const owned = n.to_string()
+    const view = owned.as_str()
+    println("{view.len()} {view}")
+}
+
+fn main() {
+    show(7)
+    show(-42)
+}

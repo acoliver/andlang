@@ -203,5 +203,15 @@
     },
     "stdout": "1 5 world!\n",
     "exit": 0
+  },
+  {
+    "id": "borrow-of-temporary-formatted-number",
+    "requirement": "Keep the formatted number in owned storage while its string view is used. Print the view length and text for each input.",
+    "source": "tests/run/ref/view_of_formatted_number.and",
+    "original": "    const owned = n.to_string()\n    const view = owned.as_str()",
+    "seed": "    const view = n.to_string().as_str()",
+    "error": {"code": "E0614", "span": {"start": 110, "end": 132, "line": 5, "column": 18}},
+    "stdout": "1 7\n3 -42\n",
+    "exit": 0
   }
 ]
