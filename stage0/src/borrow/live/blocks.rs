@@ -877,19 +877,7 @@ fn test_falls_through(expr: &Expr) -> bool {
 
 pub(super) fn witness_falls_through(expr: &Expr) -> bool {
     // A nested loop can prevent the successor read even without an explicit jump.
-    normal(expr) && !contains_loop(expr)
-}
-
-fn contains_loop(expr: &Expr) -> bool {
-    if matches!(
-        expr.kind,
-        ExprKind::Loop(..) | ExprKind::While(..) | ExprKind::For { .. } | ExprKind::ForEach { .. }
-    ) {
-        return true;
-    }
-    let mut found = false;
-    expr.for_each_child(&mut |child| found = found || contains_loop(child));
-    found
+    falls_through_expr(expr, false)
 }
 
 fn first_test_operand(mut input: &Expr) -> &Expr {
@@ -933,6 +921,18 @@ fn falls_through(stmts: &[Stmt], tail: Option<&Expr>) -> bool {
 }
 
 pub(super) fn normal(e: &Expr) -> bool {
+    falls_through_expr(e, true)
+}
+
+fn falls_through_expr(e: &Expr, allow_loops: bool) -> bool {
+    if !allow_loops
+        && matches!(
+            e.kind,
+            ExprKind::Loop(..) | ExprKind::While(..) | ExprKind::For { .. } | ExprKind::ForEach { .. }
+        )
+    {
+        return false;
+    }
     if e.ty == Ty::Never
         || matches!(
             e.kind,
@@ -946,6 +946,6 @@ pub(super) fn normal(e: &Expr) -> bool {
         return false;
     }
     let mut ok = true;
-    e.for_each_child(&mut |child| ok = ok && normal(child));
+    e.for_each_child(&mut |child| ok = ok && falls_through_expr(child, allow_loops));
     ok
 }
