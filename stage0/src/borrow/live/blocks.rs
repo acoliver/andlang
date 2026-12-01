@@ -611,21 +611,12 @@ impl Analyzer<'_> {
     fn record_cleanup_successor(&mut self, block: &Block, successor: Option<&Block>) {
         let Some(successor) = successor else { return };
         // Only a straight-line cleanup body can carry a witness from the next defer.
-        if !block
-            .stmts
-            .iter()
-            .all(|stmt| matches!(stmt, Stmt::Expr(expr) if self.linear_local_reads(expr).is_some()))
-            || !block.tail.as_deref().is_none_or(|tail| self.linear_local_reads(tail).is_some())
+        if !cleanup_inputs(block)
+            .all(|input| input.is_some_and(|expr| self.linear_local_reads(expr).is_some()))
         {
             return;
         }
-        let exprs = successor.stmts.iter().map(|stmt| match stmt {
-            Stmt::Expr(expr) => Some(expr),
-            _ => None,
-        });
-        self.record_linear_prefix_uses(
-            exprs.chain(successor.tail.as_deref().map(Some)).map_while(|expr| expr),
-        );
+        self.record_linear_prefix_uses(cleanup_inputs(successor).map_while(|expr| expr));
     }
 
     fn scan_statements(
@@ -895,6 +886,17 @@ fn defers(stmts: &[Stmt]) -> impl Iterator<Item = &Block> {
         Stmt::Defer(block) => Some(block),
         _ => None,
     })
+}
+
+fn cleanup_inputs(block: &Block) -> impl Iterator<Item = Option<&Expr>> {
+    block
+        .stmts
+        .iter()
+        .map(|stmt| match stmt {
+            Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) => Some(expr),
+            _ => None,
+        })
+        .chain(block.tail.as_deref().map(Some))
 }
 
 fn cleanup_steps<'b>(

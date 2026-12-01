@@ -138,7 +138,7 @@ innermost block after its last exit check.
 These locations do not apply to cleanup or to sibling arms.
 During cleanup, a straight-line defer can point to the first tracked read
 in the next defer’s straight-line prefix on the same cleanup path, even
-across scopes.
+across scopes. This includes straight-line local initializers.
 Inner scopes unwind first, and each scope runs its defers in reverse
 registration order. The witness is omitted if the transfer is not tracked.
 A panic message can also supply the first tracked read in its
