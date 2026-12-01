@@ -752,36 +752,6 @@ impl Analyzer<'_> {
         Some(JumpArm::Direct { path, inherited })
     }
 
-    fn scan_jump_arm(&mut self, arm: JumpArm<'_>, live: &mut LiveSet) {
-        match arm {
-            JumpArm::Direct { path, inherited } => self.scan_cleanup_path(path, inherited, live),
-            JumpArm::Sequence(sequence) => self.scan_jump_sequence(*sequence, live),
-            JumpArm::Conditional(branch) => {
-                let mut then_live = LiveSet::new();
-                self.scan_jump_arm(branch.then_arm, &mut then_live);
-                if !self.reported {
-                    self.scan_jump_arm(branch.else_arm, live);
-                }
-                if !self.reported {
-                    live.extend(then_live);
-                    self.scan_live_result(branch.cond, live);
-                    for prefix in branch.prefixes.into_iter().rev() {
-                        self.scan_statements(prefix, true, live);
-                    }
-                }
-            }
-        }
-    }
-
-    fn scan_jump_sequence(&mut self, sequence: JumpSequence<'_>, live: &mut LiveSet) {
-        let JumpSequence { terminal, prefix, wrappers, exits } = sequence;
-        self.scan_jump_arm(terminal, live);
-        self.scan_exit_sequence(prefix, exits, live);
-        for prefix in wrappers.into_iter().rev() {
-            self.scan_statements(prefix, true, live);
-        }
-    }
-
     fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, outer_scopes: usize, live: &mut LiveSet) {
         self.seed_cleanup_jump(path.jump, live);
         // A jump unwinds inner scopes before outer ones. Backward transfer

@@ -321,10 +321,24 @@ impl Analyzer<'_> {
         scopes: &[&'b [Stmt]],
         live: &mut LiveSet,
     ) {
-        let saved = self.capture_slots;
-        let mut cfg = Cfg { nodes: Vec::new(), next_capture: saved };
+        let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
         let entry = cfg.lower_result(result, scopes, dest);
+        self.scan_cfg(cfg, entry, live);
+    }
+
+    pub(in crate::borrow::live::blocks) fn scan_jump_arm(&mut self, arm: JumpArm<'_>, live: &mut LiveSet) {
+        if let JumpArm::Direct { path, inherited } = arm {
+            self.scan_cleanup_path(path, inherited, live);
+            return;
+        }
+        let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
+        let entry = cfg.jump(arm);
+        self.scan_cfg(cfg, entry, live);
+    }
+
+    fn scan_cfg(&mut self, cfg: Cfg<'_>, entry: Node, live: &mut LiveSet) {
+        let saved = self.capture_slots;
         self.capture_slots = cfg.next_capture;
         let mut facts: Vec<LiveSet> = Vec::with_capacity(cfg.nodes.len());
         // Every edge points to a previously emitted node. One backward
