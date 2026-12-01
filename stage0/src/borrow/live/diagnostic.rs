@@ -5,13 +5,21 @@ use crate::diag::{BorrowConflict, BorrowOperation};
 
 impl Analyzer<'_> {
     pub(in crate::borrow) fn record_binding_capture(&mut self, id: LocalId, value: &Expr) {
-        // Only a direct initializer of an immutable binding proves where
-        // the borrow was formed; a copy or join need not form a new borrow.
-        if self.report && self.f.locals[id].kind == LocalKind::Const {
-            self.binding_captures[id] = self
-                .direct_value_borrow(value)
-                .map(|(owner, _, value, source)| (owner, source.unwrap_or(value).loc.span));
+        if !self.report || self.f.locals[id].kind != LocalKind::Const {
+            return;
         }
+        self.binding_captures[id] = self
+            .direct_value_borrow(value)
+            .map(|(owner, _, value, source)| (owner, source.unwrap_or(value).loc.span))
+            .or_else(|| self.copied_binding_capture(value));
+    }
+
+    fn copied_binding_capture(&self, value: &Expr) -> Option<(LocalId, Span)> {
+        let ExprKind::Local(source) = value.kind else { return None };
+        // Copying an immutable view preserves its capture, not the span of the read.
+        let local = &self.f.locals[source];
+        (local.kind == LocalKind::Const && !self.alias[source] && self.p.is_copy(value.ty))
+            .then_some(self.binding_captures[source])?
     }
 
     fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {

@@ -143,6 +143,13 @@ fn json_explains_the_live_borrow_selected_by_the_checker() {
             Some((296, 309, 9, 18)),
         ),
         (
+            "tests/compile_fail/own/live_copied_view_creation.and",
+            r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"`again`","binding":"again""#,
+            (174, 178, 7, 9),
+            Some((267, 272, 10, 11)),
+            Some((219, 232, 8, 18)),
+        ),
+        (
             "tests/compile_fail/own/live_ref_slice_index.and",
             r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"xs","live_borrow":"`source`","binding":"source""#,
             (221, 223, 8, 9),
