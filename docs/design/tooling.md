@@ -136,7 +136,8 @@ fallthrough path only, whether the tail returns a borrow or just reads one.
 A tail forwarded through nested blocks can supply a location in the
 innermost block after its last exit check.
 These locations do not apply to cleanup or to sibling arms.
-During cleanup, a straight-line defer can point to the first tracked read
+During cleanup, a defer with straight-line code or supported fallthrough
+tests can point to the first tracked read
 in the next defer’s straight-line prefix on the same cleanup path, even
 across scopes. This includes straight-line local initializers and
 assignments to whole locals, inline fields, and fixed-array elements with

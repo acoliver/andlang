@@ -19,11 +19,10 @@ impl Analyzer<'_> {
 
     fn record_cleanup_successor(&mut self, block: &Block, successor: Option<&Block>) {
         let Some(successor) = successor else { return };
-        // Only a straight-line cleanup body can carry a witness from the next defer.
-        if !self
-            .cleanup_inputs(block)
-            .all(|input| input.is_some_and(|expr| self.linear_local_reads(expr).is_some()))
-        {
+        // Do not attach a successor read if this defer could bypass it.
+        if !self.cleanup_inputs(block).all(|input| {
+            input.is_some_and(|expr| test_falls_through(expr) || self.linear_local_reads(expr).is_some())
+        }) {
             return;
         }
         let uses = self.cleanup_entry_uses(successor);
