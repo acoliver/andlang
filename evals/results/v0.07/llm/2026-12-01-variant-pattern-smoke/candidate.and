@@ -1,0 +1,91 @@
+// spec: expr.match, pat.forms, pat.bind, pat.exhaustive
+// since: v0.05
+
+// Every core pattern form: literals, ranges (open and closed), or-patterns,
+// `name @ pattern`, tuples, struct and tuple-struct patterns with `..`,
+// nested variants with named fields, guards, strings, bool, and constants
+// used as patterns. Arms are tried in order.
+struct Point { x: i32, y: i32 }
+struct Wrap(i32, bool)
+
+scoped enum Token {
+    Num(i64),
+    Op(sym: str, prec: u8),
+    Paren(open: bool),
+    End,
+}
+
+const LIMIT: i32 = 100
+
+fn size(n: i32) -> str {
+    match n {
+        0 => "zero",
+        1..=9 => "digit",
+        10..100 => "tens",
+        LIMIT => "limit",
+        101.. => "big",
+        _ => "negative",
+    }
+}
+
+fn quadrant(p: Point) -> str {
+    match p {
+        Point { x: 0, y: 0 } => "origin",
+        Point { x: 0, .. } | Point { y: 0, .. } => "axis",
+        Point { x, y } if x > 0 && y > 0 => "first",
+        Point { x, .. } if x < 0 => "left",
+        _ => "fourth",
+    }
+}
+
+fn token(t: Token) -> str {
+    match t {
+        .Num(n @ 0..=9) => if n == 0 { "num zero" } else { "num digit" },
+        .Num(_) => "num",
+        .Op(sym: "+" | "-", prec: _) => "additive",
+        .Op(prec: p, sym: _) if p >= 2 => "strong op",
+        .Op(..) => "op",
+        .Paren(open: true) => "(",
+        .Paren(false) => ")",
+        .End => "end",
+    }
+}
+
+fn both(a: bool, b: bool) -> str {
+    match (a, b) {
+        (true, true) => "both",
+        (true, false) | (false, true) => "one",
+        (false, false) => "none",
+    }
+}
+
+fn main() {
+    for n in -1..103 {
+        if n % 25 == 0 || n == -1 || n == 5 || n >= 100 {
+            println("{n} {size(n)}")
+        }
+    }
+    println(quadrant(Point { x: 0, y: 0 }))
+    println(quadrant(Point { x: 0, y: 4 }))
+    println(quadrant(Point { x: 3, y: 0 }))
+    println(quadrant(Point { x: 2, y: 2 }))
+    println(quadrant(Point { x: -2, y: 5 }))
+    println(quadrant(Point { x: 2, y: -5 }))
+    println(token(Token.Num(0)))
+    println(token(Token.Num(7)))
+    println(token(Token.Num(70)))
+    println(token(Token.Op("-", 1)))
+    println(token(Token.Op("*", 2)))
+    println(token(Token.Op("<", 1)))
+    println(token(Token.Paren(true)))
+    println(token(Token.Paren(false)))
+    println(token(Token.End))
+    println("{both(true, true)} {both(false, true)} {both(false, false)}")
+    const w = Wrap(5, true)
+    match w {
+        Wrap(v, true) => println("wrap on {v}"),
+        Wrap(_, false) => println("wrap off"),
+    }
+    const all @ (first, _) = (1, 2)
+    println("{first} {all.1}")
+}
