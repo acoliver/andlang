@@ -40,7 +40,7 @@ def source_check_status(stderr, format_name):
             return 0
         return None
     try:
-        rows = [load_unambiguous_json(line) for line in stderr.splitlines() if line.strip()]
+        rows = [load_unambiguous_json(line) for line in stderr.split(b"\n") if line.strip()]
     except ValueError:
         return None
     if not all(is_source_diagnostic(row) for row in rows):

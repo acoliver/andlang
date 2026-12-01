@@ -1116,6 +1116,17 @@ exit 1
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
                                  (0, (transcript + "\n").encode(), b""))
 
+    def test_retry_feedback_requires_lf_between_json_records(self):
+        row = {"version": 1, "severity": "error", "path": "main.and", "code": "E0305",
+               "span": {"line": 1, "column": 1}, "message": "unknown name"}
+        error = json.dumps(row)
+        warning = json.dumps({**row, "severity": "warning", "code": "W0801"})
+        crlf = self.score(f"printf '%s\\r\\n' '{error}' '{warning}' >&2\nexit 1\n", "--retry-feedback", "json")
+        self.assertEqual((crlf.returncode, crlf.stdout), (1, f"{error}\r\n{warning}\r\n".encode()))
+        bare_cr = self.score(f"printf '%s\\r' '{error}' '{warning}' >&2\nexit 1\n", "--retry-feedback", "json")
+        self.assertEqual((bare_cr.returncode, bare_cr.stdout), (2, b""))
+        self.assertIn(b"without a source error transcript", bare_cr.stderr)
+
     def test_retry_feedback_rejects_ambiguous_json_diagnostics(self):
         fields = '"version":1,"severity":"error","path":"main.and","code":"E0305",'
         fields += '"span":{"line":1,"column":1},"message":"unknown name"'

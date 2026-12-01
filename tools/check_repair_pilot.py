@@ -272,7 +272,8 @@ def verify_case(compiler, case, directory):
     broken = run_program(compiler, directory, "check", "--format=json")
     if broken.returncode != 1:
         raise ValueError(f"seed check exited {broken.returncode}, expected 1")
-    diagnostics = [load_unambiguous_json(line) for line in broken.stderr.splitlines()]
+    records = broken.stderr.removesuffix(b"\n").split(b"\n")
+    diagnostics = [load_unambiguous_json(line) for line in records]
     if not all(is_source_diagnostic(diag) for diag in diagnostics):
         raise ValueError("seed check returned an invalid JSON source diagnostic")
     errors = [diag for diag in diagnostics if diag["severity"] == "error"]
