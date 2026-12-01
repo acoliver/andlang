@@ -155,17 +155,21 @@ impl Analyzer<'_> {
         if !self.p.is_copy(scrutinee.ty) || self.scoped(scrutinee.ty) {
             return false;
         }
-        // Later patterns can reuse a temporary or an immutable owned local
+        // Later patterns can reuse a temporary or immutable owned storage
         // without tracking a loan into storage that a guard could change.
         let Some(place) = place_of(scrutinee) else { return true };
-        let Root::Local(id) = place.root else { return false };
-        let local = &self.f.locals[id];
-        local.kind == LocalKind::Const
-            && !local.pattern
-            && !self.alias[id]
-            && self.p.is_copy(local.ty)
-            && !self.scoped(local.ty)
-            && self.inline_match_path(local.ty, &place.path)
+        let root_ty = match place.root {
+            // Stage0 only lowers immutable statics.
+            Root::Static(id) => self.p.statics[id].ty,
+            Root::Local(id) => {
+                let local = &self.f.locals[id];
+                if local.kind != LocalKind::Const || local.pattern || self.alias[id] {
+                    return false;
+                }
+                local.ty
+            }
+        };
+        self.p.is_copy(root_ty) && !self.scoped(root_ty) && self.inline_match_path(root_ty, &place.path)
     }
 
     fn inline_match_path(&self, mut ty: Ty, path: &[Proj]) -> bool {
