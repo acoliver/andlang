@@ -1338,6 +1338,29 @@ class FrozenTrialTests(unittest.TestCase):
         self.assert_tooling_error(result, b"compiler binary changed during behavior build")
         self.assertFalse(sentinel.exists())
 
+    def test_scorer_rechecks_frozen_compiler_after_reading_candidate(self):
+        import score_repair_pilot as scorer
+
+        candidate = self.root / "candidate.and"
+        candidate.write_bytes(b"fixture candidate")
+        read_bytes = Path.read_bytes
+
+        def read_and_replace(path):
+            data = read_bytes(path)
+            if path == candidate:
+                self.compiler.write_bytes(b"changed compiler")
+            return data
+
+        argv = ["score_repair_pilot.py", "--trial", str(self.trial), "--stage0", str(self.compiler),
+                "--check-only", "json", self.case_ids[0], str(candidate)]
+        with (patch.object(sys, "argv", argv), patch.object(Path, "read_bytes", read_and_replace),
+              patch.object(scorer, "run_program") as check, patch.object(sys.stderr, "write") as stderr):
+            with self.assertRaises(SystemExit) as error:
+                scorer.main()
+            self.assertEqual(error.exception.code, 2)
+            stderr.assert_called_once_with(f"{self.case_ids[0]}: compiler binary changed before candidate check\n")
+            check.assert_not_called()
+
     def test_scorer_withholds_feedback_if_frozen_compiler_changes_during_check(self):
         self.compiler.write_text(
             '#!/bin/sh\n'
