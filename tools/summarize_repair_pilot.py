@@ -27,7 +27,7 @@ def is_sha256(value):
 
 
 def validate_provenance_hashes(trial):
-    for field in ("manifest_sha256", "compiler_sha256"):
+    for field in ("manifest_sha256", "compiler_sha256", "language_reference_sha256"):
         if field in trial and not is_sha256(trial[field]):
             raise ValueError(f"{field} must be a lowercase SHA-256 digest")
     if "scoring_files_sha256" in trial:

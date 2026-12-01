@@ -448,6 +448,7 @@ class PrepareTrialTests(unittest.TestCase):
         self.assertEqual(trial["settings"], self.settings)
         self.assertEqual(trial["max_rounds"], 3)
         self.assertEqual(trial["manifest_sha256"], digest(self.manifest))
+        self.assertEqual(trial["language_reference_sha256"], digest(preparer.ROOT / "docs/spec/core/language.md"))
         self.assertEqual(trial["compiler_sha256"], digest(self.compiler))
         self.assertEqual(trial["scoring_files_sha256"], {
             name: digest(TOOLS / name) for name in (
@@ -1036,6 +1037,7 @@ class FrozenTrialTests(unittest.TestCase):
         for field, value in (
             ("manifest_sha256", None),
             ("compiler_sha256", "A" * 64),
+            ("language_reference_sha256", "0" * 63),
             ("scoring_files_sha256", {}),
             ("scoring_files_sha256", {"score_repair_pilot.py": "not a digest"}),
         ):

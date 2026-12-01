@@ -174,8 +174,8 @@ python3 tools/prepare_repair_trial.py --stage0 target/debug/andlang \
 
 The preparer runs preflight once, checks seed diagnostic parity, and writes `json-prompts.jsonl`,
 `short-prompts.jsonl`, and `trial.json` to a new directory. The manifest
-records the checkout revision; hashes of the corpus manifest, compiler,
-scoring tools, and both prompt files; case IDs and their preflight-verified
+records the checkout revision; hashes of the corpus manifest, language reference,
+compiler, scoring tools, and both prompt files; case IDs and their preflight-verified
 seed error codes; the three-round budget; and supplied settings. It does not
 call a model or verify that a provider uses the recorded settings. Retain
 `trial.json` with the results and send only the assigned `prompt` to the model.
