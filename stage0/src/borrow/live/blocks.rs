@@ -206,29 +206,11 @@ impl Analyzer<'_> {
         if !(jumping || borrowed_tail) {
             return None;
         }
-        self.scan_cleanup_edges(&exit, cond, then_arm, else_arm, &[], live);
-        self.scan_statements(exit.prefix, true, live);
+        let prefix = exit.prefix;
+        let result = JumpResult::Conditional { exit, cond, arms: Box::new([then_arm, else_arm]) };
+        self.scan_jump_result(result, &[], live);
+        self.scan_statements(prefix, true, live);
         Some(())
-    }
-
-    fn scan_cleanup_edges(
-        &mut self,
-        exit: &ConditionalExit<'_>,
-        cond: &Expr,
-        then_arm: CleanupArm<'_>,
-        else_arm: CleanupArm<'_>,
-        inherited: &[&[Stmt]],
-        live: &mut LiveSet,
-    ) {
-        let mut then_live = live.clone();
-        self.scan_cleanup_arm(then_arm, exit, inherited, &mut then_live);
-        if !self.reported {
-            self.scan_cleanup_arm(else_arm, exit, inherited, live);
-        }
-        if !self.reported {
-            live.extend(then_live);
-            self.scan_live_result(cond, live);
-        }
     }
 
     fn scan_statement_exits(&mut self, body: &Block, live: &mut LiveSet) -> Option<()> {
@@ -269,7 +251,8 @@ impl Analyzer<'_> {
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
         let then_arm = self.cleanup_arm(&exit, Some(then), &[])?;
         let else_arm = self.cleanup_arm(&exit, otherwise.as_ref(), &[])?;
-        self.scan_cleanup_edges(&exit, cond, then_arm, else_arm, &[], live);
+        let result = JumpResult::Conditional { exit, cond, arms: Box::new([then_arm, else_arm]) };
+        self.scan_jump_result(result, &[], live);
         Some(())
     }
 
@@ -480,60 +463,6 @@ impl Analyzer<'_> {
         Some(BorrowedSequence { scopes, wrappers, prefix, tail, terminal, exits })
     }
 
-    fn scan_cleanup_arm(
-        &mut self,
-        arm: CleanupArm<'_>,
-        exit: &ConditionalExit<'_>,
-        inherited: &[&[Stmt]],
-        live: &mut LiveSet,
-    ) {
-        let scopes = || inherited.iter().copied().chain(std::iter::once(exit.prefix));
-        match arm {
-            CleanupArm::Jump(arm) => self.scan_jump_arm(arm, live),
-            CleanupArm::BorrowedSequence(sequence) => {
-                self.scan_jump_result(JumpResult::BorrowedSequence(sequence), &[], live)
-            }
-            CleanupArm::ForwardedResult(plan) => {
-                self.scan_jump_result(JumpResult::Forwarded(plan), &[], live)
-            }
-            CleanupArm::ConditionalResult { prefix, result } => {
-                let mut scopes: Vec<_> = scopes().collect();
-                scopes.push(prefix);
-                self.scan_jump_result(result, &scopes, live);
-                self.scan_statements(prefix, true, live);
-            }
-            CleanupArm::Mixed(arm, result) => {
-                self.scan_result_and_cleanup(result, scopes().chain(std::iter::once(exit.suffix)), live);
-                self.scan_statements(exit.suffix, true, live);
-                if !self.reported {
-                    self.scan_mixed_plan(*arm, live);
-                }
-            }
-            CleanupArm::MixedResult(plan, result) => {
-                self.scan_mixed_result(*plan, result, scopes(), live);
-            }
-            CleanupArm::ArmResult { block, result } => {
-                // The arm's result is formed before either scope unwinds.
-                self.scan_result_and_cleanup(
-                    result,
-                    scopes().chain(std::iter::once(block.stmts.as_slice())),
-                    live,
-                );
-                self.scan_statements(&block.stmts, true, live);
-            }
-            CleanupArm::Fallthrough { block, result } => {
-                // Only fallthrough forms the tail result and registers the later defers.
-                self.scan_result_and_cleanup(result, scopes().chain(std::iter::once(exit.suffix)), live);
-                self.scan_statements(exit.suffix, true, live);
-                if !self.reported {
-                    if let Some(block) = block {
-                        self.scan_live_block(block, live);
-                    }
-                }
-            }
-        }
-    }
-
     fn mixed_arm<'b>(&self, mut block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<MixedArm<'b>> {
         let mut scopes = inherited.to_vec();
         while let Some((prefix, Expr { kind: ExprKind::Block(nested), .. })) = block_end(block) {
@@ -624,31 +553,6 @@ impl Analyzer<'_> {
                     }
                     self.scan_exit_sequence(&block.stmts, exits, live);
                 }
-            }
-        }
-    }
-
-    fn scan_mixed_result<'b>(
-        &mut self,
-        plan: MixedPlan<'b>,
-        result: Vec<ResultPart<'b>>,
-        enclosing: impl Iterator<Item = &'b [Stmt]>,
-        live: &mut LiveSet,
-    ) {
-        match plan {
-            MixedPlan::Conditional(arm) => {
-                let scopes = enclosing.chain(arm.prefixes.iter().copied()).chain(std::iter::once(arm.suffix));
-                self.scan_result_and_cleanup(result, scopes, live);
-                self.scan_statements(arm.suffix, true, live);
-                self.scan_mixed_edges(arm, live);
-            }
-            MixedPlan::Sequence { block, exits, tail_exit: _ } => {
-                self.scan_result_and_cleanup(
-                    result,
-                    enclosing.chain(std::iter::once(block.stmts.as_slice())),
-                    live,
-                );
-                self.scan_exit_sequence(&block.stmts, exits, live);
             }
         }
     }
