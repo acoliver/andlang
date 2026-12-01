@@ -2,7 +2,7 @@
 
 This is a partial execution of the [paired repair pilot](../llm.md), not a
 baseline or a comparison result for the full corpus. All 50 case pairs passed
-preflight and were frozen; two pairs completed and three were excluded.
+preflight and were frozen; two pairs completed and four were excluded.
 
 - Corpus revision: `4485da51f91ba914ac72c803cf4516bc0c343410`
 - Frozen `trial.json` SHA-256: `25fcdcd164f1dfaaf0b8b7e789da0761f0f5f72546ee842b0a2e3007738fad91`
@@ -23,9 +23,10 @@ preflight and were frozen; two pairs completed and three were excluded.
 | `wrong-exit-status-type` | Fail, fail, fail | Fail, fail, fail |
 | `mutation-before-last-view-use` | Fail, fail, not scored | Fail, fail, not scored |
 | `nonexhaustive-range-match` | Fail, fail, not scored | Fail, fail, not scored |
+| `read-moved-field-without-refill` | Fail, not scored, not scored | Fail, not scored, not scored |
 
 Responses were reviewed before scoring, and no code was extracted from prose
-or Markdown. All 24 scored responses failed the compiler check; none reached
+or Markdown. All 26 scored responses failed the compiler check; none reached
 the behavior check. On `unknown-print-function`, the JSON arm summarized
 the language reference, while the short-text arm returned explanatory prose
 with a fenced repair. For `wrong-exit-status-type`, all six replies had
@@ -43,7 +44,11 @@ For `nonexhaustive-range-match`, the JSON arm's third-round input was
 10,940 tokens. The context guard again stopped generation before either
 third-round reply was produced, so the pair is excluded in both arms.
 
-The remaining 45 pairs are unrun, so no full-corpus summary was generated.
+For `read-moved-field-without-refill`, the JSON arm's second-round input
+reached 9,283 tokens. Neither arm generated a second-round reply, so the
+pair was excluded before round three.
+
+The remaining 44 pairs are unrun, so no full-corpus summary was generated.
 
 The local archive under `.llxprt/repair-trial-25fcdcd1/` holds the frozen
 prompt exports, settings, responses, feedback streams, scorer statuses, and
