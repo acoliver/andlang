@@ -1,0 +1,28 @@
+// spec: own.move, own.init
+// since: v0.04
+// Moves are tracked per field: moving `o.inner` leaves `o.other` usable,
+// and assigning `o.inner` again makes `o` whole.
+struct Inner {
+    v: i32,
+}
+
+struct Outer {
+    inner: Inner,
+    other: Inner,
+}
+
+fn eat(take i: Inner) -> i32 {
+    i.v
+}
+
+fn main() {
+    var o = Outer { inner: Inner { v: 1 }, other: Inner { v: 2 } }
+    const inner_value = eat(o.inner)
+    println("inner {inner_value}")
+    println("other {o.other.v}")
+    o.inner = Inner { v: inner_value }
+    println("refilled {o.inner.v}")
+    o.inner.v += 1
+    const whole = o
+    println("whole {whole.inner.v} {whole.other.v}")
+}
