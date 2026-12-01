@@ -203,8 +203,17 @@ def verify_case(compiler, case, directory):
     if original == seed or source.count(original) != 1:
         raise ValueError("seed must replace exactly one occurrence with different bytes")
     seeded_source = redact_behavior_headers(source.replace(original, seed, 1))
-    if seeded_source == redact_behavior_headers(source):
+    redacted_original = redact_behavior_headers(source)
+    if seeded_source == redacted_original:
         raise ValueError("seed must change the source after behavior header redaction")
+    start = source.index(original)
+    end = start + len(original)
+    # A seed must not change which oracle headers are visible in the prompt.
+    if (
+        redacted_original[start:end] != original
+        or seeded_source != redacted_original[:start] + seed + redacted_original[end:]
+    ):
+        raise ValueError("seed must preserve behavior header redaction")
     prompt_source = seeded_source.decode("utf-8")
     validate_seed_location(expected_error["span"], seeded_source)
     borrow_pins = case.get("borrow", {})
