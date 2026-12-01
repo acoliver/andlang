@@ -123,6 +123,13 @@ def check_behavior(compiler, case, directory):
         or any(not isinstance(fragment, str) or not fragment.strip() for fragment in fragments)
     ):
         raise ValueError("stderr_contains must be a nonempty list of nonblank strings")
+    exit_status = case.get("exit")
+    stdout = case.get("stdout")
+    if type(exit_status) is not int:
+        raise ValueError("exit must be an integer")
+    if not isinstance(stdout, str):
+        raise ValueError("stdout must be a string")
+    expected = (exit_status, stdout.encode("utf-8"))
     executable = directory / "candidate-bin"
     built = run_program(compiler, directory, "build", "-o", executable)
     if built.returncode != 0:
@@ -131,7 +138,6 @@ def check_behavior(compiler, case, directory):
         result = subprocess.run([executable], cwd=directory, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired as exc:
         raise BehaviorMismatch("candidate exceeded the execution timeout") from exc
-    expected = (case["exit"], case["stdout"].encode("utf-8"))
     actual = (result.returncode, result.stdout)
     stderr_matches = (
         not result.stderr if fragments is None

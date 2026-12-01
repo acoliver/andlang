@@ -600,6 +600,18 @@ class BehaviorStderrTests(unittest.TestCase):
                 pilot.check_behavior("fixture-compiler", {"stderr_contains": [" "]}, Path("unused"))
             build.assert_not_called()
 
+    def test_invalid_exit_or_stdout_is_rejected_before_build(self):
+        for case, message in (
+            ({"stdout": ""}, "exit must be an integer"),
+            ({"exit": True, "stdout": ""}, "exit must be an integer"),
+            ({"exit": 0}, "stdout must be a string"),
+            ({"exit": 0, "stdout": []}, "stdout must be a string"),
+        ):
+            with self.subTest(case=case), patch.object(pilot, "run_program") as build:
+                with self.assertRaisesRegex(ValueError, message):
+                    pilot.check_behavior("fixture-compiler", case, Path("unused"))
+                build.assert_not_called()
+
 
 class BehaviorTimeoutTests(unittest.TestCase):
     def test_execution_timeout_is_a_behavior_failure(self):
@@ -609,13 +621,13 @@ class BehaviorTimeoutTests(unittest.TestCase):
         with patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)), \
                 patch.object(pilot.subprocess, "run", side_effect=timeout):
             with self.assertRaisesRegex(pilot.BehaviorMismatch, "candidate exceeded the execution timeout"):
-                pilot.check_behavior("fixture-compiler", {}, directory)
+                pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
 
     def test_build_timeout_remains_a_tooling_failure(self):
         timeout = subprocess.TimeoutExpired(["fixture-compiler", "build"], 30)
         with patch.object(pilot, "run_program", side_effect=timeout):
             with self.assertRaises(subprocess.TimeoutExpired):
-                pilot.check_behavior("fixture-compiler", {}, Path("unused"))
+                pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, Path("unused"))
 
 
 class RetryFeedbackTests(unittest.TestCase):
