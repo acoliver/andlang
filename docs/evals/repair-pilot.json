@@ -464,5 +464,15 @@
     "error": {"code": "E0401", "span": {"start": 373, "end": 388, "line": 13, "column": 24}},
     "stdout": "-2147483648\n4\n2 0\n-15\n",
     "exit": 0
+  },
+  {
+    "id": "shared-box-payload-update",
+    "requirement": "Multiply the original boxed integer by three through a mutable reference, so the later shared read sees 15. Preserve the separate Pair example and its output.",
+    "source": "tests/run/box/borrowed_contents.and",
+    "original": "const m = b.get_mut()",
+    "seed": "const m = b.get()",
+    "error": {"code": "E0503", "span": {"start": 277, "end": 278, "line": 10, "column": 5}},
+    "stdout": "15\n11 9\n",
+    "exit": 0
   }
 ]
