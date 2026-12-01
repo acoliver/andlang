@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -20,6 +21,22 @@ def read_trial(path):
     return trial, digest
 
 
+def is_sha256(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def validate_provenance_hashes(trial):
+    for field in ("manifest_sha256", "compiler_sha256"):
+        if field in trial and not is_sha256(trial[field]):
+            raise ValueError(f"{field} must be a lowercase SHA-256 digest")
+    if "scoring_files_sha256" in trial:
+        hashes = trial["scoring_files_sha256"]
+        if not isinstance(hashes, dict) or not hashes or any(
+            not name.strip() or not is_sha256(digest) for name, digest in hashes.items()
+        ):
+            raise ValueError("scoring_files_sha256 must map file names to lowercase SHA-256 digests")
+
+
 def read_trial_archive(path):
     data = path.read_bytes()
     try:
@@ -28,11 +45,12 @@ def read_trial_archive(path):
         raise ValueError(f"{path}: invalid frozen trial JSON: {exc}") from exc
     if not isinstance(trial, dict) or trial.get("version") != 1 or trial.get("max_rounds") != MAX_ROUNDS:
         raise ValueError(f"{path}: unsupported trial version or round budget")
-    if "settings" in trial:
-        try:
+    try:
+        validate_provenance_hashes(trial)
+        if "settings" in trial:
             validate_settings(trial["settings"])
-        except ValueError as exc:
-            raise ValueError(f"{path}: {exc}") from exc
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
     case_ids = trial.get("case_ids")
     if (
         not isinstance(case_ids, list) or not case_ids

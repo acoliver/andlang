@@ -653,6 +653,20 @@ class FrozenTrialTests(unittest.TestCase):
                 self.trial.write_text(original[:-1] + ', "settings": ' + settings + '}', encoding="utf-8")
                 self.assert_tooling_error(self.summarize(), message)
 
+    def test_show_prompt_rejects_invalid_provenance_hashes(self):
+        original = self.record.copy()
+        for field, value in (
+            ("manifest_sha256", None),
+            ("compiler_sha256", "A" * 64),
+            ("scoring_files_sha256", {}),
+            ("scoring_files_sha256", {"score_repair_pilot.py": "not a digest"}),
+        ):
+            with self.subTest(field=field, value=value):
+                self.record = {**original, field: value}
+                self.write_trial()
+                self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
+                                          f"{field} must ".encode())
+
     def test_show_prompt_rejects_invalid_archived_settings(self):
         settings = {"provider": "test", "model": "fixture", "revision": "synthetic", "sampling": {"temperature": 0}}
         for invalid, message in (
