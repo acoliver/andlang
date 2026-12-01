@@ -331,10 +331,7 @@ impl Analyzer<'_> {
     }
 
     fn scan_scalar_field(&mut self, e: &Expr, live: &mut LiveSet) {
-        let mut base = e;
-        while let ExprKind::Field(parent, _) = &base.kind {
-            base = parent;
-        }
+        let base = field_base(e);
         if matches!(base.kind, ExprKind::Struct(..) | ExprKind::Tuple(..))
             || matches!(&base.kind, ExprKind::Index(array, _) if self.plain_array_read(array, base.ty) && place_of(base).is_none())
             || matches!(
@@ -961,6 +958,13 @@ fn kill_pattern_bindings(pat: &crate::ir::Pat, live: &mut LiveSet) {
     for (id, _) in binds {
         live.remove(&LiveUse::Local(id));
     }
+}
+
+fn field_base(mut expr: &Expr) -> &Expr {
+    while let ExprKind::Field(base, _) = &expr.kind {
+        expr = base;
+    }
+    expr
 }
 
 fn scalar(ty: Ty) -> bool {

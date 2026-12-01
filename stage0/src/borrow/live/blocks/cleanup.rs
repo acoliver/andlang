@@ -150,8 +150,8 @@ impl Analyzer<'_> {
 
     fn collect_projection_inputs(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) -> bool {
         match &input.kind {
-            ExprKind::Field(base, _) if scalar(input.ty) && place_of(input).is_none() => {
-                self.collect_entry_input_uses(base, uses)
+            ExprKind::Field(..) if scalar(input.ty) && place_of(input).is_none() => {
+                self.collect_entry_input_uses(field_base(input), uses)
             }
             ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
                 self.collect_ordered_input_uses([base.as_ref(), index.as_ref()], uses)

@@ -69,6 +69,7 @@ fn json_locates_ordered_reads_only_before_a_potentially_looping_operand() {
         ("tuple", 356, 366, 12, 21),
         ("struct", 416, 426, 14, 35),
         ("field", 416, 426, 14, 35),
+        ("nested_field", 458, 468, 15, 49),
         ("variant", 425, 435, 14, 40),
         ("repeat", 368, 378, 12, 33),
         ("binary", 350, 360, 12, 19),
