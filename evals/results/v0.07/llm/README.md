@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 42 original prompts.
+One first-round attempt per format for each of the 43 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -48,8 +48,9 @@ in that directory records the prompt hashes and run configuration.
 | `insufficient-bound-for-generic-cmp` | [source](2026-12-01-generic-cmp-smoke/candidate.and) | [source](2026-12-01-generic-cmp-smoke/candidate.and) | Pass | Pass |
 | `wrong-type-for-generic-default` | [source](2026-12-01-generic-default-smoke/candidate.and) | [source](2026-12-01-generic-default-smoke/candidate.and) | Pass | Pass |
 | `duplicate-field-in-struct-update` | [source](2026-12-01-duplicate-field-smoke/candidate.and) | [source](2026-12-01-duplicate-field-smoke/candidate.and) | Pass | Pass |
+| `total-order-derive-on-float-enum` | [source](2026-12-01-float-derive-smoke/candidate.json) | [source](2026-12-01-float-derive-smoke/candidate.json) | Pass | Pass |
 
-Each format passed `andlang check` on **42/42** and behavior on **39/42**.
+Each format passed `andlang check` on **43/43** and behavior on **40/43**.
 Both arms failed the underspecified refill and exit-status cases, as well
 as the [deferred interpolation case](2026-12-01-expect-interp-smoke/README.md),
 where removing the format specifier changed evaluation timing. These smoke
