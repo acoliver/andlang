@@ -196,6 +196,23 @@ class SeedPreflightTests(unittest.TestCase):
                     self.assertEqual(run.call_count, index + 1)
                     self.assertEqual(behavior.call_count, int(index > 0))
 
+    def test_preflight_rejects_source_that_differs_from_trial_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            fixture = root / "fixture.and"
+            fixture.write_bytes(b"original")
+            snapshot = (fixture, digest(fixture))
+            fixture.write_bytes(b"original changed")
+            case = {"id": "fixture", "source": fixture.name, "original": "original", "seed": "broken",
+                    "exit": 0, "stdout": "", "error": {"code": "E0601",
+                    "span": {"start": 0, "end": 1, "line": 1, "column": 1}}}
+            directory = root / "preflight"
+            with patch.object(pilot, "ROOT", root), patch.object(pilot, "run_program") as run:
+                with self.assertRaisesRegex(ValueError, "source fixture does not match its trial snapshot"):
+                    pilot.verify_case("fixture-compiler", case, directory, expected_fixture=snapshot)
+            run.assert_not_called()
+            self.assertFalse(directory.exists())
+
     def test_preflight_rejects_fixture_drift_after_diagnostic_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -494,6 +511,7 @@ class PrepareTrialTests(unittest.TestCase):
                 patch.object(preparer, "verify_case", return_value=self.sample) as verify:
             self.assertEqual(preparer.prepare(self.compiler, self.settings, self.output), 1)
             verify.assert_called_once()
+            self.assertEqual(verify.call_args.kwargs["expected_fixture"], (self.fixture.resolve(), digest(self.fixture)))
         trial = json.loads((self.output / "trial.json").read_bytes())
         self.assertEqual(trial["corpus_revision"], "fixture-revision")
         self.assertEqual(trial["case_ids"], ["fixture"])
@@ -559,7 +577,7 @@ class PrepareTrialTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_prepare_refuses_compiler_drift_without_publishing(self):
-        def replace_compiler(*_):
+        def replace_compiler(*_, **__):
             self.compiler.write_bytes(b"changed compiler")
             return self.sample
 
@@ -577,7 +595,7 @@ class PrepareTrialTests(unittest.TestCase):
             original = path.read_bytes()
             self.addCleanup(path.write_bytes, original)
 
-            def change_input(*_):
+            def change_input(*_, **__):
                 path.write_bytes(original + b"\n")
                 return self.sample
 
@@ -595,7 +613,7 @@ class PrepareTrialTests(unittest.TestCase):
         cases.append({**cases[0], "id": "other", "source": other.name})
         self.manifest.write_text(json.dumps(cases), encoding="utf-8")
 
-        def verify(_compiler, case, _directory):
+        def verify(_compiler, case, _directory, *, expected_fixture):
             if case["id"] == "other":
                 self.fixture.write_bytes(b"changed after the first check")
             return {**self.sample, "id": case["id"]}

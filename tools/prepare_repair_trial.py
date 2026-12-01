@@ -65,7 +65,9 @@ def prepare(compiler, settings, output):
     with tempfile.TemporaryDirectory(prefix="andlang-repair-trial-") as tmp:
         for index, case in enumerate(cases):
             try:
-                row = verify_case(compiler, case, Path(tmp).resolve() / str(index))
+                row = verify_case(
+                    compiler, case, Path(tmp).resolve() / str(index), expected_fixture=fixtures[case["source"]],
+                )
             except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 raise ValueError(f"{case['id']}: {exc}") from exc
             for arm, records in prompts.items():

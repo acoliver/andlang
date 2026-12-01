@@ -294,7 +294,7 @@ def resolve_source_fixture(root, source_path):
     return fixture_path
 
 
-def verify_case(compiler, case, directory):
+def verify_case(compiler, case, directory, *, expected_fixture=None):
     expected_error = validate_seed_error(case.get("error"))
     source_path = case.get("source")
     original = case.get("original")
@@ -303,6 +303,8 @@ def verify_case(compiler, case, directory):
     if not isinstance(original, str) or not original or not isinstance(seed, str):
         raise ValueError("original must be a nonempty string and seed must be a string")
     source = fixture_path.read_bytes()
+    if expected_fixture is not None and (fixture_path, hashlib.sha256(source).hexdigest()) != expected_fixture:
+        raise ValueError("source fixture does not match its trial snapshot")
     original, seed = original.encode("utf-8"), seed.encode("utf-8")
     if original == seed or source.count(original) != 1:
         raise ValueError("seed must replace exactly one occurrence with different bytes")
