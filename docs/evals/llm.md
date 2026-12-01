@@ -62,12 +62,13 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records four single-edit seeds
-against conformance programs, including a mutation before a borrowed view’s
-last read. The ownership case pins the JSON capture and later-read spans.
-Each case pins the initial error
-code and primary span, plus the original program’s expected stdout and
-process status. Validate the corpus before collecting model results:
+The [pilot manifest](repair-pilot.json) records six single-edit seeds
+against conformance programs. Cases include a non-exhaustive range match,
+a read of a moved field, and a mutation before a borrowed view’s last read.
+The borrow conflict case also pins the JSON capture and later-read spans.
+Each case pins the initial error code and primary span, plus the original
+program’s expected stdout and process status. Validate the corpus before
+collecting model results:
 
 ```sh
 cargo build

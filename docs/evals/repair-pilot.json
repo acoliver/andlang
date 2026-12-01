@@ -41,5 +41,23 @@
     },
     "stdout": "hello\nhello!\n",
     "exit": 0
+  },
+  {
+    "id": "nonexhaustive-range-match",
+    "source": "tests/run/match/pattern_bounds.and",
+    "original": "0..=255 => 5",
+    "seed": "0..=254 => 5",
+    "error": {"code": "E0801", "span": {"start": 507, "end": 508, "line": 22, "column": 11}},
+    "stdout": "1 1 2 3 7 5\n",
+    "exit": 0
+  },
+  {
+    "id": "read-moved-field-without-refill",
+    "source": "tests/run/struct/partial_moves.and",
+    "original": "    o.inner = Inner { v: 3 }\n",
+    "seed": "",
+    "error": {"code": "E0505", "span": {"start": 518, "end": 527, "line": 23, "column": 24}},
+    "stdout": "inner 1\nother 2\nrefilled 3\nwhole 4 2\n",
+    "exit": 0
   }
 ]
