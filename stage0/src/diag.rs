@@ -25,6 +25,7 @@ pub struct BorrowConflict {
     pub binding: Option<String>,
     pub owner_decl: Span,
     pub binding_decl: Option<Span>,
+    pub creation: Option<Span>,
 }
 
 #[derive(Clone, Debug)]
@@ -138,7 +139,16 @@ pub(crate) fn render_with_locations<'a>(
                 d.help.as_deref(),
                 &file.display_path,
                 Some((d.span, line, col)),
-                d.borrow.as_ref().map(|b| (b, [locate(b.owner_decl), b.binding_decl.and_then(locate)])),
+                d.borrow.as_ref().map(|b| {
+                    (
+                        b,
+                        [
+                            locate(b.owner_decl),
+                            b.binding_decl.and_then(&locate),
+                            b.creation.and_then(&locate),
+                        ],
+                    )
+                }),
             );
         }
         Format::Short => {
@@ -183,7 +193,7 @@ fn render_json(
     help: Option<&str>,
     path: &str,
     span: Option<(Span, u32, u32)>,
-    borrow: Option<(&BorrowConflict, [Option<Location<'_>>; 2])>,
+    borrow: Option<(&BorrowConflict, [Option<Location<'_>>; 3])>,
 ) -> String {
     let mut out = String::from(r#"{"version":1,"severity":"#);
     json_string(&mut out, severity);
@@ -213,7 +223,7 @@ fn render_json(
     out
 }
 
-fn json_borrow(out: &mut String, borrow: &BorrowConflict, locations: [Option<Location<'_>>; 2]) {
+fn json_borrow(out: &mut String, borrow: &BorrowConflict, locations: [Option<Location<'_>>; 3]) {
     let operation = match borrow.operation {
         BorrowOperation::Move => "move",
         BorrowOperation::Assign => "assign",
@@ -231,7 +241,7 @@ fn json_borrow(out: &mut String, borrow: &BorrowConflict, locations: [Option<Loc
     } else {
         out.push_str("null");
     }
-    for (key, location) in ["owner_decl", "binding_decl"].into_iter().zip(locations) {
+    for (key, location) in ["owner_decl", "binding_decl", "creation"].into_iter().zip(locations) {
         if let Some(Location { path, span, line, column }) = location {
             let _ = write!(out, r#","{key}":{{"path":"#);
             json_string(out, path);

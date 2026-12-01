@@ -134,18 +134,27 @@ fn json_driver_error_has_no_span_and_timings_do_not_mix_with_json() {
 
 #[test]
 fn json_explains_the_live_borrow_selected_by_the_checker() {
-    for (path, evidence, owner, binding) in [
+    for (path, evidence, owner, binding, creation) in [
         (
             "tests/compile_fail/own/live_defer_match_guard_registrations.and",
             r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"`view`","binding":"view""#,
             (251, 255, 8, 9),
             Some((289, 293, 9, 11)),
+            None,
         ),
         (
             "tests/compile_fail/own/live_defer_match_jump_operand.and",
             r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"the outgoing result","binding":null"#,
             (221, 225, 8, 9),
             None,
+            Some((356, 369, 12, 21)),
+        ),
+        (
+            "tests/compile_fail/own/live_defer_block_jump_operand.and",
+            r#""borrow":{"rule":"own.excl","operation":"mutable_argument","owner":"text","live_borrow":"the outgoing result","binding":null"#,
+            (209, 213, 8, 9),
+            None,
+            Some((313, 326, 11, 19)),
         ),
     ] {
         let out = cli(&["check", "--format=json", path]);
@@ -164,6 +173,11 @@ fn json_explains_the_live_borrow_selected_by_the_checker() {
             assert!(text.contains(&location("binding_decl", binding)), "{text}");
         } else {
             assert!(!text.contains("binding_decl"), "{text}");
+        }
+        if let Some(creation) = creation {
+            assert!(text.contains(&location("creation", creation)), "{text}");
+        } else {
+            assert!(!text.contains(r#""creation":"#), "{text}");
         }
         let short = cli(&["check", "--error-format=short", path]);
         assert!(!std::str::from_utf8(&short.stderr).unwrap().contains(evidence));

@@ -807,11 +807,15 @@ impl Analyzer<'_> {
     ) {
         let slot = self.capture_slots;
         self.capture_slots += result.len();
-        let captured = |i, owner| LiveUse::CleanupResult { slot: slot + i, owner };
+        let captured = |i, owner, value: &Expr, source: Option<&Expr>| LiveUse::CleanupResult {
+            slot: slot + i,
+            owner,
+            creation: source.unwrap_or(value).loc.span,
+        };
         // The complete result is live during cleanup. Each fresh borrow
         // stops contributing when we cross its own capture in the operand.
         live.extend(result.iter().enumerate().filter_map(|(i, part)| match part {
-            ResultPart::Captured { owner, .. } => Some(captured(i, *owner)),
+            ResultPart::Captured { owner, value, source, .. } => Some(captured(i, *owner, value, *source)),
             ResultPart::Stable(id, _) => Some(LiveUse::Local(*id)),
             ResultPart::Plain(_) => None,
         }));
@@ -824,7 +828,7 @@ impl Analyzer<'_> {
             }
             match part {
                 ResultPart::Captured { owner, place, value, source } => {
-                    self.scan_captured_value(captured(i, owner), &place, value, source, live);
+                    self.scan_captured_value(captured(i, owner, value, source), &place, value, source, live);
                 }
                 ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
             }

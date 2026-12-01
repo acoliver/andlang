@@ -22,7 +22,7 @@ enum LiveUse {
     Iterator(LoopId),
     SplitText(LoopId),
     Argument { slot: usize, owner: LocalId },
-    CleanupResult { slot: usize, owner: LocalId },
+    CleanupResult { slot: usize, owner: LocalId, creation: Span },
     FormattedView { slot: usize, owner: LocalId },
     AggregateMember { slot: usize, owner: LocalId },
     StringSlice { slot: usize, owner: LocalId },

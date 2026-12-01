@@ -37,10 +37,14 @@ impl<'b> Cfg<'b> {
             .into_iter()
             .map(|part| {
                 let capture = match &part {
-                    ResultPart::Captured { owner, .. } => {
+                    ResultPart::Captured { owner, value, source, .. } => {
                         let slot = self.next_capture;
                         self.next_capture += 1;
-                        Some(LiveUse::CleanupResult { slot, owner: *owner })
+                        Some(LiveUse::CleanupResult {
+                            slot,
+                            owner: *owner,
+                            creation: source.unwrap_or(value).loc.span,
+                        })
                     }
                     ResultPart::Stable(id, _) => Some(LiveUse::Local(*id)),
                     ResultPart::Plain(_) => None,

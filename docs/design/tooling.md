@@ -72,11 +72,13 @@ local's name, or `null` for an implicit borrow such as an outgoing result).
 When source locations are available, `owner_decl` and `binding_decl`
 identify the declaration of each name. Each has its own `path`, `start`,
 `end`, `line`, and `column`, with the same conventions as the primary
-location. An implicit borrow does not have a `binding_decl`.
+location. An implicit borrow does not have a `binding_decl`. A directly
+captured outgoing result can instead report `creation`, the location of
+its borrow expression (the initial slice in a chain of slices).
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. It does
-not yet report the borrow's creation site or the later use that keeps it
-live; names are not unique symbol identifiers. Other diagnostics may omit
+not yet report creation sites for other borrows or the later use that
+keeps a borrow live; names are not unique symbol identifiers. Other diagnostics may omit
 this object, including other diagnostics with the same error code.
 
 Generated derive diagnostics use their remapped user location. Consumers

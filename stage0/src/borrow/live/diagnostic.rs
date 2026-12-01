@@ -40,6 +40,10 @@ impl Analyzer<'_> {
             binding: local.map(|l| l.name.clone()),
             owner_decl,
             binding_decl: local.map(|l| l.decl),
+            creation: match use_ {
+                LiveUse::CleanupResult { creation, .. } => Some(creation),
+                _ => None,
+            },
         });
         self.report_error(diagnostic);
     }
