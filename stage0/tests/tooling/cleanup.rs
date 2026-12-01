@@ -116,7 +116,7 @@ fn json_locates_the_next_defers_branch_selector() {
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
-    for (line, (start, end, row, column)) in lines.iter().zip([(377, 391, 14, 12), (581, 591, 23, 25)]) {
+    for (line, (start, end, row, column)) in lines.iter().zip([(391, 405, 14, 14), (599, 609, 23, 27)]) {
         let later_use = format!(
             r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
         );

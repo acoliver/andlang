@@ -671,11 +671,7 @@ impl Analyzer<'_> {
 
     fn record_control_input_uses(&mut self, expr: &Expr) {
         let input = match &expr.kind {
-            ExprKind::Block(block) => {
-                self.record_block_entry_uses(block);
-                return;
-            }
-            ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
+            ExprKind::Block(_) | ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
             ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
             ExprKind::Match { scrutinee, .. } => scrutinee,
             ExprKind::Return(Some(value)) | ExprKind::Break(_, Some(value)) | ExprKind::Exit(value) => value,
@@ -704,10 +700,9 @@ impl Analyzer<'_> {
             },
             _ => return,
         };
-        let input = first_test_operand(input);
-        if let Some(reads) = self.linear_local_reads(input) {
-            self.record_statement_uses(reads, input.loc.span);
-        }
+        let mut uses = Vec::new();
+        self.collect_test_input_uses(input, &mut uses);
+        self.record_prefix_uses(uses);
     }
 
     fn record_panic_input_uses(&mut self, parts: &[crate::ir::FmtPart]) {

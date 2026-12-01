@@ -1,4 +1,4 @@
-// spec: own.excl, stmt.defer, expr.if, expr.match
+// spec: own.excl, stmt.defer, expr.if, expr.match, expr.block
 // since: v0.07
 // expect-error: E0601 at 16:22
 // expect-error: E0601 at 26:22
@@ -11,7 +11,7 @@ fn condition_read() {
     const view = text.as_str()
     defer {
         println("cleanup")
-        if view.len() > 0 { println("nonempty"); }
+        if { view.len() > 0 } { println("nonempty"); }
     }
     defer { grow(mut text); }
 }
@@ -20,7 +20,7 @@ fn scrutinee_read() {
     var text = String.from("hello")
     const view = text.as_str()
     defer {
-        const n = match view.len() { 0 => 0, _ => 1 }
+        const n = match { view.len() } { 0 => 0, _ => 1 }
         println("{n}")
     }
     defer { grow(mut text); }

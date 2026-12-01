@@ -26,7 +26,7 @@ impl Analyzer<'_> {
         self.record_block_entry_uses(successor);
     }
 
-    pub(super) fn record_block_entry_uses(&mut self, block: &Block) {
+    fn record_block_entry_uses(&mut self, block: &Block) {
         let mut uses = Vec::new();
         self.collect_block_entry_uses(block, &mut uses);
         self.record_prefix_uses(uses);
@@ -73,14 +73,22 @@ impl Analyzer<'_> {
                 ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
                 _ => return false,
             };
-            let selector = first_test_operand(selector);
-            uses.extend(self.linear_local_reads(selector).map(|reads| (reads, selector.loc.span)));
+            self.collect_test_input_uses(selector, uses);
             if test_falls_through(expr) {
                 continue;
             }
             return false;
         }
         true
+    }
+
+    pub(super) fn collect_test_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) {
+        let input = first_test_operand(input);
+        if let ExprKind::Block(block) = &input.kind {
+            self.collect_block_entry_uses(block, uses);
+        } else {
+            uses.extend(self.linear_local_reads(input).map(|reads| (reads, input.loc.span)));
+        }
     }
 
     pub(super) fn block_preserves_witness(&self, block: &Block) -> bool {
