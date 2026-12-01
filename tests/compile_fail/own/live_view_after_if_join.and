@@ -1,7 +1,7 @@
-// spec: own.excl, expr.if, expr.jump
+// spec: own.excl, expr.if, expr.jump, own.init
 // since: v0.07
 // expect-error: E0601 at 11:14
-// expect-error: E0601 at 19:14
+// expect-error: E0601 at 22:14
 // no-other-diagnostics
 fn grow(mut text: String) { text.push_str("!"); }
 
@@ -10,7 +10,10 @@ fn common_read(flag: bool) {
     const view = text.as_str()
     grow(mut text)
     if flag { println("left"); } else { println("right"); }
+    var count: i64
+    count = 1
     println(view)
+    println("{count}")
 }
 
 fn bypassed_read(flag: bool) {

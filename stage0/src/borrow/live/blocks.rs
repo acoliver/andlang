@@ -625,6 +625,11 @@ impl Analyzer<'_> {
                 // Registration does not evaluate the deferred body or skip the next read.
                 continue;
             }
+            if matches!(stmt, Stmt::Let(_, None)) {
+                // Nothing is evaluated here, but the declaration still kills its local.
+                self.scan_live_stmt(stmt, live);
+                continue;
+            }
             let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
             let evidence =
                 expr.and_then(|expr| self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span)));
