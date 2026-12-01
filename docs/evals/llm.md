@@ -62,7 +62,7 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records twenty-three single-edit seeds
+The [pilot manifest](repair-pilot.json) records twenty-four single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 a read of a moved field, and a mutation before a borrowed view’s last read.
 The pilot also covers an immutable receiver, incorrect generic arity,
@@ -75,7 +75,8 @@ that outlives a temporary formatted string and a mutable field borrow
 from an immutable owner. The method-lookup case distinguishes leading-only
 trimming from trimming both ends. The panic-message case checks runtime
 stderr, and a deferred `expect` message case checks that interpolation can
-return from the caller on failure without running on success.
+return from the caller on failure without running on success. An
+uninitialized loop accumulator case checks both zero and nonzero iterations.
 The borrow conflict cases also pin JSON capture spans and, when available,
 later-read spans. They cover reverse `defer` registration order, a `split`
 input borrowed during separator evaluation, and an outgoing match result

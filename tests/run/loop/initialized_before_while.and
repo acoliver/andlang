@@ -1,0 +1,16 @@
+// spec: own.init, expr.loop
+// since: v0.07
+// stdout: 10 16\n
+fn total(limit: i64) -> i64 {
+    var sum: i64 = 10
+    var i: i64 = 0
+    while i < limit {
+        i += 1
+        sum += i
+    }
+    sum
+}
+
+fn main() {
+    println("{total(0)} {total(3)}")
+}
