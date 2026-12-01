@@ -284,5 +284,15 @@
     "error": {"code": "E0504", "span": {"start": 1728, "end": 1737, "line": 55, "column": 25}},
     "stdout": "largest 9\nlargest zoo 3\ntrue\nnut 8\ny 2\nz! 13\ntotal 15\n",
     "exit": 0
+  },
+  {
+    "id": "missing-partialord-bound",
+    "requirement": "Keep max_of generic for the Point, integer, and floating-point calls. Print the two operands using Display and return the greater operand using their partial ordering.",
+    "source": "tests/run/trait/display_cmp.and",
+    "original": "T: PartialOrd + Display",
+    "seed": "T: Display",
+    "error": {"code": "E0702", "span": {"start": 778, "end": 779, "line": 26, "column": 10}},
+    "stdout": "p = (1, 2), q = (1, 3)\nfalse true true false\ncomparing (1, 2) and (1, 3)\nmax (1, 3)\ncomparing 3 and 2\nmax 3\ncomparing 2.5 and 7\nmax 7\n3\npt: (1, 2)\n",
+    "exit": 0
   }
 ]

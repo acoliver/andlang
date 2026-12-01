@@ -62,7 +62,7 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records twenty-six single-edit seeds
+The [pilot manifest](repair-pilot.json) records twenty-seven single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 a read of a moved field, and a mutation before a borrowed view’s last read.
 The pilot also covers an immutable receiver, incorrect generic arity,
@@ -79,7 +79,8 @@ return from the caller on failure without running on success. An
 uninitialized loop accumulator case checks both zero and nonzero iterations.
 The missing struct field case checks inherited values and evaluation order.
 A missing `mut` argument marker case checks mutation through a returned
-reference to the caller’s array field.
+reference to the caller’s array field. A missing comparison bound case
+checks generic ordering and display for three types.
 The borrow conflict cases also pin JSON capture spans and, when available,
 later-read spans. They cover reverse `defer` registration order, a `split`
 input borrowed during separator evaluation, and an outgoing match result
