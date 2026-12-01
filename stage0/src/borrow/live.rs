@@ -198,12 +198,22 @@ impl Analyzer<'_> {
         }
     }
 
+    fn scan_scalar_inputs(&mut self, values: &[Expr], live: &mut LiveSet) {
+        for value in values.iter().rev() {
+            self.scan_live_result(value, live);
+            if self.reported {
+                break;
+            }
+        }
+    }
+
     fn scan_live_aggregate_or_linear(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
             ExprKind::AddrOf(place, _) if self.reborrow_local(place).is_some() => {
                 self.scan_place_use(place, live);
             }
             ExprKind::Field(..) if scalar(e.ty) => self.scan_scalar_field(e, live),
+            ExprKind::FloatCall(_, values) => self.scan_scalar_inputs(values, live),
             ExprKind::Intrinsic(op, args) => self.scan_live_intrinsic(e, *op, args, live),
             ExprKind::StrCall(crate::ir::StrFn::ByteAt, args) => {
                 self.scan_view_index(e, &args[0], &args[1], live);
