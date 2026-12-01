@@ -919,3 +919,14 @@ fn json_omits_a_post_join_read_when_a_branch_can_loop() {
     assert!(text.contains(r#""code":"E0601"#) && text.contains(r#""binding":"view""#), "{text}");
     assert!(!text.contains(r#""later_use":"#), "{text}");
 }
+
+#[test]
+fn json_omits_the_call_witness_when_an_argument_can_loop() {
+    let path = "tests/compile_fail/own/live_view_call_argument_loop.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601"#) && text.contains(r#""binding":"view""#), "{text}");
+    assert!(!text.contains(r#""later_use":"#), "{text}");
+}

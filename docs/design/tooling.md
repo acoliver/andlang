@@ -103,9 +103,10 @@ Reading a view through a named immutable shared reference can preserve
 that capture too. Other indirect copies do not yet carry this evidence.
 When evaluating an input conflicts with a named view, `later_use` can
 identify the operation that still needs the view: an index, slice,
-query, call, formatting operation, or aggregate constructor. A conflict in
-a straight-line expression statement, local initializer, or simple or
-compound assignment to local storage can also point to the nearest
+query, call, formatting operation, or aggregate constructor. The location
+is omitted if an input could jump or loop before reaching that operation.
+A conflict in a straight-line expression statement, local initializer, or
+simple or compound assignment to local storage can also point to the nearest
 tracked read in a later statement of those kinds or the block tail.
 Assignment targets can include inline fields and fixed-array elements
 with straight-line indices. The location points to the right-hand side

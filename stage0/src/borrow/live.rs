@@ -362,7 +362,7 @@ impl Analyzer<'_> {
             if self.reported {
                 return;
             }
-            let use_span = (self.report && blocks::normal(index)).then_some(e.loc.span);
+            let use_span = (self.report && blocks::witness_falls_through(index)).then_some(e.loc.span);
             self.with_pending_view_use(id, use_span, |this| this.scan_live_result(index, live));
             if !self.reported {
                 self.scan_live_result(base, live);
@@ -454,8 +454,8 @@ impl Analyzer<'_> {
         // The saved base still points into its owner while the bounds run.
         live.insert(LiveUse::Local(id));
         let ExprKind::Slice { lo, hi, .. } = &view.kind else { unreachable!() };
-        let use_span =
-            (self.report && lo.iter().chain(hi).all(|bound| blocks::normal(bound))).then_some(view.loc.span);
+        let use_span = (self.report && lo.iter().chain(hi).all(|bound| blocks::witness_falls_through(bound)))
+            .then_some(view.loc.span);
         self.with_pending_view_use(id, use_span, |this| this.scan_slice_bounds(view, live));
         if !self.reported {
             self.scan_live_result(base, live);
@@ -509,8 +509,9 @@ impl Analyzer<'_> {
         };
         // Rendering or assembly still needs the views after evaluation.
         let use_depth = self.pending_view_uses.len();
-        let track_use =
-            self.report && !self.reported && values.iter().all(|(value, _)| blocks::normal(value));
+        let track_use = self.report
+            && !self.reported
+            && values.iter().all(|(value, _)| blocks::witness_falls_through(value));
         live.extend(values.iter().enumerate().filter_map(|(i, (value, direct))| {
             direct.as_ref().map(|(owner, _, value, source)| captured(i, *owner, value, *source)).or_else(
                 || {

@@ -866,15 +866,18 @@ fn defers(stmts: &[Stmt]) -> impl Iterator<Item = &Block> {
 }
 
 fn test_falls_through(expr: &Expr) -> bool {
-    // A nested loop can prevent the successor read even without an explicit jump.
     matches!(
         expr.kind,
         ExprKind::If(..)
             | ExprKind::Match { .. }
             | ExprKind::Is(..)
             | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
-    ) && normal(expr)
-        && !contains_loop(expr)
+    ) && witness_falls_through(expr)
+}
+
+pub(super) fn witness_falls_through(expr: &Expr) -> bool {
+    // A nested loop can prevent the successor read even without an explicit jump.
+    normal(expr) && !contains_loop(expr)
 }
 
 fn contains_loop(expr: &Expr) -> bool {

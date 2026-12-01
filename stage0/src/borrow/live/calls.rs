@@ -74,10 +74,10 @@ impl Analyzer<'_> {
         if !self.report || self.reported {
             return;
         }
-        // A jump in any argument can bypass the call.
+        // An argument can jump or loop before reaching the call.
         let mut normal = true;
         for arg in args {
-            arg.for_each_expr(&mut |e| normal = normal && blocks::normal(e));
+            arg.for_each_expr(&mut |e| normal = normal && blocks::witness_falls_through(e));
         }
         if !normal {
             return;
