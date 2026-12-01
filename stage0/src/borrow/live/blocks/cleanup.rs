@@ -134,7 +134,9 @@ impl Analyzer<'_> {
                         && input.ty != Ty::Never
                 }
             }
-            ExprKind::Slice { base, lo, hi, .. } if matches!(base.ty, Ty::Str | Ty::Slice(_)) => {
+            ExprKind::Slice { base, lo, hi, .. }
+                if matches!(base.ty, Ty::Str | Ty::String | Ty::Slice(_)) =>
+            {
                 self.collect_ordered_input_uses(
                     std::iter::once(base.as_ref()).chain(lo.as_deref()).chain(hi.as_deref()),
                     uses,
