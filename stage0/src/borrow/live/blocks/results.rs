@@ -157,13 +157,15 @@ impl Analyzer<'_> {
         }
         // Later patterns can reuse a temporary or an immutable owned local
         // without tracking a loan into storage that a guard could change.
-        match &scrutinee.kind {
-            ExprKind::Local(id) => {
-                let local = &self.f.locals[*id];
-                local.kind == LocalKind::Const && !local.pattern && !self.alias[*id]
-            }
-            _ => place_of(scrutinee).is_none(),
-        }
+        let Some(place) = place_of(scrutinee) else { return true };
+        let Root::Local(id) = place.root else { return false };
+        let local = &self.f.locals[id];
+        local.kind == LocalKind::Const
+            && !local.pattern
+            && !self.alias[id]
+            && self.p.is_copy(local.ty)
+            && !self.scoped(local.ty)
+            && place.path.iter().all(|proj| matches!(proj, Proj::Field(_)))
     }
 
     fn plan_match_guard<'b>(&self, guard: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<GuardPlan<'b>> {
