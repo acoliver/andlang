@@ -88,12 +88,17 @@ def is_source_diagnostic(row):
         return False
     prefix = {"error": "E", "warning": "W"}
     severity, code, span, message = (row.get(key) for key in ("severity", "code", "span", "message"))
+    if not isinstance(message, str) or not message.strip():
+        return False
+    try:
+        message.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
     return (
         isinstance(severity, str) and severity in prefix
         and isinstance(code, str) and re.fullmatch(prefix[severity] + r"[0-9]{4}", code) is not None
         and isinstance(span, dict)
         and all(type(span.get(key)) is int and span[key] > 0 for key in ("line", "column"))
-        and isinstance(message, str) and bool(message.strip())
     )
 
 

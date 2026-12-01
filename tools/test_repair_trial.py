@@ -1171,6 +1171,18 @@ exit 1
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"without a source error transcript", result.stderr)
 
+    def test_retry_feedback_rejects_lone_surrogate_in_json_message(self):
+        row = {"version": 1, "severity": "error", "path": "main.and", "code": "E0305",
+               "span": {"line": 1, "column": 1}, "message": "unknown name"}
+        for message, status in (("unknown name 🔍", 1), ("unknown name \ud800", 2)):
+            with self.subTest(message=message):
+                transcript = json.dumps({**row, "message": message})
+                result = self.score(f"printf '%s\\n' '{transcript}' >&2\nexit 1\n", "--retry-feedback", "json")
+                output = (transcript + "\n").encode("utf-8") if status == 1 else b""
+                self.assertEqual((result.returncode, result.stdout), (status, output))
+                if status == 2:
+                    self.assertIn(b"without a source error transcript", result.stderr)
+
     def test_retry_feedback_rejects_ambiguous_json_diagnostics(self):
         fields = '"version":1,"severity":"error","path":"main.and","code":"E0305",'
         fields += '"span":{"line":1,"column":1},"message":"unknown name"'
