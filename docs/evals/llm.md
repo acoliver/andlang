@@ -284,7 +284,9 @@ exclusions are outside these counts. For cases that pass in both arms,
 whether both passed in the same round. `scored_attempts` totals the rounds
 used in each arm: through the first pass for successful cases, or the full
 budget for cases without a pass. It excludes paired exclusions and does not
-count tooling retries or measure model calls. `seed_error_counts` gives the
+count tooling retries or measure model calls. Each round also reports its
+own `scored_attempts` for cases still active at the start of that round,
+not a cumulative count. `seed_error_counts` gives the
 denominator for each initial error code. Each round's `passed_by_seed_error`
 gives cumulative passes for both arms within those groups, including groups
 with zero passes.

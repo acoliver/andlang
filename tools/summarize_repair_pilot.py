@@ -203,6 +203,10 @@ def summarize(structured, short, codes=None):
         }
         row = {
             "round": round_no,
+            "scored_attempts": {
+                "json": len(structured) - (rounds[-1]["json_passed"] if rounds else 0),
+                "short": len(short) - (rounds[-1]["short_passed"] if rounds else 0),
+            },
             "json_passed": len(json_pass),
             "short_passed": len(short_pass),
             "both_passed": len(paired["both_passed"]),
@@ -239,8 +243,8 @@ def summarize(structured, short, codes=None):
             first_pass["same_round"].append(case)
     summary["first_pass_comparison"] = first_pass
     summary["scored_attempts"] = {
-        arm: sum(first if first is not None else MAX_ROUNDS for first in outcomes.values())
-        for arm, outcomes in (("json", structured), ("short", short))
+        arm: sum(row["scored_attempts"][arm] for row in rounds)
+        for arm in ("json", "short")
     }
     if seed_counts is not None:
         summary["seed_error_counts"] = seed_counts
