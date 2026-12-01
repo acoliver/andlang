@@ -73,6 +73,7 @@ impl<'b> Cfg<'b> {
         for exit in exits.into_iter().rev() {
             next = self.node(Op::Statements(&stmts[exit.index + 1..end], tail.take()), [next]);
             end = exit.index;
+            tail = Some(exit.cond);
             next = self.statement_exit(exit, next);
         }
         self.node(Op::Statements(&stmts[..end], tail), [next])
