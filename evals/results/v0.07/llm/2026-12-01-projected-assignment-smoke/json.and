@@ -1,0 +1,12 @@
+// spec: own.excl, stmt.assign
+// since: v0.07
+
+fn main() {
+    var text = String.from("hello")
+    var sizes: [usize; 2] = [0, 0]
+    const view = text.as_str()
+    sizes[0] = 1
+    sizes[1] += view.len()
+    text = String.from("world!")
+    println("{sizes[0]} {sizes[1]} {text}")
+}

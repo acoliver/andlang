@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 17 original prompts.
+One first-round attempt per format for each of the 18 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -23,8 +23,9 @@ in that directory records the prompt hashes and run configuration.
 | `return-view-of-local-copy` | [source](2026-12-01-return-view-smoke/candidate.and) | [source](2026-12-01-return-view-smoke/candidate.and) | Pass | Pass |
 | `option-propagation-in-unit-main` | [source](2026-12-01-option-unit-smoke/json.and) | [source](2026-12-01-option-unit-smoke/short.and) | Pass | Pass |
 | `mutable-return-from-shared-parameter` | [source](2026-12-01-mutable-return-smoke/candidate.and) | [source](2026-12-01-mutable-return-smoke/candidate.and) | Pass | Pass |
+| `assignment-before-projected-view-use` | [source](2026-12-01-projected-assignment-smoke/json.and) | [source](2026-12-01-projected-assignment-smoke/short.and) | Pass | Pass |
 
-Each format passed `andlang check` on **17/17** and behavior on **15/17**.
+Each format passed `andlang check` on **18/18** and behavior on **16/18**.
 The two behavior failures in both arms were the underspecified refill value
 and exit status. These smoke results do not establish a format advantage:
 provider model revision and sampling settings were not exposed, and the
@@ -41,5 +42,5 @@ They are not counted in the original-prompt totals.
 | `wrong-exit-status-type` | [source](2026-12-01-exit-recheck/json.and) | [source](2026-12-01-exit-recheck/short.and) | Pass | Pass |
 
 The first 15 cases and both clarified rechecks were replayed with the local
-scorer in `6aa1be3`. The Option propagation and mutable-return pairs were
-scored separately with the same stage0 binary.
+scorer in `6aa1be3`. The Option propagation, mutable-return, and projected-assignment pairs
+were scored separately with the same stage0 binary.
