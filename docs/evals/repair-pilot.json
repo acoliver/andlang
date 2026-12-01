@@ -140,5 +140,21 @@
     },
     "stdout": "a\nb\nc\n",
     "exit": 0
+  },
+  {
+    "id": "mutation-during-match-result-cleanup",
+    "requirement": "Append the exclamation point before selecting the borrowed view. Keep the cleanup message before the selected view is printed, and preserve the fallback branch.",
+    "source": "tests/run/ref/match_break_view.and",
+    "original": "    grow(mut text)\n    const view = loop {\n        defer { println(\"cleanup\"); }",
+    "seed": "    const view = loop {\n        defer { println(\"cleanup\"); }\n        defer { grow(mut text); }",
+    "error": {"code": "E0601", "span": {"start": 315, "end": 319, "line": 10, "column": 26}},
+    "borrow": {
+      "rule": "own.excl",
+      "operation": "mutable_argument",
+      "binding": null,
+      "creation": {"start": 373, "end": 386, "line": 12, "column": 21}
+    },
+    "stdout": "cleanup\nhello!\ncleanup\nfallback\n",
+    "exit": 0
   }
 ]

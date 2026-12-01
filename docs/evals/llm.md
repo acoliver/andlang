@@ -62,15 +62,16 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records thirteen single-edit seeds
+The [pilot manifest](repair-pilot.json) records fourteen single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 a read of a moved field, and a mutation before a borrowed view’s last read.
 The pilot also covers an immutable receiver, incorrect generic arity,
 a missing call delimiter, missing `Result` propagation, and a closure
 with an extra parameter.
-The borrow conflict cases also pin the JSON capture and later-read spans,
-including when reverse defer registration order determines the later read
-and when a `split` input remains borrowed during separator evaluation.
+The borrow conflict cases also pin JSON capture spans and, when available,
+later-read spans. They cover reverse `defer` registration order, a `split`
+input borrowed during separator evaluation, and an outgoing match result
+borrowed while cleanup runs.
 Each case pins the initial error code and primary span, plus the original
 program’s expected stdout and process status. Validate the corpus before
 collecting model results:
