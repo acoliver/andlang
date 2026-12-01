@@ -119,6 +119,12 @@ impl Analyzer<'_> {
             ExprKind::FloatCall(_, values) | ExprKind::StrCall(_, values) => {
                 self.collect_ordered_input_uses(values, uses) && input.ty != Ty::Never
             }
+            ExprKind::Intrinsic(crate::ir::Intrinsic::SliceContains, args) => match args.as_slice() {
+                [CallArg::Borrow(base), CallArg::Borrow(needle)] => {
+                    self.collect_ordered_input_uses([base, needle], uses) && input.ty != Ty::Never
+                }
+                _ => false,
+            },
             ExprKind::Repeat(value, _) => {
                 // Even a zero-length array evaluates its operand once.
                 self.collect_entry_input_uses(value, uses) && input.ty != Ty::Never
