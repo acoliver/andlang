@@ -214,6 +214,8 @@ def run_behavior(compiler, oracle, directory):
     program = directory / PROGRAM_NAME
     source = program.read_bytes()
     executable = directory / "candidate-bin"
+    if executable.exists() or executable.is_symlink():
+        raise BehaviorBuildError("behavior build output already exists")
     built = run_program(compiler, directory, "build", "-o", executable)
     if built.returncode != 0:
         raise BehaviorBuildError(f"behavior build failed (exit {built.returncode}): {built.stderr!r}")

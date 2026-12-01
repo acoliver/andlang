@@ -1157,6 +1157,23 @@ def mock_behavior_build(_compiler, directory, *_):
 
 
 class BehaviorStderrTests(unittest.TestCase):
+    def test_preexisting_artifact_prevents_build_or_execution(self):
+        for artifact in ("regular file", "dangling symlink"):
+            with self.subTest(artifact=artifact), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                (directory / pilot.PROGRAM_NAME).write_bytes(b"fixture")
+                executable = directory / "candidate-bin"
+                if artifact == "regular file":
+                    executable.write_bytes(b"stale executable")
+                else:
+                    executable.symlink_to("missing-target")
+                with (patch.object(pilot, "run_program") as build,
+                      patch.object(pilot.subprocess, "run") as run):
+                    with self.assertRaisesRegex(pilot.BehaviorBuildError, "build output already exists"):
+                        pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
+                    build.assert_not_called()
+                    run.assert_not_called()
+
     def test_successful_build_must_produce_a_regular_executable(self):
         for artifact in ("missing", "symlink", "directory"):
             with self.subTest(artifact=artifact), tempfile.TemporaryDirectory() as tmp:
@@ -1222,9 +1239,11 @@ class BehaviorStderrTests(unittest.TestCase):
         with patch.object(pilot, "run_program", side_effect=mock_behavior_build), \
                 patch.object(pilot.subprocess, "run", return_value=run):
             pilot.check_behavior("fixture-compiler", case, directory)
+            (directory / "candidate-bin").unlink()
             case["stderr_contains"][1] = "wrong message"
             with self.assertRaises(pilot.BehaviorMismatch):
                 pilot.check_behavior("fixture-compiler", case, directory)
+            (directory / "candidate-bin").unlink()
             del case["stderr_contains"]
             with self.assertRaises(pilot.BehaviorMismatch):
                 pilot.check_behavior("fixture-compiler", case, directory)
