@@ -41,7 +41,7 @@ def validate_provenance_hashes(trial):
 def read_trial_archive(path):
     data = path.read_bytes()
     try:
-        trial = load_unambiguous_json(data)
+        trial = load_unambiguous_json(data.decode("utf-8"))
     except ValueError as exc:
         raise ValueError(f"{path}: invalid frozen trial JSON: {exc}") from exc
     if (

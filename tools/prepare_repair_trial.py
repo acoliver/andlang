@@ -17,7 +17,11 @@ from summarize_repair_pilot import MAX_ROUNDS
 
 
 def read_settings(path):
-    return validate_settings(load_unambiguous_json(path.read_bytes()))
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path}: settings must be UTF-8 JSON") from exc
+    return validate_settings(load_unambiguous_json(text))
 
 
 def git_revision():

@@ -161,7 +161,7 @@ calls.
 
 For a recorded comparison, freeze both prompt exports and the run settings
 in one directory. Commit any tracked changes first. Supply a non-secret
-JSON settings file with `provider`, `model`, `revision`, and a `sampling`
+UTF-8 JSON settings file with `provider`, `model`, `revision`, and a `sampling`
 object recording the actual decoding settings (such as temperature, top-p,
 seed, and output limit if supported). Do not substitute a model alias for
 an unknown revision. Settings must use unique JSON object keys and finite

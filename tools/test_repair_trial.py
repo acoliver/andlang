@@ -297,6 +297,15 @@ class PrepareTrialTests(unittest.TestCase):
         paths.start()
         self.addCleanup(paths.stop)
 
+    def test_read_settings_requires_utf8(self):
+        path = self.output.with_name("settings.json")
+        text = json.dumps(self.settings)
+        path.write_bytes(text.encode("utf-8"))
+        self.assertEqual(preparer.read_settings(path), self.settings)
+        path.write_bytes(text.encode("utf-16"))
+        with self.assertRaisesRegex(ValueError, "settings must be UTF-8 JSON"):
+            preparer.read_settings(path)
+
     def test_read_settings_rejects_duplicate_nested_keys(self):
         settings = self.output.with_name("settings.json")
         settings.write_text(
@@ -842,6 +851,10 @@ class FrozenTrialTests(unittest.TestCase):
             with self.subTest(settings=settings):
                 self.trial.write_text(original[:-1] + ', "settings": ' + settings + '}', encoding="utf-8")
                 self.assert_tooling_error(self.summarize(), message)
+
+    def test_show_prompt_rejects_utf16_trial_metadata(self):
+        self.trial.write_text(json.dumps(self.record), encoding="utf-16")
+        self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]), b"invalid frozen trial JSON")
 
     def test_show_prompt_requires_integer_trial_version_and_budget(self):
         original = self.record.copy()
