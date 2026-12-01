@@ -42,6 +42,19 @@ class OracleRedactionTests(unittest.TestCase):
         self.assertEqual(pilot.redact_behavior_headers(source), source)
 
 
+class ManifestTests(unittest.TestCase):
+    def test_rejects_ambiguous_case_definitions(self):
+        for data, message in (
+            (b'[{"id":"same"},{"id":"same"}]', "duplicate repair case ID"),
+            (b'[{"id":"first","id":"second"}]', "duplicate JSON key"),
+            (b'[{"id":" "}]', "nonempty string ID"),
+            (b'[null]', "nonempty string ID"),
+            (b'[]', "nonempty list"),
+        ):
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, message):
+                pilot.load_cases(data)
+
+
 class SeedPreflightTests(unittest.TestCase):
     def test_non_object_seed_diagnostic_is_a_preflight_error(self):
         with tempfile.TemporaryDirectory() as tmp:

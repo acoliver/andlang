@@ -8,7 +8,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from check_repair_pilot import MANIFEST, ROOT, load_unambiguous_json, repair_prompt, scoring_files_sha256, verify_case
+from check_repair_pilot import (
+    MANIFEST, ROOT, load_cases, load_unambiguous_json, repair_prompt, scoring_files_sha256, verify_case,
+)
 from summarize_repair_pilot import MAX_ROUNDS
 
 
@@ -50,10 +52,8 @@ def prepare(compiler, settings, output):
     validate_settings(settings)
     revision = git_revision()
     manifest = MANIFEST.read_bytes()
-    cases = json.loads(manifest)
+    cases = load_cases(manifest)
     case_ids = [case["id"] for case in cases]
-    if not case_ids or len(set(case_ids)) != len(case_ids):
-        raise ValueError("repair manifest must have nonempty, unique case IDs")
     spec = (ROOT / "docs/spec/core/language.md").read_text(encoding="utf-8")
     compiler_hash = sha256(compiler.read_bytes())
     scoring_hashes = scoring_files_sha256()

@@ -3,7 +3,6 @@
 
 import argparse
 import hashlib
-import json
 import re
 import subprocess
 import sys
@@ -17,6 +16,7 @@ from check_repair_pilot import (
     BehaviorMismatch,
     check_behavior,
     is_source_diagnostic,
+    load_cases,
     load_unambiguous_json,
     run_program,
     scoring_files_sha256,
@@ -77,7 +77,7 @@ def main():
                 raise ValueError("compiler binary does not match the frozen trial")
             if "scoring_files_sha256" in trial and trial["scoring_files_sha256"] != scoring_files_sha256():
                 raise ValueError("scoring tools do not match the frozen trial")
-        cases = {case["id"]: case for case in json.loads(manifest)}
+        cases = {case["id"]: case for case in load_cases(manifest)}
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{args.case}: could not validate scoring inputs: {exc}\n")
     if args.case not in cases:

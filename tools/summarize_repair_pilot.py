@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from check_repair_pilot import (
-    DIAGNOSTICS_SEPARATOR, MANIFEST, is_source_diagnostic, load_unambiguous_json, render_short_diagnostics,
+    DIAGNOSTICS_SEPARATOR, MANIFEST, is_source_diagnostic, load_cases, load_unambiguous_json, render_short_diagnostics,
 )
 
 MAX_ROUNDS = 3
@@ -219,10 +219,8 @@ def main():
             case_ids = set(trial["case_ids"])
             codes = trial.get("seed_error_codes")
         else:
-            manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+            manifest = load_cases(MANIFEST.read_bytes())
             case_ids = {case["id"] for case in manifest}
-            if not case_ids or len(case_ids) != len(manifest):
-                raise ValueError("repair manifest must have nonempty, unique case IDs")
             codes = {case["id"]: case["error"]["code"] for case in manifest}
         structured, excluded = read_outcomes(args.json_outcomes, case_ids, trial_hash=trial_hash, arm="json")
         short, short_excluded = read_outcomes(args.short_outcomes, case_ids, trial_hash=trial_hash, arm="short")

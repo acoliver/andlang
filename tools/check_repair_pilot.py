@@ -38,6 +38,20 @@ def load_unambiguous_json(data):
                       parse_float=finite_number, parse_constant=finite_number)
 
 
+def load_cases(data):
+    cases = load_unambiguous_json(data)
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("repair manifest must be a nonempty list of cases")
+    ids = set()
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"].strip():
+            raise ValueError("each repair case must have a nonempty string ID")
+        if case["id"] in ids:
+            raise ValueError(f"duplicate repair case ID: {case['id']!r}")
+        ids.add(case["id"])
+    return cases
+
+
 def is_source_diagnostic(row):
     if not isinstance(row, dict) or row.get("version") != 1 or row.get("path") != PROGRAM_NAME:
         return False
@@ -216,7 +230,10 @@ def main():
     if args.render_prompts and args.diagnostic_format == "paired":
         parser.error("--render-prompts requires --diagnostic-format json or short")
     compiler = args.stage0.resolve()
-    cases = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    try:
+        cases = load_cases(MANIFEST.read_bytes())
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"{MANIFEST}: {exc}\n")
     inputs = []
     with tempfile.TemporaryDirectory(prefix="andlang-repair-") as work:
         for index, case in enumerate(cases):
