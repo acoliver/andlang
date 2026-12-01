@@ -1,0 +1,23 @@
+// spec: own.excl, expr.interp, expr.construct, expr.loop
+// since: v0.07
+// expect-error: E0601 at 10:43
+// expect-error: E0601 at 16:18
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn formatting(flag: bool) {
+    var text = String.from("hello")
+    println("{text.as_str()} { { grow(mut text); while flag {}; 0 } }")
+}
+
+fn aggregate(flag: bool) {
+    var text = String.from("hello")
+    const pair = (text.as_str(), {
+        grow(mut text)
+        while flag { println("waiting"); }
+        0
+    })
+    println("{pair.0} {pair.1}")
+}
+
+fn main() {}

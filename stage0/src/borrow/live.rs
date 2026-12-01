@@ -23,8 +23,8 @@ enum LiveUse {
     SplitText { id: LoopId, later_use: Span, capture: Option<(LocalId, Span)> },
     Argument { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
     CleanupResult { slot: usize, owner: LocalId, creation: Span },
-    FormattedView { slot: usize, owner: LocalId, creation: Span, later_use: Span },
-    AggregateMember { slot: usize, owner: LocalId, creation: Span, later_use: Span },
+    FormattedView { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
+    AggregateMember { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
     StringSlice { slot: usize, owner: LocalId, creation: Span, later_use: Span },
     IndexedSlice { slot: usize, owner: LocalId, creation: Span, later_use: Span },
     ArraySubview { slot: usize, owner: LocalId, creation: Span, later_use: Span },
@@ -497,10 +497,13 @@ impl Analyzer<'_> {
         let values: Vec<_> = values.map(|v| (v, self.direct_member_view(v, formatting))).collect();
         let start = self.capture_slots;
         self.capture_slots += values.len();
+        let later_use = (self.report
+            && !self.reported
+            && values.iter().all(|(value, _)| blocks::witness_falls_through(value)))
+        .then_some(consumer.loc.span);
         let captured = |i, owner, value: &Expr, source: Option<&Expr>| {
             let slot = start + i;
             let creation = source.unwrap_or(value).loc.span;
-            let later_use = consumer.loc.span;
             if formatting {
                 LiveUse::FormattedView { slot, owner, creation, later_use }
             } else {
@@ -509,15 +512,12 @@ impl Analyzer<'_> {
         };
         // Rendering or assembly still needs the views after evaluation.
         let use_depth = self.pending_view_uses.len();
-        let track_use = self.report
-            && !self.reported
-            && values.iter().all(|(value, _)| blocks::witness_falls_through(value));
         live.extend(values.iter().enumerate().filter_map(|(i, (value, direct))| {
             direct.as_ref().map(|(owner, _, value, source)| captured(i, *owner, value, *source)).or_else(
                 || {
                     let id = self.retained_view_local(value)?;
-                    if track_use && matches!(value.kind, ExprKind::Local(local) if local == id) {
-                        self.pending_view_uses.push((id, consumer.loc.span));
+                    if matches!(value.kind, ExprKind::Local(local) if local == id) {
+                        self.pending_view_uses.extend(later_use.map(|span| (id, span)));
                     }
                     Some(LiveUse::Local(id))
                 },

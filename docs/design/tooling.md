@@ -78,9 +78,9 @@ member can report `creation`, the location of its capture expression
 (the initial slice in a chain of slices). For a captured argument,
 interpolation part, or aggregate member, `later_use` points to the
 call, formatting operation, or aggregate constructor that needs the
-borrow after evaluating the other inputs. For calls, the location is
-omitted if an argument could jump or loop before reaching the call. It
-does not identify a last use inside a callee or a subsequent read of the
+borrow after evaluating the other inputs. The location is omitted if an
+input could jump or loop before reaching the operation. It does not
+identify a last use inside a callee or a subsequent read of the
 assembled aggregate. For a directly captured temporary slice, `creation`
 marks the source capture and `later_use` marks the operation that still
 needs the backing storage after

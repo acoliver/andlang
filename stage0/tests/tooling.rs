@@ -937,3 +937,22 @@ fn json_omits_the_call_witness_when_an_argument_can_loop() {
     let creation = format!(r#""creation":{{"path":"{path}","start":521,"end":534,"line":21,"column":10}}"#);
     assert!(lines[1].contains(&creation), "{text}");
 }
+
+#[test]
+fn json_preserves_direct_capture_locations_without_unreachable_consumers() {
+    let path = "tests/compile_fail/own/live_view_direct_consumer_loop.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    let expected =
+        [("an earlier interpolation part", 291, 304, 10, 15), ("an aggregate member", 433, 446, 15, 19)];
+    for (line, (label, start, end, row, col)) in lines.into_iter().zip(expected) {
+        let creation = format!(
+            r#""creation":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{col}}}"#
+        );
+        assert!(line.contains(r#""code":"E0601"#) && line.contains(label), "{line}");
+        assert!(line.contains(&creation) && !line.contains(r#""later_use":"#), "{line}");
+    }
+}
