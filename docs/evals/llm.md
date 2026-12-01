@@ -125,6 +125,15 @@ usage error, I/O error, or timeout. It executes the candidate locally:
 the temporary directory separates build artifacts but is not a sandbox.
 Only use this command with trusted, reviewed source.
 
+To obtain feedback for another round without running the candidate, use
+`--check-only json` or `--check-only short` with the same scorer command.
+Choose the format assigned to that arm and pass only the resulting stdout
+back to the model. This mode copies the compiler's diagnostic bytes
+unchanged, using `main.and` as the filename, and exits 0 if `check` passed,
+1 if it rejected the source, or 2 on a tooling error. A check-only pass
+is not a repair success; the reviewed candidate must still pass the
+behavior check. Do not pass the scorer's expected-output details to the model.
+
 For a single paired trial of the full pilot, record one JSONL outcome per
 case in each arm, for example `{"id":"nonexhaustive-range-match","first_pass_round":2}`.
 Record the first round that passed both checks (1–3), or `null` if a case
