@@ -51,8 +51,16 @@ def read_trial_archive(path):
         prompts = prompt_file.read_bytes()
         if hashlib.sha256(prompts).hexdigest() != digest:
             raise ValueError(f"{prompt_file}: does not match the frozen prompt hash")
-        rows = [json.loads(line) for line in prompts.splitlines()]
-        if any(not isinstance(row, dict) for row in rows) or [row.get("id") for row in rows] != case_ids:
+        rows = []
+        for line_no, line in enumerate(prompts.splitlines(), 1):
+            try:
+                row = load_unambiguous_json(line)
+            except ValueError as exc:
+                raise ValueError(f"{prompt_file}:{line_no}: {exc}") from exc
+            if not isinstance(row, dict) or row.keys() != {"id", "prompt"}:
+                raise ValueError(f"{prompt_file}:{line_no}: expected only id and prompt fields")
+            rows.append(row)
+        if [row["id"] for row in rows] != case_ids:
             raise ValueError(f"{prompt_file}: case IDs do not match the frozen trial")
         parts = []
         for row in rows:

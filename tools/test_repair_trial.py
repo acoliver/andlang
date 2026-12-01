@@ -272,6 +272,19 @@ class FrozenTrialTests(unittest.TestCase):
         self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
                                   b"does not match the frozen prompt hash")
 
+    def test_show_prompt_rejects_ambiguous_rows_even_with_matching_hash(self):
+        path = self.prompts["short"]
+        original = path.read_bytes()
+        for prefix, message in (
+            (b'{"prompt":"alternate instructions", ', b"duplicate JSON key: 'prompt'"),
+            (b'{"extra":"unrecognized metadata", ', b"expected only id and prompt fields"),
+        ):
+            with self.subTest(prefix=prefix):
+                path.write_bytes(prefix + original[1:])
+                self.record["prompt_files_sha256"][path.name] = digest(path)
+                self.write_trial()
+                self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]), message)
+
     def test_summary_uses_frozen_cases_and_hash(self):
         result = self.summarize()
         self.assertEqual(result.returncode, 0, result.stderr)
