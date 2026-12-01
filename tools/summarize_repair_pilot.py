@@ -77,19 +77,31 @@ def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
     return outcomes
 
 
-def summarize(structured, short):
+def summarize(structured, short, codes=None):
+    seed_counts = dict(sorted(Counter(codes.values()).items())) if codes is not None else None
     rounds = []
     for round_no in range(1, MAX_ROUNDS + 1):
         json_pass = {case for case, first in structured.items() if first is not None and first <= round_no}
         short_pass = {case for case, first in short.items() if first is not None and first <= round_no}
-        rounds.append({
+        row = {
             "round": round_no,
             "json_passed": len(json_pass),
             "short_passed": len(short_pass),
             "json_only": sorted(json_pass - short_pass),
             "short_only": sorted(short_pass - json_pass),
-        })
-    return {"cases": len(structured), "rounds": rounds}
+        }
+        if seed_counts is not None:
+            json_counts = Counter(codes[case] for case in json_pass)
+            short_counts = Counter(codes[case] for case in short_pass)
+            row["passed_by_seed_error"] = {
+                code: {"json_passed": json_counts[code], "short_passed": short_counts[code]}
+                for code in seed_counts
+            }
+        rounds.append(row)
+    summary = {"cases": len(structured), "rounds": rounds}
+    if seed_counts is not None:
+        summary["seed_error_counts"] = seed_counts
+    return summary
 
 
 def main():
@@ -114,9 +126,7 @@ def main():
         short = read_outcomes(args.short_outcomes, case_ids, trial_hash=trial_hash, arm="short")
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
-    summary = summarize(structured, short)
-    if codes is not None:
-        summary["seed_error_counts"] = dict(sorted(Counter(codes.values()).items()))
+    summary = summarize(structured, short, codes)
     if args.trial is not None:
         summary["trial_sha256"] = trial_hash
     print(json.dumps(summary, indent=2))

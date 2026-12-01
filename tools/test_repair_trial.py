@@ -167,6 +167,7 @@ class FrozenTrialTests(unittest.TestCase):
         summary = json.loads(result.stdout)
         self.assertEqual(summary["cases"], 2)
         self.assertNotIn("seed_error_counts", summary)
+        self.assertTrue(all("passed_by_seed_error" not in row for row in summary["rounds"]))
         self.assertEqual(summary["trial_sha256"], digest(self.trial))
         self.assertEqual(
             [(row["json_passed"], row["short_passed"]) for row in summary["rounds"]],
@@ -181,7 +182,27 @@ class FrozenTrialTests(unittest.TestCase):
         self.write_outcomes("short", (2, 3))
         result = self.summarize()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["seed_error_counts"], {"E0601": 2})
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary["seed_error_counts"], {"E0601": 2})
+        self.assertEqual(
+            [row["passed_by_seed_error"]["E0601"] for row in summary["rounds"]],
+            [{"json_passed": 1, "short_passed": count} for count in (0, 1, 2)],
+        )
+
+    def test_summary_reports_seed_groups_without_successes(self):
+        self.record["seed_error_codes"] = dict(zip(self.case_ids, ("E0601", "E0305")))
+        self.write_trial()
+        self.write_outcomes("json", (1, None))
+        self.write_outcomes("short", (2, None))
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary["seed_error_counts"], {"E0305": 1, "E0601": 1})
+        for row in summary["rounds"]:
+            self.assertEqual(row["passed_by_seed_error"], {
+                "E0305": {"json_passed": 0, "short_passed": 0},
+                "E0601": {"json_passed": 1, "short_passed": int(row["round"] >= 2)},
+            })
 
     def test_summary_rejects_missing_frozen_seed_error(self):
         self.record["seed_error_codes"] = {self.case_ids[0]: "E0601"}

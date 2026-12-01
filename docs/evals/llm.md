@@ -203,9 +203,12 @@ trial hash in its output. Compute the digest with `shasum -a 256 trial/trial.jso
 Without `--trial`, omit the header; the summary uses the current corpus manifest.
 Either mode requires exactly one outcome per case in each arm and reports
 cumulative success counts and the cases that passed in only one arm by each
-round. `seed_error_counts` describes the initial seeded diagnostics, not
-errors produced by model repairs. It uses the frozen codes (or the current
-manifest without `--trial`) and is omitted for older archives without codes.
+round. `seed_error_counts` gives the denominator for each initial error
+code. Each round's `passed_by_seed_error` gives cumulative passes for both
+arms within those groups, including groups with zero passes. The grouping
+uses the frozen seed codes (or the current manifest without `--trial`),
+not errors produced by model repairs. Older archives without codes omit
+both fields.
 The summary does not execute candidates or verify which prompts a model saw.
 
 ## Targets
