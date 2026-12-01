@@ -893,9 +893,9 @@ fn json_locates_match_scrutinees_before_structured_jumps() {
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
-    for (line, (start, end, row)) in lines.iter().zip([(364, 374, 13), (624, 634, 25)]) {
+    for (line, (start, end, row, column)) in lines.iter().zip([(378, 388, 13, 20), (640, 650, 25, 18)]) {
         let later_use = format!(
-            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":18}}"#
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
         );
         assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
     }

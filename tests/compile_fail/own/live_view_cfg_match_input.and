@@ -1,4 +1,4 @@
-// spec: own.excl, expr.match, expr.jump, stmt.defer
+// spec: own.excl, expr.match, expr.jump, stmt.defer, expr.block
 // since: v0.07
 // expect-error: E0601 at 12:14
 // expect-error: E0601 at 24:14
@@ -10,7 +10,7 @@ fn direct() -> usize {
     const view = text.as_str()
     defer { grow(mut text); }
     grow(mut text)
-    return match view.len() {
+    return match { view.len() } {
         0 => return 0,
         _ => 1,
     }
