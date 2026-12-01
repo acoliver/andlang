@@ -62,12 +62,13 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records fifteen single-edit seeds
+The [pilot manifest](repair-pilot.json) records sixteen single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 a read of a moved field, and a mutation before a borrowed view’s last read.
 The pilot also covers an immutable receiver, incorrect generic arity,
-a missing call delimiter, missing `Result` propagation, and a closure
-with an extra parameter. It also covers a returned view that borrows a
+a missing call delimiter, missing `Result` propagation, invalid `Option`
+propagation in a unit-returning function, and a closure with an extra
+parameter. It also covers a returned view that borrows a
 method-local array copy rather than the caller’s storage.
 The borrow conflict cases also pin JSON capture spans and, when available,
 later-read spans. They cover reverse `defer` registration order, a `split`

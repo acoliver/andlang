@@ -166,5 +166,15 @@
     "error": {"code": "E0613", "span": {"start": 294, "end": 308, "line": 11, "column": 9}},
     "stdout": "6 3\n",
     "exit": 0
+  },
+  {
+    "id": "option-propagation-in-unit-main",
+    "requirement": "Print the Option payload if present, or the text default if absent, and continue executing main in either case.",
+    "source": "tests/run/option/option_result.and",
+    "original": "println(none.unwrap_or(\"default\"))",
+    "seed": "println(none?)",
+    "error": {"code": "E0450", "span": {"start": 1272, "end": 1277, "line": 46, "column": 13}},
+    "stdout": "ok 7\nerror: divide by zero\nerror: divide by zero\n4 -1\ntrue false false true\nhere\ndefault\ntrue false false true\n5 0\ninner none\n",
+    "exit": 0
   }
 ]
