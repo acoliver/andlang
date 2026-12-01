@@ -624,6 +624,16 @@ class FrozenTrialTests(unittest.TestCase):
         self.write_trial()
         self.assert_tooling_error(self.summarize(), b"expected one seed error code per frozen case")
 
+    def test_show_prompt_rejects_malformed_seed_codes_before_opening_exports(self):
+        self.prompts["json"].unlink()
+        case = self.case_ids[0]
+        for code in (None, "W0601", "E601", "E0601\n", "E０６０１"):
+            with self.subTest(code=code):
+                self.record["seed_error_codes"] = {**dict.fromkeys(self.case_ids, "E0601"), case: code}
+                self.write_trial()
+                self.assert_tooling_error(self.show_prompt("json", case),
+                                          f"{case}: seed error code must be E followed by four digits".encode())
+
     def test_summary_rejects_seed_code_metadata_that_disagrees_with_prompts(self):
         self.record["seed_error_codes"] = dict(zip(self.case_ids, ("E0305", "E0601")))
         self.write_trial()

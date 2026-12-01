@@ -64,11 +64,12 @@ def read_trial_archive(path):
         raise ValueError(f"{path}: trial must have nonempty, unique case IDs")
     codes = trial.get("seed_error_codes")
     if "seed_error_codes" in trial:
-        if (
-            not isinstance(codes, dict) or codes.keys() != set(case_ids)
-            or any(not isinstance(code, str) or not code for code in codes.values())
-        ):
+        if not isinstance(codes, dict) or codes.keys() != set(case_ids):
             raise ValueError(f"{path}: expected one seed error code per frozen case")
+        for case in case_ids:
+            code = codes[case]
+            if not isinstance(code, str) or re.fullmatch(r"E[0-9]{4}", code) is None:
+                raise ValueError(f"{path}: {case}: seed error code must be E followed by four digits")
     hashes = trial.get("prompt_files_sha256")
     if not isinstance(hashes, dict) or hashes.keys() != {"json-prompts.jsonl", "short-prompts.jsonl"}:
         raise ValueError(f"{path}: expected hashes for both prompt exports")
