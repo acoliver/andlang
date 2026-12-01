@@ -610,14 +610,6 @@ impl Analyzer<'_> {
 
     fn record_cleanup_successor(&mut self, block: &Block, successor: Option<&Block>) {
         let Some(successor) = successor else { return };
-        let expr = match successor.stmts.first() {
-            Some(Stmt::Expr(expr)) => expr,
-            None => match successor.tail.as_deref() {
-                Some(expr) => expr,
-                None => return,
-            },
-            _ => return,
-        };
         // Only a straight-line cleanup body can carry a witness from the next defer.
         if !block
             .stmts
@@ -627,9 +619,13 @@ impl Analyzer<'_> {
         {
             return;
         }
-        if let Some(reads) = self.linear_local_reads(expr) {
-            self.record_statement_uses(reads, expr.loc.span);
-        }
+        let exprs = successor.stmts.iter().map(|stmt| match stmt {
+            Stmt::Expr(expr) => Some(expr),
+            _ => None,
+        });
+        self.record_linear_prefix_uses(
+            exprs.chain(successor.tail.as_deref().map(Some)).map_while(|expr| expr),
+        );
     }
 
     fn scan_statements(
@@ -748,9 +744,11 @@ impl Analyzer<'_> {
     fn record_panic_input_uses(&mut self, parts: &[crate::ir::FmtPart]) {
         // A non-linear operand may bypass later fields. Keep only the
         // straight-line prefix and prefer its first read in evaluation order.
-        let prefix: Vec<_> = parts
-            .iter()
-            .filter_map(crate::ir::FmtPart::expr)
+        self.record_linear_prefix_uses(parts.iter().filter_map(crate::ir::FmtPart::expr));
+    }
+
+    fn record_linear_prefix_uses<'b>(&mut self, exprs: impl Iterator<Item = &'b Expr>) {
+        let prefix: Vec<_> = exprs
             .map_while(|value| self.linear_local_reads(value).map(|reads| (reads, value.loc.span)))
             .collect();
         for (reads, span) in prefix.into_iter().rev() {
