@@ -1,0 +1,39 @@
+// spec: expr.loop, expr.jump
+// since: v0.03
+
+fn main() {
+    outer: for a in 1..10 {
+        for b in 1..10 {
+            if a * b == 42 {
+                println("{a} * {b} = 42")
+                break outer
+            }
+        }
+    }
+    // `continue outer` skips the rest of the inner loop.
+    rows: for r in 0..4 {
+        for c in 0..4 {
+            if c > r { continue rows }
+            print("{r}{c} ")
+        }
+    }
+    println("")
+    // A labeled `loop` with a value, broken from a nested `while`.
+    var i = 0
+    const hit = search: loop {
+        var j = 0
+        while j < 5 {
+            if i + j == 6 { break search i * 10 + j }
+            j += 1
+        }
+        i += 1
+    }
+    println("{hit}")
+    // Unlabeled `break` exits only the innermost loop.
+    var outer_runs = 0
+    for _ in 0..3 {
+        outer_runs += 1
+        loop { break }
+    }
+    println("{outer_runs}")
+}
