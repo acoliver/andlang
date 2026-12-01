@@ -2,7 +2,7 @@
 
 This is a partial execution of the [paired repair pilot](../llm.md), not a
 baseline or a comparison result for the full corpus. All 50 case pairs passed
-preflight and were frozen; ten pairs completed and thirty-two were excluded.
+preflight and were frozen; eleven pairs completed and thirty-two were excluded.
 
 - Corpus revision: `4485da51f91ba914ac72c803cf4516bc0c343410`
 - Frozen `trial.json` SHA-256: `25fcdcd164f1dfaaf0b8b7e789da0761f0f5f72546ee842b0a2e3007738fad91`
@@ -60,9 +60,10 @@ preflight and were frozen; ten pairs completed and thirty-two were excluded.
 | `insufficient-bound-for-generic-cmp` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `wrong-type-for-generic-default` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `duplicate-field-in-struct-update` | Fail, fail, not scored | Fail, fail, not scored |
+| `total-order-derive-on-float-enum` | Fail, fail, fail | Fail, fail, fail |
 
 Responses were reviewed before scoring, and no code was extracted from prose
-or Markdown. All 150 scored responses failed the compiler check; none reached
+or Markdown. All 156 scored responses failed the compiler check; none reached
 the behavior check. On `unknown-print-function`, the JSON arm summarized
 the language reference, while the short-text arm returned explanatory prose
 with a fenced repair. For `wrong-exit-status-type`, all six replies had
@@ -209,7 +210,7 @@ For `duplicate-field-in-struct-update`, the round-three JSON input reached
 8,922 tokens, exceeding the 8,192-token context limit. Neither third-round
 reply was generated or scored, so the pair was excluded from both arms.
 
-The remaining 8 pairs are unrun, so no full-corpus summary was generated.
+The remaining 7 pairs are unrun, so no full-corpus summary was generated.
 
 The local archive under `.llxprt/repair-trial-25fcdcd1/` holds the frozen
 prompt exports, settings, responses, feedback streams, scorer statuses, and
