@@ -247,7 +247,7 @@
   },
   {
     "id": "invalid-format-in-deferred-expect-message",
-    "requirement": "Return the payload when present. When absent, return 9 from read while evaluating the deferred message; do not panic or evaluate that message on success.",
+    "requirement": "Return the payload when present. When absent, return 9 from read while evaluating the deferred message; do not panic or evaluate that message on success. In stage0, plain display expressions in an expect message run before the receiver is tested; expressions requiring a non-default format such as a width run only on failure.",
     "source": "tests/run/option/expect_jump.and",
     "original": ":02}",
     "seed": ":bogus}",

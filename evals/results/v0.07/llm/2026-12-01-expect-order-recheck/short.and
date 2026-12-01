@@ -1,0 +1,11 @@
+// spec: types.option, expr.jump, lex.literal.interp
+// since: v0.07
+// A deferred interpolation can return from the caller, but only on failure.
+fn read(x: i32?) -> i32 {
+    x.expect("missing { { if true { return 9 }; 0 }:2}")
+}
+fn main() {
+    const x: i32? = Some(3)
+    const y: i32? = None
+    println("{read(x)} {read(y)}")
+}

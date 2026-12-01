@@ -47,7 +47,8 @@ They are not counted in the original-prompt totals.
 |---|---|---|---|---|
 | `read-moved-field-without-refill` | [source](2026-12-01-refill-recheck/candidate.and) | [source](2026-12-01-refill-recheck/candidate.and) | Pass | Pass |
 | `wrong-exit-status-type` | [source](2026-12-01-exit-recheck/json.and) | [source](2026-12-01-exit-recheck/short.and) | Pass | Pass |
+| `invalid-format-in-deferred-expect-message` | [source](2026-12-01-expect-order-recheck/json.and) | [source](2026-12-01-expect-order-recheck/short.and) | Pass | Pass |
 
-The first 15 cases and both clarified rechecks were replayed with the local
+The first 15 cases and the first two clarified rechecks were replayed with the local
 scorer in `6aa1be3`. Later pairs were scored separately with the same
 stage0 binary.
