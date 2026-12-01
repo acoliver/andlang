@@ -1,0 +1,13 @@
+// spec: own.excl, stmt.assign
+// since: v0.07
+// expect-error: E0603 at 9:12
+// no-other-diagnostics
+fn main() {
+    var text = String.from("hello")
+    var size: usize = 0
+    const view = text.as_str()
+    text = String.from("world")
+    size = 1
+    size = view.len()
+    println("{size}")
+}
