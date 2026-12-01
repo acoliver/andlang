@@ -281,22 +281,27 @@ def validate_seed_location(span, source):
         raise ValueError(f"seed error line and column do not match its byte offset; expected {line}:{column}")
 
 
+def resolve_source_fixture(root, source_path):
+    if not isinstance(source_path, str) or not source_path.strip():
+        raise ValueError("source must be a nonempty path")
+    relative_path = Path(source_path)
+    if relative_path.is_absolute():
+        raise ValueError("source must be relative to the repository")
+    root = root.resolve()
+    fixture_path = (root / relative_path).resolve()
+    if not fixture_path.is_relative_to(root):
+        raise ValueError("source must resolve inside the repository")
+    return fixture_path
+
+
 def verify_case(compiler, case, directory):
     expected_error = validate_seed_error(case.get("error"))
     source_path = case.get("source")
     original = case.get("original")
     seed = case.get("seed")
-    if not isinstance(source_path, str) or not source_path.strip():
-        raise ValueError("source must be a nonempty path")
+    fixture_path = resolve_source_fixture(ROOT, source_path)
     if not isinstance(original, str) or not original or not isinstance(seed, str):
         raise ValueError("original must be a nonempty string and seed must be a string")
-    relative_path = Path(source_path)
-    if relative_path.is_absolute():
-        raise ValueError("source must be relative to the repository")
-    root = ROOT.resolve()
-    fixture_path = (root / relative_path).resolve()
-    if not fixture_path.is_relative_to(root):
-        raise ValueError("source must resolve inside the repository")
     source = fixture_path.read_bytes()
     original, seed = original.encode("utf-8"), seed.encode("utf-8")
     if original == seed or source.count(original) != 1:
@@ -378,7 +383,7 @@ def verify_case(compiler, case, directory):
     if short_diagnostics != render_short_diagnostics(diagnostics):
         raise ValueError("short arm does not match the rendered JSON seed diagnostics")
 
-    if (root / relative_path).resolve() != fixture_path or fixture_path.read_bytes() != source:
+    if resolve_source_fixture(ROOT, source_path) != fixture_path or fixture_path.read_bytes() != source:
         raise ValueError("source fixture changed during preflight")
 
     return {

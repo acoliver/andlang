@@ -412,7 +412,11 @@ class PrepareTrialTests(unittest.TestCase):
         self.compiler.write_bytes(b"fixture compiler")
         self.output = root / "trial"
         self.manifest = root / "manifest.json"
-        self.manifest.write_text(json.dumps([{"id": "fixture", "error": {"code": "E0601"}}]), encoding="utf-8")
+        self.fixture = root / "fixture.and"
+        self.fixture.write_bytes(b"fixture source")
+        self.manifest.write_text(json.dumps([
+            {"id": "fixture", "source": self.fixture.name, "error": {"code": "E0601"}},
+        ]), encoding="utf-8")
         spec = root / "docs/spec/core/language.md"
         spec.parent.mkdir(parents=True)
         spec.write_text("fixture specification", encoding="utf-8")
@@ -583,6 +587,25 @@ class PrepareTrialTests(unittest.TestCase):
                     preparer.prepare(self.compiler, self.settings, self.output)
             self.assertFalse(self.output.exists())
             path.write_bytes(original)
+
+    def test_prepare_rechecks_a_fixture_after_later_cases(self):
+        cases = json.loads(self.manifest.read_bytes())
+        other = self.fixture.with_name("other.and")
+        other.write_bytes(b"second fixture")
+        cases.append({**cases[0], "id": "other", "source": other.name})
+        self.manifest.write_text(json.dumps(cases), encoding="utf-8")
+
+        def verify(_compiler, case, _directory):
+            if case["id"] == "other":
+                self.fixture.write_bytes(b"changed after the first check")
+            return {**self.sample, "id": case["id"]}
+
+        with (patch.object(preparer, "git_revision", return_value="fixture-revision"),
+              patch.object(preparer, "verify_case", side_effect=verify) as checked):
+            with self.assertRaisesRegex(ValueError, "fixture.and: source fixture changed during trial preparation"):
+                preparer.prepare(self.compiler, self.settings, self.output)
+            self.assertEqual(checked.call_count, 2)
+        self.assertFalse(self.output.exists())
 
     def test_prepare_refuses_scoring_tool_drift_without_publishing(self):
         hashes = [{"fixture": "before"}, {"fixture": "after"}]

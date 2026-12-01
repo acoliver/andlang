@@ -11,7 +11,7 @@ from pathlib import Path
 
 from check_repair_pilot import (
     MANIFEST, ROOT, load_cases, load_unambiguous_json, new_output_file, repair_prompt, scoring_files_sha256,
-    validate_settings, verify_case,
+    resolve_source_fixture, validate_settings, verify_case,
 )
 from summarize_repair_pilot import MAX_ROUNDS
 
@@ -47,6 +47,15 @@ def prepare(compiler, settings, output):
     manifest = MANIFEST.read_bytes()
     cases = load_cases(manifest)
     case_ids = [case["id"] for case in cases]
+    fixtures = {}
+    for case in cases:
+        source_path = case.get("source")
+        try:
+            path = resolve_source_fixture(ROOT, source_path)
+            if source_path not in fixtures:
+                fixtures[source_path] = (path, sha256(path.read_bytes()))
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{case['id']}: {exc}") from exc
     spec_path = ROOT / "docs/spec/core/language.md"
     spec_bytes = spec_path.read_bytes()
     spec = spec_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
@@ -71,6 +80,10 @@ def prepare(compiler, settings, output):
         raise ValueError("corpus manifest changed during preflight")
     if spec_path.read_bytes() != spec_bytes:
         raise ValueError("language reference changed during preflight")
+
+    for source_path, (path, digest) in fixtures.items():
+        if resolve_source_fixture(ROOT, source_path) != path or sha256(path.read_bytes()) != digest:
+            raise ValueError(f"{source_path}: source fixture changed during trial preparation")
 
     if scoring_files_sha256() != scoring_hashes:
         raise ValueError("scoring tools changed during preflight")
