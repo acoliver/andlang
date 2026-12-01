@@ -101,11 +101,17 @@ def main():
             if "scoring_files_sha256" in trial and trial["scoring_files_sha256"] != scoring_files_sha256():
                 raise ValueError("scoring tools do not match the frozen trial")
         cases = {case["id"]: case for case in load_cases(manifest)}
-        if trial is not None and "source_fixture_sha256_by_case" in trial and args.case in cases:
-            fixture = resolve_source_fixture(ROOT, cases[args.case].get("source"))
-            expected = trial["source_fixture_sha256_by_case"][args.case]
-            if hashlib.sha256(fixture.read_bytes()).hexdigest() != expected:
-                raise ValueError("current source fixture does not match the frozen trial")
+        if trial is not None and args.case in cases:
+            case = cases[args.case]
+            if "seed_error_codes" in trial:
+                error = case.get("error")
+                if not isinstance(error, dict) or error.get("code") != trial["seed_error_codes"][args.case]:
+                    raise ValueError("current seed error code does not match the frozen trial")
+            if "source_fixture_sha256_by_case" in trial:
+                fixture = resolve_source_fixture(ROOT, case.get("source"))
+                expected = trial["source_fixture_sha256_by_case"][args.case]
+                if hashlib.sha256(fixture.read_bytes()).hexdigest() != expected:
+                    raise ValueError("current source fixture does not match the frozen trial")
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{args.case}: could not validate scoring inputs: {exc}\n")
     if args.case not in cases:

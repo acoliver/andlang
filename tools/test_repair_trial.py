@@ -1277,6 +1277,22 @@ class FrozenTrialTests(unittest.TestCase):
                 self.assert_tooling_error(subprocess.run(command, capture_output=True), message)
                 self.record[key] = expected
 
+    def test_scorer_rejects_seed_code_disagreement_with_current_manifest(self):
+        case_id = self.case_ids[0]
+        case = next(case for case in pilot.load_cases(MANIFEST.read_bytes()) if case["id"] == case_id)
+        expected = case["error"]["code"]
+        archived = "E0601" if expected != "E0601" else "E0305"
+        codes = dict.fromkeys(self.case_ids, archived)
+        command = [
+            sys.executable, TOOLS / "score_repair_pilot.py", "--trial", self.trial,
+            "--stage0", self.compiler, "--check-only", "json", case_id, self.root / "missing.and",
+        ]
+        self.write_seed_codes(codes)
+        self.assert_tooling_error(subprocess.run(command, capture_output=True),
+                                  b"current seed error code does not match the frozen trial")
+        self.write_seed_codes({**codes, case_id: expected})
+        self.assert_tooling_error(subprocess.run(command, capture_output=True), b"missing.and")
+
     def test_scorer_checks_selected_fixture_digest_before_reading_candidate(self):
         case_id = self.case_ids[0]
         case = next(case for case in pilot.load_cases(MANIFEST.read_bytes()) if case["id"] == case_id)
