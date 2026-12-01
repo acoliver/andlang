@@ -47,7 +47,9 @@ def prepare(compiler, settings, output):
     manifest = MANIFEST.read_bytes()
     cases = load_cases(manifest)
     case_ids = [case["id"] for case in cases]
-    spec = (ROOT / "docs/spec/core/language.md").read_text(encoding="utf-8")
+    spec_path = ROOT / "docs/spec/core/language.md"
+    spec_bytes = spec_path.read_bytes()
+    spec = spec_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     compiler_hash = sha256(compiler.read_bytes())
     scoring_hashes = scoring_files_sha256()
     prompts = {"json": [], "short": []}
@@ -64,6 +66,11 @@ def prepare(compiler, settings, output):
                 records.append({"id": row["id"], "prompt": prompt})
     if git_revision() != revision or sha256(compiler.read_bytes()) != compiler_hash:
         raise ValueError("checkout or compiler changed during preflight")
+
+    if MANIFEST.read_bytes() != manifest:
+        raise ValueError("corpus manifest changed during preflight")
+    if spec_path.read_bytes() != spec_bytes:
+        raise ValueError("language reference changed during preflight")
 
     if scoring_files_sha256() != scoring_hashes:
         raise ValueError("scoring tools changed during preflight")

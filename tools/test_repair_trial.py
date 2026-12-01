@@ -486,6 +486,25 @@ class PrepareTrialTests(unittest.TestCase):
                 preparer.prepare(self.compiler, self.settings, self.output)
         self.assertFalse(self.output.exists())
 
+    def test_prepare_refuses_manifest_or_reference_drift_without_publishing(self):
+        for path, label in (
+            (self.manifest, "corpus manifest"),
+            (preparer.ROOT / "docs/spec/core/language.md", "language reference"),
+        ):
+            original = path.read_bytes()
+            self.addCleanup(path.write_bytes, original)
+
+            def change_input(*_):
+                path.write_bytes(original + b"\n")
+                return self.sample
+
+            with self.subTest(label=label), patch.object(preparer, "git_revision", return_value="fixture-revision"), \
+                    patch.object(preparer, "verify_case", side_effect=change_input):
+                with self.assertRaisesRegex(ValueError, f"{label} changed during preflight"):
+                    preparer.prepare(self.compiler, self.settings, self.output)
+            self.assertFalse(self.output.exists())
+            path.write_bytes(original)
+
     def test_prepare_refuses_scoring_tool_drift_without_publishing(self):
         hashes = [{"fixture": "before"}, {"fixture": "after"}]
         with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
