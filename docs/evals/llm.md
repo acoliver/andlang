@@ -62,12 +62,13 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records thirty-two single-edit seeds
+The [pilot manifest](repair-pilot.json) records thirty-three single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 an empty inclusive range pattern, an incomplete variant pattern, a float
 literal in an integer pattern, a read of a moved field, and a mutation
 before a borrowed view’s last read.
 The pilot also covers an immutable receiver, incorrect generic arity,
+a mismatched array length in an explicit generic argument,
 a missing call delimiter, missing `Result` propagation, invalid `Option`
 propagation in a unit-returning function, and a closure with an extra
 parameter. It also covers a returned view that borrows a

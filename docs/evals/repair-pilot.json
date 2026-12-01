@@ -344,5 +344,15 @@
     "error": {"code": "E0441", "span": {"start": 225, "end": 238, "line": 9, "column": 17}},
     "stdout": "6 * 7 = 42\n00 10 11 20 21 22 30 31 32 33 \n24\n3\n",
     "exit": 0
+  },
+  {
+    "id": "wrong-explicit-generic-array-length",
+    "requirement": "Pass the original two-element i32 array to id without padding or reordering it. Preserve all other calls and output.",
+    "source": "tests/run/generic/explicit_type_args.and",
+    "original": "id[[i32; 2]](a)",
+    "seed": "id[[i32; 3]](a)",
+    "error": {"code": "E0401", "span": {"start": 722, "end": 723, "line": 21, "column": 28}},
+    "stdout": "1 2 1 6 2 true 5\n",
+    "exit": 0
   }
 ]
