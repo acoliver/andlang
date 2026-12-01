@@ -630,6 +630,10 @@ impl Analyzer<'_> {
             }
             // Only the input before selection or the first iteration is guaranteed.
             let selector = match &expr.kind {
+                ExprKind::For { start, end, .. } => {
+                    uses.extend(self.linear_prefix_uses([start.as_ref(), end.as_ref()].into_iter()));
+                    break;
+                }
                 ExprKind::If(cond, ..)
                 | ExprKind::Match { scrutinee: cond, .. }
                 | ExprKind::While(_, cond, _) => cond,
