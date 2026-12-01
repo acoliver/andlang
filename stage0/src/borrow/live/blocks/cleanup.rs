@@ -37,38 +37,39 @@ impl Analyzer<'_> {
     fn collect_block_entry_uses(&self, block: &Block, uses: &mut Vec<(LiveSet, Span)>) -> bool {
         for input in self.block_witness_inputs(block) {
             let Some(expr) = input else { return false };
-            // Only the input before the first iteration is guaranteed.
-            let loop_input = match &expr.kind {
-                ExprKind::For { start, end, .. } => {
-                    self.collect_ordered_input_uses([start.as_ref(), end.as_ref()], uses);
-                    return false;
-                }
-                ExprKind::ForEach { src, .. } => match src {
-                    IterSrc::Chars(text)
-                    | IterSrc::Bytes(text)
-                    | IterSrc::CharIndices(text)
-                    | IterSrc::Lines(text) => text,
-                    IterSrc::Split(text, sep) => {
-                        self.collect_ordered_input_uses([text.as_ref(), sep.as_ref()], uses);
-                        return false;
-                    }
-                    IterSrc::Elems(place, _, source) => {
-                        uses.extend(self.element_input_uses(place, *source));
-                        return false;
-                    }
-                },
-                ExprKind::While(_, cond, _) => cond,
-                _ => {
-                    if self.collect_entry_input_uses(expr, uses) {
-                        continue;
-                    }
-                    return false;
-                }
-            };
-            self.collect_test_input_uses(loop_input, uses);
-            return false;
+            if !self.collect_statement_entry_uses(expr, uses) {
+                return false;
+            }
         }
         true
+    }
+
+    pub(super) fn collect_statement_entry_uses(&self, expr: &Expr, uses: &mut Vec<(LiveSet, Span)>) -> bool {
+        // Record only the inputs evaluated before a loop can start iterating.
+        let loop_input = match &expr.kind {
+            ExprKind::For { start, end, .. } => {
+                self.collect_ordered_input_uses([start.as_ref(), end.as_ref()], uses);
+                return false;
+            }
+            ExprKind::ForEach { src, .. } => match src {
+                IterSrc::Chars(text)
+                | IterSrc::Bytes(text)
+                | IterSrc::CharIndices(text)
+                | IterSrc::Lines(text) => text,
+                IterSrc::Split(text, sep) => {
+                    self.collect_ordered_input_uses([text.as_ref(), sep.as_ref()], uses);
+                    return false;
+                }
+                IterSrc::Elems(place, _, source) => {
+                    uses.extend(self.element_input_uses(place, *source));
+                    return false;
+                }
+            },
+            ExprKind::While(_, cond, _) => cond,
+            _ => return self.collect_entry_input_uses(expr, uses),
+        };
+        self.collect_test_input_uses(loop_input, uses);
+        false
     }
 
     pub(super) fn collect_ordered_input_uses<'b>(
@@ -109,7 +110,7 @@ impl Analyzer<'_> {
         }
     }
 
-    pub(super) fn collect_test_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) {
+    fn collect_test_input_uses(&self, input: &Expr, uses: &mut Vec<(LiveSet, Span)>) {
         let mut input = input;
         // Follow only the expressions evaluated before any branch is selected.
         loop {

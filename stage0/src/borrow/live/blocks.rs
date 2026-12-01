@@ -671,44 +671,8 @@ impl Analyzer<'_> {
     }
 
     fn record_control_input_uses(&mut self, expr: &Expr) {
-        let input = match &expr.kind {
-            ExprKind::Block(_) | ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
-            ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
-            ExprKind::Match { scrutinee, .. } => scrutinee,
-            ExprKind::Return(Some(value)) | ExprKind::Break(_, Some(value)) | ExprKind::Exit(value) => value,
-            ExprKind::Panic(parts) => {
-                self.record_panic_input_uses(parts);
-                return;
-            }
-            ExprKind::For { start, end, .. } => {
-                self.record_ordered_input_uses(start, end);
-                return;
-            }
-            ExprKind::ForEach { src, .. } => match src {
-                IterSrc::Chars(text)
-                | IterSrc::Bytes(text)
-                | IterSrc::CharIndices(text)
-                | IterSrc::Lines(text) => text,
-                IterSrc::Split(text, sep) => {
-                    self.record_ordered_input_uses(text, sep);
-                    return;
-                }
-                IterSrc::Elems(place, _, source) => {
-                    let uses = self.element_input_uses(place, *source);
-                    self.record_prefix_uses(uses);
-                    return;
-                }
-            },
-            _ => return,
-        };
         let mut uses = Vec::new();
-        self.collect_test_input_uses(input, &mut uses);
-        self.record_prefix_uses(uses);
-    }
-
-    fn record_panic_input_uses(&mut self, parts: &[crate::ir::FmtPart]) {
-        let mut uses = Vec::new();
-        self.collect_ordered_input_uses(parts.iter().filter_map(crate::ir::FmtPart::expr), &mut uses);
+        self.collect_statement_entry_uses(expr, &mut uses);
         self.record_prefix_uses(uses);
     }
 
@@ -731,12 +695,6 @@ impl Analyzer<'_> {
             uses.push((reads, span));
         }
         uses
-    }
-
-    fn record_ordered_input_uses(&mut self, first: &Expr, second: &Expr) {
-        let mut uses = Vec::new();
-        self.collect_ordered_input_uses([first, second], &mut uses);
-        self.record_prefix_uses(uses);
     }
 
     fn record_place_index_uses(&mut self, place: &Place) {
