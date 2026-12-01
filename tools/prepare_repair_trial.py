@@ -99,6 +99,7 @@ def prepare(compiler, settings, output):
         "corpus_revision": revision,
         "manifest_sha256": sha256(manifest),
         "language_reference_sha256": sha256(spec_bytes),
+        "source_fixture_sha256_by_case": {case["id"]: fixtures[case["source"]][1] for case in cases},
         "compiler_sha256": compiler_hash,
         "scoring_files_sha256": scoring_hashes,
         "settings": settings,

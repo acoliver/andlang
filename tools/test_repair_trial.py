@@ -520,6 +520,7 @@ class PrepareTrialTests(unittest.TestCase):
         self.assertEqual(trial["max_rounds"], 3)
         self.assertEqual(trial["manifest_sha256"], digest(self.manifest))
         self.assertEqual(trial["language_reference_sha256"], digest(preparer.ROOT / "docs/spec/core/language.md"))
+        self.assertEqual(trial["source_fixture_sha256_by_case"], {"fixture": digest(self.fixture)})
         self.assertEqual(trial["compiler_sha256"], digest(self.compiler))
         self.assertEqual(trial["scoring_files_sha256"], {
             name: digest(TOOLS / name) for name in (
@@ -1166,6 +1167,22 @@ class FrozenTrialTests(unittest.TestCase):
         self.write_trial()
         self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
                                   b"trial must have nonempty, unique case IDs")
+
+    def test_show_prompt_validates_fixture_digests_before_opening_exports(self):
+        self.prompts["json"].unlink()
+        valid = dict.fromkeys(self.case_ids, "0" * 64)
+        for hashes in (
+            {self.case_ids[0]: "0" * 64},
+            {**valid, self.case_ids[0]: "bad"},
+            {**valid, "extra": "0" * 64},
+        ):
+            with self.subTest(hashes=hashes):
+                self.record["source_fixture_sha256_by_case"] = hashes
+                self.write_trial()
+                self.assert_tooling_error(
+                    self.show_prompt("short", self.case_ids[0]),
+                    b"source_fixture_sha256_by_case must contain one lowercase SHA-256 digest per case",
+                )
 
     def test_show_prompt_validates_prompt_hashes_before_opening_exports(self):
         path = self.prompts["short"]

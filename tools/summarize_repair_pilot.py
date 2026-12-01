@@ -71,6 +71,13 @@ def read_trial_archive(path):
             case.encode("utf-8")
         except UnicodeEncodeError as exc:
             raise ValueError(f"{path}: trial case IDs must be valid UTF-8 text") from exc
+    if "source_fixture_sha256_by_case" in trial:
+        fixture_hashes = trial["source_fixture_sha256_by_case"]
+        if (
+            not isinstance(fixture_hashes, dict) or fixture_hashes.keys() != set(case_ids)
+            or not all(is_sha256(digest) for digest in fixture_hashes.values())
+        ):
+            raise ValueError(f"{path}: source_fixture_sha256_by_case must contain one lowercase SHA-256 digest per case")
     codes = trial.get("seed_error_codes")
     if "seed_error_codes" in trial:
         if not isinstance(codes, dict) or codes.keys() != set(case_ids):
