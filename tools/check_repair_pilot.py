@@ -4,12 +4,17 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "docs/evals/repair-pilot.json"
+PROGRAM_NAME = "main.and"
+BEHAVIOR_DIRECTIVE = re.compile(
+    rb"^// (?:stdout(?:-file)?|stderr(?:-file)?|exit):[^\r\n]*", re.MULTILINE
+)
 
 
 def verify_case(compiler, case, directory):
@@ -19,11 +24,11 @@ def verify_case(compiler, case, directory):
     seed = case["seed"].encode("utf-8")
     if original == seed or source.count(original) != 1:
         raise ValueError("seed must replace exactly one occurrence with different bytes")
-    program = directory / "main.and"
+    program = directory / PROGRAM_NAME
 
     def run(*args):
         return subprocess.run(
-            [compiler, *args, program],
+            [compiler, *args, PROGRAM_NAME],
             cwd=directory,
             env={**os.environ, "ANDLANG_CACHE_DIR": str(directory / "cache")},
             capture_output=True,
@@ -40,7 +45,10 @@ def verify_case(compiler, case, directory):
     if actual != expected:
         raise ValueError(f"known-good behavior: expected {expected!r}, got {actual!r}")
 
-    program.write_bytes(source.replace(original, seed, 1))
+    seeded_source = source.replace(original, seed, 1)
+    # Hide the test oracle without invalidating the pinned diagnostic offsets.
+    seeded_source = BEHAVIOR_DIRECTIVE.sub(lambda m: b" " * len(m[0]), seeded_source)
+    program.write_bytes(seeded_source)
     broken = run("check", "--format=json")
     if broken.returncode != 1:
         raise ValueError(f"seed check exited {broken.returncode}, expected 1")
@@ -49,20 +57,20 @@ def verify_case(compiler, case, directory):
     expected_error = case["error"]
     if len(errors) != 1 or any(errors[0].get(key) != value for key, value in expected_error.items()):
         raise ValueError(f"seed diagnostic: expected one error {expected_error!r}, got {errors!r}")
-    if errors[0].get("version") != 1 or errors[0].get("path") != str(program):
+    if errors[0].get("version") != 1 or errors[0].get("path") != PROGRAM_NAME:
         raise ValueError(f"unexpected diagnostic version or source path: {errors[0]!r}")
 
     borrow = errors[0].get("borrow") or {}
     for key, expected_value in case.get("borrow", {}).items():
         if key in ("creation", "later_use"):
-            expected_value = {"path": str(program), **expected_value}
+            expected_value = {"path": PROGRAM_NAME, **expected_value}
         actual_value = borrow.get(key)
         if actual_value != expected_value:
             raise ValueError(f"borrow {key}: expected {expected_value!r}, got {actual_value!r}")
 
     short = run("check", "--error-format=short")
     span = expected_error["span"]
-    prefix = f"{program}:{span['line']}:{span['column']}: error[{expected_error['code']}]: "
+    prefix = f"{PROGRAM_NAME}:{span['line']}:{span['column']}: error[{expected_error['code']}]: "
     # Allow warning lines, as in the JSON check, but require exactly one error.
     short_errors = [
         line
@@ -75,20 +83,39 @@ def verify_case(compiler, case, directory):
             f"got exit {short.returncode} and {short.stderr!r}"
         )
 
+    return {
+        "id": case["id"],
+        "filename": PROGRAM_NAME,
+        "source": seeded_source.decode("utf-8"),
+        "diagnostics": {
+            "json": broken.stderr.decode("utf-8"),
+            "short": short.stderr.decode("utf-8"),
+        },
+    }
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage0", type=Path, required=True, help="built andlang executable")
+    parser.add_argument("--emit-inputs", type=Path, help="write validated diagnostic pairs to a new JSONL file")
     args = parser.parse_args()
     compiler = args.stage0.resolve()
     cases = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    inputs = []
     with tempfile.TemporaryDirectory(prefix="andlang-repair-") as work:
         for index, case in enumerate(cases):
             try:
-                verify_case(compiler, case, Path(work).resolve() / str(index))
+                inputs.append(verify_case(compiler, case, Path(work).resolve() / str(index)))
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 parser.exit(1, f"{case['id']}: {exc}\n")
             print(f"{case['id']}: verified")
+    if args.emit_inputs is not None:
+        try:
+            with args.emit_inputs.open("x", encoding="utf-8", newline="\n") as output:
+                for pair in inputs:
+                    output.write(json.dumps(pair) + "\n")
+        except OSError as exc:
+            parser.exit(1, f"cannot export inputs: {exc}\n")
     print(f"Repair pilot: {len(cases)} cases verified (no model run)")
 
 
