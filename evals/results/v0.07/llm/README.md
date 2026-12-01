@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 30 original prompts.
+One first-round attempt per format for each of the 31 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -36,8 +36,9 @@ in that directory records the prompt hashes and run configuration.
 | `empty-inclusive-match-range` | [source](2026-12-01-empty-range-smoke/candidate.and) | [source](2026-12-01-empty-range-smoke/candidate.and) | Pass | Pass |
 | `missing-field-in-variant-pattern` | [source](2026-12-01-variant-pattern-smoke/candidate.and) | [source](2026-12-01-variant-pattern-smoke/candidate.and) | Pass | Pass |
 | `lossy-enum-tag-cast` | [source](2026-12-01-enum-cast-smoke/json.and) | [source](2026-12-01-enum-cast-smoke/short.and) | Pass | Pass |
+| `float-literal-in-integer-pattern` | [source](2026-12-01-float-pattern-smoke/candidate.and) | [source](2026-12-01-float-pattern-smoke/candidate.and) | Pass | Pass |
 
-Each format passed `andlang check` on **30/30** and behavior on **27/30**.
+Each format passed `andlang check` on **31/31** and behavior on **28/31**.
 Both arms failed the underspecified refill and exit-status cases, as well
 as the [deferred interpolation case](2026-12-01-expect-interp-smoke/README.md),
 where removing the format specifier changed evaluation timing. These smoke
