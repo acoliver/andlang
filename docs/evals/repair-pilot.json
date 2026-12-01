@@ -354,5 +354,15 @@
     "error": {"code": "E0401", "span": {"start": 722, "end": 723, "line": 21, "column": 28}},
     "stdout": "1 2 1 6 2 true 5\n",
     "exit": 0
+  },
+  {
+    "id": "missing-scoped-on-borrowing-struct",
+    "requirement": "Keep Token.text borrowing the first word from the input via first_word, rather than storing an owned copy or substituting a literal. Preserve the token position and all other output.",
+    "source": "tests/run/ref/ref_bindings.and",
+    "original": "scoped struct Token",
+    "seed": "struct Token",
+    "error": {"code": "E0611", "span": {"start": 371, "end": 375, "line": 10, "column": 5}},
+    "stdout": "hits 10 name main label main\nxs 1 20 3\ntemporary kept alive 20\nlonger apple\ntoken hello at 0\nwindow all sum 24\nwindow hello sum 23\n",
+    "exit": 0
   }
 ]
