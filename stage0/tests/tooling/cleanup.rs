@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_borrow_in_match_tail_without_an_early_exit() {
+    let path = "tests/compile_fail/own/live_defer_match_tail.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""live_borrow":"the outgoing result""#), "{text}");
+    let creation = format!(r#""creation":{{"path":"{path}","start":286,"end":299,"line":10,"column":21}}"#);
+    assert!(text.contains(&creation), "{text}");
+}
+
+#[test]
 fn json_locates_borrow_in_match_tail_with_a_returning_arm() {
     let path = "tests/compile_fail/own/live_defer_match_tail_with_return.and";
     let out = cli(&["check", "--format=json", path]);
