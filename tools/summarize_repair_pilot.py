@@ -260,7 +260,9 @@ def main():
             case_ids = set(trial["case_ids"])
             codes = trial.get("seed_error_codes")
         else:
-            manifest = load_cases(MANIFEST.read_bytes())
+            manifest_data = MANIFEST.read_bytes()
+            manifest_hash = hashlib.sha256(manifest_data).hexdigest()
+            manifest = load_cases(manifest_data)
             case_ids = {case["id"] for case in manifest}
             codes = {case["id"]: case["error"]["code"] for case in manifest}
         structured, excluded, json_hash = read_outcomes(
@@ -281,6 +283,8 @@ def main():
         summary["excluded_cases"] = dict(sorted(excluded.items()))
     if args.trial is not None:
         summary["trial_sha256"] = trial_hash
+    else:
+        summary["manifest_sha256"] = manifest_hash
     print(json.dumps(summary, indent=2))
 
 

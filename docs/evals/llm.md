@@ -271,7 +271,8 @@ With `--trial`, put a header on the first line of each outcome file:
 `"arm":"short"`. The summary rejects outcomes labeled with another trial
 or the other arm, verifies both archived prompt hashes, and includes the
 trial hash in its output. Compute the digest with `shasum -a 256 trial/trial.json`.
-Without `--trial`, omit the header; the summary uses the current corpus manifest.
+Without `--trial`, omit the header; the summary uses the current corpus manifest
+and records its digest in `manifest_sha256`.
 Either mode requires exactly one outcome or exclusion per case in each arm.
 Duplicate JSON keys in an outcome row or its header are rejected. The summary
 records the SHA-256 of the exact bytes read for each arm in `outcome_files_sha256`.

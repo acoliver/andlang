@@ -504,6 +504,7 @@ class FrozenTrialTests(unittest.TestCase):
         self.assertTrue(all("passed_by_seed_error" not in row for row in summary["rounds"]))
         self.assertTrue(all("paired_by_seed_error" not in row for row in summary["rounds"]))
         self.assertEqual(summary["trial_sha256"], digest(self.trial))
+        self.assertNotIn("manifest_sha256", summary)
         self.assertEqual(
             [(row["json_passed"], row["short_passed"]) for row in summary["rounds"]],
             [(1, 0), (1, 1), (1, 2)],
@@ -513,6 +514,22 @@ class FrozenTrialTests(unittest.TestCase):
             [(0, 1), (1, 1), (1, 0)],
         )
         self.assertEqual(summary["rounds"][2]["short_only"], [self.case_ids[1]])
+
+    def test_legacy_summary_records_manifest_hash(self):
+        manifest = MANIFEST.read_bytes()
+        rows = [{"id": case["id"], "first_pass_round": 1} for case in pilot.load_cases(manifest)]
+        for path in self.outcomes.values():
+            write_jsonl(path, rows)
+        result = subprocess.run(
+            [sys.executable, TOOLS / "summarize_repair_pilot.py",
+             "--json-outcomes", self.outcomes["json"], "--short-outcomes", self.outcomes["short"]],
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary["manifest_sha256"], hashlib.sha256(manifest).hexdigest())
+        self.assertEqual(summary["cases"], len(rows))
+        self.assertNotIn("trial_sha256", summary)
 
     def test_summary_compares_first_passing_round_only_for_joint_successes(self):
         for json_rounds, short_rounds, expected in (
