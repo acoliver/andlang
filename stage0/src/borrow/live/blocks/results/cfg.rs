@@ -173,7 +173,7 @@ impl<'b> Cfg<'b> {
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
         let arms = [terminal.then_arm, terminal.else_arm];
         let entry = self.conditional_result(&exit, terminal.cond, arms, &scopes, dest);
-        let mut entry = self.prefix(prefix, exits, entry);
+        let mut entry = self.prefix_with_tail(prefix, exits, entry, Some(terminal.cond));
         for wrapper in wrappers.into_iter().rev() {
             entry = self.prefix(wrapper.stmts, wrapper.exits, entry);
         }
