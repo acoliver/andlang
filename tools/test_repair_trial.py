@@ -563,6 +563,18 @@ exit 1
                     self.assertEqual((result.returncode, result.stdout), (2, b""))
                     self.assertIn(b"without a source error", result.stderr)
 
+    def test_retry_feedback_rejects_mixed_source_and_driver_diagnostics(self):
+        error = {"version": 1, "severity": "error", "path": "main.and", "code": "E0305",
+                 "span": {"line": 1, "column": 1}, "message": "unknown name"}
+        driver = {**error, "path": "", "span": None, "message": "private tooling detail"}
+        for arm, transcript in (
+            ("json", json.dumps(error) + "\n" + json.dumps(driver)),
+            ("short", "main.and:1:1: error[E0305]: unknown name\nerror[E0200]: private tooling detail"),
+        ):
+            with self.subTest(arm=arm):
+                result = self.score(f"printf '%s\\n' '{transcript}' >&2\nexit 1\n", "--retry-feedback", arm)
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+
     def test_retry_feedback_hides_behavior_details_in_both_arms(self):
         script = "echo private-actual-output; echo private-stderr >&2; exit 3"
         feedback = b"The candidate passed the compiler check but did not preserve the required behavior.\n"

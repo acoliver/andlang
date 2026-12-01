@@ -26,18 +26,27 @@ def has_source_error(stderr, format_name):
     if format_name == "short":
         path = re.escape(PROGRAM_NAME.encode("utf-8"))
         pattern = rb"^" + path + rb":[1-9][0-9]*:[1-9][0-9]*: error\[E[0-9]{4}\]: \S"
-        return re.search(pattern, stderr, re.M) is not None
+        # Short messages may span multiple lines; reject recognizable driver diagnostics.
+        driver = rb"^(?:error|warning)\[[EW][0-9]{4}\]:"
+        return re.search(pattern, stderr, re.M) is not None and not re.search(driver, stderr, re.M)
     try:
         rows = [json.loads(line) for line in stderr.splitlines() if line.strip()]
     except ValueError:
         return False
-    return all(isinstance(row, dict) and row.get("version") == 1 for row in rows) and any(
-        row.get("severity") == "error" and row.get("path") == PROGRAM_NAME
-        and isinstance(span := row.get("span"), dict)
+    return all(is_source_diagnostic(row) for row in rows) and any(row["severity"] == "error" for row in rows)
+
+
+def is_source_diagnostic(row):
+    if not isinstance(row, dict) or row.get("version") != 1 or row.get("path") != PROGRAM_NAME:
+        return False
+    prefix = {"error": "E", "warning": "W"}
+    severity, code, span, message = (row.get(key) for key in ("severity", "code", "span", "message"))
+    return (
+        isinstance(severity, str) and severity in prefix
+        and isinstance(code, str) and re.fullmatch(prefix[severity] + r"[0-9]{4}", code) is not None
+        and isinstance(span, dict)
         and all(type(span.get(key)) is int and span[key] > 0 for key in ("line", "column"))
-        and isinstance(row.get("code"), str) and re.fullmatch(r"E[0-9]{4}", row["code"])
-        and isinstance(row.get("message"), str) and row["message"].strip()
-        for row in rows
+        and isinstance(message, str) and bool(message.strip())
     )
 
 
@@ -86,7 +95,7 @@ def main():
             if checked.returncode not in (0, 1):
                 parser.exit(2, f"{args.case}: compiler exited {checked.returncode}: {checked.stderr!r}\n")
             if checked.returncode == 1 and not has_source_error(checked.stderr, format_name):
-                parser.exit(2, f"{args.case}: compiler exited 1 without a source error: {checked.stderr!r}\n")
+                parser.exit(2, f"{args.case}: compiler exited 1 without a source error transcript: {checked.stderr!r}\n")
             if args.check_only:
                 sys.stdout.buffer.write(checked.stderr)
                 return checked.returncode
