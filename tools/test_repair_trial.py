@@ -137,6 +137,19 @@ class SeedPreflightTests(unittest.TestCase):
                     compiler.assert_not_called()
                     self.assertFalse(directory.exists())
 
+    def test_seed_erased_by_behavior_header_redaction_stops_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"// stdout: first\r\nfn main() {}\r\n")
+            case = {"source": "fixture.and", "original": "stdout: first", "seed": "stdout: other",
+                    "error": {"code": "E0601", "span": {"start": 0, "end": 1, "line": 1, "column": 1}}}
+            with patch.object(pilot, "ROOT", root), patch.object(pilot, "run_program") as compiler:
+                directory = root / "preflight"
+                with self.assertRaisesRegex(ValueError, "seed must change the source after behavior header redaction"):
+                    pilot.verify_case("fixture-compiler", case, directory)
+                compiler.assert_not_called()
+                self.assertFalse(directory.exists())
+
     def test_source_must_be_repository_relative_and_stay_inside_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp)
