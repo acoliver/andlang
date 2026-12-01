@@ -283,7 +283,10 @@ exclusions are outside these counts. `final_comparison` reports the JSON
 minus short-text pass difference at the end of round three, both as a count
 and in percentage points over included pairs. The percentage-point difference
 is `null` if all pairs were excluded. This describes the recorded trial, not
-an estimate of performance on other cases. For cases that pass in both arms,
+an estimate of performance on other cases. `first_pass_rounds_by_case` records
+both arms' first passing rounds for every included case, with `null` for an
+arm that exhausted the budget without a pass. Exclusions remain separate.
+For cases that pass in both arms,
 `first_pass_comparison` lists which arm passed in an earlier round or
 whether both passed in the same round. `scored_attempts` totals the rounds
 used in each arm: through the first pass for successful cases, or the full

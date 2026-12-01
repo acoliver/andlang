@@ -272,6 +272,9 @@ def summarize(structured, short, codes=None):
         "json_minus_short_passes": delta,
         "json_minus_short_percentage_points": 100 * delta / len(structured) if structured else None,
     }
+    summary["first_pass_rounds_by_case"] = {
+        case: {"json": structured[case], "short": short[case]} for case in sorted(structured)
+    }
     first_pass = {"json_earlier": [], "short_earlier": [], "same_round": []}
     for case in sorted(structured):
         json_round, short_round = structured[case], short[case]

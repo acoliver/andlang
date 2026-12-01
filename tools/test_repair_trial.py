@@ -881,6 +881,7 @@ class FrozenTrialTests(unittest.TestCase):
             {"json": 1, "short": 1}, {"json": 0, "short": 0}, {"json": 0, "short": 0},
         ])
         self.assertEqual(summary["excluded_cases"], {self.case_ids[1]: "backend unavailable"})
+        self.assertEqual(summary["first_pass_rounds_by_case"], {self.case_ids[0]: {"json": 1, "short": 1}})
         self.assertEqual(summary["seed_error_counts"], {"E0305": 1})
         for row in summary["rounds"]:
             self.assertEqual(row["scored_attempts_by_seed_error"], {"E0305": row["scored_attempts"]})
@@ -889,6 +890,16 @@ class FrozenTrialTests(unittest.TestCase):
                 "E0305": {"both_passed": 1, "neither_passed": 0, "json_only": 0, "short_only": 0},
             })
             self.assertEqual(row["passed_by_seed_error"], {"E0305": {"json_passed": 1, "short_passed": 1}})
+
+    def test_summary_preserves_both_arms_first_pass_rounds_by_case(self):
+        self.write_outcomes("json", (None, 3))
+        self.write_outcomes("short", (None, 1))
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["first_pass_rounds_by_case"], {
+            self.case_ids[0]: {"json": None, "short": None},
+            self.case_ids[1]: {"json": 3, "short": 1},
+        })
 
     def test_summary_reports_no_percentage_difference_when_all_pairs_are_excluded(self):
         for arm, path in self.outcomes.items():
