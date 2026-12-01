@@ -126,7 +126,7 @@ struct CleanupPath<'b> {
 impl Analyzer<'_> {
     pub(super) fn scan_live_block(&mut self, body: &Block, live: &mut LiveSet) {
         if let Some(path) = self.cleanup_path(body, None) {
-            self.scan_cleanup_path(path, 0, live);
+            self.scan_cleanup_path(path, live);
             return;
         }
         if self.scan_conditional_cleanup(body, live).is_some()
@@ -208,8 +208,7 @@ impl Analyzer<'_> {
         }
         let prefix = exit.prefix;
         let result = JumpResult::Conditional { exit, cond, arms: Box::new([then_arm, else_arm]) };
-        self.scan_jump_result(result, &[], live);
-        self.scan_statements(prefix, true, live);
+        self.scan_result_cfg(result, &[], prefix, live);
         Some(())
     }
 
@@ -514,13 +513,21 @@ impl Analyzer<'_> {
         Some(JumpArm::Direct { path, inherited })
     }
 
-    fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, outer_scopes: usize, live: &mut LiveSet) {
-        self.seed_cleanup_jump(path.jump, live);
-        // A jump unwinds inner scopes before outer ones. Backward transfer
-        // reaches the outer cleanup first, then the operand and prefixes.
-        self.scan_jump_result(path.result, &path.scopes, live);
-        for stmts in path.scopes.into_iter().skip(outer_scopes).rev() {
-            self.scan_statements(stmts, true, live);
+    fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, live: &mut LiveSet) {
+        match path.result {
+            JumpResult::Parts(parts) => {
+                self.seed_cleanup_jump(path.jump, live);
+                self.scan_result_and_cleanup(parts, path.scopes.iter().copied(), live);
+                for stmts in path.scopes.into_iter().rev() {
+                    self.scan_statements(stmts, true, live);
+                }
+            }
+            _ => self.scan_result_cfg(
+                JumpResult::Exit(Box::new(JumpArm::Direct { path, inherited: 0 })),
+                &[],
+                &[],
+                live,
+            ),
         }
     }
 

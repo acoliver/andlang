@@ -315,15 +315,17 @@ impl<'b> Cfg<'b> {
 }
 
 impl Analyzer<'_> {
-    pub(super) fn scan_result_cfg<'b>(
+    pub(in crate::borrow::live::blocks) fn scan_result_cfg<'b>(
         &mut self,
         result: JumpResult<'b>,
         scopes: &[&'b [Stmt]],
+        prefix: &'b [Stmt],
         live: &mut LiveSet,
     ) {
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
         let entry = cfg.lower_result(result, scopes, dest);
+        let entry = cfg.prepend_scopes([prefix].into_iter().filter(|stmts| !stmts.is_empty()), entry);
         self.scan_cfg(cfg, entry, live);
     }
 

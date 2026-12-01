@@ -29,7 +29,7 @@ impl Analyzer<'_> {
     ) {
         match result {
             JumpResult::Parts(parts) => self.scan_result_and_cleanup(parts, scopes.iter().copied(), live),
-            result => self.scan_result_cfg(result, scopes, live),
+            result => self.scan_result_cfg(result, scopes, &[], live),
         }
     }
 
