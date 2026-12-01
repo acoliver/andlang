@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 47 original prompts.
+One first-round attempt per format for each of the 48 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -53,8 +53,9 @@ in that directory records the prompt hashes and run configuration.
 | `shared-box-payload-update` | [source](2026-12-01-box-payload-smoke/json.and) | [source](2026-12-01-box-payload-smoke/short.and) | Fail | Not run |
 | `nonempty-repeat-of-local-borrow` | [source](2026-12-01-empty-repeat-smoke/candidate.and) | [source](2026-12-01-empty-repeat-smoke/candidate.and) | Pass | Pass |
 | `duplicate-enum-discriminant` | [source](2026-12-01-enum-tag-smoke/candidate.and) | [source](2026-12-01-enum-tag-smoke/candidate.and) | Pass | Pass |
+| `partial-move-from-struct-with-drop` | [source](2026-12-01-partial-move-smoke/candidate.and) | [source](2026-12-01-partial-move-smoke/candidate.and) | Pass | Pass |
 
-Each format passed `andlang check` on **46/47**, and **43/47** cases passed
+Each format passed `andlang check` on **47/48**, and **44/48** cases passed
 both compiler and behavior checks. Neither Box payload candidate compiled,
 so behavior execution was skipped for that case.
 Both arms failed the underspecified refill and exit-status cases, as well
