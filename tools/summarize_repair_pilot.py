@@ -7,7 +7,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from check_repair_pilot import MANIFEST
+from check_repair_pilot import DIAGNOSTICS_SEPARATOR, MANIFEST
 
 MAX_ROUNDS = 3
 
@@ -34,6 +34,7 @@ def read_trial(path):
     hashes = trial.get("prompt_files_sha256")
     if not isinstance(hashes, dict) or hashes.keys() != {"json-prompts.jsonl", "short-prompts.jsonl"}:
         raise ValueError(f"{path}: expected hashes for both prompt exports")
+    prompt_parts = {}
     for name, digest in hashes.items():
         prompt_file = path.parent / name
         prompts = prompt_file.read_bytes()
@@ -42,6 +43,21 @@ def read_trial(path):
         rows = [json.loads(line) for line in prompts.splitlines()]
         if any(not isinstance(row, dict) for row in rows) or [row.get("id") for row in rows] != case_ids:
             raise ValueError(f"{prompt_file}: case IDs do not match the frozen trial")
+        parts = []
+        for row in rows:
+            prompt = row.get("prompt")
+            if not isinstance(prompt, str):
+                raise ValueError(f"{prompt_file}: {row['id']}: expected a prompt string")
+            context, separator, diagnostics = prompt.rpartition(DIAGNOSTICS_SEPARATOR)
+            if not separator or not context.strip() or not diagnostics.strip():
+                raise ValueError(f"{prompt_file}: {row['id']}: expected context and compiler diagnostics")
+            parts.append((context, diagnostics))
+        prompt_parts[name] = parts
+    for case, (json_context, json_diag), (short_context, short_diag) in zip(
+        case_ids, prompt_parts["json-prompts.jsonl"], prompt_parts["short-prompts.jsonl"], strict=True
+    ):
+        if json_context != short_context or json_diag == short_diag:
+            raise ValueError(f"{path}: {case}: prompt arms must share context and differ in compiler diagnostics")
     return trial, hashlib.sha256(data).hexdigest()
 
 

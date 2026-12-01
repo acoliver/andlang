@@ -127,7 +127,10 @@ class FrozenTrialTests(unittest.TestCase):
         self.case_ids = ["unknown-print-function", "wrong-call-argument-type"]
         self.prompts = {arm: self.root / f"{arm}-prompts.jsonl" for arm in ("json", "short")}
         for arm, path in self.prompts.items():
-            write_jsonl(path, ({"id": case, "prompt": arm} for case in self.case_ids))
+            write_jsonl(path, (
+                {"id": case, "prompt": f"Repair {case}{pilot.DIAGNOSTICS_SEPARATOR}{arm}\n"}
+                for case in self.case_ids
+            ))
         self.record = {
             "version": 1,
             "max_rounds": 3,
@@ -277,6 +280,27 @@ class FrozenTrialTests(unittest.TestCase):
         self.record["case_ids"] = list(reversed(self.case_ids))
         self.write_trial()
         self.assert_tooling_error(self.summarize(), b"case IDs do not match the frozen trial")
+
+    def test_summary_rejects_invalid_prompt_pairs_even_with_matching_hashes(self):
+        path = self.prompts["short"]
+        baseline = [json.loads(line) for line in path.read_bytes().splitlines()]
+        for prompt, message in [
+            (None, b"expected a prompt string"),
+            ("No diagnostic section", b"expected context and compiler diagnostics"),
+            (f"Repair changed task{pilot.DIAGNOSTICS_SEPARATOR}short\n",
+             b"prompt arms must share context and differ in compiler diagnostics"),
+            (f"Repair {self.case_ids[0]}{pilot.DIAGNOSTICS_SEPARATOR}json\n",
+             b"prompt arms must share context and differ in compiler diagnostics"),
+        ]:
+            with self.subTest(prompt=prompt):
+                write_jsonl(path, [{**baseline[0], "prompt": prompt}, *baseline[1:]])
+                self.record["prompt_files_sha256"][path.name] = digest(path)
+                self.write_trial()
+                self.write_outcomes("json", (1, None))
+                self.write_outcomes("short", (2, 3))
+                result = self.summarize()
+                self.assert_tooling_error(result, message)
+                self.assertIn(self.case_ids[0].encode(), result.stderr)
 
     def test_summary_requires_outcome_for_every_frozen_case(self):
         self.write_outcomes("short", (2,))

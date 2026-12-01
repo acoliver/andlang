@@ -168,9 +168,10 @@ python3 tools/score_repair_pilot.py --stage0 target/debug/andlang \
 ```
 
 For a frozen trial, add `--trial trial/trial.json` to the scorer command.
-It verifies both archived prompt exports, case membership, and the hashes
-of the current corpus manifest and compiler binary before checking or
-running the candidate. A mismatch is a tooling error, not a failed repair.
+Before checking or running the candidate, it verifies the prompt hashes,
+identical context and distinct diagnostics in each pair, case membership,
+and the current corpus manifest and compiler hashes. A mismatch is a
+tooling error, not a failed repair.
 
 Runtime stderr must be empty unless a case specifies `stderr_contains`.
 For such cases, every listed fragment must appear; source frames can move

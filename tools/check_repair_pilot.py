@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "docs/evals/repair-pilot.json"
 PROGRAM_NAME = "main.and"
+DIAGNOSTICS_SEPARATOR = "\nCompiler diagnostics:\n"
 ORACLE_HEADERS = {b"stdout", b"stdout-file", b"stderr", b"stderr-contains", b"exit"}
 OTHER_HEADERS = {b"spec", b"since", b"profile", b"args", b"expect-error", b"expect-warning", b"no-other-diagnostics"}
 
@@ -149,8 +150,8 @@ def repair_prompt(spec, filename, source, diagnostics, requirement=None):
         "Preserve the intended behavior. Return only the complete corrected source, "
         "without Markdown fences or explanations.\n\n"
         f"{task}Language reference:\n{spec}\n\n"
-        f"Source ({filename}):\n{source}\n"
-        f"Compiler diagnostics:\n{diagnostics}"
+        f"Source ({filename}):\n{source}"
+        f"{DIAGNOSTICS_SEPARATOR}{diagnostics}"
     )
 
 
