@@ -324,5 +324,15 @@
     "error": {"code": "E0420", "span": {"start": 469, "end": 482, "line": 14, "column": 15}},
     "stdout": "16777216 7 2.5 300 44 1 44 97 A 1\n",
     "exit": 0
+  },
+  {
+    "id": "float-literal-in-integer-pattern",
+    "requirement": "Keep size matching integer zero as zero, and preserve all other classifications, including the digit range.",
+    "source": "tests/run/match/patterns.and",
+    "original": "0 => \"zero\"",
+    "seed": "0.0 => \"zero\"",
+    "error": {"code": "E0811", "span": {"start": 597, "end": 600, "line": 22, "column": 9}},
+    "stdout": "-1 negative\n0 zero\n5 digit\n25 tens\n50 tens\n75 tens\n100 limit\n101 big\n102 big\norigin\naxis\naxis\nfirst\nleft\nfourth\nnum zero\nnum digit\nnum\nadditive\nstrong op\nop\n(\n)\nend\nboth one none\nwrap on 5\n1 2\n",
+    "exit": 0
   }
 ]
