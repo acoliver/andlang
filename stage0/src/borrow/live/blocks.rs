@@ -614,7 +614,7 @@ impl Analyzer<'_> {
                 if let Some(reads) = self.linear_local_reads(tail) {
                     self.record_statement_uses(reads, tail.loc.span);
                 } else {
-                    self.record_branch_input_uses(tail);
+                    self.record_control_input_uses(tail);
                 }
             }
         }
@@ -653,20 +653,20 @@ impl Analyzer<'_> {
                 self.record_statement_uses(reads, span);
             } else if let Stmt::Expr(expr) = stmt {
                 if self.report {
-                    self.record_branch_input_uses(expr);
+                    self.record_control_input_uses(expr);
                 }
             }
         }
         self.pending_view_uses.truncate(use_depth);
     }
 
-    fn record_branch_input_uses(&mut self, expr: &Expr) {
+    fn record_control_input_uses(&mut self, expr: &Expr) {
         let input = match &expr.kind {
-            ExprKind::If(cond, ..) => cond,
+            ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
             ExprKind::Match { scrutinee, .. } => scrutinee,
             _ => return,
         };
-        // Selection reads its input before any guard or arm can jump.
+        // The input is evaluated before any arm, guard, or loop body.
         if let Some(reads) = self.linear_local_reads(input) {
             self.record_statement_uses(reads, input.loc.span);
         }

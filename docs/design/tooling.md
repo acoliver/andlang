@@ -114,7 +114,9 @@ after an `if` or `match` statement can also be reported before the
 statement when no branch, guard, or operand can jump past the read.
 A read in a straight-line `if` condition or `match` scrutinee can also
 be reported before selection, even if an arm or guard exits early.
-Arm-specific reads are not propagated before selection. Other
+A straight-line `while` condition can likewise supply a location before
+the loop, since the first condition check precedes the body. Reads only
+in an arm or loop body are not propagated to the preceding code. Other
 control-flow boundaries still stop this evidence.
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. Locations without

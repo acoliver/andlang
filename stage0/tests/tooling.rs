@@ -516,3 +516,17 @@ fn json_locates_reads_in_branch_inputs_before_an_early_exit() {
         assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
     }
 }
+
+#[test]
+fn json_locates_a_while_condition_read_without_assuming_the_body_runs() {
+    let path = "tests/compile_fail/own/live_view_while_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":302,"end":316,"line":12,"column":11}}"#);
+    assert!(lines[0].contains(&later_use), "{}", lines[0]);
+    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
+}
