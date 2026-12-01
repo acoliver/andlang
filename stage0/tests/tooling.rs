@@ -905,3 +905,15 @@ fn json_locates_a_jump_sequence_operand_only_after_the_exit_check() {
     assert!(lines[0].contains(&later_use), "{}", lines[0]);
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_preserves_a_return_witness_across_defer_registration() {
+    let path = "tests/compile_fail/own/live_view_cfg_defer_registration.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":437,"end":447,"line":15,"column":16}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}

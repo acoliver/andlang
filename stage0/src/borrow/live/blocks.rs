@@ -627,6 +627,10 @@ impl Analyzer<'_> {
             if self.reported {
                 break;
             }
+            if skip_defers && matches!(stmt, Stmt::Defer(_)) {
+                // Registration does not evaluate the deferred body or skip the next read.
+                continue;
+            }
             let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
             let evidence =
                 expr.and_then(|expr| self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span)));
@@ -646,9 +650,7 @@ impl Analyzer<'_> {
                 // arm-specific reads before the branch.
                 self.pending_view_uses.truncate(use_depth);
             }
-            if !skip_defers || !matches!(stmt, Stmt::Defer(_)) {
-                self.scan_live_stmt(stmt, live);
-            }
+            self.scan_live_stmt(stmt, live);
             if let Some((reads, span)) = evidence {
                 if let Some(place) = target {
                     self.record_place_index_uses(place);
