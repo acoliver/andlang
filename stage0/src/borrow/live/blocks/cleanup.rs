@@ -110,6 +110,15 @@ impl Analyzer<'_> {
             {
                 self.collect_entry_input_uses(operand, uses)
             }
+            ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) if scalar_call_result(input.ty) => {
+                // Stop at arguments whose evaluation or retained borrow we do not model here.
+                args.iter().all(|arg| match arg {
+                    CallArg::Borrow(value) | CallArg::Take(value) if scalar(value.ty) => {
+                        self.collect_entry_input_uses(value, uses)
+                    }
+                    _ => false,
+                })
+            }
             ExprKind::Repeat(value, _) => {
                 // Even a zero-length array evaluates its operand once.
                 self.collect_entry_input_uses(value, uses) && input.ty != Ty::Never
