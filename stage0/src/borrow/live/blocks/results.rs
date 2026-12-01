@@ -70,15 +70,17 @@ impl Analyzer<'_> {
         let JumpResult::Match { arms, .. } = &plan else { return None };
         // Forwarded result plans can carry enclosing defers on fallthrough.
         // A statement must leave those defers pending until the enclosing exit.
-        let supported = arms.iter().all(|arm| {
-            matches!(
-                arm.transfer,
-                MatchArmTransfer::GuardExit(_)
-                    | MatchArmTransfer::Body {
-                        result: JumpResult::Parts(_) | JumpResult::Exit(_),
-                        guard_plan: GuardPlan::Plain | GuardPlan::Conditional(_),
-                    }
-            )
+        let supported = arms.iter().all(|arm| match &arm.transfer {
+            MatchArmTransfer::GuardExit(_) => true,
+            MatchArmTransfer::Body { result: JumpResult::Parts(_) | JumpResult::Exit(_), guard_plan } => {
+                match guard_plan {
+                    GuardPlan::Plain | GuardPlan::Conditional(_) => true,
+                    // The guard planner removes enclosing scopes from the
+                    // fallthrough plan, but not from nested result plans.
+                    GuardPlan::Block(plan) => matches!(*plan.result, JumpResult::Parts(_)),
+                }
+            }
+            _ => false,
         });
         supported.then_some(plan)
     }
