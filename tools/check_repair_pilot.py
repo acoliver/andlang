@@ -155,6 +155,10 @@ def redact_behavior_headers(source):
     return bytes(redacted)
 
 
+def matches_staged_source(program, expected):
+    return not program.is_symlink() and program.is_file() and program.read_bytes() == expected
+
+
 def run_program(compiler, directory, *args):
     return subprocess.run(
         [compiler, *args, PROGRAM_NAME],
@@ -213,11 +217,11 @@ def run_behavior(compiler, oracle, directory):
     built = run_program(compiler, directory, "build", "-o", executable)
     if built.returncode != 0:
         raise BehaviorBuildError(f"behavior build failed (exit {built.returncode}): {built.stderr!r}")
-    if program.read_bytes() != source:
+    if not matches_staged_source(program, source):
         raise BehaviorBuildError("candidate source changed during behavior build")
 
     def verify_execution_source():
-        if program.is_symlink() or program.read_bytes() != source:
+        if not matches_staged_source(program, source):
             raise BehaviorToolError("candidate source changed during behavior execution")
 
     try:
@@ -322,7 +326,7 @@ def verify_case(compiler, case, directory):
 
     def check_staged_source(expected, option, label):
         checked = run_program(compiler, directory, "check", option)
-        if program.read_bytes() != expected:
+        if not matches_staged_source(program, expected):
             raise ValueError(f"staged source changed during {label}")
         return checked
 

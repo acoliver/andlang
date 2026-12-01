@@ -15,6 +15,7 @@ from check_repair_pilot import (
     BehaviorToolError,
     BehaviorMismatch,
     load_cases,
+    matches_staged_source,
     prepare_behavior_oracle,
     read_source_diagnostics,
     run_behavior,
@@ -95,7 +96,7 @@ def main():
             program.write_bytes(source)
             format_name = args.check_only or args.retry_feedback or "json"
             checked = run_program(compiler, directory, "check", f"--error-format={format_name}")
-            if program.read_bytes() != source:
+            if not matches_staged_source(program, source):
                 parser.exit(2, f"{args.case}: candidate source changed during compiler check\n")
             if checked.returncode not in (0, 1):
                 parser.exit(2, f"{args.case}: compiler exited {checked.returncode}: {checked.stderr!r}\n")
