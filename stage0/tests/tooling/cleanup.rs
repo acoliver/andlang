@@ -99,7 +99,7 @@ fn json_locates_deferred_assignment_reads_in_evaluation_order() {
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
-    for (line, (start, end, row, column)) in lines.iter().zip([(348, 362, 13, 15), (637, 647, 27, 34)]) {
+    for (line, (start, end, row, column)) in lines.iter().zip([(362, 376, 13, 17), (657, 667, 27, 38)]) {
         let later_use = format!(
             r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
         );

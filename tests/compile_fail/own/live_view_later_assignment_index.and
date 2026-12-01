@@ -1,4 +1,4 @@
-// spec: own.excl, stmt.assign, expr.index
+// spec: own.excl, stmt.assign, expr.index, expr.block
 // since: v0.07
 // expect-error: E0603 at 9:12
 // no-other-diagnostics
@@ -7,6 +7,6 @@ fn main() {
     var sizes = [0, 0]
     const view = text.as_str()
     text = String.from("world")
-    sizes[view.len() % 2] = 1
+    sizes[{ view.len() % 2 }] = 1
     println("{sizes[0]}")
 }

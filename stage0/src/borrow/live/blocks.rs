@@ -661,7 +661,7 @@ impl Analyzer<'_> {
         match stmt {
             Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) => (Some(expr), None),
             Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
-                if self.linear_inline_place(place) =>
+                if self.supported_inline_place(place) =>
             {
                 (Some(value), Some(place))
             }
@@ -719,11 +719,7 @@ impl Analyzer<'_> {
 
     fn element_input_uses(&self, place: &Place, source: Option<Span>) -> Vec<(LiveSet, Span)> {
         let mut uses = Vec::new();
-        let indices = place.path.iter().filter_map(|projection| match projection {
-            Proj::Index(index, _) => Some(index.as_ref()),
-            _ => None,
-        });
-        if !self.collect_ordered_input_uses(indices, &mut uses) {
+        if !self.collect_ordered_input_uses(place_indices(place), &mut uses) {
             return Vec::new();
         }
         if self.storage_root(place, false).is_none() {
@@ -743,25 +739,18 @@ impl Analyzer<'_> {
     }
 
     fn record_place_index_uses(&mut self, place: &Place) {
-        // Push indices in reverse so the earliest index read is found first.
-        for projection in place.path.iter().rev() {
-            if let Proj::Index(index, _) = projection {
-                if let Some(reads) = self.linear_local_reads(index) {
-                    self.record_statement_uses(reads, index.loc.span);
-                }
-            }
-        }
+        let mut uses = Vec::new();
+        self.collect_ordered_input_uses(place_indices(place), &mut uses);
+        self.record_prefix_uses(uses);
     }
 
-    fn linear_inline_place(&self, place: &Place) -> bool {
-        // Inline fields and array elements stay in local storage. A target
-        // index can still branch or jump even when the RHS is straight-line.
-        if self.storage_root(place, false).is_none() {
-            return false;
-        }
-        let mut linear = true;
-        place.for_each_index(&mut |index| linear = linear && self.linear_local_reads(index).is_some());
-        linear
+    fn supported_inline_place(&self, place: &Place) -> bool {
+        // A target index can still branch or jump even when the RHS is straight-line.
+        self.storage_root(place, false).is_some()
+            && place_indices(place).all(|index| match &index.kind {
+                ExprKind::Block(block) => self.block_preserves_witness(block),
+                _ => self.linear_local_reads(index).is_some(),
+            })
     }
 
     fn linear_local_reads(&self, expr: &Expr) -> Option<LiveSet> {
@@ -878,6 +867,13 @@ fn test_falls_through(expr: &Expr) -> bool {
 pub(super) fn witness_falls_through(expr: &Expr) -> bool {
     // A nested loop can prevent the successor read even without an explicit jump.
     falls_through_expr(expr, false)
+}
+
+fn place_indices(place: &Place) -> impl Iterator<Item = &Expr> {
+    place.path.iter().filter_map(|projection| match projection {
+        Proj::Index(index, _) => Some(index.as_ref()),
+        _ => None,
+    })
 }
 
 fn first_test_operand(mut input: &Expr) -> &Expr {

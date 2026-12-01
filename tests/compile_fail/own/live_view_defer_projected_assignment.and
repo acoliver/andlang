@@ -1,4 +1,4 @@
-// spec: own.excl, stmt.defer, stmt.assign
+// spec: own.excl, stmt.defer, stmt.assign, expr.block
 // since: v0.07
 // expect-error: E0601 at 16:18
 // expect-error: E0601 at 29:22
@@ -10,7 +10,7 @@ fn index_read() {
     const view = text.as_str()
     defer {
         var sizes: [usize; 2] = [0, 0]
-        sizes[view.len() % 2] = 1
+        sizes[{ view.len() % 2 }] = 1
     }
     defer {
         grow(mut text)
@@ -24,7 +24,7 @@ fn rhs_first() {
     const view = text.as_str()
     defer {
         var sizes: [usize; 2] = [0, 0]
-        sizes[view.len() % 2] += view.len()
+        sizes[{ view.len() % 2 }] += view.len()
     }
     defer { grow(mut text); }
 }

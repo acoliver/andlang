@@ -469,7 +469,7 @@ fn json_locates_a_later_view_read_in_an_assignment_target_index() {
     let text = std::str::from_utf8(&out.stderr).unwrap();
     assert!(text.contains(r#""operation":"assign","owner":"text""#), "{text}");
     assert!(text.contains(r#""binding":"view""#), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":258,"end":272,"line":10,"column":11}}"#);
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":272,"end":286,"line":10,"column":13}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
 

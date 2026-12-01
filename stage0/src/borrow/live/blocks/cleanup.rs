@@ -129,12 +129,7 @@ impl Analyzer<'_> {
             .flat_map(|stmt| {
                 let (value, target) = self.statement_use_inputs(stmt);
                 // The RHS runs before the target indices and store.
-                let indices = target.into_iter().flat_map(|place| {
-                    place.path.iter().filter_map(|proj| match proj {
-                        Proj::Index(index, _) => Some(Some(index.as_ref())),
-                        _ => None,
-                    })
-                });
+                let indices = target.into_iter().flat_map(place_indices).map(Some);
                 std::iter::once(value).chain(indices)
             })
             .chain(block.tail.as_deref().map(Some))
