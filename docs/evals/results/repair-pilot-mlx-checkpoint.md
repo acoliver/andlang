@@ -2,7 +2,7 @@
 
 This is a partial execution of the [paired repair pilot](../llm.md), not a
 baseline or a comparison result for the full corpus. All 50 case pairs passed
-preflight and were frozen; one pair was attempted in both arms.
+preflight and were frozen; one pair completed and a second was excluded.
 
 - Corpus revision: `4485da51f91ba914ac72c803cf4516bc0c343410`
 - Frozen `trial.json` SHA-256: `25fcdcd164f1dfaaf0b8b7e789da0761f0f5f72546ee842b0a2e3007738fad91`
@@ -19,14 +19,20 @@ preflight and were frozen; one pair was attempted in both arms.
 | Case | JSON, rounds 1–3 | Short text, rounds 1–3 |
 |---|---|---|
 | `unknown-print-function` | Fail, fail, fail | Fail, fail, fail |
+| `wrong-call-argument-type` | Fail, fail, not scored | Fail, fail, not scored |
 
-Each response was reviewed and scored without extracting code from prose or
-Markdown. The JSON arm returned prose summarizing the language reference.
-The short-text arm returned explanatory prose with a fenced repair. All six
-responses failed the compiler check; none reached the behavior check. There
-were no tooling errors. The remaining 49 pairs are unrun, not failed or
-excluded, so no full-corpus summary was generated.
+Responses were reviewed before scoring, and no code was extracted from prose
+or Markdown. All ten scored responses failed the compiler check; none reached
+the behavior check. On `unknown-print-function`, the JSON arm summarized
+the language reference, while the short-text arm returned explanatory prose
+with a fenced repair.
+
+For `wrong-call-argument-type`, the short-text arm's third-round input was
+10,073 tokens, above the snapshot's 8,192-token context limit. Neither
+third-round reply was scored. The pair is excluded in both arms rather than
+truncating the history or counting the runner limitation as a repair failure.
+The remaining 48 pairs are unrun, so no full-corpus summary was generated.
 
 The local archive under `.llxprt/repair-trial-25fcdcd1/` holds the frozen
-prompt exports, settings, and the six responses, feedback streams, and
-scorer statuses. It is not included in the repository.
+prompt exports, settings, responses, feedback streams, scorer statuses, and
+the paired exclusion record. It is not included in the repository.
