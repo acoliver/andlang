@@ -508,11 +508,19 @@ impl Analyzer<'_> {
             }
         };
         // Rendering or assembly still needs the views after evaluation.
+        let use_depth = self.pending_view_uses.len();
+        let track_use =
+            self.report && !self.reported && values.iter().all(|(value, _)| blocks::normal(value));
         live.extend(values.iter().enumerate().filter_map(|(i, (value, direct))| {
-            direct
-                .as_ref()
-                .map(|(owner, _, value, source)| captured(i, *owner, value, *source))
-                .or_else(|| self.retained_view_local(value).map(LiveUse::Local))
+            direct.as_ref().map(|(owner, _, value, source)| captured(i, *owner, value, *source)).or_else(
+                || {
+                    let id = self.retained_view_local(value)?;
+                    if track_use && matches!(value.kind, ExprKind::Local(local) if local == id) {
+                        self.pending_view_uses.push((id, consumer.loc.span));
+                    }
+                    Some(LiveUse::Local(id))
+                },
+            )
         }));
         for (i, (value, direct)) in values.into_iter().enumerate() {
             if let Some((owner, place, _, source)) = direct {
@@ -522,6 +530,7 @@ impl Analyzer<'_> {
             }
         }
         self.capture_slots = start;
+        self.pending_view_uses.truncate(use_depth);
     }
 
     fn direct_member_view<'b>(

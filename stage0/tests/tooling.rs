@@ -363,3 +363,24 @@ fn json_locates_the_operation_that_still_needs_a_named_view() {
     let text = std::str::from_utf8(&out.stderr).unwrap();
     assert!(!text.contains(r#""later_use":"#), "{text}");
 }
+
+#[test]
+fn json_locates_consumers_of_named_interpolation_and_aggregate_members() {
+    let cases = [
+        ("live_view_retained_format", [(345, 381, 12, 5), (495, 525, 18, 21), (643, 677, 25, 5)].as_slice()),
+        ("live_named_aggregate_member", [(287, 311, 9, 20)].as_slice()),
+    ];
+    for (fixture, expected) in cases {
+        let path = format!("tests/compile_fail/own/{fixture}.and");
+        let out = cli(&["check", "--format=json", &path]);
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = std::str::from_utf8(&out.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), expected.len(), "{stderr}");
+        for (line, (start, end, row, column)) in stderr.lines().zip(expected) {
+            let later_use = format!(
+                r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+            );
+            assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
+        }
+    }
+}

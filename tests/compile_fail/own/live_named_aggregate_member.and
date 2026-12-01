@@ -1,0 +1,11 @@
+// spec: own.excl, expr.construct, expr.order
+// since: v0.07
+// expect-error: E0601 at 9:38
+// no-other-diagnostics
+fn append(mut text: String) -> usize { text.push_str("!"); text.len() }
+fn main() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const result = (view, append(mut text))
+    println("{result.0}")
+}
