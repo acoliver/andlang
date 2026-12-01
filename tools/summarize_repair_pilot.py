@@ -82,28 +82,25 @@ def validate_diagnostic_pair(json_diag, short_diag, label):
     errors = [row for row in rows if row.get("severity") == "error"]
     if len(errors) != 1:
         raise ValueError(f"{label}: expected one compiler error in the JSON arm")
-    error = errors[0]
-    span = error.get("span")
-    code = error.get("code")
-    if (
-        error.get("path") != PROGRAM_NAME or not isinstance(span, dict)
-        or any(type(span.get(key)) is not int or span[key] < 1 for key in ("line", "column"))
-        or not isinstance(code, str) or not re.fullmatch(r"E[0-9]{4}", code)
-    ):
-        raise ValueError(f"{label}: expected a valid JSON seed error code and location")
-    prefix = f"{PROGRAM_NAME}:{span['line']}:{span['column']}: error[{code}]: "
-    short_lines = short_diag.split("\n")
-    short_errors = [index for index, line in enumerate(short_lines) if ": error[" in line]
-    if len(short_errors) != 1 or not short_lines[short_errors[0]].startswith(prefix):
-        raise ValueError(f"{label}: expected the same seed error code and location in the short arm")
-    message = error.get("message")
-    if not isinstance(message, str) or not message.strip():
-        raise ValueError(f"{label}: expected a JSON seed error message")
-    expected_lines = (prefix + message).split("\n")
-    start = short_errors[0]
-    if short_lines[start:start + len(expected_lines)] != expected_lines:
-        raise ValueError(f"{label}: expected the same seed error message in the short arm")
-    return code
+    expected = []
+    for row in rows:
+        span = row.get("span")
+        code = row.get("code")
+        severity = row.get("severity")
+        message = row.get("message")
+        if (
+            row.get("path") != PROGRAM_NAME or not isinstance(span, dict)
+            or any(type(span.get(key)) is not int or span[key] < 1 for key in ("line", "column"))
+            or severity not in ("error", "warning")
+            or not isinstance(code, str) or not re.fullmatch(r"[EW][0-9]{4}", code)
+            or code[0] != severity[0].upper()
+            or not isinstance(message, str) or not message.strip()
+        ):
+            raise ValueError(f"{label}: expected a valid JSON seed diagnostic")
+        expected.append(f"{PROGRAM_NAME}:{span['line']}:{span['column']}: {severity}[{code}]: {message}\n")
+    if short_diag != "".join(expected):
+        raise ValueError(f"{label}: short arm does not match the rendered JSON seed diagnostics")
+    return errors[0]["code"]
 
 
 def first_pass_from_attempts(attempts):

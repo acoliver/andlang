@@ -200,8 +200,8 @@ python3 tools/score_repair_pilot.py --stage0 target/debug/andlang \
 
 For a frozen trial, add `--trial trial/trial.json` to the scorer command.
 Before checking or running the candidate, it verifies the prompt hashes,
-identical context in each pair, the assigned diagnostic formats and
-matching seed error codes, locations, and messages, case membership, and
+identical context in each pair, and matching short renderings of the JSON
+diagnostics (including warnings). It also checks case membership and
 the current corpus manifest and compiler hashes. A mismatch is a tooling
 error, not a failed repair.
 

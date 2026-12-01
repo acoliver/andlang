@@ -107,7 +107,7 @@ class PrepareTrialTests(unittest.TestCase):
         self.sample["diagnostics"]["short"] = "main.and:2:3: error[E0601]: different error\n"
         with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
                 patch.object(preparer, "verify_case", return_value=self.sample):
-            with self.assertRaisesRegex(ValueError, "fixture:.*same seed error message"):
+            with self.assertRaisesRegex(ValueError, "fixture:.*short arm does not match the rendered JSON seed diagnostics"):
                 preparer.prepare(self.compiler, self.settings, self.output)
         self.assertFalse(self.output.exists())
 
@@ -367,12 +367,20 @@ class FrozenTrialTests(unittest.TestCase):
 
     def test_summary_rejects_swapped_or_mismatched_seed_diagnostics(self):
         json_feedback, short_feedback = (self.seed_diagnostics[arm] for arm in ("json", "short"))
+        warning = json.dumps({
+            "version": 1, "severity": "warning", "code": "W0801", "path": "main.and",
+            "span": {"line": 3, "column": 1}, "message": "unreachable match arm",
+        }) + "\n"
         for diagnostics, message in [
             ((short_feedback, json_feedback), b"expected JSON Lines compiler diagnostics in the JSON arm"),
-            ((json_feedback, short_feedback.replace("E0601", "E0401")), b"same seed error code and location"),
-            ((json_feedback, short_feedback.replace(":2:3:", ":2:4:")), b"same seed error code and location"),
+            ((json_feedback, short_feedback.replace("E0601", "E0401")), b"short arm does not match the rendered JSON seed diagnostics"),
+            ((json_feedback, short_feedback.replace(":2:3:", ":2:4:")), b"short arm does not match the rendered JSON seed diagnostics"),
             ((json_feedback, short_feedback.replace("with details", "different advice")),
-             b"same seed error message in the short arm"),
+             b"short arm does not match the rendered JSON seed diagnostics"),
+            ((json_feedback, short_feedback + "Try a different approach.\n"),
+             b"short arm does not match the rendered JSON seed diagnostics"),
+            ((json_feedback + warning, short_feedback),
+             b"short arm does not match the rendered JSON seed diagnostics"),
         ]:
             with self.subTest(diagnostics=diagnostics):
                 for path, feedback in zip(self.prompts.values(), diagnostics, strict=True):
@@ -385,6 +393,19 @@ class FrozenTrialTests(unittest.TestCase):
                 self.write_outcomes("json", (1, None))
                 self.write_outcomes("short", (2, 3))
                 self.assert_tooling_error(self.summarize(), message)
+
+    def test_seed_diagnostic_parity_accepts_matching_warnings(self):
+        from summarize_repair_pilot import validate_diagnostic_pair
+
+        warning = json.dumps({
+            "version": 1, "severity": "warning", "code": "W0801", "path": "main.and",
+            "span": {"line": 3, "column": 1}, "message": "unreachable match arm",
+        }) + "\n"
+        self.assertEqual(validate_diagnostic_pair(
+            self.seed_diagnostics["json"] + warning,
+            self.seed_diagnostics["short"] + "main.and:3:1: warning[W0801]: unreachable match arm\n",
+            "fixture",
+        ), "E0601")
 
     def test_summary_requires_outcome_for_every_frozen_case(self):
         self.write_outcomes("short", (2,))
