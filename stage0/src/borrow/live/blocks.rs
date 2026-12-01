@@ -24,6 +24,7 @@ struct ForwardedResult<'b> {
     scopes: Vec<&'b [Stmt]>,
     prefixes: Vec<SequencePrefix<'b>>,
     result: Vec<ResultPart<'b>>,
+    tail: &'b Expr,
 }
 
 struct BorrowedSequence<'b> {
@@ -181,7 +182,7 @@ impl Analyzer<'_> {
     ) -> Option<ForwardedResult<'b>> {
         let mut scopes = inherited.to_vec();
         let mut prefixes = Vec::new();
-        let result = loop {
+        let (result, tail) = loop {
             let tail = body.tail.as_deref()?;
             let stmts = body.stmts.as_slice();
             prefixes.push(SequencePrefix { stmts, exits: self.statement_exits(stmts, &scopes)? });
@@ -192,10 +193,10 @@ impl Analyzer<'_> {
                 if !normal(tail) || !scopes.iter().any(|stmts| defers(stmts).next().is_some()) {
                     return None;
                 }
-                break self.cleanup_result(Some(tail))?;
+                break (self.cleanup_result(Some(tail))?, tail);
             }
         };
-        Some(ForwardedResult { scopes, prefixes, result })
+        Some(ForwardedResult { scopes, prefixes, result, tail })
     }
 
     // Scan cleanup independently on each edge before joining at the test.

@@ -89,8 +89,9 @@ impl<'b> Cfg<'b> {
 
     fn forwarded(&mut self, plan: ForwardedResult<'b>, dest: Node) -> Node {
         let mut next = self.result(plan.result, &plan.scopes, dest);
+        let mut tail = Some(plan.tail);
         for prefix in plan.prefixes.into_iter().rev() {
-            next = self.prefix(prefix.stmts, prefix.exits, next);
+            next = self.prefix_with_tail(prefix.stmts, prefix.exits, next, tail.take());
         }
         next
     }
