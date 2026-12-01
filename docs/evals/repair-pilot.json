@@ -223,5 +223,16 @@
     "error": {"code": "E0604", "span": {"start": 917, "end": 923, "line": 47, "column": 21}},
     "stdout": "hits 10 name main label main\nxs 1 20 3\ntemporary kept alive 20\nlonger apple\ntoken hello at 0\nwindow all sum 24\nwindow hello sum 23\n",
     "exit": 0
+  },
+  {
+    "id": "panic-message-payload-type",
+    "requirement": "Print before, then panic with the message custom failure followed by the value of code. Do not continue after the panic.",
+    "source": "tests/run/panic/panic_message.and",
+    "original": "panic(\"custom failure {code}\")",
+    "seed": "panic(code)",
+    "error": {"code": "E0401", "span": {"start": 198, "end": 202, "line": 9, "column": 11}},
+    "stdout": "before\n",
+    "stderr_contains": ["panic: custom failure 42\n"],
+    "exit": 101
   }
 ]

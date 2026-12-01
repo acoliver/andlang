@@ -52,6 +52,12 @@ class BehaviorBuildError(ValueError):
 
 
 def check_behavior(compiler, case, directory):
+    fragments = case.get("stderr_contains")
+    if "stderr_contains" in case and (
+        not isinstance(fragments, list) or not fragments
+        or any(not isinstance(fragment, str) or not fragment.strip() for fragment in fragments)
+    ):
+        raise ValueError("stderr_contains must be a nonempty list of nonblank strings")
     executable = directory / "candidate-bin"
     built = run_program(compiler, directory, "build", "-o", executable)
     if built.returncode != 0:
@@ -60,10 +66,17 @@ def check_behavior(compiler, case, directory):
         result = subprocess.run([executable], cwd=directory, capture_output=True, timeout=30)
     except subprocess.TimeoutExpired as exc:
         raise BehaviorMismatch("candidate exceeded the execution timeout") from exc
-    expected = (case["exit"], case["stdout"].encode("utf-8"), b"")
-    actual = (result.returncode, result.stdout, result.stderr)
-    if actual != expected:
-        raise BehaviorMismatch(f"expected behavior {expected!r}, got {actual!r}")
+    expected = (case["exit"], case["stdout"].encode("utf-8"))
+    actual = (result.returncode, result.stdout)
+    stderr_matches = (
+        not result.stderr if fragments is None
+        else all(fragment.encode("utf-8") in result.stderr for fragment in fragments)
+    )
+    if actual != expected or not stderr_matches:
+        raise BehaviorMismatch(
+            f"expected behavior {expected!r} with stderr containing {fragments!r} "
+            f"(null means empty), got {actual!r} with stderr {result.stderr!r}"
+        )
 
 
 def verify_case(compiler, case, directory):

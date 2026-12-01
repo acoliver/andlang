@@ -309,6 +309,27 @@ class FrozenTrialTests(unittest.TestCase):
                 self.record[key] = expected
 
 
+class BehaviorStderrTests(unittest.TestCase):
+    def test_stderr_requires_each_fragment_and_allows_source_frames(self):
+        case = {"exit": 101, "stdout": "before\n", "stderr_contains": ["panic: ", "custom failure 42\n"]}
+        run = subprocess.CompletedProcess([], 101, b"before\n", b"panic: custom failure 42\n  at main.and:12:5\n")
+        with patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)), \
+                patch.object(pilot.subprocess, "run", return_value=run):
+            pilot.check_behavior("fixture-compiler", case, Path("unused"))
+            case["stderr_contains"][1] = "wrong message"
+            with self.assertRaises(pilot.BehaviorMismatch):
+                pilot.check_behavior("fixture-compiler", case, Path("unused"))
+            del case["stderr_contains"]
+            with self.assertRaises(pilot.BehaviorMismatch):
+                pilot.check_behavior("fixture-compiler", case, Path("unused"))
+
+    def test_empty_stderr_fragment_is_invalid(self):
+        with patch.object(pilot, "run_program") as build:
+            with self.assertRaisesRegex(ValueError, "stderr_contains"):
+                pilot.check_behavior("fixture-compiler", {"stderr_contains": [" "]}, Path("unused"))
+            build.assert_not_called()
+
+
 class BehaviorTimeoutTests(unittest.TestCase):
     def test_execution_timeout_is_a_behavior_failure(self):
         directory = Path("unused")

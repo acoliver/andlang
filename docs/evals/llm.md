@@ -62,7 +62,7 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records twenty single-edit seeds
+The [pilot manifest](repair-pilot.json) records twenty-one single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 a read of a moved field, and a mutation before a borrowed view’s last read.
 The pilot also covers an immutable receiver, incorrect generic arity,
@@ -72,7 +72,7 @@ parameter. It also covers a returned view that borrows a
 method-local array copy rather than the caller’s storage, and a mutable
 reference returned from a shared parameter. The corpus also checks a view
 that outlives a temporary formatted string and a mutable field borrow
-from an immutable owner.
+from an immutable owner. The panic-message case also checks runtime stderr.
 The borrow conflict cases also pin JSON capture spans and, when available,
 later-read spans. They cover reverse `defer` registration order, a `split`
 input borrowed during separator evaluation, and an outgoing match result
@@ -158,6 +158,10 @@ For a frozen trial, add `--trial trial/trial.json` to the scorer command.
 It verifies both archived prompt exports, case membership, and the hashes
 of the current corpus manifest and compiler binary before checking or
 running the candidate. A mismatch is a tooling error, not a failed repair.
+
+Runtime stderr must be empty unless a case specifies `stderr_contains`.
+For such cases, every listed fragment must appear; source frames can move
+when the repair changes line numbers.
 
 The scorer returns 0 only if the candidate passes both `check` and the
 behavior check, 1 for a failed check or behavior failure (including a

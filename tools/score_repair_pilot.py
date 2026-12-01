@@ -78,6 +78,8 @@ def main():
             print("The candidate passed the compiler check but did not preserve the required behavior.")
             return 1
         parser.exit(1, f"{args.case}: {exc}\n")
+    except ValueError as exc:
+        parser.exit(2, f"{args.case}: invalid behavior oracle: {exc}\n")
     if args.retry_feedback:
         return 0
     print(f"{args.case}: candidate passed check and behavior")
