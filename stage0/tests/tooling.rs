@@ -891,3 +891,17 @@ fn json_locates_match_scrutinees_before_structured_jumps() {
         assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
     }
 }
+
+#[test]
+fn json_locates_a_jump_sequence_operand_only_after_the_exit_check() {
+    let path = "tests/compile_fail/own/live_view_cfg_jump_sequence_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""binding":"view""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":438,"end":448,"line":15,"column":16}}"#);
+    assert!(lines[0].contains(&later_use), "{}", lines[0]);
+    assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
+}

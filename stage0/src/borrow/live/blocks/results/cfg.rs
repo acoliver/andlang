@@ -118,8 +118,14 @@ impl<'b> Cfg<'b> {
                 self.prepend_scopes(branch.prefixes.into_iter(), next, Some(branch.cond))
             }
             JumpArm::Sequence(seq) => {
+                // The sequence owns the prefix; the terminal jump treats it as inherited.
+                let input = match &seq.terminal {
+                    JumpArm::Direct { path, .. } => result_input(&path.result, path.operand),
+                    JumpArm::Conditional(branch) => Some(branch.cond),
+                    JumpArm::Sequence(_) => None,
+                };
                 let next = self.jump(seq.terminal);
-                let next = self.prefix(seq.prefix, seq.exits, next);
+                let next = self.prefix_with_tail(seq.prefix, seq.exits, next, input);
                 self.prepend_scopes(seq.wrappers.into_iter(), next, None)
             }
         }
