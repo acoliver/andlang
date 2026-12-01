@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 44 original prompts.
+One first-round attempt per format for each of the 45 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -50,8 +50,11 @@ in that directory records the prompt hashes and run configuration.
 | `duplicate-field-in-struct-update` | [source](2026-12-01-duplicate-field-smoke/candidate.and) | [source](2026-12-01-duplicate-field-smoke/candidate.and) | Pass | Pass |
 | `total-order-derive-on-float-enum` | [source](2026-12-01-float-derive-smoke/candidate.json) | [source](2026-12-01-float-derive-smoke/candidate.json) | Pass | Pass |
 | `wrong-box-constructor-element-type` | [source](2026-12-01-box-type-smoke/candidate.and) | [source](2026-12-01-box-type-smoke/candidate.and) | Pass | Pass |
+| `shared-box-payload-update` | [source](2026-12-01-box-payload-smoke/json.and) | [source](2026-12-01-box-payload-smoke/short.and) | Fail | Not run |
 
-Each format passed `andlang check` on **44/44** and behavior on **41/44**.
+Each format passed `andlang check` on **44/45**, and **41/45** cases passed
+both compiler and behavior checks. Neither Box payload candidate compiled,
+so behavior execution was skipped for that case.
 Both arms failed the underspecified refill and exit-status cases, as well
 as the [deferred interpolation case](2026-12-01-expect-interp-smoke/README.md),
 where removing the format specifier changed evaluation timing. These smoke
