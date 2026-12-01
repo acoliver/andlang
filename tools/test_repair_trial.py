@@ -1221,6 +1221,23 @@ class FrozenTrialTests(unittest.TestCase):
                 self.write_trial()
                 self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]), message)
 
+    def test_summary_copies_recorded_provenance_from_the_frozen_trial(self):
+        provenance = {
+            "corpus_revision": "a" * 40,
+            "compiler_sha256": digest(self.compiler),
+            "settings": {
+                "provider": "test", "model": "fixture", "revision": "synthetic",
+                "sampling": {"temperature": 0},
+            },
+        }
+        self.record.update(provenance)
+        self.write_trial()
+        self.write_outcomes("json", (1, None))
+        self.write_outcomes("short", (2, 3))
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["recorded_trial_provenance"], provenance)
+
     def test_summary_rejects_outcomes_from_another_trial(self):
         self.record["settings"] = {
             "provider": "test", "model": "fixture", "revision": "new-model", "sampling": {"temperature": 0},

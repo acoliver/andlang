@@ -343,6 +343,13 @@ def main():
             summary["excluded_seed_error_counts"] = dict(sorted(Counter(codes[case] for case in excluded).items()))
     if args.trial is not None:
         summary["trial_sha256"] = trial_hash
+        provenance = {
+            field: trial[field]
+            for field in ("corpus_revision", "compiler_sha256", "settings")
+            if field in trial
+        }
+        if provenance:
+            summary["recorded_trial_provenance"] = provenance
     else:
         summary["manifest_sha256"] = manifest_hash
     print(json.dumps(summary, indent=2))

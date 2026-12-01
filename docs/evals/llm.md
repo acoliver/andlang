@@ -308,7 +308,11 @@ uses the frozen seed codes (or the current manifest without `--trial`),
 not errors produced by model repairs. When present, frozen seed codes
 must agree with the archived prompt diagnostics. Older archives without
 codes omit all seed-code breakdowns.
-The summary does not execute candidates or verify which prompts a model saw.
+Frozen summaries copy the recorded corpus revision, compiler digest, and
+non-secret model settings when available into `recorded_trial_provenance`.
+This is metadata from the archive, not verification of the model settings
+used at runtime. The summary does not execute candidates or verify which
+prompts a model saw.
 
 ## Targets
 
