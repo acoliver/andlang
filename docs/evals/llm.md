@@ -62,7 +62,7 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records thirty-one single-edit seeds
+The [pilot manifest](repair-pilot.json) records thirty-two single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 an empty inclusive range pattern, an incomplete variant pattern, a float
 literal in an integer pattern, a read of a moved field, and a mutation
@@ -83,7 +83,8 @@ The missing struct field case checks inherited values and evaluation order.
 A missing `mut` argument marker case checks mutation through a returned
 reference to the caller’s array field. A missing comparison bound case
 checks generic ordering and display for three types. An enum cast case
-distinguishes wrapping an enum tag from widening it.
+distinguishes wrapping an enum tag from widening it. A labeled break case
+checks that repairing an invalid break value preserves the outer-loop exit.
 The borrow conflict cases also pin JSON capture spans and, when available,
 later-read spans. They cover reverse `defer` registration order, a `split`
 input borrowed during separator evaluation, and an outgoing match result

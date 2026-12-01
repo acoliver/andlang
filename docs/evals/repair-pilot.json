@@ -334,5 +334,15 @@
     "error": {"code": "E0811", "span": {"start": 597, "end": 600, "line": 22, "column": 9}},
     "stdout": "-1 negative\n0 zero\n5 digit\n25 tens\n50 tens\n75 tens\n100 limit\n101 big\n102 big\norigin\naxis\naxis\nfirst\nleft\nfourth\nnum zero\nnum digit\nnum\nadditive\nstrong op\nop\n(\n)\nend\nboth one none\nwrap on 5\n1 2\n",
     "exit": 0
+  },
+  {
+    "id": "value-on-labeled-for-break",
+    "requirement": "After printing the first factor pair whose product is 42, exit both search loops immediately. Preserve the later loop examples and their output.",
+    "source": "tests/run/loop/labels.and",
+    "original": "break outer\n",
+    "seed": "break outer 1\n",
+    "error": {"code": "E0441", "span": {"start": 225, "end": 238, "line": 9, "column": 17}},
+    "stdout": "6 * 7 = 42\n00 10 11 20 21 22 30 31 32 33 \n24\n3\n",
+    "exit": 0
   }
 ]
