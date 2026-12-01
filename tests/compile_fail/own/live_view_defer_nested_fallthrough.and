@@ -1,7 +1,7 @@
 // spec: own.excl, expr.block, expr.loop, stmt.defer
 // since: v0.07
-// expect-error: E0601 at 18:22
-// expect-error: E0601 at 30:22
+// expect-error: E0601 at 19:18
+// expect-error: E0601 at 35:22
 // no-other-diagnostics
 fn grow(mut text: String) { text.push_str("!"); }
 
@@ -15,7 +15,12 @@ fn after_block() {
         }
         println(view)
     }
-    defer { grow(mut text); }
+    defer {
+        grow(mut text)
+        {
+            println("finishing first defer")
+        }
+    }
 }
 
 fn after_untracked_loop(flag: bool) {

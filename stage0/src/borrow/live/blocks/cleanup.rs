@@ -20,18 +20,19 @@ impl Analyzer<'_> {
     fn record_cleanup_successor(&mut self, block: &Block, successor: Option<&Block>) {
         let Some(successor) = successor else { return };
         // Do not attach a successor read if this defer could bypass it.
-        if !self.cleanup_inputs(block).all(|input| {
-            input.is_some_and(|expr| test_falls_through(expr) || self.linear_local_reads(expr).is_some())
-        }) {
+        if !self.cleanup_block_falls_through(block) {
             return;
         }
-        let uses = self.cleanup_entry_uses(successor);
+        let mut uses = Vec::new();
+        self.collect_cleanup_entry_uses(successor, &mut uses);
         self.record_prefix_uses(uses);
     }
 
-    fn cleanup_entry_uses(&self, block: &Block) -> Vec<(LiveSet, Span)> {
-        let mut uses = Vec::new();
-        for expr in self.cleanup_inputs(block).map_while(|expr| expr) {
+    // Returns whether the whole block was traversed, so callers can continue
+    // past a nested block without walking its inputs again.
+    fn collect_cleanup_entry_uses(&self, block: &Block, uses: &mut Vec<(LiveSet, Span)>) -> bool {
+        for input in self.cleanup_inputs(block) {
+            let Some(expr) = input else { return false };
             if let Some(reads) = self.linear_local_reads(expr) {
                 uses.push((reads, expr.loc.span));
                 continue;
@@ -39,15 +40,14 @@ impl Analyzer<'_> {
             // Only the input before selection or the first iteration is guaranteed.
             let selector = match &expr.kind {
                 ExprKind::Block(nested) => {
-                    uses.extend(self.cleanup_entry_uses(nested));
-                    if self.cleanup_block_falls_through(nested) {
+                    if self.collect_cleanup_entry_uses(nested, uses) {
                         continue;
                     }
-                    break;
+                    return false;
                 }
                 ExprKind::For { start, end, .. } => {
                     uses.extend(self.linear_prefix_uses([start.as_ref(), end.as_ref()].into_iter()));
-                    break;
+                    return false;
                 }
                 ExprKind::ForEach { src, .. } => match src {
                     IterSrc::Chars(text)
@@ -56,27 +56,27 @@ impl Analyzer<'_> {
                     | IterSrc::Lines(text) => text,
                     IterSrc::Split(text, sep) => {
                         uses.extend(self.linear_prefix_uses([text.as_ref(), sep.as_ref()].into_iter()));
-                        break;
+                        return false;
                     }
                     IterSrc::Elems(place, _, source) => {
                         uses.extend(self.element_input_uses(place, *source));
-                        break;
+                        return false;
                     }
                 },
                 ExprKind::If(cond, ..)
                 | ExprKind::Match { scrutinee: cond, .. }
                 | ExprKind::While(_, cond, _) => cond,
                 ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
-                _ => break,
+                _ => return false,
             };
             let selector = first_test_operand(selector);
             uses.extend(self.linear_local_reads(selector).map(|reads| (reads, selector.loc.span)));
             if test_falls_through(expr) {
                 continue;
             }
-            break;
+            return false;
         }
-        uses
+        true
     }
 
     fn cleanup_block_falls_through(&self, block: &Block) -> bool {
