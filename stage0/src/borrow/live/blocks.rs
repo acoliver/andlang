@@ -137,11 +137,11 @@ impl Analyzer<'_> {
         let tail = body.tail.as_deref();
         if self.scoped(body.ty) && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_))) {
             if let Some(sequence) = self.borrowed_sequence(body, &[]) {
-                self.scan_borrowed_sequence(sequence, live);
+                self.scan_jump_result(JumpResult::BorrowedSequence(Box::new(sequence)), &[], live);
                 return;
             }
             if let Some(plan) = self.forwarded_result(body, &[]) {
-                self.scan_forwarded_result(plan, live);
+                self.scan_jump_result(JumpResult::Forwarded(plan), &[], live);
                 return;
             }
         }
@@ -181,13 +181,6 @@ impl Analyzer<'_> {
             }
         };
         Some(ForwardedResult { scopes, prefixes, result })
-    }
-
-    fn scan_forwarded_result(&mut self, plan: ForwardedResult<'_>, live: &mut LiveSet) {
-        self.scan_result_and_cleanup(plan.result, plan.scopes, live);
-        for prefix in plan.prefixes.into_iter().rev() {
-            self.scan_exit_sequence(prefix.stmts, prefix.exits, live);
-        }
     }
 
     // Scan cleanup independently on each edge before joining at the test.
@@ -487,16 +480,6 @@ impl Analyzer<'_> {
         Some(BorrowedSequence { scopes, wrappers, prefix, tail, terminal, exits })
     }
 
-    fn scan_borrowed_sequence(&mut self, sequence: BorrowedSequence<'_>, live: &mut LiveSet) {
-        let BorrowedSequence { scopes, wrappers, prefix, tail, terminal, exits } = sequence;
-        let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
-        self.scan_cleanup_edges(&exit, terminal.cond, terminal.then_arm, terminal.else_arm, &scopes, live);
-        self.scan_exit_sequence(prefix, exits, live);
-        for wrapper in wrappers.into_iter().rev() {
-            self.scan_exit_sequence(wrapper.stmts, wrapper.exits, live);
-        }
-    }
-
     fn scan_cleanup_arm(
         &mut self,
         arm: CleanupArm<'_>,
@@ -507,8 +490,12 @@ impl Analyzer<'_> {
         let scopes = || inherited.iter().copied().chain(std::iter::once(exit.prefix));
         match arm {
             CleanupArm::Jump(arm) => self.scan_jump_arm(arm, live),
-            CleanupArm::BorrowedSequence(sequence) => self.scan_borrowed_sequence(*sequence, live),
-            CleanupArm::ForwardedResult(plan) => self.scan_forwarded_result(plan, live),
+            CleanupArm::BorrowedSequence(sequence) => {
+                self.scan_jump_result(JumpResult::BorrowedSequence(sequence), &[], live)
+            }
+            CleanupArm::ForwardedResult(plan) => {
+                self.scan_jump_result(JumpResult::Forwarded(plan), &[], live)
+            }
             CleanupArm::ConditionalResult { prefix, result } => {
                 let mut scopes: Vec<_> = scopes().collect();
                 scopes.push(prefix);
