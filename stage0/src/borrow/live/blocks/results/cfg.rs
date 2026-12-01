@@ -398,9 +398,8 @@ impl Analyzer<'_> {
                 (cfg.lower_result(result, &[stmts], dest), witness)
             }
             StatementEnd::Result { jump: None, operand } => {
-                if !operand.is_none_or(normal) {
-                    return None;
-                }
+                // The result planner separates supported nested exits from
+                // fallthrough and rejects operands it cannot lower.
                 let result = self.jump_result(operand, &[stmts])?;
                 let witness = result_input(&result, operand);
                 (cfg.lower_result(result, &[stmts], dest), witness)
