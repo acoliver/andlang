@@ -21,6 +21,12 @@ OTHER_HEADERS = {b"spec", b"since", b"profile", b"args", b"expect-error", b"expe
 
 
 def load_unambiguous_json(data):
+    if isinstance(data, (bytes, bytearray)):
+        try:
+            data = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("JSON input must be UTF-8") from exc
+
     def unique_object(pairs):
         result = {}
         for key, value in pairs:

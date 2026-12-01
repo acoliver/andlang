@@ -43,6 +43,14 @@ class OracleRedactionTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_manifest_requires_utf8(self):
+        text = '[{"id":"fixture","requirement":"Preserve café"}]'
+        self.assertEqual(pilot.load_cases(text.encode("utf-8")), json.loads(text))
+        for encoding in ("utf-16", "utf-32"):
+            with self.subTest(encoding=encoding):
+                with self.assertRaisesRegex(ValueError, "JSON input must be UTF-8"):
+                    pilot.load_cases(text.encode(encoding))
+
     def test_rejects_ambiguous_case_definitions(self):
         for data, message in (
             (b'[{"id":"same"},{"id":"same"}]', "duplicate repair case ID"),
