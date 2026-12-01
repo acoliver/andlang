@@ -186,5 +186,22 @@
     "error": {"code": "E0612", "span": {"start": 130, "end": 138, "line": 5, "column": 5}},
     "stdout": "7 20\n",
     "exit": 0
+  },
+  {
+    "id": "assignment-before-projected-view-use",
+    "requirement": "Store 1 in the first slot and add the old text length to the second slot before replacing the text. Print both slots and the new text.",
+    "source": "tests/run/ref/view_before_assignment.and",
+    "original": "    sizes[0] = 1\n    sizes[1] += view.len()\n    text = String.from(\"world!\")",
+    "seed": "    text = String.from(\"world!\")\n    sizes[0] = 1\n    sizes[1] += view.len()",
+    "error": {"code": "E0603", "span": {"start": 196, "end": 217, "line": 8, "column": 12}},
+    "borrow": {
+      "rule": "own.excl",
+      "operation": "assign",
+      "binding": "view",
+      "creation": {"start": 171, "end": 184, "line": 7, "column": 18},
+      "later_use": {"start": 251, "end": 261, "line": 10, "column": 17}
+    },
+    "stdout": "1 5 world!\n",
+    "exit": 0
   }
 ]
