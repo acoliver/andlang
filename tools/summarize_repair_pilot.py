@@ -225,6 +225,18 @@ def summarize(structured, short, codes=None):
             }
         rounds.append(row)
     summary = {"cases": len(structured), "rounds": rounds}
+    first_pass = {"json_earlier": [], "short_earlier": [], "same_round": []}
+    for case in sorted(structured):
+        json_round, short_round = structured[case], short[case]
+        if json_round is None or short_round is None:
+            continue
+        if json_round < short_round:
+            first_pass["json_earlier"].append(case)
+        elif short_round < json_round:
+            first_pass["short_earlier"].append(case)
+        else:
+            first_pass["same_round"].append(case)
+    summary["first_pass_comparison"] = first_pass
     if seed_counts is not None:
         summary["seed_error_counts"] = seed_counts
     return summary

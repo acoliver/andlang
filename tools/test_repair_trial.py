@@ -513,6 +513,19 @@ class FrozenTrialTests(unittest.TestCase):
         )
         self.assertEqual(summary["rounds"][2]["short_only"], [self.case_ids[1]])
 
+    def test_summary_compares_first_passing_round_only_for_joint_successes(self):
+        for json_rounds, short_rounds, expected in (
+            ((1, None), (2, 3), {"json_earlier": [self.case_ids[0]], "short_earlier": [], "same_round": []}),
+            ((1, None), (1, 2), {"json_earlier": [], "short_earlier": [], "same_round": [self.case_ids[0]]}),
+            ((2, None), (1, None), {"json_earlier": [], "short_earlier": [self.case_ids[0]], "same_round": []}),
+        ):
+            with self.subTest(json_rounds=json_rounds, short_rounds=short_rounds):
+                self.write_outcomes("json", json_rounds)
+                self.write_outcomes("short", short_rounds)
+                result = self.summarize()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["first_pass_comparison"], expected)
+
     def test_summary_counts_frozen_seed_errors(self):
         self.record["seed_error_codes"] = dict.fromkeys(self.case_ids, "E0601")
         self.write_trial()

@@ -277,9 +277,12 @@ Duplicate JSON keys in an outcome row or its header are rejected.
 The summary reports cumulative success counts by round. `json_only` and
 `short_only` list cases that passed in just one arm; `both_passed` and
 `neither_passed` count cases that passed in both or neither. Paired
-exclusions are outside these counts. `seed_error_counts` gives the denominator
-for each initial error code. Each round's `passed_by_seed_error` gives cumulative passes for both
-arms within those groups, including groups with zero passes.
+exclusions are outside these counts. For cases that pass in both arms,
+`first_pass_comparison` lists which arm passed in an earlier round or
+whether both passed in the same round. `seed_error_counts` gives the
+denominator for each initial error code. Each round's `passed_by_seed_error`
+gives cumulative passes for both arms within those groups, including groups
+with zero passes.
 `paired_by_seed_error` breaks each group down into both, neither, JSON-only,
 and short-only passes by round. The grouping
 uses the frozen seed codes (or the current manifest without `--trial`),
