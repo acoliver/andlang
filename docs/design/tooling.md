@@ -83,10 +83,11 @@ input could jump or loop before reaching the operation. It does not
 identify a last use inside a callee or a subsequent read of the
 assembled aggregate. For a directly captured temporary slice, `creation`
 marks the source capture and `later_use` marks the operation that still
-needs the backing storage after
-evaluating an index, bound, or other operand. Both can point to the same
-expression when a string slice captures its buffer before evaluating its
-own bounds. For iterator-source conflicts, including split preparation,
+needs the backing storage after evaluating an index, bound, or other
+operand. The consumer span is omitted if evaluation could jump or loop
+before reaching it. Both spans can point to the same expression when a
+string slice captures its buffer before evaluating its own bounds.
+For iterator-source conflicts, including split preparation,
 `later_use` marks the enclosing loop whose iteration needs the storage;
 it does not mark a particular iteration. `creation` is also available
 when a string iterator directly captures its source view, or when split

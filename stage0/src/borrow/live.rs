@@ -25,9 +25,9 @@ enum LiveUse {
     CleanupResult { slot: usize, owner: LocalId, creation: Span },
     FormattedView { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
     AggregateMember { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
-    StringSlice { slot: usize, owner: LocalId, creation: Span, later_use: Span },
-    IndexedSlice { slot: usize, owner: LocalId, creation: Span, later_use: Span },
-    ArraySubview { slot: usize, owner: LocalId, creation: Span, later_use: Span },
+    StringSlice { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
+    IndexedSlice { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
+    ArraySubview { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
 }
 
 type LiveSet = BTreeSet<LiveUse>;
@@ -374,7 +374,7 @@ impl Analyzer<'_> {
                 slot: self.capture_slots,
                 owner,
                 creation: source.loc.span,
-                later_use: e.loc.span,
+                later_use: self.consumer_witness(e),
             };
             self.capture_slots += 1;
             live.insert(usage);
@@ -384,6 +384,10 @@ impl Analyzer<'_> {
         } else {
             self.scan_linear_result(e, live);
         }
+    }
+
+    fn consumer_witness(&self, consumer: &Expr) -> Option<Span> {
+        (self.report && blocks::witness_falls_through(consumer)).then_some(consumer.loc.span)
     }
 
     fn with_pending_view_use(&mut self, id: LocalId, span: Option<Span>, scan: impl FnOnce(&mut Self)) {
@@ -436,7 +440,7 @@ impl Analyzer<'_> {
                 // The source view has captured its pointer before the subview bounds.
                 let slot = self.capture_slots;
                 let creation = source.loc.span;
-                let later_use = view.loc.span;
+                let later_use = self.consumer_witness(view);
                 let usage = if view.ty == Ty::Str {
                     LiveUse::StringSlice { slot, owner, creation, later_use }
                 } else {
@@ -479,7 +483,7 @@ impl Analyzer<'_> {
             slot: self.capture_slots,
             owner,
             creation: view.loc.span,
-            later_use: view.loc.span,
+            later_use: self.consumer_witness(view),
         };
         self.capture_slots += 1;
         live.insert(usage);

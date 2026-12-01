@@ -119,11 +119,11 @@ impl Analyzer<'_> {
             later_use: match use_ {
                 LiveUse::Argument { later_use, .. }
                 | LiveUse::FormattedView { later_use, .. }
-                | LiveUse::AggregateMember { later_use, .. } => later_use,
-                LiveUse::StringSlice { later_use, .. }
+                | LiveUse::AggregateMember { later_use, .. }
+                | LiveUse::StringSlice { later_use, .. }
                 | LiveUse::IndexedSlice { later_use, .. }
-                | LiveUse::ArraySubview { later_use, .. }
-                | LiveUse::SplitText { later_use, .. } => Some(later_use),
+                | LiveUse::ArraySubview { later_use, .. } => later_use,
+                LiveUse::SplitText { later_use, .. } => Some(later_use),
                 LiveUse::Iterator(_) => iterator.map(|target| target.span),
                 LiveUse::Local(id) => {
                     self.pending_view_uses.iter().rev().find_map(|&(view, span)| (view == id).then_some(span))

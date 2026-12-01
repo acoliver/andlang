@@ -956,3 +956,20 @@ fn json_preserves_direct_capture_locations_without_unreachable_consumers() {
         assert!(line.contains(&creation) && !line.contains(r#""later_use":"#), "{line}");
     }
 }
+
+#[test]
+fn json_omits_direct_slice_consumers_when_an_operand_can_loop() {
+    let path = "tests/compile_fail/own/live_view_direct_slice_loop.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    let expected = [("the indexed slice", 274, 287, 10), ("the string slice", 462, 532, 20)];
+    for (line, (label, start, end, row)) in lines.into_iter().zip(expected) {
+        let creation =
+            format!(r#""creation":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":18}}"#);
+        assert!(line.contains(r#""code":"E0601"#) && line.contains(label), "{line}");
+        assert!(line.contains(&creation) && !line.contains(r#""later_use":"#), "{line}");
+    }
+}
