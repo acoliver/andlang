@@ -224,6 +224,8 @@ def run_behavior(compiler, oracle, directory):
 
     if executable.is_symlink() or not executable.is_file():
         raise BehaviorBuildError("behavior build did not produce a regular executable file")
+    if not os.access(executable, os.X_OK):
+        raise BehaviorBuildError("behavior build output is not executable")
 
     def verify_execution_source():
         if not matches_staged_source(program, source):

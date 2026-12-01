@@ -1152,7 +1152,9 @@ class FrozenTrialTests(unittest.TestCase):
 
 
 def mock_behavior_build(_compiler, directory, *_):
-    (directory / "candidate-bin").write_bytes(b"fixture executable")
+    executable = directory / "candidate-bin"
+    executable.write_bytes(b"fixture executable")
+    executable.chmod(0o700)
     return subprocess.CompletedProcess([], 0)
 
 
@@ -1173,6 +1175,23 @@ class BehaviorStderrTests(unittest.TestCase):
                         pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
                     build.assert_not_called()
                     run.assert_not_called()
+
+    def test_successful_build_with_nonexecutable_output_is_not_launched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / pilot.PROGRAM_NAME).write_bytes(b"fixture")
+
+            def build(*_):
+                executable = directory / "candidate-bin"
+                executable.write_bytes(b"fixture executable")
+                executable.chmod(0o600)
+                return subprocess.CompletedProcess([], 0)
+
+            with (patch.object(pilot, "run_program", side_effect=build),
+                  patch.object(pilot.subprocess, "run") as run):
+                with self.assertRaisesRegex(pilot.BehaviorBuildError, "build output is not executable"):
+                    pilot.check_behavior("fixture-compiler", {"exit": 0, "stdout": ""}, directory)
+                run.assert_not_called()
 
     def test_successful_build_must_produce_a_regular_executable(self):
         for artifact in ("missing", "symlink", "directory"):
