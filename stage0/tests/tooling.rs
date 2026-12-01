@@ -660,3 +660,26 @@ fn json_locates_reads_in_pattern_test_inputs_and_after_the_test() {
     }
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_locates_reads_in_terminator_operands() {
+    let cases = [
+        ("live_view_terminator_input", 2, [(321, 331, 12, 12), (461, 479, 19, 22)].as_slice()),
+        ("live_view_unconditional_loop", 3, [(299, 309, 10, 38)].as_slice()),
+    ];
+    for (fixture, count, spans) in cases {
+        let path = format!("tests/compile_fail/own/{fixture}.and");
+        let out = cli(&["check", "--format=json", &path]);
+        assert_eq!(out.status.code(), Some(1));
+        let text = std::str::from_utf8(&out.stderr).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), count, "{text}");
+        for (line, (start, end, row, column)) in lines.iter().zip(spans) {
+            let later_use = format!(
+                r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+            );
+            assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
+        }
+        assert!(lines[spans.len()..].iter().all(|line| !line.contains(r#""later_use":"#)), "{text}");
+    }
+}

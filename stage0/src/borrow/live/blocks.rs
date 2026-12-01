@@ -673,6 +673,7 @@ impl Analyzer<'_> {
             ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
             ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
             ExprKind::Match { scrutinee, .. } => scrutinee,
+            ExprKind::Return(Some(value)) | ExprKind::Break(_, Some(value)) | ExprKind::Exit(value) => value,
             ExprKind::For { start, end, .. } => {
                 self.record_ordered_input_uses(start, end);
                 return;
