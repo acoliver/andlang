@@ -17,6 +17,24 @@ BEHAVIOR_DIRECTIVE = re.compile(
 )
 
 
+def run_program(compiler, directory, *args):
+    return subprocess.run(
+        [compiler, *args, PROGRAM_NAME],
+        cwd=directory,
+        env={**os.environ, "ANDLANG_CACHE_DIR": str(directory / "cache")},
+        capture_output=True,
+        timeout=30,
+    )
+
+
+def check_behavior(compiler, case, directory):
+    result = run_program(compiler, directory, "run")
+    expected = (case["exit"], case["stdout"].encode("utf-8"), b"")
+    actual = (result.returncode, result.stdout, result.stderr)
+    if actual != expected:
+        raise ValueError(f"expected behavior {expected!r}, got {actual!r}")
+
+
 def verify_case(compiler, case, directory):
     directory.mkdir()
     source = (ROOT / case["source"]).read_bytes()
@@ -26,30 +44,17 @@ def verify_case(compiler, case, directory):
         raise ValueError("seed must replace exactly one occurrence with different bytes")
     program = directory / PROGRAM_NAME
 
-    def run(*args):
-        return subprocess.run(
-            [compiler, *args, PROGRAM_NAME],
-            cwd=directory,
-            env={**os.environ, "ANDLANG_CACHE_DIR": str(directory / "cache")},
-            capture_output=True,
-            timeout=30,
-        )
-
     program.write_bytes(source)
-    checked = run("check", "--format=json")
+    checked = run_program(compiler, directory, "check", "--format=json")
     if checked.returncode != 0:
         raise ValueError(f"known-good check failed: {checked.stderr!r}")
-    result = run("run")
-    expected = (case["exit"], case["stdout"].encode("utf-8"), b"")
-    actual = (result.returncode, result.stdout, result.stderr)
-    if actual != expected:
-        raise ValueError(f"known-good behavior: expected {expected!r}, got {actual!r}")
+    check_behavior(compiler, case, directory)
 
     seeded_source = source.replace(original, seed, 1)
     # Hide the test oracle without invalidating the pinned diagnostic offsets.
     seeded_source = BEHAVIOR_DIRECTIVE.sub(lambda m: b" " * len(m[0]), seeded_source)
     program.write_bytes(seeded_source)
-    broken = run("check", "--format=json")
+    broken = run_program(compiler, directory, "check", "--format=json")
     if broken.returncode != 1:
         raise ValueError(f"seed check exited {broken.returncode}, expected 1")
     diagnostics = [json.loads(line) for line in broken.stderr.splitlines()]
@@ -68,7 +73,7 @@ def verify_case(compiler, case, directory):
         if actual_value != expected_value:
             raise ValueError(f"borrow {key}: expected {expected_value!r}, got {actual_value!r}")
 
-    short = run("check", "--error-format=short")
+    short = run_program(compiler, directory, "check", "--error-format=short")
     span = expected_error["span"]
     prefix = f"{PROGRAM_NAME}:{span['line']}:{span['column']}: error[{expected_error['code']}]: "
     # Allow warning lines, as in the JSON check, but require exactly one error.

@@ -96,6 +96,20 @@ temporary directory names do not enter the inputs. Expected-output and
 exit-status comments are blanked without moving diagnostic offsets, and
 the export excludes the seed edits and expected behavior.
 
+To score a reviewed candidate against the same stdout, stderr, and exit
+status checks used by preflight, run:
+
+```sh
+python3 tools/score_repair_pilot.py --stage0 target/debug/andlang \
+  nonexhaustive-range-match candidate.and
+```
+
+The scorer returns 0 only if the candidate passes both `check` and the
+behavior check, 1 for a failed check or behavior mismatch, and 2 for a
+usage error, I/O error, or timeout. It executes the candidate locally:
+the temporary directory separates build artifacts but is not a sandbox.
+Only use this command with trusted, reviewed source.
+
 ## Targets
 
 | Milestone | Target |
