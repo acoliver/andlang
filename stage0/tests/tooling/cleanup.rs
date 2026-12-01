@@ -164,15 +164,17 @@ fn json_locates_deferred_string_iterator_inputs_in_evaluation_order() {
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(lines.len(), 4, "{text}");
     for (line, (start, end, row, column)) in
-        lines.iter().zip([(336, 340, 12, 22), (518, 522, 19, 25), (710, 714, 26, 37)])
+        lines.iter().zip([(380, 384, 13, 22), (565, 569, 20, 28), (768, 772, 27, 45)])
     {
         let later_use = format!(
             r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
         );
         assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
     }
+    assert!(lines[3].contains(r#""binding":"view""#), "{}", lines[3]);
+    assert!(!lines[3].contains(r#""later_use":"#), "{}", lines[3]);
 }
 
 #[test]

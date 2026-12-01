@@ -1,8 +1,9 @@
-// spec: own.excl, stmt.defer, expr.loop
+// spec: own.excl, stmt.defer, expr.loop, expr.block
 // since: v0.07
-// expect-error: E0601 at 13:22
-// expect-error: E0601 at 20:22
-// expect-error: E0601 at 27:22
+// expect-error: E0601 at 14:22
+// expect-error: E0601 at 21:22
+// expect-error: E0601 at 28:22
+// expect-error: E0601 at 40:22
 // no-other-diagnostics
 fn grow(mut text: String) { text.push_str("!"); }
 
@@ -16,14 +17,26 @@ fn bytes_source() {
 fn both_split_inputs() {
     var text = String.from("a,b")
     const view = text.as_str()
-    defer { for part in view.split(view) { println(part); } }
+    defer { for part in ({ view }).split(view) { println(part); } }
     defer { grow(mut text); }
 }
 
 fn separator_only() {
     var text = String.from(",")
     const view = text.as_str()
-    defer { for part in "a,b".split(view) { println(part); } }
+    defer { for part in ({ "a,b" }).split({ view }) { println(part); } }
+    defer { grow(mut text); }
+}
+
+fn separator_after_untracked_loop(flag: bool) {
+    var text = String.from(",")
+    const view = text.as_str()
+    defer {
+        for part in ({
+            while flag { println("waiting"); }
+            "a,b"
+        }).split(view) { println(part); }
+    }
     defer { grow(mut text); }
 }
 
