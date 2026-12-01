@@ -240,6 +240,35 @@ class FrozenTrialTests(unittest.TestCase):
         self.write_excluded_outcome("json", " ")
         self.assert_tooling_error(self.summarize(), b"excluded_reason must be a nonempty string")
 
+    def write_attempts(self, arm, first, second):
+        write_jsonl(self.outcomes[arm], [
+            {"trial_sha256": digest(self.trial), "arm": arm},
+            {"id": self.case_ids[0], "attempts": first},
+            {"id": self.case_ids[1], "attempts": second},
+        ])
+
+    def test_summary_derives_pass_rounds_from_attempts(self):
+        self.write_attempts("json", ["failed", "passed"], ["failed"] * 3)
+        self.write_attempts("short", ["passed"], ["failed", "failed", "passed"])
+        result = self.summarize()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [(row["json_passed"], row["short_passed"]) for row in json.loads(result.stdout)["rounds"]],
+            [(0, 1), (1, 1), (1, 2)],
+        )
+
+    def test_summary_rejects_invalid_or_incomplete_attempts(self):
+        for attempts, message in [
+            (["failed"], b"must exhaust the round budget"),
+            (["passed", "failed"], b"must stop at the first pass"),
+            (["tooling-error"], b"as failed or passed"),
+            (["failed"] * 4, b"as failed or passed"),
+            ([], b"as failed or passed"),
+        ]:
+            with self.subTest(attempts=attempts):
+                self.write_attempts("json", attempts, ["passed"])
+                self.assert_tooling_error(self.summarize(), message)
+
     def test_summary_rejects_changed_prompt(self):
         self.prompts["short"].write_bytes(b"changed\n")
         self.assert_tooling_error(self.summarize(), b"does not match the frozen prompt hash")

@@ -45,6 +45,21 @@ def read_trial(path):
     return trial, hashlib.sha256(data).hexdigest()
 
 
+def first_pass_from_attempts(attempts):
+    if (
+        not isinstance(attempts, list) or not 1 <= len(attempts) <= MAX_ROUNDS
+        or any(result not in ("failed", "passed") for result in attempts)
+    ):
+        raise ValueError(f"attempts must list 1 to {MAX_ROUNDS} results as failed or passed")
+    if "passed" in attempts[:-1]:
+        raise ValueError("attempts must stop at the first pass")
+    if attempts[-1] == "passed":
+        return len(attempts)
+    if len(attempts) != MAX_ROUNDS:
+        raise ValueError("attempts without a pass must exhaust the round budget")
+    return None
+
+
 def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
     outcomes = {}
     excluded = {}
@@ -62,8 +77,10 @@ def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
             row = json.loads(line)
         except ValueError as exc:
             raise ValueError(f"{path}:{line_no}: {exc}") from exc
-        if not isinstance(row, dict) or row.keys() not in ({"id", "first_pass_round"}, {"id", "excluded_reason"}):
-            raise ValueError(f"{path}:{line_no}: expected id and either first_pass_round or excluded_reason")
+        if not isinstance(row, dict) or row.keys() not in (
+            {"id", "first_pass_round"}, {"id", "attempts"}, {"id", "excluded_reason"},
+        ):
+            raise ValueError(f"{path}:{line_no}: expected id and one of first_pass_round, attempts, or excluded_reason")
         case_id = row["id"]
         if not isinstance(case_id, str) or case_id not in case_ids:
             raise ValueError(f"{path}:{line_no}: unknown case ID {case_id!r}")
@@ -74,6 +91,12 @@ def read_outcomes(path, case_ids, *, trial_hash=None, arm=None):
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError(f"{path}:{line_no}: excluded_reason must be a nonempty string")
             excluded[case_id] = reason.strip()
+            continue
+        if "attempts" in row:
+            try:
+                outcomes[case_id] = first_pass_from_attempts(row["attempts"])
+            except ValueError as exc:
+                raise ValueError(f"{path}:{line_no}: {exc}") from exc
             continue
         first = row["first_pass_round"]
         if first is not None and (type(first) is not int or not 1 <= first <= MAX_ROUNDS):

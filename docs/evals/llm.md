@@ -193,6 +193,12 @@ Do not exclude a case simply because its repair failed. Excluded pairs
 appear in `excluded_cases` and do not count toward pass denominators.
 Keep the corpus revision and run settings with the outcome files.
 
+Alternatively, record the scored rounds in order, for example
+`{"id":"nonexhaustive-range-match","attempts":["failed","passed"]}`.
+The summary derives the first passing round from this list. Stop at the
+first pass, or record all three failures. A tooling error is not a scored
+round: resolve it and retry that round, or document a paired exclusion.
+
 ```sh
 python3 tools/summarize_repair_pilot.py \
   --trial trial/trial.json \
