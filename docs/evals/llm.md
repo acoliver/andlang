@@ -279,7 +279,10 @@ The summary reports cumulative success counts by round. `json_only` and
 `neither_passed` count cases that passed in both or neither. Paired
 exclusions are outside these counts. For cases that pass in both arms,
 `first_pass_comparison` lists which arm passed in an earlier round or
-whether both passed in the same round. `seed_error_counts` gives the
+whether both passed in the same round. `scored_attempts` totals the rounds
+used in each arm: through the first pass for successful cases, or the full
+budget for cases without a pass. It excludes paired exclusions and does not
+count tooling retries or measure model calls. `seed_error_counts` gives the
 denominator for each initial error code. Each round's `passed_by_seed_error`
 gives cumulative passes for both arms within those groups, including groups
 with zero passes.

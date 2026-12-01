@@ -237,6 +237,10 @@ def summarize(structured, short, codes=None):
         else:
             first_pass["same_round"].append(case)
     summary["first_pass_comparison"] = first_pass
+    summary["scored_attempts"] = {
+        arm: sum(first if first is not None else MAX_ROUNDS for first in outcomes.values())
+        for arm, outcomes in (("json", structured), ("short", short))
+    }
     if seed_counts is not None:
         summary["seed_error_counts"] = seed_counts
     return summary

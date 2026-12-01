@@ -499,6 +499,7 @@ class FrozenTrialTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads(result.stdout)
         self.assertEqual(summary["cases"], 2)
+        self.assertEqual(summary["scored_attempts"], {"json": 4, "short": 5})
         self.assertNotIn("seed_error_counts", summary)
         self.assertTrue(all("passed_by_seed_error" not in row for row in summary["rounds"]))
         self.assertTrue(all("paired_by_seed_error" not in row for row in summary["rounds"]))
@@ -596,6 +597,7 @@ class FrozenTrialTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads(result.stdout)
         self.assertEqual(summary["cases"], 1)
+        self.assertEqual(summary["scored_attempts"], {"json": 1, "short": 1})
         self.assertEqual(summary["excluded_cases"], {self.case_ids[1]: "backend unavailable"})
         self.assertEqual(summary["seed_error_counts"], {"E0305": 1})
         for row in summary["rounds"]:
