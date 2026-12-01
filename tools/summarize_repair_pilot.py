@@ -219,6 +219,8 @@ def summarize(structured, short, codes=None):
     seed_counts = dict(sorted(Counter(codes.values()).items())) if codes is not None else None
     rounds = []
     for round_no in range(1, MAX_ROUNDS + 1):
+        previous_json = rounds[-1]["json_passed"] if rounds else 0
+        previous_short = rounds[-1]["short_passed"] if rounds else 0
         json_pass = {case for case, first in structured.items() if first is not None and first <= round_no}
         short_pass = {case for case, first in short.items() if first is not None and first <= round_no}
         paired = {
@@ -230,9 +232,10 @@ def summarize(structured, short, codes=None):
         row = {
             "round": round_no,
             "scored_attempts": {
-                "json": len(structured) - (rounds[-1]["json_passed"] if rounds else 0),
-                "short": len(short) - (rounds[-1]["short_passed"] if rounds else 0),
+                "json": len(structured) - previous_json,
+                "short": len(short) - previous_short,
             },
+            "new_passes": {"json": len(json_pass) - previous_json, "short": len(short_pass) - previous_short},
             "json_passed": len(json_pass),
             "short_passed": len(short_pass),
             "both_passed": len(paired["both_passed"]),
