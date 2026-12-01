@@ -62,7 +62,7 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records forty-five single-edit seeds
+The [pilot manifest](repair-pilot.json) records forty-six single-edit seeds
 against conformance programs. Cases include a non-exhaustive range match,
 an empty inclusive range pattern, an incomplete variant pattern, a float
 literal in an integer pattern, a read of a moved field, and a mutation
@@ -99,6 +99,8 @@ but excludes 0. A loop-result case checks that a repair restores the
 computed break value rather than just making the result printable. A tuple
 projection case checks selection of the intended field, not just any valid
 index. An array-index case checks that the repair selects the last element.
+A zero-length repeat case requires preserving evaluation of the element
+expression even though the returned array is empty.
 The borrow conflict cases also pin JSON capture spans and, when available,
 later-read spans. They cover reverse `defer` registration order, a `split`
 input borrowed during separator evaluation, and an outgoing match result

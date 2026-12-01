@@ -474,5 +474,15 @@
     "error": {"code": "E0503", "span": {"start": 277, "end": 278, "line": 10, "column": 5}},
     "stdout": "15\n11 9\n",
     "exit": 0
+  },
+  {
+    "id": "nonempty-repeat-of-local-borrow",
+    "requirement": "Return an empty array of string views without returning a borrow of local storage. Keep the repeat element expression’s print side effect, which must run once even with a zero count.",
+    "source": "tests/run/array/empty_repeat_origin.and",
+    "original": "text.as_str() }; 0]",
+    "seed": "text.as_str() }; 1]",
+    "error": {"code": "E0401", "span": {"start": 218, "end": 255, "line": 7, "column": 5}},
+    "stdout": "local\n0\n",
+    "exit": 0
   }
 ]
