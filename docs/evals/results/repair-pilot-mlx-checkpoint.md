@@ -2,7 +2,7 @@
 
 This is a partial execution of the [paired repair pilot](../llm.md), not a
 baseline or a comparison result for the full corpus. All 50 case pairs passed
-preflight and were frozen; four pairs completed and eleven were excluded.
+preflight and were frozen; four pairs completed and twelve were excluded.
 
 - Corpus revision: `4485da51f91ba914ac72c803cf4516bc0c343410`
 - Frozen `trial.json` SHA-256: `25fcdcd164f1dfaaf0b8b7e789da0761f0f5f72546ee842b0a2e3007738fad91`
@@ -33,9 +33,10 @@ preflight and were frozen; four pairs completed and eleven were excluded.
 | `mutation-during-split-preparation` | Fail, not scored, not scored | Fail, not scored, not scored |
 | `mutation-during-match-result-cleanup` | Fail, fail, fail | Fail, fail, fail |
 | `return-view-of-local-copy` | Fail, fail, not scored | Fail, fail, not scored |
+| `option-propagation-in-unit-main` | Fail, not scored, not scored | Fail, not scored, not scored |
 
 Responses were reviewed before scoring, and no code was extracted from prose
-or Markdown. All 58 scored responses failed the compiler check; none reached
+or Markdown. All 60 scored responses failed the compiler check; none reached
 the behavior check. On `unknown-print-function`, the JSON arm summarized
 the language reference, while the short-text arm returned explanatory prose
 with a fenced repair. For `wrong-exit-status-type`, all six replies had
@@ -88,7 +89,11 @@ For `return-view-of-local-copy`, the round-three JSON input reached
 8,388 tokens. The context guard stopped generation before either
 third-round reply was produced, and the pair was excluded from both arms.
 
-The remaining 35 pairs are unrun, so no full-corpus summary was generated.
+For `option-propagation-in-unit-main`, the round-two JSON input reached
+8,620 tokens, exceeding the 8,192-token context limit. Neither second-round
+reply was generated or scored, so the pair was excluded from both arms.
+
+The remaining 34 pairs are unrun, so no full-corpus summary was generated.
 
 The local archive under `.llxprt/repair-trial-25fcdcd1/` holds the frozen
 prompt exports, settings, responses, feedback streams, scorer statuses, and
