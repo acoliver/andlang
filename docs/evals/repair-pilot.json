@@ -1,0 +1,29 @@
+[
+  {
+    "id": "unknown-print-function",
+    "source": "tests/run/hello.and",
+    "original": "println(",
+    "seed": "printn(",
+    "error": {"code": "E0305", "span": {"start": 90, "end": 96, "line": 5, "column": 5}},
+    "stdout": "Hello, world!\n",
+    "exit": 0
+  },
+  {
+    "id": "wrong-call-argument-type",
+    "source": "tests/run/expr/order_calls.and",
+    "original": "note(\"c\", 3)",
+    "seed": "note(\"c\", true)",
+    "error": {"code": "E0401", "span": {"start": 281, "end": 285, "line": 11, "column": 55}},
+    "stdout": "a b c 7\nb a \n",
+    "exit": 0
+  },
+  {
+    "id": "wrong-exit-status-type",
+    "source": "tests/run/expr/process_exit.and",
+    "original": "std.process.exit(3)",
+    "seed": "std.process.exit(true)",
+    "error": {"code": "E0401", "span": {"start": 429, "end": 433, "line": 12, "column": 22}},
+    "stdout": "computing\nresult 42\n",
+    "exit": 3
+  }
+]

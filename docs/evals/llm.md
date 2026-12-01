@@ -60,6 +60,22 @@ Each model is run under:
   default feedback. This is an evaluation protocol, not a model run in
   stage0 CI.
 
+### Local repair pilot
+
+The [pilot manifest](repair-pilot.json) records three single-edit seeds
+against existing conformance programs. Each case pins the initial error
+code and primary span, plus the original program’s expected stdout and
+process status. Validate the corpus before collecting model results:
+
+```sh
+cargo build
+python3 tools/check_repair_pilot.py --stage0 target/debug/andlang
+```
+
+The validator checks and runs each original, then checks its seeded variant
+in a temporary directory. Running the originals requires a working C
+compiler. This is a corpus preflight, not a repair score or a model run.
+
 ## Targets
 
 | Milestone | Target |
