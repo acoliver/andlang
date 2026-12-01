@@ -89,9 +89,11 @@ unless called with `syntax_only`. See the
 
 ## Ownership CFG pilot
 
-Match expressions used as jump operands lower arm selection, guards,
-supported exits, and result plans (including nested conditionals and
-borrowed sequences) to an acyclic graph for backward borrow liveness.
+Supported jump operands with structured result plans lower to an acyclic
+graph for backward borrow liveness. This includes match arm selection,
+guards, nested conditionals, borrowed sequences, and forwarded results.
+Straight-line result evaluation and cleanup still use the direct
+transfer without building a graph.
 A carried result is used beyond the cleanup nodes; a fresh borrow stops
 being live when the analysis crosses its capture. Return and loop-exit
 nodes seed their own continuation facts. Individual expression and block

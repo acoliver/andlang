@@ -28,15 +28,8 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) {
         match result {
-            JumpResult::Exit(arm) => self.scan_jump_arm(*arm, live),
-            JumpResult::BorrowedSequence(plan) => self.scan_borrowed_sequence(*plan, live),
             JumpResult::Parts(parts) => self.scan_result_and_cleanup(parts, scopes.iter().copied(), live),
-            JumpResult::Forwarded(plan) => self.scan_forwarded_result(plan, live),
-            JumpResult::Match { scrutinee, arms } => self.scan_match_cfg(scrutinee, arms, scopes, live),
-            JumpResult::Conditional { exit, cond, arms } => {
-                let [then_arm, else_arm] = *arms;
-                self.scan_cleanup_edges(&exit, cond, then_arm, else_arm, scopes, live);
-            }
+            result => self.scan_result_cfg(result, scopes, live),
         }
     }
 

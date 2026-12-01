@@ -1,4 +1,4 @@
-//! Acyclic ownership CFG for match operands. Loop destinations enter as
+//! Acyclic ownership CFG for jump operands. Loop destinations enter as
 //! precomputed continuation facts; this graph does not solve loop fixed points.
 
 use super::*;
@@ -315,17 +315,16 @@ impl<'b> Cfg<'b> {
 }
 
 impl Analyzer<'_> {
-    pub(super) fn scan_match_cfg<'b>(
+    pub(super) fn scan_result_cfg<'b>(
         &mut self,
-        scrutinee: &'b Expr,
-        arms: Vec<MatchJumpArm<'b>>,
+        result: JumpResult<'b>,
         scopes: &[&'b [Stmt]],
         live: &mut LiveSet,
     ) {
         let saved = self.capture_slots;
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: saved };
         let dest = cfg.node(Op::Continuation, []);
-        let entry = cfg.lower_match(scrutinee, arms, scopes, dest);
+        let entry = cfg.lower_result(result, scopes, dest);
         self.capture_slots = cfg.next_capture;
         let mut facts: Vec<LiveSet> = Vec::with_capacity(cfg.nodes.len());
         // Every edge points to a previously emitted node. One backward
