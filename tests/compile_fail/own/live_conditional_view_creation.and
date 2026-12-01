@@ -1,0 +1,22 @@
+// spec: own.excl, types.string, expr.if
+// since: v0.07
+// expect-error: E0601 at 11:14
+// expect-error: E0601 at 18:14
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+fn shared(choose: bool) {
+    var text = String.from("hello")
+    const root = text.as_str()
+    const view = if choose { root } else { { root } }
+    grow(mut text)
+    println(view)
+}
+
+fn distinct(choose: bool) {
+    var text = String.from("hello")
+    const view = if choose { text.as_str() } else { text.as_str() }
+    grow(mut text)
+    println(view)
+}
+
+fn main() {}

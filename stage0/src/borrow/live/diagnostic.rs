@@ -8,10 +8,22 @@ impl Analyzer<'_> {
         if !self.report || self.f.locals[id].kind != LocalKind::Const {
             return;
         }
-        self.binding_captures[id] = self
-            .direct_value_borrow(value)
+        self.binding_captures[id] = self.initializer_capture(value);
+    }
+
+    fn initializer_capture(&self, value: &Expr) -> Option<(LocalId, Span)> {
+        self.direct_value_borrow(value)
             .map(|(owner, _, value, source)| (owner, source.unwrap_or(value).loc.span))
-            .or_else(|| self.copied_binding_capture(value));
+            .or_else(|| match &value.kind {
+                ExprKind::Block(block) => self.initializer_capture(block.tail.as_deref()?),
+                ExprKind::If(_, then, Some(otherwise)) => {
+                    // A single creation span is valid only if both results
+                    // trace back to the very same capture.
+                    let capture = self.initializer_capture(then.tail.as_deref()?)?;
+                    (self.initializer_capture(otherwise.tail.as_deref()?) == Some(capture)).then_some(capture)
+                }
+                _ => self.copied_binding_capture(value),
+            })
     }
 
     fn copied_binding_capture(&self, value: &Expr) -> Option<(LocalId, Span)> {

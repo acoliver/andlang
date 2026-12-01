@@ -92,8 +92,10 @@ preparation directly captures its text before evaluating the separator.
 A read of a previously bound view is not reported as a creation site.
 For a named immutable binding, `creation` can instead point to the direct
 borrow in its initializer. A direct copy of another immutable binding
-can inherit its tracked creation location. Conditional initializers
-and indirect copies do not yet carry this evidence.
+can inherit its tracked creation location. A block can forward this
+evidence from its tail, and a conditional reports it only when both
+branches trace to the same capture. Indirect copies do not yet carry
+this evidence.
 The primary `span` marks the conflicting operation. This evidence comes
 from the live-borrow checker, not from parsing diagnostic text. Locations without
 tracked evidence are omitted; names are not unique symbol identifiers.
