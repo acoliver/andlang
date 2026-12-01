@@ -653,8 +653,22 @@ class FrozenTrialTests(unittest.TestCase):
                 self.trial.write_text(original[:-1] + ', "settings": ' + settings + '}', encoding="utf-8")
                 self.assert_tooling_error(self.summarize(), message)
 
+    def test_show_prompt_rejects_invalid_archived_settings(self):
+        settings = {"provider": "test", "model": "fixture", "revision": "synthetic", "sampling": {"temperature": 0}}
+        for invalid, message in (
+            (None, b"settings must contain provider, model, revision, and sampling"),
+            ({**settings, "revision": " "}, b"settings.revision must be a nonempty string"),
+            ({**settings, "sampling": {}}, b"settings.sampling must record the actual decoding settings"),
+        ):
+            with self.subTest(settings=invalid):
+                self.record["settings"] = invalid
+                self.write_trial()
+                self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]), message)
+
     def test_summary_rejects_outcomes_from_another_trial(self):
-        self.record["settings"] = {"revision": "new-model"}
+        self.record["settings"] = {
+            "provider": "test", "model": "fixture", "revision": "new-model", "sampling": {"temperature": 0},
+        }
         self.write_trial()
         self.assert_tooling_error(self.summarize(), b"expected frozen trial SHA-256 and arm 'json'")
 

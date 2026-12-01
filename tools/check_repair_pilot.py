@@ -38,6 +38,21 @@ def load_unambiguous_json(data):
                       parse_float=finite_number, parse_constant=finite_number)
 
 
+def validate_settings(settings):
+    if not isinstance(settings, dict) or settings.keys() != {"provider", "model", "revision", "sampling"}:
+        raise ValueError("settings must contain provider, model, revision, and sampling")
+    for key in ("provider", "model", "revision"):
+        if not isinstance(settings[key], str) or not settings[key].strip():
+            raise ValueError(f"settings.{key} must be a nonempty string")
+    if not isinstance(settings["sampling"], dict) or not settings["sampling"]:
+        raise ValueError("settings.sampling must record the actual decoding settings")
+    try:
+        json.dumps(settings, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("settings must be JSON-serializable and contain only finite numbers") from exc
+    return settings
+
+
 def load_cases(data):
     cases = load_unambiguous_json(data)
     if not isinstance(cases, list) or not cases:

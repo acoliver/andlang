@@ -9,28 +9,14 @@ import tempfile
 from pathlib import Path
 
 from check_repair_pilot import (
-    MANIFEST, ROOT, load_cases, load_unambiguous_json, repair_prompt, scoring_files_sha256, verify_case,
+    MANIFEST, ROOT, load_cases, load_unambiguous_json, repair_prompt, scoring_files_sha256,
+    validate_settings, verify_case,
 )
 from summarize_repair_pilot import MAX_ROUNDS
 
 
 def read_settings(path):
     return validate_settings(load_unambiguous_json(path.read_bytes()))
-
-
-def validate_settings(settings):
-    if not isinstance(settings, dict) or settings.keys() != {"provider", "model", "revision", "sampling"}:
-        raise ValueError("settings must contain provider, model, revision, and sampling")
-    for key in ("provider", "model", "revision"):
-        if not isinstance(settings[key], str) or not settings[key].strip():
-            raise ValueError(f"settings.{key} must be a nonempty string")
-    if not isinstance(settings["sampling"], dict) or not settings["sampling"]:
-        raise ValueError("settings.sampling must record the actual decoding settings")
-    try:
-        json.dumps(settings, allow_nan=False)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("settings must be JSON-serializable and contain only finite numbers") from exc
-    return settings
 
 
 def git_revision():
