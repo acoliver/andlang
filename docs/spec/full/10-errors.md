@@ -87,6 +87,14 @@ the values formatted with `Debug` (strings in quotes, with `\"`, `\\`,
 `\n`, `\r`, `\t` and `\u{..}` escapes). When the error type does not
 implement `Debug`, the `: E` part is omitted.
 
+**Stage0 `expect` evaluation order.** For `Option.expect` and
+`Result.expect`, the receiver is evaluated first. Plain display values
+in an interpolated message are evaluated before testing the receiver.
+Expressions requiring a format such as `:02` or `:?`, and expressions
+using a user-defined formatter, are evaluated only on the panic path.
+Changing a placeholder to plain display can therefore change whether its
+side effects or a `return` in its expression run on success.
+
 ## 10.3 Process exit [err.exit] [core]
 
 - Returning from `main` normally exits with status 0 after destroying
