@@ -875,3 +875,19 @@ fn json_locates_a_nested_result_condition_only_in_its_arm() {
     assert!(lines[0].contains(&later_use), "{}", lines[0]);
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_locates_match_scrutinees_before_structured_jumps() {
+    let path = "tests/compile_fail/own/live_view_cfg_match_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for (line, (start, end, row)) in lines.iter().zip([(364, 374, 13), (624, 634, 25)]) {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":18}}"#
+        );
+        assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
+    }
+}

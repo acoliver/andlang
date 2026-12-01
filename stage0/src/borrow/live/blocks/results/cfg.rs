@@ -101,10 +101,7 @@ impl<'b> Cfg<'b> {
         match jump {
             JumpArm::Direct { path, inherited } => {
                 let dest = self.node(Op::Destination(path.jump), []);
-                let operand = match &path.result {
-                    JumpResult::Parts(_) => path.operand,
-                    _ => None,
-                };
+                let operand = result_input(&path.result, path.operand);
                 let mut next = self.lower_result(path.result, &path.scopes, dest);
                 let mut scopes = path.scopes.into_iter().skip(inherited);
                 if let Some(stmts) = scopes.next_back() {
@@ -193,7 +190,7 @@ impl<'b> Cfg<'b> {
             CleanupArm::ForwardedResult(plan) => self.forwarded(plan, dest),
             CleanupArm::ConditionalResult { prefix, result } => {
                 let scopes: Vec<_> = scopes.iter().copied().chain([prefix]).collect();
-                let condition = result_condition(&result);
+                let condition = result_input(&result, None);
                 let next = self.lower_result(result, &scopes, dest);
                 self.node(Op::Statements(prefix, condition), [next])
             }
@@ -324,9 +321,11 @@ impl<'b> Cfg<'b> {
     }
 }
 
-fn result_condition<'b>(result: &JumpResult<'b>) -> Option<&'b Expr> {
+fn result_input<'b>(result: &JumpResult<'b>, operand: Option<&'b Expr>) -> Option<&'b Expr> {
     match result {
         JumpResult::Conditional { cond, .. } => Some(*cond),
+        JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
+        JumpResult::Parts(_) => operand,
         _ => None,
     }
 }
@@ -341,7 +340,7 @@ impl Analyzer<'_> {
     ) {
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
-        let condition = result_condition(&result);
+        let condition = result_input(&result, None);
         let entry = cfg.lower_result(result, scopes, dest);
         let entry =
             cfg.prepend_scopes([prefix].into_iter().filter(|stmts| !stmts.is_empty()), entry, condition);
@@ -382,14 +381,14 @@ impl Analyzer<'_> {
             }
             StatementEnd::BorrowedTail(tail) => {
                 let result = self.borrowed_tail(stmts, tail)?;
-                let witness = result_condition(&result);
+                let witness = result_input(&result, None);
                 (cfg.lower_result(result, &[], dest), witness)
             }
             StatementEnd::Nested(path) => (cfg.jump(JumpArm::Direct { path, inherited: 1 }), None),
             StatementEnd::Result { jump: Some(jump), operand } => {
                 let result = self.jump_result(operand, &[stmts])?;
                 let dest = cfg.node(Op::Destination(jump), []);
-                let witness = if matches!(result, JumpResult::Parts(_)) { operand } else { None };
+                let witness = result_input(&result, operand);
                 (cfg.lower_result(result, &[stmts], dest), witness)
             }
             StatementEnd::Result { jump: None, operand } => {
