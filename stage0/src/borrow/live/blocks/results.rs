@@ -1,5 +1,7 @@
 //! Cleanup transfers for values carried by jumps.
 
+mod cfg;
+
 use super::*;
 
 pub(super) struct MatchJumpArm<'b> {
@@ -30,62 +32,10 @@ impl Analyzer<'_> {
             JumpResult::BorrowedSequence(plan) => self.scan_borrowed_sequence(*plan, live),
             JumpResult::Parts(parts) => self.scan_result_and_cleanup(parts, scopes.iter().copied(), live),
             JumpResult::Forwarded(plan) => self.scan_forwarded_result(plan, live),
-            JumpResult::Match { scrutinee, arms } => {
-                self.scan_match_jump_result(scrutinee, arms, scopes, live)
-            }
+            JumpResult::Match { scrutinee, arms } => self.scan_match_cfg(scrutinee, arms, scopes, live),
             JumpResult::Conditional { exit, cond, arms } => {
                 let [then_arm, else_arm] = *arms;
                 self.scan_cleanup_edges(&exit, cond, then_arm, else_arm, scopes, live);
-            }
-        }
-    }
-
-    fn scan_match_jump_result(
-        &mut self,
-        scrutinee: &Expr,
-        arms: Vec<MatchJumpArm<'_>>,
-        scopes: &[&[Stmt]],
-        live: &mut LiveSet,
-    ) {
-        let mut joined = LiveSet::new();
-        for MatchJumpArm { arm, transfer } in arms.into_iter().rev() {
-            let mut arm_live = live.clone();
-            match transfer {
-                MatchArmTransfer::GuardExit(jump) => self.scan_jump_arm(jump, &mut arm_live),
-                MatchArmTransfer::Body { result, guard_plan } => {
-                    self.scan_match_arm(arm, result, guard_plan, scopes, &joined, &mut arm_live);
-                }
-            }
-            if self.reported {
-                return;
-            }
-            kill_pattern_bindings(&arm.pat, &mut arm_live);
-            joined.extend(arm_live);
-        }
-        *live = joined;
-        self.scan_live_result(scrutinee, live);
-    }
-
-    fn scan_match_arm(
-        &mut self,
-        arm: &crate::ir::Arm,
-        result: JumpResult<'_>,
-        guard_plan: GuardPlan<'_>,
-        scopes: &[&[Stmt]],
-        later: &LiveSet,
-        live: &mut LiveSet,
-    ) {
-        self.scan_jump_result(result, scopes, live);
-        if self.reported {
-            return;
-        }
-        if let Some(guard) = &arm.guard {
-            // A false guard continues with the remaining arms.
-            live.extend(later.iter().copied());
-            match guard_plan {
-                GuardPlan::Plain => self.scan_live_result(guard, live),
-                GuardPlan::Block(plan) => self.scan_forwarded_result(plan, live),
-                GuardPlan::Conditional(plan) => self.scan_mixed_edges(*plan, live),
             }
         }
     }

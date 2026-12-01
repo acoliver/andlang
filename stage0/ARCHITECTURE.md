@@ -82,6 +82,16 @@ cc → executable    (driver.rs runs the phases, the C compiler and the cache)
 | `emit_c/` | IR → C text | layouts, drop glue, the C ABI |
 | `driver`, `main` | files, flags → executables | the phase order, the build cache |
 
+## Ownership CFG pilot
+
+Match expressions used as jump operands lower their arm selection, guard
+success and failure, and supported exits to an acyclic graph for backward
+borrow liveness. A carried result is used beyond the cleanup nodes; a fresh
+borrow stops being live when the analysis crosses its capture. Return and
+loop-exit nodes seed their own continuation facts. Complex operands and
+blocks still use the existing transfers; this does not change move checking,
+loop fixed points, or C emission.
+
 ## Known debt (to be removed, tracked here)
 
 The checker is where the structure has slipped. These items are the
