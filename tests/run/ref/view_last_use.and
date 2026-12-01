@@ -1,0 +1,10 @@
+// spec: own.excl, expr.order
+// since: v0.07
+// stdout: hello\nhello!\n
+fn main() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    println(view)
+    text.push_str("!")
+    println(text)
+}

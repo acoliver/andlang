@@ -62,8 +62,10 @@ Each model is run under:
 
 ### Local repair pilot
 
-The [pilot manifest](repair-pilot.json) records three single-edit seeds
-against existing conformance programs. Each case pins the initial error
+The [pilot manifest](repair-pilot.json) records four single-edit seeds
+against conformance programs, including a mutation before a borrowed view’s
+last read. The ownership case pins the JSON capture and later-read spans.
+Each case pins the initial error
 code and primary span, plus the original program’s expected stdout and
 process status. Validate the corpus before collecting model results:
 
@@ -73,8 +75,9 @@ python3 tools/check_repair_pilot.py --stage0 target/debug/andlang
 ```
 
 The validator checks and runs each original, then checks its seeded variant
-in a temporary directory. Running the originals requires a working C
-compiler. This is a corpus preflight, not a repair score or a model run.
+in JSON and short text in a temporary directory. Both formats must agree
+with the pinned error code, line, and column. Running the originals requires
+a working C compiler. This is a corpus preflight, not a model run.
 
 ## Targets
 

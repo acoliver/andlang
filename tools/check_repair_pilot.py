@@ -52,6 +52,29 @@ def verify_case(compiler, case, directory):
     if errors[0].get("version") != 1 or errors[0].get("path") != str(program):
         raise ValueError(f"unexpected diagnostic version or source path: {errors[0]!r}")
 
+    borrow = errors[0].get("borrow") or {}
+    for key, expected_value in case.get("borrow", {}).items():
+        if key in ("creation", "later_use"):
+            expected_value = {"path": str(program), **expected_value}
+        actual_value = borrow.get(key)
+        if actual_value != expected_value:
+            raise ValueError(f"borrow {key}: expected {expected_value!r}, got {actual_value!r}")
+
+    short = run("check", "--error-format=short")
+    span = expected_error["span"]
+    prefix = f"{program}:{span['line']}:{span['column']}: error[{expected_error['code']}]: "
+    # Allow warning lines, as in the JSON check, but require exactly one error.
+    short_errors = [
+        line
+        for line in short.stderr.decode("utf-8").splitlines()
+        if ": error[" in line
+    ]
+    if short.returncode != 1 or len(short_errors) != 1 or not short_errors[0].startswith(prefix):
+        raise ValueError(
+            f"short diagnostic: expected exit 1 and one error at {prefix!r}, "
+            f"got exit {short.returncode} and {short.stderr!r}"
+        )
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

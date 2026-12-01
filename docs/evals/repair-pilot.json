@@ -25,5 +25,21 @@
     "error": {"code": "E0401", "span": {"start": 429, "end": 433, "line": 12, "column": 22}},
     "stdout": "computing\nresult 42\n",
     "exit": 3
+  },
+  {
+    "id": "mutation-before-last-view-use",
+    "source": "tests/run/ref/view_last_use.and",
+    "original": "    println(view)\n    text.push_str(\"!\")",
+    "seed": "    text.push_str(\"!\")\n    println(view)",
+    "error": {"code": "E0601", "span": {"start": 156, "end": 160, "line": 7, "column": 5}},
+    "borrow": {
+      "rule": "own.excl",
+      "operation": "mutable_argument",
+      "binding": "view",
+      "creation": {"start": 138, "end": 151, "line": 6, "column": 18},
+      "later_use": {"start": 179, "end": 192, "line": 8, "column": 5}
+    },
+    "stdout": "hello\nhello!\n",
+    "exit": 0
   }
 ]
