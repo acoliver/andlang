@@ -1,0 +1,59 @@
+// spec: own.ref, own.ref.return, expr.method
+// since: v0.07
+
+// Functions and methods returning `ref T`, `mut ref T` and `ref T?`: the
+// result borrows from `self` or the borrowed parameters; fields, methods,
+// operators and formatting read through it; writes go through `mut ref`.
+struct Item { name: String, qty: i64 }
+
+fn largest[T: Ord](items: [T]) -> ref T? {
+    var best: ref T? = None
+    for x in items {
+        if best is Some(b) && b >= x { continue }
+        best = Some(x)
+    }
+    best
+}
+
+fn heavier(a: Item, b: Item) -> ref Item {
+    if a.qty >= b.qty { a } else { b }
+}
+
+fn first_mut(mut xs: [Item; 3]) -> mut ref Item {
+    xs[0]
+}
+
+struct Inventory { items: [Item; 3] }
+
+impl Inventory {
+    fn get(self, i: usize) -> ref Item { self.items[i] }
+    fn get_mut(mut self, i: usize) -> mut ref Item { self.items[i] }
+}
+
+fn main() {
+    const nums = [3, 9, 2, 7]
+    if largest(nums[..]) is Some(m) {
+        println("largest {m}")
+    }
+    const ws = ["pear", "apple", "zoo", "fig"]
+    if largest(ws[..]) is Some(w) {
+        println("largest {w} {w.len()}")
+    }
+    const none: [i32; 0] = []
+    println("{largest(none[..]).is_none()}")
+    const a = Item { name: String.from("bolt"), qty: 5 }
+    const b = Item { name: String.from("nut"), qty: 8 }
+    const h = heavier(a, b)
+    println("{h.name} {h.qty}")
+    var inv = Inventory { items: [Item { name: String.from("x"), qty: 1 }, Item { name: String.from("y"), qty: 2 }, Item { name: String.from("z"), qty: 3 }] }
+    const r = inv.get(1)
+    println("{r.name} {r.qty}")
+    const m = inv.get_mut(2)
+    m.qty += 10
+    m.name.push_str("!")
+    println("{inv.items[2].name} {inv.items[2].qty}")
+    const f = first_mut(mut inv.items)
+    f.qty = 0
+    const total = inv.get(0).qty + inv.get(1).qty + inv.get(2).qty
+    println("total {total}")
+}
