@@ -258,3 +258,17 @@ fn json_locates_a_cleanup_read_after_a_supported_nested_block() {
     assert!(lines[0].contains(&later_use), "{}", lines[0]);
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_omits_cleanup_witnesses_beyond_a_loop_in_a_branch() {
+    let path = "tests/compile_fail/own/live_view_defer_loop_in_branch.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for line in lines {
+        assert!(line.contains(r#""code":"E0601""#) && line.contains(r#""binding":"view""#), "{line}");
+        assert!(!line.contains(r#""later_use":"#), "{line}");
+    }
+}

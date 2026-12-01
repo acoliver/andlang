@@ -158,7 +158,9 @@ Inner scopes unwind first, and each scope runs its defers in reverse
 registration order. An empty defer does not interrupt the witness search.
 The search can enter an unconditional nested block and continue beyond
 it only if all of its inputs have supported fallthrough.
-The witness is omitted if the transfer is not tracked.
+The witness is omitted if the transfer is not tracked. A loop inside a
+branch can also block witness propagation, even if it has no explicit
+jump.
 A panic message can also supply the first tracked read in its
 straight-line interpolation prefix.
 A straight-line `while` condition can likewise supply a location before
