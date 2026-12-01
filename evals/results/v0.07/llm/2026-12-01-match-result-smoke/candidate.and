@@ -1,0 +1,22 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn show(choose: bool) {
+    var text = String.from("hello")
+    const view = loop {
+        defer { println("cleanup"); }
+        grow(mut text)
+        break match choose {
+            true => text.as_str(),
+            false => "fallback",
+        }
+    }
+    println(view)
+}
+
+fn main() {
+    show(true)
+    show(false)
+}
