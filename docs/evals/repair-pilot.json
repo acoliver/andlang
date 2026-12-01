@@ -244,5 +244,15 @@
     "error": {"code": "E0403", "span": {"start": 1182, "end": 1191, "line": 43, "column": 31}},
     "stdout": "empty 0 true\nabcdé len 6 last byte 195\npopped é -> abcd\ntruncated ab\ncleared [] true\nhello, world!\ntrue true true 13\nHEY!\n[padded text] [padded text \t] [  padded text]\ntrue true true false\nfind 3 true\nrest main.and\nabc STRASSE ǆ Ǆ\ntrue true true true\nmain src and\nC:\\temp\\{x}\nsay \"hi\"\nfirst line\n  indented\nlast\n> [first line]\n> [  indented]\n> [last]\n0:a(1) 1:é(2) 3:€(3) 6:😀(4) \nbytes 131\n[a][b][][c]\nq 113 true false true 7 15\ntrue true true true true\nA z é true\nA 😀 true\n42 -7 2.5 x\nn=ff pct=45.7% 14\nletters 10\n",
     "exit": 0
+  },
+  {
+    "id": "invalid-format-in-deferred-expect-message",
+    "requirement": "Return the payload when present. When absent, return 9 from read while evaluating the deferred message; do not panic or evaluate that message on success.",
+    "source": "tests/run/option/expect_jump.and",
+    "original": ":02}",
+    "seed": ":bogus}",
+    "error": {"code": "E0203", "span": {"start": 213, "end": 240, "line": 6, "column": 25}},
+    "stdout": "3 9\n",
+    "exit": 0
   }
 ]
