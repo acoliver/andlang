@@ -1,0 +1,11 @@
+// spec: own.excl, expr.loop, expr.order
+// since: v0.07
+// stdout: a\nb\nc\n
+
+fn main() {
+    var text = String.from("a,b")
+    text.push_str(",c")
+    for piece in text.split(",") {
+        println(piece)
+    }
+}

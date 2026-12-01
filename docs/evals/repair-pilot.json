@@ -123,5 +123,22 @@
     "error": {"code": "E0401", "span": {"start": 387, "end": 595, "line": 14, "column": 21}},
     "stdout": "4 6\n",
     "exit": 0
+  },
+  {
+    "id": "mutation-during-split-preparation",
+    "requirement": "Append the third item to the input before iteration, then print each comma-separated item in order.",
+    "source": "tests/run/string/split_after_append.and",
+    "original": "    text.push_str(\",c\")\n    for piece in text.split(\",\") {",
+    "seed": "    for piece in text.split({ text.push_str(\",c\"); \",\" }) {",
+    "error": {"code": "E0601", "span": {"start": 155, "end": 159, "line": 7, "column": 31}},
+    "borrow": {
+      "rule": "own.excl",
+      "operation": "mutable_argument",
+      "binding": null,
+      "creation": {"start": 142, "end": 146, "line": 7, "column": 18},
+      "later_use": {"start": 129, "end": 213, "line": 7, "column": 5}
+    },
+    "stdout": "a\nb\nc\n",
+    "exit": 0
   }
 ]
