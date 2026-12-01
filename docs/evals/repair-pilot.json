@@ -59,5 +59,32 @@
     "error": {"code": "E0505", "span": {"start": 518, "end": 527, "line": 23, "column": 24}},
     "stdout": "inner 1\nother 2\nrefilled 3\nwhole 4 2\n",
     "exit": 0
+  },
+  {
+    "id": "immutable-string-mutation",
+    "source": "tests/run/ref/view_last_use.and",
+    "original": "var text =",
+    "seed": "const text =",
+    "error": {"code": "E0503", "span": {"start": 176, "end": 180, "line": 8, "column": 5}},
+    "stdout": "hello\nhello!\n",
+    "exit": 0
+  },
+  {
+    "id": "extra-generic-argument",
+    "source": "tests/run/generic/explicit_type_args.and",
+    "original": "first[i32](a[..])",
+    "seed": "first[i32, i32](a[..])",
+    "error": {"code": "E0402", "span": {"start": 799, "end": 821, "line": 24, "column": 15}},
+    "stdout": "1 2 1 6 2 true 5\n",
+    "exit": 0
+  },
+  {
+    "id": "missing-call-parenthesis",
+    "source": "tests/run/comments_and_semicolons.and",
+    "original": "println(\"b\");",
+    "seed": "println(\"b\";",
+    "error": {"code": "E0203", "span": {"start": 197, "end": 198, "line": 8, "column": 16}},
+    "stdout": "a\nb\nc\n",
+    "exit": 0
   }
 ]
