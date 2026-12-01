@@ -66,29 +66,45 @@ impl Analyzer<'_> {
         test: &'b Expr,
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
-        let plan = self.jump_result(Some(test), scopes)?;
-        Self::statement_match_fallthrough_is_local(&plan).then_some(plan)
+        let mut plan = self.jump_result(Some(test), scopes)?;
+        Self::localize_statement_match_fallthrough(&mut plan, Some(scopes.len())).then_some(plan)
     }
 
-    fn statement_match_fallthrough_is_local(plan: &JumpResult<'_>) -> bool {
+    fn localize_statement_match_fallthrough(plan: &mut JumpResult<'_>, inherited: Option<usize>) -> bool {
         let JumpResult::Match { arms, .. } = plan else { return false };
-        // An arm's forwarded result can carry enclosing defers. Keep those
-        // pending on fallthrough; only a jump may unwind the enclosing scopes.
-        arms.iter().all(|arm| match &arm.transfer {
+        arms.iter_mut().all(|arm| match &mut arm.transfer {
             MatchArmTransfer::GuardExit(_) => true,
-            MatchArmTransfer::Body { result: JumpResult::Parts(_) | JumpResult::Exit(_), guard_plan } => {
-                match guard_plan {
-                    GuardPlan::Plain | GuardPlan::Conditional(_) => true,
-                    // The block guard already trimmed its enclosing scopes.
-                    // Its result must not reintroduce them on fallthrough.
-                    GuardPlan::Block(plan) => {
-                        matches!(*plan.result, JumpResult::Parts(_))
-                            || Self::statement_match_fallthrough_is_local(&plan.result)
-                    }
-                }
+            MatchArmTransfer::Body { result, guard_plan } => {
+                Self::localize_statement_arm_result(result, inherited)
+                    && Self::statement_guard_fallthrough_is_local(guard_plan)
+            }
+        })
+    }
+
+    fn localize_statement_arm_result(result: &mut JumpResult<'_>, inherited: Option<usize>) -> bool {
+        match result {
+            JumpResult::Parts(_) | JumpResult::Exit(_) => true,
+            JumpResult::Forwarded(plan) if matches!(*plan.result, JumpResult::Parts(_)) => {
+                let Some(inherited) = inherited else { return false };
+                // Only trim fallthrough cleanup. The prefix exit plans still
+                // need the enclosing scopes that were active at each jump.
+                plan.scopes = plan.scopes.split_off(inherited);
+                true
             }
             _ => false,
-        })
+        }
+    }
+
+    fn statement_guard_fallthrough_is_local(guard: &mut GuardPlan<'_>) -> bool {
+        match guard {
+            GuardPlan::Plain | GuardPlan::Conditional(_) => true,
+            // Block guard scopes are already trimmed, but nested results
+            // must not add enclosing cleanup back on fallthrough.
+            GuardPlan::Block(plan) => {
+                matches!(*plan.result, JumpResult::Parts(_))
+                    || Self::localize_statement_match_fallthrough(&mut plan.result, None)
+            }
+        }
     }
 
     fn match_jump_result<'b>(
