@@ -50,7 +50,7 @@ impl Analyzer<'_> {
                     return false;
                 }
                 ExprKind::For { start, end, .. } => {
-                    self.collect_ordered_input_uses(start, end, uses);
+                    self.collect_ordered_input_uses([start.as_ref(), end.as_ref()], uses);
                     return false;
                 }
                 ExprKind::ForEach { src, .. } => match src {
@@ -59,7 +59,7 @@ impl Analyzer<'_> {
                     | IterSrc::CharIndices(text)
                     | IterSrc::Lines(text) => text,
                     IterSrc::Split(text, sep) => {
-                        self.collect_ordered_input_uses(text, sep, uses);
+                        self.collect_ordered_input_uses([text.as_ref(), sep.as_ref()], uses);
                         return false;
                     }
                     IterSrc::Elems(place, _, source) => {
@@ -82,13 +82,13 @@ impl Analyzer<'_> {
         true
     }
 
-    pub(super) fn collect_ordered_input_uses(
+    pub(super) fn collect_ordered_input_uses<'b>(
         &self,
-        first: &Expr,
-        second: &Expr,
+        inputs: impl IntoIterator<Item = &'b Expr>,
         uses: &mut Vec<(LiveSet, Span)>,
     ) {
-        for input in [first, second] {
+        // An input that may not finish blocks evidence from subsequent inputs.
+        for input in inputs {
             if let ExprKind::Block(block) = &input.kind {
                 if !self.collect_block_entry_uses(block, uses) {
                     break;

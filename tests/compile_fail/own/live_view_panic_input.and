@@ -1,4 +1,4 @@
-// spec: own.excl, err.panic, expr.interp
+// spec: own.excl, err.panic, expr.interp, expr.block
 // since: v0.07
 // expect-error: E0601 at 11:14
 // no-other-diagnostics
@@ -9,5 +9,5 @@ fn main() {
     const view = text.as_str()
     const n = 1
     grow(mut text)
-    panic("{n}: {view.len()} {view}")
+    panic("{n}: { { view.len() } } {view}")
 }

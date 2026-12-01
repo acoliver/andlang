@@ -695,7 +695,7 @@ fn json_locates_the_first_view_read_in_a_panic_message() {
     let text = std::str::from_utf8(&out.stderr).unwrap();
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(text.contains(r#""binding":"view""#), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":296,"end":306,"line":12,"column":18}}"#);
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":311,"end":321,"line":12,"column":21}}"#);
     assert!(text.contains(&later_use), "{text}");
 }
 

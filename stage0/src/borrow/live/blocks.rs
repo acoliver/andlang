@@ -706,14 +706,9 @@ impl Analyzer<'_> {
     }
 
     fn record_panic_input_uses(&mut self, parts: &[crate::ir::FmtPart]) {
-        // A non-linear operand may bypass later fields. Keep only the
-        // straight-line prefix and prefer its first read in evaluation order.
-        let uses = self.linear_prefix_uses(parts.iter().filter_map(crate::ir::FmtPart::expr));
+        let mut uses = Vec::new();
+        self.collect_ordered_input_uses(parts.iter().filter_map(crate::ir::FmtPart::expr), &mut uses);
         self.record_prefix_uses(uses);
-    }
-
-    fn linear_prefix_uses<'b>(&self, exprs: impl Iterator<Item = &'b Expr>) -> Vec<(LiveSet, Span)> {
-        exprs.map_while(|value| self.linear_local_reads(value).map(|reads| (reads, value.loc.span))).collect()
     }
 
     fn record_prefix_uses(&mut self, prefix: Vec<(LiveSet, Span)>) {
@@ -742,7 +737,7 @@ impl Analyzer<'_> {
 
     fn record_ordered_input_uses(&mut self, first: &Expr, second: &Expr) {
         let mut uses = Vec::new();
-        self.collect_ordered_input_uses(first, second, &mut uses);
+        self.collect_ordered_input_uses([first, second], &mut uses);
         self.record_prefix_uses(uses);
     }
 
