@@ -92,6 +92,8 @@ unless called with `syntax_only`. See the
 Supported jump operands with structured result plans lower to an acyclic
 graph for backward borrow liveness. This includes match arm selection,
 guards, nested conditionals, borrowed sequences, and forwarded results.
+Blocks with supported conditional exits and defers also use the graph
+when a single early exit can bypass later defer registrations.
 Straight-line result evaluation and cleanup still use the direct
 transfer without building a graph.
 A carried result is used beyond the cleanup nodes; a fresh borrow stops

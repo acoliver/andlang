@@ -360,8 +360,9 @@ impl Analyzer<'_> {
         let (stmts, terminal) = self.statement_end(body);
         defers(stmts).next()?;
         let exits = self.statement_exits(stmts, &[])?;
-        let ordinary_end = matches!(terminal, StatementEnd::Result { jump: None, .. });
-        if exits.len() < if ordinary_end { 2 } else { 1 } {
+        // Even one exit can bypass defer registration. Only the fallthrough
+        // edge should see the cleanup registered after that exit.
+        if exits.is_empty() {
             return None;
         }
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };

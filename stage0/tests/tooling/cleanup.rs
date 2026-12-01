@@ -3,6 +3,16 @@
 use super::cli;
 
 #[test]
+fn json_locates_deferred_read_after_a_single_early_exit() {
+    let path = "tests/compile_fail/own/live_view_defer_after_single_exit.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":259,"end":272,"line":11,"column":13}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_preserves_a_return_witness_across_defer_registration() {
     let path = "tests/compile_fail/own/live_view_cfg_defer_registration.and";
     let out = cli(&["check", "--format=json", path]);
