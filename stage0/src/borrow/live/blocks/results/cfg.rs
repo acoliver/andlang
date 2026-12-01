@@ -52,9 +52,16 @@ impl<'b> Cfg<'b> {
     }
 
     fn statement_exit(&mut self, exit: StatementExit<'b>, next: Node) -> Node {
-        let then_node = self.statement_arm(exit.then_arm, next);
-        let else_node = self.statement_arm(exit.else_arm, next);
-        self.node(Op::Eval(exit.cond), [then_node, else_node])
+        match exit.kind {
+            StatementExitKind::Conditional(arm) => {
+                let then_node = self.statement_arm(arm.then_arm, next);
+                let else_node = self.statement_arm(arm.else_arm, next);
+                self.node(Op::Eval(arm.cond), [then_node, else_node])
+            }
+            // The planner has already attached enclosing scopes to the jump
+            // arms. Fallthrough only cleans up the match arm's local scopes.
+            StatementExitKind::Match(plan) => self.lower_result(*plan, &[], next),
+        }
     }
 
     fn prefix(&mut self, stmts: &'b [Stmt], exits: Vec<StatementExit<'b>>, next: Node) -> Node {
@@ -72,7 +79,7 @@ impl<'b> Cfg<'b> {
         for exit in exits.into_iter().rev() {
             next = self.node(Op::Statements(&stmts[exit.index + 1..end], tail.take()), [next]);
             end = exit.index;
-            tail = Some(exit.cond);
+            tail = Some(exit.input);
             next = self.statement_exit(exit, next);
         }
         self.node(Op::Statements(&stmts[..end], tail), [next])
@@ -238,7 +245,7 @@ impl<'b> Cfg<'b> {
             MixedPlan::Conditional(arm) => {
                 let scopes: Vec<_> = scopes.iter().copied().chain(arm.prefixes.iter().copied()).collect();
                 let next = self.result_suffix(result, &scopes, arm.suffix, arm.tail, dest);
-                self.mixed_edges(arm, next)
+                self.mixed_edges(*arm, next)
             }
             MixedPlan::Sequence { block, exits, .. } => {
                 let scopes: Vec<_> = scopes.iter().copied().chain([block.stmts.as_slice()]).collect();
@@ -257,7 +264,7 @@ impl<'b> Cfg<'b> {
                     next = self.node(Op::Eval(tail), [next]);
                 }
                 next = self.node(Op::Statements(arm.suffix, arm.tail), [next]);
-                self.mixed_edges(arm, next)
+                self.mixed_edges(*arm, next)
             }
             MixedPlan::Sequence { block, exits, tail_exit } => {
                 let next = self.cleanup([block.stmts.as_slice()], next);
@@ -388,8 +395,8 @@ impl Analyzer<'_> {
     ) -> Option<(Node, Option<&'b Expr>)> {
         Some(match terminal {
             StatementEnd::Conditional(exit) => {
-                let cond = exit.cond;
-                (cfg.statement_exit(exit, dest), Some(cond))
+                let input = exit.input;
+                (cfg.statement_exit(exit, dest), Some(input))
             }
             StatementEnd::BorrowedTail(tail) => {
                 let result = self.borrowed_tail(stmts, tail)?;

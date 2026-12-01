@@ -1,0 +1,16 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 13:13
+// no-other-diagnostics
+fn check(choose: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    match choose {
+        true => (),
+        false => { return },
+    };
+    defer { println(view); }
+    defer { text.push_str("!"); }
+}
+
+fn main() {}

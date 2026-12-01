@@ -33,7 +33,7 @@ struct BorrowedSequence<'b> {
     wrappers: Vec<SequencePrefix<'b>>,
     prefix: &'b [Stmt],
     tail: &'b Expr,
-    terminal: StatementExit<'b>,
+    terminal: ConditionalStatement<'b>,
     exits: Vec<StatementExit<'b>>,
 }
 
@@ -43,7 +43,7 @@ struct SequencePrefix<'b> {
 }
 
 enum MixedPlan<'b> {
-    Conditional(MixedArm<'b>),
+    Conditional(Box<MixedArm<'b>>),
     Sequence { block: &'b Block, exits: Vec<StatementExit<'b>>, tail_exit: Option<StatementExit<'b>> },
 }
 
@@ -91,6 +91,16 @@ enum StatementEnd<'b> {
 
 struct StatementExit<'b> {
     index: usize,
+    input: &'b Expr,
+    kind: StatementExitKind<'b>,
+}
+
+enum StatementExitKind<'b> {
+    Conditional(Box<ConditionalStatement<'b>>),
+    Match(Box<JumpResult<'b>>),
+}
+
+struct ConditionalStatement<'b> {
     cond: &'b Expr,
     then_arm: CleanupArm<'b>,
     else_arm: CleanupArm<'b>,
@@ -286,10 +296,36 @@ impl Analyzer<'_> {
         for (index, stmt) in stmts.iter().enumerate() {
             if !falls_through(std::slice::from_ref(stmt), None) {
                 let Stmt::Expr(test) = stmt else { return None };
-                exits.push(self.statement_exit(&stmts[..index], index, test, false, inherited)?);
+                let prefix = &stmts[..index];
+                let exit = match &test.kind {
+                    ExprKind::Match { scrutinee, .. } => {
+                        self.match_statement_exit(prefix, test, scrutinee, inherited)?
+                    }
+                    _ => self.statement_exit(prefix, index, test, false, inherited)?,
+                };
+                exits.push(exit);
             }
         }
         Some(exits)
+    }
+
+    fn match_statement_exit<'b>(
+        &self,
+        prefix: &'b [Stmt],
+        test: &'b Expr,
+        scrutinee: &'b Expr,
+        inherited: &[&'b [Stmt]],
+    ) -> Option<StatementExit<'b>> {
+        if self.scoped(test.ty) {
+            return None;
+        }
+        let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
+        let plan = self.match_statement_result(test, &scopes)?;
+        Some(StatementExit {
+            index: prefix.len(),
+            input: scrutinee,
+            kind: StatementExitKind::Match(Box::new(plan)),
+        })
     }
 
     fn statement_exit<'b>(
@@ -314,7 +350,11 @@ impl Analyzer<'_> {
         if !supported {
             return None;
         }
-        Some(StatementExit { index, cond, then_arm, else_arm })
+        Some(StatementExit {
+            index,
+            input: cond,
+            kind: StatementExitKind::Conditional(Box::new(ConditionalStatement { cond, then_arm, else_arm })),
+        })
     }
 
     fn conditional_exit<'b>(&self, body: &'b Block) -> Option<ConditionalExit<'b>> {
@@ -424,7 +464,7 @@ impl Analyzer<'_> {
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
         let then_arm = self.cleanup_arm(&exit, Some(then), &scopes)?;
         let else_arm = self.cleanup_arm(&exit, Some(otherwise), &scopes)?;
-        let terminal = StatementExit { index: prefix.len(), cond, then_arm, else_arm };
+        let terminal = ConditionalStatement { cond, then_arm, else_arm };
         Some(BorrowedSequence { scopes, wrappers, prefix, tail, terminal, exits })
     }
 
@@ -484,7 +524,7 @@ impl Analyzer<'_> {
 
     fn mixed_plan<'b>(&self, block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<MixedPlan<'b>> {
         if let Some(arm) = self.mixed_arm(block, inherited) {
-            return Some(MixedPlan::Conditional(arm));
+            return Some(MixedPlan::Conditional(Box::new(arm)));
         }
         let tail_exit = match block.tail.as_deref() {
             Some(tail) if !normal(tail) => {

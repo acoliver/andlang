@@ -61,6 +61,28 @@ impl Analyzer<'_> {
         }
     }
 
+    pub(super) fn match_statement_result<'b>(
+        &self,
+        test: &'b Expr,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<JumpResult<'b>> {
+        let plan = self.jump_result(Some(test), scopes)?;
+        let JumpResult::Match { arms, .. } = &plan else { return None };
+        // Forwarded result plans can carry enclosing defers on fallthrough.
+        // A statement must leave those defers pending until the enclosing exit.
+        let supported = arms.iter().all(|arm| {
+            matches!(
+                arm.transfer,
+                MatchArmTransfer::GuardExit(_)
+                    | MatchArmTransfer::Body {
+                        result: JumpResult::Parts(_) | JumpResult::Exit(_),
+                        guard_plan: GuardPlan::Plain,
+                    }
+            )
+        });
+        supported.then_some(plan)
+    }
+
     fn match_jump_result<'b>(
         &self,
         scrutinee: &'b Expr,
