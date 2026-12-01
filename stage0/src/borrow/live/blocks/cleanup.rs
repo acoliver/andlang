@@ -183,7 +183,7 @@ impl Analyzer<'_> {
             }
             ExprKind::Slice { base, lo, hi, .. } if matches!(base.ty, Ty::Array(_)) => place_of(base)
                 .is_some_and(|place| {
-                    self.storage_root(&place, false).is_some()
+                    (self.storage_root(&place, false).is_some() || self.owned_projection(&place))
                         && self.collect_ordered_input_uses(
                             place_indices(&place).chain(lo.as_deref()).chain(hi.as_deref()),
                             uses,
