@@ -894,6 +894,11 @@ fn cleanup_inputs(block: &Block) -> impl Iterator<Item = Option<&Expr>> {
         .iter()
         .map(|stmt| match stmt {
             Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) => Some(expr),
+            Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
+                if matches!(place.root, Root::Local(_)) && place.path.is_empty() =>
+            {
+                Some(value)
+            }
             _ => None,
         })
         .chain(block.tail.as_deref().map(Some))
