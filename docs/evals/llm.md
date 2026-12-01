@@ -153,10 +153,11 @@ of the current corpus manifest and compiler binary before checking or
 running the candidate. A mismatch is a tooling error, not a failed repair.
 
 The scorer returns 0 only if the candidate passes both `check` and the
-behavior check, 1 for a failed check or behavior mismatch, and 2 for a
-usage error, I/O error, failed executable build, or timeout. The scorer
-builds the executable separately so a backend failure is not counted as
-a behavior mismatch. It executes the candidate locally:
+behavior check, 1 for a failed check or behavior failure (including a
+candidate exceeding its 30-second runtime limit), and 2 for a usage error,
+I/O error, failed executable build, or compiler timeout. The scorer builds
+the executable separately so a backend failure is not counted as a behavior
+failure. It executes the candidate locally:
 the temporary directory separates build artifacts but is not a sandbox.
 Only use this command with trusted, reviewed source.
 

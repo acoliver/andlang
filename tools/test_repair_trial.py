@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import prepare_repair_trial as preparer
 
+import check_repair_pilot as pilot
 from check_repair_pilot import MANIFEST
 
 TOOLS = Path(__file__).resolve().parent
@@ -193,6 +194,23 @@ class FrozenTrialTests(unittest.TestCase):
                 self.write_trial()
                 self.assert_tooling_error(subprocess.run(command, capture_output=True), message)
                 self.record[key] = expected
+
+
+class BehaviorTimeoutTests(unittest.TestCase):
+    def test_execution_timeout_is_a_behavior_failure(self):
+        directory = Path("unused")
+        executable = directory / "candidate-bin"
+        timeout = subprocess.TimeoutExpired([executable], 30, output=b"private output")
+        with patch.object(pilot, "run_program", return_value=subprocess.CompletedProcess([], 0)), \
+                patch.object(pilot.subprocess, "run", side_effect=timeout):
+            with self.assertRaisesRegex(pilot.BehaviorMismatch, "candidate exceeded the execution timeout"):
+                pilot.check_behavior("fixture-compiler", {}, directory)
+
+    def test_build_timeout_remains_a_tooling_failure(self):
+        timeout = subprocess.TimeoutExpired(["fixture-compiler", "build"], 30)
+        with patch.object(pilot, "run_program", side_effect=timeout):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                pilot.check_behavior("fixture-compiler", {}, Path("unused"))
 
 
 class RetryFeedbackTests(unittest.TestCase):

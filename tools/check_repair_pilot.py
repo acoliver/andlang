@@ -40,7 +40,10 @@ def check_behavior(compiler, case, directory):
     built = run_program(compiler, directory, "build", "-o", executable)
     if built.returncode != 0:
         raise BehaviorBuildError(f"behavior build failed (exit {built.returncode}): {built.stderr!r}")
-    result = subprocess.run([executable], cwd=directory, capture_output=True, timeout=30)
+    try:
+        result = subprocess.run([executable], cwd=directory, capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired as exc:
+        raise BehaviorMismatch("candidate exceeded the execution timeout") from exc
     expected = (case["exit"], case["stdout"].encode("utf-8"), b"")
     actual = (result.returncode, result.stdout, result.stderr)
     if actual != expected:
