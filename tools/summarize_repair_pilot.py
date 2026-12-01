@@ -58,7 +58,7 @@ def read_trial_archive(path):
     case_ids = trial.get("case_ids")
     if (
         not isinstance(case_ids, list) or not case_ids
-        or any(not isinstance(case, str) or not case for case in case_ids)
+        or any(not isinstance(case, str) or not case.strip() for case in case_ids)
         or len(set(case_ids)) != len(case_ids)
     ):
         raise ValueError(f"{path}: trial must have nonempty, unique case IDs")
@@ -72,6 +72,8 @@ def read_trial_archive(path):
     hashes = trial.get("prompt_files_sha256")
     if not isinstance(hashes, dict) or hashes.keys() != {"json-prompts.jsonl", "short-prompts.jsonl"}:
         raise ValueError(f"{path}: expected hashes for both prompt exports")
+    if not all(is_sha256(digest) for digest in hashes.values()):
+        raise ValueError(f"{path}: prompt_files_sha256 must contain lowercase SHA-256 digests")
     prompt_parts = {}
     prompt_exports = {}
     for name, digest in hashes.items():

@@ -809,6 +809,22 @@ class FrozenTrialTests(unittest.TestCase):
                 self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
                                           b"unsupported trial version or round budget")
 
+    def test_show_prompt_rejects_blank_case_ids(self):
+        self.record["case_ids"] = [" \t"]
+        self.write_trial()
+        self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
+                                  b"trial must have nonempty, unique case IDs")
+
+    def test_show_prompt_validates_prompt_hashes_before_opening_exports(self):
+        path = self.prompts["short"]
+        path.unlink()
+        for invalid in (None, "A" * 64, "0" * 63):
+            with self.subTest(digest=invalid):
+                self.record["prompt_files_sha256"][path.name] = invalid
+                self.write_trial()
+                self.assert_tooling_error(self.show_prompt("json", self.case_ids[0]),
+                                          b"prompt_files_sha256 must contain lowercase SHA-256 digests")
+
     def test_show_prompt_rejects_invalid_provenance_hashes(self):
         original = self.record.copy()
         for field, value in (
