@@ -235,8 +235,10 @@ only stdout back to the model: it contains either the assigned compiler
 diagnostics or a fixed notice that the behavior check failed. The notice
 is identical across arms and includes no actual or expected output or
 exit status. Exit 0 means both checks passed and produces no feedback.
-Exit 2 is a tooling error; do not forward it. Unlike `--check-only`, this
-mode executes candidates that pass the compiler check and is not a sandbox.
+Exit 2 is a tooling error; do not forward it. A compiler exit of 1 without
+a source error in the requested format is also a tooling error. Unlike
+`--check-only`, this mode executes candidates that pass the compiler check
+and is not a sandbox.
 
 For a single paired trial of the full pilot, record one JSONL outcome per
 case in each arm, for example `{"id":"nonexhaustive-range-match","first_pass_round":2}`.

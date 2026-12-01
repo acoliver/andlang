@@ -530,12 +530,38 @@ fi
         return self.score(build, *flags)
 
     def test_retry_feedback_uses_only_the_selected_compiler_diagnostics(self):
-        script = 'test "$1" = check || exit 9\nprintf "%s\\n" "$2" >&2\nexit 1\n'
-        for arm in ("json", "short"):
+        json_error = json.dumps({
+            "version": 1, "severity": "error", "path": "main.and", "code": "E0305",
+            "span": {"line": 1, "column": 1}, "message": "unknown name",
+        })
+        short_error = "main.and:1:1: error[E0305]: unknown name"
+        script = f'''test "$1" = check || exit 9
+case "$2" in
+    --error-format=json) echo '{json_error}' >&2 ;;
+    --error-format=short) echo '{short_error}' >&2 ;;
+    *) exit 9 ;;
+esac
+exit 1
+'''
+        for arm, diagnostic in (("json", json_error), ("short", short_error)):
             with self.subTest(arm=arm):
                 result = self.score(script, "--retry-feedback", arm)
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (1, f"--error-format={arm}\n".encode(), b""))
+                                 (1, (diagnostic + "\n").encode(), b""))
+
+    def test_exit_one_without_source_error_is_not_forwarded(self):
+        for arm, output in (
+            ("json", 'echo private-tooling-error >&2'),
+            ("short", 'echo "error[E0200]: private-tooling-error" >&2'),
+            ("short", 'echo "main.and:1:1: warning[W0801]: warning only" >&2'),
+            ("json", """echo '{"version":1,"severity":"error","code":"E0200","span":null}' >&2"""),
+            ("json", ''),
+        ):
+            for mode in ("--retry-feedback", "--check-only"):
+                with self.subTest(arm=arm, mode=mode, output=output):
+                    result = self.score(output + "\nexit 1\n", mode, arm)
+                    self.assertEqual((result.returncode, result.stdout), (2, b""))
+                    self.assertIn(b"without a source error", result.stderr)
 
     def test_retry_feedback_hides_behavior_details_in_both_arms(self):
         script = "echo private-actual-output; echo private-stderr >&2; exit 3"

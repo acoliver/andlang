@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,25 @@ from check_repair_pilot import (
     scoring_files_sha256,
 )
 from summarize_repair_pilot import read_trial
+
+
+def has_source_error(stderr, format_name):
+    if format_name == "short":
+        path = re.escape(PROGRAM_NAME.encode("utf-8"))
+        pattern = rb"^" + path + rb":[1-9][0-9]*:[1-9][0-9]*: error\[E[0-9]{4}\]: \S"
+        return re.search(pattern, stderr, re.M) is not None
+    try:
+        rows = [json.loads(line) for line in stderr.splitlines() if line.strip()]
+    except ValueError:
+        return False
+    return all(isinstance(row, dict) and row.get("version") == 1 for row in rows) and any(
+        row.get("severity") == "error" and row.get("path") == PROGRAM_NAME
+        and isinstance(span := row.get("span"), dict)
+        and all(type(span.get(key)) is int and span[key] > 0 for key in ("line", "column"))
+        and isinstance(row.get("code"), str) and re.fullmatch(r"E[0-9]{4}", row["code"])
+        and isinstance(row.get("message"), str) and row["message"].strip()
+        for row in rows
+    )
 
 
 def main():
@@ -65,6 +85,8 @@ def main():
             checked = run_program(compiler, directory, "check", f"--error-format={format_name}")
             if checked.returncode not in (0, 1):
                 parser.exit(2, f"{args.case}: compiler exited {checked.returncode}: {checked.stderr!r}\n")
+            if checked.returncode == 1 and not has_source_error(checked.stderr, format_name):
+                parser.exit(2, f"{args.case}: compiler exited 1 without a source error: {checked.stderr!r}\n")
             if args.check_only:
                 sys.stdout.buffer.write(checked.stderr)
                 return checked.returncode
