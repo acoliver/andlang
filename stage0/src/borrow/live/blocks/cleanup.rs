@@ -221,7 +221,7 @@ impl Analyzer<'_> {
         self.collect_entry_input_uses(input, uses);
     }
 
-    pub(super) fn block_preserves_witness(&self, block: &Block) -> bool {
+    fn block_preserves_witness(&self, block: &Block) -> bool {
         // A successor is reachable if the same scan can traverse the entire prefix.
         self.collect_block_entry_uses(block, &mut Vec::new())
     }

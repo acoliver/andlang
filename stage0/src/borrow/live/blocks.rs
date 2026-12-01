@@ -610,11 +610,9 @@ impl Analyzer<'_> {
         let use_depth = self.pending_view_uses.len();
         if self.report {
             if let Some(tail) = tail {
-                if let Some(reads) = self.linear_local_reads(tail) {
-                    self.record_statement_uses(reads, tail.loc.span);
-                } else {
-                    self.record_control_input_uses(tail);
-                }
+                let mut uses = Vec::new();
+                self.collect_entry_input_uses(tail, &mut uses);
+                self.record_prefix_uses(uses);
             }
         }
         for stmt in stmts.iter().rev() {
@@ -631,35 +629,21 @@ impl Analyzer<'_> {
                 continue;
             }
             let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
-            if let (Some(value), Some(place)) = (expr, target) {
-                let mut uses = Vec::new();
-                let inputs = std::iter::once(value).chain(place_indices(place));
-                if !self.collect_ordered_input_uses(inputs, &mut uses) {
-                    self.pending_view_uses.truncate(use_depth);
+            let mut uses = Vec::new();
+            let preserves_witness = match (expr, target) {
+                (Some(value), Some(place)) => {
+                    let inputs = std::iter::once(value).chain(place_indices(place));
+                    self.collect_ordered_input_uses(inputs, &mut uses)
                 }
-                self.scan_live_stmt(stmt, live);
-                self.record_prefix_uses(uses);
-                continue;
-            }
-            let evidence =
-                expr.and_then(|expr| self.linear_local_reads(expr).map(|reads| (reads, expr.loc.span)));
-            let preserves_witness = self.pending_view_uses.len() > use_depth
-                && expr.is_some_and(|expr| match &expr.kind {
-                    ExprKind::Block(block) => self.block_preserves_witness(block),
-                    _ => test_falls_through(expr),
-                });
-            if evidence.is_none() && !preserves_witness {
-                // Only discard this block's evidence. A fallthrough join
-                // keeps the common continuation without propagating
-                // arm-specific reads before the branch.
+                (Some(expr), None) => self.collect_entry_input_uses(expr, &mut uses),
+                _ => false,
+            };
+            if !preserves_witness {
+                // Discard this block's continuation evidence, not the prefix just collected.
                 self.pending_view_uses.truncate(use_depth);
             }
             self.scan_live_stmt(stmt, live);
-            if let Some((reads, span)) = evidence {
-                self.record_statement_uses(reads, span);
-            } else if let Some(expr) = expr {
-                self.record_control_input_uses(expr);
-            }
+            self.record_prefix_uses(uses);
         }
         self.pending_view_uses.truncate(use_depth);
     }
@@ -674,12 +658,6 @@ impl Analyzer<'_> {
             }
             _ => (None, None),
         }
-    }
-
-    fn record_control_input_uses(&mut self, expr: &Expr) {
-        let mut uses = Vec::new();
-        self.collect_entry_input_uses(expr, &mut uses);
-        self.record_prefix_uses(uses);
     }
 
     fn record_prefix_uses(&mut self, prefix: Vec<(LiveSet, Span)>) {
@@ -804,16 +782,6 @@ fn defers(stmts: &[Stmt]) -> impl Iterator<Item = &Block> {
         Stmt::Defer(block) => Some(block),
         _ => None,
     })
-}
-
-fn test_falls_through(expr: &Expr) -> bool {
-    matches!(
-        expr.kind,
-        ExprKind::If(..)
-            | ExprKind::Match { .. }
-            | ExprKind::Is(..)
-            | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
-    ) && witness_falls_through(expr)
 }
 
 pub(super) fn witness_falls_through(expr: &Expr) -> bool {
