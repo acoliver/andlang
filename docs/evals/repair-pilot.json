@@ -53,6 +53,7 @@
   },
   {
     "id": "read-moved-field-without-refill",
+    "requirement": "After consuming the original inner value, replace it with a fresh value of 3 before reporting the refill and incrementing it.",
     "source": "tests/run/struct/partial_moves.and",
     "original": "    o.inner = Inner { v: 3 }\n",
     "seed": "",

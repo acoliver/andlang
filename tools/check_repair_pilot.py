@@ -91,6 +91,7 @@ def verify_case(compiler, case, directory):
     return {
         "id": case["id"],
         "filename": PROGRAM_NAME,
+        **({"requirement": case["requirement"]} if "requirement" in case else {}),
         "source": seeded_source.decode("utf-8"),
         "diagnostics": {
             "json": broken.stderr.decode("utf-8"),
@@ -99,12 +100,13 @@ def verify_case(compiler, case, directory):
     }
 
 
-def repair_prompt(spec, filename, source, diagnostics):
+def repair_prompt(spec, filename, source, diagnostics, requirement=None):
+    task = f"Task requirement: {requirement}\n\n" if requirement else ""
     return (
         "Repair the Andlang program below using the language reference and compiler diagnostics. "
         "Preserve the intended behavior. Return only the complete corrected source, "
         "without Markdown fences or explanations.\n\n"
-        f"Language reference:\n{spec}\n\n"
+        f"{task}Language reference:\n{spec}\n\n"
         f"Source ({filename}):\n{source}\n"
         f"Compiler diagnostics:\n{diagnostics}"
     )
@@ -146,6 +148,7 @@ def main():
                         prompt = repair_prompt(
                             spec, pair["filename"], pair["source"],
                             pair["diagnostics"][args.diagnostic_format],
+                            requirement=pair.get("requirement"),
                         )
                         pair = {"id": pair["id"], "prompt": prompt}
                     elif args.diagnostic_format != "paired":
