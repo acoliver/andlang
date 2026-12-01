@@ -1,0 +1,19 @@
+// spec: expr.loop, expr.jump
+// since: v0.03
+fn main() {
+    var n = 10
+    while n > 0 {
+        print("{n} ")
+        n -= 1
+    }
+    println("liftoff")
+    // `continue` skips to the next test of the condition.
+    var i = 0
+    var count = 0
+    while i < 10 {
+        i += 1
+        if i % 3 != 0 { continue }
+        count += 1
+    }
+    println("count {count}")
+}
