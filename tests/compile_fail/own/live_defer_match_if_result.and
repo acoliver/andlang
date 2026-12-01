@@ -1,0 +1,37 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 10:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn conditional_result(outer: bool, inner: bool) {
+    var text = String.from("hello")
+    const view = loop {
+        defer { grow(mut text); }
+        break match outer {
+            true => if inner { text.as_str() } else { "inner fallback" },
+            false => "outer fallback",
+        }
+    }
+    println(view)
+}
+
+fn sequence_result(outer: bool, inner: bool, early: bool) {
+    var text = String.from("hello")
+    var other = String.from("other")
+    const view = loop {
+        defer { grow(mut other); }
+        break match outer {
+            true => {
+                if early { grow(mut text); return; }
+                defer { println("arm cleanup"); }
+                if inner { text.as_str() } else { grow(mut text); "inner fallback" }
+            },
+            false => { grow(mut text); "outer fallback" },
+        }
+    }
+    println(view)
+    grow(mut text)
+}
+
+fn main() {}

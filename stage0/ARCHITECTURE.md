@@ -89,12 +89,13 @@ unless called with `syntax_only`. See the
 
 ## Ownership CFG pilot
 
-Match expressions used as jump operands lower their arm selection, guard
-success and failure, and supported exits to an acyclic graph for backward
-borrow liveness. A carried result is used beyond the cleanup nodes; a fresh
-borrow stops being live when the analysis crosses its capture. Return and
-loop-exit nodes seed their own continuation facts. Complex operands and
-blocks still use the existing transfers; this does not change move checking,
+Match expressions used as jump operands lower arm selection, guards,
+supported exits, and result plans (including nested conditionals and
+borrowed sequences) to an acyclic graph for backward borrow liveness.
+A carried result is used beyond the cleanup nodes; a fresh borrow stops
+being live when the analysis crosses its capture. Return and loop-exit
+nodes seed their own continuation facts. Individual expression and block
+nodes still use the existing transfers. This does not change move checking,
 loop fixed points, or C emission.
 
 ## Known debt (to be removed, tracked here)

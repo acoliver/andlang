@@ -14,7 +14,6 @@ enum Op<'b> {
     Destination(CleanupJump),
     ResultUse(LiveSet),
     Capture(ResultPart<'b>, Option<LiveUse>),
-    LegacyResult(JumpResult<'b>, Vec<&'b [Stmt]>),
     Continuation,
 }
 
@@ -142,7 +141,99 @@ impl<'b> Cfg<'b> {
             JumpResult::Exit(jump) => self.jump(*jump),
             JumpResult::Forwarded(plan) => self.forwarded(plan, dest),
             JumpResult::Match { scrutinee, arms } => self.lower_match(scrutinee, arms, scopes, dest),
-            result => self.node(Op::LegacyResult(result, scopes.to_vec()), [dest]),
+            JumpResult::Conditional { exit, cond, arms } => {
+                self.conditional_result(&exit, cond, *arms, scopes, dest)
+            }
+            JumpResult::BorrowedSequence(plan) => self.borrowed_sequence(*plan, dest),
+        }
+    }
+
+    fn conditional_result(
+        &mut self,
+        exit: &ConditionalExit<'b>,
+        cond: &'b Expr,
+        [then_arm, else_arm]: [CleanupArm<'b>; 2],
+        inherited: &[&'b [Stmt]],
+        dest: Node,
+    ) -> Node {
+        let mut scopes = inherited.to_vec();
+        scopes.push(exit.prefix);
+        let then_node = self.result_arm(then_arm, &scopes, exit.suffix, dest);
+        let else_node = self.result_arm(else_arm, &scopes, exit.suffix, dest);
+        self.node(Op::Eval(cond), [then_node, else_node])
+    }
+
+    fn borrowed_sequence(&mut self, plan: BorrowedSequence<'b>, dest: Node) -> Node {
+        let BorrowedSequence { scopes, wrappers, prefix, tail, terminal, exits } = plan;
+        let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
+        let arms = [terminal.then_arm, terminal.else_arm];
+        let entry = self.conditional_result(&exit, terminal.cond, arms, &scopes, dest);
+        let mut entry = self.prefix(prefix, exits, entry);
+        for wrapper in wrappers.into_iter().rev() {
+            entry = self.prefix(wrapper.stmts, wrapper.exits, entry);
+        }
+        entry
+    }
+
+    fn result_arm(
+        &mut self,
+        arm: CleanupArm<'b>,
+        scopes: &[&'b [Stmt]],
+        suffix: &'b [Stmt],
+        dest: Node,
+    ) -> Node {
+        match arm {
+            CleanupArm::Jump(jump) => self.jump(jump),
+            CleanupArm::BorrowedSequence(plan) => self.borrowed_sequence(*plan, dest),
+            CleanupArm::ForwardedResult(plan) => self.forwarded(plan, dest),
+            CleanupArm::ConditionalResult { prefix, result } => {
+                let scopes: Vec<_> = scopes.iter().copied().chain([prefix]).collect();
+                let next = self.lower_result(result, &scopes, dest);
+                self.node(Op::Statements(prefix), [next])
+            }
+            CleanupArm::ArmResult { block, result } => self.result_suffix(result, scopes, &block.stmts, dest),
+            CleanupArm::Fallthrough { block, result } => {
+                let next = self.result_suffix(result, scopes, suffix, dest);
+                block.map_or(next, |block| self.node(Op::Block(block), [next]))
+            }
+            CleanupArm::Mixed(plan, result) => {
+                let next = self.result_suffix(result, scopes, suffix, dest);
+                self.mixed(*plan, next)
+            }
+            CleanupArm::MixedResult(plan, result) => self.mixed_result(*plan, result, scopes, dest),
+        }
+    }
+
+    fn result_suffix(
+        &mut self,
+        result: Vec<ResultPart<'b>>,
+        scopes: &[&'b [Stmt]],
+        suffix: &'b [Stmt],
+        dest: Node,
+    ) -> Node {
+        let scopes: Vec<_> = scopes.iter().copied().chain([suffix]).collect();
+        let next = self.result(result, &scopes, dest);
+        self.node(Op::Statements(suffix), [next])
+    }
+
+    fn mixed_result(
+        &mut self,
+        plan: MixedPlan<'b>,
+        result: Vec<ResultPart<'b>>,
+        scopes: &[&'b [Stmt]],
+        dest: Node,
+    ) -> Node {
+        match plan {
+            MixedPlan::Conditional(arm) => {
+                let scopes: Vec<_> = scopes.iter().copied().chain(arm.prefixes.iter().copied()).collect();
+                let next = self.result_suffix(result, &scopes, arm.suffix, dest);
+                self.mixed_edges(arm, next)
+            }
+            MixedPlan::Sequence { block, exits, .. } => {
+                let scopes: Vec<_> = scopes.iter().copied().chain([block.stmts.as_slice()]).collect();
+                let next = self.result(result, &scopes, dest);
+                self.prefix(&block.stmts, exits, next)
+            }
         }
     }
 
@@ -155,10 +246,7 @@ impl<'b> Cfg<'b> {
                     next = self.node(Op::Eval(tail), [next]);
                 }
                 next = self.node(Op::Statements(arm.suffix), [next]);
-                let then_node = self.mixed_branch(arm.then_arm, next);
-                let else_node = self.mixed_branch(arm.else_arm, next);
-                let next = self.node(Op::Eval(arm.cond), [then_node, else_node]);
-                self.prepend_scopes(arm.prefixes.into_iter(), next)
+                self.mixed_edges(arm, next)
             }
             MixedPlan::Sequence { block, exits, tail_exit } => {
                 let next = self.cleanup([block.stmts.as_slice()], next);
@@ -172,6 +260,13 @@ impl<'b> Cfg<'b> {
                 self.prefix(&block.stmts, exits, next)
             }
         }
+    }
+
+    fn mixed_edges(&mut self, arm: MixedArm<'b>, next: Node) -> Node {
+        let then_node = self.mixed_branch(arm.then_arm, next);
+        let else_node = self.mixed_branch(arm.else_arm, next);
+        let next = self.node(Op::Eval(arm.cond), [then_node, else_node]);
+        self.prepend_scopes(arm.prefixes.into_iter(), next)
     }
 
     fn mixed_branch(&mut self, branch: MixedBranch<'b>, next: Node) -> Node {
@@ -265,7 +360,6 @@ impl Analyzer<'_> {
                 self.scan_live_result(value, live);
             }
             Op::Capture(..) => unreachable!("captured result has a loan"),
-            Op::LegacyResult(result, scopes) => self.scan_jump_result(result, &scopes, live),
             Op::Continuation => live.extend(continuation.iter().copied()),
         }
     }
