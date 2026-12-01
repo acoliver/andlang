@@ -304,5 +304,15 @@
     "error": {"code": "E0812", "span": {"start": 346, "end": 351, "line": 9, "column": 9}},
     "stdout": "1 1 2 3 7 5 5\n",
     "exit": 0
+  },
+  {
+    "id": "missing-field-in-variant-pattern",
+    "requirement": "Classify both plus and minus as additive regardless of precedence. Keep the other operator classifications unchanged.",
+    "source": "tests/run/match/patterns.and",
+    "original": ".Op(sym: \"+\" | \"-\", ..)",
+    "seed": ".Op(sym: \"+\" | \"-\")",
+    "error": {"code": "E0813", "span": {"start": 1172, "end": 1191, "line": 45, "column": 9}},
+    "stdout": "-1 negative\n0 zero\n5 digit\n25 tens\n50 tens\n75 tens\n100 limit\n101 big\n102 big\norigin\naxis\naxis\nfirst\nleft\nfourth\nnum zero\nnum digit\nnum\nadditive\nstrong op\nop\n(\n)\nend\nboth one none\nwrap on 5\n1 2\n",
+    "exit": 0
   }
 ]
