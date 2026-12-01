@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from check_repair_pilot import MANIFEST, ROOT, repair_prompt, scoring_files_sha256, verify_case
-from summarize_repair_pilot import MAX_ROUNDS, validate_diagnostic_pair
+from summarize_repair_pilot import MAX_ROUNDS
 
 
 def read_settings(path):
@@ -54,10 +54,6 @@ def prepare(compiler, settings, output):
         for index, case in enumerate(cases):
             try:
                 row = verify_case(compiler, case, Path(tmp).resolve() / str(index))
-                diagnostics = row["diagnostics"]
-                code = validate_diagnostic_pair(diagnostics["json"], diagnostics["short"], "seed diagnostics")
-                if code != case["error"]["code"]:
-                    raise ValueError("seed error code does not match the manifest")
             except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 raise ValueError(f"{case['id']}: {exc}") from exc
             for arm, records in prompts.items():

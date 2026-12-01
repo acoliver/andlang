@@ -32,6 +32,14 @@ def is_source_diagnostic(row):
     )
 
 
+def render_short_diagnostics(rows):
+    return "".join(
+        f"{row['path']}:{row['span']['line']}:{row['span']['column']}: "
+        f"{row['severity']}[{row['code']}]: {row['message']}\n"
+        for row in rows
+    )
+
+
 def scoring_files_sha256():
     tools = Path(__file__).resolve().parent
     names = ("check_repair_pilot.py", "score_repair_pilot.py", "summarize_repair_pilot.py")
@@ -141,19 +149,11 @@ def verify_case(compiler, case, directory):
             raise ValueError(f"borrow {key}: expected {expected_value!r}, got {actual_value!r}")
 
     short = run_program(compiler, directory, "check", "--error-format=short")
-    span = expected_error["span"]
-    prefix = f"{PROGRAM_NAME}:{span['line']}:{span['column']}: error[{expected_error['code']}]: "
-    # Allow warning lines, as in the JSON check, but require exactly one error.
-    short_errors = [
-        line
-        for line in short.stderr.decode("utf-8").splitlines()
-        if ": error[" in line
-    ]
-    if short.returncode != 1 or len(short_errors) != 1 or not short_errors[0].startswith(prefix):
-        raise ValueError(
-            f"short diagnostic: expected exit 1 and one error at {prefix!r}, "
-            f"got exit {short.returncode} and {short.stderr!r}"
-        )
+    short_diagnostics = short.stderr.decode("utf-8")
+    if short.returncode != 1:
+        raise ValueError(f"short seed check exited {short.returncode}, expected 1")
+    if short_diagnostics != render_short_diagnostics(diagnostics):
+        raise ValueError("short arm does not match the rendered JSON seed diagnostics")
 
     return {
         "id": case["id"],
@@ -162,7 +162,7 @@ def verify_case(compiler, case, directory):
         "source": seeded_source.decode("utf-8"),
         "diagnostics": {
             "json": broken.stderr.decode("utf-8"),
-            "short": short.stderr.decode("utf-8"),
+            "short": short_diagnostics,
         },
     }
 

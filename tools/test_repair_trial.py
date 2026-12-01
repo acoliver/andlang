@@ -56,6 +56,24 @@ class SeedPreflightTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid JSON source diagnostic"):
                     pilot.verify_case("fixture-compiler", case, root / "preflight")
 
+    def test_seed_preflight_rejects_extra_short_feedback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fixture.and").write_bytes(b"original")
+            span = {"line": 1, "column": 1}
+            case = {"source": "fixture.and", "original": "original", "seed": "broken",
+                    "error": {"code": "E0601", "span": span}}
+            diagnostic = {"version": 1, "severity": "error", "code": "E0601", "path": "main.and",
+                          "span": span, "message": "fixture error"}
+            results = [subprocess.CompletedProcess([], 0),
+                       subprocess.CompletedProcess([], 1, stderr=json.dumps(diagnostic).encode() + b"\n"),
+                       subprocess.CompletedProcess([], 1, stderr=b"main.and:1:1: error[E0601]: fixture error\nExtra advice.\n")]
+            with patch.object(pilot, "ROOT", root), \
+                    patch.object(pilot, "run_program", side_effect=results), \
+                    patch.object(pilot, "check_behavior"):
+                with self.assertRaisesRegex(ValueError, "short arm does not match"):
+                    pilot.verify_case("fixture-compiler", case, root / "preflight")
+
 
 class PrepareTrialTests(unittest.TestCase):
     def setUp(self):
@@ -122,14 +140,6 @@ class PrepareTrialTests(unittest.TestCase):
             self.assertIn("fixture specification", prefix)
             prefixes.append(prefix)
         self.assertEqual(prefixes[0], prefixes[1])
-
-    def test_prepare_rejects_mismatched_seed_messages_before_publishing(self):
-        self.sample["diagnostics"]["short"] = "main.and:2:3: error[E0601]: different error\n"
-        with patch.object(preparer, "git_revision", return_value="fixture-revision"), \
-                patch.object(preparer, "verify_case", return_value=self.sample):
-            with self.assertRaisesRegex(ValueError, "fixture:.*short arm does not match the rendered JSON seed diagnostics"):
-                preparer.prepare(self.compiler, self.settings, self.output)
-        self.assertFalse(self.output.exists())
 
     def test_prepare_refuses_checkout_drift_without_publishing(self):
         with patch.object(preparer, "git_revision", side_effect=["before", "after"]), \

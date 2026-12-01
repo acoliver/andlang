@@ -7,7 +7,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from check_repair_pilot import DIAGNOSTICS_SEPARATOR, MANIFEST, PROGRAM_NAME, is_source_diagnostic
+from check_repair_pilot import DIAGNOSTICS_SEPARATOR, MANIFEST, is_source_diagnostic, render_short_diagnostics
 
 MAX_ROUNDS = 3
 
@@ -81,14 +81,7 @@ def validate_diagnostic_pair(json_diag, short_diag, label):
     errors = [row for row in rows if row.get("severity") == "error"]
     if len(errors) != 1:
         raise ValueError(f"{label}: expected one compiler error in the JSON arm")
-    expected = []
-    for row in rows:
-        span = row.get("span")
-        code = row.get("code")
-        severity = row.get("severity")
-        message = row.get("message")
-        expected.append(f"{PROGRAM_NAME}:{span['line']}:{span['column']}: {severity}[{code}]: {message}\n")
-    if short_diag != "".join(expected):
+    if short_diag != render_short_diagnostics(rows):
         raise ValueError(f"{label}: short arm does not match the rendered JSON seed diagnostics")
     return errors[0]["code"]
 
