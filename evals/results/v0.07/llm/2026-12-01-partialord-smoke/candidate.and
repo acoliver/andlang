@@ -1,0 +1,52 @@
+// spec: trait.builtin, expr.op, gen.decl
+// since: v0.07
+
+// User `Display`, `PartialEq` and `PartialOrd` impls: interpolation and the
+// comparison operators, directly and through bounds of generic functions.
+copy struct Point { x: i32, y: i32 }
+
+impl Display for Point {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        f.write_str("({self.x}, {self.y})")
+    }
+}
+
+impl PartialEq for Point {
+    fn eq(self, other: Point) -> bool { self.x == other.x && self.y == other.y }
+}
+
+impl PartialOrd for Point {
+    fn partial_cmp(self, other: Point) -> Ordering? {
+        Some(self.x.cmp(other.x).then(self.y.cmp(other.y)))
+    }
+}
+
+fn max_of[T: Display + PartialOrd](take a: T, take b: T) -> T {
+    println("comparing {a} and {b}")
+    if a > b { a } else { b }
+}
+
+fn count_eq[T: PartialEq](xs: [T], v: T) -> usize {
+    var n: usize = 0
+    for x in xs {
+        if x == v {
+            n += 1
+        }
+    }
+    n
+}
+
+fn main() {
+    const p = Point { x: 1, y: 2 }
+    const q = Point { x: 1, y: 3 }
+    println("p = {p}, q = {q}")
+    println("{p == q} {p != q} {p < q} {p >= q}")
+    const m = max_of(p, q)
+    println("max {m}")
+    println("max {max_of(3, 2)}")
+    println("max {max_of(2.5, 7.0)}")
+    const xs = [1, 2, 1, 1, 5]
+    println("{count_eq(xs[..], 1)}")
+    const s = "pt: {p}"
+    println(s)
+}
