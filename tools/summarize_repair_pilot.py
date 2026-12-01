@@ -261,6 +261,13 @@ def summarize(structured, short, codes=None):
             }
             json_counts = Counter(codes[case] for case in json_pass)
             short_counts = Counter(codes[case] for case in short_pass)
+            row["new_passes_by_seed_error"] = {
+                code: {
+                    "json": json_counts[code] - previous_passes.get(code, {}).get("json_passed", 0),
+                    "short": short_counts[code] - previous_passes.get(code, {}).get("short_passed", 0),
+                }
+                for code in seed_counts
+            }
             row["passed_by_seed_error"] = {
                 code: {"json_passed": json_counts[code], "short_passed": short_counts[code]}
                 for code in seed_counts

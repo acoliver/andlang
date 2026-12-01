@@ -302,8 +302,9 @@ by the initial error code. `seed_error_counts` gives the total number of
 included cases for each initial error code. When pairs are excluded,
 `excluded_seed_error_counts` shows which initial errors lost cases without
 adding those cases to the scored denominators. Each round's `passed_by_seed_error`
-gives cumulative passes for both arms within those groups, including groups
-with zero passes.
+gives cumulative passes for both arms within those groups.
+`new_passes_by_seed_error` counts only first passes in that round, including
+zero counts for groups with no new passes.
 `paired_by_seed_error` breaks each group down into both, neither, JSON-only,
 and short-only passes by round. The grouping
 uses the frozen seed codes (or the current manifest without `--trial`),
