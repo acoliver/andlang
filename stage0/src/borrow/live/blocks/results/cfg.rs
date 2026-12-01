@@ -45,12 +45,8 @@ impl<'b> Cfg<'b> {
     }
 
     fn cleanup(&mut self, scopes: impl IntoIterator<Item = &'b [Stmt]>, mut next: Node) -> Node {
-        for scope in scopes {
-            let mut successor = None;
-            for block in defers(scope) {
-                next = self.node(Op::Cleanup(block, successor), [next]);
-                successor = Some(block);
-            }
+        for (block, successor) in cleanup_steps(scopes) {
+            next = self.node(Op::Cleanup(block, successor), [next]);
         }
         next
     }

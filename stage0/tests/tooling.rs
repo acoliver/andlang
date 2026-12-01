@@ -935,3 +935,19 @@ fn json_locates_a_read_in_the_next_defer_to_run() {
     }
     assert!(!lines[2].contains(r#""later_use":"#), "{}", lines[2]);
 }
+
+#[test]
+fn json_locates_the_next_defer_across_cleanup_scopes() {
+    let path = "tests/compile_fail/own/live_view_defer_outer_successor.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for (line, (start, end, row)) in lines.iter().zip([(298, 311, 11), (516, 529, 23)]) {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":13}}"#
+        );
+        assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
+    }
+}

@@ -568,8 +568,11 @@ impl Analyzer<'_> {
         // The complete result is live during cleanup. Each fresh borrow
         // stops contributing when we cross its own capture in the operand.
         live.extend(result.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)));
-        for stmts in scopes {
-            self.scan_defers(stmts, live);
+        for (block, successor) in cleanup_steps(scopes) {
+            if self.reported {
+                break;
+            }
+            self.scan_cleanup_block(block, successor, live);
         }
         for (i, part) in result.into_iter().enumerate().rev() {
             if self.reported {
@@ -593,18 +596,6 @@ impl Analyzer<'_> {
                 );
             }
             ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
-        }
-    }
-
-    fn scan_defers(&mut self, stmts: &[Stmt], live: &mut LiveSet) {
-        // Backward analysis visits defers in registration order.
-        let mut successor = None;
-        for block in defers(stmts) {
-            if self.reported {
-                return;
-            }
-            self.scan_cleanup_block(block, successor, live);
-            successor = Some(block);
         }
     }
 
@@ -906,6 +897,14 @@ fn defers(stmts: &[Stmt]) -> impl Iterator<Item = &Block> {
         Stmt::Defer(block) => Some(block),
         _ => None,
     })
+}
+
+fn cleanup_steps<'b>(
+    scopes: impl IntoIterator<Item = &'b [Stmt]>,
+) -> impl Iterator<Item = (&'b Block, Option<&'b Block>)> {
+    // Backward order visits outer scopes first and defers in registration order.
+    // The previous block in this walk is the next to execute during cleanup.
+    scopes.into_iter().flat_map(defers).scan(None, |successor, block| Some((block, successor.replace(block))))
 }
 
 fn block_end(block: &Block) -> Option<(&[Stmt], &Expr)> {
