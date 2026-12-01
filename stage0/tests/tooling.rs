@@ -973,3 +973,18 @@ fn json_omits_direct_slice_consumers_when_an_operand_can_loop() {
         assert!(line.contains(&creation) && !line.contains(r#""later_use":"#), "{line}");
     }
 }
+
+#[test]
+fn json_preserves_split_capture_without_an_unreachable_loop_span() {
+    let path = "tests/compile_fail/own/live_view_split_separator_loop.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(
+        text.contains(r#""code":"E0601""#) && text.contains(r#""live_borrow":"the split input""#),
+        "{text}"
+    );
+    let creation = format!(r#""creation":{{"path":"{path}","start":174,"end":178,"line":7,"column":18}}"#);
+    assert!(text.contains(&creation) && !text.contains(r#""later_use":"#), "{text}");
+}

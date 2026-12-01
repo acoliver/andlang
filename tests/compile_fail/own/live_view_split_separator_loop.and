@@ -1,0 +1,14 @@
+// spec: own.excl, expr.loop, expr.order
+// since: v0.07
+// expect-error: E0601 at 8:9
+// no-other-diagnostics
+fn main() {
+    var text = String.from("a,b")
+    for piece in text.split({
+        text.push_str("!")
+        while !text.is_empty() {}
+        ","
+    }) {
+        println(piece)
+    }
+}

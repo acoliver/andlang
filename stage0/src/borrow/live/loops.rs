@@ -103,8 +103,11 @@ impl Analyzer<'_> {
             IterSrc::Split(text, sep) => {
                 // The text has already been evaluated when the separator
                 // runs, but the separator's own borrow does not exist yet.
-                let prepared =
-                    LiveUse::SplitText { id, later_use: span, capture: self.iterator_capture(text) };
+                let prepared = LiveUse::SplitText {
+                    id,
+                    later_use: (self.report && blocks::witness_falls_through(sep)).then_some(span),
+                    capture: self.iterator_capture(text),
+                };
                 self.prepared_split.push((id, self.value(text)));
                 live.insert(prepared);
                 self.scan_string_source(sep, live);
