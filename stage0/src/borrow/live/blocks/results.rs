@@ -165,7 +165,19 @@ impl Analyzer<'_> {
             && !self.alias[id]
             && self.p.is_copy(local.ty)
             && !self.scoped(local.ty)
-            && place.path.iter().all(|proj| matches!(proj, Proj::Field(_)))
+            && self.inline_match_path(local.ty, &place.path)
+    }
+
+    fn inline_match_path(&self, mut ty: Ty, path: &[Proj]) -> bool {
+        for proj in path {
+            match proj {
+                Proj::Field(_) => {}
+                Proj::Index(..) if matches!(ty, Ty::Array(_)) => {}
+                _ => return false,
+            }
+            ty = self.p.proj_ty(ty, proj);
+        }
+        true
     }
 
     fn plan_match_guard<'b>(&self, guard: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<GuardPlan<'b>> {

@@ -1,0 +1,32 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 13:40
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn guard_return(choose: bool, index: usize) -> usize {
+    const input = [(choose, false), (false, true)]
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    return match input[index] {
+        (true, _) if return { grow(mut text); 0 } => 1,
+        _ => view.len(),
+    }
+}
+
+fn fresh_capture(choose: bool, index: usize) {
+    const input = [(choose, false), (false, true)]
+    var text = String.from("hello")
+    const result = loop {
+        defer { println("cleanup"); }
+        break match input[index] {
+            (true, _) if { grow(mut text); false } => "unused",
+            _ => text.as_str(),
+        }
+    }
+    println(result)
+    grow(mut text)
+}
+
+fn main() {}
