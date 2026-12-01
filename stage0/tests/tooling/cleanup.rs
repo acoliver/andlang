@@ -173,3 +173,21 @@ fn json_locates_deferred_string_iterator_inputs_in_evaluation_order() {
         assert!(line.contains(r#""binding":"view""#) && line.contains(&later_use), "{line}");
     }
 }
+
+#[test]
+fn json_locates_deferred_element_iterator_inputs() {
+    let path = "tests/compile_fail/own/live_view_defer_element_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    let expected = [("rows", 307, 314, 11, 25), ("view", 530, 544, 19, 30)];
+    for (line, (binding, start, end, row, column)) in lines.iter().zip(expected) {
+        let later_use = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{row},"column":{column}}}"#
+        );
+        assert!(line.contains(&format!(r#""binding":"{binding}""#)), "{line}");
+        assert!(line.contains(&later_use), "{line}");
+    }
+}
