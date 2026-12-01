@@ -23,15 +23,19 @@ impl Analyzer<'_> {
         if !self.block_preserves_witness(block) {
             return;
         }
+        self.record_block_entry_uses(successor);
+    }
+
+    pub(super) fn record_block_entry_uses(&mut self, block: &Block) {
         let mut uses = Vec::new();
-        self.collect_cleanup_entry_uses(successor, &mut uses);
+        self.collect_block_entry_uses(block, &mut uses);
         self.record_prefix_uses(uses);
     }
 
     // Returns whether the whole block was traversed, so callers can continue
     // past a nested block without walking its inputs again.
-    fn collect_cleanup_entry_uses(&self, block: &Block, uses: &mut Vec<(LiveSet, Span)>) -> bool {
-        for input in self.cleanup_inputs(block) {
+    fn collect_block_entry_uses(&self, block: &Block, uses: &mut Vec<(LiveSet, Span)>) -> bool {
+        for input in self.block_witness_inputs(block) {
             let Some(expr) = input else { return false };
             if let Some(reads) = self.linear_local_reads(expr) {
                 uses.push((reads, expr.loc.span));
@@ -40,7 +44,7 @@ impl Analyzer<'_> {
             // Only the input before selection or the first iteration is guaranteed.
             let selector = match &expr.kind {
                 ExprKind::Block(nested) => {
-                    if self.collect_cleanup_entry_uses(nested, uses) {
+                    if self.collect_block_entry_uses(nested, uses) {
                         continue;
                     }
                     return false;
@@ -80,7 +84,7 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn block_preserves_witness(&self, block: &Block) -> bool {
-        self.cleanup_inputs(block).all(|input| {
+        self.block_witness_inputs(block).all(|input| {
             input.is_some_and(|expr| match &expr.kind {
                 ExprKind::Block(nested) => self.block_preserves_witness(nested),
                 _ => test_falls_through(expr) || self.linear_local_reads(expr).is_some(),
@@ -88,7 +92,7 @@ impl Analyzer<'_> {
         })
     }
 
-    fn cleanup_inputs<'b>(&'b self, block: &'b Block) -> impl Iterator<Item = Option<&'b Expr>> + 'b {
+    fn block_witness_inputs<'b>(&'b self, block: &'b Block) -> impl Iterator<Item = Option<&'b Expr>> + 'b {
         block
             .stmts
             .iter()

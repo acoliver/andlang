@@ -1,7 +1,7 @@
 // spec: own.excl, expr.if, expr.block, expr.jump, own.init
 // since: v0.07
 // expect-error: E0601 at 11:14
-// expect-error: E0601 at 24:14
+// expect-error: E0601 at 25:14
 // no-other-diagnostics
 fn grow(mut text: String) { text.push_str("!"); }
 
@@ -11,6 +11,7 @@ fn common_read(flag: bool) {
     grow(mut text)
     {
         if flag { println("left"); } else { println("right"); }
+        println(view)
     }
     var count: i64
     count = 1

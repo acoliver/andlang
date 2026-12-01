@@ -671,6 +671,10 @@ impl Analyzer<'_> {
 
     fn record_control_input_uses(&mut self, expr: &Expr) {
         let input = match &expr.kind {
+            ExprKind::Block(block) => {
+                self.record_block_entry_uses(block);
+                return;
+            }
             ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Is(..) => expr,
             ExprKind::If(cond, ..) | ExprKind::While(_, cond, _) => cond,
             ExprKind::Match { scrutinee, .. } => scrutinee,
