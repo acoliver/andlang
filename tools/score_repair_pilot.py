@@ -12,12 +12,14 @@ from pathlib import Path
 from check_repair_pilot import (
     MANIFEST,
     PROGRAM_NAME,
+    ROOT,
     BehaviorToolError,
     BehaviorMismatch,
     load_cases,
     matches_staged_source,
     prepare_behavior_oracle,
     read_source_diagnostics,
+    resolve_source_fixture,
     run_behavior,
     run_program,
     scoring_files_sha256,
@@ -87,6 +89,7 @@ def main():
     compiler = args.stage0.resolve()
     try:
         manifest = MANIFEST.read_bytes()
+        trial = None
         if args.trial is not None:
             trial, _ = read_trial(args.trial)
             if hashlib.sha256(manifest).hexdigest() != trial.get("manifest_sha256"):
@@ -98,6 +101,11 @@ def main():
             if "scoring_files_sha256" in trial and trial["scoring_files_sha256"] != scoring_files_sha256():
                 raise ValueError("scoring tools do not match the frozen trial")
         cases = {case["id"]: case for case in load_cases(manifest)}
+        if trial is not None and "source_fixture_sha256_by_case" in trial and args.case in cases:
+            fixture = resolve_source_fixture(ROOT, cases[args.case].get("source"))
+            expected = trial["source_fixture_sha256_by_case"][args.case]
+            if hashlib.sha256(fixture.read_bytes()).hexdigest() != expected:
+                raise ValueError("current source fixture does not match the frozen trial")
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{args.case}: could not validate scoring inputs: {exc}\n")
     if args.case not in cases:

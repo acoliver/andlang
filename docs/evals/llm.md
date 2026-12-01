@@ -205,8 +205,8 @@ Before checking or running the candidate, it verifies the prompt hashes,
 identical context in each pair, and matching short renderings of the JSON
 diagnostics (including warnings). It also checks case membership and
 the current corpus manifest and compiler hashes. It checks the local
-scoring tools against their recorded hashes when present; older trials
-without those hashes still work. A mismatch is a tooling error, not a
+scoring tools and the selected case’s original fixture against their
+recorded hashes when present; older trials without those hashes still work. A mismatch is a tooling error, not a
 failed repair. This does not pin the runtime environment or C toolchain.
 
 Runtime stderr must be empty unless a case specifies `stderr_contains`.

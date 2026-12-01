@@ -1260,6 +1260,23 @@ class FrozenTrialTests(unittest.TestCase):
                 self.assert_tooling_error(subprocess.run(command, capture_output=True), message)
                 self.record[key] = expected
 
+    def test_scorer_checks_selected_fixture_digest_before_reading_candidate(self):
+        case_id = self.case_ids[0]
+        case = next(case for case in pilot.load_cases(MANIFEST.read_bytes()) if case["id"] == case_id)
+        fixture = pilot.resolve_source_fixture(pilot.ROOT, case["source"])
+        self.record["source_fixture_sha256_by_case"] = dict.fromkeys(self.case_ids, "0" * 64)
+        candidate = self.root / "missing.and"
+        command = [
+            sys.executable, TOOLS / "score_repair_pilot.py", "--trial", self.trial,
+            "--stage0", self.compiler, "--check-only", "json", case_id, candidate,
+        ]
+        self.write_trial()
+        self.assert_tooling_error(subprocess.run(command, capture_output=True),
+                                  b"current source fixture does not match the frozen trial")
+        self.record["source_fixture_sha256_by_case"][case_id] = digest(fixture)
+        self.write_trial()
+        self.assert_tooling_error(subprocess.run(command, capture_output=True), b"missing.and")
+
     def test_scorer_rejects_scoring_tool_drift_before_reading_candidate(self):
         hashes = pilot.scoring_files_sha256()
         self.record["scoring_files_sha256"] = {**hashes, "check_repair_pilot.py": "0" * 64}
