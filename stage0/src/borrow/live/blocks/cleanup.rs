@@ -71,7 +71,7 @@ impl Analyzer<'_> {
             };
             let selector = first_test_operand(selector);
             uses.extend(self.linear_local_reads(selector).map(|reads| (reads, selector.loc.span)));
-            if cleanup_test_falls_through(expr) {
+            if test_falls_through(expr) {
                 continue;
             }
             return false;
@@ -83,7 +83,7 @@ impl Analyzer<'_> {
         self.cleanup_inputs(block).all(|input| {
             input.is_some_and(|expr| match &expr.kind {
                 ExprKind::Block(nested) => self.cleanup_block_falls_through(nested),
-                _ => cleanup_test_falls_through(expr) || self.linear_local_reads(expr).is_some(),
+                _ => test_falls_through(expr) || self.linear_local_reads(expr).is_some(),
             })
         })
     }
@@ -105,21 +105,4 @@ impl Analyzer<'_> {
             })
             .chain(block.tail.as_deref().map(Some))
     }
-}
-
-fn cleanup_test_falls_through(expr: &Expr) -> bool {
-    // A loop can prevent the next defer from running even without a jump.
-    test_falls_through(expr) && !contains_loop(expr)
-}
-
-fn contains_loop(expr: &Expr) -> bool {
-    if matches!(
-        expr.kind,
-        ExprKind::Loop(..) | ExprKind::While(..) | ExprKind::For { .. } | ExprKind::ForEach { .. }
-    ) {
-        return true;
-    }
-    let mut found = false;
-    expr.for_each_child(&mut |child| found = found || contains_loop(child));
-    found
 }

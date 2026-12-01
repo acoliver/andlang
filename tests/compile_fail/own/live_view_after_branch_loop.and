@@ -1,0 +1,15 @@
+// spec: own.excl, expr.if, expr.loop
+// since: v0.07
+// expect-error: E0601 at 10:14
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn check(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    grow(mut text)
+    if flag { while flag { println("waiting"); } }
+    println(view)
+}
+
+fn main() {}

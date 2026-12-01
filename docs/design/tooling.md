@@ -112,8 +112,9 @@ with straight-line indices. The location points to the right-hand side
 or to the target index that reads the view, in evaluation order. A read
 after an `if` or `match` can also be reported before it, including when
 it initializes a local or supplies the right-hand side of an assignment
-to a local place with straight-line indices. No branch, guard, or operand
-can jump past the read.
+to a local place with straight-line indices. A branch, guard, or operand
+that can jump past the read or contains an untracked loop blocks this
+evidence.
 A read in a straight-line `if` condition or `match` scrutinee can also
 be reported before selection, even if an arm or guard exits early.
 For short-circuit `&&` and `||`, a read in the first operand or after a

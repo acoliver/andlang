@@ -908,3 +908,14 @@ fn json_locates_a_jump_sequence_operand_only_after_the_exit_check() {
     assert!(lines[0].contains(&later_use), "{}", lines[0]);
     assert!(!lines[1].contains(r#""later_use":"#), "{}", lines[1]);
 }
+
+#[test]
+fn json_omits_a_post_join_read_when_a_branch_can_loop() {
+    let path = "tests/compile_fail/own/live_view_after_branch_loop.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601"#) && text.contains(r#""binding":"view""#), "{text}");
+    assert!(!text.contains(r#""later_use":"#), "{text}");
+}
