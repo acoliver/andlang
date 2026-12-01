@@ -137,6 +137,27 @@ class SeedPreflightTests(unittest.TestCase):
                     compiler.assert_not_called()
                     self.assertFalse(directory.exists())
 
+    def test_source_must_be_repository_relative_and_stay_inside_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            root = parent / "repo"
+            root.mkdir()
+            outside = parent / "outside.and"
+            outside.write_bytes(b"original")
+            (root / "link.and").symlink_to(outside)
+            case = {"original": "original", "seed": "broken",
+                    "error": {"code": "E0601", "span": {"start": 0, "end": 1, "line": 1, "column": 1}}}
+            with patch.object(pilot, "ROOT", root), patch.object(pilot, "run_program") as compiler:
+                for source, message in (
+                    (str(outside), "source must be relative to the repository"),
+                    ("../outside.and", "source must resolve inside the repository"),
+                    ("link.and", "source must resolve inside the repository"),
+                ):
+                    with self.subTest(source=source), self.assertRaisesRegex(ValueError, message):
+                        pilot.verify_case("fixture-compiler", {**case, "source": source}, root / "preflight")
+                compiler.assert_not_called()
+                self.assertFalse((root / "preflight").exists())
+
     def test_invalid_borrow_pins_fail_before_compiler_invocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

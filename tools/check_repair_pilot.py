@@ -191,7 +191,14 @@ def verify_case(compiler, case, directory):
         raise ValueError("source must be a nonempty path")
     if not isinstance(original, str) or not original or not isinstance(seed, str):
         raise ValueError("original must be a nonempty string and seed must be a string")
-    source = (ROOT / source_path).read_bytes()
+    relative_path = Path(source_path)
+    if relative_path.is_absolute():
+        raise ValueError("source must be relative to the repository")
+    root = ROOT.resolve()
+    fixture_path = (root / relative_path).resolve()
+    if not fixture_path.is_relative_to(root):
+        raise ValueError("source must resolve inside the repository")
+    source = fixture_path.read_bytes()
     original, seed = original.encode("utf-8"), seed.encode("utf-8")
     if original == seed or source.count(original) != 1:
         raise ValueError("seed must replace exactly one occurrence with different bytes")
