@@ -116,11 +116,8 @@ impl Analyzer<'_> {
             ExprKind::CallValue(callee, args) if scalar_call_result(input.ty) => {
                 self.collect_entry_input_uses(callee, uses) && self.collect_scalar_call_args(args, uses)
             }
-            ExprKind::FloatCall(_, values) => {
+            ExprKind::FloatCall(_, values) | ExprKind::StrCall(_, values) => {
                 self.collect_ordered_input_uses(values, uses) && input.ty != Ty::Never
-            }
-            ExprKind::StrCall(crate::ir::StrFn::Len | crate::ir::StrFn::IsEmpty, args) => {
-                self.collect_entry_input_uses(&args[0], uses) && input.ty != Ty::Never
             }
             ExprKind::Repeat(value, _) => {
                 // Even a zero-length array evaluates its operand once.
