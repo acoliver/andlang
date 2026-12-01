@@ -1,0 +1,26 @@
+// spec: own.excl, expr.order, expr.block, expr.loop, types.array
+// since: v0.07
+// expect-error: E0601 at 13:14
+// expect-error: E0601 at 22:14
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn before_loop(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const other: [usize; 2] = [1, 2]
+    const values = other
+    grow(mut text)
+    const value = values[{ const n = view.len(); while flag {} n % 2 }]
+}
+
+fn after_loop(flag: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const other: [usize; 2] = [1, 2]
+    const values = other
+    grow(mut text)
+    const value = values[{ while flag {} view.len() % 2 }]
+}
+
+fn main() {}
