@@ -341,6 +341,13 @@ fn json_locates_the_operation_that_still_needs_a_named_view() {
     let later_use = format!(r#""later_use":{{"path":"{path}","start":309,"end":332,"line":11,"column":18}}"#);
     assert!(text.contains(&later_use), "{text}");
 
+    let path = "tests/compile_fail/own/live_view_retained_args.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":334,"end":362,"line":11,"column":5}}"#);
+    assert!(text.contains(r#""binding":"view""#) && text.contains(&later_use), "{text}");
+
     let path = "tests/compile_fail/own/live_indirect_slice_subview.and";
     let out = cli(&["check", "--format=json", path]);
     assert_eq!(out.status.code(), Some(1));

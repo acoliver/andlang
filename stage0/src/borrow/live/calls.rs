@@ -31,6 +31,8 @@ impl Analyzer<'_> {
         // The argument retains the borrows of the scoped value, whether
         // it is borrowed, copied, or moved.
         live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
+        let use_depth = self.pending_view_uses.len();
+        self.record_pending_call_uses(call, args);
         // Distinct slots keep repeated borrows of one owner independent,
         // even across nested calls. A borrow begins at its own argument.
         let start = self.capture_slots;
@@ -65,5 +67,27 @@ impl Analyzer<'_> {
             }
         }
         self.capture_slots = start;
+        self.pending_view_uses.truncate(use_depth);
+    }
+
+    fn record_pending_call_uses(&mut self, call: &Expr, args: &[CallArg]) {
+        if !self.report || self.reported {
+            return;
+        }
+        // A jump in any argument can bypass the call.
+        let mut normal = true;
+        for arg in args {
+            arg.for_each_expr(&mut |e| normal = normal && blocks::normal(e));
+        }
+        if !normal {
+            return;
+        }
+        for arg in args {
+            let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { continue };
+            let ExprKind::Local(id) = value.kind else { continue };
+            if self.retained_view_arg(arg) == Some(id) {
+                self.pending_view_uses.push((id, call.loc.span));
+            }
+        }
     }
 }
