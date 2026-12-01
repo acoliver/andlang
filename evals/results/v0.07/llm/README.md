@@ -1,6 +1,6 @@
 # Repair pilot smoke results
 
-One first-round attempt per format for each of the 15 original prompts.
+One first-round attempt per format for each of the 16 original prompts.
 Each link points to the archived candidate; the corresponding batch report
 in that directory records the prompt hashes and run configuration.
 
@@ -21,8 +21,9 @@ in that directory records the prompt hashes and run configuration.
 | `mutation-during-split-preparation` | [source](2026-12-01-split-repair-smoke/candidate.and) | [source](2026-12-01-split-repair-smoke/candidate.and) | Pass | Pass |
 | `mutation-during-match-result-cleanup` | [source](2026-12-01-match-result-smoke/candidate.and) | [source](2026-12-01-match-result-smoke/candidate.and) | Pass | Pass |
 | `return-view-of-local-copy` | [source](2026-12-01-return-view-smoke/candidate.and) | [source](2026-12-01-return-view-smoke/candidate.and) | Pass | Pass |
+| `option-propagation-in-unit-main` | [source](2026-12-01-option-unit-smoke/json.and) | [source](2026-12-01-option-unit-smoke/short.and) | Pass | Pass |
 
-Each format passed `andlang check` on **15/15** and behavior on **13/15**.
+Each format passed `andlang check` on **16/16** and behavior on **14/16**.
 The two behavior failures in both arms were the underspecified refill value
 and exit status. These smoke results do not establish a format advantage:
 provider model revision and sampling settings were not exposed, and the
@@ -38,6 +39,6 @@ They are not counted in the original-prompt totals.
 | `read-moved-field-without-refill` | [source](2026-12-01-refill-recheck/candidate.and) | [source](2026-12-01-refill-recheck/candidate.and) | Pass | Pass |
 | `wrong-exit-status-type` | [source](2026-12-01-exit-recheck/json.and) | [source](2026-12-01-exit-recheck/short.and) | Pass | Pass |
 
-All archived candidates were replayed with the local scorer using the
-current 15-case manifest and the same stage0 binary as the smoke runs.
-No new model calls were made for this replay.
+The first 15 cases and both clarified rechecks were replayed with the local
+scorer in `6aa1be3`. The Option propagation pair was scored separately
+with the same stage0 binary.
