@@ -98,9 +98,9 @@ impl Analyzer<'_> {
                 self.collect_test_input_uses(input, uses);
                 witness_falls_through(input)
             }
-            ExprKind::Panic(parts) => {
-                self.collect_ordered_input_uses(parts.iter().filter_map(crate::ir::FmtPart::expr), uses);
-                false
+            ExprKind::Format(parts) | ExprKind::Print(_, parts) | ExprKind::Panic(parts) => {
+                self.collect_ordered_input_uses(parts.iter().filter_map(crate::ir::FmtPart::expr), uses)
+                    && !matches!(input.kind, ExprKind::Panic(_))
             }
             ExprKind::Return(Some(value)) | ExprKind::Break(_, Some(value)) | ExprKind::Exit(value) => {
                 self.collect_test_input_uses(value, uses);

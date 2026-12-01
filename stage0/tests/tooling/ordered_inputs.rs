@@ -47,3 +47,17 @@ fn json_retains_rhs_reads_before_a_potentially_looping_assignment_index() {
     assert!(lines[0].contains(&later_use), "{text}");
     assert!(lines[1..].iter().all(|line| !line.contains(r#""later_use":"#)), "{text}");
 }
+
+#[test]
+fn json_locates_interpolation_reads_only_before_a_potentially_looping_field() {
+    let path = "tests/compile_fail/own/live_view_interpolation_prefix.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":341,"end":351,"line":12,"column":18}}"#);
+    assert!(lines[0].contains(&later_use), "{text}");
+    assert!(!lines[1].contains(r#""later_use":"#), "{text}");
+}
