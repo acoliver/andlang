@@ -127,9 +127,10 @@ jump with deferred cleanup, the operand can supply a location for
 preceding statements in its block, including a jump arm lowered into
 the cleanup CFG. For a terminal operand reached after conditional
 exits, the location applies only to the statement segment after the last
-exit check. Borrowed arm tails can likewise supply a location on the
-arm’s fallthrough path only. A tail forwarded through nested blocks
-can supply a location in the innermost block after its last exit check.
+exit check. Arm tails can likewise supply a location on the arm’s
+fallthrough path only, whether the tail returns a borrow or just reads one.
+A tail forwarded through nested blocks can supply a location in the
+innermost block after its last exit check.
 These locations do not apply to cleanup or to sibling arms.
 A panic message can also supply the first tracked read in its
 straight-line interpolation prefix.
