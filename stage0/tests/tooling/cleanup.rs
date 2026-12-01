@@ -272,3 +272,15 @@ fn json_omits_cleanup_witnesses_beyond_a_loop_in_a_branch() {
         assert!(!line.contains(r#""later_use":"#), "{line}");
     }
 }
+
+#[test]
+fn json_locates_a_cleanup_read_past_uninitialized_declarations() {
+    let path = "tests/compile_fail/own/live_view_defer_uninitialized_decl.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#) && text.contains(r#""binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":295,"end":308,"line":13,"column":9}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}

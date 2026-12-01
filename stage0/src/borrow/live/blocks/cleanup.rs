@@ -92,6 +92,8 @@ impl Analyzer<'_> {
         block
             .stmts
             .iter()
+            // A declaration without an initializer has no inputs to evaluate.
+            .filter(|stmt| !matches!(stmt, Stmt::Let(_, None)))
             .flat_map(|stmt| {
                 let (value, target) = self.statement_use_inputs(stmt);
                 // The RHS runs before the target indices and store.
