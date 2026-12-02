@@ -1,0 +1,26 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.loop, stmt.defer, stmt.ref
+// since: v0.07
+// stdout: index hello!\niteration 1 hello!\nbinding hello!\niteration 2 hello!\n21\n
+fn main() {
+    var text = String.from("hello")
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    var count: usize = 0
+    const result = loop {
+        count = count + 1
+        const view = text.as_str()
+        defer { println("iteration {count} {text}"); }
+        ref item = items[1][{
+            if count == 1 {
+                defer {
+                    text.push_str("!");
+                    println("index {text}");
+                }
+                continue;
+            };
+            1
+        }]
+        defer { println("binding {view}"); }
+        break item;
+    }
+    println("{result}")
+}
