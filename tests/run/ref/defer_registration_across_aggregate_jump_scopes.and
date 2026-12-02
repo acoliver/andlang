@@ -1,0 +1,34 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string, types.tuple
+// since: v0.07
+// stdout: head outer\ninner 1\nouter 1 cleanup\nhead outer\nbreak only next inner\ninner 2\nexit next inner\nouter 2 cleanup\nlast outer\n
+struct Data { outer_text: String, inner_text: String, cleanup_text: String }
+
+fn main() {
+    var data = Data { outer_text: String.from("outer"), inner_text: String.from("inner"), cleanup_text: String.from("cleanup") }
+    const at_outer_head = data.outer_text.as_str()
+    var step: i64 = 0
+    outer: loop {
+        println("head {at_outer_head}")
+        step += 1;
+        const iteration = step
+        const at_inner_exit = data.inner_text.as_str()
+        const source: ref Data = data
+        const for_cleanup = data.cleanup_text.as_str()
+        defer { println("outer {iteration} {for_cleanup}"); }
+        loop {
+            defer { println("inner {iteration}"); }
+            const pair = (source.inner_text.as_str()[1..], if iteration == 1 {
+                data.inner_text = String.from("next inner");
+                continue outer;
+            } else {
+                defer { println("break only {at_inner_exit}"); }
+                data.outer_text = String.from("last outer");
+                break;
+            }, { println("unreachable"); 0 })
+            println("{pair.0}")
+        }
+        println("exit {at_inner_exit}")
+        break;
+    }
+    println("{data.outer_text}")
+}
