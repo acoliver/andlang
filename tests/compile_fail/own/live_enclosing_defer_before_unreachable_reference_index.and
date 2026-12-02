@@ -1,6 +1,7 @@
 // spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.defer, stmt.ref
 // since: v0.07
-// expect-error: E0601 at 10:31
+// expect-error: E0601 at 11:31
+// expect-error: E0601 at 20:33
 // no-other-diagnostics
 fn check(stop: bool) -> usize {
     var text = String.from("hello")
@@ -10,4 +11,14 @@ fn check(stop: bool) -> usize {
     ref item = items[return { text.push_str("!"); 7 }][1 + { if stop { return 9; }; 0 }]
     return item;
 }
+
+fn wrapped_return(stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    defer { println(view); }
+    ref item = items[{ return { text.push_str("!"); 7 }; }][1 + { if stop { return 9; }; 0 }]
+    return item;
+}
+
 fn main() {}

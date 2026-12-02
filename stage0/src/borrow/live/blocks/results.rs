@@ -89,6 +89,9 @@ impl Analyzer<'_> {
             let result =
                 if normal(index) { None } else { Some(self.structured_statement_result(index, &scopes)?) };
             indices.push((index, result));
+            if index.ty == Ty::Never {
+                break;
+            }
         }
         let input = first_reference_index(place).and_then(|_| {
             let (index, result) = indices.first()?;
