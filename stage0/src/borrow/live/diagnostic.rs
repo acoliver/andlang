@@ -27,7 +27,10 @@ impl Analyzer<'_> {
                 }
                 return;
             }
-        } else if !matches!(value.ty, Ty::Str | Ty::Slice(_)) {
+        } else if !matches!(value.ty, Ty::Str | Ty::Slice(_))
+            && !matches!(value.ty, Ty::Ref(id)
+                if matches!(self.p.refs[id as usize], (target, false) if !self.scoped(target)))
+        {
             return;
         }
         if let Some((owner, place, ..)) = self.direct_value_borrow(value) {

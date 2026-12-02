@@ -1,0 +1,13 @@
+// spec: own.excl, own.ref, items.struct, expr.index, expr.interp, stmt.assign, types.array
+// since: v0.07
+// stdout: 10 30 40\n
+struct Data { left: [i64; 2], right: [i64; 2] }
+
+fn main() {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const source: ref [i64; 2] = data.left
+    data.right = [30, 31];
+    const saved = source[0]
+    data.left = [40, 41];
+    println("{saved} {data.right[0]} {data.left[0]}")
+}
