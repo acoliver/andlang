@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_scrutinee_read_between_structured_exits() {
+    let path = "tests/compile_fail/own/live_view_between_structured_exits.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":436,"end":446,"line":16,"column":19}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_locates_single_block_tail_input() {
     let path = "tests/compile_fail/own/live_view_cfg_single_block_tail_input.and";
     let out = cli(&["check", "--format=json", path]);
