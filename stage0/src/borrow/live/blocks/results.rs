@@ -78,6 +78,57 @@ impl Analyzer<'_> {
         }
     }
 
+    pub(super) fn statement_exits<'b>(
+        &self,
+        stmts: &'b [Stmt],
+        inherited: &[&'b [Stmt]],
+    ) -> Option<Vec<StatementExit<'b>>> {
+        let mut exits = Vec::new();
+        // Validate each prefix before using it as an enclosing cleanup scope.
+        for (index, stmt) in stmts.iter().enumerate() {
+            if !falls_through(std::slice::from_ref(stmt), None) {
+                let prefix = &stmts[..index];
+                exits.push(match stmt {
+                    Stmt::Expr(test) => self.nonterminal_statement_exit(prefix, test, inherited)?,
+                    Stmt::Let(id, Some(init)) => {
+                        self.initializer_statement_exit(prefix, *id, init, inherited)?
+                    }
+                    Stmt::LetRef(id, place) => {
+                        self.reference_statement_exit(prefix, *id, place, inherited)?
+                    }
+                    Stmt::Assign(..) | Stmt::CompoundAssign(..) => {
+                        self.assignment_statement_exit(prefix, stmt, inherited)?
+                    }
+                    _ => return None,
+                });
+            }
+        }
+        Some(exits)
+    }
+
+    fn assignment_statement_exit<'b>(
+        &self,
+        prefix: &'b [Stmt],
+        stmt: &'b Stmt,
+        inherited: &[&'b [Stmt]],
+    ) -> Option<StatementExit<'b>> {
+        let (place, value, span) = match stmt {
+            Stmt::Assign(place, value) => (place, value, value.loc.span),
+            Stmt::CompoundAssign(place, _, value, loc) => (place, value, loc.span),
+            _ => return None,
+        };
+        if self.scoped(value.ty) || normal(value) || !place_indices(place).all(normal) {
+            return None;
+        }
+        let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
+        let plan = self.exiting_input_result(value, &scopes)?;
+        Some(StatementExit {
+            index: prefix.len(),
+            input: exiting_input_witness(&plan),
+            kind: StatementExitKind::Assign(place, span, Box::new(plan)),
+        })
+    }
+
     pub(super) fn initializer_statement_exit<'b>(
         &self,
         prefix: &'b [Stmt],

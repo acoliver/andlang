@@ -81,14 +81,18 @@ impl Analyzer<'_> {
         if value.ty == Ty::Never {
             live.clear();
         } else {
-            self.check_live_store(p, span, live);
-            // A store through a borrow still needs the referent.
-            live.extend(self.reborrow_local(p).map(LiveUse::Local));
-            self.scan_live_indices(p, live);
+            self.scan_live_assignment_target(p, span, live);
         }
         if !self.reported {
             self.scan_live_result(value, live);
         }
+    }
+
+    fn scan_live_assignment_target(&mut self, place: &Place, span: Span, live: &mut LiveSet) {
+        self.check_live_store(place, span, live);
+        // A store through a borrow still needs the referent.
+        live.extend(self.reborrow_local(place).map(LiveUse::Local));
+        self.scan_live_indices(place, live);
     }
 
     fn scan_live_indices(&mut self, p: &Place, live: &mut LiveSet) {

@@ -100,6 +100,7 @@ enum StatementExitKind<'b> {
     Conditional(Box<ConditionalStatement<'b>>),
     Structured(Box<JumpResult<'b>>),
     Initialize(LocalId, Box<JumpResult<'b>>),
+    Assign(&'b Place, Span, Box<JumpResult<'b>>),
     Reference(Box<results::ReferenceExit<'b>>),
 }
 
@@ -313,31 +314,6 @@ impl Analyzer<'_> {
             }
         }
         (&body.stmts, StatementEnd::Result { jump: None, operand: body.tail.as_deref() })
-    }
-
-    fn statement_exits<'b>(
-        &self,
-        stmts: &'b [Stmt],
-        inherited: &[&'b [Stmt]],
-    ) -> Option<Vec<StatementExit<'b>>> {
-        let mut exits = Vec::new();
-        // Validate each prefix before using it as an enclosing cleanup scope.
-        for (index, stmt) in stmts.iter().enumerate() {
-            if !falls_through(std::slice::from_ref(stmt), None) {
-                let prefix = &stmts[..index];
-                exits.push(match stmt {
-                    Stmt::Expr(test) => self.nonterminal_statement_exit(prefix, test, inherited)?,
-                    Stmt::Let(id, Some(init)) => {
-                        self.initializer_statement_exit(prefix, *id, init, inherited)?
-                    }
-                    Stmt::LetRef(id, place) => {
-                        self.reference_statement_exit(prefix, *id, place, inherited)?
-                    }
-                    _ => return None,
-                });
-            }
-        }
-        Some(exits)
     }
 
     fn nonterminal_statement_exit<'b>(

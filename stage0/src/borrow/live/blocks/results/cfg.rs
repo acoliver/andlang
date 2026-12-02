@@ -12,6 +12,7 @@ enum Op<'b> {
     Cleanup(&'b Block, Option<&'b Block>),
     Bind(&'b crate::ir::Pat),
     Initialize(LocalId),
+    Assign(&'b Place, Span),
     BindReference(LocalId, &'b Place),
     Statements(&'b [Stmt], Option<&'b Expr>),
     Destination(CleanupJump),
@@ -66,6 +67,10 @@ impl<'b> Cfg<'b> {
             StatementExitKind::Initialize(id, plan) => {
                 let bind = self.node(Op::Initialize(id), [next]);
                 self.lower_result(*plan, &[], bind)
+            }
+            StatementExitKind::Assign(place, span, plan) => {
+                let store = self.node(Op::Assign(place, span), [next]);
+                self.lower_result(*plan, &[], store)
             }
             StatementExitKind::Reference(plan) => {
                 let mut entry = self.node(Op::BindReference(plan.id, plan.place), [next]);
@@ -494,6 +499,7 @@ impl Analyzer<'_> {
             Op::Initialize(id) => {
                 live.remove(&LiveUse::Local(id));
             }
+            Op::Assign(place, span) => self.scan_live_assignment_target(place, span, live),
             Op::BindReference(id, place) => self.bind_live_reference(id, place, live),
             Op::Statements(stmts, operand) => self.scan_statements(stmts, true, operand, live),
             Op::Destination(jump) => self.seed_cleanup_jump(jump, live),
