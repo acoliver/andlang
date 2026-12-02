@@ -1,0 +1,35 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// expect-error: E0603 at 18:32
+// no-other-diagnostics
+fn check(redirect: bool) {
+    var text = String.from("hello")
+    const late = text.as_str()
+    loop {
+        defer { println("outer"); }
+        middle: loop {
+            defer { println("middle"); }
+            defer { println("registered {late}"); }
+            const value = loop {
+                defer { println("inner"); }
+                break {
+                    defer { println("operand"); }
+                    if redirect {
+                        text = String.from("changed");
+                        break middle;
+                    };
+                    7
+                };
+            }
+            println("value {value}")
+            break;
+        }
+        println("after middle {text}")
+        break;
+    }
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
