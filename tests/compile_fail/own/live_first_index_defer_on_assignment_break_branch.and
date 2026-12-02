@@ -1,0 +1,30 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.array, types.string
+// since: v0.07
+// expect-error: E0603 at 13:24
+// no-other-diagnostics
+fn check(stop: bool) {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    var values = [["", ""]]
+    outer: loop {
+        values[{
+            defer { println("first {saved}"); }
+            if stop {
+                text = String.from("changed");
+                break outer;
+            };
+            0
+        }][{ println("second"); 0 }] = {
+            defer { println("rhs {saved}"); }
+            saved
+        };
+        println("stored {values[0][0]}")
+        break;
+    }
+    println("done {text}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
