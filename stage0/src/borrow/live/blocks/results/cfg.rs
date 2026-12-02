@@ -330,12 +330,16 @@ impl<'b> Cfg<'b> {
     }
 }
 
-fn evaluates_no_input(stmt: &Stmt) -> bool {
-    matches!(stmt, Stmt::Defer(_) | Stmt::Let(_, None))
-}
-
-fn has_no_entry_inputs(stmts: &[Stmt]) -> bool {
-    stmts.iter().all(evaluates_no_input)
+fn first_entry_input<'b>(
+    mut stmts: impl Iterator<Item = &'b Stmt>,
+    fallback: impl FnOnce() -> Option<&'b Expr>,
+) -> Option<&'b Expr> {
+    // Do not skip an evaluated statement to cite a later read.
+    match stmts.find(|stmt| !matches!(stmt, Stmt::Defer(_) | Stmt::Let(_, None))) {
+        Some(Stmt::Let(_, Some(value)) | Stmt::Expr(value)) => Some(value),
+        Some(_) => None,
+        None => fallback(),
+    }
 }
 
 fn forwarded_input<'b>(plan: &ForwardedResult<'b>) -> Option<&'b Expr> {
@@ -363,13 +367,7 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
         JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
         JumpResult::Parts(_) => operand,
         JumpResult::Forwarded(plan) => {
-            // Do not skip an evaluated statement to cite a later read.
-            match plan.prefixes.iter().flat_map(|prefix| prefix.stmts).find(|stmt| !evaluates_no_input(stmt))
-            {
-                Some(Stmt::Let(_, Some(value)) | Stmt::Expr(value)) => Some(value),
-                Some(_) => None,
-                None => forwarded_input(plan),
-            }
+            first_entry_input(plan.prefixes.iter().flat_map(|prefix| prefix.stmts), || forwarded_input(plan))
         }
         _ => None,
     }
@@ -438,11 +436,9 @@ impl Analyzer<'_> {
                 (cfg.lower_result(result, &[], dest), witness)
             }
             StatementEnd::Nested(path) => {
-                let witness = if path.scopes.iter().skip(1).all(|stmts| has_no_entry_inputs(stmts)) {
+                let witness = first_entry_input(path.scopes.iter().skip(1).flat_map(|stmts| *stmts), || {
                     result_input(&path.result, path.operand)
-                } else {
-                    None
-                };
+                });
                 (cfg.jump(JumpArm::Direct { path, inherited: 1 }), witness)
             }
             StatementEnd::Result { jump: Some(jump), operand } => {

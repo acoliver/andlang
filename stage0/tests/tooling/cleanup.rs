@@ -9,11 +9,14 @@ fn json_locates_nested_terminal_operand_read_after_prefix_exit() {
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":427,"end":437,"line":14,"column":36}}"#);
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":458,"end":468,"line":15,"column":36}}"#);
     assert!(lines[0].contains(&later_use), "{text}");
     assert!(!lines[1].contains(r#""later_use""#), "{text}");
+    let initializer =
+        format!(r#""later_use":{{"path":"{path}","start":983,"end":993,"line":38,"column":24}}"#);
+    assert!(lines[2].contains(&initializer), "{text}");
 }
 
 #[test]
