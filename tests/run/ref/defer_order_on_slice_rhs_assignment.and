@@ -1,0 +1,21 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer, types.slice
+// since: v0.07
+// stdout: outer\n7\nrhs\nindex\nlater\nouter\n10\n
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views: [[i64]; 2] = [other[..], other[..]]
+    defer { println("outer"); }
+    views[{ println("index"); 1 }] = {
+        if stop { return 7; };
+        defer { println("rhs"); }
+        data[..]
+    }
+    defer { println("later"); }
+    views[1][0]
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

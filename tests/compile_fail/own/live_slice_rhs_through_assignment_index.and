@@ -1,0 +1,18 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer, types.slice
+// since: v0.07
+// expect-error: E0601 at 12:25
+// no-other-diagnostics
+fn replace(mut data: [i64; 2]) -> usize { data = [30, 31]; 1 }
+
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views: [[i64]; 2] = [other[..], other[..]]
+    defer { println("outer"); }
+    views[{ replace(mut data) }] = {
+        if stop { return 7; };
+        data[..]
+    }
+    views[1][0]
+}
+fn main() {}
