@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_forwarded_break_operand_read() {
+    let path = "tests/compile_fail/own/live_view_forwarded_break_operand.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":421,"end":431,"line":14,"column":23}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_locates_only_the_guaranteed_input_of_a_discarded_block() {
     let path = "tests/compile_fail/own/live_view_cfg_discarded_block_input.and";
     let out = cli(&["check", "--format=json", path]);

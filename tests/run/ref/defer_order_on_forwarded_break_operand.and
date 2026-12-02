@@ -1,0 +1,23 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.loop, stmt.defer
+// since: v0.07
+// stdout: cleanup\nhello!\ncleanup\n5\n
+fn main() {
+    var iteration: i64 = 0
+    const len = loop {
+        iteration = iteration + 1
+        var text = String.from("hello")
+        const view = text.as_str()
+        defer { println("cleanup"); }
+        {
+            if iteration == 1 { continue; };
+            {
+                defer {
+                    text.push_str("!");
+                    println(text);
+                }
+                break view.len();
+            };
+        };
+    }
+    println("{len}")
+}
