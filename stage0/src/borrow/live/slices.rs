@@ -4,6 +4,23 @@ use super::*;
 
 impl Analyzer<'_> {
     pub(super) fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
+        if let Some(place) = self.referenced_array_slice_place(base) {
+            let owner = self.owned_storage_root(&place).expect("resolved slice backing is owned");
+            let slot = self.reserve_slice_capture(owner, &place);
+            let usage = LiveUse::IndexedSlice {
+                slot,
+                owner,
+                creation: base.loc.span,
+                later_use: self.consumer_witness(e),
+            };
+            live.insert(usage);
+            self.scan_live_result(index, live);
+            live.remove(&usage);
+            self.release_slice_capture(slot);
+            // The broader reference is used to form the slice, not to index it.
+            self.scan_live_result(base, live);
+            return;
+        }
         if let Some(id) = self.retained_view_local(base) {
             live.insert(LiveUse::Local(id));
             if self.reported {
@@ -31,6 +48,13 @@ impl Analyzer<'_> {
         } else {
             self.scan_linear_result(e, live);
         }
+    }
+
+    fn referenced_array_slice_place(&self, slice: &Expr) -> Option<Place> {
+        let ExprKind::Slice { base, .. } = &slice.kind else { return None };
+        let place = place_of(base)?;
+        (matches!(base.ty, Ty::Array(_)) && matches!(place.path.as_slice(), [Proj::Deref, _, ..]))
+            .then(|| self.direct_ref_target(&place))?
     }
 
     fn consumer_witness(&self, consumer: &Expr) -> Option<Span> {

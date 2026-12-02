@@ -1,0 +1,20 @@
+// spec: own.excl, own.ref, items.struct, expr.call, expr.index, expr.order, stmt.assign, types.array, types.slice
+// since: v0.07
+// expect-error: E0601 at 11:31
+// expect-error: E0601 at 17:45
+// no-other-diagnostics
+struct Data { left: [i64; 2], right: [i64; 2] }
+fn reset(mut values: [i64; 2]) -> usize { values = [30, 31]; 0 }
+fn check() -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const source: ref Data = data
+    source.left[..][reset(mut data.left)]
+}
+
+fn source_still_live() -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const source: ref Data = data
+    const saved = source.left[..][reset(mut data.right)]
+    saved + source.right[0]
+}
+fn main() {}

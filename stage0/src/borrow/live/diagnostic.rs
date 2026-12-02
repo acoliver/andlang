@@ -143,7 +143,7 @@ impl Analyzer<'_> {
             .then_some(self.binding_captures[source])?
     }
 
-    fn direct_ref_target(&self, place: &Place) -> Option<Place> {
+    pub(super) fn direct_ref_target(&self, place: &Place) -> Option<Place> {
         let (Root::Local(id), [Proj::Deref, rest @ ..]) = (place.root, place.path.as_slice()) else {
             return None;
         };
