@@ -7,6 +7,7 @@ use super::*;
 use cleanup::{first_entry_input, first_reference_index};
 use results::parts_have_exits;
 
+#[derive(Clone, Copy)]
 enum CleanupJump {
     Return,
     Loop { id: LoopId, continuing: bool },
@@ -188,7 +189,7 @@ impl Analyzer<'_> {
         };
         let skip_defers = cleanup.is_some();
         if let Some(result) = cleanup {
-            self.scan_result_and_cleanup(result, [&body.stmts[..]], live);
+            self.scan_result_and_cleanup(result, [&body.stmts[..]], None, live);
         } else if let Some(tail) = tail {
             self.scan_tail_with_registered_defers(&body.stmts, tail, live);
         }
@@ -663,8 +664,7 @@ impl Analyzer<'_> {
     fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, live: &mut LiveSet) {
         match path.result {
             JumpResult::Parts(parts) if !parts_have_exits(&parts) => {
-                self.seed_cleanup_jump(path.jump, live);
-                self.scan_result_and_cleanup(parts, path.scopes.iter().copied(), live);
+                self.scan_result_and_cleanup(parts, path.scopes.iter().copied(), Some(path.jump), live);
                 // Propagate entry evidence through unconditional scopes, not cleanup.
                 let mut operand = path.operand;
                 for stmts in path.scopes.into_iter().rev() {
@@ -681,17 +681,11 @@ impl Analyzer<'_> {
         }
     }
 
-    fn seed_cleanup_jump(&mut self, jump: CleanupJump, live: &mut LiveSet) {
-        match jump {
-            CleanupJump::Return => self.seed_return_cleanup(live),
-            CleanupJump::Loop { id, continuing } => self.seed_loop_cleanup(id, continuing, live),
-        }
-    }
-
     fn scan_result_and_cleanup<'b>(
         &mut self,
         result: Vec<ResultPart<'b>>,
         scopes: impl IntoIterator<Item = &'b [Stmt]>,
+        jump: Option<CleanupJump>,
         live: &mut LiveSet,
     ) {
         let slot = self.capture_slots;
@@ -700,7 +694,12 @@ impl Analyzer<'_> {
         // stops contributing when we cross its own capture in the operand.
         for (i, part) in result.iter().enumerate() {
             self.register_result_place(part, slot + i);
-            live.extend(part.cleanup_use(slot + i));
+        }
+        let uses = result.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i));
+        if let Some(jump) = jump {
+            self.seed_cleanup_jump(jump, uses, live);
+        } else {
+            live.extend(uses);
         }
         for (block, successor) in cleanup_steps(scopes) {
             if self.reported {
@@ -742,7 +741,7 @@ impl Analyzer<'_> {
                 live.insert(LiveUse::Local(id));
             }
             ResultPart::Invoke(call) => self.check_live_mut_args(call, live),
-            ResultPart::Cleanup(stmts) => self.scan_result_and_cleanup(Vec::new(), [stmts], live),
+            ResultPart::Cleanup(stmts) => self.scan_result_and_cleanup(Vec::new(), [stmts], None, live),
             ResultPart::Discard(_) | ResultPart::ExitingPrefix(..) | ResultPart::ConditionalExit { .. } => {
                 unreachable!("exiting parts require a CFG")
             }

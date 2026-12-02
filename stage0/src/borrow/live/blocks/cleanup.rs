@@ -47,18 +47,34 @@ impl Analyzer<'_> {
         continuing: bool,
         live: &mut LiveSet,
     ) {
-        *live = self.loop_target(id, continuing);
-        let Some(target) = self.live_loops.iter().rev().find(|target| target.id == id) else {
-            return;
-        };
-        // The current scan lowers its local cleanup. Only add registered
-        // cleanup between the destination and the innermost loop entry.
-        self.scan_crossed_loop_defers(target.defer_base, live);
+        self.seed_cleanup_jump(CleanupJump::Loop { id, continuing }, [], live);
     }
 
     pub(in crate::borrow::live) fn seed_return_cleanup(&mut self, live: &mut LiveSet) {
-        live.clear();
-        self.scan_crossed_loop_defers(0, live);
+        self.seed_cleanup_jump(CleanupJump::Return, [], live);
+    }
+
+    pub(super) fn seed_cleanup_jump(
+        &mut self,
+        jump: CleanupJump,
+        result_uses: impl IntoIterator<Item = LiveUse>,
+        live: &mut LiveSet,
+    ) {
+        let start = match jump {
+            CleanupJump::Return => {
+                live.clear();
+                Some(0)
+            }
+            CleanupJump::Loop { id, continuing } => {
+                *live = self.loop_target(id, continuing);
+                self.live_loops.iter().rev().find(|target| target.id == id).map(|target| target.defer_base)
+            }
+        };
+        // The payload must survive both the crossed and the local defers.
+        live.extend(result_uses);
+        if let Some(start) = start {
+            self.scan_crossed_loop_defers(start, live);
+        }
     }
 
     fn scan_crossed_loop_defers(&mut self, start: usize, live: &mut LiveSet) {

@@ -17,6 +17,7 @@ enum Op<'b> {
     Statements(&'b [Stmt], Option<&'b Expr>),
     StatementSuffix(&'b [Stmt], usize, Option<&'b Expr>),
     Destination(CleanupJump),
+    JumpCleanup(CleanupJump, LiveSet),
     ResultUse(LiveSet),
     Capture(ResultPart<'b>, usize),
     Continuation,
@@ -58,11 +59,30 @@ impl<'b> Cfg<'b> {
 
     fn result(&mut self, parts: Vec<ResultPart<'b>>, scopes: &[&'b [Stmt]], dest: Node) -> Node {
         let (slot, uses) = self.reserve_captures(&parts);
-        let mut next = self.node(Op::ResultUse(uses), [dest]);
+        let mut next = self.result_destination(dest, uses);
         // Forward flow: evaluate the operand, then unwind inner scopes
         // first and run each scope's defers in reverse registration order.
         next = self.cleanup(scopes.iter().copied(), next);
         self.capture_parts(parts, slot, next)
+    }
+
+    fn result_destination(&mut self, mut dest: Node, mut uses: LiveSet) -> Node {
+        // Leading aggregate members also survive crossed cleanup. Gather
+        // them before scanning the destination instead of after its defers.
+        let successor = dest;
+        while matches!(self.nodes[dest].op, Op::ResultUse(_)) {
+            dest = self.nodes[dest].successors[0];
+        }
+        if let Op::Destination(jump) = self.nodes[dest].op {
+            let mut leading = successor;
+            while let Op::ResultUse(captures) = &self.nodes[leading].op {
+                uses.extend(captures);
+                leading = self.nodes[leading].successors[0];
+            }
+            self.node(Op::JumpCleanup(jump, uses), [])
+        } else {
+            self.node(Op::ResultUse(uses), [successor])
+        }
     }
 
     fn capture_parts(&mut self, parts: Vec<ResultPart<'b>>, slot: usize, mut next: Node) -> Node {
@@ -878,7 +898,8 @@ impl Analyzer<'_> {
                 self.scan_statements(&stmts[start..], true, operand, live);
                 self.enclosing_defers.truncate(base);
             }
-            Op::Destination(jump) => self.seed_cleanup_jump(jump, live),
+            Op::Destination(_) => {}
+            Op::JumpCleanup(jump, uses) => self.seed_cleanup_jump(jump, uses, live),
             Op::ResultUse(uses) => live.extend(uses),
             Op::Capture(part, slot) => self.scan_result_part(part, slot, live),
             Op::Continuation => live.extend(continuation.iter().copied()),

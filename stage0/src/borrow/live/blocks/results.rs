@@ -345,7 +345,7 @@ impl Analyzer<'_> {
     ) {
         match result {
             JumpResult::Parts(parts) if !parts_have_exits(&parts) => {
-                self.scan_result_and_cleanup(parts, scopes.iter().copied(), live);
+                self.scan_result_and_cleanup(parts, scopes.iter().copied(), None, live);
             }
             result => self.scan_result_cfg(result, scopes, &[], live),
         }
