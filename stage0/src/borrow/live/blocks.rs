@@ -605,11 +605,12 @@ impl Analyzer<'_> {
             _ => None,
         };
         let exits = self.statement_exits(&block.stmts, inherited)?;
-        (exits.len() + usize::from(tail_exit.is_some()) > 1).then_some(MixedPlan::Sequence {
-            block,
-            exits,
-            tail_exit,
-        })
+        let has_structured_exit = exits
+            .iter()
+            .chain(tail_exit.iter())
+            .any(|exit| matches!(exit.kind, StatementExitKind::Structured(_)));
+        (has_structured_exit || exits.len() + usize::from(tail_exit.is_some()) > 1)
+            .then_some(MixedPlan::Sequence { block, exits, tail_exit })
     }
 
     fn jump_arm<'b>(&self, mut block: &'b Block, inherited: &[&'b [Stmt]]) -> Option<JumpArm<'b>> {
