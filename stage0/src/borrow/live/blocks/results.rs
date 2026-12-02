@@ -86,6 +86,10 @@ impl Analyzer<'_> {
             JumpResult::Parts(_) | JumpResult::Exit(_) => true,
             // A directly nested match adds no cleanup scope of its own.
             JumpResult::Match { .. } => Self::localize_statement_match_fallthrough(result, inherited),
+            // These arms take their fallthrough scopes from the caller.
+            JumpResult::Conditional { arms, .. } => arms.iter().all(|arm| {
+                matches!(arm, CleanupArm::Jump(_) | CleanupArm::Fallthrough { .. } | CleanupArm::Mixed(..))
+            }),
             JumpResult::Forwarded(plan) => {
                 // Nested arm plans were built with the full, untrimmed scope list.
                 if !matches!(*plan.result, JumpResult::Parts(_))
