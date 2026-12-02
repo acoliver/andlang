@@ -2,6 +2,24 @@
 
 use super::*;
 
+fn append_members<'b>(value: &'b Expr, members: &mut Vec<&'b Expr>) {
+    // Inline constructors introduce no cleanup boundary. Their captures
+    // must survive through the outer constructor's remaining members.
+    match &value.kind {
+        ExprKind::Tuple(values) | ExprKind::Array(values) => {
+            for value in values {
+                append_members(value, members);
+            }
+        }
+        ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
+            for (_, value) in fields {
+                append_members(value, members);
+            }
+        }
+        _ => members.push(value),
+    }
+}
+
 impl Analyzer<'_> {
     pub(super) fn collect_scoped_member_if<'b>(
         &self,
@@ -58,23 +76,11 @@ impl Analyzer<'_> {
         value: &'b Expr,
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
+        let mut members = Vec::new();
+        append_members(value, &mut members);
         // Bound the CFG expansion when several members branch independently.
         let mut continuations = Some(64);
-        let result = match &value.kind {
-            ExprKind::Tuple(members) | ExprKind::Array(members) => self.split_member(
-                members.iter().collect::<Vec<_>>().iter(),
-                Vec::new(),
-                scopes,
-                &mut continuations,
-            ),
-            ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => self.split_member(
-                fields.iter().map(|(_, value)| value).collect::<Vec<_>>().iter(),
-                Vec::new(),
-                scopes,
-                &mut continuations,
-            ),
-            _ => None,
-        };
+        let result = self.split_member(members.iter(), Vec::new(), scopes, &mut continuations);
         // A failed plan may fall back to a less precise scan. Exhaustion
         // cannot be allowed to turn that fallback into successful checking.
         if continuations.is_none() && self.aggregate_limit.get().is_none() {
