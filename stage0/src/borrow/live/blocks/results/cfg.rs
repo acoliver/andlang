@@ -102,10 +102,7 @@ impl<'b> Cfg<'b> {
     ) -> Node {
         let mut later = self.node(Op::Join, []);
         for AssignmentMatchArm { arm, guard_plan, transfer } in arms.into_iter().rev() {
-            let body = match transfer {
-                AssignmentMatchTransfer::Exit(jump) => self.jump(*jump),
-                AssignmentMatchTransfer::Store(plan) => self.assignment(plan, dest, scopes),
-            };
+            let body = self.assignment_transfer(transfer, dest, scopes);
             let next = match (arm.guard.as_ref(), guard_plan) {
                 (Some(guard), Some(plan)) => self.guard(guard, plan, body, later),
                 _ => body,
@@ -116,15 +113,27 @@ impl<'b> Cfg<'b> {
         self.node(Op::Eval(scrutinee), [later])
     }
 
+    fn assignment_transfer(
+        &mut self,
+        transfer: AssignmentMatchTransfer<'b>,
+        dest: Node,
+        scopes: &[&'b [Stmt]],
+    ) -> Node {
+        match transfer {
+            AssignmentMatchTransfer::Exit(jump) => self.jump(*jump),
+            AssignmentMatchTransfer::Store(plan) => self.assignment(plan, dest, scopes),
+        }
+    }
+
     fn assignment_store_branch(
         &mut self,
         branch: AssignmentStoreBranch<'b>,
         dest: Node,
         scopes: &[&'b [Stmt]],
     ) -> Node {
-        let AssignmentStoreBranch { cond, prefixes, then_store, else_store } = branch;
-        let then_node = self.assignment(then_store, dest, scopes);
-        let else_node = self.assignment(else_store, dest, scopes);
+        let AssignmentStoreBranch { cond, prefixes, then_arm, else_arm } = branch;
+        let then_node = self.assignment_transfer(then_arm, dest, scopes);
+        let else_node = self.assignment_transfer(else_arm, dest, scopes);
         let entry = self.node(Op::Eval(cond), [then_node, else_node]);
         self.forwarded_prefixes(prefixes, entry, Some(cond))
     }
