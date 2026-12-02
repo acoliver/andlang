@@ -1,0 +1,28 @@
+// spec: own.excl, own.copy, items.struct, expr.block, expr.if, expr.index, expr.jump, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: 30\n10\n
+copy scoped struct View {
+    label: ref(static) str,
+    entries: [(i64, [i64]); 1],
+}
+
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    const view = View { label: "static", entries: [(0, data[..])] }
+    var views = [other[..]; 2]
+
+    views[{
+        if stop {
+            data = [30, 31];
+            return data[0];
+        };
+        1
+    }] = view.entries[0].1
+    views[1][0]
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}
