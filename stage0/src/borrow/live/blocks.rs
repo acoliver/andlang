@@ -859,7 +859,7 @@ impl Analyzer<'_> {
 
     fn collect_result_parts<'b>(&self, value: &'b Expr, parts: &mut Vec<ResultPart<'b>>) -> Option<()> {
         if !self.scoped(value.ty)
-            || matches!(value.kind, ExprKind::Str(_) | ExprKind::FnRef(_))
+            || matches!(value.kind, ExprKind::Str(_) | ExprKind::FnRef(_) | ExprKind::Static(_))
             || matches!(&value.kind, ExprKind::Field(base, field) if self.static_ref(base.ty, *field))
         {
             parts.push(ResultPart::Plain(value));
