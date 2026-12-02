@@ -451,3 +451,17 @@ fn json_locates_mixed_sequence_terminal_condition_read() {
     assert!(lines[0].contains(&later_use), "{text}");
     assert!(!lines[1].contains(r#""later_use""#), "{text}");
 }
+
+#[test]
+fn json_identifies_deferred_borrow_after_member_return_discards_tuple() {
+    let path = "tests/compile_fail/own/live_deferred_slice_on_tuple_member_return.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0603""#), "{text}");
+    assert!(
+        text.contains(r#""operation":"assign","owner":"first","live_borrow":"`saved`","binding":"saved""#),
+        "{text}"
+    );
+}
