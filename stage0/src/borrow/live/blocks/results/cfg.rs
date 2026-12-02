@@ -353,8 +353,13 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
         JumpResult::Conditional { cond, .. } => Some(*cond),
         JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
         JumpResult::Parts(_) => operand,
-        // Empty wrappers do not evaluate anything before the result input.
-        JumpResult::Forwarded(plan) if plan.prefixes.iter().all(|prefix| prefix.stmts.is_empty()) => {
+        // Registering a defer does not evaluate its body before the result input.
+        JumpResult::Forwarded(plan)
+            if plan
+                .prefixes
+                .iter()
+                .all(|prefix| prefix.stmts.iter().all(|stmt| matches!(stmt, Stmt::Defer(_)))) =>
+        {
             forwarded_input(plan)
         }
         _ => None,

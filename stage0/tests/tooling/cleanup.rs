@@ -15,7 +15,7 @@ fn json_locates_only_the_guaranteed_input_of_a_discarded_block() {
     assert!(lines[0].contains(&later_use), "{text}");
     assert!(!lines[1].contains(r#""later_use""#), "{text}");
     let nonterminal =
-        format!(r#""later_use":{{"path":"{path}","start":752,"end":767,"line":35,"column":12}}"#);
+        format!(r#""later_use":{{"path":"{path}","start":788,"end":803,"line":36,"column":12}}"#);
     assert!(lines[2].contains(&nonterminal), "{text}");
 }
 
