@@ -63,8 +63,14 @@ impl Analyzer<'_> {
     ) -> Option<JumpResult<'b>> {
         let ExprKind::Tuple(members) = &value.kind else { return None };
         let (first, rest) = members.split_first()?;
+        if !self.scoped(first.ty) {
+            return None;
+        }
+        if let ExprKind::Match { scrutinee, arms, .. } = &first.kind {
+            return self.split_tuple_match(scrutinee, arms, rest, scopes);
+        }
         let ExprKind::If(cond, then, Some(otherwise)) = &first.kind else { return None };
-        if !self.scoped(first.ty) || !normal(cond) {
+        if !normal(cond) {
             return None;
         }
         // Specialize the tuple suffix for each arm so only the selected
@@ -77,5 +83,32 @@ impl Analyzer<'_> {
         };
         let exit = ConditionalExit { prefix: &[], test: first, suffix: &[], tail: None, returns_arm: true };
         Some(JumpResult::Conditional { exit, cond, arms: Box::new([plan_arm(then)?, plan_arm(otherwise)?]) })
+    }
+
+    fn split_tuple_match<'b>(
+        &self,
+        scrutinee: &'b Expr,
+        arms: &'b [crate::ir::Arm],
+        rest: &'b [Expr],
+        scopes: &[&'b [Stmt]],
+    ) -> Option<JumpResult<'b>> {
+        if !self.supports_match_guard(scrutinee) {
+            return None;
+        }
+        let mut plan = self.match_jump_result(scrutinee, arms, scopes)?;
+        let JumpResult::Match { arms, .. } = &mut plan else { return None };
+        for MatchJumpArm { arm, transfer } in arms {
+            let MatchArmTransfer::Body { result, guard_plan: GuardPlan::Plain } = transfer else {
+                return None;
+            };
+            if !matches!(result, JumpResult::Exit(_)) {
+                let mut parts = Vec::new();
+                self.collect_result_parts(&arm.body, &mut parts, Some(scopes))?;
+                rest.iter()
+                    .try_for_each(|member| self.collect_result_parts(member, &mut parts, Some(scopes)))?;
+                *result = JumpResult::Parts(parts);
+            }
+        }
+        Some(plan)
     }
 }
