@@ -1,0 +1,21 @@
+// spec: own.excl, expr.if, expr.jump, expr.loop, expr.match, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 11:21
+// no-other-diagnostics
+fn check(again: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    while !view.is_empty() {
+        defer { println("iteration"); }
+        if true {
+            defer { text.push_str("!"); }
+            match again {
+                true => { continue; },
+                false => (),
+            }
+        };
+        break;
+    }
+}
+
+fn main() {}
