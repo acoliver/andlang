@@ -1,0 +1,13 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.index, expr.interp, expr.order, stmt.assign, types.string, stmt.defer
+// since: v0.07
+// stdout: llo away\n
+struct Data { text: String, other: String }
+fn main() {
+    var data = Data { text: String.from("hello"), other: String.from("there") }
+    const source: ref Data = data
+    const saved = {
+        defer { data.other = String.from("away"); }
+        source.text.as_str()[1..][1..]
+    }
+    println("{saved} {data.other}")
+}

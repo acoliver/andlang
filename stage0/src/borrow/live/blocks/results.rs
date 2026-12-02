@@ -150,29 +150,6 @@ pub(super) fn is_exiting_call(expr: &Expr) -> bool {
         && !normal(expr)
 }
 
-impl ResultPart<'_> {
-    pub(super) fn cleanup_use(&self, slot: usize) -> Option<LiveUse> {
-        match self {
-            Self::Captured { owner, value, source, .. } => Some(LiveUse::CleanupResult {
-                slot,
-                owner: *owner,
-                creation: source.unwrap_or(value).loc.span,
-            }),
-            Self::BoxAddress(owner, creation) => {
-                Some(LiveUse::CleanupResult { slot, owner: *owner, creation: *creation })
-            }
-            Self::Stable(id, _) | Self::RefAddress(id) => Some(LiveUse::Local(*id)),
-            Self::Plain(_)
-            | Self::Invoke(_)
-            | Self::Cleanup(_)
-            | Self::Prefix(..)
-            | Self::ExitingPrefix(..)
-            | Self::ConditionalExit { .. }
-            | Self::Discard(_) => None,
-        }
-    }
-}
-
 pub(super) fn parts_have_exits(parts: &[ResultPart<'_>]) -> bool {
     parts.iter().any(|part| {
         matches!(
@@ -240,6 +217,8 @@ impl Analyzer<'_> {
             || self.is_inline_static_projection(value)
         {
             parts.push(ResultPart::Plain(value));
+        } else if let Some((owner, place)) = self.referenced_view_backing(value) {
+            parts.push(ResultPart::ReferencedView { owner, place, value });
         } else if let Some(id) = self.retained_result_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_)))
         {
             parts.push(ResultPart::Stable(id, value));

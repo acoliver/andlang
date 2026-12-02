@@ -130,6 +130,7 @@ enum ResultPart<'b> {
     ConditionalExit { cond: &'b Expr, jump: Box<JumpArm<'b>>, exits_on_true: bool },
     ExitingPrefix(SequencePrefix<'b>, &'b Expr),
     Stable(LocalId, &'b Expr),
+    ReferencedView { owner: LocalId, place: Place, value: &'b Expr },
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
 }
 
@@ -698,11 +699,7 @@ impl Analyzer<'_> {
         // The complete result is live during cleanup. Each fresh borrow
         // stops contributing when we cross its own capture in the operand.
         for (i, part) in result.iter().enumerate() {
-            if let ResultPart::Captured { place, owner, .. } = part {
-                if self.owned_storage_root(place) == Some(*owner) {
-                    self.owned_capture_places.insert(slot + i, place.as_ref().clone());
-                }
-            }
+            self.register_result_place(part, slot + i);
             live.extend(part.cleanup_use(slot + i));
         }
         for (block, successor) in cleanup_steps(scopes) {
@@ -732,6 +729,10 @@ impl Analyzer<'_> {
                     source,
                     live,
                 );
+            }
+            ResultPart::ReferencedView { value, .. } => {
+                live.remove(&usage.expect("referenced view has a loan"));
+                self.scan_live_result(value, live);
             }
             ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
             ResultPart::BoxAddress(..) => {

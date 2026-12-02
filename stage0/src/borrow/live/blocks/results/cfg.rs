@@ -557,7 +557,10 @@ fn leading_input<'b>(parts: &[ResultPart<'b>], test: &'b Expr) -> Option<&'b Exp
     match parts.first() {
         None => Some(test),
         Some(
-            ResultPart::Plain(expr) | ResultPart::Stable(_, expr) | ResultPart::Captured { value: expr, .. },
+            ResultPart::Plain(expr)
+            | ResultPart::Stable(_, expr)
+            | ResultPart::Captured { value: expr, .. }
+            | ResultPart::ReferencedView { value: expr, .. },
         ) => Some(*expr),
         _ => None,
     }
@@ -587,6 +590,21 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
 }
 
 impl Analyzer<'_> {
+    pub(in crate::borrow::live::blocks) fn register_result_place(
+        &mut self,
+        part: &ResultPart<'_>,
+        slot: usize,
+    ) {
+        let (owner, place) = match part {
+            ResultPart::Captured { owner, place, .. } => (*owner, place.as_ref()),
+            ResultPart::ReferencedView { owner, place, .. } => (*owner, place),
+            _ => return,
+        };
+        if self.owned_storage_root(place) == Some(owner) {
+            self.owned_capture_places.insert(slot, place.clone());
+        }
+    }
+
     pub(in crate::borrow::live::blocks) fn scan_result_cfg<'b>(
         &mut self,
         result: JumpResult<'b>,
@@ -748,10 +766,8 @@ impl Analyzer<'_> {
         // A consumer is visited before its capture in the backward scan.
         // Register exact owned places up front, including for nested scans.
         for (op, _) in &cfg.nodes {
-            if let Op::Capture(ResultPart::Captured { place, owner, .. }, slot) = op {
-                if self.owned_storage_root(place) == Some(*owner) {
-                    self.owned_capture_places.insert(*slot, place.as_ref().clone());
-                }
+            if let Op::Capture(part, slot) = op {
+                self.register_result_place(part, *slot);
             }
         }
         let mut facts: Vec<LiveSet> = Vec::with_capacity(cfg.nodes.len());
@@ -792,6 +808,32 @@ impl Analyzer<'_> {
             Op::ResultUse(uses) => live.extend(uses),
             Op::Capture(part, slot) => self.scan_result_part(part, slot, live),
             Op::Continuation => live.extend(continuation.iter().copied()),
+        }
+    }
+}
+
+impl ResultPart<'_> {
+    pub(in crate::borrow::live::blocks) fn cleanup_use(&self, slot: usize) -> Option<LiveUse> {
+        match self {
+            Self::Captured { owner, value, source, .. } => Some(LiveUse::CleanupResult {
+                slot,
+                owner: *owner,
+                creation: source.unwrap_or(value).loc.span,
+            }),
+            Self::ReferencedView { owner, value, .. } => {
+                Some(LiveUse::CleanupResult { slot, owner: *owner, creation: value.loc.span })
+            }
+            Self::BoxAddress(owner, creation) => {
+                Some(LiveUse::CleanupResult { slot, owner: *owner, creation: *creation })
+            }
+            Self::Stable(id, _) | Self::RefAddress(id) => Some(LiveUse::Local(*id)),
+            Self::Plain(_)
+            | Self::Invoke(_)
+            | Self::Cleanup(_)
+            | Self::Prefix(..)
+            | Self::ExitingPrefix(..)
+            | Self::ConditionalExit { .. }
+            | Self::Discard(_) => None,
         }
     }
 }

@@ -1,0 +1,12 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.index, expr.interp, expr.order, stmt.assign, types.string, types.array
+// since: v0.07
+// expect-error: E0603 at 10:25
+// no-other-diagnostics
+struct Data { text: String, other: String }
+fn main() {
+    var data = Data { text: String.from("hello"), other: String.from("there") }
+    const source: ref Data = data
+    var views: [str; 2] = ["", ""]
+    views[{ data.text = String.from("away"); 1 }] = source.text.as_str()[1..][1..]
+    println("{views[1]} {data.other}")
+}
