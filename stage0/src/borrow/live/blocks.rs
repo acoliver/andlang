@@ -871,6 +871,9 @@ impl Analyzer<'_> {
         } else {
             // Constructors evaluate their members in written order.
             match &value.kind {
+                ExprKind::Block(block) if block.stmts.is_empty() => {
+                    self.collect_result_parts(block.tail.as_deref()?, parts)?;
+                }
                 ExprKind::Tuple(values) | ExprKind::Array(values) => {
                     values.iter().try_for_each(|v| self.collect_result_parts(v, parts))?;
                 }
