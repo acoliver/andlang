@@ -1,0 +1,14 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0603 at 10:16
+// no-other-diagnostics
+fn check(choose: bool, stop: bool) -> (str, str) {
+    var data: [i64; 2] = [10, 11]
+    const saved = data[..]
+    defer { println("{saved[0]}"); }
+    return (if choose { "first" } else { "second" }, if stop {
+        data = [30, 31];
+        return ("early", "exit");
+    } else { "normal" });
+}
+fn main() {}

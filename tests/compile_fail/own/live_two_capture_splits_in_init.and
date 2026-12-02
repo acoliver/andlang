@@ -1,0 +1,17 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0603 at 12:17
+// no-other-diagnostics
+fn check(choose: bool, stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    const pair = (if choose {
+        if stop { return 7; };
+        first[..]
+    } else { second[..] }, if choose { second[..] } else { first[..] }, {
+        first = [30, 31];
+        0
+    })
+    pair.0[0] + pair.1[0] + pair.2
+}
+fn main() {}
