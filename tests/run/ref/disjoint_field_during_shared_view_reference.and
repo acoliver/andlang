@@ -7,9 +7,8 @@ fn check(choose: bool) {
     var data = Data { left: [10, 11], right: [20, 21], spare: [0, 0] }
     const view = if choose { data.left[..] } else { data.right[..] }
     const source: ref [i64] = view
-    const indirect: [i64] = source
     data.spare = [30, 31];
-    const saved = indirect[0]
+    const saved = source[0]
     data.left = [40, 41];
     println("{saved} {data.spare[0]} {data.left[0]}")
 }
