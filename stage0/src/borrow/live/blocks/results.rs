@@ -147,9 +147,10 @@ impl Analyzer<'_> {
             && self.inline_alias_root(place).is_some_and(|id| {
                 self.f.locals[id].kind == LocalKind::Ref(true) && self.alias_storage[id].is_some()
             });
+        // Inline fields have no target expressions between RHS cleanup and the store.
+        let immediate_store = place.path.iter().all(|proj| matches!(proj, Proj::Field(_)));
         if self.scoped(value.ty)
-            && !(local_view_store && place.path.is_empty()
-                || ordinary_rhs && (local_view_store || inline_alias_store))
+            && !((local_view_store || inline_alias_store) && (immediate_store || ordinary_rhs))
         {
             return None;
         }
