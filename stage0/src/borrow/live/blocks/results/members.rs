@@ -16,6 +16,9 @@ fn append_members<'b>(value: &'b Expr, members: &mut Vec<&'b Expr>) {
                 append_members(value, members);
             }
         }
+        ExprKind::Block(Block { stmts, tail: Some(tail), .. }) if stmts.is_empty() => {
+            append_members(tail, members);
+        }
         _ => members.push(value),
     }
 }
