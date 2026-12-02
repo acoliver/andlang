@@ -3,6 +3,20 @@
 use super::cli;
 
 #[test]
+fn json_cites_first_index_before_a_possible_exit_but_not_a_later_read() {
+    let path = "tests/compile_fail/own/live_view_before_exiting_reference_index.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let index = format!(r#""later_use":{{"path":"{path}","start":423,"end":437,"line":12,"column":22}}"#);
+    assert!(lines[0].contains(&index), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+}
+
+#[test]
 fn json_distinguishes_defer_registration_from_cleanup_in_break_operand() {
     let path = "tests/compile_fail/own/live_view_break_block_defer_input.and";
     let out = cli(&["check", "--format=json", path]);
