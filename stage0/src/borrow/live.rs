@@ -330,7 +330,9 @@ impl Analyzer<'_> {
     }
 
     fn borrowed_place_local(&self, place: &Place) -> Option<LocalId> {
-        self.definite_alias(place).or_else(|| self.stable_ref_projection(place))
+        self.definite_alias(place)
+            .or_else(|| self.inline_alias_root(place).filter(|&id| self.alias_box_owner[id].is_some()))
+            .or_else(|| self.stable_ref_projection(place))
     }
 
     fn reborrow_local(&self, place: &Place) -> Option<LocalId> {

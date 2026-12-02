@@ -67,17 +67,22 @@ impl Analyzer<'_> {
         }
         let owner = self.owned_storage_root(p)?;
         live.iter().find_map(|&use_| {
-            let (slot, captured) = match use_ {
-                LiveUse::Argument { slot, owner, .. }
-                | LiveUse::CleanupResult { slot, owner, .. }
-                | LiveUse::FormattedView { slot, owner, .. }
-                | LiveUse::AggregateMember { slot, owner, .. }
-                | LiveUse::StringSlice { slot, owner, .. }
-                | LiveUse::IndexedSlice { slot, owner, .. }
-                | LiveUse::ArraySubview { slot, owner, .. } => (slot, owner),
+            let place = match use_ {
+                LiveUse::Local(id) => self.alias_places[id].as_ref()?,
+                LiveUse::Argument { slot, owner: captured, .. }
+                | LiveUse::CleanupResult { slot, owner: captured, .. }
+                | LiveUse::FormattedView { slot, owner: captured, .. }
+                | LiveUse::AggregateMember { slot, owner: captured, .. }
+                | LiveUse::StringSlice { slot, owner: captured, .. }
+                | LiveUse::IndexedSlice { slot, owner: captured, .. }
+                | LiveUse::ArraySubview { slot, owner: captured, .. }
+                    if captured == owner =>
+                {
+                    self.owned_capture_places.get(&slot)?
+                }
                 _ => return None,
             };
-            if captured != owner || !self.owned_capture_places.get(&slot)?.overlaps(p) {
+            if !place.overlaps(p) {
                 return None;
             }
             self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))

@@ -48,6 +48,7 @@ pub fn check(p: &Program) -> Diagnostics {
             origins: vec![Origins::new(); f.locals.len()],
             alias: vec![false; f.locals.len()],
             alias_storage: vec![None; f.locals.len()],
+            alias_places: vec![None; f.locals.len()],
             alias_box_owner: vec![None; f.locals.len()],
             alias_borrow_source: vec![None; f.locals.len()],
             depth: vec![0; f.locals.len()],
@@ -96,6 +97,8 @@ struct Analyzer<'a> {
     alias: Vec<bool>,
     /// Definite storage roots of explicit aliases formed without indirection.
     alias_storage: Vec<Option<LocalId>>,
+    /// Owned places behind explicit aliases, for projected overlap checks.
+    alias_places: Vec<Option<Place>>,
     /// Owning box roots for aliases whose addresses are not inline storage.
     alias_box_owner: Vec<Option<LocalId>>,
     /// Stable reference or slice backing an explicit alias reached through indirection.
@@ -351,6 +354,7 @@ impl Analyzer<'_> {
             Stmt::LetRef(id, p) => {
                 self.depth[*id] = depth;
                 self.alias[*id] = true;
+                self.alias_places[*id] = self.owned_alias_place(p);
                 self.alias_storage[*id] = self.storage_root(p, false).and_then(|root| {
                     if self.alias[root] {
                         self.alias_storage[root]
@@ -613,6 +617,16 @@ impl Analyzer<'_> {
     fn owned_storage_root(&self, place: &Place) -> Option<LocalId> {
         let root = self.storage_root(place, true)?;
         self.whole_owner(&Place::local(root))
+    }
+
+    fn owned_alias_place(&self, place: &Place) -> Option<Place> {
+        if self.owned_storage_root(place).is_some() {
+            return Some(place.clone());
+        }
+        let id = self.inline_alias_root(place)?;
+        let mut source = self.alias_places[id].clone()?;
+        source.path.extend(place.path.iter().cloned());
+        Some(source)
     }
 
     fn box_address_owner(&self, place: &Place) -> Option<LocalId> {
