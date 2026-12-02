@@ -293,7 +293,7 @@ impl Analyzer<'_> {
                     return (prefix, StatementEnd::Nested(path));
                 }
             }
-            if let Some(exit) = self.statement_exit(prefix, prefix.len(), end, true, &[]) {
+            if let Some(exit) = self.statement_exit(prefix, end, true, &[]) {
                 return (prefix, StatementEnd::Conditional(exit));
             }
             if body.tail.is_some() && self.scoped(end.ty) && matches!(end.kind, ExprKind::If(..)) {
@@ -341,7 +341,7 @@ impl Analyzer<'_> {
                 self.structured_statement_exit(prefix, test, inherited)
             }
             ExprKind::If(..) => self
-                .statement_exit(prefix, prefix.len(), test, false, inherited)
+                .statement_exit(prefix, test, false, inherited)
                 .or_else(|| self.structured_statement_exit(prefix, test, inherited)),
             _ => None,
         }
@@ -368,7 +368,6 @@ impl Analyzer<'_> {
     fn statement_exit<'b>(
         &self,
         prefix: &'b [Stmt],
-        index: usize,
         test: &'b Expr,
         terminal: bool,
         inherited: &[&'b [Stmt]],
@@ -388,7 +387,7 @@ impl Analyzer<'_> {
             return None;
         }
         Some(StatementExit {
-            index,
+            index: prefix.len(),
             input: Some(cond),
             kind: StatementExitKind::Conditional(Box::new(ConditionalStatement { cond, then_arm, else_arm })),
         })
