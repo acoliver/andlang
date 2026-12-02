@@ -1,0 +1,26 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: member\narm\nouter\n7\nmember\narm\nindex\nlater\nouter\n11\nindex\nlater\nouter\n22\n
+
+fn check(choose: bool, stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [(other[..], 0); 2]
+    defer { println("outer"); }
+    views[{ println("index"); 1 }] = if choose {
+        defer { println("arm"); }
+        ({
+            defer { println("member"); }
+            if stop { return 7; };
+            data[..]
+        }, 1)
+    } else { (other[..], 2) }
+    defer { println("later"); }
+    views[1].0[0] + views[1].1
+}
+
+fn main() {
+    println("{check(true, true)}")
+    println("{check(true, false)}")
+    println("{check(false, true)}")
+}

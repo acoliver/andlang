@@ -1,0 +1,18 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0603 at 9:20
+// no-other-diagnostics
+fn check(choose: bool, stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [(other[..], 0); 2]
+    views[{ data = [30, 31]; 1 }] = if choose {
+        defer { println("arm"); }
+        ({
+            if stop { return 7; };
+            data[..]
+        }, 1)
+    } else { (other[..], 2) }
+    views[1].0[0] + views[1].1
+}
+fn main() {}
