@@ -224,7 +224,7 @@ impl Analyzer<'_> {
         };
         let view_rhs = matches!(
             value.ty,
-            Ty::Str | Ty::Slice(_) | Ty::Ref(_) | Ty::Tuple(_) | Ty::Struct(_) | Ty::Array(_)
+            Ty::Str | Ty::Slice(_) | Ty::Ref(_) | Ty::Tuple(_) | Ty::Struct(_) | Ty::Array(_) | Ty::Enum(_)
         ) && self.p.is_copy(value.ty)
             && matches!(stmt, Stmt::Assign(..));
         let local_view_store = view_rhs

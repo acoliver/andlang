@@ -1,0 +1,20 @@
+// spec: own.excl, own.copy, items.enum, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.assign, stmt.defer, types.slice
+// since: v0.07
+// expect-error: E0603 at 11:20
+// no-other-diagnostics
+copy scoped enum View { Slice([i64]), Empty }
+
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var views: [View; 2] = [View.Empty, View.Empty]
+    defer { println("outer"); }
+    views[{ data = [30, 31]; 1 }] = {
+        if stop { return 7; };
+        View.Slice(data[..])
+    }
+    match views[1] {
+        View.Slice(items) => items[0],
+        View.Empty => 0,
+    }
+}
+fn main() {}
