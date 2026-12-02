@@ -1,0 +1,12 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.order, stmt.assign, types.array, types.slice
+// since: v0.07
+// expect-error: E0603 at 9:21
+// no-other-diagnostics
+fn check(choose: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var views = [[second[..]; 2]; 2]
+    views[{ first = [30, 31]; 1 }] = [if choose { first[..] } else { second[..] }; 2]
+    views[1][0][0]
+}
+fn main() {}

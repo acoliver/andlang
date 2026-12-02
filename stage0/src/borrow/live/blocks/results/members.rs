@@ -22,6 +22,8 @@ fn append_members<'b>(value: &'b Expr, members: &mut Vec<Member<'b>>) {
                 append_members(value, members);
             }
         }
+        // A nonempty repeat evaluates its operand once and retains its value.
+        ExprKind::Repeat(operand, 1..) => append_members(operand, members),
         ExprKind::Block(Block { stmts, tail: Some(tail), .. }) => {
             if !stmts.is_empty() {
                 members.push(Member::Enter(stmts, tail));
