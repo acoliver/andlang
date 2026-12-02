@@ -168,6 +168,9 @@ impl Analyzer<'_> {
     }
 
     fn projected_mut_address<'b>(&self, place: &Place, span: Span) -> Option<Member<'b>> {
+        if let Some(alias) = self.definite_alias(place) {
+            return Some(Member::RefAddress(alias));
+        }
         if let Some(owner) = self.box_address_owner(place) {
             return Some(Member::BoxAddress(owner, span));
         }
