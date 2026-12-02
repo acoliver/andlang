@@ -1,0 +1,25 @@
+// spec: own.excl, expr.if, expr.jump, stmt.defer
+// since: v0.07
+// stdout: initializer hello!\nouter\n7\narm\nlater hello\nouter\n5\n
+fn check(stop: bool) -> usize {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    defer { println("outer"); }
+    const view = if stop {
+        defer {
+            text.push_str("!");
+            println("initializer {text}");
+        }
+        return 7;
+    } else {
+        defer { println("arm"); }
+        text.as_str()
+    }
+    defer { println("later {saved}"); }
+    view.len()
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

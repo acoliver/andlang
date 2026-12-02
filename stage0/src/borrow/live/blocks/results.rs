@@ -85,12 +85,19 @@ impl Analyzer<'_> {
         init: &'b Expr,
         inherited: &[&'b [Stmt]],
     ) -> Option<StatementExit<'b>> {
-        // Scoped results need a separate transfer from the result capture to the new local.
-        if self.scoped(init.ty) {
-            return None;
-        }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let plan = self.exiting_input_result(init, &scopes)?;
+        let plan = if self.scoped(init.ty) {
+            let plan = self.conditional_jump_result(init, &scopes)?;
+            let JumpResult::Conditional { arms, .. } = &plan else { return None };
+            // Simple result arms keep captures live through their own cleanup.
+            // The initializer binds the local only after that cleanup completes.
+            if !arms.iter().all(|arm| matches!(arm, CleanupArm::Jump(_) | CleanupArm::ArmResult { .. })) {
+                return None;
+            }
+            plan
+        } else {
+            self.exiting_input_result(init, &scopes)?
+        };
         Some(StatementExit {
             index: prefix.len(),
             input: exiting_input_witness(&plan),
