@@ -1,0 +1,24 @@
+// spec: expr.if, expr.jump, expr.match, stmt.defer
+// since: v0.07
+// stdout: early\nouter\nnested\nbranch\nouter\nfallthrough\nbranch\nsuffix\nouter\n
+fn check(early: bool, stop: bool) {
+    defer { println("outer"); }
+    if true {
+        if early {
+            println("early")
+            return
+        };
+        defer { println("branch"); }
+        match stop {
+            true => { println("nested"); return },
+            false => println("fallthrough"),
+        }
+    };
+    println("suffix")
+}
+
+fn main() {
+    check(true, false)
+    check(false, true)
+    check(false, false)
+}

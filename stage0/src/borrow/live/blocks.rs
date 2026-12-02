@@ -323,19 +323,28 @@ impl Analyzer<'_> {
             if !falls_through(std::slice::from_ref(stmt), None) {
                 let Stmt::Expr(test) = stmt else { return None };
                 let prefix = &stmts[..index];
-                let exit = match &test.kind {
-                    ExprKind::Match { .. } | ExprKind::Block(_) => {
-                        self.structured_statement_exit(prefix, test, inherited)?
-                    }
-                    ExprKind::If(..) => self
-                        .statement_exit(prefix, index, test, false, inherited)
-                        .or_else(|| self.structured_statement_exit(prefix, test, inherited))?,
-                    _ => self.statement_exit(prefix, index, test, false, inherited)?,
-                };
+                let exit = self.nonterminal_statement_exit(prefix, test, inherited)?;
                 exits.push(exit);
             }
         }
         Some(exits)
+    }
+
+    fn nonterminal_statement_exit<'b>(
+        &self,
+        prefix: &'b [Stmt],
+        test: &'b Expr,
+        inherited: &[&'b [Stmt]],
+    ) -> Option<StatementExit<'b>> {
+        match &test.kind {
+            ExprKind::Match { .. } | ExprKind::Block(_) => {
+                self.structured_statement_exit(prefix, test, inherited)
+            }
+            ExprKind::If(..) => self
+                .statement_exit(prefix, prefix.len(), test, false, inherited)
+                .or_else(|| self.structured_statement_exit(prefix, test, inherited)),
+            _ => None,
+        }
     }
 
     fn structured_statement_exit<'b>(
@@ -591,7 +600,7 @@ impl Analyzer<'_> {
                 if self.scoped(block.ty) {
                     return None;
                 }
-                Some(self.statement_exit(&block.stmts, block.stmts.len(), tail, false, inherited)?)
+                Some(self.nonterminal_statement_exit(&block.stmts, tail, inherited)?)
             }
             _ => None,
         };
