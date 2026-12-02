@@ -200,11 +200,11 @@ impl Analyzer<'_> {
         let mut prefixes = Vec::new();
         let (result, tail) = loop {
             let (stmts, tail) = block_end(body)?;
-            // For a discarded block, an exiting match statement can be lowered
+            // For a discarded block, an exiting conditional can be lowered
             // like a tail as long as it cannot carry a borrow into cleanup.
             if body.tail.is_none()
                 && (require_active_defer
-                    || !matches!(tail.kind, ExprKind::Match { .. })
+                    || !matches!(tail.kind, ExprKind::If(..) | ExprKind::Match { .. })
                     || self.scoped(tail.ty)
                     || normal(tail))
             {
