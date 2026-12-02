@@ -192,7 +192,9 @@ impl Analyzer<'_> {
             | CleanupArm::MixedResult(..) => true,
             CleanupArm::ForwardedResult(plan) => Self::localize_forwarded_fallthrough(plan, inherited),
             CleanupArm::BorrowedSequence(plan) => Self::localize_borrowed_sequence(plan, inherited),
-            _ => false,
+            CleanupArm::ConditionalResult { result, .. } => {
+                Self::localize_statement_arm_result(result, inherited + 1)
+            }
         })
     }
 
