@@ -330,6 +330,11 @@ impl<'b> Cfg<'b> {
     }
 }
 
+fn has_no_entry_inputs(stmts: &[Stmt]) -> bool {
+    // Neither registration nor a declaration without an initializer evaluates an input here.
+    stmts.iter().all(|stmt| matches!(stmt, Stmt::Defer(_) | Stmt::Let(_, None)))
+}
+
 fn forwarded_input<'b>(plan: &ForwardedResult<'b>) -> Option<&'b Expr> {
     match plan.result.as_ref() {
         // Forwarded terminal jumps leave their prefix to this plan.
@@ -354,11 +359,8 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
         JumpResult::Conditional { cond, .. } => Some(*cond),
         JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
         JumpResult::Parts(_) => operand,
-        // Neither defer registration nor a declaration without an initializer evaluates an input here.
         JumpResult::Forwarded(plan)
-            if plan.prefixes.iter().all(|prefix| {
-                prefix.stmts.iter().all(|stmt| matches!(stmt, Stmt::Defer(_) | Stmt::Let(_, None)))
-            }) =>
+            if plan.prefixes.iter().all(|prefix| has_no_entry_inputs(prefix.stmts)) =>
         {
             forwarded_input(plan)
         }
@@ -428,7 +430,14 @@ impl Analyzer<'_> {
                 let witness = result_input(&result, None);
                 (cfg.lower_result(result, &[], dest), witness)
             }
-            StatementEnd::Nested(path) => (cfg.jump(JumpArm::Direct { path, inherited: 1 }), None),
+            StatementEnd::Nested(path) => {
+                let witness = if path.scopes.iter().skip(1).all(|stmts| has_no_entry_inputs(stmts)) {
+                    result_input(&path.result, path.operand)
+                } else {
+                    None
+                };
+                (cfg.jump(JumpArm::Direct { path, inherited: 1 }), witness)
+            }
             StatementEnd::Result { jump: Some(jump), operand } => {
                 let result = self.jump_result(operand, &[stmts])?;
                 let dest = cfg.node(Op::Destination(jump), []);
