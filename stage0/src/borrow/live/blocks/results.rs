@@ -133,7 +133,33 @@ fn retained_branch<'b>(
 }
 
 fn producing_arms(arms: [&CleanupArm<'_>; 2]) -> bool {
-    arms.into_iter().all(|arm| matches!(arm, CleanupArm::ArmResult { .. }))
+    arms.into_iter().all(|arm| match arm {
+        CleanupArm::ArmResult { .. } => true,
+        CleanupArm::ForwardedResult(plan) => matches!(*plan.result, JumpResult::Parts(_)),
+        _ => false,
+    })
+}
+
+fn retained_store_arm<'b>(
+    arm: CleanupArm<'b>,
+    mut scopes: Vec<&'b [Stmt]>,
+) -> Option<(Vec<ResultPart<'b>>, CapturePrefix<'b>)> {
+    let (parts, prefixes, tail) = match arm {
+        CleanupArm::ArmResult { block, result } => {
+            scopes.push(&block.stmts);
+            let prefix = SequencePrefix { stmts: &block.stmts, exits: Vec::new() };
+            (result, vec![prefix], block.tail.as_deref())
+        }
+        CleanupArm::ForwardedResult(plan) => {
+            let ForwardedResult { scopes: active, prefixes, result, tail } = plan;
+            let JumpResult::Parts(parts) = *result else { return None };
+            // The caller supplies enclosing RHS cleanup; add only this arm's scopes.
+            scopes.extend_from_slice(&active[active.len() - prefixes.len()..]);
+            (parts, prefixes, tail)
+        }
+        _ => return None,
+    };
+    Some((parts, CapturePrefix::Forwarded { scopes, prefixes, tail, branch: None }))
 }
 
 fn input_completes(input: &Expr) -> bool {
@@ -411,14 +437,8 @@ impl Analyzer<'_> {
             }
         };
         let arm_store = |arm| {
-            let CleanupArm::ArmResult { block, result } = arm else { return None };
-            let mut scopes = local.clone();
-            scopes.push(block.stmts.as_slice());
-            let prefixes = vec![SequencePrefix { stmts: &block.stmts, exits: Vec::new() }];
-            store(
-                result,
-                CapturePrefix::Forwarded { scopes, prefixes, tail: block.tail.as_deref(), branch: None },
-            )
+            let (parts, prefix) = retained_store_arm(arm, local.clone())?;
+            store(parts, prefix)
         };
         let [then_arm, else_arm] = arms;
         let branch = Box::new(AssignmentStoreBranch {
