@@ -98,7 +98,8 @@ impl<'b> Cfg<'b> {
         let mut tail = forwarded_input(&plan);
         let mut next = self.lower_result(*plan.result, &plan.scopes, dest);
         for prefix in plan.prefixes.into_iter().rev() {
-            next = self.prefix_with_tail(prefix.stmts, prefix.exits, next, tail.take());
+            next = self.prefix_with_tail(prefix.stmts, prefix.exits, next, tail);
+            tail = first_entry_input(prefix.stmts.iter(), || tail);
         }
         next
     }
