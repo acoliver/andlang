@@ -8,7 +8,7 @@ use cleanup::{first_entry_input, first_reference_index};
 use results::parts_have_exits;
 
 #[derive(Clone, Copy)]
-enum CleanupJump {
+pub(super) enum CleanupJump {
     Return,
     Loop { id: LoopId, continuing: bool },
 }

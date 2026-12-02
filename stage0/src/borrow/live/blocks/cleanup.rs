@@ -41,17 +41,22 @@ impl Analyzer<'_> {
         self.enclosing_defers.truncate(base);
     }
 
-    pub(in crate::borrow::live) fn seed_loop_cleanup(
+    pub(in crate::borrow::live) fn scan_live_jump(
         &mut self,
-        id: LoopId,
-        continuing: bool,
+        jump: CleanupJump,
+        operand: Option<&Expr>,
         live: &mut LiveSet,
     ) {
-        self.seed_cleanup_jump(CleanupJump::Loop { id, continuing }, [], live);
-    }
-
-    pub(in crate::borrow::live) fn seed_return_cleanup(&mut self, live: &mut LiveSet) {
-        self.seed_cleanup_jump(CleanupJump::Return, [], live);
+        if operand.is_some_and(|value| self.scoped(value.ty)) && self.crosses_registered_defer(jump) {
+            if let Some(result) = self.jump_result(operand, &[]) {
+                self.scan_cleanup_path(CleanupPath { scopes: Vec::new(), result, operand, jump }, live);
+                return;
+            }
+        }
+        self.seed_cleanup_jump(jump, [], live);
+        if let Some(operand) = operand {
+            self.scan_live_result(operand, live);
+        }
     }
 
     pub(super) fn seed_cleanup_jump(

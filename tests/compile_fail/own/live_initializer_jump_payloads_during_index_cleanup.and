@@ -1,0 +1,33 @@
+// spec: own.excl, own.ref.return, expr.block, expr.call, expr.index, expr.jump, expr.loop, stmt.assign, stmt.defer, types.array, types.string
+// since: v0.07
+// expect-error: E0601 at 11:21
+// expect-error: E0601 at 24:17
+// no-other-diagnostics
+fn break_from_initializer() {
+    var text = String.from("hello")
+    var values = [0]
+    const result = outer: loop {
+        values[{
+            defer { text.push_str("!"); }
+            loop {
+                const unused = break outer text.as_str();
+                println(unused)
+            }
+        }] = 1;
+    }
+    println(result)
+}
+
+fn return_from_initializer(mut text: String) -> str {
+    var values = [0]
+    values[{
+        defer { text.push_str("!"); }
+        loop {
+            const unused = return text.as_str();
+            println(unused)
+        }
+    }] = 1;
+    "done"
+}
+
+fn main() {}

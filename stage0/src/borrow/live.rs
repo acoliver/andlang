@@ -119,8 +119,10 @@ impl Analyzer<'_> {
 
     fn scan_live_result(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
-            ExprKind::Return(value) => self.scan_live_terminator(value.as_deref(), true, live),
-            ExprKind::Exit(code) => self.scan_live_terminator(Some(code), false, live),
+            ExprKind::Return(value) => {
+                self.scan_live_jump(blocks::CleanupJump::Return, value.as_deref(), live)
+            }
+            ExprKind::Exit(code) => self.scan_live_exit(code, live),
             ExprKind::Block(block) => self.scan_live_block(block, live),
             ExprKind::If(cond, then, otherwise) => {
                 self.scan_live_if(cond, then, otherwise.as_ref(), live);
@@ -190,26 +192,21 @@ impl Analyzer<'_> {
                 self.scan_live_loop(*id, kind, body, e.loc.span, live);
                 self.scan_foreach_input(*id, src, e.loc.span, live);
             }
-            ExprKind::Break(id, value) => {
-                self.seed_loop_cleanup(*id, false, live);
-                if let Some(value) = value {
-                    self.scan_live_result(value, live);
-                }
+            ExprKind::Break(id, value) => self.scan_live_jump(
+                blocks::CleanupJump::Loop { id: *id, continuing: false },
+                value.as_deref(),
+                live,
+            ),
+            ExprKind::Continue(id) => {
+                self.scan_live_jump(blocks::CleanupJump::Loop { id: *id, continuing: true }, None, live)
             }
-            ExprKind::Continue(id) => self.seed_loop_cleanup(*id, true, live),
             _ => self.scan_live_aggregate_or_linear(e, live),
         }
     }
 
-    fn scan_live_terminator(&mut self, operand: Option<&Expr>, returning: bool, live: &mut LiveSet) {
-        if returning {
-            self.seed_return_cleanup(live);
-        } else {
-            live.clear();
-        }
-        if let Some(operand) = operand {
-            self.scan_live_result(operand, live);
-        }
+    fn scan_live_exit(&mut self, code: &Expr, live: &mut LiveSet) {
+        live.clear();
+        self.scan_live_result(code, live);
     }
 
     fn scan_scalar_inputs(&mut self, values: &[Expr], live: &mut LiveSet) {
