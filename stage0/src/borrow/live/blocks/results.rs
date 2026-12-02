@@ -126,6 +126,10 @@ fn retained_branch<'b>(
     Some((parts, branch))
 }
 
+fn producing_arms(arms: [&CleanupArm<'_>; 2]) -> bool {
+    arms.into_iter().all(|arm| matches!(arm, CleanupArm::ArmResult { .. }))
+}
+
 fn input_completes(input: &Expr) -> bool {
     input.ty != Ty::Never && cleanup_jump(input).is_none()
 }
@@ -227,7 +231,6 @@ impl Analyzer<'_> {
         let local_view_store = value.ty == Ty::Str
             && matches!(stmt, Stmt::Assign(..))
             && matches!(place.root, Root::Local(id) if self.f.locals[id].kind == LocalKind::Var && !self.alias[id]);
-        let ordinary_rhs = normal(value);
         let inline_alias_store = value.ty == Ty::Str
             && matches!(stmt, Stmt::Assign(..))
             && self.inline_alias_root(place).is_some_and(|id| {
@@ -239,7 +242,9 @@ impl Analyzer<'_> {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let (plan, input) = if ordinary_rhs {
+        let split_conditional =
+            !immediate_store && self.scoped(value.ty) && matches!(value.kind, ExprKind::If(..));
+        let (plan, input) = if normal(value) && !split_conditional {
             let parts = self.cleanup_result(Some(value))?;
             let plan = if self.scoped(value.ty) {
                 AssignmentValue::Retained(parts, CapturePrefix::None)
@@ -344,51 +349,49 @@ impl Analyzer<'_> {
                 reaches_store,
             })
         };
-        let result = match result {
+        let (cond, prefixes, local, arms) = match result {
             JumpResult::Exit(jump) => return Some(AssignmentMatchTransfer::Exit(jump)),
+            JumpResult::Conditional { cond, arms, .. } if producing_arms([&arms[0], &arms[1]]) => {
+                (cond, Vec::new(), Vec::new(), *arms)
+            }
             JumpResult::BorrowedSequence(plan)
-                if matches!(
-                    (&plan.terminal.then_arm, &plan.terminal.else_arm),
-                    (CleanupArm::ArmResult { .. }, CleanupArm::ArmResult { .. })
-                ) =>
+                if producing_arms([&plan.terminal.then_arm, &plan.terminal.else_arm]) =>
             {
                 let BorrowedSequence { scopes: active, mut wrappers, prefix, terminal, exits, .. } = *plan;
                 let mut local = active[active.len() - wrappers.len()..].to_vec();
                 local.push(prefix);
-                let arm_store = |arm| {
-                    let CleanupArm::ArmResult { block, result } = arm else { return None };
-                    let mut scopes = local.clone();
-                    scopes.push(block.stmts.as_slice());
-                    let prefixes = vec![SequencePrefix { stmts: &block.stmts, exits: Vec::new() }];
-                    store(
-                        result,
-                        CapturePrefix::Forwarded {
-                            scopes,
-                            prefixes,
-                            tail: block.tail.as_deref(),
-                            branch: None,
-                        },
-                    )
-                };
                 wrappers.push(SequencePrefix { stmts: prefix, exits });
-                let branch = Box::new(AssignmentStoreBranch {
-                    cond: terminal.cond,
-                    prefixes: wrappers,
-                    then_store: arm_store(terminal.then_arm)?,
-                    else_store: arm_store(terminal.else_arm)?,
-                });
-                return Some(AssignmentMatchTransfer::Store(AssignmentExit {
-                    place,
-                    span,
-                    value: AssignmentValue::Branch(branch),
-                    indices: Vec::new(),
-                    reaches_store: false,
-                }));
+                (terminal.cond, wrappers, local, [terminal.then_arm, terminal.else_arm])
             }
-            result => result,
+            result => {
+                let (parts, prefix) = retained_arm_capture(result)?;
+                return Some(AssignmentMatchTransfer::Store(store(parts, prefix)?));
+            }
         };
-        let (parts, prefix) = retained_arm_capture(result)?;
-        Some(AssignmentMatchTransfer::Store(store(parts, prefix)?))
+        let arm_store = |arm| {
+            let CleanupArm::ArmResult { block, result } = arm else { return None };
+            let mut scopes = local.clone();
+            scopes.push(block.stmts.as_slice());
+            let prefixes = vec![SequencePrefix { stmts: &block.stmts, exits: Vec::new() }];
+            store(
+                result,
+                CapturePrefix::Forwarded { scopes, prefixes, tail: block.tail.as_deref(), branch: None },
+            )
+        };
+        let [then_arm, else_arm] = arms;
+        let branch = Box::new(AssignmentStoreBranch {
+            cond,
+            prefixes,
+            then_store: arm_store(then_arm)?,
+            else_store: arm_store(else_arm)?,
+        });
+        Some(AssignmentMatchTransfer::Store(AssignmentExit {
+            place,
+            span,
+            value: AssignmentValue::Branch(branch),
+            indices: Vec::new(),
+            reaches_store: false,
+        }))
     }
 
     pub(super) fn initializer_statement_exit<'b>(

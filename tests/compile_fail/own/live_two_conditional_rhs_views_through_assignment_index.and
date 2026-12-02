@@ -1,0 +1,18 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 12:9
+// no-other-diagnostics
+fn check(stop: bool, pick_first: bool) -> usize {
+    var first = String.from("hello")
+    var second = String.from("planet")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{
+        if stop { return 7; };
+        first.push_str("!")
+        1
+    }] = if pick_first { first.as_str() } else { second.as_str() }
+    views[1].len()
+}
+
+fn main() {}
