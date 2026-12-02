@@ -100,13 +100,49 @@ impl Analyzer<'_> {
     ) -> Option<JumpResult<'b>> {
         let mut members = Vec::new();
         append_members(value, &mut members);
+        self.split_members(value.loc.span, &members, scopes)
+    }
+
+    pub(super) fn split_call_arguments<'b>(&self, call: &'b Expr) -> Option<JumpResult<'b>> {
+        let (ExprKind::Call(id, args) | ExprKind::GenericCall(id, _, args)) = &call.kind else {
+            return None;
+        };
+        if !scalar_call_result(self.p.fns[*id].ret) {
+            return None;
+        }
+        let mut members = Vec::new();
+        for arg in args {
+            let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
+            // Leave arguments borrowed by address and outer mutable arguments
+            // to the existing call analysis.
+            if !normal(value) || !self.is_inline_call_value(value) {
+                return None;
+            }
+            append_members(value, &mut members);
+        }
+        self.split_members(call.loc.span, &members, &[])
+    }
+
+    fn is_inline_call_value(&self, value: &Expr) -> bool {
+        scalar(value.ty)
+            || (self.scoped(value.ty)
+                && self.p.is_copy(value.ty)
+                && matches!(value.kind, ExprKind::Tuple(_) | ExprKind::Struct(..) | ExprKind::Variant(..)))
+    }
+
+    fn split_members<'b>(
+        &self,
+        span: Span,
+        members: &[Member<'b>],
+        scopes: &[&'b [Stmt]],
+    ) -> Option<JumpResult<'b>> {
         // Bound the CFG expansion when several members branch independently.
         let mut continuations = Some(64);
         let result = self.split_member(members.iter(), Vec::new(), scopes, &mut continuations);
         // A failed plan may fall back to a less precise scan. Exhaustion
         // cannot be allowed to turn that fallback into successful checking.
         if continuations.is_none() && self.aggregate_limit.get().is_none() {
-            self.aggregate_limit.set(Some(value.loc.span));
+            self.aggregate_limit.set(Some(span));
         }
         result
     }

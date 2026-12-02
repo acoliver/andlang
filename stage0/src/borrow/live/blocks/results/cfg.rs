@@ -600,6 +600,16 @@ impl Analyzer<'_> {
         self.scan_cfg(cfg, entry, live);
     }
 
+    pub(in crate::borrow::live) fn scan_branching_call_arguments(
+        &mut self,
+        call: &Expr,
+        live: &mut LiveSet,
+    ) -> Option<()> {
+        let result = self.split_call_arguments(call)?;
+        self.scan_result_cfg(result, &[], &[], live);
+        Some(())
+    }
+
     pub(in crate::borrow::live) fn scan_fallthrough_aggregate(
         &mut self,
         value: &Expr,

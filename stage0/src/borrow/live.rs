@@ -301,6 +301,7 @@ impl Analyzer<'_> {
             {
                 self.scan_retained_values(e, fields.iter().rev().map(|(_, v)| v), false, live);
             }
+            _ if self.scan_branching_call_arguments(e, live).is_some() => {}
             _ if self.scan_fallthrough_aggregate(e, live).is_some() => {}
             _ => self.scan_linear_result(e, live),
         }
