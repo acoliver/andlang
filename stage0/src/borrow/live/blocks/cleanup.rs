@@ -11,15 +11,20 @@ pub(super) fn first_entry_input<'b>(
         Some(Stmt::Let(_, Some(value)) | Stmt::Expr(value)) => Some(value),
         // Assignment evaluates the RHS before the target place.
         Some(Stmt::Assign(_, value) | Stmt::CompoundAssign(_, _, value, _)) => Some(value),
-        // Inline fields do not evaluate inputs. Stop at the first other projection.
-        Some(Stmt::LetRef(_, place)) if matches!(place.root, Root::Local(_)) => {
-            match place.path.iter().find(|proj| !matches!(proj, Proj::Field(_))) {
-                Some(Proj::Index(index, _)) => Some(index),
-                _ => None,
-            }
-        }
+        Some(Stmt::LetRef(_, place)) => first_reference_index(place),
         Some(_) => None,
         None => fallback(),
+    }
+}
+
+pub(super) fn first_reference_index(place: &Place) -> Option<&Expr> {
+    if !matches!(place.root, Root::Local(_)) {
+        return None;
+    }
+    // Inline fields do not evaluate inputs. Stop at the first other projection.
+    match place.path.iter().find(|proj| !matches!(proj, Proj::Field(_))) {
+        Some(Proj::Index(index, _)) => Some(index),
+        _ => None,
     }
 }
 
@@ -250,7 +255,10 @@ impl Analyzer<'_> {
             .flat_map(|stmt| {
                 let (value, target) = self.statement_use_inputs(stmt);
                 let is_ref = matches!(stmt, Stmt::LetRef(..));
-                let value = if is_ref { first_entry_input(std::iter::once(stmt), || None) } else { value };
+                let value = match stmt {
+                    Stmt::LetRef(_, place) => first_reference_index(place),
+                    _ => value,
+                };
                 // The RHS runs before the target indices and store.
                 let indices = target.into_iter().flat_map(place_indices).map(Some);
                 // The rest of the reference place is not modeled as an input sequence.

@@ -4,7 +4,7 @@ mod cleanup;
 mod results;
 
 use super::*;
-use cleanup::first_entry_input;
+use cleanup::{first_entry_input, first_reference_index};
 
 enum CleanupJump {
     Return,
@@ -755,14 +755,14 @@ impl Analyzer<'_> {
                 continue;
             }
             let (expr, target) = if self.report { self.statement_use_inputs(stmt) } else { (None, None) };
-            let preserves_witness = match (expr, target) {
-                (Some(value), Some(place)) => {
+            let preserves_witness = match (stmt, expr, target) {
+                (_, Some(value), Some(place)) => {
                     let inputs = std::iter::once(value).chain(place_indices(place));
                     self.collect_ordered_input_uses(inputs, &mut uses)
                 }
-                (Some(expr), None) => self.collect_entry_input_uses(expr, &mut uses),
-                _ if self.report && matches!(stmt, Stmt::LetRef(..)) => {
-                    if let Some(index) = first_entry_input(std::iter::once(stmt), || None) {
+                (_, Some(expr), None) => self.collect_entry_input_uses(expr, &mut uses),
+                (Stmt::LetRef(_, place), _, _) if self.report => {
+                    if let Some(index) = first_reference_index(place) {
                         self.collect_entry_input_uses(index, &mut uses);
                     }
                     false
