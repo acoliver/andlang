@@ -1,6 +1,7 @@
 // spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.loop, stmt.defer, stmt.ref
 // since: v0.07
-// expect-error: E0601 at 15:29
+// expect-error: E0601 at 16:29
+// expect-error: E0601 at 36:29
 // no-other-diagnostics
 fn check(again: bool) -> usize {
     var text = String.from("hello")
@@ -22,5 +23,24 @@ fn check(again: bool) -> usize {
     }
 }
 
+fn first_index(again: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    loop {
+        println(view)
+        defer { println("iteration"); }
+        break {
+            ref item = items[{
+                if again {
+                    defer { text.push_str("!"); }
+                    continue;
+                };
+                1
+            }][0]
+            item
+        };
+    }
+}
 
 fn main() {}

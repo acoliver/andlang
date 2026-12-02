@@ -8,12 +8,17 @@ fn json_identifies_loop_head_view_on_reference_index_continue() {
     let out = cli(&["check", "--format=json", path]);
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
-    assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.contains(r#""code":"E0601""#), "{text}");
-    assert!(text.contains(r#""live_borrow":"`view`","binding":"view""#), "{text}");
-    let creation = format!(r#""creation":{{"path":"{path}","start":253,"end":266,"line":7,"column":18}}"#);
-    assert!(text.contains(&creation), "{text}");
-    assert!(!text.contains(r#""later_use""#), "{text}");
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for (diagnostic, (start, end, line)) in lines.into_iter().zip([(285, 298, 8), (764, 777, 28)]) {
+        assert!(diagnostic.contains(r#""code":"E0601""#), "{diagnostic}");
+        assert!(diagnostic.contains(r#""live_borrow":"`view`","binding":"view""#), "{diagnostic}");
+        let creation = format!(
+            r#""creation":{{"path":"{path}","start":{start},"end":{end},"line":{line},"column":18}}"#
+        );
+        assert!(diagnostic.contains(&creation), "{diagnostic}");
+        assert!(!diagnostic.contains(r#""later_use""#), "{diagnostic}");
+    }
 }
 
 #[test]
