@@ -1,0 +1,24 @@
+// spec: own.excl, expr.block, expr.call, expr.index, expr.jump, expr.loop, expr.match, items.struct, stmt.assign, stmt.defer, types.array, types.string, types.tuple
+// since: v0.07
+// expect-error: E0601 at 12:21
+// no-other-diagnostics
+struct Texts { original: String, replacement: String }
+
+fn check(redirect: bool) {
+    var texts = Texts { original: String.from("original"), replacement: String.from("replacement") }
+    var slots = [0]
+    const result = outer: loop {
+        slots[{
+            defer { texts.replacement.push_str("!"); }
+            loop {
+                const unused = break outer (texts.original.as_str(), match redirect {
+                    true => { break outer (texts.replacement.as_str(), 8); },
+                    false => 2,
+                });
+            }
+        }] = 1;
+    }
+    println(result.0)
+}
+
+fn main() {}
