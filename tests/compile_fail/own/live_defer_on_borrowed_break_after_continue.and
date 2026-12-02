@@ -1,0 +1,19 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.loop, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 10:17
+// no-other-diagnostics
+fn check(again: bool, choose: bool) {
+    var text = String.from("hello")
+    const result = loop {
+        defer { println("iteration"); }
+        if again { continue; };
+        defer { text.push_str("!"); }
+        break {
+            defer { println("operand cleanup"); }
+            if choose { text.as_str() } else { "fallback" }
+        };
+    }
+    println(result)
+}
+
+fn main() {}

@@ -3,6 +3,19 @@
 use super::cli;
 
 #[test]
+fn json_locates_outgoing_break_borrow_during_iteration_cleanup() {
+    let path = "tests/compile_fail/own/live_defer_on_borrowed_break_after_continue.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    assert!(text.contains(r#""live_borrow":"the outgoing result""#), "{text}");
+    let creation = format!(r#""creation":{{"path":"{path}","start":445,"end":458,"line":13,"column":25}}"#);
+    assert!(text.contains(&creation), "{text}");
+}
+
+#[test]
 fn json_locates_nested_terminal_operand_read_after_prefix_exit() {
     let path = "tests/compile_fail/own/live_view_nested_terminal_operand_after_exit.and";
     let out = cli(&["check", "--format=json", path]);
