@@ -80,10 +80,7 @@ impl Analyzer<'_> {
             }
             // Evaluate the shared prefix once. Only the continuing arms
             // consume its captures.
-            if !normal(member) {
-                return None;
-            }
-            self.collect_result_parts(member, &mut leading, None)?;
+            self.collect_result_parts(member, &mut leading, Some(scopes))?;
         };
         if let ExprKind::Match { scrutinee, arms, .. } = &first.kind {
             let mut plan = self.split_member_match(scrutinee, arms, rest, scopes)?;

@@ -1,0 +1,16 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0603 at 10:21
+// no-other-diagnostics
+fn check(choose: bool, stop: bool) -> i64 {
+    var prior: [i64; 2] = [5, 6]
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var views = [(second[..], second[..]); 2]
+    views[{ prior = [30, 31]; 1 }] = ({ if stop { return 8; }; prior[..] }, if choose {
+        if stop { return 7; };
+        first[..]
+    } else { second[..] })
+    views[1].0[0] + views[1].1[0]
+}
+fn main() {}
