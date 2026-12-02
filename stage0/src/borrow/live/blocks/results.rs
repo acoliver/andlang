@@ -354,7 +354,7 @@ impl Analyzer<'_> {
             {
                 self.match_jump_result(scrutinee, arms, scopes)
             }
-            Some(value) if is_exiting_aggregate(value) => self
+            Some(value) if is_aggregate_constructor(value) => self
                 .aggregate_exit_parts(value, scopes)
                 .map(JumpResult::Parts)
                 .or_else(|| self.split_aggregate_result(value, scopes)),
@@ -411,8 +411,8 @@ impl Analyzer<'_> {
         let split_rhs = !immediate_store
             && self.scoped(value.ty)
             && matches!(value.kind, ExprKind::Block(_) | ExprKind::If(..) | ExprKind::Match { .. });
-        let (plan, input) = if normal(value) && !split_rhs {
-            let parts = self.cleanup_result(Some(value))?;
+        let parts = (normal(value) && !split_rhs).then(|| self.cleanup_result(Some(value))).flatten();
+        let (plan, input) = if let Some(parts) = parts {
             let plan = if self.scoped(value.ty) {
                 AssignmentValue::Retained(parts, CapturePrefix::None)
             } else {
