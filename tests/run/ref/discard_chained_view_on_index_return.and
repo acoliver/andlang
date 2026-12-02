@@ -1,0 +1,27 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.order, stmt.assign, stmt.defer, types.string, types.array
+// since: v0.07
+// stdout: rhs\nindex\nchanged\nrhs\nindex\nllo\n
+struct Data { text: String }
+
+fn check(stop: bool) -> String {
+    var data = Data { text: String.from("hello") }
+    const source: ref Data = data
+    var views: [str; 2] = ["", ""]
+    views[{
+        defer { println("index"); }
+        if stop {
+            data.text = String.from("changed");
+            return data.text.clone();
+        };
+        1
+    }] = {
+        defer { println("rhs"); }
+        source.text.as_str()[1..][1..]
+    }
+    String.from(views[1])
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}
