@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_mixed_sequence_block_tail_input() {
+    let path = "tests/compile_fail/own/live_view_cfg_mixed_block_tail_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":422,"end":432,"line":14,"column":19}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_locates_mixed_sequence_match_tail_input() {
     let path = "tests/compile_fail/own/live_view_cfg_mixed_match_tail_input.and";
     let out = cli(&["check", "--format=json", path]);
