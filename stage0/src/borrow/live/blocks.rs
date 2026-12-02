@@ -469,7 +469,7 @@ impl Analyzer<'_> {
             && !falls_through(&block.stmts, None);
         if exiting_result_tail
             || exiting_block_tail
-            || (scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_) | ExprKind::Match { .. })))
+            || (scoped && tail.is_some_and(results::is_forwarded_scoped_tail))
         {
             // A forwarded borrow or an exiting result can affect later defer
             // registrations even when no cleanup is active in the branch.

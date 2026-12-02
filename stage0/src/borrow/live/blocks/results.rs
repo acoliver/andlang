@@ -137,6 +137,10 @@ pub(super) fn is_aggregate_constructor(expr: &Expr) -> bool {
     )
 }
 
+pub(super) fn is_forwarded_scoped_tail(expr: &Expr) -> bool {
+    matches!(expr.kind, ExprKind::Block(_) | ExprKind::Match { .. }) || is_aggregate_constructor(expr)
+}
+
 pub(super) fn is_exiting_aggregate(expr: &Expr) -> bool {
     is_aggregate_constructor(expr) && !normal(expr)
 }
