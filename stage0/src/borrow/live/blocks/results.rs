@@ -172,21 +172,35 @@ impl Analyzer<'_> {
             JumpResult::Parts(_) | JumpResult::Exit(_) => true,
             // A directly nested match adds no cleanup scope of its own.
             JumpResult::Match { .. } => Self::localize_statement_match_fallthrough(result, inherited),
-            // These arms take their fallthrough scopes from the caller.
-            JumpResult::Conditional { arms, .. } => arms.iter_mut().all(|arm| match arm {
-                CleanupArm::Jump(_)
-                | CleanupArm::Fallthrough { .. }
-                | CleanupArm::ArmResult { .. }
-                | CleanupArm::Mixed(..) => true,
-                // The conditional planner includes its prefix as a scope.
-                CleanupArm::ForwardedResult(plan) => {
-                    Self::localize_forwarded_fallthrough(plan, inherited + 1)
+            JumpResult::Conditional { arms, .. } => {
+                Self::localize_conditional_arms(arms.iter_mut(), inherited + 1)
+            }
+            JumpResult::BorrowedSequence(plan) => {
+                let arm_scopes = plan.scopes.len() + 1;
+                let arms = [&mut plan.terminal.then_arm, &mut plan.terminal.else_arm];
+                if !Self::localize_conditional_arms(arms.into_iter(), arm_scopes) {
+                    return false;
                 }
-                _ => false,
-            }),
+                // Exit plans still retain the enclosing scopes active at their jump.
+                plan.scopes = plan.scopes.split_off(inherited);
+                true
+            }
             JumpResult::Forwarded(plan) => Self::localize_forwarded_fallthrough(plan, inherited),
-            _ => false,
         }
+    }
+
+    fn localize_conditional_arms<'a, 'b: 'a>(
+        mut arms: impl Iterator<Item = &'a mut CleanupArm<'b>>,
+        inherited: usize,
+    ) -> bool {
+        arms.all(|arm| match arm {
+            CleanupArm::Jump(_)
+            | CleanupArm::Fallthrough { .. }
+            | CleanupArm::ArmResult { .. }
+            | CleanupArm::Mixed(..) => true,
+            CleanupArm::ForwardedResult(plan) => Self::localize_forwarded_fallthrough(plan, inherited),
+            _ => false,
+        })
     }
 
     fn localize_forwarded_fallthrough(plan: &mut ForwardedResult<'_>, inherited: usize) -> bool {

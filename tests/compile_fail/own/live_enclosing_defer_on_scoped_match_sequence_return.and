@@ -1,0 +1,22 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.match, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 13:25
+// no-other-diagnostics
+fn check(stop: bool, choose: bool) -> usize {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    defer { println(saved); }
+    const view = match choose {
+        true => {
+            defer { println("block"); }
+            if stop {
+                defer { text.push_str("!"); }
+                return 0;
+            };
+            if choose { text.as_str() } else { "empty" }
+        },
+        false => "empty",
+    }
+    view.len()
+}
+fn main() {}
