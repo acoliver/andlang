@@ -119,8 +119,8 @@ impl Analyzer<'_> {
 
     fn scan_live_result(&mut self, e: &Expr, live: &mut LiveSet) {
         match &e.kind {
-            ExprKind::Return(value) => self.scan_live_terminator(value.as_deref(), live),
-            ExprKind::Exit(code) => self.scan_live_terminator(Some(code), live),
+            ExprKind::Return(value) => self.scan_live_terminator(value.as_deref(), true, live),
+            ExprKind::Exit(code) => self.scan_live_terminator(Some(code), false, live),
             ExprKind::Block(block) => self.scan_live_block(block, live),
             ExprKind::If(cond, then, otherwise) => {
                 self.scan_live_if(cond, then, otherwise.as_ref(), live);
@@ -207,9 +207,12 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_live_terminator(&mut self, operand: Option<&Expr>, live: &mut LiveSet) {
-        // Execution skips later statements, but still evaluates the operand.
-        live.clear();
+    fn scan_live_terminator(&mut self, operand: Option<&Expr>, returning: bool, live: &mut LiveSet) {
+        if returning {
+            self.seed_return_cleanup(live);
+        } else {
+            live.clear();
+        }
         if let Some(operand) = operand {
             self.scan_live_result(operand, live);
         }

@@ -56,7 +56,7 @@ impl Analyzer<'_> {
         self.scan_crossed_loop_defers(target.defer_base, live);
     }
 
-    pub(super) fn seed_return_cleanup(&mut self, live: &mut LiveSet) {
+    pub(in crate::borrow::live) fn seed_return_cleanup(&mut self, live: &mut LiveSet) {
         live.clear();
         self.scan_crossed_loop_defers(0, live);
     }
