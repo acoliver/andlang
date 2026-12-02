@@ -249,9 +249,12 @@ impl Analyzer<'_> {
             .filter(|stmt| !matches!(stmt, Stmt::Let(_, None)))
             .flat_map(|stmt| {
                 let (value, target) = self.statement_use_inputs(stmt);
+                let is_ref = matches!(stmt, Stmt::LetRef(..));
+                let value = if is_ref { first_entry_input(std::iter::once(stmt), || None) } else { value };
                 // The RHS runs before the target indices and store.
                 let indices = target.into_iter().flat_map(place_indices).map(Some);
-                std::iter::once(value).chain(indices)
+                // The rest of the reference place is not modeled as an input sequence.
+                std::iter::once(value).chain(indices).chain(is_ref.then_some(None))
             })
             .chain(block.tail.as_deref().map(Some))
     }

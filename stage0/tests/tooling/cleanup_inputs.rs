@@ -3,6 +3,20 @@
 use super::cli;
 
 #[test]
+fn json_locates_first_reference_index_in_return_block() {
+    let path = "tests/compile_fail/own/live_view_return_block_reference_index.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let index = format!(r#""later_use":{{"path":"{path}","start":396,"end":410,"line":13,"column":26}}"#);
+    assert!(lines[0].contains(&index), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+}
+
+#[test]
 fn json_locates_first_reference_index_in_same_scope() {
     let path = "tests/compile_fail/own/live_view_same_scope_reference_index.and";
     let out = cli(&["check", "--format=json", path]);
