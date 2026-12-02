@@ -86,7 +86,13 @@ impl Analyzer<'_> {
         inherited: &[&'b [Stmt]],
     ) -> Option<StatementExit<'b>> {
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let plan = if self.scoped(init.ty) {
+        let plan = if self.scoped(init.ty) && matches!(init.kind, ExprKind::Match { .. }) {
+            let mut plan = self.jump_result(Some(init), &scopes)?;
+            if !Self::localize_statement_match_fallthrough(&mut plan, scopes.len()) {
+                return None;
+            }
+            plan
+        } else if self.scoped(init.ty) {
             let plan = self.conditional_jump_result(init, &scopes)?;
             let JumpResult::Conditional { arms, .. } = &plan else { return None };
             // Simple result arms keep captures live through their own cleanup.

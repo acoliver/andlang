@@ -1,0 +1,18 @@
+// spec: own.excl, expr.jump, expr.match, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 11:21
+// no-other-diagnostics
+fn check(stop: bool) -> usize {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    defer { println(saved); }
+    const view = match stop {
+        true => {
+            defer { text.push_str("!"); }
+            return 0;
+        },
+        false => text.as_str(),
+    }
+    view.len()
+}
+fn main() {}
