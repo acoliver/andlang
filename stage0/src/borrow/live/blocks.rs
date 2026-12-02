@@ -120,6 +120,7 @@ struct ConditionalExit<'b> {
 
 enum ResultPart<'b> {
     Plain(&'b Expr),
+    Prefix(&'b [Stmt], &'b Expr),
     Stable(LocalId, &'b Expr),
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
 }
@@ -133,7 +134,7 @@ impl ResultPart<'_> {
                 creation: source.unwrap_or(value).loc.span,
             }),
             Self::Stable(id, _) => Some(LiveUse::Local(*id)),
-            Self::Plain(_) => None,
+            Self::Plain(_) | Self::Prefix(..) => None,
         }
     }
 }
@@ -708,6 +709,7 @@ impl Analyzer<'_> {
                 );
             }
             ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
+            ResultPart::Prefix(stmts, tail) => self.scan_statements(stmts, false, Some(tail), live),
         }
     }
 
@@ -871,8 +873,14 @@ impl Analyzer<'_> {
         } else {
             // Constructors evaluate their members in written order.
             match &value.kind {
-                ExprKind::Block(block) if block.stmts.is_empty() => {
-                    self.collect_result_parts(block.tail.as_deref()?, parts)?;
+                ExprKind::Block(block)
+                    if falls_through(&block.stmts, None) && defers(&block.stmts).next().is_none() =>
+                {
+                    let tail = block.tail.as_deref()?;
+                    if !block.stmts.is_empty() {
+                        parts.push(ResultPart::Prefix(&block.stmts, tail));
+                    }
+                    self.collect_result_parts(tail, parts)?;
                 }
                 ExprKind::Tuple(values) | ExprKind::Array(values) => {
                     values.iter().try_for_each(|v| self.collect_result_parts(v, parts))?;

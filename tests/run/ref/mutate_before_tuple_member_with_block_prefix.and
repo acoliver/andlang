@@ -1,0 +1,15 @@
+// spec: own.excl, expr.block, expr.call, expr.index, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: capture\n31\n
+
+fn reset(mut data: [i64; 2]) -> i64 { data = [30, 31]; 1 }
+
+fn check() -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [(0, other[..]), (0, other[..])]
+    views[1] = (reset(mut data), { println("capture"); data[..] })
+    views[1].0 + views[1].1[0]
+}
+
+fn main() { println("{check()}") }
