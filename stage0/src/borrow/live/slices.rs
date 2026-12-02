@@ -4,7 +4,7 @@ use super::*;
 
 impl Analyzer<'_> {
     pub(super) fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
-        if self.scan_referenced_array_slice(e, base, Some(index), live).is_some() {
+        if self.scan_referenced_view(e, base, Some(index), live).is_some() {
             return;
         }
         if let Some(id) = self.retained_view_local(base) {
@@ -36,19 +36,21 @@ impl Analyzer<'_> {
         }
     }
 
-    fn scan_referenced_array_slice(
+    fn scan_referenced_view(
         &mut self,
         consumer: &Expr,
         slice: &Expr,
         index: Option<&Expr>,
         live: &mut LiveSet,
     ) -> Option<()> {
-        let (owner, place) = self.referenced_array_slice_backing(slice)?;
+        let (owner, place) = self.referenced_view_backing(slice)?;
         let slot = self.reserve_slice_capture(owner, &place);
         let creation = slice.loc.span;
         let later_use = self.consumer_witness(consumer);
         let usage = if index.is_some() {
             LiveUse::IndexedSlice { slot, owner, creation, later_use }
+        } else if slice.ty == Ty::Str {
+            LiveUse::StringSlice { slot, owner, creation, later_use }
         } else {
             LiveUse::ArraySubview { slot, owner, creation, later_use }
         };
@@ -60,15 +62,22 @@ impl Analyzer<'_> {
         }
         live.remove(&usage);
         self.release_slice_capture(slot);
-        // Only forming the initial slice needs the broader reference.
+        // Only forming the base view needs the broader reference.
         self.scan_live_result(slice, live);
         Some(())
     }
 
-    pub(super) fn referenced_array_slice_backing(&self, slice: &Expr) -> Option<(LocalId, Place)> {
-        let ExprKind::Slice { base, .. } = &slice.kind else { return None };
+    pub(super) fn referenced_view_backing(&self, slice: &Expr) -> Option<(LocalId, Place)> {
+        let base = match &slice.kind {
+            ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_) | Ty::String) => base.as_ref(),
+            ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args) => {
+                let [CallArg::Borrow(base)] = args.as_slice() else { return None };
+                base
+            }
+            _ => return None,
+        };
         let place = place_of(base)?;
-        if !matches!(base.ty, Ty::Array(_)) || !matches!(place.path.as_slice(), [Proj::Deref, _, ..]) {
+        if !matches!(place.path.as_slice(), [Proj::Deref, _, ..]) {
             return None;
         }
         let place = self.direct_ref_target(&place)?;
@@ -128,7 +137,7 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn scan_local_subview(&mut self, view: &Expr, base: &Expr, live: &mut LiveSet) {
-        if self.scan_referenced_array_slice(view, base, None, live).is_some() {
+        if self.scan_referenced_view(view, base, None, live).is_some() {
             return;
         }
         let Some(id) = self.subview_local(view) else {

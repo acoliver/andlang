@@ -34,7 +34,7 @@ impl Analyzer<'_> {
             .iter()
             .map(|arg| match arg {
                 CallArg::Borrow(value) | CallArg::Take(value) => {
-                    self.referenced_argument_backing(value).map(|(owner, place)| (owner, place, value))
+                    self.referenced_view_backing(value).map(|(owner, place)| (owner, place, value))
                 }
                 _ => None,
             })
@@ -101,20 +101,6 @@ impl Analyzer<'_> {
         self.owned_capture_places.split_off(&start);
         self.capture_slots = start;
         self.pending_view_uses.truncate(use_depth);
-    }
-
-    fn referenced_argument_backing(&self, value: &Expr) -> Option<(LocalId, Place)> {
-        if let ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args) = &value.kind {
-            let [CallArg::Borrow(base)] = args.as_slice() else { return None };
-            let place = place_of(base)?;
-            if !matches!(place.path.as_slice(), [Proj::Deref, _, ..]) {
-                return None;
-            }
-            let place = self.direct_ref_target(&place)?;
-            Some((self.owned_storage_root(&place)?, place))
-        } else {
-            self.referenced_array_slice_backing(value)
-        }
     }
 
     fn record_pending_call_uses(&mut self, span: Span, args: &[CallArg]) {
