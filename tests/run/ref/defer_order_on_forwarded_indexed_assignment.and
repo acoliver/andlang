@@ -1,0 +1,23 @@
+// spec: expr.block, expr.if, expr.index, expr.jump, expr.match, expr.order, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: early\nouter\n0\nrhs\nindex\ninner\nouter\n5\n
+fn check(stop: bool) -> usize {
+    defer { println("outer"); }
+    return match true {
+        true => {
+            var lengths: [usize; 2] = [0, 0]
+            if stop { println("early"); return 0; };
+            {
+                defer { println("inner"); }
+                lengths[{ println("index"); 1 }] = { println("rhs"); 5 }
+                return lengths[1];
+            };
+        },
+        false => 2,
+    }
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}
