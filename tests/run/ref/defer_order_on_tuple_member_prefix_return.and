@@ -1,0 +1,26 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: member\nouter\n30\nsuffix\nmember\nnext member\nindex\nlater\nouter\n31\n
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var first: [i64; 2] = [20, 21]
+    var views = [(other[..], other[..], 0); 2]
+    defer { println("outer"); }
+    views[{ println("index"); 1 }] = (first[..], {
+        defer { println("member"); }
+        if stop {
+            first = [30, 31];
+            return first[0];
+        };
+        defer { println("suffix"); }
+        data[..]
+    }, { println("next member"); 1 })
+    defer { println("later"); }
+    views[1].0[0] + views[1].1[0] + views[1].2
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

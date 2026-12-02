@@ -122,6 +122,7 @@ enum ResultPart<'b> {
     Plain(&'b Expr),
     Cleanup(&'b [Stmt]),
     Prefix(&'b [Stmt], &'b Expr),
+    ExitingPrefix(SequencePrefix<'b>, &'b Expr),
     Stable(LocalId, &'b Expr),
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
 }
@@ -135,7 +136,7 @@ impl ResultPart<'_> {
                 creation: source.unwrap_or(value).loc.span,
             }),
             Self::Stable(id, _) => Some(LiveUse::Local(*id)),
-            Self::Plain(_) | Self::Cleanup(_) | Self::Prefix(..) => None,
+            Self::Plain(_) | Self::Cleanup(_) | Self::Prefix(..) | Self::ExitingPrefix(..) => None,
         }
     }
 }
@@ -711,6 +712,7 @@ impl Analyzer<'_> {
             }
             ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
             ResultPart::Cleanup(stmts) => self.scan_result_and_cleanup(Vec::new(), [stmts], live),
+            ResultPart::ExitingPrefix(..) => unreachable!("exiting prefixes require a CFG"),
             ResultPart::Prefix(stmts, tail) => self.scan_statements(stmts, true, Some(tail), live),
         }
     }
@@ -856,47 +858,9 @@ impl Analyzer<'_> {
     fn cleanup_result<'b>(&self, value: Option<&'b Expr>) -> Option<Vec<ResultPart<'b>>> {
         let mut parts = Vec::new();
         if let Some(value) = value {
-            self.collect_result_parts(value, &mut parts)?;
+            self.collect_result_parts(value, &mut parts, None)?;
         }
         Some(parts)
-    }
-
-    fn collect_result_parts<'b>(&self, value: &'b Expr, parts: &mut Vec<ResultPart<'b>>) -> Option<()> {
-        if !self.scoped(value.ty)
-            || matches!(value.kind, ExprKind::Str(_) | ExprKind::FnRef(_))
-            || self.is_inline_static_projection(value)
-        {
-            parts.push(ResultPart::Plain(value));
-        } else if let Some(id) = self.retained_result_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_)))
-        {
-            parts.push(ResultPart::Stable(id, value));
-        } else if let Some((owner, place, value, source)) = self.direct_value_borrow(value) {
-            parts.push(ResultPart::Captured { owner, place, value, source });
-        } else {
-            // Constructors evaluate their members in written order.
-            match &value.kind {
-                ExprKind::Block(block) if falls_through(&block.stmts, None) => {
-                    let tail = block.tail.as_deref()?;
-                    if !block.stmts.is_empty() {
-                        parts.push(ResultPart::Prefix(&block.stmts, tail));
-                    }
-                    self.collect_result_parts(tail, parts)?;
-                    if defers(&block.stmts).next().is_some() {
-                        parts.push(ResultPart::Cleanup(&block.stmts));
-                    }
-                }
-                ExprKind::Tuple(values) | ExprKind::Array(values) => {
-                    values.iter().try_for_each(|v| self.collect_result_parts(v, parts))?;
-                }
-                ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
-                    fields.iter().try_for_each(|(_, v)| self.collect_result_parts(v, parts))?;
-                }
-                ExprKind::Repeat(operand, 0) => parts.push(ResultPart::Plain(operand)),
-                ExprKind::Repeat(operand, _) => self.collect_result_parts(operand, parts)?,
-                _ => return None,
-            }
-        }
-        Some(())
     }
 }
 

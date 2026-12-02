@@ -1,0 +1,20 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0601 at 16:18
+// no-other-diagnostics
+fn reset(mut data: [i64; 2]) -> i64 { data = [30, 31]; 1 }
+
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [(other[..], 0); 2]
+    defer { println("outer"); }
+    views[1] = ({
+        defer { println("member"); }
+        if stop { return 7; };
+        data[..]
+    }, reset(mut data))
+    views[1].0[0] + views[1].1
+}
+
+fn main() {}

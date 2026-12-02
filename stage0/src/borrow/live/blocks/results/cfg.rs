@@ -46,7 +46,12 @@ impl<'b> Cfg<'b> {
 
     fn capture_parts(&mut self, parts: Vec<ResultPart<'b>>, slot: usize, mut next: Node) -> Node {
         for (i, part) in parts.into_iter().enumerate().rev() {
-            next = self.node(Op::Capture(part, slot + i), [next]);
+            next = match part {
+                ResultPart::ExitingPrefix(prefix, tail) => {
+                    self.prefix_with_tail(prefix.stmts, prefix.exits, next, Some(tail))
+                }
+                part => self.node(Op::Capture(part, slot + i), [next]),
+            };
         }
         next
     }

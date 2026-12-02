@@ -143,6 +143,76 @@ fn exiting_input_witness<'b>(plan: &JumpResult<'b>) -> Option<&'b Expr> {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn collect_result_parts<'b>(
+        &self,
+        value: &'b Expr,
+        parts: &mut Vec<ResultPart<'b>>,
+        active: Option<&[&'b [Stmt]]>,
+    ) -> Option<()> {
+        if active.is_some()
+            && !normal(value)
+            && !matches!(
+                value.kind,
+                ExprKind::Block(_)
+                    | ExprKind::Tuple(_)
+                    | ExprKind::Array(_)
+                    | ExprKind::Struct(..)
+                    | ExprKind::Variant(..)
+                    | ExprKind::Repeat(_, 1..)
+            )
+        {
+            return None;
+        }
+        if (!self.scoped(value.ty) && (active.is_none() || normal(value)))
+            || matches!(value.kind, ExprKind::Str(_) | ExprKind::FnRef(_))
+            || self.is_inline_static_projection(value)
+        {
+            parts.push(ResultPart::Plain(value));
+        } else if let Some(id) = self.retained_result_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_)))
+        {
+            parts.push(ResultPart::Stable(id, value));
+        } else if let Some((owner, place, value, source)) = self.direct_value_borrow(value) {
+            parts.push(ResultPart::Captured { owner, place, value, source });
+        } else {
+            // Constructors evaluate their members in written order.
+            match &value.kind {
+                ExprKind::Block(block) => self.collect_member_block(block, parts, active)?,
+                ExprKind::Tuple(values) | ExprKind::Array(values) => {
+                    values.iter().try_for_each(|v| self.collect_result_parts(v, parts, active))?;
+                }
+                ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
+                    fields.iter().try_for_each(|(_, v)| self.collect_result_parts(v, parts, active))?;
+                }
+                ExprKind::Repeat(operand, 0) => parts.push(ResultPart::Plain(operand)),
+                ExprKind::Repeat(operand, _) => self.collect_result_parts(operand, parts, active)?,
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
+    fn collect_member_block<'b>(
+        &self,
+        block: &'b Block,
+        parts: &mut Vec<ResultPart<'b>>,
+        active: Option<&[&'b [Stmt]]>,
+    ) -> Option<()> {
+        let tail = block.tail.as_deref()?;
+        let prefix = block.stmts.as_slice();
+        if !falls_through(prefix, None) {
+            let exits = self.statement_exits(prefix, active?)?;
+            parts.push(ResultPart::ExitingPrefix(SequencePrefix { stmts: prefix, exits }, tail));
+        } else if !prefix.is_empty() {
+            parts.push(ResultPart::Prefix(prefix, tail));
+        }
+        let scopes = active.map(|active| active.iter().copied().chain([prefix]).collect::<Vec<_>>());
+        self.collect_result_parts(tail, parts, scopes.as_deref())?;
+        if defers(prefix).next().is_some() {
+            parts.push(ResultPart::Cleanup(prefix));
+        }
+        Some(())
+    }
+
     pub(super) fn is_inline_static_projection(&self, mut value: &Expr) -> bool {
         loop {
             value = match &value.kind {
@@ -287,20 +357,9 @@ impl Analyzer<'_> {
             Stmt::CompoundAssign(place, _, value, loc) => (place, value, loc.span),
             _ => return None,
         };
-        let view_rhs = matches!(
-            value.ty,
-            Ty::Str | Ty::Slice(_) | Ty::Ref(_) | Ty::Tuple(_) | Ty::Struct(_) | Ty::Array(_) | Ty::Enum(_)
-        ) && self.p.is_copy(value.ty)
-            && matches!(stmt, Stmt::Assign(..));
-        let local_view_store = view_rhs
-            && matches!(place.root, Root::Local(id) if self.f.locals[id].kind == LocalKind::Var && !self.alias[id]);
-        let inline_alias_store = view_rhs
-            && self.inline_alias_root(place).is_some_and(|id| {
-                self.f.locals[id].kind == LocalKind::Ref(true) && self.alias_storage[id].is_some()
-            });
         // Inline fields have no target expressions between RHS cleanup and the store.
         let immediate_store = place.path.iter().all(|proj| matches!(proj, Proj::Field(_)));
-        if self.scoped(value.ty) && !(local_view_store || inline_alias_store) {
+        if self.scoped(value.ty) && !self.supports_retained_store(stmt, place, value.ty) {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
@@ -315,6 +374,15 @@ impl Analyzer<'_> {
                 AssignmentValue::Result(JumpResult::Parts(parts))
             };
             (plan, Some(value))
+        } else if !normal(value)
+            && matches!(
+                value.kind,
+                ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::Struct(..) | ExprKind::Variant(..)
+            )
+        {
+            let mut parts = Vec::new();
+            self.collect_result_parts(value, &mut parts, Some(&scopes))?;
+            (AssignmentValue::Retained(parts, CapturePrefix::None), None)
         } else if self.scoped(value.ty) && !immediate_store {
             if let ExprKind::Match { scrutinee, arms, .. } = &value.kind {
                 let arms = self.retained_match_assignment(scrutinee, arms, place, span, &scopes)?;
@@ -355,6 +423,21 @@ impl Analyzer<'_> {
                 reaches_store,
             })),
         })
+    }
+
+    fn supports_retained_store(&self, stmt: &Stmt, place: &Place, ty: Ty) -> bool {
+        let view_rhs = matches!(
+            ty,
+            Ty::Str | Ty::Slice(_) | Ty::Ref(_) | Ty::Tuple(_) | Ty::Struct(_) | Ty::Array(_) | Ty::Enum(_)
+        ) && self.p.is_copy(ty)
+            && matches!(stmt, Stmt::Assign(..));
+        let local_view_store = view_rhs
+            && matches!(place.root, Root::Local(id) if self.f.locals[id].kind == LocalKind::Var && !self.alias[id]);
+        local_view_store
+            || view_rhs
+                && self.inline_alias_root(place).is_some_and(|id| {
+                    self.f.locals[id].kind == LocalKind::Ref(true) && self.alias_storage[id].is_some()
+                })
     }
 
     fn forwardable_result<'b>(&self, value: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
