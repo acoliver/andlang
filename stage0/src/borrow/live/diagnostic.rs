@@ -60,9 +60,17 @@ impl Analyzer<'_> {
     }
 
     fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
-        let owner = self.whole_owner(p)?;
-        live.iter()
-            .find_map(|&use_| self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned())))
+        if let Some(owner) = self.whole_owner(p) {
+            return live.iter().find_map(|&use_| {
+                self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
+            });
+        }
+        let owner = self.storage_root(p, false).filter(|&id| !self.alias[id])?;
+        live.iter().find_map(|&use_| {
+            let LiveUse::CleanupResult { slot, owner: captured, .. } = use_ else { return None };
+            (captured == owner && self.inline_capture_places.get(&slot)?.overlaps(p))
+                .then(|| (owner, use_, "the outgoing result".into()))
+        })
     }
 
     fn report_live_conflict(

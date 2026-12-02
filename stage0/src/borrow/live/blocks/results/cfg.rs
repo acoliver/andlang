@@ -745,6 +745,15 @@ impl Analyzer<'_> {
         }
         let saved = self.capture_slots;
         self.capture_slots = cfg.next_capture;
+        // A consumer is visited before its capture in the backward scan.
+        // Register exact inline places up front, including for nested scans.
+        for (op, _) in &cfg.nodes {
+            if let Op::Capture(ResultPart::Captured { place, owner, .. }, slot) = op {
+                if self.storage_root(place, false) == Some(*owner) {
+                    self.inline_capture_places.insert(*slot, place.as_ref().clone());
+                }
+            }
+        }
         let mut facts: Vec<LiveSet> = Vec::with_capacity(cfg.nodes.len());
         // Every edge points to a previously emitted node. One backward
         // topological traversal therefore suffices, including at joins.
@@ -756,6 +765,7 @@ impl Analyzer<'_> {
             }
             facts.push(input);
         }
+        self.inline_capture_places.split_off(&saved);
         self.capture_slots = saved;
         if !self.reported {
             *live = std::mem::take(&mut facts[entry]);

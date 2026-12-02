@@ -1,0 +1,29 @@
+// spec: own.excl, items.struct, expr.block, expr.call, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice
+// since: v0.07
+// stdout: arg\n30\narg\ncall\n10\narg\ncall\n0\n
+struct Data { left: [i64; 2], right: [i64; 2] }
+
+fn reset(mut data: [i64; 2]) -> i64 { data = [30, 31]; 0 }
+fn read(view: [i64], tag: i64) -> i64 {
+    println("call")
+    view[0] + tag
+}
+
+fn check(choose: bool, stop: bool) -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const other: [i64; 2] = [0, 1]
+    read(if choose { data.left[..] } else { other[..] }, {
+        defer { println("arg"); }
+        if stop {
+            data.left = [30, 31];
+            return data.left[0];
+        };
+        reset(mut data.right)
+    })
+}
+
+fn main() {
+    println("{check(true, true)}")
+    println("{check(true, false)}")
+    println("{check(false, false)}")
+}

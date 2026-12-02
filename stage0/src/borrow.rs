@@ -24,7 +24,7 @@ use crate::ir::{
 };
 use crate::source::Span;
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod live;
 
@@ -59,6 +59,7 @@ pub fn check(p: &Program) -> Diagnostics {
             live_loops: Vec::new(),
             prepared_split: Vec::new(),
             capture_slots: 0,
+            inline_capture_places: BTreeMap::new(),
             aggregate_limit: Cell::new(None),
             pending_view_uses: Vec::new(),
             binding_captures: vec![None; f.locals.len()],
@@ -111,6 +112,7 @@ struct Analyzer<'a> {
     live_loops: Vec<live::LoopTargets>,
     prepared_split: Vec<(crate::ir::LoopId, Origins)>,
     capture_slots: usize,
+    inline_capture_places: BTreeMap<usize, Place>,
     aggregate_limit: Cell<Option<Span>>,
     pending_view_uses: Vec<(LocalId, Span)>,
     binding_captures: Vec<Option<(LocalId, Span)>>,
