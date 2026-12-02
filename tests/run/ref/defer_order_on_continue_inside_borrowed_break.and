@@ -1,0 +1,24 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.loop, stmt.defer
+// since: v0.07
+// stdout: continue\noperand hello!\niteration 1\ncapture hello!\niteration 2\nhello!\n
+fn main() {
+    var text = String.from("hello")
+    var iteration: i32 = 0
+    const result = loop {
+        iteration = iteration + 1
+        defer { println("iteration {iteration}"); }
+        break {
+            if iteration == 1 {
+                defer {
+                    text.push_str("!");
+                    println("operand {text}");
+                }
+                println("continue")
+                continue;
+            };
+            println("capture {text}")
+            text.as_str()
+        };
+    }
+    println(result)
+}
