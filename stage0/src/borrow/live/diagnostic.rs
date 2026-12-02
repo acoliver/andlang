@@ -81,9 +81,18 @@ impl Analyzer<'_> {
                 self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
             });
         }
-        let owner = self.owned_storage_root(p)?;
+        let target = if self.owned_storage_root(p).is_some() {
+            Cow::Borrowed(p)
+        } else {
+            Cow::Owned(self.owned_alias_place(p)?)
+        };
+        let owner = self.owned_storage_root(&target)?;
+        let through_alias = matches!(target, Cow::Owned(_));
         live.iter().find_map(|&use_| {
             let place = match use_ {
+                // Alias-to-alias checks need reborrow relationships to avoid
+                // treating a parent alias as a competing loan.
+                LiveUse::Local(id) if through_alias => self.binding_places[id].as_ref()?,
                 LiveUse::Local(id) => self.alias_places[id].as_ref().or(self.binding_places[id].as_ref())?,
                 LiveUse::Argument { slot, owner: captured, .. }
                 | LiveUse::CleanupResult { slot, owner: captured, .. }
@@ -98,7 +107,7 @@ impl Analyzer<'_> {
                 }
                 _ => return None,
             };
-            if !place.overlaps(p) {
+            if !place.overlaps(&target) {
                 return None;
             }
             self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
