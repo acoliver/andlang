@@ -219,7 +219,9 @@ impl Analyzer<'_> {
             })));
         }
         let ExprKind::Block(block) = &guard.kind else { return None };
-        let mut plan = self.forwarded_result(block, scopes)?;
+        // Even without active defers, a jump from the guard can skip later
+        // registrations in the enclosing block.
+        let mut plan = self.forwarded_result_plan(block, scopes, false)?;
         // Guard completion unwinds only its own scopes. The exit plans
         // retain the enclosing defers for jumps out of the guard.
         let full_scope_count = plan.scopes.len();
