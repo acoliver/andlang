@@ -1,0 +1,34 @@
+// spec: own.excl, expr.if, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: hello!\nbranch\nhello!\nbranch\nhello\nhello!\nhello!\n
+fn check(early: bool, leave: bool, skip: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer {
+        text.push_str("!")
+        println(text);
+    }
+    match early {
+        true | false => if early {
+            return
+        } else {
+            if skip { return }
+            defer { println("branch"); }
+            {
+                if leave {
+                    return
+                } else {
+                    ()
+                }
+            }
+        },
+    };
+    println(view)
+}
+
+fn main() {
+    check(true, false, false)
+    check(false, true, false)
+    check(false, false, false)
+    check(false, false, true)
+}

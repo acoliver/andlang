@@ -401,9 +401,13 @@ impl Analyzer<'_> {
         if scoped && !exit.returns_arm {
             return None;
         }
-        let exiting_match_tail = exit.returns_arm
-            && tail.is_some_and(|tail| matches!(tail.kind, ExprKind::Match { .. }) && !normal(tail));
-        if exiting_match_tail
+        let exiting_structured_tail = exit.returns_arm
+            && tail.is_some_and(|tail| {
+                !normal(tail)
+                    && (matches!(tail.kind, ExprKind::Match { .. })
+                        || (matches!(tail.kind, ExprKind::Block(_)) && !falls_through(&block.stmts, None)))
+            });
+        if exiting_structured_tail
             || (scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_) | ExprKind::Match { .. })))
         {
             if let Some(plan) = self.forwarded_result(block, &scopes) {
