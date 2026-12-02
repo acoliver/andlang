@@ -1,0 +1,49 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.array, types.string
+// since: v0.07
+// expect-error: E0603 at 17:20
+// no-other-diagnostics
+fn check(rhs_exit: bool, first_exit: bool, second_exit: bool) {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    outer: loop {
+        defer { println("outer {text}"); }
+        var values = [["z", "z"], ["z", "z"]]
+        values[{
+            defer { println("first index"); }
+            if first_exit { break outer; };
+            0
+        }][{
+            defer { println("second index {text}"); }
+            text = String.from("indexed");
+            if second_exit { break outer; };
+            0
+        }] = {
+            defer { println("source"); }
+            {
+                {
+                    match true {
+                        true => {
+                            defer { println("nested block"); }
+                            local: for i in ({
+                                defer { println("bound"); }
+                                if rhs_exit { break outer; };
+                                0
+                            })..2 {
+                                defer { println("local {i}"); }
+                                break local;
+                            }
+                            defer { println("late {saved}"); }
+                            saved
+                        },
+                        false => "b",
+                    }
+                }
+            }
+        };
+        println(values[0][0])
+        break;
+    }
+    println("done {text}")
+}
+
+fn main() {}
