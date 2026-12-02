@@ -66,6 +66,7 @@ pub fn check(p: &Program) -> Diagnostics {
             pending_view_uses: Vec::new(),
             binding_captures: vec![None; f.locals.len()],
             binding_places: vec![Vec::new(); f.locals.len()],
+            direct_mut_ref_places: vec![None; f.locals.len()],
         };
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
@@ -124,6 +125,8 @@ struct Analyzer<'a> {
     pending_view_uses: Vec<(LocalId, Span)>,
     binding_captures: Vec<Option<(LocalId, Span)>>,
     binding_places: Vec<Vec<Place>>,
+    /// Definite targets, not the possibly incomplete set of backing places.
+    direct_mut_ref_places: Vec<Option<Place>>,
 }
 
 impl Analyzer<'_> {

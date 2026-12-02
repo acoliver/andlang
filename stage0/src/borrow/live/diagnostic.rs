@@ -12,6 +12,10 @@ impl Analyzer<'_> {
         let mut places = Vec::new();
         self.collect_initializer_places(value, &mut places);
         self.binding_places[id] = places;
+        self.direct_mut_ref_places[id] = match &value.kind {
+            ExprKind::AddrOf(place, true) if self.owned_storage_root(place).is_some() => Some(place.clone()),
+            _ => None,
+        };
     }
 
     // Each recorded place is a possible backing store. An unresolved arm
@@ -123,6 +127,16 @@ impl Analyzer<'_> {
             .then_some(self.binding_captures[source])?
     }
 
+    fn direct_mut_ref_destination(&self, place: &Place) -> Option<Place> {
+        let (Root::Local(id), [Proj::Deref, rest @ ..]) = (place.root, place.path.as_slice()) else {
+            return None;
+        };
+        self.stable_ref_projection(place)?;
+        let mut target = self.direct_mut_ref_places[id].clone()?;
+        target.path.extend(rest.iter().cloned());
+        Some(target)
+    }
+
     fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
         if let Some(owner) = self.whole_owner(p) {
             return live.iter().find_map(|&use_| {
@@ -132,7 +146,7 @@ impl Analyzer<'_> {
         let target = if self.owned_storage_root(p).is_some() {
             Cow::Borrowed(p)
         } else {
-            Cow::Owned(self.owned_alias_place(p)?)
+            Cow::Owned(self.owned_alias_place(p).or_else(|| self.direct_mut_ref_destination(p))?)
         };
         let owner = self.owned_storage_root(&target)?;
         let destination_alias = match (p.root, &target) {
@@ -141,6 +155,8 @@ impl Analyzer<'_> {
         };
         live.iter().find_map(|&use_| {
             let overlaps = match use_ {
+                // A resolved destination uses its own mutable reference loan.
+                LiveUse::Local(id) if destination_alias == Some(id) => false,
                 LiveUse::Local(id) => {
                     // The write is authorized by the destination and its parents, not its children.
                     let mut chain = std::iter::successors(destination_alias, |&id| self.alias_parents[id]);
