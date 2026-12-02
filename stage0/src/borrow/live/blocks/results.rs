@@ -84,6 +84,8 @@ impl Analyzer<'_> {
     fn localize_statement_arm_result(result: &mut JumpResult<'_>, inherited: Option<usize>) -> bool {
         match result {
             JumpResult::Parts(_) | JumpResult::Exit(_) => true,
+            // A directly nested match adds no cleanup scope of its own.
+            JumpResult::Match { .. } => Self::localize_statement_match_fallthrough(result, inherited),
             JumpResult::Forwarded(plan) => {
                 let Some(inherited) = inherited else { return false };
                 // Nested arm plans were built with the full, untrimmed scope list.
