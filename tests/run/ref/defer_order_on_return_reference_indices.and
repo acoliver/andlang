@@ -1,0 +1,25 @@
+// spec: expr.block, expr.index, expr.jump, expr.order, stmt.defer, stmt.ref
+// since: v0.07
+// stdout: first 5\nsecond\noperand hello!\nouter hello!\n21\n
+fn check() -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    defer { println("outer {text}"); }
+    return {
+        defer {
+            text.push_str("!");
+            println("operand {text}");
+        }
+        ref item = items[{
+            const length = view.len()
+            println("first {length}")
+            length % 2
+        }][{ println("second"); 1 }]
+        item
+    };
+}
+
+fn main() {
+    println("{check()}")
+}
