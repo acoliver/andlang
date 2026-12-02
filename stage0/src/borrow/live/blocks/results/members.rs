@@ -102,9 +102,16 @@ impl Analyzer<'_> {
             if matches!(transfer, MatchArmTransfer::GuardExit(_)) {
                 continue;
             }
-            let MatchArmTransfer::Body { result, guard_plan: GuardPlan::Plain } = transfer else {
+            let MatchArmTransfer::Body { result, guard_plan } = transfer else {
                 return None;
             };
+            // A block guard's outer scopes are already trimmed. Structured
+            // tails may still carry enclosing scopes and need separate localization.
+            if let GuardPlan::Block { plan, .. } = guard_plan {
+                if !matches!(*plan.result, JumpResult::Parts(_) | JumpResult::Exit(_)) {
+                    return None;
+                }
+            }
             if !matches!(result, JumpResult::Exit(_)) {
                 let mut parts = Vec::new();
                 self.collect_result_parts(&arm.body, &mut parts, Some(scopes))?;
