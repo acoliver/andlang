@@ -1,0 +1,22 @@
+// spec: expr.block, expr.if, expr.index, expr.jump, expr.loop, expr.order, stmt.defer, stmt.ref
+// since: v0.07
+// stdout: first 1\nsecond 1\noperand 1\niteration 1\nfirst 2\nsecond 2\nafter binding\noperand 2\niteration 2\n21\n
+fn main() {
+    var count: usize = 0
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    const result = loop {
+        count = count + 1
+        defer { println("iteration {count}"); }
+        break {
+            defer { println("operand {count}"); }
+            ref item = items[{ println("first {count}"); 1 }][{
+                println("second {count}")
+                if count == 1 { continue; };
+                1
+            }]
+            println("after binding")
+            item
+        };
+    }
+    println("{result}")
+}
