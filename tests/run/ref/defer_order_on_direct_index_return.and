@@ -1,0 +1,14 @@
+// spec: expr.block, expr.index, expr.jump, stmt.defer, stmt.ref
+// since: v0.07
+// stdout: operand\nouter\n7\n
+fn check() -> usize {
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    defer { println("outer"); }
+    ref item = items[return { println("operand"); 7 }][{ println("unreachable index"); 0 }]
+    defer { println("unreachable cleanup"); }
+    return item;
+}
+
+fn main() {
+    println("{check()}")
+}

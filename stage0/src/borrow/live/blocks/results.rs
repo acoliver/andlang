@@ -82,6 +82,8 @@ impl Analyzer<'_> {
             .map(|index| {
                 let result = if normal(index) {
                     None
+                } else if cleanup_jump(index).is_some() {
+                    Some(JumpResult::Exit(Box::new(self.terminal_jump(index, &scopes, scopes.len())?)))
                 } else {
                     Some(self.structured_statement_result(index, &scopes)?)
                 };
