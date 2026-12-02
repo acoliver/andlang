@@ -1,0 +1,21 @@
+// spec: own.excl, items.struct, expr.call, expr.index, expr.order, stmt.assign, types.array, types.slice
+// since: v0.07
+// stdout: later\ncall\n10 30\n
+struct Data { left: [i64; 2], right: [i64; 2] }
+
+fn reset(mut data: [i64; 2]) -> i64 {
+    println("later")
+    data = [30, 31];
+    0
+}
+
+fn read(view: [i64], tag: i64) -> i64 {
+    println("call")
+    view[0] + tag
+}
+
+fn main() {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const result = read(data.left[..], reset(mut data.right))
+    println("{result} {data.right[0]}")
+}

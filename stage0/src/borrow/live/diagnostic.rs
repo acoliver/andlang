@@ -67,9 +67,16 @@ impl Analyzer<'_> {
         }
         let owner = self.owned_storage_root(p)?;
         live.iter().find_map(|&use_| {
-            let LiveUse::CleanupResult { slot, owner: captured, .. } = use_ else { return None };
-            (captured == owner && self.owned_capture_places.get(&slot)?.overlaps(p))
-                .then(|| (owner, use_, "the outgoing result".into()))
+            let (slot, captured) = match use_ {
+                LiveUse::Argument { slot, owner, .. } | LiveUse::CleanupResult { slot, owner, .. } => {
+                    (slot, owner)
+                }
+                _ => return None,
+            };
+            if captured != owner || !self.owned_capture_places.get(&slot)?.overlaps(p) {
+                return None;
+            }
+            self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
         })
     }
 

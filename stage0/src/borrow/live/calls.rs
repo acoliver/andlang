@@ -47,10 +47,14 @@ impl Analyzer<'_> {
             creation: source.unwrap_or(value).loc.span,
             later_use,
         };
-        live.extend(args.iter().enumerate().filter_map(|(i, arg)| {
-            self.direct_argument_borrow(arg)
-                .map(|(owner, _, value, source)| captured(i, owner, value, source))
-        }));
+        for (i, arg) in args.iter().enumerate() {
+            if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
+                if self.owned_storage_root(&place) == Some(owner) {
+                    self.owned_capture_places.insert(start + i, place.into_owned());
+                }
+                live.insert(captured(i, owner, value, source));
+            }
+        }
         for (i, arg) in args.iter().enumerate().rev() {
             if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
                 self.scan_captured_value(captured(i, owner, value, source), &place, value, source, live);
@@ -70,6 +74,7 @@ impl Analyzer<'_> {
                 CallArg::MutView(view, place, _) => self.scan_inline_view(view, place, live),
             }
         }
+        self.owned_capture_places.split_off(&start);
         self.capture_slots = start;
         self.pending_view_uses.truncate(use_depth);
     }
