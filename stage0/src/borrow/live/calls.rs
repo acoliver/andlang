@@ -30,17 +30,17 @@ impl Analyzer<'_> {
         self.check_live_mut_args(call, live);
         // The argument retains the borrows of the scoped value, whether
         // it is borrowed, copied, or moved.
-        let referenced_slices: Vec<_> = args
+        let referenced_views: Vec<_> = args
             .iter()
             .map(|arg| match arg {
                 CallArg::Borrow(value) | CallArg::Take(value) => {
-                    self.referenced_array_slice_backing(value).map(|(owner, place)| (owner, place, value))
+                    self.referenced_argument_backing(value).map(|(owner, place)| (owner, place, value))
                 }
                 _ => None,
             })
             .collect();
-        live.extend(args.iter().zip(&referenced_slices).filter_map(|(arg, slice)| {
-            if slice.is_some() {
+        live.extend(args.iter().zip(&referenced_views).filter_map(|(arg, view)| {
+            if view.is_some() {
                 None
             } else {
                 self.retained_view_arg(arg).map(LiveUse::Local)
@@ -62,8 +62,8 @@ impl Analyzer<'_> {
             creation: source.unwrap_or(value).loc.span,
             later_use,
         };
-        for (i, (arg, slice)) in args.iter().zip(&referenced_slices).enumerate() {
-            if let Some((owner, place, value)) = slice {
+        for (i, (arg, view)) in args.iter().zip(&referenced_views).enumerate() {
+            if let Some((owner, place, value)) = view {
                 self.owned_capture_places.insert(start + i, place.clone());
                 live.insert(captured(i, *owner, value, None));
             } else if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
@@ -73,9 +73,9 @@ impl Analyzer<'_> {
                 live.insert(captured(i, owner, value, source));
             }
         }
-        for (i, (arg, slice)) in args.iter().zip(referenced_slices).enumerate().rev() {
-            if let Some((owner, _, value)) = slice {
-                // Only forming the slice uses the broader reference.
+        for (i, (arg, view)) in args.iter().zip(referenced_views).enumerate().rev() {
+            if let Some((owner, _, value)) = view {
+                // Only forming the view uses the broader reference.
                 live.remove(&captured(i, owner, value, None));
                 self.scan_live_result(value, live);
                 continue;
@@ -101,6 +101,20 @@ impl Analyzer<'_> {
         self.owned_capture_places.split_off(&start);
         self.capture_slots = start;
         self.pending_view_uses.truncate(use_depth);
+    }
+
+    fn referenced_argument_backing(&self, value: &Expr) -> Option<(LocalId, Place)> {
+        if let ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args) = &value.kind {
+            let [CallArg::Borrow(base)] = args.as_slice() else { return None };
+            let place = place_of(base)?;
+            if !matches!(place.path.as_slice(), [Proj::Deref, _, ..]) {
+                return None;
+            }
+            let place = self.direct_ref_target(&place)?;
+            Some((self.owned_storage_root(&place)?, place))
+        } else {
+            self.referenced_array_slice_backing(value)
+        }
     }
 
     fn record_pending_call_uses(&mut self, span: Span, args: &[CallArg]) {
