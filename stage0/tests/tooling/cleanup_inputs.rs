@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_break_operand_across_inert_cleanup_scopes() {
+    let path = "tests/compile_fail/own/live_view_direct_cleanup_break_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let operand = format!(r#""later_use":{{"path":"{path}","start":429,"end":439,"line":15,"column":23}}"#);
+    assert!(text.contains(&operand), "{text}");
+}
+
+#[test]
 fn json_locates_first_input_across_direct_cleanup_scopes() {
     let path = "tests/compile_fail/own/live_view_direct_cleanup_entry_input.and";
     let out = cli(&["check", "--format=json", path]);
