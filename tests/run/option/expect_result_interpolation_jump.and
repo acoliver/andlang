@@ -1,0 +1,21 @@
+// spec: types.result, expr.call, expr.jump, lex.literal.interp
+// since: v0.07
+// stdout: receiver\nplain 8\nreceiver\nformatted 3\nreceiver\nformatted 9\n
+fn receiver(value: Result[i32, i32]) -> Result[i32, i32] {
+    println("receiver")
+    value
+}
+
+fn plain(value: Result[i32, i32]) -> i32 {
+    receiver(value).expect("missing { { if true { return 8 }; 0 }}")
+}
+
+fn formatted(value: Result[i32, i32]) -> i32 {
+    receiver(value).expect("missing { { if true { return 9 }; 0 }:02}")
+}
+
+fn main() {
+    println("plain {plain(Ok(3))}")
+    println("formatted {formatted(Ok(3))}")
+    println("formatted {formatted(Err(7))}")
+}
