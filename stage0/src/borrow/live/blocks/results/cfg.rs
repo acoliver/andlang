@@ -64,10 +64,6 @@ impl<'b> Cfg<'b> {
         }
     }
 
-    fn prefix(&mut self, stmts: &'b [Stmt], exits: Vec<StatementExit<'b>>, next: Node) -> Node {
-        self.prefix_with_tail(stmts, exits, next, None)
-    }
-
     fn prefix_with_tail(
         &mut self,
         stmts: &'b [Stmt],
@@ -176,8 +172,10 @@ impl<'b> Cfg<'b> {
         let arms = [terminal.then_arm, terminal.else_arm];
         let entry = self.conditional_result(&exit, terminal.cond, arms, &scopes, dest);
         let mut entry = self.prefix_with_tail(prefix, exits, entry, Some(terminal.cond));
+        let mut input = first_entry_input(prefix.iter(), || Some(terminal.cond));
         for wrapper in wrappers.into_iter().rev() {
-            entry = self.prefix(wrapper.stmts, wrapper.exits, entry);
+            entry = self.prefix_with_tail(wrapper.stmts, wrapper.exits, entry, input);
+            input = first_entry_input(wrapper.stmts.iter(), || input);
         }
         entry
     }

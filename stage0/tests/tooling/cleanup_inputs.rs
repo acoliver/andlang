@@ -3,6 +3,21 @@
 use super::cli;
 
 #[test]
+fn json_locates_first_input_across_borrowed_sequence_wrappers() {
+    let path = "tests/compile_fail/own/live_view_across_borrowed_sequence_wrappers.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let initializer =
+        format!(r#""later_use":{{"path":"{path}","start":356,"end":366,"line":13,"column":28}}"#);
+    assert!(lines[0].contains(&initializer), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+}
+
+#[test]
 fn json_locates_first_input_across_jump_sequence_wrappers() {
     let path = "tests/compile_fail/own/live_view_across_jump_sequence_wrappers.and";
     let out = cli(&["check", "--format=json", path]);
