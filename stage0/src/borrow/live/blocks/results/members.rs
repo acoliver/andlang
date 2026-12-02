@@ -342,9 +342,25 @@ impl Analyzer<'_> {
 
     fn terminal_member<'b>(&self, member: &Member<'b>, scopes: &[&'b [Stmt]]) -> Option<ResultPart<'b>> {
         let Member::Expr(expr) = *member else { return None };
+        if let ExprKind::Match { scrutinee, arms, .. } = &expr.kind {
+            if normal(expr) {
+                return None;
+            }
+            let plan = self.match_jump_result(scrutinee, arms, scopes)?;
+            let JumpResult::Match { arms, .. } = &plan else { return None };
+            return arms
+                .iter()
+                .all(|arm| match &arm.transfer {
+                    MatchArmTransfer::GuardExit(_) => true,
+                    MatchArmTransfer::Body { result, .. } => matches!(result, JumpResult::Exit(_)),
+                })
+                .then(|| ResultPart::Discard(Box::new(plan)));
+        }
         let jump = match &expr.kind {
             ExprKind::Block(block) => self.jump_arm(block, scopes),
-            _ if cleanup_jump(expr).is_some() => self.terminal_jump(expr, scopes, scopes.len()),
+            _ if cleanup_jump(expr).is_some() || (matches!(expr.kind, ExprKind::If(..)) && !normal(expr)) => {
+                self.terminal_jump(expr, scopes, scopes.len())
+            }
             _ => None,
         }?;
         // The jump uses its destination's loans, not the unfinished aggregate.

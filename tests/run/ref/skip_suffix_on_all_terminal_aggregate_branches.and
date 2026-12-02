@@ -1,0 +1,41 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.match, expr.index, expr.interp, expr.jump, expr.loop, stmt.assign, types.string, types.tuple
+// since: v0.07
+// stdout: hello\nhello\n
+struct Data { text: String }
+fn conditional() {
+    var data = Data { text: String.from("hello") }
+    const source: ref Data = data
+    const choose = true
+    loop {
+        const pair = (if choose { break; } else { break; },
+            if choose { source.text.as_str()[1..] } else { "fallback" }, {
+                data.text = String.from("unreachable");
+                0
+            })
+        println("{pair.1}")
+    }
+    println("{data.text}")
+}
+
+fn matching() {
+    var data = Data { text: String.from("hello") }
+    const source: ref Data = data
+    const choose = true
+    loop {
+        const pair = (match choose { true => { break; }, false => { break; } },
+            if choose { source.text.as_str()[1..] } else { "fallback" }, {
+                data.text = String.from("unreachable");
+                0
+            })
+        println("{pair.1}")
+    }
+    println("{data.text}")
+}
+
+fn main() {
+
+    conditional()
+
+    matching()
+
+}
