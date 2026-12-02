@@ -1,0 +1,26 @@
+// spec: own.excl, expr.block, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: return\nhello!\nhello\n
+fn check(stop: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    {
+        match stop {
+            true => {
+                defer {
+                    text.push_str("!");
+                    println(text);
+                }
+                println("return")
+                return
+            },
+            false => (),
+        }
+    };
+    println(view)
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
