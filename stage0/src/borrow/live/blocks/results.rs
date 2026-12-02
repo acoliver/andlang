@@ -244,7 +244,7 @@ impl Analyzer<'_> {
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
         let split_rhs = !immediate_store
             && self.scoped(value.ty)
-            && matches!(value.kind, ExprKind::If(..) | ExprKind::Match { .. });
+            && matches!(value.kind, ExprKind::Block(_) | ExprKind::If(..) | ExprKind::Match { .. });
         let (plan, input) = if normal(value) && !split_rhs {
             let parts = self.cleanup_result(Some(value))?;
             let plan = if self.scoped(value.ty) {
