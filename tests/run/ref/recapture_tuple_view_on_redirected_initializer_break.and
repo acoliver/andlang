@@ -1,0 +1,28 @@
+// spec: own.excl, expr.block, expr.call, expr.index, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.array, types.string, types.tuple
+// since: v0.07
+// stdout: index hello!\nhello! 8\nindex hello\nhello 2\n
+
+fn check(redirect: bool) {
+    var text = String.from("hello")
+    var slots = [0]
+    const result = outer: loop {
+        slots[{
+            defer { println("index {text}"); }
+            loop {
+                const unused = break outer (text.as_str(), match redirect {
+                    true => {
+                        text.push_str("!")
+                        break outer (text.as_str(), 8);
+                    },
+                    false => 2,
+                });
+            }
+        }] = 1;
+    }
+    println("{result.0} {result.1}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
