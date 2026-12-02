@@ -29,7 +29,7 @@ impl Analyzer<'_> {
             }
         } else if !matches!(value.ty, Ty::Str | Ty::Slice(_))
             && !matches!(value.ty, Ty::Ref(id)
-                if matches!(self.p.refs[id as usize], (target, false) if !self.scoped(target)))
+                if !self.scoped(self.p.refs[id as usize].0))
         {
             return;
         }
