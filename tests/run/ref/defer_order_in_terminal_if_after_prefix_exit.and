@@ -1,0 +1,29 @@
+// spec: own.excl, expr.block, expr.if, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: stop\nearly\nouter\nnested\nbranch\nouter\nfallthrough\nbranch\nouter\n
+fn check(choose: bool, early: bool, stop: bool) {
+    if stop {
+        println("stop")
+        return
+    };
+    defer { println("outer"); }
+    if early {
+        println("early")
+        return
+    } else {
+        defer { println("branch"); }
+        {
+            match choose {
+                false => { println("nested"); return },
+                true => println("fallthrough"),
+            }
+        }
+    };
+}
+
+fn main() {
+    check(true, false, true)
+    check(true, true, false)
+    check(false, false, false)
+    check(true, false, false)
+}
