@@ -36,7 +36,13 @@ pub(super) struct AssignmentExit<'b> {
 enum AssignmentValue<'b> {
     Result(JumpResult<'b>),
     Match(&'b Expr, Vec<AssignmentMatchArm<'b>>),
-    Retained(Vec<ResultPart<'b>>, Option<Box<AssignmentBranch<'b>>>),
+    Retained(Vec<ResultPart<'b>>, CapturePrefix<'b>),
+}
+
+enum CapturePrefix<'b> {
+    None,
+    Conditional(Box<AssignmentBranch<'b>>),
+    Forwarded { scopes: Vec<&'b [Stmt]>, prefixes: Vec<SequencePrefix<'b>>, tail: Option<&'b Expr> },
 }
 
 struct AssignmentMatchArm<'b> {
@@ -55,6 +61,20 @@ struct AssignmentBranch<'b> {
     jump: JumpArm<'b>,
     then_yields: bool,
     block: &'b Block,
+}
+
+fn retained_arm_capture(result: JumpResult<'_>) -> Option<(Vec<ResultPart<'_>>, CapturePrefix<'_>)> {
+    match result {
+        JumpResult::Parts(parts) => Some((parts, CapturePrefix::None)),
+        JumpResult::Forwarded(plan) => {
+            let ForwardedResult { mut scopes, prefixes, result, tail } = plan;
+            let JumpResult::Parts(parts) = *result else { return None };
+            // Only the arm-local scopes unwind before the target.
+            let scopes = scopes.split_off(scopes.len() - prefixes.len());
+            Some((parts, CapturePrefix::Forwarded { scopes, prefixes, tail }))
+        }
+        _ => None,
+    }
 }
 
 fn input_completes(input: &Expr) -> bool {
@@ -173,7 +193,7 @@ impl Analyzer<'_> {
         let (plan, input) = if ordinary_rhs {
             let parts = self.cleanup_result(Some(value))?;
             let plan = if self.scoped(value.ty) {
-                AssignmentValue::Retained(parts, None)
+                AssignmentValue::Retained(parts, CapturePrefix::None)
             } else {
                 AssignmentValue::Result(JumpResult::Parts(parts))
             };
@@ -242,20 +262,18 @@ impl Analyzer<'_> {
                 };
                 let transfer = match result {
                     JumpResult::Exit(jump) => AssignmentMatchTransfer::Exit(jump),
-                    JumpResult::Parts(parts) => {
-                        // Keeping separate target plans prevents an arm's borrow from
-                        // flowing backwards through the other arms' evaluations.
+                    result => {
+                        let (parts, prefix) = retained_arm_capture(result)?;
                         let indices = self.plan_index_inputs(place, scopes)?;
                         let reaches_store = indices.iter().all(|(index, _)| input_completes(index));
                         AssignmentMatchTransfer::Store(AssignmentExit {
                             place,
                             span,
-                            value: AssignmentValue::Retained(parts, None),
+                            value: AssignmentValue::Retained(parts, prefix),
                             indices,
                             reaches_store,
                         })
                     }
-                    _ => return None,
                 };
                 Some(AssignmentMatchArm { arm, guard_plan: Some(guard_plan), transfer })
             })
@@ -277,7 +295,7 @@ impl Analyzer<'_> {
             _ => return None,
         };
         let branch = Box::new(AssignmentBranch { cond, jump, then_yields, block });
-        Some((AssignmentValue::Retained(parts, Some(branch)), Some(cond)))
+        Some((AssignmentValue::Retained(parts, CapturePrefix::Conditional(branch)), Some(cond)))
     }
 
     pub(super) fn initializer_statement_exit<'b>(

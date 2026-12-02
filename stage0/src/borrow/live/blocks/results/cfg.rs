@@ -126,8 +126,8 @@ impl<'b> Cfg<'b> {
         let target = self.index_inputs(plan.indices, store);
         match plan.value {
             AssignmentValue::Result(value) => self.lower_result(value, &[], target),
-            AssignmentValue::Retained(parts, None) => self.capture_parts(parts, slot, target),
-            AssignmentValue::Retained(parts, Some(branch)) => {
+            AssignmentValue::Retained(parts, CapturePrefix::None) => self.capture_parts(parts, slot, target),
+            AssignmentValue::Retained(parts, CapturePrefix::Conditional(branch)) => {
                 let AssignmentBranch { cond, jump, then_yields, block } = *branch;
                 // RHS cleanup consumes the outgoing result even if the target later exits.
                 let result = self.node(Op::ResultUse(uses), [target]);
@@ -137,6 +137,12 @@ impl<'b> Cfg<'b> {
                 let exits = self.jump(jump);
                 let arms = if then_yields { [yields, exits] } else { [exits, yields] };
                 self.node(Op::Eval(cond), arms)
+            }
+            AssignmentValue::Retained(parts, CapturePrefix::Forwarded { scopes, prefixes, tail }) => {
+                let result = self.node(Op::ResultUse(uses), [target]);
+                let cleanup = self.cleanup(scopes, result);
+                let capture = self.capture_parts(parts, slot, cleanup);
+                self.forwarded_prefixes(prefixes, capture, tail)
             }
             AssignmentValue::Match(..) => unreachable!("match assignments are lowered separately"),
         }
@@ -179,9 +185,18 @@ impl<'b> Cfg<'b> {
     }
 
     fn forwarded(&mut self, plan: ForwardedResult<'b>, dest: Node) -> Node {
-        let mut tail = forwarded_input(&plan);
-        let mut next = self.lower_result(*plan.result, &plan.scopes, dest);
-        for prefix in plan.prefixes.into_iter().rev() {
+        let tail = forwarded_input(&plan);
+        let next = self.lower_result(*plan.result, &plan.scopes, dest);
+        self.forwarded_prefixes(plan.prefixes, next, tail)
+    }
+
+    fn forwarded_prefixes(
+        &mut self,
+        prefixes: Vec<SequencePrefix<'b>>,
+        mut next: Node,
+        mut tail: Option<&'b Expr>,
+    ) -> Node {
+        for prefix in prefixes.into_iter().rev() {
             next = self.prefix_with_tail(prefix.stmts, prefix.exits, next, tail);
             tail = first_entry_input(prefix.stmts.iter(), || tail);
         }

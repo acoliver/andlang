@@ -1,0 +1,19 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 9:13
+// no-other-diagnostics
+fn check(choice: i32, stop: bool) -> usize {
+    var first = String.from("hello")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{ first.push_str("!"); 1 }] = match choice {
+        1 => {
+            defer { println("arm"); }
+            if stop { return 7; };
+            first.as_str()
+        },
+        _ => "empty",
+    }
+    views[1].len()
+}
+fn main() {}
