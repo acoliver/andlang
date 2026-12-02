@@ -448,9 +448,12 @@ impl Analyzer<'_> {
                 return Some(CleanupArm::BorrowedSequence(Box::new(sequence)));
             }
             let Some(plan) = self.mixed_plan(block, &scopes) else {
-                // Prefer the mixed plan where available. A wrapped match can
-                // bypass later defer registration even without active cleanup.
-                if exit.returns_arm && !scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_))) {
+                // A statement exit can bypass later registration even when
+                // the branch has no result to forward or active cleanup.
+                if exit.returns_arm
+                    && !scoped
+                    && matches!(tail.map(|e| &e.kind), None | Some(ExprKind::Block(_)))
+                {
                     return self
                         .forwarded_result_plan(block, &scopes, false)
                         .map(CleanupArm::ForwardedResult);
