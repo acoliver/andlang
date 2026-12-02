@@ -1,0 +1,30 @@
+// spec: own.excl, expr.if, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: arm\nhello!\ninner\narm\nhello\nhello!\n
+fn check(early: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer {
+        text.push_str("!")
+        println(text);
+    }
+    match early {
+        true | false => {
+            defer { println("arm"); }
+            match early {
+                true => { return },
+                false => {
+                    defer { println("inner"); }
+                    if early { return }
+                    ()
+                },
+            }
+        },
+    };
+    println(view)
+}
+
+fn main() {
+    check(true)
+    check(false)
+}

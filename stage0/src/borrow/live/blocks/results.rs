@@ -84,8 +84,14 @@ impl Analyzer<'_> {
     fn localize_statement_arm_result(result: &mut JumpResult<'_>, inherited: Option<usize>) -> bool {
         match result {
             JumpResult::Parts(_) | JumpResult::Exit(_) => true,
-            JumpResult::Forwarded(plan) if matches!(*plan.result, JumpResult::Parts(_)) => {
+            JumpResult::Forwarded(plan) => {
                 let Some(inherited) = inherited else { return false };
+                // Nested arm plans were built with the full, untrimmed scope list.
+                if !matches!(*plan.result, JumpResult::Parts(_))
+                    && !Self::localize_statement_match_fallthrough(&mut plan.result, Some(plan.scopes.len()))
+                {
+                    return false;
+                }
                 // Only trim fallthrough cleanup. The prefix exit plans still
                 // need the enclosing scopes that were active at each jump.
                 plan.scopes = plan.scopes.split_off(inherited);
