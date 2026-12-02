@@ -123,8 +123,8 @@ impl<'b> Cfg<'b> {
         scopes: &[&'b [Stmt]],
     ) -> Node {
         let AssignmentStoreBranch { cond, prefixes, then_store, else_store } = branch;
-        let then_node = self.single_assignment(then_store, dest, scopes);
-        let else_node = self.single_assignment(else_store, dest, scopes);
+        let then_node = self.assignment(then_store, dest, scopes);
+        let else_node = self.assignment(else_store, dest, scopes);
         let entry = self.node(Op::Eval(cond), [then_node, else_node]);
         self.forwarded_prefixes(prefixes, entry, Some(cond))
     }

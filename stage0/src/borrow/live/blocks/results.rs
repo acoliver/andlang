@@ -135,7 +135,9 @@ fn retained_branch<'b>(
 fn producing_arms(arms: [&CleanupArm<'_>; 2]) -> bool {
     arms.into_iter().all(|arm| match arm {
         CleanupArm::ArmResult { .. } => true,
-        CleanupArm::ForwardedResult(plan) => matches!(*plan.result, JumpResult::Parts(_)),
+        CleanupArm::ForwardedResult(plan) => {
+            matches!(*plan.result, JumpResult::Parts(_) | JumpResult::Match { .. })
+        }
         _ => false,
     })
 }
@@ -417,7 +419,7 @@ impl Analyzer<'_> {
                 }));
             }
             JumpResult::Forwarded(plan) if matches!(*plan.result, JumpResult::Match { .. }) => {
-                return self.retained_forwarded_assignment(plan, place, span, scopes);
+                return self.retained_forwarded_assignment(plan, place, span, scopes, Vec::new());
             }
             JumpResult::Conditional { cond, arms, .. } if producing_arms([&arms[0], &arms[1]]) => {
                 (cond, Vec::new(), Vec::new(), *arms)
@@ -436,9 +438,17 @@ impl Analyzer<'_> {
                 return Some(AssignmentMatchTransfer::Store(store(parts, prefix)?));
             }
         };
-        let arm_store = |arm| {
-            let (parts, prefix) = retained_store_arm(arm, local.clone())?;
-            store(parts, prefix)
+        let arm_store = |arm| match arm {
+            CleanupArm::ForwardedResult(plan) if matches!(*plan.result, JumpResult::Match { .. }) => {
+                match self.retained_forwarded_assignment(plan, place, span, scopes, local.clone())? {
+                    AssignmentMatchTransfer::Store(store) => Some(store),
+                    AssignmentMatchTransfer::Exit(_) => None,
+                }
+            }
+            arm => {
+                let (parts, prefix) = retained_store_arm(arm, local.clone())?;
+                store(parts, prefix)
+            }
         };
         let [then_arm, else_arm] = arms;
         let branch = Box::new(AssignmentStoreBranch {
@@ -462,6 +472,7 @@ impl Analyzer<'_> {
         place: &'b Place,
         span: Span,
         scopes: &[&'b [Stmt]],
+        mut local: Vec<&'b [Stmt]>,
     ) -> Option<AssignmentMatchTransfer<'b>> {
         let input = result_input(&plan.result, plan.tail);
         let ForwardedResult { scopes: active, prefixes, result, .. } = plan;
@@ -470,7 +481,7 @@ impl Analyzer<'_> {
         else {
             return None;
         };
-        let local = active[active.len() - prefixes.len()..].to_vec();
+        local.extend_from_slice(&active[active.len() - prefixes.len()..]);
         Some(AssignmentMatchTransfer::Store(AssignmentExit {
             place,
             span,

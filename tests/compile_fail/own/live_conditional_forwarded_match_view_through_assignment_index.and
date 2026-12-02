@@ -1,0 +1,22 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 9:13
+// no-other-diagnostics
+fn check(early: bool, pick: bool, choose: bool) -> usize {
+    var first = String.from("hello")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{ first.push_str("!"); 1 }] = {
+        defer { println("rhs"); }
+        if early { return 7; };
+        if pick {
+            defer { println("branch"); }
+            match choose {
+                true => first.as_str(),
+                false => "different",
+            }
+        } else { "other" }
+    }
+    views[1].len()
+}
+fn main() {}
