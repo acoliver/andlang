@@ -1,0 +1,38 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, expr.order, stmt.assign, stmt.defer, types.string, types.array, types.tuple
+// since: v0.07
+// stdout: text\ncontinued\nmember\niteration 1\nfallback\nlate\nmember\nindex\nfallback\niteration 2\ntext\nbroken\nmember\niteration 3\ndone\n
+struct Data { text: String }
+
+fn main() {
+    var step: i64 = 0
+    loop {
+        step += 1;
+        var data = Data { text: String.from("hello") }
+        const source: ref Data = data
+        var views: [(str, str); 2] = [("", ""); 2]
+        defer { println("iteration {step}"); }
+        views[{ println("index"); 1 }] = (if step == 2 {
+            defer { println("fallback"); }
+            "fallback"
+        } else {
+            defer { println("text"); }
+            source.text.as_str()[1..][1..]
+        }, {
+            defer { println("member"); }
+            if step == 1 {
+                data.text = String.from("continued");
+                println(data.text.as_str())
+                continue;
+            };
+            if step == 3 {
+                data.text = String.from("broken");
+                println(data.text.as_str())
+                break;
+            };
+            defer { println("late"); }
+            "tail"
+        })
+        println("{views[1].0}")
+    }
+    println("done")
+}
