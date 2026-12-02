@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_deferred_read_after_match_in_if_branch() {
+    let path = "tests/compile_fail/own/live_defer_after_match_arm_if_nested.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":515,"end":528,"line":20,"column":13}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_locates_deferred_read_after_guard_if_tail() {
     let path = "tests/compile_fail/own/live_defer_after_guard_if_tail.and";
     let out = cli(&["check", "--format=json", path]);

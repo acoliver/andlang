@@ -87,21 +87,27 @@ impl Analyzer<'_> {
             // A directly nested match adds no cleanup scope of its own.
             JumpResult::Match { .. } => Self::localize_statement_match_fallthrough(result, inherited),
             // These arms take their fallthrough scopes from the caller.
-            JumpResult::Conditional { arms, .. } => arms.iter().all(|arm| {
-                matches!(arm, CleanupArm::Jump(_) | CleanupArm::Fallthrough { .. } | CleanupArm::Mixed(..))
-            }),
-            JumpResult::Forwarded(plan) => {
-                // Nested arm plans were built with the full, untrimmed scope list.
-                if !Self::localize_statement_arm_result(&mut plan.result, plan.scopes.len()) {
-                    return false;
+            JumpResult::Conditional { arms, .. } => arms.iter_mut().all(|arm| match arm {
+                CleanupArm::Jump(_) | CleanupArm::Fallthrough { .. } | CleanupArm::Mixed(..) => true,
+                // The conditional planner includes its prefix as a scope.
+                CleanupArm::ForwardedResult(plan) => {
+                    Self::localize_forwarded_fallthrough(plan, inherited + 1)
                 }
-                // Only trim fallthrough cleanup. The prefix exit plans still
-                // need the enclosing scopes that were active at each jump.
-                plan.scopes = plan.scopes.split_off(inherited);
-                true
-            }
+                _ => false,
+            }),
+            JumpResult::Forwarded(plan) => Self::localize_forwarded_fallthrough(plan, inherited),
             _ => false,
         }
+    }
+
+    fn localize_forwarded_fallthrough(plan: &mut ForwardedResult<'_>, inherited: usize) -> bool {
+        // Nested plans were built with the full scope list. Trim only
+        // fallthrough cleanup; jumps must retain their active scopes.
+        if !Self::localize_statement_arm_result(&mut plan.result, plan.scopes.len()) {
+            return false;
+        }
+        plan.scopes = plan.scopes.split_off(inherited);
+        true
     }
 
     fn statement_guard_fallthrough_is_local(guard: &mut GuardPlan<'_>) -> bool {
