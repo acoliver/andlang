@@ -58,23 +58,34 @@ impl Analyzer<'_> {
         value: &'b Expr,
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
+        // Bound the CFG expansion when several members branch independently.
+        let mut continuations = 64;
         match &value.kind {
-            ExprKind::Tuple(members) | ExprKind::Array(members) => self.split_member(members.iter(), scopes),
-            ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
-                self.split_member(fields.iter().map(|(_, value)| value), scopes)
-            }
+            ExprKind::Tuple(members) | ExprKind::Array(members) => self.split_member(
+                members.iter().collect::<Vec<_>>().iter(),
+                Vec::new(),
+                scopes,
+                &mut continuations,
+            ),
+            ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => self.split_member(
+                fields.iter().map(|(_, value)| value).collect::<Vec<_>>().iter(),
+                Vec::new(),
+                scopes,
+                &mut continuations,
+            ),
             _ => None,
         }
     }
 
     fn split_member<'b>(
         &self,
-        mut rest: impl Iterator<Item = &'b Expr> + Clone,
+        mut rest: std::slice::Iter<'_, &'b Expr>,
+        mut leading: Vec<ResultPart<'b>>,
         scopes: &[&'b [Stmt]],
+        continuations: &mut usize,
     ) -> Option<JumpResult<'b>> {
-        let mut leading = Vec::new();
         let first = loop {
-            let member = rest.next()?;
+            let &member = rest.next()?;
             if self.scoped(member.ty) && matches!(member.kind, ExprKind::If(..) | ExprKind::Match { .. }) {
                 break member;
             }
@@ -83,7 +94,7 @@ impl Analyzer<'_> {
             self.collect_result_parts(member, &mut leading, Some(scopes))?;
         };
         if let ExprKind::Match { scrutinee, arms, .. } = &first.kind {
-            let mut plan = self.split_member_match(scrutinee, arms, rest, scopes)?;
+            let mut plan = self.split_member_match(scrutinee, arms, rest, scopes, continuations)?;
             let JumpResult::Match { leading: inputs, .. } = &mut plan else { return None };
             *inputs = leading;
             return Some(plan);
@@ -94,12 +105,11 @@ impl Analyzer<'_> {
         }
         // Specialize the aggregate suffix for each arm so only the selected
         // borrow is live; leading members are shared by both arms.
-        let plan_arm = |block| {
+        let mut plan_arm = |block| {
             let mut parts = Vec::new();
             self.collect_member_block(block, &mut parts, Some(scopes))?;
-            rest.clone()
-                .try_for_each(|member| self.collect_result_parts(member, &mut parts, Some(scopes)))?;
-            Some(CleanupArm::ConditionalResult { prefix: &[], result: JumpResult::Parts(parts) })
+            let result = self.plan_member_suffix(rest.clone(), parts, scopes, continuations)?;
+            Some(CleanupArm::ConditionalResult { prefix: &[], result })
         };
         let exit = ConditionalExit { prefix: &[], test: first, suffix: &[], tail: None, returns_arm: true };
         Some(JumpResult::Conditional {
@@ -114,8 +124,9 @@ impl Analyzer<'_> {
         &self,
         scrutinee: &'b Expr,
         arms: &'b [crate::ir::Arm],
-        rest: impl Iterator<Item = &'b Expr> + Clone,
+        rest: std::slice::Iter<'_, &'b Expr>,
         scopes: &[&'b [Stmt]],
+        continuations: &mut usize,
     ) -> Option<JumpResult<'b>> {
         if !self.supports_match_guard(scrutinee) {
             return None;
@@ -133,11 +144,30 @@ impl Analyzer<'_> {
             if !matches!(result, JumpResult::Exit(_)) {
                 let mut parts = Vec::new();
                 self.collect_result_parts(&arm.body, &mut parts, Some(scopes))?;
-                rest.clone()
-                    .try_for_each(|member| self.collect_result_parts(member, &mut parts, Some(scopes)))?;
-                *result = JumpResult::Parts(parts);
+                *result = self.plan_member_suffix(rest.clone(), parts, scopes, continuations)?;
             }
         }
         Some(plan)
+    }
+
+    fn plan_member_suffix<'b>(
+        &self,
+        mut rest: std::slice::Iter<'_, &'b Expr>,
+        mut parts: Vec<ResultPart<'b>>,
+        scopes: &[&'b [Stmt]],
+        continuations: &mut usize,
+    ) -> Option<JumpResult<'b>> {
+        *continuations = continuations.checked_sub(1)?;
+        loop {
+            let remaining = rest.clone();
+            let Some(&member) = rest.next() else { return Some(JumpResult::Parts(parts)) };
+            let len = parts.len();
+            if self.collect_result_parts(member, &mut parts, Some(scopes)).is_none() {
+                parts.truncate(len);
+                // This member needs its own continuations. Captures already
+                // made by the selected outer arm lead the new split.
+                return self.split_member(remaining, parts, scopes, continuations);
+            }
+        }
     }
 }
