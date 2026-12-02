@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_forwarded_terminal_operand_read() {
+    let path = "tests/compile_fail/own/live_view_forwarded_terminal_operand.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":367,"end":377,"line":13,"column":20}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_reports_live_borrow_on_exit_before_terminal_block_defer() {
     let path = "tests/compile_fail/own/live_defer_terminal_block_ending_in_defer.and";
     let out = cli(&["check", "--format=json", path]);

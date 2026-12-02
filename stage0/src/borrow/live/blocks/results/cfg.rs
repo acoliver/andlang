@@ -95,7 +95,11 @@ impl<'b> Cfg<'b> {
     }
 
     fn forwarded(&mut self, plan: ForwardedResult<'b>, dest: Node) -> Node {
-        let mut tail = result_input(&plan.result, plan.tail);
+        let mut tail = match plan.result.as_ref() {
+            // Forwarded terminal jumps leave their prefix to this plan.
+            JumpResult::Exit(jump) => jump_input(jump),
+            result => result_input(result, plan.tail),
+        };
         let mut next = self.lower_result(*plan.result, &plan.scopes, dest);
         for prefix in plan.prefixes.into_iter().rev() {
             next = self.prefix_with_tail(prefix.stmts, prefix.exits, next, tail.take());
@@ -125,11 +129,7 @@ impl<'b> Cfg<'b> {
             }
             JumpArm::Sequence(seq) => {
                 // The sequence owns the prefix; the terminal jump treats it as inherited.
-                let input = match &seq.terminal {
-                    JumpArm::Direct { path, .. } => result_input(&path.result, path.operand),
-                    JumpArm::Conditional(branch) => Some(branch.cond),
-                    JumpArm::Sequence(_) => None,
-                };
+                let input = jump_input(&seq.terminal);
                 let next = self.jump(seq.terminal);
                 let next = self.prefix_with_tail(seq.prefix, seq.exits, next, input);
                 self.prepend_scopes(seq.wrappers.into_iter(), next, None)
@@ -330,6 +330,14 @@ impl<'b> Cfg<'b> {
             later = self.node(Op::Join, [matched, later]);
         }
         self.node(Op::Eval(scrutinee), [later])
+    }
+}
+
+fn jump_input<'b>(jump: &JumpArm<'b>) -> Option<&'b Expr> {
+    match jump {
+        JumpArm::Direct { path, .. } => result_input(&path.result, path.operand),
+        JumpArm::Conditional(branch) => Some(branch.cond),
+        JumpArm::Sequence(_) => None,
     }
 }
 
