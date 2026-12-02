@@ -71,6 +71,10 @@ struct AssignmentBranch<'b> {
 fn retained_arm_capture(result: JumpResult<'_>) -> Option<(Vec<ResultPart<'_>>, CapturePrefix<'_>)> {
     match result {
         JumpResult::Parts(parts) => Some((parts, CapturePrefix::None)),
+        JumpResult::Conditional { cond, arms, .. } => {
+            let (parts, branch) = retained_branch(cond, *arms)?;
+            Some((parts, CapturePrefix::Conditional(branch)))
+        }
         JumpResult::Forwarded(plan) => {
             let ForwardedResult { mut scopes, prefixes, result, tail } = plan;
             let JumpResult::Parts(parts) = *result else { return None };

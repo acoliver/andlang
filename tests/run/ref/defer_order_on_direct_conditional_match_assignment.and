@@ -1,0 +1,25 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: exit\nouter\n7\narm\nindex\nlater\nouter\n5\nindex\nlater\nouter\n10\n
+fn check(choice: i32, stop: bool) -> usize {
+    var text = String.from("hello")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{ println("index"); 1 }] = match choice {
+        1 => if stop {
+            defer { println("exit"); }
+            return 7;
+        } else {
+            defer { println("arm"); }
+            text.as_str()
+        },
+        _ => "other view",
+    }
+    defer { println("later"); }
+    views[1].len()
+}
+fn main() {
+    println("{check(1, true)}")
+    println("{check(1, false)}")
+    println("{check(0, true)}")
+}
