@@ -149,9 +149,12 @@ impl Analyzer<'_> {
                     invokes_mutably = true;
                 }
                 CallArg::Mut(place, loc) => {
-                    // Evaluating a boxed field saves an address into the allocation,
-                    // so the box must survive even before the exclusive use at invocation.
+                    // Fixed-array bounds are computed before the address into
+                    // the box is saved. Only the completed address keeps it live.
                     let owner = self.box_address_owner(place)?;
+                    for index in place_indices(place) {
+                        append_members(index, &mut members);
+                    }
                     members.push(Member::BoxAddress(owner, loc.span));
                     invokes_mutably = true;
                 }
@@ -165,14 +168,16 @@ impl Analyzer<'_> {
     }
 
     fn box_address_owner(&self, place: &Place) -> Option<LocalId> {
-        let (Root::Local(owner), [Proj::Deref, fields @ ..]) = (place.root, place.path.as_slice()) else {
+        let (Root::Local(owner), [Proj::Deref, projections @ ..]) = (place.root, place.path.as_slice())
+        else {
             return None;
         };
         if !matches!(self.f.locals[owner].ty, Ty::Boxed(_))
-            || !fields.iter().all(|proj| matches!(proj, Proj::Field(_)))
+            || projections.iter().any(|proj| matches!(proj, Proj::Deref))
         {
             return None;
         }
+        self.storage_root(place, true)?;
         self.whole_owner(&Place::local(owner))
     }
 
