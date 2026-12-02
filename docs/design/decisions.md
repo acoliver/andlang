@@ -296,3 +296,31 @@ compiler are correct.
   - The trusted base (spec section [sem.tcb]) still includes the Rocq
     kernel, OCaml extraction, the assembler and linker, and the OS.
 
+
+## D020. Value-based standard traits for `Box[T]`
+
+- **Decision:** The initial Core trait set for `Box[T]` is `Clone`, `Debug`,
+  `PartialEq`, `Eq`, and `Hash`. Each implementation requires a legal,
+  non-scoped payload `T` implementing the corresponding trait.
+  - `Clone` borrows and clones the payload into a fresh box. It does not
+    consume the source or share its allocation.
+  - `Debug` writes `Box(<payload Debug>)` using the same formatter and
+    propagates formatting errors.
+  - `PartialEq` compares the borrowed payloads without a pointer-identity
+    shortcut. In particular, boxing a non-reflexive value such as NaN does
+    not make it reflexive. `Eq` is a marker only when `T: Eq`.
+  - `Hash` forwards the payload's hash feed unchanged, with no wrapper tag.
+- **Why:** This matches `List[T]` for cloning, debugging, and equality, and
+  adds hashing so boxes can be value-based keys and set members. None of
+  these traits exposes the allocation address. Boxes remain move-only;
+  destruction and the payload restrictions are unchanged. Defer ordering,
+  `Display`, and `Default`; do not forward arbitrary traits.
+- **Method lookup:** Try applicable methods on the box before dereferencing
+  one layer and trying again. When the box's `Clone` applies, `b.clone()`
+  returns a `Box[T]`; use `b.get().clone()` to clone the payload explicitly.
+- **Implementation status:** This records the design, not Stage0 support.
+  Add real bounded implementations and use ordinary trait resolution and
+  dispatch, including for equality; accepting the bounds alone or comparing
+  addresses is not sufficient. Test direct and generic calls, recursive
+  derives, independence of clones, equality and hashing across distinct
+  allocations, and rejection when a payload lacks the corresponding trait.
