@@ -48,6 +48,11 @@ impl<'b> Cfg<'b> {
         for (i, part) in parts.into_iter().enumerate().rev() {
             next = match part {
                 ResultPart::Discard(plan) => self.lower_result(*plan, &[], next),
+                ResultPart::ConditionalExit { cond, jump, exits_on_true } => {
+                    let exit = self.jump(*jump);
+                    let successors = if exits_on_true { [exit, next] } else { [next, exit] };
+                    self.node(Op::Eval(cond), successors)
+                }
                 ResultPart::ExitingPrefix(prefix, tail) => {
                     self.prefix_with_tail(prefix.stmts, prefix.exits, next, Some(tail))
                 }

@@ -123,13 +123,19 @@ enum ResultPart<'b> {
     Cleanup(&'b [Stmt]),
     Prefix(&'b [Stmt], &'b Expr),
     Discard(Box<JumpResult<'b>>),
+    ConditionalExit { cond: &'b Expr, jump: Box<JumpArm<'b>>, exits_on_true: bool },
     ExitingPrefix(SequencePrefix<'b>, &'b Expr),
     Stable(LocalId, &'b Expr),
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
 }
 
 fn parts_have_exits(parts: &[ResultPart<'_>]) -> bool {
-    parts.iter().any(|part| matches!(part, ResultPart::Discard(_) | ResultPart::ExitingPrefix(..)))
+    parts.iter().any(|part| {
+        matches!(
+            part,
+            ResultPart::Discard(_) | ResultPart::ExitingPrefix(..) | ResultPart::ConditionalExit { .. }
+        )
+    })
 }
 
 impl ResultPart<'_> {
@@ -145,6 +151,7 @@ impl ResultPart<'_> {
             | Self::Cleanup(_)
             | Self::Prefix(..)
             | Self::ExitingPrefix(..)
+            | Self::ConditionalExit { .. }
             | Self::Discard(_) => None,
         }
     }
@@ -728,7 +735,7 @@ impl Analyzer<'_> {
             }
             ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
             ResultPart::Cleanup(stmts) => self.scan_result_and_cleanup(Vec::new(), [stmts], live),
-            ResultPart::Discard(_) | ResultPart::ExitingPrefix(..) => {
+            ResultPart::Discard(_) | ResultPart::ExitingPrefix(..) | ResultPart::ConditionalExit { .. } => {
                 unreachable!("exiting parts require a CFG")
             }
             ResultPart::Prefix(stmts, tail) => self.scan_statements(stmts, true, Some(tail), live),
