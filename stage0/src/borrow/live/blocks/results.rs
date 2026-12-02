@@ -86,18 +86,7 @@ impl Analyzer<'_> {
         inherited: &[&'b [Stmt]],
     ) -> Option<StatementExit<'b>> {
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let plan = if self.scoped(init.ty) && matches!(init.kind, ExprKind::If(..)) {
-            let plan = self.conditional_jump_result(init, &scopes)?;
-            let JumpResult::Conditional { arms, .. } = &plan else { return None };
-            // Simple result arms keep captures live through their own cleanup.
-            // The initializer binds the local only after that cleanup completes.
-            if !arms.iter().all(|arm| matches!(arm, CleanupArm::Jump(_) | CleanupArm::ArmResult { .. })) {
-                return None;
-            }
-            plan
-        } else {
-            self.exiting_input_result(init, &scopes)?
-        };
+        let plan = self.exiting_input_result(init, &scopes)?;
         Some(StatementExit {
             index: prefix.len(),
             input: exiting_input_witness(&plan),
@@ -175,18 +164,20 @@ impl Analyzer<'_> {
             JumpResult::Conditional { arms, .. } => {
                 Self::localize_conditional_arms(arms.iter_mut(), inherited + 1)
             }
-            JumpResult::BorrowedSequence(plan) => {
-                let arm_scopes = plan.scopes.len() + 1;
-                let arms = [&mut plan.terminal.then_arm, &mut plan.terminal.else_arm];
-                if !Self::localize_conditional_arms(arms.into_iter(), arm_scopes) {
-                    return false;
-                }
-                // Exit plans still retain the enclosing scopes active at their jump.
-                plan.scopes = plan.scopes.split_off(inherited);
-                true
-            }
+            JumpResult::BorrowedSequence(plan) => Self::localize_borrowed_sequence(plan, inherited),
             JumpResult::Forwarded(plan) => Self::localize_forwarded_fallthrough(plan, inherited),
         }
+    }
+
+    fn localize_borrowed_sequence(plan: &mut BorrowedSequence<'_>, inherited: usize) -> bool {
+        let arm_scopes = plan.scopes.len() + 1;
+        let arms = [&mut plan.terminal.then_arm, &mut plan.terminal.else_arm];
+        if !Self::localize_conditional_arms(arms.into_iter(), arm_scopes) {
+            return false;
+        }
+        // Exit plans still retain the enclosing scopes active at their jump.
+        plan.scopes = plan.scopes.split_off(inherited);
+        true
     }
 
     fn localize_conditional_arms<'a, 'b: 'a>(
@@ -199,6 +190,7 @@ impl Analyzer<'_> {
             | CleanupArm::ArmResult { .. }
             | CleanupArm::Mixed(..) => true,
             CleanupArm::ForwardedResult(plan) => Self::localize_forwarded_fallthrough(plan, inherited),
+            CleanupArm::BorrowedSequence(plan) => Self::localize_borrowed_sequence(plan, inherited),
             _ => false,
         })
     }

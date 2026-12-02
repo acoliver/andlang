@@ -1,0 +1,30 @@
+// spec: own.excl, expr.if, expr.jump, stmt.defer
+// since: v0.07
+// stdout: early hello!\nblock\nouter\n7\ntail\nblock\nlater hello\nouter\n5\nlater hello\nouter\n5\n
+fn check(stop: bool, choose: bool) -> usize {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    defer { println("outer"); }
+    const view = if choose {
+        defer { println("block"); }
+        if stop {
+            defer {
+                text.push_str("!");
+                println("early {text}");
+            }
+            return 7;
+        };
+        if choose {
+            defer { println("tail"); }
+            text.as_str()
+        } else { "empty" }
+    } else { saved }
+    defer { println("later {saved}"); }
+    view.len()
+}
+
+fn main() {
+    println("{check(true, true)}")
+    println("{check(false, true)}")
+    println("{check(true, false)}")
+}
