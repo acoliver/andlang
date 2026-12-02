@@ -1,0 +1,23 @@
+// spec: expr.block, expr.if, expr.jump, expr.loop, stmt.defer
+// since: v0.07
+// stdout: continue\nouter\nbreak\ninner\nlate\nouter\ndone\n
+fn main() {
+    var iteration: i64 = 0
+    loop {
+        iteration = iteration + 1
+        defer { println("outer"); }
+        {
+            if iteration == 1 {
+                println("continue")
+                continue;
+            };
+            defer { println("late"); }
+            {
+                defer { println("inner"); }
+                println("break")
+                break;
+            };
+        };
+    }
+    println("done")
+}
