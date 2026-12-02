@@ -129,10 +129,11 @@ impl Analyzer<'_> {
                 CallArg::Borrow(value) | CallArg::Take(value) if self.is_inline_call_value(value) => {
                     append_members(value, &mut members);
                 }
-                // A plain local has no address computation to evaluate. Its
-                // exclusive use occurs only when the call is invoked.
+                // Inline fields, unlike indices or dereferences, need no
+                // separate address evaluation before invocation.
                 CallArg::Mut(place, _)
-                    if place.path.is_empty() && matches!(place.root, Root::Local(id) if !self.alias[id]) =>
+                    if place.path.iter().all(|proj| matches!(proj, Proj::Field(_)))
+                        && matches!(place.root, Root::Local(id) if !self.alias[id]) =>
                 {
                     invokes_mutably = true;
                 }
