@@ -1,0 +1,24 @@
+// spec: own.excl, expr.block, expr.jump, expr.loop, stmt.defer
+// since: v0.07
+// stdout: inner hello!\niteration hello!?\n5\n
+fn main() {
+    const length = loop {
+        var text = String.from("hello")
+        const view = text.as_str()
+        defer {
+            text.push_str("?");
+            println("iteration {text}");
+        }
+        {
+            defer {
+                text.push_str("!");
+                println("inner {text}");
+            }
+            {
+                var scratch: usize
+                break view.len();
+            };
+        };
+    }
+    println("{length}")
+}
