@@ -761,6 +761,12 @@ impl Analyzer<'_> {
                     self.collect_ordered_input_uses(inputs, &mut uses)
                 }
                 (Some(expr), None) => self.collect_entry_input_uses(expr, &mut uses),
+                _ if self.report && matches!(stmt, Stmt::LetRef(..)) => {
+                    if let Some(index) = first_entry_input(std::iter::once(stmt), || None) {
+                        self.collect_entry_input_uses(index, &mut uses);
+                    }
+                    false
+                }
                 _ => false,
             };
             if !preserves_witness {
