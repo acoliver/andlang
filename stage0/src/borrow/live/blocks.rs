@@ -884,7 +884,10 @@ impl Analyzer<'_> {
         end: &'b Expr,
     ) -> Option<CleanupPath<'b>> {
         let (jump, operand) = cleanup_jump(end)?;
-        if (enclosing == 0 && !scopes.iter().any(|stmts| defers(stmts).next().is_some()))
+        let borrowed_payload = operand.is_some_and(|value| self.scoped(value.ty));
+        if (enclosing == 0
+            && !scopes.iter().any(|stmts| defers(stmts).next().is_some())
+            && !(borrowed_payload && self.crosses_registered_defer(jump)))
             || !scopes[enclosing..].iter().all(|stmts| falls_through(stmts, None))
         {
             return None;

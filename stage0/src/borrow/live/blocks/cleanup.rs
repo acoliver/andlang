@@ -77,9 +77,22 @@ impl Analyzer<'_> {
         }
     }
 
+    pub(super) fn crosses_registered_defer(&self, jump: CleanupJump) -> bool {
+        let start = match jump {
+            CleanupJump::Return => Some(0),
+            CleanupJump::Loop { id, .. } => {
+                self.live_loops.iter().rev().find(|target| target.id == id).map(|target| target.defer_base)
+            }
+        };
+        start.is_some_and(|start| start < self.crossed_defer_end())
+    }
+
+    fn crossed_defer_end(&self) -> usize {
+        self.live_loops.last().map_or(0, |target| target.defer_base).max(self.loop_input_defer_base)
+    }
+
     fn scan_crossed_loop_defers(&mut self, start: usize, live: &mut LiveSet) {
-        let end =
-            self.live_loops.last().map_or(0, |target| target.defer_base).max(self.loop_input_defer_base);
+        let end = self.crossed_defer_end();
         let crossed = self.enclosing_defers[start..end].to_vec();
         let mut successor = None;
         for block in &crossed {

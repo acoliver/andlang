@@ -1,0 +1,17 @@
+// spec: own.excl, expr.block, expr.call, expr.index, expr.jump, expr.loop, stmt.assign, stmt.defer, types.array, types.string, expr.interp
+// since: v0.07
+// stdout: 5 hello!\n
+
+fn check() {
+    var text = String.from("hello")
+    var values = [0]
+    const result = outer: loop {
+        values[{
+            defer { text.push_str("!"); }
+            loop { break outer text.as_str().len(); }
+        }] = 1;
+    }
+    println("{result} {text}")
+}
+
+fn main() { check(); }

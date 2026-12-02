@@ -1,0 +1,17 @@
+// spec: own.excl, expr.block, expr.call, expr.index, expr.jump, expr.loop, stmt.assign, stmt.defer, types.array, types.string
+// since: v0.07
+// expect-error: E0601 at 10:21
+// no-other-diagnostics
+fn check() {
+    var text = String.from("hello")
+    var values = [0]
+    const result = outer: loop {
+        values[{
+            defer { text.push_str("!"); }
+            loop { break outer text.as_str(); }
+        }] = 1;
+    }
+    println(result)
+}
+
+fn main() { check(); }
