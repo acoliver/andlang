@@ -1,0 +1,30 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: outer\n7\ndiscarded hello!\nouter\n8\nouter\n5\nouter\n6\n
+fn check(choice: i32) -> usize {
+    var first = String.from("hello")
+    var second = String.from("planet")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{
+        if choice == 2 {
+            first.push_str("!")
+            println("discarded {first}")
+            return 8;
+        };
+        1
+    }] = match choice {
+        0 => { return 7; },
+        1 => first.as_str(),
+        2 => first.as_str(),
+        _ => second.as_str(),
+    }
+    views[1].len()
+}
+
+fn main() {
+    println("{check(0)}")
+    println("{check(2)}")
+    println("{check(1)}")
+    println("{check(3)}")
+}

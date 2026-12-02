@@ -81,13 +81,38 @@ impl<'b> Cfg<'b> {
     }
 
     fn assignment(&mut self, plan: AssignmentExit<'b>, next: Node) -> Node {
+        if let AssignmentValue::Match(scrutinee, arms) = plan.value {
+            return self.match_assignment(scrutinee, arms, next);
+        }
+        self.single_assignment(plan, next)
+    }
+
+    fn match_assignment(
+        &mut self,
+        scrutinee: &'b Expr,
+        arms: Vec<AssignmentMatchArm<'b>>,
+        dest: Node,
+    ) -> Node {
+        let mut later = self.node(Op::Join, []);
+        for arm in arms.into_iter().rev() {
+            let next = match arm.transfer {
+                AssignmentMatchTransfer::Exit(jump) => self.jump(*jump),
+                AssignmentMatchTransfer::Store(plan) => self.single_assignment(plan, dest),
+            };
+            let matched = self.node(Op::Bind(arm.pat), [next]);
+            later = self.node(Op::Join, [matched, later]);
+        }
+        self.node(Op::Eval(scrutinee), [later])
+    }
+
+    fn single_assignment(&mut self, plan: AssignmentExit<'b>, next: Node) -> Node {
         let slot = self.next_capture;
         let uses = match &plan.value {
             AssignmentValue::Retained(parts, _) => {
                 self.next_capture += parts.len();
                 parts.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)).collect()
             }
-            AssignmentValue::Result(_) => LiveSet::new(),
+            _ => LiveSet::new(),
         };
         let store = if plan.reaches_store {
             self.node(Op::Assign(plan.place, plan.span, uses.clone()), [next])
@@ -109,6 +134,7 @@ impl<'b> Cfg<'b> {
                 let arms = if then_yields { [yields, exits] } else { [exits, yields] };
                 self.node(Op::Eval(cond), arms)
             }
+            AssignmentValue::Match(..) => unreachable!("match assignments are lowered separately"),
         }
     }
 

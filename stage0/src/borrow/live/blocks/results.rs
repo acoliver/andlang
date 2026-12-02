@@ -35,7 +35,18 @@ pub(super) struct AssignmentExit<'b> {
 
 enum AssignmentValue<'b> {
     Result(JumpResult<'b>),
+    Match(&'b Expr, Vec<AssignmentMatchArm<'b>>),
     Retained(Vec<ResultPart<'b>>, Option<Box<AssignmentBranch<'b>>>),
+}
+
+struct AssignmentMatchArm<'b> {
+    pat: &'b crate::ir::Pat,
+    transfer: AssignmentMatchTransfer<'b>,
+}
+
+enum AssignmentMatchTransfer<'b> {
+    Exit(Box<JumpArm<'b>>),
+    Store(AssignmentExit<'b>),
 }
 
 struct AssignmentBranch<'b> {
@@ -167,14 +178,22 @@ impl Analyzer<'_> {
             };
             (plan, Some(value))
         } else if self.scoped(value.ty) && !immediate_store {
-            self.retained_conditional_assignment(value, &scopes)?
+            if let ExprKind::Match { scrutinee, arms, .. } = &value.kind {
+                let arms = self.retained_match_assignment(scrutinee, arms, place, span, &scopes)?;
+                (AssignmentValue::Match(scrutinee, arms), Some(scrutinee.as_ref()))
+            } else {
+                self.retained_conditional_assignment(value, &scopes)?
+            }
         } else {
             let plan = self.exiting_input_result(value, &scopes)?;
             let input = exiting_input_witness(&plan);
             (AssignmentValue::Result(plan), input)
         };
-        let indices =
-            if input_completes(value) { self.plan_index_inputs(place, &scopes)? } else { Vec::new() };
+        let indices = if input_completes(value) && !matches!(plan, AssignmentValue::Match(..)) {
+            self.plan_index_inputs(place, &scopes)?
+        } else {
+            Vec::new()
+        };
         let reaches_store = input_completes(value) && indices.iter().all(|(index, _)| input_completes(index));
         Some(StatementExit {
             index: prefix.len(),
@@ -187,6 +206,48 @@ impl Analyzer<'_> {
                 reaches_store,
             })),
         })
+    }
+
+    fn retained_match_assignment<'b>(
+        &self,
+        scrutinee: &'b Expr,
+        arms: &'b [crate::ir::Arm],
+        place: &'b Place,
+        span: Span,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<Vec<AssignmentMatchArm<'b>>> {
+        if !scalar(scrutinee.ty) {
+            return None;
+        }
+        let JumpResult::Match { arms, .. } = self.match_jump_result(scrutinee, arms, scopes)? else {
+            return None;
+        };
+        arms.into_iter()
+            .map(|MatchJumpArm { arm, transfer }| {
+                if arm.guard.is_some() {
+                    return None;
+                }
+                let MatchArmTransfer::Body { result, .. } = transfer else { return None };
+                let transfer = match result {
+                    JumpResult::Exit(jump) => AssignmentMatchTransfer::Exit(jump),
+                    JumpResult::Parts(parts) => {
+                        // Keeping separate target plans prevents an arm's borrow from
+                        // flowing backwards through the other arms' evaluations.
+                        let indices = self.plan_index_inputs(place, scopes)?;
+                        let reaches_store = indices.iter().all(|(index, _)| input_completes(index));
+                        AssignmentMatchTransfer::Store(AssignmentExit {
+                            place,
+                            span,
+                            value: AssignmentValue::Retained(parts, None),
+                            indices,
+                            reaches_store,
+                        })
+                    }
+                    _ => return None,
+                };
+                Some(AssignmentMatchArm { pat: &arm.pat, transfer })
+            })
+            .collect()
     }
 
     fn retained_conditional_assignment<'b>(
