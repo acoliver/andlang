@@ -323,7 +323,9 @@ impl Analyzer<'_> {
         span: Span,
         scopes: &[&'b [Stmt]],
     ) -> Option<Vec<AssignmentMatchArm<'b>>> {
-        if !scalar(scrutinee.ty) {
+        // A retained match must be able to revisit later patterns without
+        // tracking a borrow of its scrutinee across arm evaluation.
+        if !self.supports_match_guard(scrutinee) {
             return None;
         }
         arms.into_iter()
