@@ -59,34 +59,45 @@ impl Analyzer<'_> {
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
         match &value.kind {
-            ExprKind::Tuple(members) | ExprKind::Array(members) => {
-                self.split_first_member(members.iter(), scopes)
-            }
+            ExprKind::Tuple(members) | ExprKind::Array(members) => self.split_member(members.iter(), scopes),
             ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
-                self.split_first_member(fields.iter().map(|(_, value)| value), scopes)
+                self.split_member(fields.iter().map(|(_, value)| value), scopes)
             }
             _ => None,
         }
     }
 
-    fn split_first_member<'b>(
+    fn split_member<'b>(
         &self,
         mut rest: impl Iterator<Item = &'b Expr> + Clone,
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
-        let first = rest.next()?;
-        if !self.scoped(first.ty) {
-            return None;
-        }
+        let mut leading = Vec::new();
+        let first = loop {
+            let member = rest.next()?;
+            if self.scoped(member.ty) {
+                break member;
+            }
+            // These members contribute no outgoing loans and cannot skip
+            // the split. Evaluate them once, before the condition.
+            if !normal(member) {
+                return None;
+            }
+            leading.push(member);
+        };
         if let ExprKind::Match { scrutinee, arms, .. } = &first.kind {
-            return self.split_member_match(scrutinee, arms, rest, scopes);
+            return if leading.is_empty() {
+                self.split_member_match(scrutinee, arms, rest, scopes)
+            } else {
+                None
+            };
         }
         let ExprKind::If(cond, then, Some(otherwise)) = &first.kind else { return None };
         if !normal(cond) {
             return None;
         }
         // Specialize the aggregate suffix for each arm so only the selected
-        // borrow is live. Splitting the first member needs no prefix replay.
+        // borrow is live; leading members are shared by both arms.
         let plan_arm = |block| {
             let mut parts = Vec::new();
             self.collect_member_block(block, &mut parts, Some(scopes))?;
@@ -95,7 +106,12 @@ impl Analyzer<'_> {
             Some(CleanupArm::ConditionalResult { prefix: &[], result: JumpResult::Parts(parts) })
         };
         let exit = ConditionalExit { prefix: &[], test: first, suffix: &[], tail: None, returns_arm: true };
-        Some(JumpResult::Conditional { exit, cond, arms: Box::new([plan_arm(then)?, plan_arm(otherwise)?]) })
+        Some(JumpResult::Conditional {
+            exit,
+            cond,
+            leading,
+            arms: Box::new([plan_arm(then)?, plan_arm(otherwise)?]),
+        })
     }
 
     fn split_member_match<'b>(

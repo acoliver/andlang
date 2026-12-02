@@ -1,0 +1,19 @@
+// spec: own.excl, own.copy, items.struct, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, types.array, types.slice
+// since: v0.07
+// expect-error: E0603 at 10:21
+// no-other-diagnostics
+copy scoped struct View { tag: i64, data: [i64] }
+fn check(choose: bool, stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var views = [View { data: second[..], tag: 0 }; 2]
+    views[{ first = [30, 31]; 1 }] = View {
+        tag: 1,
+        data: if choose {
+            if stop { return 7; };
+            first[..]
+        } else { second[..] },
+    }
+    views[1].data[0] + views[1].tag
+}
+fn main() {}

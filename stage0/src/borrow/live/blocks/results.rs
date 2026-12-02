@@ -66,6 +66,7 @@ enum AssignmentMatchTransfer<'b> {
 
 struct AssignmentStoreBranch<'b> {
     cond: &'b Expr,
+    leading: Vec<&'b Expr>,
     prefixes: Vec<SequencePrefix<'b>>,
     then_arm: AssignmentMatchTransfer<'b>,
     else_arm: AssignmentMatchTransfer<'b>,
@@ -549,7 +550,7 @@ impl Analyzer<'_> {
                 reaches_store,
             })
         };
-        let (cond, prefixes, local, arms) = match result {
+        let (cond, leading, prefixes, local, arms) = match result {
             JumpResult::Exit(jump) => return Some(AssignmentMatchTransfer::Exit(jump)),
             JumpResult::Match { scrutinee, arms } => {
                 let arms = self.retained_match_arms(scrutinee, arms, place, span, scopes)?;
@@ -566,8 +567,10 @@ impl Analyzer<'_> {
             {
                 return self.retained_forwarded_assignment(plan, place, span, scopes, Vec::new());
             }
-            JumpResult::Conditional { cond, arms, .. } if supports_store_branches([&arms[0], &arms[1]]) => {
-                (cond, Vec::new(), Vec::new(), *arms)
+            JumpResult::Conditional { cond, leading, arms, .. }
+                if supports_store_branches([&arms[0], &arms[1]]) =>
+            {
+                (cond, leading, Vec::new(), Vec::new(), *arms)
             }
             JumpResult::BorrowedSequence(plan)
                 if supports_store_branches([&plan.terminal.then_arm, &plan.terminal.else_arm]) =>
@@ -576,7 +579,7 @@ impl Analyzer<'_> {
                 let mut local = active[active.len() - wrappers.len()..].to_vec();
                 local.push(prefix);
                 wrappers.push(SequencePrefix { stmts: prefix, exits });
-                (terminal.cond, wrappers, local, [terminal.then_arm, terminal.else_arm])
+                (terminal.cond, Vec::new(), wrappers, local, [terminal.then_arm, terminal.else_arm])
             }
             result => {
                 let (parts, prefix) = retained_arm_capture(result)?;
@@ -587,6 +590,7 @@ impl Analyzer<'_> {
         let [then_arm, else_arm] = arms;
         let branch = Box::new(AssignmentStoreBranch {
             cond,
+            leading,
             prefixes,
             then_arm: arm_transfer(then_arm)?,
             else_arm: arm_transfer(else_arm)?,
@@ -936,6 +940,11 @@ impl Analyzer<'_> {
         let exit = ConditionalExit { prefix: &[], test: value, suffix: &[], tail: None, returns_arm: true };
         let then_arm = self.cleanup_arm(&exit, Some(then), scopes)?;
         let else_arm = self.cleanup_arm(&exit, otherwise.as_ref(), scopes)?;
-        Some(JumpResult::Conditional { exit, cond, arms: Box::new([then_arm, else_arm]) })
+        Some(JumpResult::Conditional {
+            exit,
+            cond,
+            leading: Vec::new(),
+            arms: Box::new([then_arm, else_arm]),
+        })
     }
 }

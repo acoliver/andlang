@@ -162,8 +162,16 @@ enum JumpResult<'b> {
     BorrowedSequence(Box<BorrowedSequence<'b>>),
     Parts(Vec<ResultPart<'b>>),
     Forwarded(ForwardedResult<'b>),
-    Conditional { exit: ConditionalExit<'b>, cond: &'b Expr, arms: Box<[CleanupArm<'b>; 2]> },
-    Match { scrutinee: &'b Expr, arms: Vec<results::MatchJumpArm<'b>> },
+    Conditional {
+        exit: ConditionalExit<'b>,
+        cond: &'b Expr,
+        leading: Vec<&'b Expr>,
+        arms: Box<[CleanupArm<'b>; 2]>,
+    },
+    Match {
+        scrutinee: &'b Expr,
+        arms: Vec<results::MatchJumpArm<'b>>,
+    },
 }
 
 struct CleanupPath<'b> {
@@ -291,7 +299,8 @@ impl Analyzer<'_> {
             return None;
         }
         let prefix = exit.prefix;
-        let result = JumpResult::Conditional { exit, cond, arms: Box::new([then_arm, else_arm]) };
+        let result =
+            JumpResult::Conditional { exit, cond, leading: Vec::new(), arms: Box::new([then_arm, else_arm]) };
         self.scan_result_cfg(result, &[], prefix, live);
         Some(())
     }
@@ -304,7 +313,12 @@ impl Analyzer<'_> {
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
         let then_arm = self.cleanup_arm(&exit, Some(then), &[])?;
         let else_arm = self.cleanup_arm(&exit, otherwise.as_ref(), &[])?;
-        Some(JumpResult::Conditional { exit, cond, arms: Box::new([then_arm, else_arm]) })
+        Some(JumpResult::Conditional {
+            exit,
+            cond,
+            leading: Vec::new(),
+            arms: Box::new([then_arm, else_arm]),
+        })
     }
 
     fn statement_end<'b>(&self, body: &'b Block) -> (&'b [Stmt], StatementEnd<'b>) {

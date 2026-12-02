@@ -142,11 +142,12 @@ impl<'b> Cfg<'b> {
         dest: Node,
         scopes: &[&'b [Stmt]],
     ) -> Node {
-        let AssignmentStoreBranch { cond, prefixes, then_arm, else_arm } = branch;
+        let AssignmentStoreBranch { cond, leading, prefixes, then_arm, else_arm } = branch;
         let then_node = self.assignment_transfer(then_arm, dest, scopes);
         let else_node = self.assignment_transfer(else_arm, dest, scopes);
         let entry = self.node(Op::Eval(cond), [then_node, else_node]);
-        self.forwarded_prefixes(prefixes, entry, Some(cond))
+        let entry = self.leading_members(&leading, entry);
+        self.forwarded_prefixes(prefixes, entry, leading.first().copied().or(Some(cond)))
     }
 
     fn single_assignment(&mut self, plan: AssignmentExit<'b>, next: Node, scopes: &[&'b [Stmt]]) -> Node {
@@ -304,11 +305,19 @@ impl<'b> Cfg<'b> {
             JumpResult::Exit(jump) => self.jump(*jump),
             JumpResult::Forwarded(plan) => self.forwarded(plan, dest),
             JumpResult::Match { scrutinee, arms } => self.lower_match(scrutinee, arms, scopes, dest),
-            JumpResult::Conditional { exit, cond, arms } => {
-                self.conditional_result(&exit, cond, *arms, scopes, dest)
+            JumpResult::Conditional { exit, cond, leading, arms } => {
+                let entry = self.conditional_result(&exit, cond, *arms, scopes, dest);
+                self.leading_members(&leading, entry)
             }
             JumpResult::BorrowedSequence(plan) => self.borrowed_sequence(*plan, dest),
         }
+    }
+
+    fn leading_members(&mut self, members: &[&'b Expr], mut next: Node) -> Node {
+        for &member in members.iter().rev() {
+            next = self.node(Op::Eval(member), [next]);
+        }
+        next
     }
 
     fn conditional_result(
@@ -517,7 +526,7 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
     operand: Option<&'b Expr>,
 ) -> Option<&'b Expr> {
     match result {
-        JumpResult::Conditional { cond, .. } => Some(*cond),
+        JumpResult::Conditional { cond, leading, .. } => leading.first().copied().or(Some(*cond)),
         JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
         JumpResult::Parts(parts) => operand.filter(|_| !parts_have_exits(parts)),
         JumpResult::Forwarded(plan) => {
