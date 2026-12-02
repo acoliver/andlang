@@ -110,8 +110,7 @@ impl Analyzer<'_> {
             // Block guard scopes are already trimmed, but nested results
             // must not add enclosing cleanup back on fallthrough.
             GuardPlan::Block { plan, full_scope_count } => {
-                matches!(*plan.result, JumpResult::Parts(_))
-                    || Self::localize_statement_match_fallthrough(&mut plan.result, *full_scope_count)
+                Self::localize_statement_arm_result(&mut plan.result, *full_scope_count)
             }
         }
     }
