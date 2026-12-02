@@ -206,8 +206,6 @@ impl Analyzer<'_> {
                         && !normal(end))
             }) {
                 (prefix, Some(end))
-            } else if require_active_defer {
-                return None;
             } else {
                 // There is no result to carry; the prefix still owns its
                 // exit edges and any cleanup registered on fallthrough.
@@ -215,26 +213,26 @@ impl Analyzer<'_> {
             };
             prefixes.push(SequencePrefix { stmts, exits: self.statement_exits(stmts, &scopes)? });
             scopes.push(stmts);
+            if let Some(ExprKind::Block(nested)) = tail.map(|tail| &tail.kind) {
+                body = nested;
+                continue;
+            }
+            if require_active_defer && !scopes.iter().any(|stmts| defers(stmts).next().is_some()) {
+                return None;
+            }
             let Some(tail) = tail else {
                 break (Box::new(JumpResult::Parts(Vec::new())), None);
             };
-            if let ExprKind::Block(nested) = &tail.kind {
-                body = nested;
+            let result = if matches!(tail.kind, ExprKind::Match { .. })
+                || (matches!(tail.kind, ExprKind::If(..)) && !normal(tail))
+            {
+                self.jump_result(Some(tail), &scopes)?
+            } else if normal(tail) {
+                JumpResult::Parts(self.cleanup_result(Some(tail))?)
             } else {
-                if require_active_defer && !scopes.iter().any(|stmts| defers(stmts).next().is_some()) {
-                    return None;
-                }
-                let result = if matches!(tail.kind, ExprKind::Match { .. })
-                    || (matches!(tail.kind, ExprKind::If(..)) && !normal(tail))
-                {
-                    self.jump_result(Some(tail), &scopes)?
-                } else if normal(tail) {
-                    JumpResult::Parts(self.cleanup_result(Some(tail))?)
-                } else {
-                    return None;
-                };
-                break (Box::new(result), Some(tail));
-            }
+                return None;
+            };
+            break (Box::new(result), Some(tail));
         };
         Some(ForwardedResult { scopes, prefixes, result, tail })
     }

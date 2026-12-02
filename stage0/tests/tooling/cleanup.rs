@@ -3,6 +3,17 @@
 use super::cli;
 
 #[test]
+fn json_reports_live_borrow_on_exit_before_terminal_block_defer() {
+    let path = "tests/compile_fail/own/live_defer_terminal_block_ending_in_defer.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    assert!(text.contains(r#""binding":"view""#), "{text}");
+}
+
+#[test]
 fn json_reports_live_borrow_on_exit_from_terminal_discarded_match() {
     let path = "tests/compile_fail/own/live_defer_terminal_block_with_discarded_match.and";
     let out = cli(&["check", "--format=json", path]);
