@@ -1,0 +1,20 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer, types.slice, types.tuple
+// since: v0.07
+// stdout: rhs\nouter\n30\nrhs\nlater\nouter\n11\n
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [(other[..], 0), (other[..], 0)]
+    defer { println("outer"); }
+    views[{ if stop { data = [30, 31]; return data[0]; }; 1 }] = {
+        defer { println("rhs"); }
+        (data[..], 1)
+    }
+    defer { println("later"); }
+    views[1].0[0] + views[1].1
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}
