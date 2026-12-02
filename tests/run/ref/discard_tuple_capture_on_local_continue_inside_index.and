@@ -1,0 +1,28 @@
+// spec: own.excl, expr.block, expr.call, expr.index, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.array, types.string, types.tuple
+// since: v0.07
+// stdout: attempt 1\nattempt 2\nindex hello!\nouter hello!\nhello! 2\n
+
+fn main() {
+    var text = String.from("hello")
+    var slots = [0]
+    const result = outer: loop {
+        defer { println("outer {text}"); }
+        slots[{
+            defer { println("index {text}"); }
+            var step: i64 = 0
+            retry: loop {
+                step += 1;
+                const iteration = step
+                defer { println("attempt {iteration}"); }
+                const unused = break outer (text.as_str(), match step {
+                    1 => {
+                        text.push_str("!");
+                        continue retry;
+                    },
+                    _ => 2,
+                });
+            }
+        }] = 1;
+    }
+    println("{result.0} {result.1}")
+}
