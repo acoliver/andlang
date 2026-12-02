@@ -1,0 +1,21 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.order, stmt.assign, stmt.defer, types.array, types.slice
+// since: v0.07
+// stdout: test\nfirst\n0 30\ntest\nsecond\n0 30\n
+fn check(choose: bool) {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    const empty = [if { println("test"); choose } {
+        defer { println("first"); }
+        first[..]
+    } else {
+        defer { println("second"); }
+        second[..]
+    }; 0]
+    first = [30, 31];
+    println("{empty.len()} {first[0]}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}

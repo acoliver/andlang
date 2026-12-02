@@ -605,10 +605,17 @@ impl Analyzer<'_> {
         value: &Expr,
         live: &mut LiveSet,
     ) -> Option<()> {
-        if !is_aggregate_constructor(value) || !self.scoped(value.ty) || !normal(value) {
+        if !is_aggregate_constructor(value) || !normal(value) {
             return None;
         }
-        let result = self.split_aggregate_result(value, &[])?;
+        let result = match &value.kind {
+            // Keep the operand live through its own cleanup, then discard it.
+            ExprKind::Repeat(operand, 0) if self.scoped(operand.ty) => {
+                self.structured_statement_result(operand, &[])?
+            }
+            _ if self.scoped(value.ty) => self.split_aggregate_result(value, &[])?,
+            _ => return None,
+        };
         self.scan_result_cfg(result, &[], &[], live);
         Some(())
     }
