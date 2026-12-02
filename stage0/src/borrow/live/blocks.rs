@@ -419,7 +419,15 @@ impl Analyzer<'_> {
             if let Some(sequence) = self.borrowed_sequence(block, &scopes) {
                 return Some(CleanupArm::BorrowedSequence(Box::new(sequence)));
             }
-            let plan = Box::new(self.mixed_plan(block, &scopes)?);
+            let Some(plan) = self.mixed_plan(block, &scopes) else {
+                // Prefer the mixed plan where available. A wrapped match can
+                // still forward its result when the mixed planner cannot lower it.
+                if exit.returns_arm && !scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_))) {
+                    return self.forwarded_result(block, &scopes).map(CleanupArm::ForwardedResult);
+                }
+                return None;
+            };
+            let plan = Box::new(plan);
             if scoped {
                 let tail = match plan.as_ref() {
                     MixedPlan::Conditional(arm) => arm.tail?,
