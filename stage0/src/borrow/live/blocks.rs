@@ -200,11 +200,11 @@ impl Analyzer<'_> {
         let mut prefixes = Vec::new();
         let (result, tail) = loop {
             let (stmts, tail) = block_end(body)?;
-            // For a discarded block, an exiting conditional can be lowered
-            // like a tail as long as it cannot carry a borrow into cleanup.
+            // A discarded non-borrowing statement can share tail lowering.
+            // Block wrappers preserve their own defer registrations.
             if body.tail.is_none()
                 && (require_active_defer
-                    || !matches!(tail.kind, ExprKind::If(..) | ExprKind::Match { .. })
+                    || !matches!(tail.kind, ExprKind::If(..) | ExprKind::Match { .. } | ExprKind::Block(_))
                     || self.scoped(tail.ty)
                     || normal(tail))
             {
