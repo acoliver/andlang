@@ -3,6 +3,19 @@
 use super::cli;
 
 #[test]
+fn json_locates_enclosing_defer_read_on_reference_index_guard_return() {
+    let path = "tests/compile_fail/own/live_enclosing_defer_on_reference_index_guard_return.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    assert!(text.contains(r#""live_borrow":"`view`","binding":"view""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":316,"end":329,"line":9,"column":13}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_cites_first_index_before_a_possible_exit_but_not_a_later_read() {
     let path = "tests/compile_fail/own/live_view_before_exiting_reference_index.and";
     let out = cli(&["check", "--format=json", path]);

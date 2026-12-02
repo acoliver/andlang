@@ -1,0 +1,23 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.defer, stmt.ref
+// since: v0.07
+// expect-error: E0601 at 13:25
+// no-other-diagnostics
+fn check(stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var items: [usize; 2] = [10, 11]
+    defer { println(view); }
+    ref item = items[match true {
+        true if {
+            if stop {
+                defer { text.push_str("!"); }
+                return 7;
+            }
+            false
+        } => 0,
+        _ => 1,
+    }]
+    return item;
+}
+
+fn main() {}
