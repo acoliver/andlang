@@ -1,0 +1,14 @@
+// spec: own.excl, expr.block, expr.index, stmt.assign, types.slice, types.array
+// since: v0.07
+// expect-error: E0603 at 9:20
+// no-other-diagnostics
+fn check() -> usize {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [[other[..]; 2]; 2]
+    views[{ data = [30, 31]; 1 }] = {
+        [data[..]; 2]
+    }
+    views[1].len()
+}
+fn main() {}
