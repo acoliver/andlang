@@ -16,7 +16,7 @@ enum MatchArmTransfer<'b> {
 
 enum GuardPlan<'b> {
     Plain,
-    Block(ForwardedResult<'b>),
+    Block { plan: ForwardedResult<'b>, full_scope_count: usize },
     Conditional(Box<MixedArm<'b>>),
 }
 
@@ -67,10 +67,10 @@ impl Analyzer<'_> {
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
         let mut plan = self.jump_result(Some(test), scopes)?;
-        Self::localize_statement_match_fallthrough(&mut plan, Some(scopes.len())).then_some(plan)
+        Self::localize_statement_match_fallthrough(&mut plan, scopes.len()).then_some(plan)
     }
 
-    fn localize_statement_match_fallthrough(plan: &mut JumpResult<'_>, inherited: Option<usize>) -> bool {
+    fn localize_statement_match_fallthrough(plan: &mut JumpResult<'_>, inherited: usize) -> bool {
         let JumpResult::Match { arms, .. } = plan else { return false };
         arms.iter_mut().all(|arm| match &mut arm.transfer {
             MatchArmTransfer::GuardExit(_) => true,
@@ -81,16 +81,15 @@ impl Analyzer<'_> {
         })
     }
 
-    fn localize_statement_arm_result(result: &mut JumpResult<'_>, inherited: Option<usize>) -> bool {
+    fn localize_statement_arm_result(result: &mut JumpResult<'_>, inherited: usize) -> bool {
         match result {
             JumpResult::Parts(_) | JumpResult::Exit(_) => true,
             // A directly nested match adds no cleanup scope of its own.
             JumpResult::Match { .. } => Self::localize_statement_match_fallthrough(result, inherited),
             JumpResult::Forwarded(plan) => {
-                let Some(inherited) = inherited else { return false };
                 // Nested arm plans were built with the full, untrimmed scope list.
                 if !matches!(*plan.result, JumpResult::Parts(_))
-                    && !Self::localize_statement_match_fallthrough(&mut plan.result, Some(plan.scopes.len()))
+                    && !Self::localize_statement_match_fallthrough(&mut plan.result, plan.scopes.len())
                 {
                     return false;
                 }
@@ -108,9 +107,9 @@ impl Analyzer<'_> {
             GuardPlan::Plain | GuardPlan::Conditional(_) => true,
             // Block guard scopes are already trimmed, but nested results
             // must not add enclosing cleanup back on fallthrough.
-            GuardPlan::Block(plan) => {
+            GuardPlan::Block { plan, full_scope_count } => {
                 matches!(*plan.result, JumpResult::Parts(_))
-                    || Self::localize_statement_match_fallthrough(&mut plan.result, None)
+                    || Self::localize_statement_match_fallthrough(&mut plan.result, *full_scope_count)
             }
         }
     }
@@ -207,8 +206,9 @@ impl Analyzer<'_> {
         let mut plan = self.forwarded_result(block, scopes)?;
         // Guard completion unwinds only its own scopes. The exit plans
         // retain the enclosing defers for jumps out of the guard.
+        let full_scope_count = plan.scopes.len();
         plan.scopes = plan.scopes.split_off(scopes.len());
-        Some(GuardPlan::Block(plan))
+        Some(GuardPlan::Block { plan, full_scope_count })
     }
 
     fn match_terminal_jump<'b>(&self, expr: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpArm<'b>> {

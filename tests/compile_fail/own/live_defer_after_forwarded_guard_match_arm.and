@@ -1,0 +1,26 @@
+// spec: own.excl, expr.if, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 23:13
+// no-other-diagnostics
+fn check(choose: bool, early: bool, leave: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    match choose {
+        true if {
+            defer { println("guard cleanup"); }
+            match early {
+                true => { return },
+                false => {
+                    defer { println("inner"); }
+                    if leave { return }
+                    false
+                },
+            }
+        } => (),
+        _ => (),
+    };
+    defer { println(view); }
+    defer { text.push_str("!"); }
+}
+
+fn main() {}

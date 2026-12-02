@@ -306,7 +306,7 @@ impl<'b> Cfg<'b> {
                 let else_node = self.mixed_branch(plan.else_arm, next);
                 self.node(Op::Eval(plan.cond), [then_node, else_node])
             }
-            GuardPlan::Block(plan) => self.forwarded(plan, next),
+            GuardPlan::Block { plan, .. } => self.forwarded(plan, next),
         }
     }
 
