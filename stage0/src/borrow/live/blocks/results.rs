@@ -36,7 +36,7 @@ pub(super) struct AssignmentExit<'b> {
 
 enum AssignmentValue<'b> {
     Result(JumpResult<'b>),
-    Match(&'b Expr, Vec<AssignmentMatchArm<'b>>),
+    Match(&'b Expr, Vec<&'b Expr>, Vec<AssignmentMatchArm<'b>>),
     Branch(Box<AssignmentStoreBranch<'b>>),
     Forwarded {
         scopes: Vec<&'b [Stmt]>,
@@ -422,7 +422,7 @@ impl Analyzer<'_> {
         } else if self.scoped(value.ty) && (!immediate_store || is_aggregate_constructor(value)) {
             if let ExprKind::Match { scrutinee, arms, .. } = &value.kind {
                 let arms = self.retained_match_assignment(scrutinee, arms, place, span, &scopes)?;
-                (AssignmentValue::Match(scrutinee, arms), Some(scrutinee.as_ref()))
+                (AssignmentValue::Match(scrutinee, Vec::new(), arms), Some(scrutinee.as_ref()))
             } else {
                 let result = self.forwardable_result(value, &scopes)?;
                 let input = exiting_input_witness(&result);
@@ -552,12 +552,12 @@ impl Analyzer<'_> {
         };
         let (cond, leading, prefixes, local, arms) = match result {
             JumpResult::Exit(jump) => return Some(AssignmentMatchTransfer::Exit(jump)),
-            JumpResult::Match { scrutinee, arms } => {
+            JumpResult::Match { scrutinee, leading, arms } => {
                 let arms = self.retained_match_arms(scrutinee, arms, place, span, scopes)?;
                 return Some(AssignmentMatchTransfer::Store(AssignmentExit {
                     place,
                     span,
-                    value: AssignmentValue::Match(scrutinee, arms),
+                    value: AssignmentValue::Match(scrutinee, leading, arms),
                     indices: Vec::new(),
                     reaches_store: false,
                 }));
@@ -834,7 +834,7 @@ impl Analyzer<'_> {
                 Some(MatchJumpArm { arm, transfer: MatchArmTransfer::Body { result, guard_plan } })
             })
             .collect::<Option<_>>()?;
-        Some(JumpResult::Match { scrutinee, arms })
+        Some(JumpResult::Match { scrutinee, leading: Vec::new(), arms })
     }
 
     fn supports_match_guard(&self, scrutinee: &Expr) -> bool {

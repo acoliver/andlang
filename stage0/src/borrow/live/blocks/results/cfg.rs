@@ -93,7 +93,10 @@ impl<'b> Cfg<'b> {
 
     fn assignment(&mut self, plan: AssignmentExit<'b>, next: Node, scopes: &[&'b [Stmt]]) -> Node {
         match plan.value {
-            AssignmentValue::Match(scrutinee, arms) => self.match_assignment(scrutinee, arms, next, scopes),
+            AssignmentValue::Match(scrutinee, leading, arms) => {
+                let entry = self.match_assignment(scrutinee, arms, next, scopes);
+                self.leading_members(&leading, entry)
+            }
             AssignmentValue::Branch(branch) => self.assignment_store_branch(*branch, next, scopes),
             AssignmentValue::Forwarded { scopes: local, prefixes, input, result } => {
                 let scopes: Vec<_> = scopes.iter().copied().chain(local).collect();
@@ -304,7 +307,10 @@ impl<'b> Cfg<'b> {
             JumpResult::Parts(parts) => self.result(parts, scopes, dest),
             JumpResult::Exit(jump) => self.jump(*jump),
             JumpResult::Forwarded(plan) => self.forwarded(plan, dest),
-            JumpResult::Match { scrutinee, arms } => self.lower_match(scrutinee, arms, scopes, dest),
+            JumpResult::Match { scrutinee, leading, arms } => {
+                let entry = self.lower_match(scrutinee, arms, scopes, dest);
+                self.leading_members(&leading, entry)
+            }
             JumpResult::Conditional { exit, cond, leading, arms } => {
                 let entry = self.conditional_result(&exit, cond, *arms, scopes, dest);
                 self.leading_members(&leading, entry)
@@ -527,7 +533,7 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
 ) -> Option<&'b Expr> {
     match result {
         JumpResult::Conditional { cond, leading, .. } => leading.first().copied().or(Some(*cond)),
-        JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
+        JumpResult::Match { scrutinee, leading, .. } => leading.first().copied().or(Some(*scrutinee)),
         JumpResult::Parts(parts) => operand.filter(|_| !parts_have_exits(parts)),
         JumpResult::Forwarded(plan) => {
             first_entry_input(plan.prefixes.iter().flat_map(|prefix| prefix.stmts), || forwarded_input(plan))

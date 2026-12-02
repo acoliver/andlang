@@ -170,6 +170,7 @@ enum JumpResult<'b> {
     },
     Match {
         scrutinee: &'b Expr,
+        leading: Vec<&'b Expr>,
         arms: Vec<results::MatchJumpArm<'b>>,
     },
 }

@@ -86,11 +86,10 @@ impl Analyzer<'_> {
             leading.push(member);
         };
         if let ExprKind::Match { scrutinee, arms, .. } = &first.kind {
-            return if leading.is_empty() {
-                self.split_member_match(scrutinee, arms, rest, scopes)
-            } else {
-                None
-            };
+            let mut plan = self.split_member_match(scrutinee, arms, rest, scopes)?;
+            let JumpResult::Match { leading: inputs, .. } = &mut plan else { return None };
+            *inputs = leading;
+            return Some(plan);
         }
         let ExprKind::If(cond, then, Some(otherwise)) = &first.kind else { return None };
         if !normal(cond) {

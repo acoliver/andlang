@@ -1,0 +1,40 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: leading\ntest\nguard\nfirst\nnext\nindex\nlater\nouter\n13\nleading\ntest\nguard\nsecond\nnext\nindex\nlater\nouter\n23\nleading\ntest\nguard\nfirst\nnext\nindex\nouter\n30\nleading\ntest\nexit\nouter\n7\n
+fn check(mode: i64, choose_first: bool, stop_index: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var views = [(0, second[..], 0); 2]
+    defer { println("outer"); }
+    views[{
+        println("index")
+        if stop_index {
+            first = [30, 31];
+            return first[0];
+        };
+        1
+    }] = ({ println("leading"); 2 }, match { println("test"); mode } {
+        0 if { defer { println("guard"); } choose_first } => {
+            defer { println("first"); }
+            first[..]
+        },
+        0 => {
+            defer { println("second"); }
+            first = [30, 31];
+            second[..]
+        },
+        _ => {
+            defer { println("exit"); }
+            return 7;
+        },
+    }, { println("next"); 1 })
+    defer { println("later"); }
+    views[1].0 + views[1].1[0] + views[1].2
+}
+
+fn main() {
+    println("{check(0, true, false)}")
+    println("{check(0, false, false)}")
+    println("{check(0, true, true)}")
+    println("{check(1, false, false)}")
+}
