@@ -1,0 +1,29 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, expr.match, expr.order, stmt.assign, stmt.defer, types.string, types.tuple
+// since: v0.07
+// stdout: guard\ncontinue\niteration 1\nguard\nbreak\niteration 2\nhello\n
+struct Data { text: String }
+
+fn main() {
+    var step: i64 = 0
+    var data = Data { text: String.from("hello") }
+    const source: ref Data = data
+    loop {
+        step += 1;
+        defer { println("iteration {step}"); }
+        const pair = (match step {
+            _ if { defer { println("guard"); }; step == 1 } => {
+                defer { println("continue"); }
+                continue;
+            },
+            _ => {
+                defer { println("break"); }
+                break;
+            },
+        }, if step > 0 { source.text.as_str()[1..] } else { "fallback" }, {
+            data.text = String.from("unreachable");
+            0
+        })
+        println("{pair.1}")
+    }
+    println("{data.text}")
+}
