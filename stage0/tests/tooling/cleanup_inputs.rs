@@ -3,6 +3,20 @@
 use super::cli;
 
 #[test]
+fn json_locates_condition_but_not_branch_read_in_borrowed_break_operand() {
+    let path = "tests/compile_fail/own/live_view_borrowed_break_condition.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let condition = format!(r#""later_use":{{"path":"{path}","start":507,"end":522,"line":16,"column":16}}"#);
+    assert!(lines[0].contains(&condition), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+}
+
+#[test]
 fn json_locates_first_input_of_borrowed_break_operand() {
     let path = "tests/compile_fail/own/live_view_borrowed_break_input.and";
     let out = cli(&["check", "--format=json", path]);
