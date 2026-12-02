@@ -311,7 +311,15 @@ impl<'b> Cfg<'b> {
         mut next: Node,
         mut tail: Option<&'b Expr>,
     ) -> Node {
+        // A flattened tail prefix runs after all preceding prefixes, but
+        // its own statements must still see registrations one at a time.
+        self.registered.extend(
+            prefixes.iter().map(|prefix| prefix.stmts).filter(|stmts| defers(stmts).next().is_some()),
+        );
         for prefix in prefixes.into_iter().rev() {
+            if defers(prefix.stmts).next().is_some() {
+                self.registered.pop();
+            }
             next = self.prefix_with_tail(prefix.stmts, prefix.exits, next, tail);
             tail = first_entry_input(prefix.stmts.iter(), || tail);
         }
