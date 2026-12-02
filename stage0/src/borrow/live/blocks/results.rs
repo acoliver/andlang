@@ -376,7 +376,11 @@ impl Analyzer<'_> {
                 .aggregate_exit_parts(value, scopes)
                 .map(JumpResult::Parts)
                 .or_else(|| self.split_aggregate_result(value, scopes)),
-            Some(value) if is_exiting_call(value) => self.split_call_arguments(value, scopes),
+            Some(value) if is_exiting_call(value) => {
+                // The invocation consumes its argument loans before the scalar result unwinds.
+                let call = self.split_call_arguments(value, scopes)?;
+                Some(JumpResult::Parts(vec![ResultPart::Discard(Box::new(call))]))
+            }
             _ if operand.is_none_or(normal) => self.cleanup_result(operand).map(JumpResult::Parts),
             _ => None,
         }

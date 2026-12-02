@@ -140,9 +140,6 @@ impl Analyzer<'_> {
             }
         }
         if invokes_mutably {
-            if !normal(call) {
-                return None;
-            }
             members.push(Member::Invoke(call));
         }
         self.split_members(call.loc.span, &members, scopes)

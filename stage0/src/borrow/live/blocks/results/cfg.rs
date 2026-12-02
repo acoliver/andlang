@@ -570,7 +570,10 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
     match result {
         JumpResult::Conditional { cond, leading, .. } => leading_input(leading, cond),
         JumpResult::Match { scrutinee, leading, .. } => leading_input(leading, scrutinee),
-        JumpResult::Parts(parts) => operand.filter(|_| !parts_have_exits(parts)),
+        JumpResult::Parts(parts) => match parts.as_slice() {
+            [ResultPart::Discard(plan)] => result_input(plan, None),
+            _ => operand.filter(|_| !parts_have_exits(parts)),
+        },
         JumpResult::Forwarded(plan) => {
             first_entry_input(plan.prefixes.iter().flat_map(|prefix| prefix.stmts), || forwarded_input(plan))
         }
