@@ -1,0 +1,20 @@
+// spec: own.excl, items.struct, expr.if, expr.match, expr.index, stmt.assign, types.array, types.slice
+// since: v0.07
+// expect-error: E0603 at 11:18
+// expect-error: E0603 at 17:17
+// no-other-diagnostics
+struct Data { left: [i64; 2], right: [i64; 2], spare: [i64; 2] }
+fn check(choose: bool) -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21], spare: [0, 0] }
+    const view = if choose { data.left[..] } else { data.right[..] }
+    const copied = view
+    data.right = [30, 31];
+    copied[0]
+}
+fn check_match(choose: bool) -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21], spare: [0, 0] }
+    const view = match choose { true => data.left[..], false => data.right[..] }
+    data.left = [30, 31];
+    view[0]
+}
+fn main() {}

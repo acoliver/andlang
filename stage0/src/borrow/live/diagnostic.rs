@@ -9,21 +9,48 @@ impl Analyzer<'_> {
             return;
         }
         self.binding_captures[id] = self.initializer_capture(value);
-        self.binding_places[id] = self.initializer_place(value);
+        let mut places = Vec::new();
+        self.collect_initializer_places(value, &mut places);
+        self.binding_places[id] = places;
     }
 
-    fn initializer_place(&self, value: &Expr) -> Option<Place> {
+    // Each recorded place is a possible backing store. An unresolved arm
+    // contributes no exact place, but does not erase the other arms' loans.
+    fn collect_initializer_places(&self, value: &Expr, places: &mut Vec<Place>) {
         if !matches!(value.ty, Ty::Str | Ty::Slice(_)) {
-            return None;
+            return;
         }
         if let Some((owner, place, ..)) = self.direct_value_borrow(value) {
-            return (self.owned_storage_root(&place) == Some(owner)).then(|| place.into_owned());
+            if self.owned_storage_root(&place) == Some(owner) && !places.contains(&place) {
+                places.push(place.into_owned());
+            }
+            return;
         }
         match &value.kind {
-            ExprKind::Block(block) => self.initializer_place(block.tail.as_deref()?),
-            ExprKind::Slice { base, .. } => self.initializer_place(base),
-            ExprKind::Local(id) => self.binding_places[*id].clone(),
-            _ => None,
+            ExprKind::Block(block) => {
+                if let Some(tail) = &block.tail {
+                    self.collect_initializer_places(tail, places);
+                }
+            }
+            ExprKind::Slice { base, .. } => self.collect_initializer_places(base, places),
+            ExprKind::Local(id) => {
+                for place in &self.binding_places[*id] {
+                    if !places.contains(place) {
+                        places.push(place.clone());
+                    }
+                }
+            }
+            ExprKind::If(_, then, Some(otherwise)) => {
+                for tail in [then.tail.as_deref(), otherwise.tail.as_deref()].into_iter().flatten() {
+                    self.collect_initializer_places(tail, places);
+                }
+            }
+            ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    self.collect_initializer_places(&arm.body, places);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -92,13 +119,13 @@ impl Analyzer<'_> {
             _ => None,
         };
         live.iter().find_map(|&use_| {
-            let place = match use_ {
+            let overlaps = match use_ {
                 LiveUse::Local(id) => {
                     // The write is authorized by the destination and its parents, not its children.
                     let mut chain = std::iter::successors(destination_alias, |&id| self.alias_parents[id]);
                     match self.alias_places[id].as_ref() {
-                        Some(place) if !chain.any(|parent| parent == id) => place,
-                        _ => self.binding_places[id].as_ref()?,
+                        Some(place) if !chain.any(|parent| parent == id) => place.overlaps(&target),
+                        _ => self.binding_places[id].iter().any(|place| place.overlaps(&target)),
                     }
                 }
                 LiveUse::Argument { slot, owner: captured, .. }
@@ -110,11 +137,11 @@ impl Analyzer<'_> {
                 | LiveUse::ArraySubview { slot, owner: captured, .. }
                     if captured == owner =>
                 {
-                    self.owned_capture_places.get(&slot)?
+                    self.owned_capture_places.get(&slot)?.overlaps(&target)
                 }
                 _ => return None,
             };
-            if !place.overlaps(&target) {
+            if !overlaps {
                 return None;
             }
             self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))

@@ -65,7 +65,7 @@ pub fn check(p: &Program) -> Diagnostics {
             aggregate_limit: Cell::new(None),
             pending_view_uses: Vec::new(),
             binding_captures: vec![None; f.locals.len()],
-            binding_places: vec![None; f.locals.len()],
+            binding_places: vec![Vec::new(); f.locals.len()],
         };
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
@@ -123,7 +123,7 @@ struct Analyzer<'a> {
     aggregate_limit: Cell<Option<Span>>,
     pending_view_uses: Vec<(LocalId, Span)>,
     binding_captures: Vec<Option<(LocalId, Span)>>,
-    binding_places: Vec<Option<Place>>,
+    binding_places: Vec<Vec<Place>>,
 }
 
 impl Analyzer<'_> {

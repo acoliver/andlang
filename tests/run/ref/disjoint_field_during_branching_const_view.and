@@ -1,0 +1,17 @@
+// spec: own.excl, items.struct, expr.if, expr.index, expr.interp, stmt.assign, types.array, types.slice
+// since: v0.07
+// stdout: 10 30\n20 30\n
+struct Data { left: [i64; 2], right: [i64; 2], spare: [i64; 2] }
+
+fn check(choose: bool) {
+    var data = Data { left: [10, 11], right: [20, 21], spare: [0, 0] }
+    const view = if choose { data.left[..] } else { data.right[..] }
+    const copied = view
+    data.spare = [30, 31];
+    println("{copied[0]} {data.spare[0]}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
