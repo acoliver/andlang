@@ -683,7 +683,7 @@ impl Analyzer<'_> {
 
     fn seed_cleanup_jump(&mut self, jump: CleanupJump, live: &mut LiveSet) {
         match jump {
-            CleanupJump::Return => live.clear(),
+            CleanupJump::Return => self.seed_return_cleanup(live),
             CleanupJump::Loop { id, continuing } => self.seed_loop_cleanup(id, continuing, live),
         }
     }

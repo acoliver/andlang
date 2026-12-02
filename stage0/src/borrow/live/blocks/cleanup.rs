@@ -53,8 +53,17 @@ impl Analyzer<'_> {
         };
         // The current scan lowers its local cleanup. Only add registered
         // cleanup between the destination and the innermost loop entry.
-        let end = self.live_loops.last().unwrap().defer_base;
-        let crossed = self.enclosing_defers[target.defer_base..end].to_vec();
+        self.scan_crossed_loop_defers(target.defer_base, live);
+    }
+
+    pub(super) fn seed_return_cleanup(&mut self, live: &mut LiveSet) {
+        live.clear();
+        self.scan_crossed_loop_defers(0, live);
+    }
+
+    fn scan_crossed_loop_defers(&mut self, start: usize, live: &mut LiveSet) {
+        let end = self.live_loops.last().map_or(0, |target| target.defer_base);
+        let crossed = self.enclosing_defers[start..end].to_vec();
         let mut successor = None;
         for block in &crossed {
             self.scan_cleanup_block(block, successor, live);

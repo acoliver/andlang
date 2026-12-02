@@ -1,0 +1,35 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// stdout: operand\ninner\nmiddle\nouter\noperand\ninner\nvalue 7\nlate hello\nmiddle\nafter middle hello\nouter\n
+
+fn check(redirect: bool) {
+    var text = String.from("hello")
+    const late = text.as_str()
+    loop {
+        defer { println("outer"); }
+        loop {
+            defer { println("middle"); }
+            const value = loop {
+                defer { println("inner"); }
+                break {
+                    defer { println("operand"); }
+                    if redirect {
+                        text = String.from("changed");
+                        return;
+                    };
+                    7
+                };
+            }
+            defer { println("late {late}"); }
+            println("value {value}")
+            break;
+        }
+        println("after middle {text}")
+        break;
+    }
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
