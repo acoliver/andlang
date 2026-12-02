@@ -124,6 +124,13 @@ fn retained_store_arm<'b>(
     Some((parts, CapturePrefix::Forwarded { scopes, prefixes, tail }))
 }
 
+fn is_aggregate_constructor(expr: &Expr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::Struct(..) | ExprKind::Variant(..)
+    )
+}
+
 fn input_completes(input: &Expr) -> bool {
     input.ty != Ty::Never && cleanup_jump(input).is_none()
 }
@@ -374,15 +381,8 @@ impl Analyzer<'_> {
                 AssignmentValue::Result(JumpResult::Parts(parts))
             };
             (plan, Some(value))
-        } else if !normal(value)
-            && matches!(
-                value.kind,
-                ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::Struct(..) | ExprKind::Variant(..)
-            )
-        {
-            let mut parts = Vec::new();
-            self.collect_result_parts(value, &mut parts, Some(&scopes))?;
-            (AssignmentValue::Retained(parts, CapturePrefix::None), None)
+        } else if is_aggregate_constructor(value) {
+            (AssignmentValue::Retained(self.aggregate_exit_parts(value, &scopes)?, CapturePrefix::None), None)
         } else if self.scoped(value.ty) && !immediate_store {
             if let ExprKind::Match { scrutinee, arms, .. } = &value.kind {
                 let arms = self.retained_match_assignment(scrutinee, arms, place, span, &scopes)?;
@@ -629,6 +629,16 @@ impl Analyzer<'_> {
         }))
     }
 
+    fn aggregate_exit_parts<'b>(
+        &self,
+        value: &'b Expr,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<Vec<ResultPart<'b>>> {
+        let mut parts = Vec::new();
+        self.collect_result_parts(value, &mut parts, Some(scopes))?;
+        Some(parts)
+    }
+
     pub(super) fn initializer_statement_exit<'b>(
         &self,
         prefix: &'b [Stmt],
@@ -637,7 +647,11 @@ impl Analyzer<'_> {
         inherited: &[&'b [Stmt]],
     ) -> Option<StatementExit<'b>> {
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let plan = self.exiting_input_result(init, &scopes)?;
+        let plan = if is_aggregate_constructor(init) {
+            JumpResult::Parts(self.aggregate_exit_parts(init, &scopes)?)
+        } else {
+            self.exiting_input_result(init, &scopes)?
+        };
         Some(StatementExit {
             index: prefix.len(),
             input: exiting_input_witness(&plan),

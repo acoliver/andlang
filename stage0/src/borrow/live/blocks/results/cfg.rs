@@ -570,10 +570,11 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) -> Option<()> {
         let (stmts, terminal) = self.statement_end(body);
-        // Exiting assignments need separate store and exit paths even without cleanup.
+        // An aggregate initializer or assignment can need separate paths even without cleanup.
         if defers(stmts).next().is_none()
             && !stmts.iter().any(|stmt| {
-                matches!(stmt, Stmt::Assign(..) | Stmt::CompoundAssign(..))
+                (matches!(stmt, Stmt::Assign(..) | Stmt::CompoundAssign(..))
+                    || matches!(stmt, Stmt::Let(_, Some(init)) if is_aggregate_constructor(init)))
                     && !falls_through(std::slice::from_ref(stmt), None)
             })
         {
