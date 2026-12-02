@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_mixed_sequence_terminal_condition_read() {
+    let path = "tests/compile_fail/own/live_view_cfg_mixed_tail_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":381,"end":396,"line":13,"column":12}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_locates_nested_terminal_operand_read_after_prefix_exit() {
     let path = "tests/compile_fail/own/live_view_nested_terminal_operand_after_exit.and";
     let out = cli(&["check", "--format=json", path]);

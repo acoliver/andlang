@@ -1,0 +1,18 @@
+// spec: own.excl, expr.if, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 12:9
+// no-other-diagnostics
+fn check(outer: bool, early: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("cleanup"); }
+    if outer {
+        if early { return 0; };
+        println("checking")
+        text.push_str("!")
+        if view.len() == 0 { return 1; }
+    }
+    2
+}
+
+fn main() {}

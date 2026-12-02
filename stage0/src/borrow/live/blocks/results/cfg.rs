@@ -264,15 +264,15 @@ impl<'b> Cfg<'b> {
             }
             MixedPlan::Sequence { block, exits, tail_exit } => {
                 let next = self.cleanup([block.stmts.as_slice()], next);
-                let tail = if tail_exit.is_none() { block.tail.as_deref() } else { None };
-                let next = if let Some(exit) = tail_exit {
-                    self.statement_exit(exit, next)
-                } else if let Some(tail) = tail {
-                    self.node(Op::Eval(tail), [next])
+                let (next, input) = if let Some(exit) = tail_exit {
+                    let input = exit.input;
+                    (self.statement_exit(exit, next), input)
+                } else if let Some(tail) = block.tail.as_deref() {
+                    (self.node(Op::Eval(tail), [next]), Some(tail))
                 } else {
-                    next
+                    (next, None)
                 };
-                self.prefix_with_tail(&block.stmts, exits, next, tail)
+                self.prefix_with_tail(&block.stmts, exits, next, input)
             }
         }
     }
