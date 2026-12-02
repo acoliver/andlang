@@ -1,0 +1,23 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.jump, expr.order, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0601 at 15:27
+// no-other-diagnostics
+fn reset(mut data: [i64; 2]) { data = [30, 31]; }
+
+fn check(stop: bool) -> (str, i64) {
+    var data: [i64; 2] = [10, 11]
+    const saved = data[..]
+    defer { println("{saved[0]}"); }
+    return {
+        defer { println("wrapper"); }
+        ("normal", {
+            if stop {
+                reset(mut data)
+                return ("early", 7);
+            };
+            1
+        })
+    };
+}
+
+fn main() {}

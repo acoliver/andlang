@@ -135,7 +135,7 @@ fn is_aggregate_constructor(expr: &Expr) -> bool {
     )
 }
 
-fn is_exiting_aggregate(expr: &Expr) -> bool {
+pub(super) fn is_exiting_aggregate(expr: &Expr) -> bool {
     is_aggregate_constructor(expr) && !normal(expr)
 }
 
