@@ -4,8 +4,8 @@ use super::*;
 
 enum Member<'b> {
     Expr(&'b Expr),
-    Prefix(&'b [Stmt], &'b Expr),
-    Cleanup(&'b [Stmt]),
+    Enter(&'b [Stmt], &'b Expr),
+    Leave(&'b [Stmt]),
 }
 
 fn append_members<'b>(value: &'b Expr, members: &mut Vec<Member<'b>>) {
@@ -22,13 +22,13 @@ fn append_members<'b>(value: &'b Expr, members: &mut Vec<Member<'b>>) {
                 append_members(value, members);
             }
         }
-        ExprKind::Block(Block { stmts, tail: Some(tail), .. }) if stmts.is_empty() || normal(value) => {
+        ExprKind::Block(Block { stmts, tail: Some(tail), .. }) => {
             if !stmts.is_empty() {
-                members.push(Member::Prefix(stmts, tail));
+                members.push(Member::Enter(stmts, tail));
             }
             append_members(tail, members);
-            if defers(stmts).next().is_some() {
-                members.push(Member::Cleanup(stmts));
+            if !stmts.is_empty() {
+                members.push(Member::Leave(stmts));
             }
         }
         _ => members.push(Member::Expr(value)),
@@ -111,6 +111,7 @@ impl Analyzer<'_> {
         scopes: &[&'b [Stmt]],
         continuations: &mut Option<usize>,
     ) -> Option<JumpResult<'b>> {
+        let mut scopes = scopes.to_vec();
         let first = loop {
             let member = rest.next()?;
             if let Member::Expr(expr) = *member {
@@ -118,10 +119,10 @@ impl Analyzer<'_> {
                     break expr;
                 }
             }
-            self.collect_member(member, &mut leading, scopes)?;
+            self.collect_member(member, &mut leading, &mut scopes)?;
         };
         if let ExprKind::Match { scrutinee, arms, .. } = &first.kind {
-            let mut plan = self.split_member_match(scrutinee, arms, rest, scopes, continuations)?;
+            let mut plan = self.split_member_match(scrutinee, arms, rest, &scopes, continuations)?;
             let JumpResult::Match { leading: inputs, .. } = &mut plan else { return None };
             *inputs = leading;
             return Some(plan);
@@ -134,8 +135,8 @@ impl Analyzer<'_> {
         // borrow is live; leading members are shared by both arms.
         let mut plan_arm = |block| {
             let mut parts = Vec::new();
-            self.collect_member_block(block, &mut parts, Some(scopes))?;
-            let result = self.plan_member_suffix(rest.clone(), parts, scopes, continuations)?;
+            self.collect_member_block(block, &mut parts, Some(&scopes))?;
+            let result = self.plan_member_suffix(rest.clone(), parts, &scopes, continuations)?;
             Some(CleanupArm::ConditionalResult { prefix: &[], result })
         };
         let exit = ConditionalExit { prefix: &[], test: first, suffix: &[], tail: None, returns_arm: true };
@@ -186,15 +187,16 @@ impl Analyzer<'_> {
     ) -> Option<JumpResult<'b>> {
         *continuations = continuations.and_then(|remaining| remaining.checked_sub(1));
         (*continuations)?;
+        let mut scopes = scopes.to_vec();
         loop {
             let remaining = rest.clone();
             let Some(member) = rest.next() else { return Some(JumpResult::Parts(parts)) };
             let len = parts.len();
-            if self.collect_member(member, &mut parts, scopes).is_none() {
+            if self.collect_member(member, &mut parts, &mut scopes).is_none() {
                 parts.truncate(len);
                 // This member needs its own continuations. Captures already
                 // made by the selected outer arm lead the new split.
-                return self.split_member(remaining, parts, scopes, continuations);
+                return self.split_member(remaining, parts, &scopes, continuations);
             }
         }
     }
@@ -203,12 +205,25 @@ impl Analyzer<'_> {
         &self,
         member: &Member<'b>,
         parts: &mut Vec<ResultPart<'b>>,
-        scopes: &[&'b [Stmt]],
+        scopes: &mut Vec<&'b [Stmt]>,
     ) -> Option<()> {
         match *member {
             Member::Expr(expr) => self.collect_result_parts(expr, parts, Some(scopes))?,
-            Member::Prefix(stmts, tail) => parts.push(ResultPart::Prefix(stmts, tail)),
-            Member::Cleanup(stmts) => parts.push(ResultPart::Cleanup(stmts)),
+            Member::Enter(stmts, tail) => {
+                if falls_through(stmts, None) {
+                    parts.push(ResultPart::Prefix(stmts, tail));
+                } else {
+                    let exits = self.statement_exits(stmts, scopes)?;
+                    parts.push(ResultPart::ExitingPrefix(SequencePrefix { stmts, exits }, tail));
+                }
+                scopes.push(stmts);
+            }
+            Member::Leave(stmts) => {
+                scopes.pop();
+                if defers(stmts).next().is_some() {
+                    parts.push(ResultPart::Cleanup(stmts));
+                }
+            }
         }
         Some(())
     }
