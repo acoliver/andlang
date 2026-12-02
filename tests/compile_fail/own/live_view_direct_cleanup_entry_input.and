@@ -1,7 +1,8 @@
 // spec: own.excl, expr.block, expr.jump, stmt.defer
 // since: v0.07
-// expect-error: E0601 at 10:5
-// expect-error: E0601 at 21:5
+// expect-error: E0601 at 11:5
+// expect-error: E0601 at 22:5
+// expect-error: E0601 at 34:5
 // no-other-diagnostics
 fn check() -> usize {
     var text = String.from("hello")
@@ -23,6 +24,20 @@ fn earlier_input() -> usize {
         println("before initializer")
         const length = view.len()
         return length;
+    };
+}
+
+fn inert_prefixes() -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("cleanup"); }
+    text.push_str("!")
+    {
+        defer { println("inner"); }
+        {
+            var scratch: usize
+            return view.len();
+        };
     };
 }
 

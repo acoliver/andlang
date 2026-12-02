@@ -9,12 +9,14 @@ fn json_locates_first_input_across_direct_cleanup_scopes() {
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
     let initializer =
-        format!(r#""later_use":{{"path":"{path}","start":330,"end":340,"line":12,"column":24}}"#);
+        format!(r#""later_use":{{"path":"{path}","start":361,"end":371,"line":13,"column":24}}"#);
     assert!(lines[0].contains(&initializer), "{text}");
     assert!(!lines[1].contains(r#""later_use""#), "{text}");
+    let operand = format!(r#""later_use":{{"path":"{path}","start":927,"end":937,"line":39,"column":20}}"#);
+    assert!(lines[2].contains(&operand), "{text}");
 }
 
 #[test]
