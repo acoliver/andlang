@@ -1,0 +1,22 @@
+// spec: expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.defer, stmt.ref
+// since: v0.07
+// stdout: index\nindex cleanup\noperand cleanup\nfunction cleanup\n7\nindex\nindex cleanup\nsecond\noperand cleanup\nfunction cleanup\n21\n
+fn check(stop: bool) -> usize {
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    defer { println("function cleanup"); }
+    return {
+        defer { println("operand cleanup"); }
+        ref item = items[{
+            defer { println("index cleanup"); }
+            println("index")
+            if stop { return 7; };
+            1
+        }][{ println("second"); 1 }]
+        item
+    };
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}
