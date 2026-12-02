@@ -1,0 +1,31 @@
+// spec: own.excl, own.ref.return, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.array, types.string, types.tuple
+// since: v0.07
+// expect-error: E0601 at 15:33
+// no-other-diagnostics
+fn check(mut text: String, stop: bool, redirect: bool) -> (str, usize) {
+    var values = [["", ""]]
+    defer { println("function {text}"); }
+    values[{
+        defer { println("first {text}"); }
+        loop {
+            defer { println("local {text}"); }
+            if stop {
+                const unused = return (text.as_str(), match redirect {
+                    true => {
+                        defer { text.push_str("?"); }
+                        return (text.as_str(), 8);
+                    },
+                    false => 2,
+                });
+            };
+            break 0;
+        }
+    }][{ println("second"); 0 }] = {
+        defer { println("rhs"); }
+        "stored"
+    };
+    println(values[0][0])
+    ("done", 0)
+}
+
+fn main() {}

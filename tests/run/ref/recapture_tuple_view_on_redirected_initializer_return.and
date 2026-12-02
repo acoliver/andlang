@@ -1,0 +1,34 @@
+// spec: own.excl, own.ref.return, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.array, types.string, types.tuple
+// since: v0.07
+// stdout: rhs\nlocal hello!\nfirst hello!\nfunction hello!\nhello! 8\nrhs\nlocal hello!\nfirst hello!\nfunction hello!\nhello! 2\n
+
+fn check(mut text: String, stop: bool, redirect: bool) -> (str, usize) {
+    var values = [["", ""]]
+    defer { println("function {text}"); }
+    values[{
+        defer { println("first {text}"); }
+        loop {
+            defer { println("local {text}"); }
+            if stop {
+                const unused = return (text.as_str(), match redirect {
+                    true => { text.push_str("!"); return (text.as_str(), 8); },
+                    false => 2,
+                });
+            };
+            break 0;
+        }
+    }][{ println("second"); 0 }] = {
+        defer { println("rhs"); }
+        "stored"
+    };
+    println(values[0][0])
+    ("done", 0)
+}
+
+fn main() {
+    var text = String.from("hello")
+    const redirected = check(mut text, true, true)
+    println("{redirected.0} {redirected.1}")
+    const original = check(mut text, true, false)
+    println("{original.0} {original.1}")
+}
