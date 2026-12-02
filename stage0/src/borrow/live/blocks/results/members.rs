@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Copy)]
 enum Member<'b> {
     Expr(&'b Expr),
+    Callee(LocalId, &'b Expr),
     Enter(&'b [Stmt], &'b Expr),
     Leave(&'b [Stmt]),
 }
@@ -104,13 +105,19 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn split_call_arguments<'b>(&self, call: &'b Expr) -> Option<JumpResult<'b>> {
-        let (ExprKind::Call(id, args) | ExprKind::GenericCall(id, _, args)) = &call.kind else {
-            return None;
+        let mut members = Vec::new();
+        let (ret, args) = match &call.kind {
+            ExprKind::Call(id, args) | ExprKind::GenericCall(id, _, args) => (self.p.fns[*id].ret, args),
+            ExprKind::CallValue(callee, args) => {
+                let Ty::Fn(signature) = callee.ty else { return None };
+                members.push(self.call_callee(callee)?);
+                (self.p.fn_types[signature as usize].ret, args)
+            }
+            _ => return None,
         };
-        if !scalar_call_result(self.p.fns[*id].ret) {
+        if !scalar_call_result(ret) {
             return None;
         }
-        let mut members = Vec::new();
         for arg in args {
             let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
             // Leave arguments borrowed by address and outer mutable arguments
@@ -121,6 +128,23 @@ impl Analyzer<'_> {
             append_members(value, &mut members);
         }
         self.split_members(call.loc.span, &members, &[])
+    }
+
+    fn call_callee<'b>(&self, callee: &'b Expr) -> Option<Member<'b>> {
+        match callee.kind {
+            // An immutable function value may retain loans from its environment.
+            ExprKind::Local(id)
+                if !self.alias[id]
+                    && matches!(
+                        self.f.locals[id].kind,
+                        LocalKind::Const | LocalKind::Param(ParamMode::Borrow | ParamMode::Take)
+                    ) =>
+            {
+                Some(Member::Callee(id, callee))
+            }
+            ExprKind::FnRef(_) => Some(Member::Expr(callee)),
+            _ => None,
+        }
     }
 
     fn is_inline_call_value(&self, value: &Expr) -> bool {
@@ -257,6 +281,7 @@ impl Analyzer<'_> {
     ) -> Option<()> {
         match *member {
             Member::Expr(expr) => self.collect_result_parts(expr, parts, Some(scopes))?,
+            Member::Callee(id, expr) => parts.push(ResultPart::Stable(id, expr)),
             Member::Enter(stmts, tail) => {
                 if falls_through(stmts, None) {
                     parts.push(ResultPart::Prefix(stmts, tail));
