@@ -1,0 +1,28 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.loop, stmt.defer, stmt.ref
+// since: v0.07
+// stdout: index hello!\niteration hello!\n7\nbinding hello\niteration hello\n21\n
+fn check(stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    loop {
+        defer { println("iteration {text}"); }
+        ref item = items[1][{
+            if stop {
+                defer {
+                    text.push_str("!");
+                    println("index {text}");
+                }
+                break 7;
+            };
+            1
+        }]
+        defer { println("binding {view}"); }
+        break item;
+    }
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}
