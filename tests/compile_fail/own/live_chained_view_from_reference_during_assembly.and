@@ -1,0 +1,22 @@
+// spec: own.excl, own.ref, items.struct, expr.call, expr.index, expr.interp, expr.order, types.string, types.tuple
+// since: v0.07
+// expect-error: E0601 at 12:62
+// expect-error: E0601 at 21:59
+// no-other-diagnostics
+struct Data { text: String, other: String }
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+fn length(view: str, n: usize) -> usize { view.len() + n }
+fn tuple() {
+    var data = Data { text: String.from("hello"), other: String.from("there") }
+    const source: ref Data = data
+    const pair = (source.text.as_str()[1..][1..], append(mut data.text))
+    const saved = length(pair.0, pair.1)
+
+    println("{saved} {data.other}")
+}
+
+fn main() {
+    var data = Data { text: String.from("hello"), other: String.from("there") }
+    const source: ref Data = data
+    println("{source.text.as_str()[1..][1..]} {append(mut data.text)}")
+}

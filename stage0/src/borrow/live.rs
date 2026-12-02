@@ -393,12 +393,16 @@ impl Analyzer<'_> {
         formatting: bool,
         live: &mut LiveSet,
     ) {
-        let values: Vec<_> = values.map(|v| (v, self.direct_member_view(v, formatting))).collect();
+        let values: Vec<_> = values
+            .map(|value| {
+                (value, self.direct_member_view(value, formatting), self.referenced_view_backing(value))
+            })
+            .collect();
         let start = self.capture_slots;
         self.capture_slots += values.len();
         let later_use = (self.report
             && !self.reported
-            && values.iter().all(|(value, _)| blocks::witness_falls_through(value)))
+            && values.iter().all(|(value, ..)| blocks::witness_falls_through(value)))
         .then_some(consumer.loc.span);
         let captured = |i, owner, value: &Expr, source: Option<&Expr>| {
             let slot = start + i;
@@ -411,7 +415,11 @@ impl Analyzer<'_> {
         };
         // Rendering or assembly still needs the views after evaluation.
         let use_depth = self.pending_view_uses.len();
-        live.extend(values.iter().enumerate().filter_map(|(i, (value, direct))| {
+        live.extend(values.iter().enumerate().filter_map(|(i, (value, direct, referenced))| {
+            if let Some((owner, place)) = referenced {
+                self.owned_capture_places.insert(start + i, place.clone());
+                return Some(captured(i, *owner, value, None));
+            }
             if let Some((owner, place, value, source)) = direct {
                 if self.owned_storage_root(place) == Some(*owner) {
                     self.owned_capture_places.insert(start + i, place.as_ref().clone());
@@ -424,8 +432,12 @@ impl Analyzer<'_> {
             }
             Some(LiveUse::Local(id))
         }));
-        for (i, (value, direct)) in values.into_iter().enumerate() {
-            if let Some((owner, place, _, source)) = direct {
+        for (i, (value, direct, referenced)) in values.into_iter().enumerate() {
+            if let Some((owner, _)) = referenced {
+                // The broader reference is only needed to form this view.
+                live.remove(&captured(i, owner, value, None));
+                self.scan_live_result(value, live);
+            } else if let Some((owner, place, _, source)) = direct {
                 self.scan_captured_value(captured(i, owner, value, source), &place, value, source, live);
             } else if !self.reported {
                 self.scan_live_result(value, live);
