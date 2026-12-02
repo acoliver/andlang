@@ -165,12 +165,12 @@ enum JumpResult<'b> {
     Conditional {
         exit: ConditionalExit<'b>,
         cond: &'b Expr,
-        leading: Vec<&'b Expr>,
+        leading: Vec<ResultPart<'b>>,
         arms: Box<[CleanupArm<'b>; 2]>,
     },
     Match {
         scrutinee: &'b Expr,
-        leading: Vec<&'b Expr>,
+        leading: Vec<ResultPart<'b>>,
         arms: Vec<results::MatchJumpArm<'b>>,
     },
 }

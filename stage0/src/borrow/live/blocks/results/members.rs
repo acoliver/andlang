@@ -75,15 +75,15 @@ impl Analyzer<'_> {
         let mut leading = Vec::new();
         let first = loop {
             let member = rest.next()?;
-            if self.scoped(member.ty) {
+            if self.scoped(member.ty) && matches!(member.kind, ExprKind::If(..) | ExprKind::Match { .. }) {
                 break member;
             }
-            // These members contribute no outgoing loans and cannot skip
-            // the split. Evaluate them once, before the condition.
+            // Evaluate the shared prefix once. Only the continuing arms
+            // consume its captures.
             if !normal(member) {
                 return None;
             }
-            leading.push(member);
+            self.collect_result_parts(member, &mut leading, None)?;
         };
         if let ExprKind::Match { scrutinee, arms, .. } = &first.kind {
             let mut plan = self.split_member_match(scrutinee, arms, rest, scopes)?;

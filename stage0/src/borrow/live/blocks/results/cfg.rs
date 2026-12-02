@@ -33,10 +33,15 @@ impl<'b> Cfg<'b> {
         id
     }
 
-    fn result(&mut self, parts: Vec<ResultPart<'b>>, scopes: &[&'b [Stmt]], dest: Node) -> Node {
+    fn reserve_captures(&mut self, parts: &[ResultPart<'b>]) -> (usize, LiveSet) {
         let slot = self.next_capture;
         self.next_capture += parts.len();
         let uses = parts.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)).collect();
+        (slot, uses)
+    }
+
+    fn result(&mut self, parts: Vec<ResultPart<'b>>, scopes: &[&'b [Stmt]], dest: Node) -> Node {
+        let (slot, uses) = self.reserve_captures(&parts);
         let mut next = self.node(Op::ResultUse(uses), [dest]);
         // Forward flow: evaluate the operand, then unwind inner scopes
         // first and run each scope's defers in reverse registration order.
@@ -83,7 +88,7 @@ impl<'b> Cfg<'b> {
                 let bind = self.node(Op::Initialize(id), [next]);
                 self.lower_result(*plan, &[], bind)
             }
-            StatementExitKind::Assign(plan) => self.assignment(*plan, next, &[]),
+            StatementExitKind::Assign(plan) => self.assignment(*plan, next, &[], &LiveSet::new()),
             StatementExitKind::Reference(plan) => {
                 let bind = self.node(Op::BindReference(plan.id, plan.place), [next]);
                 self.index_inputs(plan.indices, bind)
@@ -91,19 +96,29 @@ impl<'b> Cfg<'b> {
         }
     }
 
-    fn assignment(&mut self, plan: AssignmentExit<'b>, next: Node, scopes: &[&'b [Stmt]]) -> Node {
+    fn assignment(
+        &mut self,
+        plan: AssignmentExit<'b>,
+        next: Node,
+        scopes: &[&'b [Stmt]],
+        inherited_uses: &LiveSet,
+    ) -> Node {
         match plan.value {
             AssignmentValue::Match(scrutinee, leading, arms) => {
-                let entry = self.match_assignment(scrutinee, arms, next, scopes);
-                self.leading_members(&leading, entry)
+                let (slot, mut uses) = self.reserve_captures(&leading);
+                uses.extend(inherited_uses);
+                let entry = self.match_assignment(scrutinee, arms, next, scopes, &uses);
+                self.capture_parts(leading, slot, entry)
             }
-            AssignmentValue::Branch(branch) => self.assignment_store_branch(*branch, next, scopes),
+            AssignmentValue::Branch(branch) => {
+                self.assignment_store_branch(*branch, next, scopes, inherited_uses)
+            }
             AssignmentValue::Forwarded { scopes: local, prefixes, input, result } => {
                 let scopes: Vec<_> = scopes.iter().copied().chain(local).collect();
-                let entry = self.assignment(*result, next, &scopes);
+                let entry = self.assignment(*result, next, &scopes, inherited_uses);
                 self.forwarded_prefixes(prefixes, entry, input)
             }
-            _ => self.single_assignment(plan, next, scopes),
+            _ => self.single_assignment(plan, next, scopes, inherited_uses),
         }
     }
 
@@ -113,10 +128,11 @@ impl<'b> Cfg<'b> {
         arms: Vec<AssignmentMatchArm<'b>>,
         dest: Node,
         scopes: &[&'b [Stmt]],
+        inherited_uses: &LiveSet,
     ) -> Node {
         let mut later = self.node(Op::Join, []);
         for AssignmentMatchArm { arm, guard_plan, transfer } in arms.into_iter().rev() {
-            let body = self.assignment_transfer(transfer, dest, scopes);
+            let body = self.assignment_transfer(transfer, dest, scopes, inherited_uses);
             let next = match (arm.guard.as_ref(), guard_plan) {
                 (Some(guard), Some(plan)) => self.guard(guard, plan, body, later),
                 _ => body,
@@ -132,10 +148,11 @@ impl<'b> Cfg<'b> {
         transfer: AssignmentMatchTransfer<'b>,
         dest: Node,
         scopes: &[&'b [Stmt]],
+        inherited_uses: &LiveSet,
     ) -> Node {
         match transfer {
             AssignmentMatchTransfer::Exit(jump) => self.jump(*jump),
-            AssignmentMatchTransfer::Store(plan) => self.assignment(plan, dest, scopes),
+            AssignmentMatchTransfer::Store(plan) => self.assignment(plan, dest, scopes, inherited_uses),
         }
     }
 
@@ -144,24 +161,31 @@ impl<'b> Cfg<'b> {
         branch: AssignmentStoreBranch<'b>,
         dest: Node,
         scopes: &[&'b [Stmt]],
+        inherited_uses: &LiveSet,
     ) -> Node {
         let AssignmentStoreBranch { cond, leading, prefixes, then_arm, else_arm } = branch;
-        let then_node = self.assignment_transfer(then_arm, dest, scopes);
-        let else_node = self.assignment_transfer(else_arm, dest, scopes);
+        let input = leading_input(&leading, cond);
+        let (slot, mut uses) = self.reserve_captures(&leading);
+        uses.extend(inherited_uses);
+        let then_node = self.assignment_transfer(then_arm, dest, scopes, &uses);
+        let else_node = self.assignment_transfer(else_arm, dest, scopes, &uses);
         let entry = self.node(Op::Eval(cond), [then_node, else_node]);
-        let entry = self.leading_members(&leading, entry);
-        self.forwarded_prefixes(prefixes, entry, leading.first().copied().or(Some(cond)))
+        let entry = self.capture_parts(leading, slot, entry);
+        self.forwarded_prefixes(prefixes, entry, input)
     }
 
-    fn single_assignment(&mut self, plan: AssignmentExit<'b>, next: Node, scopes: &[&'b [Stmt]]) -> Node {
-        let slot = self.next_capture;
-        let uses = match &plan.value {
-            AssignmentValue::Retained(parts, _) => {
-                self.next_capture += parts.len();
-                parts.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)).collect()
-            }
-            _ => LiveSet::new(),
+    fn single_assignment(
+        &mut self,
+        plan: AssignmentExit<'b>,
+        next: Node,
+        scopes: &[&'b [Stmt]],
+        inherited_uses: &LiveSet,
+    ) -> Node {
+        let (slot, mut uses) = match &plan.value {
+            AssignmentValue::Retained(parts, _) => self.reserve_captures(parts),
+            _ => (self.next_capture, LiveSet::new()),
         };
+        uses.extend(inherited_uses);
         let store = if plan.reaches_store {
             self.node(Op::Assign(plan.place, plan.span, uses.clone()), [next])
         } else {
@@ -308,22 +332,24 @@ impl<'b> Cfg<'b> {
             JumpResult::Exit(jump) => self.jump(*jump),
             JumpResult::Forwarded(plan) => self.forwarded(plan, dest),
             JumpResult::Match { scrutinee, leading, arms } => {
+                let (slot, dest) = self.retain_leading_members(&leading, dest);
                 let entry = self.lower_match(scrutinee, arms, scopes, dest);
-                self.leading_members(&leading, entry)
+                self.capture_parts(leading, slot, entry)
             }
             JumpResult::Conditional { exit, cond, leading, arms } => {
+                let (slot, dest) = self.retain_leading_members(&leading, dest);
                 let entry = self.conditional_result(&exit, cond, *arms, scopes, dest);
-                self.leading_members(&leading, entry)
+                self.capture_parts(leading, slot, entry)
             }
             JumpResult::BorrowedSequence(plan) => self.borrowed_sequence(*plan, dest),
         }
     }
 
-    fn leading_members(&mut self, members: &[&'b Expr], mut next: Node) -> Node {
-        for &member in members.iter().rev() {
-            next = self.node(Op::Eval(member), [next]);
-        }
-        next
+    fn retain_leading_members(&mut self, parts: &[ResultPart<'b>], dest: Node) -> (usize, Node) {
+        let (slot, uses) = self.reserve_captures(parts);
+        // Jump edges bypass the normal consumer and do not use these captures.
+        let dest = if uses.is_empty() { dest } else { self.node(Op::ResultUse(uses), [dest]) };
+        (slot, dest)
     }
 
     fn conditional_result(
@@ -527,13 +553,23 @@ pub(super) fn jump_input<'b>(jump: &JumpArm<'b>) -> Option<&'b Expr> {
     }
 }
 
+fn leading_input<'b>(parts: &[ResultPart<'b>], test: &'b Expr) -> Option<&'b Expr> {
+    match parts.first() {
+        None => Some(test),
+        Some(
+            ResultPart::Plain(expr) | ResultPart::Stable(_, expr) | ResultPart::Captured { value: expr, .. },
+        ) => Some(*expr),
+        _ => None,
+    }
+}
+
 pub(in crate::borrow::live::blocks) fn result_input<'b>(
     result: &JumpResult<'b>,
     operand: Option<&'b Expr>,
 ) -> Option<&'b Expr> {
     match result {
-        JumpResult::Conditional { cond, leading, .. } => leading.first().copied().or(Some(*cond)),
-        JumpResult::Match { scrutinee, leading, .. } => leading.first().copied().or(Some(*scrutinee)),
+        JumpResult::Conditional { cond, leading, .. } => leading_input(leading, cond),
+        JumpResult::Match { scrutinee, leading, .. } => leading_input(leading, scrutinee),
         JumpResult::Parts(parts) => operand.filter(|_| !parts_have_exits(parts)),
         JumpResult::Forwarded(plan) => {
             first_entry_input(plan.prefixes.iter().flat_map(|prefix| prefix.stmts), || forwarded_input(plan))

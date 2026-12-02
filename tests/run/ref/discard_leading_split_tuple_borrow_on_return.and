@@ -1,0 +1,33 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: capture\narm\nouter\n30\ncapture\narm\nindex\nouter\n40\ncapture\narm\nindex\nouter\n15\ncapture\nindex\nouter\n25\n
+fn check(choose: bool, stop_rhs: bool, stop_index: bool) -> i64 {
+    var prior: [i64; 2] = [5, 6]
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var views = [(second[..], second[..]); 2]
+    defer { println("outer"); }
+    views[{
+        println("index")
+        if stop_index {
+            prior = [40, 41];
+            return prior[0];
+        };
+        1
+    }] = ({ println("capture"); prior[..] }, if choose {
+        defer { println("arm"); }
+        if stop_rhs {
+            prior = [30, 31];
+            return prior[0];
+        };
+        first[..]
+    } else { second[..] })
+    views[1].0[0] + views[1].1[0]
+}
+
+fn main() {
+    println("{check(true, true, false)}")
+    println("{check(true, false, true)}")
+    println("{check(true, false, false)}")
+    println("{check(false, false, false)}")
+}

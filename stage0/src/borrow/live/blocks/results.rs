@@ -36,7 +36,7 @@ pub(super) struct AssignmentExit<'b> {
 
 enum AssignmentValue<'b> {
     Result(JumpResult<'b>),
-    Match(&'b Expr, Vec<&'b Expr>, Vec<AssignmentMatchArm<'b>>),
+    Match(&'b Expr, Vec<ResultPart<'b>>, Vec<AssignmentMatchArm<'b>>),
     Branch(Box<AssignmentStoreBranch<'b>>),
     Forwarded {
         scopes: Vec<&'b [Stmt]>,
@@ -66,7 +66,7 @@ enum AssignmentMatchTransfer<'b> {
 
 struct AssignmentStoreBranch<'b> {
     cond: &'b Expr,
-    leading: Vec<&'b Expr>,
+    leading: Vec<ResultPart<'b>>,
     prefixes: Vec<SequencePrefix<'b>>,
     then_arm: AssignmentMatchTransfer<'b>,
     else_arm: AssignmentMatchTransfer<'b>,
