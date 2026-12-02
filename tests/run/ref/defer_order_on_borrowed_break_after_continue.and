@@ -1,0 +1,28 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.loop, stmt.defer
+// since: v0.07
+// stdout: continue\niteration 1\noperand 5\noperand cleanup\nhello!\niteration 2\nresult\n
+fn main() {
+    const result_text = String.from("result")
+    var text = String.from("hello")
+    const view = text.as_str()
+    var iteration: i32 = 0
+    const result = loop {
+        iteration = iteration + 1
+        defer { println("iteration {iteration}"); }
+        if iteration == 1 {
+            println("continue")
+            continue;
+        };
+        defer {
+            text.push_str("!");
+            println(text);
+        }
+        break {
+            defer { println("operand cleanup"); }
+            const length = view.len()
+            println("operand {length}")
+            if length == 5 { result_text.as_str() } else { "unexpected" }
+        };
+    }
+    println(result)
+}
