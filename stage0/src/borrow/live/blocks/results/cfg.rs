@@ -145,7 +145,9 @@ impl<'b> Cfg<'b> {
             }
             AssignmentValue::Forwarded { scopes: local, prefixes, input, result } => {
                 let scopes: Vec<_> = scopes.iter().copied().chain(local).collect();
-                let entry = self.assignment(*result, next, &scopes, inherited_uses);
+                let entry = self.with_forwarded_registrations(&prefixes, |cfg| {
+                    cfg.assignment(*result, next, &scopes, inherited_uses)
+                });
                 self.forwarded_prefixes(prefixes, entry, input)
             }
             _ => self.single_assignment(plan, next, scopes, inherited_uses),
@@ -197,10 +199,12 @@ impl<'b> Cfg<'b> {
         let input = leading_input(&leading, cond);
         let (slot, mut uses) = self.reserve_captures(&leading);
         uses.extend(inherited_uses);
-        let then_node = self.assignment_transfer(then_arm, dest, scopes, &uses);
-        let else_node = self.assignment_transfer(else_arm, dest, scopes, &uses);
-        let entry = self.node(Op::Eval(cond), [then_node, else_node]);
-        let entry = self.capture_parts(leading, slot, entry);
+        let entry = self.with_forwarded_registrations(&prefixes, |cfg| {
+            let then_node = cfg.assignment_transfer(then_arm, dest, scopes, &uses);
+            let else_node = cfg.assignment_transfer(else_arm, dest, scopes, &uses);
+            let entry = cfg.node(Op::Eval(cond), [then_node, else_node]);
+            cfg.capture_parts(leading, slot, entry)
+        });
         self.forwarded_prefixes(prefixes, entry, input)
     }
 
@@ -229,7 +233,9 @@ impl<'b> Cfg<'b> {
             }
             AssignmentValue::Retained(parts, CapturePrefix::Forwarded { scopes: local, prefixes, tail }) => {
                 let scopes: Vec<_> = scopes.iter().copied().chain(local).collect();
-                let entry = self.capture_assignment(parts, slot, uses, &scopes, target);
+                let entry = self.with_forwarded_registrations(&prefixes, |cfg| {
+                    cfg.capture_assignment(parts, slot, uses, &scopes, target)
+                });
                 self.forwarded_prefixes(prefixes, entry, tail)
             }
             AssignmentValue::Retained(parts, CapturePrefix::Mixed(plan, local)) => {
@@ -301,10 +307,9 @@ impl<'b> Cfg<'b> {
 
     fn forwarded(&mut self, plan: ForwardedResult<'b>, dest: Node) -> Node {
         let tail = forwarded_input(&plan);
-        let base = self.registered.len();
-        self.register_forwarded_prefixes(&plan.prefixes);
-        let next = self.lower_result(*plan.result, &plan.scopes, dest);
-        self.registered.truncate(base);
+        let next = self.with_forwarded_registrations(&plan.prefixes, |cfg| {
+            cfg.lower_result(*plan.result, &plan.scopes, dest)
+        });
         self.forwarded_prefixes(plan.prefixes, next, tail)
     }
 
@@ -325,6 +330,18 @@ impl<'b> Cfg<'b> {
             tail = first_entry_input(prefix.stmts.iter(), || tail);
         }
         next
+    }
+
+    fn with_forwarded_registrations(
+        &mut self,
+        prefixes: &[SequencePrefix<'b>],
+        lower: impl FnOnce(&mut Self) -> Node,
+    ) -> Node {
+        let base = self.registered.len();
+        self.register_forwarded_prefixes(prefixes);
+        let entry = lower(self);
+        self.registered.truncate(base);
+        entry
     }
 
     fn register_forwarded_prefixes(&mut self, prefixes: &[SequencePrefix<'b>]) {
@@ -416,14 +433,14 @@ impl<'b> Cfg<'b> {
         let BorrowedSequence { scopes, wrappers, prefix, tail, terminal, exits } = plan;
         let exit = ConditionalExit { prefix, test: tail, suffix: &[], tail: None, returns_arm: true };
         let arms = [terminal.then_arm, terminal.else_arm];
-        let entry = self.conditional_result(&exit, terminal.cond, arms, &scopes, dest);
-        let mut entry = self.prefix_with_tail(prefix, exits, entry, Some(terminal.cond));
-        let mut input = first_entry_input(prefix.iter(), || Some(terminal.cond));
-        for wrapper in wrappers.into_iter().rev() {
-            entry = self.prefix_with_tail(wrapper.stmts, wrapper.exits, entry, input);
-            input = first_entry_input(wrapper.stmts.iter(), || input);
-        }
-        entry
+        let entry = self.with_forwarded_registrations(&wrappers, |cfg| {
+            let entry = cfg.with_registered(prefix, |cfg| {
+                cfg.conditional_result(&exit, terminal.cond, arms, &scopes, dest)
+            });
+            cfg.prefix_with_tail(prefix, exits, entry, Some(terminal.cond))
+        });
+        let input = first_entry_input(prefix.iter(), || Some(terminal.cond));
+        self.forwarded_prefixes(wrappers, entry, input)
     }
 
     fn result_arm(
