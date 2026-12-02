@@ -1,0 +1,62 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 15:13
+// expect-error: E0601 at 33:13
+// expect-error: E0601 at 52:13
+// no-other-diagnostics
+fn check(choose: bool) -> usize {
+    defer { println("outer"); }
+    return match true {
+        true => {
+            var text = String.from("hello")
+            const view = text.as_str()
+            var length: usize
+            if choose { return 0; };
+            text.push_str("!")
+            {
+                length = view.len()
+                return length;
+            };
+        },
+        false => 2,
+    }
+}
+
+fn with_earlier_input(choose: bool) -> usize {
+    defer { println("outer"); }
+    return match true {
+        true => {
+            var text = String.from("hello")
+            const view = text.as_str()
+            var length: usize
+            if choose { return 0; };
+            text.push_str("!")
+            {
+                println("before assignment")
+                length = view.len()
+                return length;
+            };
+        },
+        false => 2,
+    }
+}
+
+fn compound_assignment(choose: bool) -> usize {
+    defer { println("outer"); }
+    return match true {
+        true => {
+            var text = String.from("hello")
+            const view = text.as_str()
+            var length: usize = 0
+            if choose { return 0; };
+            text.push_str("!")
+            {
+                length += view.len()
+                return length;
+            };
+        },
+        false => 2,
+    }
+}
+
+fn main() {}

@@ -332,6 +332,8 @@ fn first_entry_input<'b>(
     // Do not skip an evaluated statement to cite a later read.
     match stmts.find(|stmt| !matches!(stmt, Stmt::Defer(_) | Stmt::Let(_, None))) {
         Some(Stmt::Let(_, Some(value)) | Stmt::Expr(value)) => Some(value),
+        // Assignment evaluates the RHS before the target place.
+        Some(Stmt::Assign(_, value) | Stmt::CompoundAssign(_, _, value, _)) => Some(value),
         Some(_) => None,
         None => fallback(),
     }
