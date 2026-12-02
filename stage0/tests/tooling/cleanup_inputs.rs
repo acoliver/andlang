@@ -3,6 +3,25 @@
 use super::cli;
 
 #[test]
+fn json_cites_guaranteed_reads_in_direct_input_returns() {
+    let path = "tests/compile_fail/own/live_view_before_direct_input_return.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    for (diagnostic, (start, end, line, column)) in lines.iter().zip([(389, 399, 12, 33), (622, 632, 22, 29)])
+    {
+        let operand = format!(
+            r#""later_use":{{"path":"{path}","start":{start},"end":{end},"line":{line},"column":{column}}}"#
+        );
+        assert!(diagnostic.contains(&operand), "{diagnostic}");
+    }
+    assert!(!lines[2].contains(r#""later_use""#), "{text}");
+}
+
+#[test]
 fn json_locates_enclosing_defer_read_on_reference_index_guard_return() {
     let path = "tests/compile_fail/own/live_enclosing_defer_on_reference_index_guard_return.and";
     let out = cli(&["check", "--format=json", path]);

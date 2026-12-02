@@ -29,6 +29,14 @@ pub(super) struct ReferenceExit<'b> {
     indices: Vec<(&'b Expr, Option<JumpResult<'b>>)>,
 }
 
+fn exiting_input_witness<'b>(plan: &JumpResult<'b>) -> Option<&'b Expr> {
+    match plan {
+        // These direct jumps own no statement prefixes.
+        JumpResult::Exit(jump) => cfg::jump_input(jump),
+        _ => result_input(plan, None),
+    }
+}
+
 impl Analyzer<'_> {
     pub(super) fn scan_jump_result(
         &mut self,
@@ -85,7 +93,7 @@ impl Analyzer<'_> {
         let plan = self.exiting_input_result(init, &scopes)?;
         Some(StatementExit {
             index: prefix.len(),
-            input: result_input(&plan, None),
+            input: exiting_input_witness(&plan),
             kind: StatementExitKind::Initialize(id, Box::new(plan)),
         })
     }
@@ -116,7 +124,7 @@ impl Analyzer<'_> {
         }
         let input = first_reference_index(place).and_then(|_| {
             let (index, result) = indices.first()?;
-            result.as_ref().map_or(Some(*index), |plan| result_input(plan, None))
+            result.as_ref().map_or(Some(*index), exiting_input_witness)
         });
         Some(StatementExit {
             index: prefix.len(),

@@ -349,7 +349,7 @@ fn forwarded_input<'b>(plan: &ForwardedResult<'b>) -> Option<&'b Expr> {
     }
 }
 
-fn jump_input<'b>(jump: &JumpArm<'b>) -> Option<&'b Expr> {
+pub(super) fn jump_input<'b>(jump: &JumpArm<'b>) -> Option<&'b Expr> {
     match jump {
         JumpArm::Direct { path, .. } => result_input(&path.result, path.operand),
         JumpArm::Conditional(branch) => Some(branch.cond),
