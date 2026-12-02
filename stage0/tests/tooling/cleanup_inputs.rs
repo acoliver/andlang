@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_omits_outer_read_when_inner_assignment_cleanup_can_loop() {
+    let path = "tests/compile_fail/own/live_view_across_potentially_looping_assignment_cleanup.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    assert!(text.contains(r#""live_borrow":"`saved`","binding":"saved""#), "{text}");
+    assert!(!text.contains(r#""later_use""#), "{text}");
+}
+
+#[test]
 fn json_cites_outer_read_across_forwarded_assignment_cleanups() {
     let path = "tests/compile_fail/own/live_view_across_forwarded_assignment_cleanups.and";
     let out = cli(&["check", "--format=json", path]);
