@@ -1,0 +1,22 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string, types.tuple
+// since: v0.07
+// stdout: inner\nmiddle hello\nouter\ndone\n
+struct Data { text: String, spare: String }
+
+fn main() {
+    var data = Data { text: String.from("hello"), spare: String.from("spare") }
+    outer: loop {
+        defer { println("outer"); }
+        loop {
+            const saved = data.text.as_str()
+            defer { println("middle {saved}"); }
+            loop {
+                defer { println("inner"); }
+                const source: ref Data = data
+                const pair = (source.spare.as_str()[1..], break outer);
+                println("unreachable {pair.0}")
+            }
+        }
+    }
+    println("done")
+}

@@ -29,6 +29,18 @@ pub(super) fn first_reference_index(place: &Place) -> Option<&Expr> {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn scan_tail_with_registered_defers(
+        &mut self,
+        stmts: &[Stmt],
+        tail: &Expr,
+        live: &mut LiveSet,
+    ) {
+        let base = self.enclosing_defers.len();
+        self.enclosing_defers.extend(defers(stmts).cloned().map(std::rc::Rc::new));
+        self.scan_live_result(tail, live);
+        self.enclosing_defers.truncate(base);
+    }
+
     pub(in crate::borrow::live) fn seed_loop_cleanup(
         &mut self,
         id: LoopId,

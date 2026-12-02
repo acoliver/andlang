@@ -190,7 +190,7 @@ impl Analyzer<'_> {
         if let Some(result) = cleanup {
             self.scan_result_and_cleanup(result, [&body.stmts[..]], live);
         } else if let Some(tail) = tail {
-            self.scan_live_result(tail, live);
+            self.scan_tail_with_registered_defers(&body.stmts, tail, live);
         }
         self.scan_statements(&body.stmts, skip_defers, tail, live);
     }
