@@ -136,7 +136,10 @@ fn producing_arms(arms: [&CleanupArm<'_>; 2]) -> bool {
     arms.into_iter().all(|arm| match arm {
         CleanupArm::ArmResult { .. } => true,
         CleanupArm::ForwardedResult(plan) => {
-            matches!(*plan.result, JumpResult::Parts(_) | JumpResult::Match { .. })
+            matches!(
+                *plan.result,
+                JumpResult::Parts(_) | JumpResult::Match { .. } | JumpResult::Conditional { .. }
+            )
         }
         _ => false,
     })
@@ -418,7 +421,9 @@ impl Analyzer<'_> {
                     reaches_store: false,
                 }));
             }
-            JumpResult::Forwarded(plan) if matches!(*plan.result, JumpResult::Match { .. }) => {
+            JumpResult::Forwarded(plan)
+                if matches!(*plan.result, JumpResult::Match { .. } | JumpResult::Conditional { .. }) =>
+            {
                 return self.retained_forwarded_assignment(plan, place, span, scopes, Vec::new());
             }
             JumpResult::Conditional { cond, arms, .. } if producing_arms([&arms[0], &arms[1]]) => {
@@ -439,7 +444,9 @@ impl Analyzer<'_> {
             }
         };
         let arm_store = |arm| match arm {
-            CleanupArm::ForwardedResult(plan) if matches!(*plan.result, JumpResult::Match { .. }) => {
+            CleanupArm::ForwardedResult(plan)
+                if matches!(*plan.result, JumpResult::Match { .. } | JumpResult::Conditional { .. }) =>
+            {
                 match self.retained_forwarded_assignment(plan, place, span, scopes, local.clone())? {
                     AssignmentMatchTransfer::Store(store) => Some(store),
                     AssignmentMatchTransfer::Exit(_) => None,
