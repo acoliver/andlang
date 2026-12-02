@@ -301,7 +301,10 @@ impl<'b> Cfg<'b> {
 
     fn forwarded(&mut self, plan: ForwardedResult<'b>, dest: Node) -> Node {
         let tail = forwarded_input(&plan);
+        let base = self.registered.len();
+        self.register_forwarded_prefixes(&plan.prefixes);
         let next = self.lower_result(*plan.result, &plan.scopes, dest);
+        self.registered.truncate(base);
         self.forwarded_prefixes(plan.prefixes, next, tail)
     }
 
@@ -313,9 +316,7 @@ impl<'b> Cfg<'b> {
     ) -> Node {
         // A flattened tail prefix runs after all preceding prefixes, but
         // its own statements must still see registrations one at a time.
-        self.registered.extend(
-            prefixes.iter().map(|prefix| prefix.stmts).filter(|stmts| defers(stmts).next().is_some()),
-        );
+        self.register_forwarded_prefixes(&prefixes);
         for prefix in prefixes.into_iter().rev() {
             if defers(prefix.stmts).next().is_some() {
                 self.registered.pop();
@@ -324,6 +325,12 @@ impl<'b> Cfg<'b> {
             tail = first_entry_input(prefix.stmts.iter(), || tail);
         }
         next
+    }
+
+    fn register_forwarded_prefixes(&mut self, prefixes: &[SequencePrefix<'b>]) {
+        self.registered.extend(
+            prefixes.iter().map(|prefix| prefix.stmts).filter(|stmts| defers(stmts).next().is_some()),
+        );
     }
 
     fn jump(&mut self, jump: JumpArm<'b>) -> Node {
