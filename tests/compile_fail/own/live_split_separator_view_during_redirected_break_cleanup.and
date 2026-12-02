@@ -1,0 +1,34 @@
+// spec: own.excl, expr.block, expr.call, expr.index, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.array, types.string, types.tuple
+// since: v0.07
+// expect-error: E0601 at 18:33
+// no-other-diagnostics
+fn check(source: str) {
+    var text = String.from("hello")
+    var separator = String.from(",")
+    var slots = [0]
+    const result = outer: loop {
+        defer { println("outer {text}"); }
+        slots[{
+            const cleanup_view = separator.as_str()
+            defer { println("index {cleanup_view}"); }
+            for c in source.split(separator.as_str()) {
+                defer { println("attempt {c}"); }
+                const unused = break outer (text.as_str(), match c {
+                    "a" => {
+                        defer { separator.push_str("!"); println("arm {separator}"); }
+                        break outer ("redirected", 8);
+                    },
+                    _ => 2,
+                });
+            }
+            0
+        }] = 1;
+        break ("empty", 0);
+    }
+    println("{result.0} {result.1}")
+}
+
+fn main() {
+    check("a,b")
+    check("b,c")
+}
