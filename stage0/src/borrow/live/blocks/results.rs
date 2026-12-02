@@ -20,6 +20,7 @@ enum GuardPlan<'b> {
     Plain,
     Block { plan: ForwardedResult<'b>, full_scope_count: usize },
     Conditional(Box<MixedArm<'b>>),
+    Structured(Box<JumpResult<'b>>),
 }
 
 impl Analyzer<'_> {
@@ -121,7 +122,7 @@ impl Analyzer<'_> {
 
     fn statement_guard_fallthrough_is_local(guard: &mut GuardPlan<'_>) -> bool {
         match guard {
-            GuardPlan::Plain | GuardPlan::Conditional(_) => true,
+            GuardPlan::Plain | GuardPlan::Conditional(_) | GuardPlan::Structured(_) => true,
             // Block guard scopes are already trimmed, but nested results
             // must not add enclosing cleanup back on fallthrough.
             GuardPlan::Block { plan, full_scope_count } => {
@@ -207,8 +208,12 @@ impl Analyzer<'_> {
             if !normal(cond) {
                 return None;
             }
-            let then_arm = self.mixed_branch(Some(then), scopes)?;
-            let else_arm = self.mixed_branch(otherwise.as_ref(), scopes)?;
+            let (Some(then_arm), Some(else_arm)) =
+                (self.mixed_branch(Some(then), scopes), self.mixed_branch(otherwise.as_ref(), scopes))
+            else {
+                let plan = self.structured_statement_result(guard, scopes)?;
+                return Some(GuardPlan::Structured(Box::new(plan)));
+            };
             return Some(GuardPlan::Conditional(Box::new(MixedArm {
                 prefixes: Vec::new(),
                 suffix: &[],

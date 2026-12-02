@@ -303,6 +303,7 @@ impl<'b> Cfg<'b> {
                 self.node(Op::Eval(plan.cond), [then_node, else_node])
             }
             GuardPlan::Block { plan, .. } => self.forwarded(plan, next),
+            GuardPlan::Structured(plan) => self.lower_result(*plan, &[], next),
         }
     }
 
