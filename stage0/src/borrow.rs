@@ -49,6 +49,7 @@ pub fn check(p: &Program) -> Diagnostics {
             alias: vec![false; f.locals.len()],
             alias_storage: vec![None; f.locals.len()],
             alias_places: vec![None; f.locals.len()],
+            alias_parents: vec![None; f.locals.len()],
             alias_box_owner: vec![None; f.locals.len()],
             alias_borrow_source: vec![None; f.locals.len()],
             depth: vec![0; f.locals.len()],
@@ -100,6 +101,8 @@ struct Analyzer<'a> {
     alias_storage: Vec<Option<LocalId>>,
     /// Owned places behind explicit aliases, for projected overlap checks.
     alias_places: Vec<Option<Place>>,
+    /// Source aliases of explicit reborrows with resolved owned places.
+    alias_parents: Vec<Option<LocalId>>,
     /// Owning box roots for aliases whose addresses are not inline storage.
     alias_box_owner: Vec<Option<LocalId>>,
     /// Stable reference or slice backing an explicit alias reached through indirection.
@@ -356,7 +359,9 @@ impl Analyzer<'_> {
             Stmt::LetRef(id, p) => {
                 self.depth[*id] = depth;
                 self.alias[*id] = true;
-                self.alias_places[*id] = self.owned_alias_place(p);
+                let place = self.owned_alias_place(p);
+                self.alias_parents[*id] = place.as_ref().and_then(|_| self.inline_alias_root(p));
+                self.alias_places[*id] = place;
                 self.alias_storage[*id] = self.storage_root(p, false).and_then(|root| {
                     if self.alias[root] {
                         self.alias_storage[root]

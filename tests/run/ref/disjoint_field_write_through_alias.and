@@ -11,6 +11,7 @@ fn main() {
     const saved = view[0]
     mut ref destination = data.left
     mut ref reborrow = destination
-    reborrow = [40, 41];
+    mut ref leaf = reborrow
+    leaf = [40, 41];
     println("{saved} {right[0]} {destination[0]}")
 }

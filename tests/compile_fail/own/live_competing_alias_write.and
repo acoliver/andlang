@@ -1,0 +1,23 @@
+// spec: own.excl, items.struct, stmt.ref, expr.index, stmt.assign, types.array
+// since: v0.07
+// expect-error: E0603 at 11:19
+// expect-error: E0603 at 20:19
+// no-other-diagnostics
+struct Data { left: [i64; 2], right: [i64; 2] }
+fn check() -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    mut ref destination = data.left
+    ref reader = destination
+    destination = [30, 31];
+    reader[0]
+}
+
+fn competing() -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    mut ref root = data.left
+    mut ref destination = root
+    ref reader = root
+    destination = [30, 31];
+    reader[0]
+}
+fn main() {}

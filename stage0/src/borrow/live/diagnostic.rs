@@ -87,13 +87,20 @@ impl Analyzer<'_> {
             Cow::Owned(self.owned_alias_place(p)?)
         };
         let owner = self.owned_storage_root(&target)?;
-        let through_alias = matches!(target, Cow::Owned(_));
+        let destination_alias = match (p.root, &target) {
+            (Root::Local(id), Cow::Owned(_)) => Some(id),
+            _ => None,
+        };
         live.iter().find_map(|&use_| {
             let place = match use_ {
-                // Alias-to-alias checks need reborrow relationships to avoid
-                // treating a parent alias as a competing loan.
-                LiveUse::Local(id) if through_alias => self.binding_places[id].as_ref()?,
-                LiveUse::Local(id) => self.alias_places[id].as_ref().or(self.binding_places[id].as_ref())?,
+                LiveUse::Local(id) => {
+                    // The write is authorized by the destination and its parents, not its children.
+                    let mut chain = std::iter::successors(destination_alias, |&id| self.alias_parents[id]);
+                    match self.alias_places[id].as_ref() {
+                        Some(place) if !chain.any(|parent| parent == id) => place,
+                        _ => self.binding_places[id].as_ref()?,
+                    }
+                }
                 LiveUse::Argument { slot, owner: captured, .. }
                 | LiveUse::CleanupResult { slot, owner: captured, .. }
                 | LiveUse::FormattedView { slot, owner: captured, .. }
