@@ -1,0 +1,84 @@
+//! JSON borrow witnesses for inputs to structured cleanup plans.
+
+use super::cli;
+
+#[test]
+fn json_locates_scrutinee_read_between_structured_exits() {
+    let path = "tests/compile_fail/own/live_view_between_structured_exits.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":467,"end":477,"line":17,"column":19}}"#);
+    assert!(lines[0].contains(&later_use), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+}
+
+#[test]
+fn json_locates_single_block_tail_input() {
+    let path = "tests/compile_fail/own/live_view_cfg_single_block_tail_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":377,"end":387,"line":13,"column":19}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
+fn json_locates_single_structured_tail_input() {
+    let path = "tests/compile_fail/own/live_view_cfg_single_structured_tail_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":351,"end":361,"line":12,"column":15}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
+fn json_locates_mixed_sequence_block_tail_input() {
+    let path = "tests/compile_fail/own/live_view_cfg_mixed_block_tail_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":484,"end":494,"line":16,"column":19}}"#);
+    assert!(lines[0].contains(&later_use), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+    let initializer =
+        format!(r#""later_use":{{"path":"{path}","start":1349,"end":1359,"line":53,"column":28}}"#);
+    assert!(lines[2].contains(&initializer), "{text}");
+}
+
+#[test]
+fn json_locates_mixed_sequence_match_tail_input() {
+    let path = "tests/compile_fail/own/live_view_cfg_mixed_match_tail_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":396,"end":406,"line":13,"column":15}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
+fn json_locates_mixed_sequence_terminal_condition_read() {
+    let path = "tests/compile_fail/own/live_view_cfg_mixed_tail_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":412,"end":427,"line":14,"column":12}}"#);
+    assert!(lines[0].contains(&later_use), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+}

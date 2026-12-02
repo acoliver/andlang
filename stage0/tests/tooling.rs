@@ -2,6 +2,8 @@
 
 #[path = "tooling/cleanup.rs"]
 mod cleanup;
+#[path = "tooling/cleanup_inputs.rs"]
+mod cleanup_inputs;
 #[path = "tooling/ordered_inputs.rs"]
 mod ordered_inputs;
 

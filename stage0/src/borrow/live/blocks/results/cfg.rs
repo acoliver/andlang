@@ -330,9 +330,12 @@ impl<'b> Cfg<'b> {
     }
 }
 
+fn evaluates_no_input(stmt: &Stmt) -> bool {
+    matches!(stmt, Stmt::Defer(_) | Stmt::Let(_, None))
+}
+
 fn has_no_entry_inputs(stmts: &[Stmt]) -> bool {
-    // Neither registration nor a declaration without an initializer evaluates an input here.
-    stmts.iter().all(|stmt| matches!(stmt, Stmt::Defer(_) | Stmt::Let(_, None)))
+    stmts.iter().all(evaluates_no_input)
 }
 
 fn forwarded_input<'b>(plan: &ForwardedResult<'b>) -> Option<&'b Expr> {
@@ -359,10 +362,14 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
         JumpResult::Conditional { cond, .. } => Some(*cond),
         JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
         JumpResult::Parts(_) => operand,
-        JumpResult::Forwarded(plan)
-            if plan.prefixes.iter().all(|prefix| has_no_entry_inputs(prefix.stmts)) =>
-        {
-            forwarded_input(plan)
+        JumpResult::Forwarded(plan) => {
+            // Do not skip an evaluated statement to cite a later read.
+            match plan.prefixes.iter().flat_map(|prefix| prefix.stmts).find(|stmt| !evaluates_no_input(stmt))
+            {
+                Some(Stmt::Let(_, Some(value)) | Stmt::Expr(value)) => Some(value),
+                Some(_) => None,
+                None => forwarded_input(plan),
+            }
         }
         _ => None,
     }
