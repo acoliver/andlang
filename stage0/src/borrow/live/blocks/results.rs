@@ -82,12 +82,19 @@ impl Analyzer<'_> {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let plan = self.structured_statement_result(init, &scopes)?;
+        let plan = self.exiting_input_result(init, &scopes)?;
         Some(StatementExit {
             index: prefix.len(),
             input: result_input(&plan, None),
             kind: StatementExitKind::Initialize(id, Box::new(plan)),
         })
+    }
+
+    fn exiting_input_result<'b>(&self, input: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
+        if cleanup_jump(input).is_some() {
+            return Some(JumpResult::Exit(Box::new(self.terminal_jump(input, scopes, scopes.len())?)));
+        }
+        self.structured_statement_result(input, scopes)
     }
 
     pub(super) fn reference_statement_exit<'b>(
@@ -100,16 +107,10 @@ impl Analyzer<'_> {
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
         let mut indices = Vec::new();
         for index in place_indices(place) {
-            if cleanup_jump(index).is_some() {
-                let jump = self.terminal_jump(index, &scopes, scopes.len())?;
-                indices.push((index, Some(JumpResult::Exit(Box::new(jump)))));
-                // An unreachable index must not prevent analysis of this jump.
-                break;
-            }
-            let result =
-                if normal(index) { None } else { Some(self.structured_statement_result(index, &scopes)?) };
+            let result = if normal(index) { None } else { Some(self.exiting_input_result(index, &scopes)?) };
             indices.push((index, result));
-            if index.ty == Ty::Never {
+            // An unreachable index must not prevent analysis of an earlier jump.
+            if index.ty == Ty::Never || cleanup_jump(index).is_some() {
                 break;
             }
         }

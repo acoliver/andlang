@@ -1,0 +1,13 @@
+// spec: expr.block, expr.jump, stmt.defer
+// since: v0.07
+// stdout: operand\nouter\n7\n
+fn check() -> usize {
+    defer { println("outer"); }
+    const value: usize = return { println("operand"); 7 }
+    defer { println("unreachable cleanup"); }
+    value
+}
+
+fn main() {
+    println("{check()}")
+}
