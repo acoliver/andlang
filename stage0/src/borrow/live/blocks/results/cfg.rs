@@ -708,7 +708,8 @@ impl Analyzer<'_> {
         // Even one exit can bypass defer registration. Only the fallthrough
         // edge should see the cleanup registered after that exit.
         // A structured tail can itself carry a borrow or exit before fallthrough.
-        if exits.is_empty() && !structured_tail && !exiting_input_tail {
+        let terminal_jump = matches!(&terminal, StatementEnd::Result { jump: Some(_), .. });
+        if exits.is_empty() && !structured_tail && !exiting_input_tail && !terminal_jump {
             return None;
         }
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };

@@ -1,0 +1,29 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// stdout: operand 1\ninner 1\nmiddle 1\noperand 2\ninner 2\nvalue 7\nmiddle 2\nafter middle hello\nretained hello\n
+
+fn main() {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    loop {
+        defer { println("retained {saved}"); }
+        var step: i64 = 0
+        middle: loop {
+            step += 1;
+            const iteration = step
+            defer { println("middle {iteration}"); }
+            const value = loop {
+                defer { println("inner {iteration}"); }
+                break {
+                    defer { println("operand {iteration}"); }
+                    if iteration == 1 { continue middle; };
+                    7
+                };
+            }
+            println("value {value}")
+            break;
+        }
+        println("after middle {saved}")
+        break;
+    }
+}

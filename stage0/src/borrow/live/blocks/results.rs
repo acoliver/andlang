@@ -396,6 +396,11 @@ impl Analyzer<'_> {
         let mut exits = Vec::new();
         // Validate each prefix before using it as an enclosing cleanup scope.
         for (index, stmt) in stmts.iter().enumerate() {
+            // A loop initializer handles its jumps in the loop scan, with
+            // destination facts and the registered statement prefix in scope.
+            if matches!(stmt, Stmt::Let(_, Some(init)) if matches!(init.kind, ExprKind::Loop(..))) {
+                continue;
+            }
             if !falls_through(std::slice::from_ref(stmt), None) {
                 let prefix = &stmts[..index];
                 exits.push(match stmt {

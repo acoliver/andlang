@@ -1,0 +1,31 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// expect-error: E0603 at 21:51
+// no-other-diagnostics
+fn main() {
+    var text = String.from("hello")
+    var cleanup = String.from("cleanup")
+    const saved = text.as_str()
+    loop {
+        defer { println("retained {saved}"); }
+        var step: i64 = 0
+        middle: loop {
+            step += 1;
+            const iteration = step
+            const on_cleanup = cleanup.as_str()
+            defer { println("middle {iteration} {on_cleanup}"); }
+            const value = loop {
+                defer { println("inner {iteration}"); }
+                break {
+                    defer { println("operand {iteration}"); }
+                    if iteration == 1 { cleanup = String.from("changed"); continue middle; };
+                    7
+                };
+            }
+            println("value {value}")
+            break;
+        }
+        println("after middle {saved}")
+        break;
+    }
+}
