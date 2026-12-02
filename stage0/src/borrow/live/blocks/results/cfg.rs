@@ -353,12 +353,11 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
         JumpResult::Conditional { cond, .. } => Some(*cond),
         JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
         JumpResult::Parts(_) => operand,
-        // Registering a defer does not evaluate its body before the result input.
+        // Neither defer registration nor a declaration without an initializer evaluates an input here.
         JumpResult::Forwarded(plan)
-            if plan
-                .prefixes
-                .iter()
-                .all(|prefix| prefix.stmts.iter().all(|stmt| matches!(stmt, Stmt::Defer(_)))) =>
+            if plan.prefixes.iter().all(|prefix| {
+                prefix.stmts.iter().all(|stmt| matches!(stmt, Stmt::Defer(_) | Stmt::Let(_, None)))
+            }) =>
         {
             forwarded_input(plan)
         }

@@ -33,6 +33,7 @@ fn nonterminal_input_read() {
     text.push_str("!")
     {
         defer { println("inner"); }
+        var scratch: i64
         if view.len() == 0 { return };
     };
     defer { println("cleanup"); }
