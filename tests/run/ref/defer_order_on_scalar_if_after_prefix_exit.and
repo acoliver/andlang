@@ -1,0 +1,28 @@
+// spec: own.excl, expr.if, expr.jump, stmt.defer
+// since: v0.07
+// stdout: stop\n0\nearly\nhello!\n5\nnormal\nhello!\n6\n
+fn check(stop: bool, early: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    if stop {
+        println("stop")
+        return 0
+    };
+    defer {
+        text.push_str("!");
+        println(text);
+    }
+    if early {
+        println("early")
+        return view.len()
+    } else {
+        println("normal")
+        view.len() + 1
+    }
+}
+
+fn main() {
+    println("{check(true, false)}")
+    println("{check(false, true)}")
+    println("{check(false, false)}")
+}
