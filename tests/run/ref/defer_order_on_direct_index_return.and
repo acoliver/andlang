@@ -1,6 +1,6 @@
 // spec: expr.block, expr.if, expr.index, expr.jump, stmt.defer, stmt.ref
 // since: v0.07
-// stdout: operand\nouter\n7\nwrapped operand\nindex cleanup\nwrapped outer\n8\n
+// stdout: operand\nouter\n7\nwrapped operand\nindex cleanup\nwrapped outer\n8\nthen operand\nthen cleanup\nconditional outer\n10\nelse operand\nelse cleanup\nconditional outer\n11\n
 fn check() -> usize {
     var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
     defer { println("outer"); }
@@ -24,7 +24,23 @@ fn wrapped(stop: bool) -> usize {
     return item;
 }
 
+fn conditional(choose: bool) -> usize {
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    defer { println("conditional outer"); }
+    ref item = items[if choose {
+        defer { println("then cleanup"); }
+        return { println("then operand"); 10 };
+    } else {
+        defer { println("else cleanup"); }
+        return { println("else operand"); 11 };
+    }][{ println("unreachable conditional index"); 0 }]
+    defer { println("unreachable conditional cleanup"); }
+    return item;
+}
+
 fn main() {
     println("{check()}")
     println("{wrapped(true)}")
+    println("{conditional(true)}")
+    println("{conditional(false)}")
 }
