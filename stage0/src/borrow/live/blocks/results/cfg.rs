@@ -325,27 +325,6 @@ impl<'b> Cfg<'b> {
     }
 }
 
-pub(in crate::borrow::live::blocks) fn first_entry_input<'b>(
-    mut stmts: impl Iterator<Item = &'b Stmt>,
-    fallback: impl FnOnce() -> Option<&'b Expr>,
-) -> Option<&'b Expr> {
-    // Do not skip an evaluated statement to cite a later read.
-    match stmts.find(|stmt| !matches!(stmt, Stmt::Defer(_) | Stmt::Let(_, None))) {
-        Some(Stmt::Let(_, Some(value)) | Stmt::Expr(value)) => Some(value),
-        // Assignment evaluates the RHS before the target place.
-        Some(Stmt::Assign(_, value) | Stmt::CompoundAssign(_, _, value, _)) => Some(value),
-        // Inline fields do not evaluate inputs. Stop at the first other projection.
-        Some(Stmt::LetRef(_, place)) if matches!(place.root, Root::Local(_)) => {
-            match place.path.iter().find(|proj| !matches!(proj, Proj::Field(_))) {
-                Some(Proj::Index(index, _)) => Some(index),
-                _ => None,
-            }
-        }
-        Some(_) => None,
-        None => fallback(),
-    }
-}
-
 fn forwarded_input<'b>(plan: &ForwardedResult<'b>) -> Option<&'b Expr> {
     match plan.result.as_ref() {
         // Forwarded terminal jumps leave their prefix to this plan.

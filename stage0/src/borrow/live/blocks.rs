@@ -4,6 +4,7 @@ mod cleanup;
 mod results;
 
 use super::*;
+use cleanup::first_entry_input;
 
 enum CleanupJump {
     Return,
@@ -664,7 +665,7 @@ impl Analyzer<'_> {
                 let mut operand = path.operand;
                 for stmts in path.scopes.into_iter().rev() {
                     self.scan_statements(stmts, true, operand, live);
-                    operand = results::first_entry_input(stmts.iter(), || operand);
+                    operand = first_entry_input(stmts.iter(), || operand);
                 }
             }
             _ => self.scan_result_cfg(
