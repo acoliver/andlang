@@ -1,0 +1,22 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string, types.tuple
+// since: v0.07
+// stdout: member\niteration\nhello\n
+struct Data { text: String }
+
+fn main() {
+    var data = Data { text: String.from("hello") }
+    const source: ref Data = data
+    loop {
+        defer { println("iteration"); }
+        const pair = ({
+            defer { println("member"); }
+            break;
+        }, if true { source.text.as_str()[1..][1..] } else { "fallback" }, {
+            data.text = String.from("unreachable");
+            println("suffix");
+            0
+        })
+        println("{pair.1}")
+    }
+    println("{data.text}")
+}

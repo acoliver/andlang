@@ -1,0 +1,36 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, stmt.assign, types.string, types.tuple
+// since: v0.07
+// expect-error: E0603 at 14:25
+// expect-error: E0603 at 30:25
+// no-other-diagnostics
+struct Data { text: String }
+
+fn on_break(choose: bool) {
+    var data = Data { text: String.from("hello") }
+    const saved = data.text.as_str()
+    const source: ref Data = data
+    loop {
+        const pair = ({
+            data.text = String.from("changed");
+            break;
+        }, if choose { source.text.as_str()[1..][1..] } else { "fallback" })
+        println("{pair.1}")
+    }
+    println(saved)
+}
+
+fn on_continue(choose: bool, stop: bool) {
+    var data = Data { text: String.from("hello") }
+    const saved = data.text.as_str()
+    const source: ref Data = data
+    loop {
+        println(saved)
+        if stop { break; };
+        const pair = ({
+            data.text = String.from("changed");
+            continue;
+        }, if choose { source.text.as_str()[1..][1..] } else { "fallback" })
+        println("{pair.1}")
+    }
+}
+fn main() {}

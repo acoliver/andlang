@@ -240,6 +240,10 @@ impl Analyzer<'_> {
         let mut scopes = scopes.to_vec();
         let first = loop {
             let member = rest.next()?;
+            if let Some(exit) = self.terminal_member(member, &scopes) {
+                leading.push(exit);
+                return Some(JumpResult::Parts(leading));
+            }
             if let Member::Expr(expr) = *member {
                 if self.scoped(expr.ty) && matches!(expr.kind, ExprKind::If(..) | ExprKind::Match { .. }) {
                     break expr;
@@ -322,12 +326,9 @@ impl Analyzer<'_> {
         loop {
             let remaining = rest.clone();
             let Some(member) = rest.next() else { return Some(JumpResult::Parts(parts)) };
-            if let Member::Expr(Expr { kind: ExprKind::Block(block), .. }) = *member {
-                if let Some(jump) = self.jump_arm(block, &scopes) {
-                    // The jump uses its destination's loans, not the unfinished aggregate.
-                    parts.push(ResultPart::Discard(Box::new(JumpResult::Exit(Box::new(jump)))));
-                    return Some(JumpResult::Parts(parts));
-                }
+            if let Some(exit) = self.terminal_member(member, &scopes) {
+                parts.push(exit);
+                return Some(JumpResult::Parts(parts));
             }
             let len = parts.len();
             if self.collect_member(member, &mut parts, &mut scopes).is_none() {
@@ -337,6 +338,13 @@ impl Analyzer<'_> {
                 return self.split_member(remaining, parts, &scopes, continuations);
             }
         }
+    }
+
+    fn terminal_member<'b>(&self, member: &Member<'b>, scopes: &[&'b [Stmt]]) -> Option<ResultPart<'b>> {
+        let Member::Expr(Expr { kind: ExprKind::Block(block), .. }) = *member else { return None };
+        let jump = self.jump_arm(block, scopes)?;
+        // The jump uses its destination's loans, not the unfinished aggregate.
+        Some(ResultPart::Discard(Box::new(JumpResult::Exit(Box::new(jump)))))
     }
 
     fn collect_member<'b>(
