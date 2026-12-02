@@ -449,10 +449,10 @@ impl Analyzer<'_> {
             }
             let Some(plan) = self.mixed_plan(block, &scopes) else {
                 // A statement exit can bypass later registration even when
-                // the branch has no result to forward or active cleanup.
+                // the branch has no active cleanup.
                 if exit.returns_arm
                     && !scoped
-                    && matches!(tail.map(|e| &e.kind), None | Some(ExprKind::Block(_)))
+                    && tail.is_none_or(|tail| normal(tail) || matches!(tail.kind, ExprKind::Block(_)))
                 {
                     return self
                         .forwarded_result_plan(block, &scopes, false)
