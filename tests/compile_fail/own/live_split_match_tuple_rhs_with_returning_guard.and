@@ -1,0 +1,16 @@
+// spec: own.excl, expr.block, expr.index, expr.jump, expr.match, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0603 at 9:21
+// no-other-diagnostics
+fn check(mode: i64) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var views = [(second[..], 0); 2]
+    views[{ first = [30, 31]; 1 }] = (match mode {
+        0 if { return 7; } => second[..],
+        1 => first[..],
+        _ => second[..],
+    }, 1)
+    views[1].0[0] + views[1].1
+}
+fn main() {}

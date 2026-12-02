@@ -98,6 +98,10 @@ impl Analyzer<'_> {
         let mut plan = self.match_jump_result(scrutinee, arms, scopes)?;
         let JumpResult::Match { arms, .. } = &mut plan else { return None };
         for MatchJumpArm { arm, transfer } in arms {
+            // A terminal guard bypasses both the arm body and the tuple suffix.
+            if matches!(transfer, MatchArmTransfer::GuardExit(_)) {
+                continue;
+            }
             let MatchArmTransfer::Body { result, guard_plan: GuardPlan::Plain } = transfer else {
                 return None;
             };
