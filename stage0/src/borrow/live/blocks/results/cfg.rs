@@ -95,11 +95,7 @@ impl<'b> Cfg<'b> {
     }
 
     fn forwarded(&mut self, plan: ForwardedResult<'b>, dest: Node) -> Node {
-        let mut tail = match plan.result.as_ref() {
-            // Forwarded terminal jumps leave their prefix to this plan.
-            JumpResult::Exit(jump) => jump_input(jump),
-            result => result_input(result, plan.tail),
-        };
+        let mut tail = forwarded_input(&plan);
         let mut next = self.lower_result(*plan.result, &plan.scopes, dest);
         for prefix in plan.prefixes.into_iter().rev() {
             next = self.prefix_with_tail(prefix.stmts, prefix.exits, next, tail.take());
@@ -333,6 +329,14 @@ impl<'b> Cfg<'b> {
     }
 }
 
+fn forwarded_input<'b>(plan: &ForwardedResult<'b>) -> Option<&'b Expr> {
+    match plan.result.as_ref() {
+        // Forwarded terminal jumps leave their prefix to this plan.
+        JumpResult::Exit(jump) => jump_input(jump),
+        result => result_input(result, plan.tail),
+    }
+}
+
 fn jump_input<'b>(jump: &JumpArm<'b>) -> Option<&'b Expr> {
     match jump {
         JumpArm::Direct { path, .. } => result_input(&path.result, path.operand),
@@ -346,6 +350,10 @@ fn result_input<'b>(result: &JumpResult<'b>, operand: Option<&'b Expr>) -> Optio
         JumpResult::Conditional { cond, .. } => Some(*cond),
         JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
         JumpResult::Parts(_) => operand,
+        // Empty wrappers do not evaluate anything before the result input.
+        JumpResult::Forwarded(plan) if plan.prefixes.iter().all(|prefix| prefix.stmts.is_empty()) => {
+            forwarded_input(plan)
+        }
         _ => None,
     }
 }
