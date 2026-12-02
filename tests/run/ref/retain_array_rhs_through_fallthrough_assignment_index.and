@@ -1,0 +1,18 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, types.slice, types.array
+// since: v0.07
+// stdout: rhs\nindex\n10\n
+
+fn check() -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [[other[..]], [other[..]]]
+    views[{ println("index"); 1 }] = {
+        println("rhs")
+        [data[..]]
+    }
+    views[1][0][0]
+}
+
+fn main() {
+    println("{check()}")
+}

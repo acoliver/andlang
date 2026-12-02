@@ -527,6 +527,27 @@ impl Analyzer<'_> {
         self.scan_cfg(cfg, entry, live);
     }
 
+    pub(in crate::borrow::live) fn scan_fallthrough_view_store(
+        &mut self,
+        stmt: &Stmt,
+        place: &Place,
+        value: &Expr,
+        live: &mut LiveSet,
+    ) -> Option<()> {
+        if !self.scoped(value.ty)
+            || place_indices(place).next().is_none()
+            || !falls_through(std::slice::from_ref(stmt), None)
+        {
+            return None;
+        }
+        let exit = self.assignment_statement_exit(&[], stmt, &[])?;
+        let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
+        let dest = cfg.node(Op::Continuation, []);
+        let entry = cfg.statement_exit(exit, dest);
+        self.scan_cfg(cfg, entry, live);
+        Some(())
+    }
+
     pub(in crate::borrow::live::blocks) fn scan_statement_exits(
         &mut self,
         body: &Block,

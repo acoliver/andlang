@@ -58,6 +58,7 @@ impl Analyzer<'_> {
                     self.scan_live_result(e, live);
                 }
             }
+            Stmt::Assign(p, value) if self.scan_fallthrough_view_store(stmt, p, value, live).is_some() => {}
             Stmt::Assign(p, value) => self.scan_live_assignment(p, value, value.loc.span, live),
             Stmt::CompoundAssign(p, _, value, loc) => self.scan_live_assignment(p, value, loc.span, live),
             Stmt::LetRef(id, p) => {
