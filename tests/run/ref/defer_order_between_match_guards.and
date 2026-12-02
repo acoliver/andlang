@@ -1,0 +1,32 @@
+// spec: own.excl, expr.block, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: return\nhello!\nhello!\nsecond 6\nselected hello!\n
+fn check(stop: bool) {
+    var text = String.from("hello")
+    const result = {
+        match true {
+            true if {
+                defer {
+                    text.push_str("!");
+                    println(text);
+                }
+                match stop {
+                    true => { println("return"); return },
+                    false => false,
+                }
+            } => "first",
+            true if {
+                const length = text.as_str().len()
+                println("second {length}")
+                length == 6
+            } => text.as_str(),
+            _ => "fallback",
+        }
+    }
+    println("selected {result}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
