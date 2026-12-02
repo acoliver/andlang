@@ -1,0 +1,21 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: 7\nindex\nlater\n5\nindex\nlater\n8\n
+fn check(pick_first: bool, early: bool) -> usize {
+    var first = String.from("hello")
+    var views: [str; 2] = ["", ""]
+    views[{ println("index"); 1 }] = match pick_first {
+        true => {
+            if early { return 7; };
+            first.as_str()
+        },
+        false => "fallback",
+    }
+    defer { println("later"); }
+    views[1].len()
+}
+fn main() {
+    println("{check(true, true)}")
+    println("{check(true, false)}")
+    println("{check(false, true)}")
+}
