@@ -138,12 +138,13 @@ impl Analyzer<'_> {
                     members.push(Member::AddressArg(arg));
                 }
                 CallArg::Mut(place, _)
-                    if self.storage_root(place, false).is_some_and(|id| !self.alias[id])
-                        && place_indices(place).all(normal) =>
+                    if self.storage_root(place, false).is_some_and(|id| !self.alias[id]) =>
                 {
                     // Evaluate indices in argument order, but check the
                     // exclusive use only at invocation.
-                    members.extend(place_indices(place).map(Member::Expr));
+                    for index in place_indices(place) {
+                        append_members(index, &mut members);
+                    }
                     invokes_mutably = true;
                 }
                 _ => return None,
