@@ -1,0 +1,45 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: first\narm\nouter\n7\nfallback\nouter\n8\nfirst\ninner\narm\nsuffix\nindex\nouter\n30\nfirst\ninner\narm\nsuffix\nindex\nouter\n11\nsecond\ninner\narm\nsuffix\nindex\nouter\n21\nfallback\nsuffix\nindex\nouter\n22\n
+fn check(use_nested: bool, choose_first: bool, stop_arm: bool, stop_index: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var results = [((second[..], 0), 0); 2]
+    defer { println("outer"); }
+    results[{
+        println("index")
+        if stop_index {
+            first = [30, 31];
+            return first[0];
+        };
+        1
+    }] = (match use_nested {
+        true => {
+            defer { println("arm"); }
+            (if choose_first {
+                defer { println("first"); }
+                if stop_arm { return 7; };
+                first[..]
+            } else {
+                defer { println("second"); }
+                first = [30, 31];
+                second[..]
+            }, { println("inner"); 1 })
+        },
+        false => {
+            println("fallback")
+            if stop_arm { return 8; };
+            (second[..], 2)
+        },
+    }, { println("suffix"); 0 })
+    results[1].0.0[0] + results[1].0.1 + results[1].1
+}
+
+fn main() {
+    println("{check(true, true, true, false)}")
+    println("{check(false, true, true, false)}")
+    println("{check(true, true, false, true)}")
+    println("{check(true, true, false, false)}")
+    println("{check(true, false, false, false)}")
+    println("{check(false, true, false, false)}")
+}
