@@ -1,0 +1,20 @@
+// spec: own.excl, expr.block, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: return\ninner\nhello\nfallthrough\ninner\nhello\n
+fn check(choose: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    {
+        defer { println("inner"); }
+        match choose {
+            false => { println("return"); return },
+            true => println("fallthrough"),
+        };
+    };
+}
+
+fn main() {
+    check(false)
+    check(true)
+}

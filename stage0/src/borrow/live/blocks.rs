@@ -199,15 +199,15 @@ impl Analyzer<'_> {
         let mut scopes = inherited.to_vec();
         let mut prefixes = Vec::new();
         let (result, tail) = loop {
-            let (stmts, tail) = if require_active_defer {
-                (body.stmts.as_slice(), Some(body.tail.as_deref()?))
-            } else if let Some((prefix, end)) = block_end(body).filter(|(_, end)| {
+            let (stmts, tail) = if let Some((prefix, end)) = block_end(body).filter(|(_, end)| {
                 body.tail.is_some()
                     || (matches!(end.kind, ExprKind::If(..) | ExprKind::Match { .. } | ExprKind::Block(_))
                         && !self.scoped(end.ty)
                         && !normal(end))
             }) {
                 (prefix, Some(end))
+            } else if require_active_defer {
+                return None;
             } else {
                 // There is no result to carry; the prefix still owns its
                 // exit edges and any cleanup registered on fallthrough.
