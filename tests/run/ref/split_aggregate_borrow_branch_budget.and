@@ -1,0 +1,31 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: outer\n7\nbetween\nouter\n8\nbetween\nouter\n30\nbetween\nouter\n30\n
+fn check(choose: bool, stop_first: bool, stop_second: bool) -> i64 {
+    const first: [i64; 2] = [10, 11]
+    const second: [i64; 2] = [20, 21]
+    defer { println("outer"); }
+    const left = (
+        if choose { if stop_first { return 7; }; first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] }
+    )
+    println("between")
+    const right = (
+        if choose { if stop_second { return 8; }; second[..] } else { first[..] },
+        if choose { second[..] } else { first[..] },
+        if choose { second[..] } else { first[..] },
+        if choose { second[..] } else { first[..] },
+        if choose { second[..] } else { first[..] }
+    )
+    left.4[0] + right.4[0]
+}
+
+fn main() {
+    println("{check(true, true, false)}")
+    println("{check(true, false, true)}")
+    println("{check(true, false, false)}")
+    println("{check(false, false, false)}")
+}
