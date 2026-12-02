@@ -1,27 +1,33 @@
-// spec: expr.block, expr.if, expr.jump, expr.match, stmt.defer
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.match, stmt.defer
 // since: v0.07
-// stdout: first\nouter\nsecond\nbetween\nouter\nlate\nbetween\nsuffix\nouter\n
-fn check(stop: i32) {
+// stdout: first\nouter\n0\nsecond\nbetween hello!\nouter\n5\nlate\nbetween hello!\nsuffix\nouter\n2\n
+fn check(stop: i32) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
     defer { println("outer"); }
     if true {
         match stop {
-            0 => { println("first"); return },
+            0 => { println("first"); return 0 },
             _ => (),
         };
-        defer { println("between"); }
+        defer {
+            text.push_str("!");
+            println("between {text}");
+        }
         {
             match stop {
-                1 => { println("second"); return },
+                1 => { println("second"); return view.len() },
                 _ => (),
             }
         };
         defer { println("late"); }
     };
     println("suffix")
+    2
 }
 
 fn main() {
-    check(0)
-    check(1)
-    check(2)
+    println("{check(0)}")
+    println("{check(1)}")
+    println("{check(2)}")
 }
