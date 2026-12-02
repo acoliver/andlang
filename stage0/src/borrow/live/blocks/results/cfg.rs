@@ -94,12 +94,16 @@ impl<'b> Cfg<'b> {
         dest: Node,
     ) -> Node {
         let mut later = self.node(Op::Join, []);
-        for arm in arms.into_iter().rev() {
-            let next = match arm.transfer {
+        for AssignmentMatchArm { arm, guard_plan, transfer } in arms.into_iter().rev() {
+            let body = match transfer {
                 AssignmentMatchTransfer::Exit(jump) => self.jump(*jump),
                 AssignmentMatchTransfer::Store(plan) => self.single_assignment(plan, dest),
             };
-            let matched = self.node(Op::Bind(arm.pat), [next]);
+            let next = match (arm.guard.as_ref(), guard_plan) {
+                (Some(guard), Some(plan)) => self.guard(guard, plan, body, later),
+                _ => body,
+            };
+            let matched = self.node(Op::Bind(&arm.pat), [next]);
             later = self.node(Op::Join, [matched, later]);
         }
         self.node(Op::Eval(scrutinee), [later])

@@ -1,0 +1,27 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: exit guard\nouter\n7\nguard cleanup\nindex\nouter\n5\nguard cleanup\nindex\nouter\n6\n
+fn check(choice: i32) -> usize {
+    var first = String.from("hello")
+    var second = String.from("planet")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{ println("index"); 1 }] = match choice {
+        0 if {
+            defer { println("exit guard"); }
+            return 7;
+        } => "unreachable",
+        _ if {
+            defer { println("guard cleanup"); }
+            choice == 1
+        } => first.as_str(),
+        _ => second.as_str(),
+    }
+    views[1].len()
+}
+
+fn main() {
+    println("{check(0)}")
+    println("{check(1)}")
+    println("{check(2)}")
+}

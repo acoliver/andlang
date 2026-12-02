@@ -40,7 +40,8 @@ enum AssignmentValue<'b> {
 }
 
 struct AssignmentMatchArm<'b> {
-    pat: &'b crate::ir::Pat,
+    arm: &'b crate::ir::Arm,
+    guard_plan: Option<GuardPlan<'b>>,
     transfer: AssignmentMatchTransfer<'b>,
 }
 
@@ -224,10 +225,21 @@ impl Analyzer<'_> {
         };
         arms.into_iter()
             .map(|MatchJumpArm { arm, transfer }| {
-                if arm.guard.is_some() {
-                    return None;
-                }
-                let MatchArmTransfer::Body { result, .. } = transfer else { return None };
+                let (result, guard_plan) = match transfer {
+                    MatchArmTransfer::GuardExit(jump) => {
+                        return Some(AssignmentMatchArm {
+                            arm,
+                            guard_plan: None,
+                            transfer: AssignmentMatchTransfer::Exit(Box::new(jump)),
+                        })
+                    }
+                    MatchArmTransfer::Body { result, mut guard_plan } => {
+                        if !Self::statement_guard_fallthrough_is_local(&mut guard_plan) {
+                            return None;
+                        }
+                        (result, guard_plan)
+                    }
+                };
                 let transfer = match result {
                     JumpResult::Exit(jump) => AssignmentMatchTransfer::Exit(jump),
                     JumpResult::Parts(parts) => {
@@ -245,7 +257,7 @@ impl Analyzer<'_> {
                     }
                     _ => return None,
                 };
-                Some(AssignmentMatchArm { pat: &arm.pat, transfer })
+                Some(AssignmentMatchArm { arm, guard_plan: Some(guard_plan), transfer })
             })
             .collect()
     }
