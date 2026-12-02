@@ -5,6 +5,7 @@ mod results;
 
 use super::*;
 use cleanup::{first_entry_input, first_reference_index};
+use results::parts_have_exits;
 
 enum CleanupJump {
     Return,
@@ -120,6 +121,7 @@ struct ConditionalExit<'b> {
 
 enum ResultPart<'b> {
     Plain(&'b Expr),
+    Invoke(&'b Expr),
     Cleanup(&'b [Stmt]),
     Prefix(&'b [Stmt], &'b Expr),
     Discard(Box<JumpResult<'b>>),
@@ -127,15 +129,6 @@ enum ResultPart<'b> {
     ExitingPrefix(SequencePrefix<'b>, &'b Expr),
     Stable(LocalId, &'b Expr),
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
-}
-
-fn parts_have_exits(parts: &[ResultPart<'_>]) -> bool {
-    parts.iter().any(|part| {
-        matches!(
-            part,
-            ResultPart::Discard(_) | ResultPart::ExitingPrefix(..) | ResultPart::ConditionalExit { .. }
-        )
-    })
 }
 
 impl ResultPart<'_> {
@@ -148,6 +141,7 @@ impl ResultPart<'_> {
             }),
             Self::Stable(id, _) => Some(LiveUse::Local(*id)),
             Self::Plain(_)
+            | Self::Invoke(_)
             | Self::Cleanup(_)
             | Self::Prefix(..)
             | Self::ExitingPrefix(..)
@@ -750,6 +744,7 @@ impl Analyzer<'_> {
                 );
             }
             ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
+            ResultPart::Invoke(call) => self.check_live_mut_args(call, live),
             ResultPart::Cleanup(stmts) => self.scan_result_and_cleanup(Vec::new(), [stmts], live),
             ResultPart::Discard(_) | ResultPart::ExitingPrefix(..) | ResultPart::ConditionalExit { .. } => {
                 unreachable!("exiting parts require a CFG")

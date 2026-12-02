@@ -6,6 +6,7 @@ use super::*;
 enum Member<'b> {
     Expr(&'b Expr),
     Callee(LocalId, &'b Expr),
+    Invoke(&'b Expr),
     Enter(&'b [Stmt], &'b Expr),
     Leave(&'b [Stmt]),
 }
@@ -122,14 +123,27 @@ impl Analyzer<'_> {
         if !scalar_call_result(ret) {
             return None;
         }
+        let mut invokes_mutably = false;
         for arg in args {
-            let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
-            // Leave arguments borrowed by address and outer mutable arguments
-            // to the existing call analysis.
-            if !self.is_inline_call_value(value) {
+            match arg {
+                CallArg::Borrow(value) | CallArg::Take(value) if self.is_inline_call_value(value) => {
+                    append_members(value, &mut members);
+                }
+                // A plain local has no address computation to evaluate. Its
+                // exclusive use occurs only when the call is invoked.
+                CallArg::Mut(place, _)
+                    if place.path.is_empty() && matches!(place.root, Root::Local(id) if !self.alias[id]) =>
+                {
+                    invokes_mutably = true;
+                }
+                _ => return None,
+            }
+        }
+        if invokes_mutably {
+            if !normal(call) {
                 return None;
             }
-            append_members(value, &mut members);
+            members.push(Member::Invoke(call));
         }
         self.split_members(call.loc.span, &members, scopes)
     }
@@ -286,6 +300,7 @@ impl Analyzer<'_> {
         match *member {
             Member::Expr(expr) => self.collect_result_parts(expr, parts, Some(scopes))?,
             Member::Callee(id, expr) => parts.push(ResultPart::Stable(id, expr)),
+            Member::Invoke(call) => parts.push(ResultPart::Invoke(call)),
             Member::Enter(stmts, tail) => {
                 if falls_through(stmts, None) {
                     parts.push(ResultPart::Prefix(stmts, tail));

@@ -1,0 +1,35 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.index, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: first\nlater\ncall\n12\nsecond\nlater\ncall\n22\n
+fn reset(mut data: [i64; 2]) -> i64 {
+    println("later")
+    data = [30, 31];
+    1
+}
+
+fn read(pair: ([i64], i64), mut target: [i64; 2], tag: i64) -> i64 {
+    println("call")
+    target = [40, 41];
+    pair.0[0] + pair.1 + tag
+}
+
+fn check(choose: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var unrelated: [i64; 2] = [0, 0]
+    var target: [i64; 2] = [0, 0]
+    read((if choose {
+        defer { println("first"); }
+        second = [40, 41];
+        first[..]
+    } else {
+        defer { println("second"); }
+        first = [30, 31];
+        second[..]
+    }, 1), mut target, reset(mut unrelated))
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

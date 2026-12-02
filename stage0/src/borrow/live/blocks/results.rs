@@ -150,6 +150,15 @@ pub(super) fn is_exiting_call(expr: &Expr) -> bool {
         && !normal(expr)
 }
 
+pub(super) fn parts_have_exits(parts: &[ResultPart<'_>]) -> bool {
+    parts.iter().any(|part| {
+        matches!(
+            part,
+            ResultPart::Discard(_) | ResultPart::ExitingPrefix(..) | ResultPart::ConditionalExit { .. }
+        )
+    })
+}
+
 fn input_completes(input: &Expr) -> bool {
     input.ty != Ty::Never && cleanup_jump(input).is_none()
 }
