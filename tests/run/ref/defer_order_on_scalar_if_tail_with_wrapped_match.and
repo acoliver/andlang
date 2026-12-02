@@ -1,0 +1,26 @@
+// spec: own.excl, expr.block, expr.if, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: early\ninner\nhello!\n0\nnormal\ninner\nhello!\n5\nhello!\n2\n
+fn check(outer: bool, stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer {
+        text.push_str("!");
+        println(text);
+    }
+    if outer {
+        {
+            defer { println("inner"); }
+            match stop {
+                true => { println("early"); return 0 },
+                false => { println("normal"); view.len() },
+            }
+        }
+    } else { 2 }
+}
+
+fn main() {
+    println("{check(true, true)}")
+    println("{check(true, false)}")
+    println("{check(false, false)}")
+}
