@@ -174,7 +174,10 @@ impl Analyzer<'_> {
             JumpResult::Match { .. } => Self::localize_statement_match_fallthrough(result, inherited),
             // These arms take their fallthrough scopes from the caller.
             JumpResult::Conditional { arms, .. } => arms.iter_mut().all(|arm| match arm {
-                CleanupArm::Jump(_) | CleanupArm::Fallthrough { .. } | CleanupArm::Mixed(..) => true,
+                CleanupArm::Jump(_)
+                | CleanupArm::Fallthrough { .. }
+                | CleanupArm::ArmResult { .. }
+                | CleanupArm::Mixed(..) => true,
                 // The conditional planner includes its prefix as a scope.
                 CleanupArm::ForwardedResult(plan) => {
                     Self::localize_forwarded_fallthrough(plan, inherited + 1)
