@@ -143,6 +143,41 @@ fn exiting_input_witness<'b>(plan: &JumpResult<'b>) -> Option<&'b Expr> {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn retained_result_local(&self, value: &Expr) -> Option<LocalId> {
+        if let Some(id) = self.retained_view_local(value) {
+            return Some(id);
+        }
+        let place = place_of(value)?;
+        let (Root::Local(id), [Proj::Field(field)]) = (place.root, place.path.as_slice()) else {
+            return None;
+        };
+        let local = &self.f.locals[id];
+        if self.alias[id] || local.kind != LocalKind::Const || !self.p.is_copy(local.ty) {
+            return None;
+        }
+        // Aggregate origins are not field-sensitive. Reuse them only when
+        // this field is the sole source of non-static borrows.
+        let field = *field as usize;
+        let matches = match local.ty {
+            Ty::Struct(record) => {
+                let fields = &self.p.structs[record as usize].fields;
+                let mut borrowed = fields
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, f)| (!f.static_ref && self.scoped(f.ty)).then_some(i));
+                borrowed.next() == Some(field) && borrowed.next().is_none()
+            }
+            Ty::Tuple(tuple) => {
+                let fields = &self.p.tuples[tuple as usize];
+                let mut borrowed =
+                    fields.iter().enumerate().filter_map(|(i, &ty)| self.scoped(ty).then_some(i));
+                borrowed.next() == Some(field) && borrowed.next().is_none()
+            }
+            _ => false,
+        };
+        matches.then_some(id)
+    }
+
     pub(super) fn scan_jump_result(
         &mut self,
         result: JumpResult<'_>,
