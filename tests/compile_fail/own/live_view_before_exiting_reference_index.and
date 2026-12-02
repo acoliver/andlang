@@ -1,8 +1,10 @@
-// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.defer, stmt.ref
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.defer, stmt.ref
 // since: v0.07
-// expect-error: E0601 at 12:5
-// expect-error: E0601 at 25:5
-// expect-error: E0601 at 38:5
+// expect-error: E0601 at 14:5
+// expect-error: E0601 at 27:5
+// expect-error: E0601 at 40:5
+// expect-error: E0601 at 50:5
+// expect-error: E0601 at 63:5
 // no-other-diagnostics
 fn first_index(stop: bool) -> usize {
     var text = String.from("hello")
@@ -37,6 +39,32 @@ fn first_index_condition() -> usize {
     defer { println("cleanup"); }
     text.push_str("!")
     ref item = items[if view.is_empty() { return 0; } else { 1 }][1]
+    return item;
+}
+
+fn first_index_scrutinee() -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var items: [usize; 2] = [10, 11]
+    defer { println("cleanup"); }
+    text.push_str("!")
+    ref item = items[match view.is_empty() {
+        true => { return 0; },
+        false => 1,
+    }]
+    return item;
+}
+
+fn first_index_arm_only(stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var items: [usize; 2] = [10, 11]
+    defer { println("cleanup"); }
+    text.push_str("!")
+    ref item = items[match stop {
+        true => { return 0; },
+        false => view.len() % 2,
+    }]
     return item;
 }
 
