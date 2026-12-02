@@ -1,0 +1,20 @@
+// spec: expr.block, expr.if, expr.jump, expr.loop, stmt.defer
+// since: v0.07
+// stdout: continue\niteration 1\nbreak operand\niteration 2\n7\n
+fn main() {
+    var count: usize = 0
+    const result = loop {
+        count = count + 1
+        defer { println("iteration {count}"); }
+        if count == 1 {
+            println("continue")
+            const skipped: usize = continue
+            defer { println("unreachable continue cleanup"); }
+            println("{skipped}")
+        };
+        const value: usize = break { println("break operand"); 7 }
+        defer { println("unreachable break cleanup"); }
+        break value;
+    }
+    println("{result}")
+}

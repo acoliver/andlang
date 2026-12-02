@@ -1,0 +1,27 @@
+// spec: own.excl, expr.block, expr.jump, expr.loop, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 11:38
+// expect-error: E0601 at 21:9
+// no-other-diagnostics
+fn break_initializer() -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    loop {
+        defer { println(view); }
+        const value: usize = break { text.push_str("!"); 7 }
+        break value;
+    }
+}
+
+fn continue_initializer() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    loop {
+        defer { println(view); }
+        text.push_str("!")
+        const value: usize = continue
+        println("{value}")
+    }
+}
+
+fn main() {}
