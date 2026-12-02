@@ -1,0 +1,32 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, expr.match, stmt.defer, types.string
+// since: v0.07
+// stdout: payload hello\nguard hello!\nloop hello!\nfunction hello!\nresult 5\nguard hello!\nfallback\nloop hello!\nfunction hello!\nresult 7\n
+
+fn check(early: bool) -> usize {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    defer { println("function {text}"); }
+    loop {
+        defer { println("loop {text}"); }
+        match true {
+            true if {
+                defer {
+                    text.push_str("!");
+                    println("guard {text}");
+                }
+                if early {
+                    return { println("payload {saved}"); saved.len() };
+                }
+                false
+            } => { return 0; },
+            _ => { println("fallback"); },
+        };
+        break;
+    }
+    7
+}
+
+fn main() {
+    println("result {check(true)}")
+    println("result {check(false)}")
+}
