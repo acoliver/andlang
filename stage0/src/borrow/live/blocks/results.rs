@@ -126,7 +126,7 @@ fn retained_store_arm<'b>(
     Some((parts, CapturePrefix::Forwarded { scopes, prefixes, tail }))
 }
 
-fn is_aggregate_constructor(expr: &Expr) -> bool {
+pub(super) fn is_aggregate_constructor(expr: &Expr) -> bool {
     matches!(
         expr.kind,
         ExprKind::Tuple(_)

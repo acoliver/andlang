@@ -262,7 +262,7 @@ impl Analyzer<'_> {
                 JumpResult::Exit(Box::new(self.terminal_jump(tail, &scopes, scopes.len())?))
             } else if matches!(tail.kind, ExprKind::Match { .. })
                 || (matches!(tail.kind, ExprKind::If(..)) && (self.scoped(tail.ty) || !normal(tail)))
-                || results::is_exiting_aggregate(tail)
+                || results::is_aggregate_constructor(tail)
             {
                 self.jump_result(Some(tail), &scopes)?
             } else if normal(tail) {

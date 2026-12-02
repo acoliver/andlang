@@ -661,6 +661,7 @@ impl Analyzer<'_> {
             StatementEnd::Result { jump: None, operand: Some(tail) }
                 if (matches!(tail.kind, ExprKind::Match { .. }) && self.scoped(tail.ty))
                     || (matches!(tail.kind, ExprKind::Match { .. } | ExprKind::Block(_)) && !normal(tail))
+                    || (is_aggregate_constructor(tail) && self.scoped(tail.ty) && defers(stmts).next().is_some())
         );
         // Even one exit can bypass defer registration. Only the fallthrough
         // edge should see the cleanup registered after that exit.
