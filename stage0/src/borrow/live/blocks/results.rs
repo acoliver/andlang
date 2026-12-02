@@ -684,7 +684,9 @@ impl Analyzer<'_> {
     ) -> Option<StatementExit<'b>> {
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
         let plan = if is_aggregate_constructor(init) {
-            JumpResult::Parts(self.aggregate_exit_parts(init, &scopes)?)
+            self.aggregate_exit_parts(init, &scopes)
+                .map(JumpResult::Parts)
+                .or_else(|| self.split_tuple_initializer(init, &scopes))?
         } else {
             self.exiting_input_result(init, &scopes)?
         };

@@ -1,4 +1,4 @@
-//! Branching aggregate members with one value-producing continuation.
+//! Branching aggregate members and their capture continuations.
 
 use super::*;
 
@@ -54,5 +54,28 @@ impl Analyzer<'_> {
         }
         parts.push(ResultPart::Discard(Box::new(plan)));
         self.collect_result_parts(survivor?, parts, Some(scopes))
+    }
+
+    pub(super) fn split_tuple_initializer<'b>(
+        &self,
+        init: &'b Expr,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<JumpResult<'b>> {
+        let ExprKind::Tuple(members) = &init.kind else { return None };
+        let (first, rest) = members.split_first()?;
+        let ExprKind::If(cond, then, Some(otherwise)) = &first.kind else { return None };
+        if !self.scoped(first.ty) || !normal(cond) {
+            return None;
+        }
+        // Specialize the tuple suffix for each arm so only the selected
+        // borrow is live. Splitting the first member needs no prefix replay.
+        let plan_arm = |block| {
+            let mut parts = Vec::new();
+            self.collect_member_block(block, &mut parts, Some(scopes))?;
+            rest.iter().try_for_each(|member| self.collect_result_parts(member, &mut parts, Some(scopes)))?;
+            Some(CleanupArm::ConditionalResult { prefix: &[], result: JumpResult::Parts(parts) })
+        };
+        let exit = ConditionalExit { prefix: &[], test: first, suffix: &[], tail: None, returns_arm: true };
+        Some(JumpResult::Conditional { exit, cond, arms: Box::new([plan_arm(then)?, plan_arm(otherwise)?]) })
     }
 }
