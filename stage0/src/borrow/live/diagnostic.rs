@@ -9,6 +9,22 @@ impl Analyzer<'_> {
             return;
         }
         self.binding_captures[id] = self.initializer_capture(value);
+        self.binding_places[id] = self.initializer_place(value);
+    }
+
+    fn initializer_place(&self, value: &Expr) -> Option<Place> {
+        if !matches!(value.ty, Ty::Str | Ty::Slice(_)) {
+            return None;
+        }
+        if let Some((owner, place, ..)) = self.direct_value_borrow(value) {
+            return (self.owned_storage_root(&place) == Some(owner)).then(|| place.into_owned());
+        }
+        match &value.kind {
+            ExprKind::Block(block) => self.initializer_place(block.tail.as_deref()?),
+            ExprKind::Slice { base, .. } => self.initializer_place(base),
+            ExprKind::Local(id) => self.binding_places[*id].clone(),
+            _ => None,
+        }
     }
 
     fn initializer_capture(&self, value: &Expr) -> Option<(LocalId, Span)> {
@@ -68,7 +84,7 @@ impl Analyzer<'_> {
         let owner = self.owned_storage_root(p)?;
         live.iter().find_map(|&use_| {
             let place = match use_ {
-                LiveUse::Local(id) => self.alias_places[id].as_ref()?,
+                LiveUse::Local(id) => self.alias_places[id].as_ref().or(self.binding_places[id].as_ref())?,
                 LiveUse::Argument { slot, owner: captured, .. }
                 | LiveUse::CleanupResult { slot, owner: captured, .. }
                 | LiveUse::FormattedView { slot, owner: captured, .. }

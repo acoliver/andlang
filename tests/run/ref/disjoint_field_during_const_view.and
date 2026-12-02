@@ -1,0 +1,14 @@
+// spec: own.excl, items.struct, expr.index, expr.interp, stmt.assign, types.array, types.slice
+// since: v0.07
+// stdout: 11 30 40\n
+struct Data { left: [i64; 2], right: [i64; 2] }
+
+fn main() {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const view = data.left[..]
+    const tail = view[1..]
+    data.right = [30, 31];
+    const saved = tail[0]
+    data.left = [40, 41];
+    println("{saved} {data.right[0]} {data.left[0]}")
+}

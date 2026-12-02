@@ -1,0 +1,13 @@
+// spec: own.excl, items.struct, expr.index, stmt.assign, types.array, types.slice
+// since: v0.07
+// expect-error: E0603 at 10:17
+// no-other-diagnostics
+struct Data { left: [i64; 2], right: [i64; 2] }
+fn check() -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const view = data.left[..]
+    const copied = view
+    data.left = [30, 31];
+    copied[0]
+}
+fn main() {}
