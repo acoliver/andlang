@@ -36,6 +36,7 @@ pub(super) struct AssignmentExit<'b> {
 enum AssignmentValue<'b> {
     Result(JumpResult<'b>),
     Match(&'b Expr, Vec<AssignmentMatchArm<'b>>),
+    Branch(Box<AssignmentStoreBranch<'b>>),
     Retained(Vec<ResultPart<'b>>, CapturePrefix<'b>),
 }
 
@@ -59,7 +60,6 @@ struct AssignmentMatchArm<'b> {
 enum AssignmentMatchTransfer<'b> {
     Exit(Box<JumpArm<'b>>),
     Store(AssignmentExit<'b>),
-    Branch(Box<AssignmentStoreBranch<'b>>),
 }
 
 struct AssignmentStoreBranch<'b> {
@@ -254,8 +254,16 @@ impl Analyzer<'_> {
             } else {
                 let result = self.jump_result(Some(value), &scopes)?;
                 let input = exiting_input_witness(&result);
-                let (parts, capture) = retained_arm_capture(result)?;
-                (AssignmentValue::Retained(parts, capture), input)
+                let AssignmentMatchTransfer::Store(plan) =
+                    self.retained_assignment_transfer(result, place, span, &scopes)?
+                else {
+                    return None;
+                };
+                return Some(StatementExit {
+                    index: prefix.len(),
+                    input,
+                    kind: StatementExitKind::Assign(Box::new(plan)),
+                });
             }
         } else {
             let plan = self.exiting_input_result(value, &scopes)?;
@@ -312,13 +320,13 @@ impl Analyzer<'_> {
                         (result, guard_plan)
                     }
                 };
-                let transfer = self.retained_match_transfer(result, place, span, scopes)?;
+                let transfer = self.retained_assignment_transfer(result, place, span, scopes)?;
                 Some(AssignmentMatchArm { arm, guard_plan: Some(guard_plan), transfer })
             })
             .collect()
     }
 
-    fn retained_match_transfer<'b>(
+    fn retained_assignment_transfer<'b>(
         &self,
         result: JumpResult<'b>,
         place: &'b Place,
@@ -363,12 +371,19 @@ impl Analyzer<'_> {
                     )
                 };
                 wrappers.push(SequencePrefix { stmts: prefix, exits });
-                return Some(AssignmentMatchTransfer::Branch(Box::new(AssignmentStoreBranch {
+                let branch = Box::new(AssignmentStoreBranch {
                     cond: terminal.cond,
                     prefixes: wrappers,
                     then_store: arm_store(terminal.then_arm)?,
                     else_store: arm_store(terminal.else_arm)?,
-                })));
+                });
+                return Some(AssignmentMatchTransfer::Store(AssignmentExit {
+                    place,
+                    span,
+                    value: AssignmentValue::Branch(branch),
+                    indices: Vec::new(),
+                    reaches_store: false,
+                }));
             }
             result => result,
         };

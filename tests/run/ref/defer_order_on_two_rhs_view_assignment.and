@@ -1,0 +1,28 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: rhs\nouter\n7\nfirst tail\nrhs\nindex\nlater\nouter\n5\nsecond tail\nrhs\nindex\nlater\nouter\n6\n
+fn check(stop: bool, pick_first: bool) -> usize {
+    var first = String.from("hello")
+    var second = String.from("planet")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{ println("index"); 1 }] = {
+        defer { println("rhs"); }
+        if stop { return 7; };
+        if pick_first {
+            defer { println("first tail"); }
+            first.as_str()
+        } else {
+            defer { println("second tail"); }
+            second.as_str()
+        }
+    }
+    defer { println("later"); }
+    views[1].len()
+}
+
+fn main() {
+    println("{check(true, true)}")
+    println("{check(false, true)}")
+    println("{check(false, false)}")
+}

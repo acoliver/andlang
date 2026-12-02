@@ -81,10 +81,11 @@ impl<'b> Cfg<'b> {
     }
 
     fn assignment(&mut self, plan: AssignmentExit<'b>, next: Node) -> Node {
-        if let AssignmentValue::Match(scrutinee, arms) = plan.value {
-            return self.match_assignment(scrutinee, arms, next);
+        match plan.value {
+            AssignmentValue::Match(scrutinee, arms) => self.match_assignment(scrutinee, arms, next),
+            AssignmentValue::Branch(branch) => self.assignment_store_branch(*branch, next),
+            _ => self.single_assignment(plan, next),
         }
-        self.single_assignment(plan, next)
     }
 
     fn match_assignment(
@@ -97,8 +98,7 @@ impl<'b> Cfg<'b> {
         for AssignmentMatchArm { arm, guard_plan, transfer } in arms.into_iter().rev() {
             let body = match transfer {
                 AssignmentMatchTransfer::Exit(jump) => self.jump(*jump),
-                AssignmentMatchTransfer::Store(plan) => self.single_assignment(plan, dest),
-                AssignmentMatchTransfer::Branch(branch) => self.assignment_store_branch(*branch, dest),
+                AssignmentMatchTransfer::Store(plan) => self.assignment(plan, dest),
             };
             let next = match (arm.guard.as_ref(), guard_plan) {
                 (Some(guard), Some(plan)) => self.guard(guard, plan, body, later),
@@ -149,7 +149,9 @@ impl<'b> Cfg<'b> {
                 };
                 self.forwarded_prefixes(prefixes, entry, tail)
             }
-            AssignmentValue::Match(..) => unreachable!("match assignments are lowered separately"),
+            AssignmentValue::Match(..) | AssignmentValue::Branch(_) => {
+                unreachable!("branching assignments are lowered separately")
+            }
         }
     }
 
