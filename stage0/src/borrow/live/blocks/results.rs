@@ -131,8 +131,14 @@ impl Analyzer<'_> {
             Stmt::CompoundAssign(place, _, value, loc) => (place, value, loc.span),
             _ => return None,
         };
-        // A scoped RHS would need its capture to stay live through the target indices.
-        if self.scoped(value.ty) {
+        // An unprojected local string view consumes the result immediately after
+        // RHS cleanup. Other scoped stores may need to retain it through target
+        // evaluation or a write through an alias.
+        let direct_view_store = value.ty == Ty::Str
+            && matches!(stmt, Stmt::Assign(..))
+            && place.path.is_empty()
+            && matches!(place.root, Root::Local(id) if self.f.locals[id].kind == LocalKind::Var && !self.alias[id]);
+        if self.scoped(value.ty) && !direct_view_store {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
