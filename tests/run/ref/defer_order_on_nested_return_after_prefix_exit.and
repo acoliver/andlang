@@ -1,0 +1,23 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, stmt.defer
+// since: v0.07
+// stdout: early\nouter\nreturn\ninner\nlate\nouter\n
+fn check(early: bool) {
+    defer { println("outer"); }
+    {
+        if early {
+            println("early")
+            return
+        };
+        defer { println("late"); }
+        {
+            defer { println("inner"); }
+            println("return")
+            return;
+        };
+    };
+}
+
+fn main() {
+    check(true)
+    check(false)
+}

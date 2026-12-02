@@ -201,6 +201,7 @@ impl Analyzer<'_> {
         let (result, tail) = loop {
             let (stmts, tail) = if let Some((prefix, end)) = block_end(body).filter(|(_, end)| {
                 body.tail.is_some()
+                    || cleanup_jump(end).is_some()
                     || (matches!(end.kind, ExprKind::If(..) | ExprKind::Match { .. } | ExprKind::Block(_))
                         && !self.scoped(end.ty)
                         && !normal(end))
@@ -223,7 +224,11 @@ impl Analyzer<'_> {
             let Some(tail) = tail else {
                 break (Box::new(JumpResult::Parts(Vec::new())), None);
             };
-            let result = if matches!(tail.kind, ExprKind::Match { .. })
+            let result = if cleanup_jump(tail).is_some() {
+                // The forwarded prefixes lower their own statements. The
+                // terminal jump uses those scopes only for cleanup.
+                JumpResult::Exit(Box::new(self.terminal_jump(tail, &scopes, scopes.len())?))
+            } else if matches!(tail.kind, ExprKind::Match { .. })
                 || (matches!(tail.kind, ExprKind::If(..)) && !normal(tail))
             {
                 self.jump_result(Some(tail), &scopes)?
