@@ -1,13 +1,15 @@
-// spec: own.excl, items.struct, stmt.ref, expr.index, expr.interp, stmt.assign, types.array, types.slice
+// spec: own.excl, items.struct, stmt.ref, expr.call, expr.index, expr.interp, stmt.assign, types.array, types.slice
 // since: v0.07
 // stdout: 10 30 40\n
 struct Data { left: [i64; 2], right: [i64; 2] }
+
+fn reset(mut field: [i64; 2]) { field = [30, 31]; }
 
 fn main() {
     var data = Data { left: [10, 11], right: [20, 21] }
     const view = data.left[..]
     mut ref right = data.right
-    right = [30, 31];
+    reset(mut right)
     const saved = view[0]
     mut ref destination = data.left
     mut ref reborrow = destination
