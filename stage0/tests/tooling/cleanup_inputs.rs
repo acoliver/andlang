@@ -3,6 +3,20 @@
 use super::cli;
 
 #[test]
+fn json_prefers_assignment_rhs_to_target_index_in_forwarded_block() {
+    let path = "tests/compile_fail/own/live_view_across_forwarded_indexed_assignment.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let rhs = format!(r#""later_use":{{"path":"{path}","start":563,"end":573,"line":16,"column":43}}"#);
+    assert!(lines[0].contains(&rhs), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+}
+
+#[test]
 fn json_locates_first_assignment_rhs_in_forwarded_block() {
     let path = "tests/compile_fail/own/live_view_across_forwarded_assignment.and";
     let out = cli(&["check", "--format=json", path]);
