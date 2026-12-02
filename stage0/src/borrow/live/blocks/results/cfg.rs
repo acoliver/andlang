@@ -108,15 +108,13 @@ impl<'b> Cfg<'b> {
         match jump {
             JumpArm::Direct { path, inherited } => {
                 let dest = self.node(Op::Destination(path.jump), []);
-                let operand = result_input(&path.result, path.operand);
+                let mut input = result_input(&path.result, path.operand);
                 let mut next = self.lower_result(path.result, &path.scopes, dest);
-                let mut scopes = path.scopes.into_iter().skip(inherited);
-                if let Some(stmts) = scopes.next_back() {
-                    // The operand is a witness only for its own prefix,
-                    // not for the cleanup nodes or sibling jump arms.
-                    next = self.node(Op::Statements(stmts, operand), [next]);
+                for stmts in path.scopes.into_iter().skip(inherited).rev() {
+                    next = self.node(Op::Statements(stmts, input), [next]);
+                    input = first_entry_input(stmts.iter(), || input);
                 }
-                self.prepend_scopes(scopes, next, None)
+                next
             }
             JumpArm::Conditional(branch) => {
                 let then_node = self.jump(branch.then_arm);
