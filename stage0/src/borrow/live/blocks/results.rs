@@ -48,6 +48,7 @@ enum AssignmentValue<'b> {
 
 enum CapturePrefix<'b> {
     None,
+    Mixed(Box<MixedPlan<'b>>, Vec<&'b [Stmt]>),
     Conditional(Box<AssignmentBranch<'b>>),
     Forwarded {
         scopes: Vec<&'b [Stmt]>,
@@ -134,7 +135,9 @@ fn retained_branch<'b>(
 
 fn producing_arms(arms: [&CleanupArm<'_>; 2]) -> bool {
     arms.into_iter().all(|arm| match arm {
-        CleanupArm::ArmResult { .. } | CleanupArm::ConditionalResult { .. } => true,
+        CleanupArm::ArmResult { .. } | CleanupArm::ConditionalResult { .. } | CleanupArm::MixedResult(..) => {
+            true
+        }
         CleanupArm::ForwardedResult(plan) => {
             matches!(
                 *plan.result,
@@ -162,6 +165,7 @@ fn retained_store_arm<'b>(
             scopes.extend_from_slice(&active[active.len() - prefixes.len()..]);
             (parts, prefixes, tail)
         }
+        CleanupArm::MixedResult(plan, parts) => return Some((parts, CapturePrefix::Mixed(plan, scopes))),
         _ => return None,
     };
     Some((parts, CapturePrefix::Forwarded { scopes, prefixes, tail, branch: None }))

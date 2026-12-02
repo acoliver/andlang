@@ -168,6 +168,13 @@ impl<'b> Cfg<'b> {
                 };
                 self.forwarded_prefixes(prefixes, entry, tail)
             }
+            AssignmentValue::Retained(parts, CapturePrefix::Mixed(plan, scopes)) => {
+                let result = self.node(Op::ResultUse(uses), [target]);
+                self.mixed_result_entry(*plan, &scopes, |cfg, scopes| {
+                    let cleanup = cfg.cleanup(scopes.iter().copied(), result);
+                    cfg.capture_parts(parts, slot, cleanup)
+                })
+            }
             AssignmentValue::Match(..) | AssignmentValue::Branch(_) | AssignmentValue::Forwarded { .. } => {
                 unreachable!("branching assignments are lowered separately")
             }
@@ -377,15 +384,26 @@ impl<'b> Cfg<'b> {
         scopes: &[&'b [Stmt]],
         dest: Node,
     ) -> Node {
+        self.mixed_result_entry(plan, scopes, |cfg, scopes| cfg.result(result, scopes, dest))
+    }
+
+    fn mixed_result_entry(
+        &mut self,
+        plan: MixedPlan<'b>,
+        scopes: &[&'b [Stmt]],
+        result: impl FnOnce(&mut Self, &[&'b [Stmt]]) -> Node,
+    ) -> Node {
         match plan {
             MixedPlan::Conditional(arm) => {
-                let scopes: Vec<_> = scopes.iter().copied().chain(arm.prefixes.iter().copied()).collect();
-                let next = self.result_suffix(result, &scopes, arm.suffix, arm.tail, dest);
+                let scopes: Vec<_> =
+                    scopes.iter().copied().chain(arm.prefixes.iter().copied()).chain([arm.suffix]).collect();
+                let next = result(self, &scopes);
+                let next = self.node(Op::Statements(arm.suffix, arm.tail), [next]);
                 self.mixed_edges(*arm, next)
             }
             MixedPlan::Sequence { block, exits, .. } => {
                 let scopes: Vec<_> = scopes.iter().copied().chain([block.stmts.as_slice()]).collect();
-                let next = self.result(result, &scopes, dest);
+                let next = result(self, &scopes);
                 self.prefix_with_tail(&block.stmts, exits, next, block.tail.as_deref())
             }
         }
