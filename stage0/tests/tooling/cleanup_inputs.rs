@@ -3,6 +3,19 @@
 use super::cli;
 
 #[test]
+fn json_cites_forwarded_view_needed_for_cleanup_before_index_return() {
+    let path = "tests/compile_fail/own/live_forwarded_match_view_before_index_return.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    assert!(text.contains(r#""live_borrow":"the outgoing result","binding":null"#), "{text}");
+    let creation = format!(r#""creation":{{"path":"{path}","start":511,"end":525,"line":14,"column":21}}"#);
+    assert!(text.contains(&creation), "{text}");
+}
+
+#[test]
 fn json_cites_guaranteed_reads_in_direct_input_returns() {
     let path = "tests/compile_fail/own/live_view_before_direct_input_return.and";
     let out = cli(&["check", "--format=json", path]);
