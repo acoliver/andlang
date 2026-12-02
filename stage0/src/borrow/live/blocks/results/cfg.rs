@@ -121,9 +121,10 @@ impl<'b> Cfg<'b> {
             JumpArm::Sequence(seq) => {
                 // The sequence owns the prefix; the terminal jump treats it as inherited.
                 let input = jump_input(&seq.terminal);
+                let entry_input = first_entry_input(seq.prefix.iter(), || input);
                 let next = self.jump(seq.terminal);
                 let next = self.prefix_with_tail(seq.prefix, seq.exits, next, input);
-                self.prepend_scopes(seq.wrappers.into_iter(), next, None)
+                self.prepend_scopes(seq.wrappers.into_iter(), next, entry_input)
             }
         }
     }
