@@ -59,8 +59,8 @@ impl<'b> Cfg<'b> {
                 self.node(Op::Eval(arm.cond), [then_node, else_node])
             }
             // The planner has already attached enclosing scopes to the jump
-            // arms. Fallthrough only cleans up the match arm's local scopes.
-            StatementExitKind::Match(plan) => self.lower_result(*plan, &[], next),
+            // arms. Fallthrough only cleans up the statement's local scopes.
+            StatementExitKind::Structured(plan) => self.lower_result(*plan, &[], next),
         }
     }
 
@@ -79,7 +79,7 @@ impl<'b> Cfg<'b> {
         for exit in exits.into_iter().rev() {
             next = self.node(Op::Statements(&stmts[exit.index + 1..end], tail.take()), [next]);
             end = exit.index;
-            tail = Some(exit.input);
+            tail = exit.input;
             next = self.statement_exit(exit, next);
         }
         self.node(Op::Statements(&stmts[..end], tail), [next])
@@ -397,7 +397,7 @@ impl Analyzer<'_> {
         Some(match terminal {
             StatementEnd::Conditional(exit) => {
                 let input = exit.input;
-                (cfg.statement_exit(exit, dest), Some(input))
+                (cfg.statement_exit(exit, dest), input)
             }
             StatementEnd::BorrowedTail(tail) => {
                 let result = self.borrowed_tail(stmts, tail)?;

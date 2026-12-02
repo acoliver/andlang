@@ -61,13 +61,13 @@ impl Analyzer<'_> {
         }
     }
 
-    pub(super) fn match_statement_result<'b>(
+    pub(super) fn structured_statement_result<'b>(
         &self,
         test: &'b Expr,
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
         let mut plan = self.jump_result(Some(test), scopes)?;
-        Self::localize_statement_match_fallthrough(&mut plan, scopes.len()).then_some(plan)
+        Self::localize_statement_arm_result(&mut plan, scopes.len()).then_some(plan)
     }
 
     fn localize_statement_match_fallthrough(plan: &mut JumpResult<'_>, inherited: usize) -> bool {

@@ -91,13 +91,13 @@ enum StatementEnd<'b> {
 
 struct StatementExit<'b> {
     index: usize,
-    input: &'b Expr,
+    input: Option<&'b Expr>,
     kind: StatementExitKind<'b>,
 }
 
 enum StatementExitKind<'b> {
     Conditional(Box<ConditionalStatement<'b>>),
-    Match(Box<JumpResult<'b>>),
+    Structured(Box<JumpResult<'b>>),
 }
 
 struct ConditionalStatement<'b> {
@@ -302,8 +302,9 @@ impl Analyzer<'_> {
                 let prefix = &stmts[..index];
                 let exit = match &test.kind {
                     ExprKind::Match { scrutinee, .. } => {
-                        self.match_statement_exit(prefix, test, scrutinee, inherited)?
+                        self.structured_statement_exit(prefix, test, Some(scrutinee), inherited)?
                     }
+                    ExprKind::Block(_) => self.structured_statement_exit(prefix, test, None, inherited)?,
                     _ => self.statement_exit(prefix, index, test, false, inherited)?,
                 };
                 exits.push(exit);
@@ -312,22 +313,22 @@ impl Analyzer<'_> {
         Some(exits)
     }
 
-    fn match_statement_exit<'b>(
+    fn structured_statement_exit<'b>(
         &self,
         prefix: &'b [Stmt],
         test: &'b Expr,
-        scrutinee: &'b Expr,
+        input: Option<&'b Expr>,
         inherited: &[&'b [Stmt]],
     ) -> Option<StatementExit<'b>> {
         if self.scoped(test.ty) {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let plan = self.match_statement_result(test, &scopes)?;
+        let plan = self.structured_statement_result(test, &scopes)?;
         Some(StatementExit {
             index: prefix.len(),
-            input: scrutinee,
-            kind: StatementExitKind::Match(Box::new(plan)),
+            input,
+            kind: StatementExitKind::Structured(Box::new(plan)),
         })
     }
 
@@ -355,7 +356,7 @@ impl Analyzer<'_> {
         }
         Some(StatementExit {
             index,
-            input: cond,
+            input: Some(cond),
             kind: StatementExitKind::Conditional(Box::new(ConditionalStatement { cond, then_arm, else_arm })),
         })
     }
