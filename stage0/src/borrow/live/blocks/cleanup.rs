@@ -62,7 +62,8 @@ impl Analyzer<'_> {
     }
 
     fn scan_crossed_loop_defers(&mut self, start: usize, live: &mut LiveSet) {
-        let end = self.live_loops.last().map_or(0, |target| target.defer_base);
+        let end =
+            self.live_loops.last().map_or(0, |target| target.defer_base).max(self.loop_input_defer_base);
         let crossed = self.enclosing_defers[start..end].to_vec();
         let mut successor = None;
         for block in &crossed {

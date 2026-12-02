@@ -87,13 +87,31 @@ impl Analyzer<'_> {
         Some(ty)
     }
 
-    pub(super) fn scan_iteration_source(
-        &mut self,
-        id: LoopId,
-        src: &IterSrc,
-        span: Span,
-        live: &mut LiveSet,
-    ) {
+    pub(super) fn scan_range_inputs(&mut self, start: &Expr, end: &Expr, live: &mut LiveSet) {
+        self.with_loop_input_cleanup(|this| {
+            // Range bounds run once, in source order, before the loop.
+            this.scan_live_result(end, live);
+            this.scan_live_result(start, live);
+        });
+    }
+
+    pub(super) fn scan_foreach_input(&mut self, id: LoopId, src: &IterSrc, span: Span, live: &mut LiveSet) {
+        // The iterator is not live until its source is evaluated.
+        live.remove(&LiveUse::Iterator(id));
+        if !self.reported {
+            self.with_loop_input_cleanup(|this| this.scan_iteration_source(id, src, span, live));
+        }
+    }
+
+    fn with_loop_input_cleanup(&mut self, scan: impl FnOnce(&mut Self)) {
+        // Range bounds and iterator sources run before the loop becomes a
+        // jump target, but transfers still cross the registered outer defers.
+        let saved = std::mem::replace(&mut self.loop_input_defer_base, self.enclosing_defers.len());
+        scan(self);
+        self.loop_input_defer_base = saved;
+    }
+
+    fn scan_iteration_source(&mut self, id: LoopId, src: &IterSrc, span: Span, live: &mut LiveSet) {
         // Preparation is evaluated once, before the first iteration.
         match src {
             IterSrc::Elems(p, ..) => {

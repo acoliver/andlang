@@ -1,0 +1,56 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// expect-error: E0603 at 14:20
+// expect-error: E0603 at 30:20
+// expect-error: E0603 at 46:20
+// no-other-diagnostics
+fn while_condition(early: bool) {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    defer { println("function {saved}"); }
+    while ({
+        defer { println("while_condition input"); }
+        if early {
+            text = String.from("changed");
+            return;
+        };
+        true
+    }) {
+        defer { println("body"); }
+        break;
+    }
+}
+fn foreach_source(early: bool) {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    defer { println("function {saved}"); }
+    for c in ({
+        defer { println("foreach_source input"); }
+        if early {
+            text = String.from("changed");
+            return;
+        };
+        "ab"
+    }).chars() {
+        defer { println("body {c}"); }
+        break;
+    }
+}
+fn range_bound(early: bool) {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    defer { println("function {saved}"); }
+    for c in ({
+        defer { println("range_bound input"); }
+        if early {
+            text = String.from("changed");
+            return;
+        };
+        0
+    })..1 {
+        defer { println("body {c}"); }
+        break;
+    }
+}
+
+fn main() {}

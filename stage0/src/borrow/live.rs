@@ -183,18 +183,12 @@ impl Analyzer<'_> {
                     e.loc.span,
                     live,
                 );
-                // Range bounds run once, in source order, before the loop.
-                self.scan_live_result(end, live);
-                self.scan_live_result(start, live);
+                self.scan_range_inputs(start, end, live);
             }
             ExprKind::ForEach { id, index, var, src, body } => {
                 let kind = LoopHead::Finite { var: *var, index: *index, source: Some(src) };
                 self.scan_live_loop(*id, kind, body, e.loc.span, live);
-                // The iterator is not live until its source is evaluated.
-                live.remove(&LiveUse::Iterator(*id));
-                if !self.reported {
-                    self.scan_iteration_source(*id, src, e.loc.span, live);
-                }
+                self.scan_foreach_input(*id, src, e.loc.span, live);
             }
             ExprKind::Break(id, value) => {
                 self.seed_loop_cleanup(*id, false, live);
