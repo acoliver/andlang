@@ -1,0 +1,24 @@
+// spec: expr.block, expr.if, expr.jump, expr.order, stmt.defer, types.tuple
+// since: v0.07
+// stdout: first\nouter\nearly 7\nsuffix\nfirst\nnext\nouter\nfirst 1\nsecond\nnext\nouter\nsecond 1\n
+fn check(choose: bool, stop: bool) -> (str, i64) {
+    defer { println("outer"); }
+    (if choose {
+        defer { println("first"); }
+        if stop { return ("early", 7); };
+        defer { println("suffix"); }
+        "first"
+    } else {
+        defer { println("second"); }
+        "second"
+    }, { println("next"); 1 })
+}
+
+fn main() {
+    const early = check(true, true)
+    println("{early.0} {early.1}")
+    const first = check(true, false)
+    println("{first.0} {first.1}")
+    const second = check(false, true)
+    println("{second.0} {second.1}")
+}
