@@ -458,7 +458,9 @@ impl Analyzer<'_> {
                 // the branch has no active cleanup.
                 if exit.returns_arm
                     && !scoped
-                    && tail.is_none_or(|tail| normal(tail) || matches!(tail.kind, ExprKind::Block(_)))
+                    && tail.is_none_or(|tail| {
+                        normal(tail) || matches!(tail.kind, ExprKind::Block(_) | ExprKind::If(..))
+                    })
                 {
                     return self
                         .forwarded_result_plan(block, &scopes, false)

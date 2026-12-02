@@ -1,0 +1,40 @@
+// spec: own.excl, expr.if, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: early hello!\nnested hello!\nhello\nhello!\nstop\n
+fn check(early: bool, leave: bool, stop: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    match early {
+        true | false => if early {
+            text.push_str("!")
+            println("early {text}")
+            return
+        } else {
+            if stop {
+                println("stop")
+                return
+            } else {
+                {
+                    match leave {
+                        true => {
+                            text.push_str("!")
+                            println("nested {text}")
+                            return
+                        },
+                        false => (),
+                    }
+                }
+            }
+        },
+    };
+    defer { println(text); }
+    defer { text.push_str("!"); }
+    defer { println(view); }
+}
+
+fn main() {
+    check(true, false, false)
+    check(false, true, false)
+    check(false, false, false)
+    check(false, false, true)
+}
