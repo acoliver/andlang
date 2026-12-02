@@ -1,0 +1,45 @@
+// spec: own.excl, mem.box, stmt.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.jump, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0601 at 22:106
+// expect-error: E0601 at 34:110
+// expect-error: E0603 at 41:15
+// no-other-diagnostics
+fn reset(mut data: [i64; 2]) -> i64 { data = [30, 31]; 1 }
+
+fn write(pair: ([i64], i64), mut target: [i64; 2], tag: i64) -> i64 {
+    target = [30, 31];
+    pair.0[0] + pair.1 + tag
+}
+struct Target { data: [i64; 2] }
+
+fn check(choose: bool, stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var unrelated = Box.new(Target { data: [0, 0] })
+    mut ref source = unrelated.data
+    mut ref view = source
+
+    write((if choose { first[..] } else { second[..] }, 1), mut view, { if stop { return 7; }; reset(mut first) })
+}
+
+fn reset_box(mut target: Box[Target]) -> i64 { target = Box.new(Target { data: [4, 5] }); 1 }
+
+fn check_backing(choose: bool, stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var unrelated = Box.new(Target { data: [0, 0] })
+    mut ref source = unrelated.data
+    mut ref view = source
+
+    write((if choose { first[..] } else { second[..] }, 1), mut view, { if stop { return 7; }; reset_box(mut unrelated) })
+}
+fn check_before_reborrow(choose: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var backing = Box.new(Target { data: [0, 0] })
+    mut ref source = backing.data
+    backing = Box.new(Target { data: [4, 5] });
+    mut ref view = source
+    write((if choose { first[..] } else { second[..] }, 1), mut view, 1)
+}
+fn main() {}

@@ -1,0 +1,40 @@
+// spec: own.excl, mem.box, stmt.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: first\nargument\nouter 30\n30\nfirst\nargument\ncall\nouter 40\n12\nsecond\nargument\ncall\nouter 40\n22\n
+fn read(pair: ([i64], i64), mut target: [i64; 2], tag: i64) -> i64 {
+    println("call")
+    target = [40, 41];
+    pair.0[0] + pair.1 + tag
+}
+
+struct Target { data: [i64; 2] }
+
+fn check(choose: bool, stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var target = Box.new(Target { data: [0, 0] })
+    defer { first = [90, 91]; println("outer {target.data[0]}"); target = Box.new(Target { data: [90, 91] }); }
+    mut ref source = target.data
+    mut ref view = source
+    read((if choose {
+        defer { println("first"); }
+        first[..]
+    } else {
+        defer { println("second"); }
+        second[..]
+    }, 1), mut view, {
+        defer { println("argument"); }
+        if stop {
+            target = Box.new(Target { data: [30, 31] });
+            first = [30, 31];
+            return first[0];
+        };
+        1
+    })
+}
+
+fn main() {
+    println("{check(true, true)}")
+    println("{check(true, false)}")
+    println("{check(false, false)}")
+}

@@ -79,7 +79,7 @@ impl Analyzer<'_> {
     }
 
     fn bind_live_reference(&self, id: LocalId, place: &Place, live: &mut LiveSet) {
-        if live.remove(&LiveUse::Local(id)) && self.tracks_alias(id) {
+        if live.remove(&LiveUse::Local(id)) && (self.tracks_alias(id) || self.alias_box_owner[id].is_some()) {
             live.extend(self.inline_alias_root(place).map(LiveUse::Local));
         }
         live.extend(self.alias_initializer_source(place).map(LiveUse::Local));
