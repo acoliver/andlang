@@ -279,7 +279,7 @@ impl Analyzer<'_> {
             // A discarded non-borrowed value can share tail lowering: it adds
             // no result borrow to the cleanup edges.
             if body.tail.is_none()
-                && matches!(end.kind, ExprKind::Match { .. })
+                && matches!(end.kind, ExprKind::Match { .. } | ExprKind::Block(_))
                 && !self.scoped(end.ty)
                 && !normal(end)
             {
