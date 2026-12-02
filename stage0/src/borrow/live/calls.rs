@@ -30,7 +30,22 @@ impl Analyzer<'_> {
         self.check_live_mut_args(call, live);
         // The argument retains the borrows of the scoped value, whether
         // it is borrowed, copied, or moved.
-        live.extend(args.iter().filter_map(|arg| self.retained_view_arg(arg)).map(LiveUse::Local));
+        let referenced_slices: Vec<_> = args
+            .iter()
+            .map(|arg| match arg {
+                CallArg::Borrow(value) | CallArg::Take(value) => {
+                    self.referenced_array_slice_backing(value).map(|(owner, place)| (owner, place, value))
+                }
+                _ => None,
+            })
+            .collect();
+        live.extend(args.iter().zip(&referenced_slices).filter_map(|(arg, slice)| {
+            if slice.is_some() {
+                None
+            } else {
+                self.retained_view_arg(arg).map(LiveUse::Local)
+            }
+        }));
         let use_depth = self.pending_view_uses.len();
         let later_use = (self.report && !self.reported && args.iter().all(argument_falls_through))
             .then_some(call.loc.span);
@@ -47,15 +62,24 @@ impl Analyzer<'_> {
             creation: source.unwrap_or(value).loc.span,
             later_use,
         };
-        for (i, arg) in args.iter().enumerate() {
-            if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
+        for (i, (arg, slice)) in args.iter().zip(&referenced_slices).enumerate() {
+            if let Some((owner, place, value)) = slice {
+                self.owned_capture_places.insert(start + i, place.clone());
+                live.insert(captured(i, *owner, value, None));
+            } else if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
                 if self.owned_storage_root(&place) == Some(owner) {
                     self.owned_capture_places.insert(start + i, place.into_owned());
                 }
                 live.insert(captured(i, owner, value, source));
             }
         }
-        for (i, arg) in args.iter().enumerate().rev() {
+        for (i, (arg, slice)) in args.iter().zip(referenced_slices).enumerate().rev() {
+            if let Some((owner, _, value)) = slice {
+                // Only forming the slice uses the broader reference.
+                live.remove(&captured(i, owner, value, None));
+                self.scan_live_result(value, live);
+                continue;
+            }
             if let Some((owner, place, value, source)) = self.direct_argument_borrow(arg) {
                 self.scan_captured_value(captured(i, owner, value, source), &place, value, source, live);
                 continue;

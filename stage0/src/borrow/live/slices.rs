@@ -43,13 +43,7 @@ impl Analyzer<'_> {
         index: Option<&Expr>,
         live: &mut LiveSet,
     ) -> Option<()> {
-        let ExprKind::Slice { base, .. } = &slice.kind else { return None };
-        let place = place_of(base)?;
-        if !matches!(base.ty, Ty::Array(_)) || !matches!(place.path.as_slice(), [Proj::Deref, _, ..]) {
-            return None;
-        }
-        let place = self.direct_ref_target(&place)?;
-        let owner = self.owned_storage_root(&place)?;
+        let (owner, place) = self.referenced_array_slice_backing(slice)?;
         let slot = self.reserve_slice_capture(owner, &place);
         let creation = slice.loc.span;
         let later_use = self.consumer_witness(consumer);
@@ -69,6 +63,17 @@ impl Analyzer<'_> {
         // Only forming the initial slice needs the broader reference.
         self.scan_live_result(slice, live);
         Some(())
+    }
+
+    pub(super) fn referenced_array_slice_backing(&self, slice: &Expr) -> Option<(LocalId, Place)> {
+        let ExprKind::Slice { base, .. } = &slice.kind else { return None };
+        let place = place_of(base)?;
+        if !matches!(base.ty, Ty::Array(_)) || !matches!(place.path.as_slice(), [Proj::Deref, _, ..]) {
+            return None;
+        }
+        let place = self.direct_ref_target(&place)?;
+        let owner = self.owned_storage_root(&place)?;
+        Some((owner, place))
     }
 
     fn consumer_witness(&self, consumer: &Expr) -> Option<Span> {
