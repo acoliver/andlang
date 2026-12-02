@@ -200,6 +200,7 @@ impl Analyzer<'_> {
             span,
             head: BTreeSet::new(),
             exit: live.clone(),
+            defer_base: self.enclosing_defers.len(),
             source,
             captures,
         });

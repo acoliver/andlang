@@ -59,6 +59,7 @@ pub fn check(p: &Program) -> Diagnostics {
             reported: false,
             closures: Vec::new(),
             live_loops: Vec::new(),
+            enclosing_defers: Vec::new(),
             prepared_split: Vec::new(),
             capture_slots: 0,
             owned_capture_places: BTreeMap::new(),
@@ -118,6 +119,7 @@ struct Analyzer<'a> {
     /// declared in each and its result type.
     closures: Vec<(usize, Ty)>,
     live_loops: Vec<live::LoopTargets>,
+    enclosing_defers: Vec<std::rc::Rc<Block>>,
     prepared_split: Vec<(crate::ir::LoopId, Origins)>,
     capture_slots: usize,
     owned_capture_places: BTreeMap<usize, Place>,

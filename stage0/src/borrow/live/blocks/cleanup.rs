@@ -29,6 +29,27 @@ pub(super) fn first_reference_index(place: &Place) -> Option<&Expr> {
 }
 
 impl Analyzer<'_> {
+    pub(in crate::borrow::live) fn seed_loop_cleanup(
+        &mut self,
+        id: LoopId,
+        continuing: bool,
+        live: &mut LiveSet,
+    ) {
+        *live = self.loop_target(id, continuing);
+        let Some(target) = self.live_loops.iter().rev().find(|target| target.id == id) else {
+            return;
+        };
+        // The current scan lowers its local cleanup. Only add registered
+        // cleanup between the destination and the innermost loop entry.
+        let end = self.live_loops.last().unwrap().defer_base;
+        let crossed = self.enclosing_defers[target.defer_base..end].to_vec();
+        let mut successor = None;
+        for block in &crossed {
+            self.scan_cleanup_block(block, successor, live);
+            successor = Some(block.as_ref());
+        }
+    }
+
     pub(super) fn scan_cleanup_block(
         &mut self,
         block: &Block,

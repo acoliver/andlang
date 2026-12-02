@@ -38,6 +38,7 @@ pub(super) struct LoopTargets {
     span: Span,
     head: LiveSet,
     exit: LiveSet,
+    defer_base: usize,
     source: Option<(LocalId, Origins)>,
     captures: [Option<(LocalId, Span)>; 2],
 }
@@ -196,12 +197,12 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Break(id, value) => {
-                *live = self.loop_target(*id, false);
+                self.seed_loop_cleanup(*id, false, live);
                 if let Some(value) = value {
                     self.scan_live_result(value, live);
                 }
             }
-            ExprKind::Continue(id) => *live = self.loop_target(*id, true),
+            ExprKind::Continue(id) => self.seed_loop_cleanup(*id, true, live),
             _ => self.scan_live_aggregate_or_linear(e, live),
         }
     }

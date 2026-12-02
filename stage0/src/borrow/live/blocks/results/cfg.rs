@@ -15,6 +15,7 @@ enum Op<'b> {
     Assign(&'b Place, Span, LiveSet),
     BindReference(LocalId, &'b Place),
     Statements(&'b [Stmt], Option<&'b Expr>),
+    StatementSuffix(&'b [Stmt], usize, Option<&'b Expr>),
     Destination(CleanupJump),
     ResultUse(LiveSet),
     Capture(ResultPart<'b>, usize),
@@ -252,7 +253,7 @@ impl<'b> Cfg<'b> {
     ) -> Node {
         let mut end = stmts.len();
         for exit in exits.into_iter().rev() {
-            next = self.node(Op::Statements(&stmts[exit.index + 1..end], tail.take()), [next]);
+            next = self.node(Op::StatementSuffix(&stmts[..end], exit.index + 1, tail.take()), [next]);
             end = exit.index;
             tail = exit.input;
             next = self.statement_exit(exit, next);
@@ -804,6 +805,12 @@ impl Analyzer<'_> {
             }
             Op::BindReference(id, place) => self.bind_live_reference(id, place, live),
             Op::Statements(stmts, operand) => self.scan_statements(stmts, true, operand, live),
+            Op::StatementSuffix(stmts, start, operand) => {
+                let base = self.enclosing_defers.len();
+                self.enclosing_defers.extend(defers(&stmts[..start]).cloned().map(std::rc::Rc::new));
+                self.scan_statements(&stmts[start..], true, operand, live);
+                self.enclosing_defers.truncate(base);
+            }
             Op::Destination(jump) => self.seed_cleanup_jump(jump, live),
             Op::ResultUse(uses) => live.extend(uses),
             Op::Capture(part, slot) => self.scan_result_part(part, slot, live),

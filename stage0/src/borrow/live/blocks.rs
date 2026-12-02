@@ -681,10 +681,10 @@ impl Analyzer<'_> {
         }
     }
 
-    fn seed_cleanup_jump(&self, jump: CleanupJump, live: &mut LiveSet) {
+    fn seed_cleanup_jump(&mut self, jump: CleanupJump, live: &mut LiveSet) {
         match jump {
             CleanupJump::Return => live.clear(),
-            CleanupJump::Loop { id, continuing } => *live = self.loop_target(id, continuing),
+            CleanupJump::Loop { id, continuing } => self.seed_loop_cleanup(id, continuing, live),
         }
     }
 
@@ -765,9 +765,14 @@ impl Analyzer<'_> {
                 self.record_prefix_uses(&mut uses);
             }
         }
+        let defer_base = self.enclosing_defers.len();
+        self.enclosing_defers.extend(defers(stmts).cloned().map(std::rc::Rc::new));
         for stmt in stmts.iter().rev() {
             if self.reported {
                 break;
+            }
+            if matches!(stmt, Stmt::Defer(_)) {
+                self.enclosing_defers.pop();
             }
             if skip_defers && matches!(stmt, Stmt::Defer(_)) {
                 // Registration does not evaluate the deferred body or skip the next read.
@@ -800,6 +805,7 @@ impl Analyzer<'_> {
             self.scan_live_stmt(stmt, live);
             self.record_prefix_uses(&mut uses);
         }
+        self.enclosing_defers.truncate(defer_base);
         self.pending_view_uses.truncate(use_depth);
     }
 
