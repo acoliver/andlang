@@ -857,10 +857,32 @@ impl Analyzer<'_> {
         Some(parts)
     }
 
+    fn retained_result_local(&self, value: &Expr) -> Option<LocalId> {
+        if let Some(id) = self.retained_view_local(value) {
+            return Some(id);
+        }
+        let place = place_of(value)?;
+        let (Root::Local(id), [Proj::Field(field)]) = (place.root, place.path.as_slice()) else {
+            return None;
+        };
+        let local = &self.f.locals[id];
+        let Ty::Struct(record) = local.ty else { return None };
+        if self.alias[id] || local.kind != LocalKind::Const || !self.p.is_copy(local.ty) {
+            return None;
+        }
+        // Aggregate origins are not field-sensitive. Reuse them only when
+        // this field is the sole source of non-static borrows.
+        let fields = &self.p.structs[record as usize].fields;
+        let mut borrowed = fields.iter().enumerate().filter(|(_, f)| !f.static_ref && self.scoped(f.ty));
+        (borrowed.next().is_some_and(|(i, _)| i == *field as usize) && borrowed.next().is_none())
+            .then_some(id)
+    }
+
     fn collect_result_parts<'b>(&self, value: &'b Expr, parts: &mut Vec<ResultPart<'b>>) -> Option<()> {
         if !self.scoped(value.ty) || matches!(value.kind, ExprKind::Str(_) | ExprKind::FnRef(_)) {
             parts.push(ResultPart::Plain(value));
-        } else if let Some(id) = self.retained_view_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_))) {
+        } else if let Some(id) = self.retained_result_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_)))
+        {
             parts.push(ResultPart::Stable(id, value));
         } else if let Some((owner, place, value, source)) = self.direct_value_borrow(value) {
             parts.push(ResultPart::Captured { owner, place, value, source });
