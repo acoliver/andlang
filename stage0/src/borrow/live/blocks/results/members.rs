@@ -341,8 +341,12 @@ impl Analyzer<'_> {
     }
 
     fn terminal_member<'b>(&self, member: &Member<'b>, scopes: &[&'b [Stmt]]) -> Option<ResultPart<'b>> {
-        let Member::Expr(Expr { kind: ExprKind::Block(block), .. }) = *member else { return None };
-        let jump = self.jump_arm(block, scopes)?;
+        let Member::Expr(expr) = *member else { return None };
+        let jump = match &expr.kind {
+            ExprKind::Block(block) => self.jump_arm(block, scopes),
+            _ if cleanup_jump(expr).is_some() => self.terminal_jump(expr, scopes, scopes.len()),
+            _ => None,
+        }?;
         // The jump uses its destination's loans, not the unfinished aggregate.
         Some(ResultPart::Discard(Box::new(JumpResult::Exit(Box::new(jump)))))
     }
