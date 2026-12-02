@@ -8,10 +8,12 @@ fn json_locates_mixed_sequence_terminal_condition_read() {
     let out = cli(&["check", "--format=json", path]);
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
-    assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.contains(r#""code":"E0601""#), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":381,"end":396,"line":13,"column":12}}"#);
-    assert!(text.contains(&later_use), "{text}");
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":412,"end":427,"line":14,"column":12}}"#);
+    assert!(lines[0].contains(&later_use), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
 }
 
 #[test]
