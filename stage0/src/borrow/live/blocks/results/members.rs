@@ -53,40 +53,56 @@ impl Analyzer<'_> {
         self.collect_result_parts(survivor?, parts, Some(scopes))
     }
 
-    pub(super) fn split_tuple_result<'b>(
+    pub(super) fn split_aggregate_result<'b>(
         &self,
         value: &'b Expr,
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
-        let ExprKind::Tuple(members) = &value.kind else { return None };
-        let (first, rest) = members.split_first()?;
+        match &value.kind {
+            ExprKind::Tuple(members) | ExprKind::Array(members) => {
+                self.split_first_member(members.iter(), scopes)
+            }
+            ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
+                self.split_first_member(fields.iter().map(|(_, value)| value), scopes)
+            }
+            _ => None,
+        }
+    }
+
+    fn split_first_member<'b>(
+        &self,
+        mut rest: impl Iterator<Item = &'b Expr> + Clone,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<JumpResult<'b>> {
+        let first = rest.next()?;
         if !self.scoped(first.ty) {
             return None;
         }
         if let ExprKind::Match { scrutinee, arms, .. } = &first.kind {
-            return self.split_tuple_match(scrutinee, arms, rest, scopes);
+            return self.split_member_match(scrutinee, arms, rest, scopes);
         }
         let ExprKind::If(cond, then, Some(otherwise)) = &first.kind else { return None };
         if !normal(cond) {
             return None;
         }
-        // Specialize the tuple suffix for each arm so only the selected
+        // Specialize the aggregate suffix for each arm so only the selected
         // borrow is live. Splitting the first member needs no prefix replay.
         let plan_arm = |block| {
             let mut parts = Vec::new();
             self.collect_member_block(block, &mut parts, Some(scopes))?;
-            rest.iter().try_for_each(|member| self.collect_result_parts(member, &mut parts, Some(scopes)))?;
+            rest.clone()
+                .try_for_each(|member| self.collect_result_parts(member, &mut parts, Some(scopes)))?;
             Some(CleanupArm::ConditionalResult { prefix: &[], result: JumpResult::Parts(parts) })
         };
         let exit = ConditionalExit { prefix: &[], test: first, suffix: &[], tail: None, returns_arm: true };
         Some(JumpResult::Conditional { exit, cond, arms: Box::new([plan_arm(then)?, plan_arm(otherwise)?]) })
     }
 
-    fn split_tuple_match<'b>(
+    fn split_member_match<'b>(
         &self,
         scrutinee: &'b Expr,
         arms: &'b [crate::ir::Arm],
-        rest: &'b [Expr],
+        rest: impl Iterator<Item = &'b Expr> + Clone,
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
         if !self.supports_match_guard(scrutinee) {
@@ -95,7 +111,7 @@ impl Analyzer<'_> {
         let mut plan = self.match_jump_result(scrutinee, arms, scopes)?;
         let JumpResult::Match { arms, .. } = &mut plan else { return None };
         for MatchJumpArm { arm, transfer } in arms {
-            // A terminal guard bypasses both the arm body and the tuple suffix.
+            // A terminal guard bypasses both the arm body and the aggregate suffix.
             if matches!(transfer, MatchArmTransfer::GuardExit(_)) {
                 continue;
             }
@@ -105,7 +121,7 @@ impl Analyzer<'_> {
             if !matches!(result, JumpResult::Exit(_)) {
                 let mut parts = Vec::new();
                 self.collect_result_parts(&arm.body, &mut parts, Some(scopes))?;
-                rest.iter()
+                rest.clone()
                     .try_for_each(|member| self.collect_result_parts(member, &mut parts, Some(scopes)))?;
                 *result = JumpResult::Parts(parts);
             }

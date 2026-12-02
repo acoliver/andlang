@@ -356,7 +356,7 @@ impl Analyzer<'_> {
             Some(value) if is_exiting_aggregate(value) => self
                 .aggregate_exit_parts(value, scopes)
                 .map(JumpResult::Parts)
-                .or_else(|| self.split_tuple_result(value, scopes)),
+                .or_else(|| self.split_aggregate_result(value, scopes)),
             _ if operand.is_none_or(normal) => self.cleanup_result(operand).map(JumpResult::Parts),
             _ => None,
         }
