@@ -1,0 +1,15 @@
+// spec: own.excl, own.copy, items.static, expr.call, expr.index, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0601 at 12:44
+// no-other-diagnostics
+static LABELS: [str; 2] = ["zero", "one"]
+fn reset(mut data: [i64; 2]) -> usize { data = [30, 31]; 1 }
+
+fn check() -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [(other[..], "", 0); 2]
+    views[1] = (data[..], LABELS[reset(mut data)], 0)
+    views[1].0[0] + views[1].2
+}
+fn main() {}

@@ -142,6 +142,18 @@ fn exiting_input_witness<'b>(plan: &JumpResult<'b>) -> Option<&'b Expr> {
     }
 }
 
+pub(super) fn is_inline_static_projection(mut value: &Expr) -> bool {
+    loop {
+        value = match &value.kind {
+            ExprKind::Field(base, _) => base,
+            ExprKind::Index(base, _) if matches!(base.ty, Ty::Array(_)) => base,
+            ExprKind::Static(_) => return true,
+            // Do not follow references or pointers into other storage.
+            _ => return false,
+        };
+    }
+}
+
 impl Analyzer<'_> {
     pub(super) fn retained_result_local(&self, value: &Expr) -> Option<LocalId> {
         if let Some(id) = self.retained_view_local(value) {
