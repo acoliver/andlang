@@ -1,0 +1,21 @@
+// spec: own.excl, expr.index, expr.jump, expr.match, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: arm\nouter\n30\nnext\nouter\n13\n
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    defer { println("outer"); }
+    const pair = (data[..], match stop {
+        true => {
+            defer { println("arm"); }
+            data = [30, 31];
+            return data[0];
+        },
+        false => 1,
+    }, { println("next"); 2 })
+    pair.0[0] + pair.1 + pair.2
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

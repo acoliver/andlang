@@ -164,6 +164,16 @@ impl Analyzer<'_> {
         parts: &mut Vec<ResultPart<'b>>,
         active: Option<&[&'b [Stmt]]>,
     ) -> Option<()> {
+        if let Some(scopes) = active.filter(|_| {
+            matches!(value.kind, ExprKind::If(..) | ExprKind::Match { .. })
+                && !self.scoped(value.ty)
+                && !normal(value)
+        }) {
+            // An unscoped member contributes no loan to the aggregate, but
+            // its exit still needs to unwind the enclosing scopes.
+            parts.push(ResultPart::Discard(Box::new(self.exiting_input_result(value, scopes)?)));
+            return Some(());
+        }
         if active.is_some()
             && !normal(value)
             && !matches!(value.kind, ExprKind::Block(_))

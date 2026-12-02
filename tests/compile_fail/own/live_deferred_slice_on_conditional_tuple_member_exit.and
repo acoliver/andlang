@@ -1,0 +1,16 @@
+// spec: own.excl, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0603 at 10:16
+// no-other-diagnostics
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    const saved = data[..]
+    defer { println("{saved[0]}"); }
+    const pair = (data[..], if stop {
+        data = [30, 31];
+        return 7;
+    } else { 1 })
+    pair.0[0] + pair.1
+}
+
+fn main() {}
