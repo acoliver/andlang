@@ -1,0 +1,30 @@
+// spec: own.excl, expr.block, expr.call, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// expect-error: E0603 at 16:28
+// no-other-diagnostics
+fn check(early: bool) {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    defer { println("function {text}"); }
+    defer { println("saved {saved}"); }
+    loop {
+        match early {
+            true => {
+                defer { println("arm"); }
+                {
+                    defer { println("nested"); }
+                    text = String.from("changed");
+                    return;
+                };
+            },
+            false => {},
+        };
+        break;
+    }
+    println("after loop")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
