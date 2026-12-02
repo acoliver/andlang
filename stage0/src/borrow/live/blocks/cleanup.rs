@@ -245,8 +245,8 @@ impl Analyzer<'_> {
         block
             .stmts
             .iter()
-            // A declaration without an initializer has no inputs to evaluate.
-            .filter(|stmt| !matches!(stmt, Stmt::Let(_, None)))
+            // Neither an uninitialized declaration nor defer registration evaluates an input.
+            .filter(|stmt| !matches!(stmt, Stmt::Let(_, None) | Stmt::Defer(_)))
             .flat_map(|stmt| {
                 let (value, target) = self.statement_use_inputs(stmt);
                 let is_ref = matches!(stmt, Stmt::LetRef(..));
@@ -257,5 +257,7 @@ impl Analyzer<'_> {
                 std::iter::once(value).chain(indices).chain(is_ref.then_some(None))
             })
             .chain(block.tail.as_deref().map(Some))
+            // Do not propagate evidence past the block's deferred cleanup.
+            .chain(defers(&block.stmts).next().map(|_| None))
     }
 }

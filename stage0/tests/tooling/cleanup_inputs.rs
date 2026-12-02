@@ -3,6 +3,20 @@
 use super::cli;
 
 #[test]
+fn json_locates_read_after_defer_registration_but_not_after_cleanup() {
+    let path = "tests/compile_fail/own/live_view_return_block_defer_input.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
+    let operand = format!(r#""later_use":{{"path":"{path}","start":358,"end":368,"line":13,"column":9}}"#);
+    assert!(lines[0].contains(&operand), "{text}");
+    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+}
+
+#[test]
 fn json_locates_first_reference_index_in_return_block() {
     let path = "tests/compile_fail/own/live_view_return_block_reference_index.and";
     let out = cli(&["check", "--format=json", path]);
