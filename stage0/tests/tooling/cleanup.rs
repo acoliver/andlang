@@ -3,6 +3,20 @@
 use super::cli;
 
 #[test]
+fn json_identifies_loop_head_view_on_reference_index_continue() {
+    let path = "tests/compile_fail/own/live_defer_on_continue_in_reference_index.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    assert!(text.contains(r#""live_borrow":"`view`","binding":"view""#), "{text}");
+    let creation = format!(r#""creation":{{"path":"{path}","start":253,"end":266,"line":7,"column":18}}"#);
+    assert!(text.contains(&creation), "{text}");
+    assert!(!text.contains(r#""later_use""#), "{text}");
+}
+
+#[test]
 fn json_reports_loop_head_borrow_on_continue_inside_break_operand() {
     let path = "tests/compile_fail/own/live_defer_on_continue_inside_borrowed_break.and";
     let out = cli(&["check", "--format=json", path]);
