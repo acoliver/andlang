@@ -78,18 +78,18 @@ impl Analyzer<'_> {
         inherited: &[&'b [Stmt]],
     ) -> Option<StatementExit<'b>> {
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let indices = place_indices(place)
-            .map(|index| {
-                let result = if normal(index) {
-                    None
-                } else if cleanup_jump(index).is_some() {
-                    Some(JumpResult::Exit(Box::new(self.terminal_jump(index, &scopes, scopes.len())?)))
-                } else {
-                    Some(self.structured_statement_result(index, &scopes)?)
-                };
-                Some((index, result))
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let mut indices = Vec::new();
+        for index in place_indices(place) {
+            if cleanup_jump(index).is_some() {
+                let jump = self.terminal_jump(index, &scopes, scopes.len())?;
+                indices.push((index, Some(JumpResult::Exit(Box::new(jump)))));
+                // An unreachable index must not prevent analysis of this jump.
+                break;
+            }
+            let result =
+                if normal(index) { None } else { Some(self.structured_statement_result(index, &scopes)?) };
+            indices.push((index, result));
+        }
         let input = first_reference_index(place).and_then(|_| {
             let (index, result) = indices.first()?;
             result.as_ref().map_or(Some(*index), |plan| result_input(plan, None))
