@@ -1,0 +1,40 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// stdout: bound\nnested block\nsource\nouter changed\ndone changed\nbound\nlocal 0\nafter local\nnested block\nlate source hello\nsource\nbody a\nouter hello\ndone hello\n
+
+fn check(redirect: bool) {
+    var text = String.from("hello")
+    const saved = text.as_str()
+    outer: loop {
+        defer { println("outer {text}"); }
+        for c in ({
+            defer { println("source"); }
+            {
+                defer { println("nested block"); }
+                local: for i in ({
+                    defer { println("bound"); }
+                    if redirect {
+                        text = String.from("changed");
+                        break outer;
+                    };
+                    0
+                })..2 {
+                    defer { println("local {i}"); }
+                    break local;
+                }
+                println("after local")
+            };
+            defer { println("late source {saved}"); }
+            "a"
+        }).chars() {
+            println("body {c}")
+        }
+        break;
+    }
+    println("done {text}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}

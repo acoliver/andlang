@@ -22,15 +22,30 @@ enum Op<'b> {
     Continuation,
 }
 
+struct Instruction<'b> {
+    op: Op<'b>,
+    successors: Vec<Node>,
+    registered: Vec<&'b [Stmt]>,
+}
+
 struct Cfg<'b> {
-    nodes: Vec<(Op<'b>, Vec<Node>)>,
+    nodes: Vec<Instruction<'b>>,
+    registered: Vec<&'b [Stmt]>,
     next_capture: usize,
 }
 
 impl<'b> Cfg<'b> {
     fn node(&mut self, op: Op<'b>, successors: impl IntoIterator<Item = Node>) -> Node {
         let id = self.nodes.len();
-        self.nodes.push((op, successors.into_iter().collect()));
+        // Explicit jump edges already lower their local cleanup. Opaque
+        // scans need the registrations in case they discover their own jump.
+        let registered = match op {
+            Op::Eval(_) | Op::Block(_) | Op::Statements(..) | Op::StatementSuffix(..) | Op::Capture(..) => {
+                self.registered.clone()
+            }
+            _ => Vec::new(),
+        };
+        self.nodes.push(Instruction { op, successors: successors.into_iter().collect(), registered });
         id
     }
 
@@ -73,6 +88,17 @@ impl<'b> Cfg<'b> {
             next = self.node(Op::Cleanup(block, successor), [next]);
         }
         next
+    }
+
+    fn scoped_statement_exit(&mut self, stmts: &'b [Stmt], exit: StatementExit<'b>, next: Node) -> Node {
+        let prefix = &stmts[..exit.index];
+        if defers(prefix).next().is_none() {
+            return self.statement_exit(exit, next);
+        }
+        self.registered.push(prefix);
+        let entry = self.statement_exit(exit, next);
+        self.registered.pop();
+        entry
     }
 
     fn statement_exit(&mut self, exit: StatementExit<'b>, next: Node) -> Node {
@@ -256,7 +282,7 @@ impl<'b> Cfg<'b> {
             next = self.node(Op::StatementSuffix(&stmts[..end], exit.index + 1, tail.take()), [next]);
             end = exit.index;
             tail = exit.input;
-            next = self.statement_exit(exit, next);
+            next = self.scoped_statement_exit(stmts, exit, next);
         }
         self.node(Op::Statements(&stmts[..end], tail), [next])
     }
@@ -474,7 +500,7 @@ impl<'b> Cfg<'b> {
                 let next = self.cleanup([block.stmts.as_slice()], next);
                 let (next, input) = if let Some(exit) = tail_exit {
                     let input = exit.input;
-                    (self.statement_exit(exit, next), input)
+                    (self.scoped_statement_exit(&block.stmts, exit, next), input)
                 } else if let Some(tail) = block.tail.as_deref() {
                     (self.node(Op::Eval(tail), [next]), Some(tail))
                 } else {
@@ -613,7 +639,7 @@ impl Analyzer<'_> {
         prefix: &'b [Stmt],
         live: &mut LiveSet,
     ) {
-        let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
+        let mut cfg = Cfg { nodes: Vec::new(), registered: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
         let condition = result_input(&result, None);
         let entry = cfg.lower_result(result, scopes, dest);
@@ -669,7 +695,7 @@ impl Analyzer<'_> {
             return None;
         }
         let exit = self.assignment_statement_exit(&[], stmt, &[])?;
-        let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
+        let mut cfg = Cfg { nodes: Vec::new(), registered: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
         let entry = cfg.statement_exit(exit, dest);
         self.scan_cfg(cfg, entry, live);
@@ -712,7 +738,7 @@ impl Analyzer<'_> {
         if exits.is_empty() && !structured_tail && !exiting_input_tail && !terminal_jump {
             return None;
         }
-        let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
+        let mut cfg = Cfg { nodes: Vec::new(), registered: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
         let (terminal, operand) = self.lower_statement_end(&mut cfg, terminal, stmts, dest)?;
         let entry = cfg.prefix_with_tail(stmts, exits, terminal, operand);
@@ -730,7 +756,7 @@ impl Analyzer<'_> {
         Some(match terminal {
             StatementEnd::Conditional(exit) => {
                 let input = exit.input;
-                (cfg.statement_exit(exit, dest), input)
+                (cfg.scoped_statement_exit(stmts, exit, dest), input)
             }
             StatementEnd::BorrowedTail(tail) => {
                 let result = self.borrowed_tail(stmts, tail)?;
@@ -767,17 +793,21 @@ impl Analyzer<'_> {
         self.capture_slots = cfg.next_capture;
         // A consumer is visited before its capture in the backward scan.
         // Register exact owned places up front, including for nested scans.
-        for (op, _) in &cfg.nodes {
-            if let Op::Capture(part, slot) = op {
+        for instruction in &cfg.nodes {
+            if let Op::Capture(part, slot) = &instruction.op {
                 self.register_result_place(part, *slot);
             }
         }
         let mut facts: Vec<LiveSet> = Vec::with_capacity(cfg.nodes.len());
         // Every edge points to a previously emitted node. One backward
         // topological traversal therefore suffices, including at joins.
-        for (op, successors) in cfg.nodes {
+        for Instruction { op, successors, registered } in cfg.nodes {
             let mut input = successors.into_iter().flat_map(|id| facts[id].iter().copied()).collect();
+            let base = self.enclosing_defers.len();
+            self.enclosing_defers
+                .extend(registered.into_iter().flat_map(defers).cloned().map(std::rc::Rc::new));
             self.scan_cfg_op(op, live, &mut input);
+            self.enclosing_defers.truncate(base);
             if self.reported {
                 break;
             }
