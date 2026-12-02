@@ -1,0 +1,56 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// expect-error: E0603 at 19:24
+// expect-error: E0603 at 44:24
+// no-other-diagnostics
+fn source_break() {
+    var step: i64 = 0
+    var text = String.from("hello")
+    const saved = text.as_str()
+    outer: loop {
+        step += 1;
+        const iteration = step
+        defer { println("outer {iteration}"); }
+        defer { println("registered {saved}"); }
+        for c in ({
+            defer { println("source {iteration}"); }
+            if iteration == 1 { continue outer; };
+            if iteration == 2 {
+                text = String.from("changed");
+                break outer;
+            };
+            "ab"
+        }).chars() {
+            println("body {c}")
+        }
+        break;
+    }
+    println("done {text}")
+}
+
+fn range_continue() {
+    var step: i64 = 0
+    var text = String.from("hello")
+    const saved = text.as_str()
+    outer: loop {
+        step += 1;
+        const iteration = step
+        defer { println("outer {iteration}"); }
+        defer { println("registered {saved}"); }
+        for c in ({
+            defer { println("source {iteration}"); }
+            if iteration == 1 { continue outer; };
+            if iteration == 2 {
+                text = String.from("changed");
+                continue outer;
+            };
+            0
+        })..1 {
+            println("body {c}")
+        }
+        break;
+    }
+    println("done {text}")
+}
+
+fn main() {}

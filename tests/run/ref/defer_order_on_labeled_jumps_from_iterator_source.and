@@ -1,0 +1,33 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// stdout: source 1\nouter 1\nsource 2\nouter 2\ndone changed\nsource 1\nbody a\nbody b\nlate hello\nouter 1\ndone hello\n
+
+fn check(redirect: bool) {
+    var step: i64 = 0
+    var text = String.from("hello")
+    const saved = text.as_str()
+    outer: loop {
+        step += 1;
+        const iteration = step
+        defer { println("outer {iteration}"); }
+        for c in ({
+            defer { println("source {iteration}"); }
+            if redirect && iteration == 1 { continue outer; };
+            if redirect && iteration == 2 {
+                text = String.from("changed");
+                break outer;
+            };
+            "ab"
+        }).chars() {
+            println("body {c}")
+        }
+        defer { println("late {saved}"); }
+        break;
+    }
+    println("done {text}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
