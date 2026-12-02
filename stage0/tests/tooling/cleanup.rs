@@ -3,6 +3,19 @@
 use super::cli;
 
 #[test]
+fn json_reports_borrowed_branch_tail_live_during_cleanup() {
+    let path = "tests/compile_fail/own/live_defer_borrowed_tail_after_branch_match.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    assert!(text.contains(r#""live_borrow":"the outgoing result""#), "{text}");
+    let creation = format!(r#""creation":{{"path":"{path}","start":430,"end":443,"line":13,"column":13}}"#);
+    assert!(text.contains(&creation), "{text}");
+}
+
+#[test]
 fn json_locates_deferred_read_after_branch_match_with_scalar_tail() {
     let path = "tests/compile_fail/own/live_defer_after_branch_match_statement_with_scalar_tail.and";
     let out = cli(&["check", "--format=json", path]);

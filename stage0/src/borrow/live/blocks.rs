@@ -448,6 +448,12 @@ impl Analyzer<'_> {
                 return Some(CleanupArm::BorrowedSequence(Box::new(sequence)));
             }
             let Some(plan) = self.mixed_plan(block, &scopes) else {
+                // A borrowed tail stays live while this branch unwinds its
+                // defers; its earlier exits carry no fallthrough result.
+                if scoped && tail.is_some_and(normal) {
+                    return self.forwarded_result(block, &scopes).map(CleanupArm::ForwardedResult);
+                }
+
                 // A statement exit can bypass later registration even when
                 // the branch has no active cleanup.
                 if exit.returns_arm

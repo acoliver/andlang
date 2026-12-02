@@ -1,0 +1,28 @@
+// spec: own.excl, expr.block, expr.if, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: early\nouter\nother!\nouter\nhello\nouter\nfallback\n
+fn check(choose: bool, early: bool) {
+    var text = String.from("hello")
+    var other = String.from("other")
+    const result = {
+        defer { println("outer"); }
+        if choose {
+            match early {
+                true => { println("early"); return },
+                false => (),
+            };
+            defer {
+                other.push_str("!");
+                println(other);
+            }
+            text.as_str()
+        } else { "fallback" }
+    }
+    println(result)
+}
+
+fn main() {
+    check(true, true)
+    check(true, false)
+    check(false, false)
+}

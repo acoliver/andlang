@@ -1,0 +1,19 @@
+// spec: own.excl, expr.block, expr.if, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 10:26
+// no-other-diagnostics
+fn grow(mut text: String) { text.push_str("!"); }
+
+fn enclosing_cleanup(outer: bool, early: bool) {
+    var text = String.from("hello")
+    const result = {
+        defer { grow(mut text); }
+        if outer {
+            match early { true => { return }, false => (), };
+            text.as_str()
+        } else { "outer fallback" }
+    }
+    println(result)
+}
+
+fn main() {}
