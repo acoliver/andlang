@@ -1,0 +1,15 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 9:36
+// no-other-diagnostics
+fn check(pick: bool, choose: bool, stop: bool) -> usize {
+    var text = String.from("hello")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{ if stop { return 7; }; text.push_str("!"); 1 }] = if pick {
+        defer { println("branch"); }
+        if choose { text.as_str() } else { "other" }
+    } else { "fallback" }
+    views[1].len()
+}
+fn main() {}

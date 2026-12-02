@@ -134,7 +134,7 @@ fn retained_branch<'b>(
 
 fn producing_arms(arms: [&CleanupArm<'_>; 2]) -> bool {
     arms.into_iter().all(|arm| match arm {
-        CleanupArm::ArmResult { .. } => true,
+        CleanupArm::ArmResult { .. } | CleanupArm::ConditionalResult { .. } => true,
         CleanupArm::ForwardedResult(plan) => {
             matches!(
                 *plan.result,
@@ -443,20 +443,7 @@ impl Analyzer<'_> {
                 return Some(AssignmentMatchTransfer::Store(store(parts, prefix)?));
             }
         };
-        let arm_store = |arm| match arm {
-            CleanupArm::ForwardedResult(plan)
-                if matches!(*plan.result, JumpResult::Match { .. } | JumpResult::Conditional { .. }) =>
-            {
-                match self.retained_forwarded_assignment(plan, place, span, scopes, local.clone())? {
-                    AssignmentMatchTransfer::Store(store) => Some(store),
-                    AssignmentMatchTransfer::Exit(_) => None,
-                }
-            }
-            arm => {
-                let (parts, prefix) = retained_store_arm(arm, local.clone())?;
-                store(parts, prefix)
-            }
-        };
+        let arm_store = |arm| self.retained_store_branch(arm, place, span, scopes, &local, &store);
         let [then_arm, else_arm] = arms;
         let branch = Box::new(AssignmentStoreBranch {
             cond,
@@ -471,6 +458,38 @@ impl Analyzer<'_> {
             indices: Vec::new(),
             reaches_store: false,
         }))
+    }
+
+    fn retained_store_branch<'b>(
+        &self,
+        arm: CleanupArm<'b>,
+        place: &'b Place,
+        span: Span,
+        scopes: &[&'b [Stmt]],
+        local: &[&'b [Stmt]],
+        store: &impl Fn(Vec<ResultPart<'b>>, CapturePrefix<'b>) -> Option<AssignmentExit<'b>>,
+    ) -> Option<AssignmentExit<'b>> {
+        let plan = match arm {
+            CleanupArm::ConditionalResult { prefix, result } => ForwardedResult {
+                scopes: vec![prefix],
+                prefixes: vec![SequencePrefix { stmts: prefix, exits: Vec::new() }],
+                result: Box::new(result),
+                tail: None,
+            },
+            CleanupArm::ForwardedResult(plan)
+                if matches!(*plan.result, JumpResult::Match { .. } | JumpResult::Conditional { .. }) =>
+            {
+                plan
+            }
+            arm => {
+                let (parts, prefix) = retained_store_arm(arm, local.to_vec())?;
+                return store(parts, prefix);
+            }
+        };
+        match self.retained_forwarded_assignment(plan, place, span, scopes, local.to_vec())? {
+            AssignmentMatchTransfer::Store(store) => Some(store),
+            AssignmentMatchTransfer::Exit(_) => None,
+        }
     }
 
     fn retained_forwarded_assignment<'b>(
