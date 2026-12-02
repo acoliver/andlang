@@ -427,16 +427,19 @@ impl Analyzer<'_> {
         if scoped && !exit.returns_arm {
             return None;
         }
-        let exiting_structured_tail = exit.returns_arm
-            && tail.is_some_and(|tail| {
-                !normal(tail)
-                    && (matches!(tail.kind, ExprKind::Match { .. })
-                        || (matches!(tail.kind, ExprKind::Block(_)) && !falls_through(&block.stmts, None)))
-            });
-        if exiting_structured_tail
+        let exiting_match_tail = exit.returns_arm
+            && tail.is_some_and(|tail| matches!(tail.kind, ExprKind::Match { .. }) && !normal(tail));
+        let exiting_block_tail = exit.returns_arm
+            && tail.is_some_and(|tail| matches!(tail.kind, ExprKind::Block(_)) && !normal(tail))
+            && !falls_through(&block.stmts, None);
+        if exiting_match_tail
+            || exiting_block_tail
             || (scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_) | ExprKind::Match { .. })))
         {
-            if let Some(plan) = self.forwarded_result(block, &scopes) {
+            // A non-borrowing match can bypass later defer registrations
+            // even when there is no cleanup active inside this branch yet.
+            let require_active_defer = scoped || !exiting_match_tail;
+            if let Some(plan) = self.forwarded_result_plan(block, &scopes, require_active_defer) {
                 return Some(CleanupArm::ForwardedResult(plan));
             }
         }
