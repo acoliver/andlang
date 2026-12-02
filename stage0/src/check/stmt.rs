@@ -190,9 +190,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         value: &ast::Expr,
         out: &mut Vec<ir::Stmt>,
     ) {
-        self.assign_lets = Some(Vec::new());
+        let saved = self.assign_lets.replace(Vec::new());
         let target = self.mutable_place(place, "assign to");
-        out.append(&mut self.assign_lets.take().unwrap());
+        let lets = std::mem::replace(&mut self.assign_lets, saved).unwrap();
+        out.extend(lets);
         let Some((p, pty)) = target else {
             self.expr(value);
             return;

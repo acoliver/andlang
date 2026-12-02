@@ -1,0 +1,13 @@
+// spec: expr.block, expr.index, expr.order, stmt.assign, types.array
+// since: v0.07
+// stdout: rhs\nindex\n21 1\n
+fn main() {
+    var values: [usize; 2] = [10, 11]
+    var selected: usize = 0
+    values[{
+        println("index")
+        selected = 1
+        selected
+    }] += { println("rhs"); 10 }
+    println("{values[1]} {selected}")
+}
