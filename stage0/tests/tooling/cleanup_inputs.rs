@@ -3,6 +3,19 @@
 use super::cli;
 
 #[test]
+fn json_cites_outer_read_across_forwarded_assignment_cleanups() {
+    let path = "tests/compile_fail/own/live_view_across_forwarded_assignment_cleanups.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    assert!(text.contains(r#""live_borrow":"`saved`","binding":"saved""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":332,"end":346,"line":10,"column":17}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_identifies_deferred_borrow_after_index_return_discards_rhs() {
     let path = "tests/compile_fail/own/live_deferred_slice_after_discarding_assignment_rhs.and";
     let out = cli(&["check", "--format=json", path]);

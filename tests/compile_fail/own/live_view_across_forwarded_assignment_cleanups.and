@@ -1,0 +1,21 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 13:25
+// no-other-diagnostics
+fn check(pick: bool) -> usize {
+    var data = String.from("hello")
+    const saved = data.as_str()
+    var views: [str; 2] = ["", ""]
+    views[{ 0 }] = {
+        defer { println(saved); }
+        match pick {
+            true => if pick {
+                defer { data.push_str("!"); }
+                "value"
+            } else { "other" },
+            false => "fallback",
+        }
+    }
+    views[0].len()
+}
+fn main() {}

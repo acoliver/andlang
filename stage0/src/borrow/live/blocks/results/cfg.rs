@@ -153,34 +153,45 @@ impl<'b> Cfg<'b> {
             self.node(Op::Join, [])
         };
         let target = self.index_inputs(plan.indices, store);
-        // The value crosses forwarded RHS cleanup, but exits from the target
-        // do not use it unless they reach the store.
-        let target = if scopes.is_empty() {
-            target
-        } else {
-            let result = self.node(Op::ResultUse(uses.clone()), [target]);
-            self.cleanup(scopes.iter().copied(), result)
-        };
         match plan.value {
-            AssignmentValue::Result(value) => self.lower_result(value, &[], target),
-            AssignmentValue::Retained(parts, CapturePrefix::None) => self.capture_parts(parts, slot, target),
-            AssignmentValue::Retained(parts, CapturePrefix::Forwarded { scopes, prefixes, tail }) => {
-                let result = self.node(Op::ResultUse(uses), [target]);
-                let cleanup = self.cleanup(scopes, result);
-                let entry = self.capture_parts(parts, slot, cleanup);
+            AssignmentValue::Result(value) => self.lower_result(value, scopes, target),
+            AssignmentValue::Retained(parts, CapturePrefix::None) => {
+                self.capture_assignment(parts, slot, uses, scopes, target)
+            }
+            AssignmentValue::Retained(parts, CapturePrefix::Forwarded { scopes: local, prefixes, tail }) => {
+                let scopes: Vec<_> = scopes.iter().copied().chain(local).collect();
+                let entry = self.capture_assignment(parts, slot, uses, &scopes, target);
                 self.forwarded_prefixes(prefixes, entry, tail)
             }
-            AssignmentValue::Retained(parts, CapturePrefix::Mixed(plan, scopes)) => {
-                let result = self.node(Op::ResultUse(uses), [target]);
+            AssignmentValue::Retained(parts, CapturePrefix::Mixed(plan, local)) => {
+                let scopes: Vec<_> = scopes.iter().copied().chain(local).collect();
                 self.mixed_result_entry(*plan, &scopes, |cfg, scopes| {
-                    let cleanup = cfg.cleanup(scopes.iter().copied(), result);
-                    cfg.capture_parts(parts, slot, cleanup)
+                    cfg.capture_assignment(parts, slot, uses, scopes, target)
                 })
             }
             AssignmentValue::Match(..) | AssignmentValue::Branch(_) | AssignmentValue::Forwarded { .. } => {
                 unreachable!("branching assignments are lowered separately")
             }
         }
+    }
+
+    fn capture_assignment(
+        &mut self,
+        parts: Vec<ResultPart<'b>>,
+        slot: usize,
+        uses: LiveSet,
+        scopes: &[&'b [Stmt]],
+        target: Node,
+    ) -> Node {
+        // Only the store needs the value during target evaluation, but RHS
+        // cleanup needs it even when an index later exits.
+        let next = if scopes.is_empty() {
+            target
+        } else {
+            let result = self.node(Op::ResultUse(uses), [target]);
+            self.cleanup(scopes.iter().copied(), result)
+        };
+        self.capture_parts(parts, slot, next)
     }
 
     fn index_inputs(&mut self, indices: IndexedInputs<'b>, mut next: Node) -> Node {
