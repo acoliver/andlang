@@ -92,9 +92,7 @@ impl Analyzer<'_> {
             }),
             JumpResult::Forwarded(plan) => {
                 // Nested arm plans were built with the full, untrimmed scope list.
-                if !matches!(*plan.result, JumpResult::Parts(_))
-                    && !Self::localize_statement_match_fallthrough(&mut plan.result, plan.scopes.len())
-                {
+                if !Self::localize_statement_arm_result(&mut plan.result, plan.scopes.len()) {
                     return false;
                 }
                 // Only trim fallthrough cleanup. The prefix exit plans still

@@ -204,7 +204,9 @@ impl Analyzer<'_> {
                 if !scopes.iter().any(|stmts| defers(stmts).next().is_some()) {
                     return None;
                 }
-                let result = if matches!(tail.kind, ExprKind::Match { .. }) {
+                let result = if matches!(tail.kind, ExprKind::Match { .. })
+                    || (matches!(tail.kind, ExprKind::If(..)) && !normal(tail))
+                {
                     self.jump_result(Some(tail), &scopes)?
                 } else if normal(tail) {
                     JumpResult::Parts(self.cleanup_result(Some(tail))?)
