@@ -1,0 +1,34 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.array, types.string
+// since: v0.07
+// stdout: head\nrhs 1\nlocal 1\nfirst 1\nouter 1\nhead\nrhs 2\nlocal 2\nfirst 2\nsecond\nstored changed\nouter 2\n
+
+fn main() {
+    var text = String.from("hello")
+    var head = String.from("head")
+    const at_head = head.as_str()
+    const saved = text.as_str()
+    var values = [["", ""]]
+    var step: i64 = 0
+    outer: loop {
+        println(at_head)
+        step += 1;
+        const iteration = step
+        defer { println("outer {iteration}"); }
+        values[{
+            defer { println("first {iteration}"); }
+            loop {
+                defer { println("local {iteration}"); }
+                if iteration == 1 {
+                    text = String.from("changed");
+                    continue outer;
+                };
+                break 0;
+            }
+        }][{ println("second"); 0 }] = {
+            defer { println("rhs {iteration}"); }
+            if iteration == 1 { saved } else { text.as_str() }
+        };
+        println("stored {values[0][0]}")
+        break;
+    }
+}
