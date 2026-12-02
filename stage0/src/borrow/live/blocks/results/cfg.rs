@@ -364,7 +364,12 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
         JumpResult::Forwarded(plan) => {
             first_entry_input(plan.prefixes.iter().flat_map(|prefix| prefix.stmts), || forwarded_input(plan))
         }
-        _ => None,
+        JumpResult::BorrowedSequence(plan) => {
+            first_entry_input(plan.wrappers.iter().flat_map(|prefix| prefix.stmts).chain(plan.prefix), || {
+                Some(plan.terminal.cond)
+            })
+        }
+        JumpResult::Exit(_) => None,
     }
 }
 
