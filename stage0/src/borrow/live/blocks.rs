@@ -263,6 +263,7 @@ impl Analyzer<'_> {
             } else if matches!(tail.kind, ExprKind::Match { .. })
                 || (matches!(tail.kind, ExprKind::If(..)) && (self.scoped(tail.ty) || !normal(tail)))
                 || results::is_aggregate_constructor(tail)
+                || results::is_exiting_call(tail)
             {
                 self.jump_result(Some(tail), &scopes)?
             } else if normal(tail) {
@@ -361,7 +362,7 @@ impl Analyzer<'_> {
             ExprKind::Match { .. } | ExprKind::Block(_) => {
                 self.structured_statement_exit(prefix, test, inherited)
             }
-            _ if results::is_exiting_aggregate(test) => {
+            _ if results::is_exiting_aggregate(test) || results::is_exiting_call(test) => {
                 self.structured_statement_exit(prefix, test, inherited)
             }
             ExprKind::If(..) => self

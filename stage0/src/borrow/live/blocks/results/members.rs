@@ -104,7 +104,11 @@ impl Analyzer<'_> {
         self.split_members(value.loc.span, &members, scopes)
     }
 
-    pub(super) fn split_call_arguments<'b>(&self, call: &'b Expr) -> Option<JumpResult<'b>> {
+    pub(super) fn split_call_arguments<'b>(
+        &self,
+        call: &'b Expr,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<JumpResult<'b>> {
         let mut members = Vec::new();
         let (ret, args) = match &call.kind {
             ExprKind::Call(id, args) | ExprKind::GenericCall(id, _, args) => (self.p.fns[*id].ret, args),
@@ -122,12 +126,12 @@ impl Analyzer<'_> {
             let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
             // Leave arguments borrowed by address and outer mutable arguments
             // to the existing call analysis.
-            if !normal(value) || !self.is_inline_call_value(value) {
+            if !self.is_inline_call_value(value) {
                 return None;
             }
             append_members(value, &mut members);
         }
-        self.split_members(call.loc.span, &members, &[])
+        self.split_members(call.loc.span, &members, scopes)
     }
 
     fn call_callee<'b>(&self, callee: &'b Expr) -> Option<Member<'b>> {

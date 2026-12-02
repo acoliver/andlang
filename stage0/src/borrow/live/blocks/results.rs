@@ -145,6 +145,11 @@ pub(super) fn is_exiting_aggregate(expr: &Expr) -> bool {
     is_aggregate_constructor(expr) && !normal(expr)
 }
 
+pub(super) fn is_exiting_call(expr: &Expr) -> bool {
+    matches!(expr.kind, ExprKind::Call(..) | ExprKind::GenericCall(..) | ExprKind::CallValue(..))
+        && !normal(expr)
+}
+
 fn input_completes(input: &Expr) -> bool {
     input.ty != Ty::Never && cleanup_jump(input).is_none()
 }
@@ -362,6 +367,7 @@ impl Analyzer<'_> {
                 .aggregate_exit_parts(value, scopes)
                 .map(JumpResult::Parts)
                 .or_else(|| self.split_aggregate_result(value, scopes)),
+            Some(value) if is_exiting_call(value) => self.split_call_arguments(value, scopes),
             _ if operand.is_none_or(normal) => self.cleanup_result(operand).map(JumpResult::Parts),
             _ => None,
         }

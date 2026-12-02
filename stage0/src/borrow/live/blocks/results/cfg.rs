@@ -605,7 +605,10 @@ impl Analyzer<'_> {
         call: &Expr,
         live: &mut LiveSet,
     ) -> Option<()> {
-        let result = self.split_call_arguments(call)?;
+        if !normal(call) {
+            return None;
+        }
+        let result = self.split_call_arguments(call, &[])?;
         self.scan_result_cfg(result, &[], &[], live);
         Some(())
     }
@@ -657,16 +660,16 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) -> Option<()> {
         let (stmts, terminal) = self.statement_end(body);
-        let exiting_aggregate_tail = matches!(&terminal,
-            StatementEnd::Result { operand: Some(operand), .. } if is_exiting_aggregate(operand)
+        let exiting_input_tail = matches!(&terminal,
+            StatementEnd::Result { operand: Some(operand), .. } if is_exiting_aggregate(operand) || is_exiting_call(operand)
         );
         // An aggregate initializer or assignment can need separate paths even without cleanup.
-        if !exiting_aggregate_tail
+        if !exiting_input_tail
             && defers(stmts).next().is_none()
             && !stmts.iter().any(|stmt| {
                 (matches!(stmt, Stmt::Assign(..) | Stmt::CompoundAssign(..))
-                    || matches!(stmt, Stmt::Expr(expr) if is_exiting_aggregate(expr))
-                    || matches!(stmt, Stmt::Let(_, Some(init)) if is_aggregate_constructor(init)))
+                    || matches!(stmt, Stmt::Expr(expr) if is_exiting_aggregate(expr) || is_exiting_call(expr))
+                    || matches!(stmt, Stmt::Let(_, Some(init)) if is_aggregate_constructor(init) || is_exiting_call(init)))
                     && !falls_through(std::slice::from_ref(stmt), None)
             })
         {
@@ -683,7 +686,7 @@ impl Analyzer<'_> {
         // Even one exit can bypass defer registration. Only the fallthrough
         // edge should see the cleanup registered after that exit.
         // A structured tail can itself carry a borrow or exit before fallthrough.
-        if exits.is_empty() && !structured_tail && !exiting_aggregate_tail {
+        if exits.is_empty() && !structured_tail && !exiting_input_tail {
             return None;
         }
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };
