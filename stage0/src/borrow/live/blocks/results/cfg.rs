@@ -325,7 +325,7 @@ impl<'b> Cfg<'b> {
     }
 }
 
-fn first_entry_input<'b>(
+pub(in crate::borrow::live::blocks) fn first_entry_input<'b>(
     mut stmts: impl Iterator<Item = &'b Stmt>,
     fallback: impl FnOnce() -> Option<&'b Expr>,
 ) -> Option<&'b Expr> {

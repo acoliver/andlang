@@ -2,7 +2,7 @@
 
 mod cfg;
 
-pub(super) use cfg::result_input;
+pub(super) use cfg::{first_entry_input, result_input};
 
 use super::*;
 

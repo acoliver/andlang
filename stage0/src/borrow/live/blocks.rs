@@ -660,11 +660,11 @@ impl Analyzer<'_> {
             JumpResult::Parts(parts) => {
                 self.seed_cleanup_jump(path.jump, live);
                 self.scan_result_and_cleanup(parts, path.scopes.iter().copied(), live);
-                // The operand runs before cleanup, so expose its witness
-                // only while scanning the statements that precede it.
+                // Propagate entry evidence through unconditional scopes, not cleanup.
                 let mut operand = path.operand;
                 for stmts in path.scopes.into_iter().rev() {
-                    self.scan_statements(stmts, true, operand.take(), live);
+                    self.scan_statements(stmts, true, operand, live);
+                    operand = results::first_entry_input(stmts.iter(), || operand);
                 }
             }
             _ => self.scan_result_cfg(
