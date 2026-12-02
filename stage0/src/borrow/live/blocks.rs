@@ -235,6 +235,7 @@ impl Analyzer<'_> {
                     | CleanupArm::Mixed(..)
                     | CleanupArm::MixedResult(..)
                     | CleanupArm::BorrowedSequence(_)
+                    | CleanupArm::ForwardedResult(_)
             )
         };
         let jumping = jumps(&then_arm) || jumps(&else_arm);

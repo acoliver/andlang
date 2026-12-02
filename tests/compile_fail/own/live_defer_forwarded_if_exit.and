@@ -1,0 +1,25 @@
+// spec: own.excl, expr.if, expr.block, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 14:17
+// no-other-diagnostics
+fn check(choose: bool, skip: bool, leave: bool) -> i64 {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    if choose {
+        if skip { return 0 }
+        {
+            if leave {
+                println("leaving")
+                text.push_str("!")
+                return 1
+            } else {
+                2
+            }
+        }
+    } else {
+        3
+    }
+}
+
+fn main() {}
