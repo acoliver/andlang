@@ -1,0 +1,17 @@
+// spec: own.excl, own.copy, items.static, expr.call, expr.index, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: ello\n30\n
+
+static LABEL: str = "hello"
+fn reset(mut data: [i64; 2]) -> usize { data = [30, 31]; 1 }
+
+fn check() -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [("", other[..]); 2]
+    views[1] = (LABEL[reset(mut data)..], data[..])
+    println(views[1].0)
+    views[1].1[0]
+}
+
+fn main() { println("{check()}") }
