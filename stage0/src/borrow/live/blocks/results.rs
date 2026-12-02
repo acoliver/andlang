@@ -89,6 +89,7 @@ fn supports_store_branches(arms: [&CleanupArm<'_>; 2]) -> bool {
         CleanupArm::Jump(_)
         | CleanupArm::ArmResult { .. }
         | CleanupArm::ConditionalResult { .. }
+        | CleanupArm::BorrowedSequence(_)
         | CleanupArm::MixedResult(..) => true,
         CleanupArm::ForwardedResult(plan) => {
             matches!(
@@ -431,6 +432,12 @@ impl Analyzer<'_> {
                 scopes: vec![prefix],
                 prefixes: vec![SequencePrefix { stmts: prefix, exits: Vec::new() }],
                 result: Box::new(result),
+                tail: None,
+            },
+            CleanupArm::BorrowedSequence(plan) => ForwardedResult {
+                scopes: Vec::new(),
+                prefixes: Vec::new(),
+                result: Box::new(JumpResult::BorrowedSequence(plan)),
                 tail: None,
             },
             CleanupArm::ForwardedResult(plan)
