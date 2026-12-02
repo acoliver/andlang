@@ -303,12 +303,23 @@ impl Analyzer<'_> {
         span: Span,
         scopes: &[&'b [Stmt]],
     ) -> Option<Vec<AssignmentMatchArm<'b>>> {
-        if !scalar(scrutinee.ty) {
-            return None;
-        }
         let JumpResult::Match { arms, .. } = self.match_jump_result(scrutinee, arms, scopes)? else {
             return None;
         };
+        self.retained_match_arms(scrutinee, arms, place, span, scopes)
+    }
+
+    fn retained_match_arms<'b>(
+        &self,
+        scrutinee: &'b Expr,
+        arms: Vec<MatchJumpArm<'b>>,
+        place: &'b Place,
+        span: Span,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<Vec<AssignmentMatchArm<'b>>> {
+        if !scalar(scrutinee.ty) {
+            return None;
+        }
         arms.into_iter()
             .map(|MatchJumpArm { arm, transfer }| {
                 let (result, guard_plan) = match transfer {
@@ -352,6 +363,16 @@ impl Analyzer<'_> {
         };
         let (cond, prefixes, local, arms) = match result {
             JumpResult::Exit(jump) => return Some(AssignmentMatchTransfer::Exit(jump)),
+            JumpResult::Match { scrutinee, arms } => {
+                let arms = self.retained_match_arms(scrutinee, arms, place, span, scopes)?;
+                return Some(AssignmentMatchTransfer::Store(AssignmentExit {
+                    place,
+                    span,
+                    value: AssignmentValue::Match(scrutinee, arms),
+                    indices: Vec::new(),
+                    reaches_store: false,
+                }));
+            }
             JumpResult::Conditional { cond, arms, .. } if producing_arms([&arms[0], &arms[1]]) => {
                 (cond, Vec::new(), Vec::new(), *arms)
             }

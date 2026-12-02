@@ -1,0 +1,29 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: guard\nouter\n7\nguard\nindex\nlater\nouter\n5\nindex\nlater\nouter\n6\nindex\nlater\nouter\n8\n
+fn check(choice: bool, pick_first: bool, stop: bool) -> usize {
+    var first = String.from("hello")
+    var second = String.from("planet")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{
+        if stop { return 7; };
+        println("index")
+        1
+    }] = match choice {
+        true => match pick_first {
+            true if { defer { println("guard"); } true } => first.as_str(),
+            _ => second.as_str(),
+        },
+        false => "fallback",
+    }
+    defer { println("later"); }
+    views[1].len()
+}
+
+fn main() {
+    println("{check(true, true, true)}")
+    println("{check(true, true, false)}")
+    println("{check(true, false, false)}")
+    println("{check(false, true, false)}")
+}
