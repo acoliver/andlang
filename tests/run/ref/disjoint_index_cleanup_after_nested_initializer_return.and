@@ -1,0 +1,28 @@
+// spec: own.excl, own.ref.return, expr.block, expr.call, expr.index, expr.interp, expr.jump, expr.loop, items.struct, stmt.assign, stmt.defer, types.array, types.string
+// since: v0.07
+// stdout: capture\noperand\nindex notes!\nhello\n
+
+struct Texts { payload: String, notes: String }
+
+fn check(mut texts: Texts) -> str {
+    var values = [0]
+    values[{
+        defer { texts.notes.push_str("!"); println("index {texts.notes}"); }
+        loop {
+            const unused = return {
+                defer { println("operand"); }
+                {
+                    println("capture")
+                    texts.payload.as_str()
+                }
+            };
+            println(unused)
+        }
+    }] = 1;
+    "done"
+}
+
+fn main() {
+    var texts = Texts { payload: String.from("hello"), notes: String.from("notes") }
+    println(check(mut texts))
+}
