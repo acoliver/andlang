@@ -1,0 +1,25 @@
+// spec: own.excl, expr.block, expr.index, expr.jump, expr.match, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: guard\nkeep\nnext\nouter\n31\nguard\nexit\nouter\n30\n
+fn check(keep: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var data: [i64; 2] = [20, 21]
+    defer { println("outer"); }
+    const tuple = (first[..], match true {
+        true if { defer { println("guard"); } keep } => {
+            defer { println("keep"); }
+            data[..]
+        },
+        _ => {
+            defer { println("exit"); }
+            first = [30, 31];
+            return first[0];
+        },
+    }, { println("next"); 1 })
+    tuple.0[0] + tuple.1[0] + tuple.2
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

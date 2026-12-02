@@ -1,6 +1,7 @@
 //! Cleanup transfers for values carried by jumps.
 
 mod cfg;
+mod members;
 
 pub(super) use cfg::result_input;
 
@@ -164,9 +165,15 @@ impl Analyzer<'_> {
         parts: &mut Vec<ResultPart<'b>>,
         active: Option<&[&'b [Stmt]]>,
     ) -> Option<()> {
-        if let (Some(scopes), ExprKind::If(cond, then, Some(otherwise))) = (active, &value.kind) {
-            if self.scoped(value.ty) && !normal(value) {
-                return self.collect_scoped_member_if(cond, then, otherwise, parts, scopes);
+        if let Some(scopes) = active.filter(|_| self.scoped(value.ty) && !normal(value)) {
+            match &value.kind {
+                ExprKind::If(cond, then, Some(otherwise)) => {
+                    return self.collect_scoped_member_if(cond, then, otherwise, parts, scopes);
+                }
+                ExprKind::Match { scrutinee, arms, .. } => {
+                    return self.collect_scoped_member_match(scrutinee, arms, parts, scopes);
+                }
+                _ => {}
             }
         }
         if let Some(scopes) = active.filter(|_| {
@@ -220,28 +227,6 @@ impl Analyzer<'_> {
             }
         }
         Some(())
-    }
-
-    fn collect_scoped_member_if<'b>(
-        &self,
-        cond: &'b Expr,
-        then: &'b Block,
-        otherwise: &'b Block,
-        parts: &mut Vec<ResultPart<'b>>,
-        scopes: &[&'b [Stmt]],
-    ) -> Option<()> {
-        if !normal(cond) {
-            return None;
-        }
-        // Only one arm feeds the aggregate continuation. Its captures must
-        // not become live on the other arm's jump edge.
-        let (jump, survivor, exits_on_true) = if let Some(jump) = self.jump_arm(then, scopes) {
-            (jump, otherwise, true)
-        } else {
-            (self.jump_arm(otherwise, scopes)?, then, false)
-        };
-        parts.push(ResultPart::ConditionalExit { cond, jump: Box::new(jump), exits_on_true });
-        self.collect_member_block(survivor, parts, Some(scopes))
     }
 
     fn collect_member_block<'b>(
