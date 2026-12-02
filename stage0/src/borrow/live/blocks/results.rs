@@ -418,9 +418,7 @@ impl Analyzer<'_> {
                 AssignmentValue::Result(JumpResult::Parts(parts))
             };
             (plan, Some(value))
-        } else if is_aggregate_constructor(value) {
-            (AssignmentValue::Retained(self.aggregate_exit_parts(value, &scopes)?, CapturePrefix::None), None)
-        } else if self.scoped(value.ty) && !immediate_store {
+        } else if self.scoped(value.ty) && (!immediate_store || is_aggregate_constructor(value)) {
             if let ExprKind::Match { scrutinee, arms, .. } = &value.kind {
                 let arms = self.retained_match_assignment(scrutinee, arms, place, span, &scopes)?;
                 (AssignmentValue::Match(scrutinee, arms), Some(scrutinee.as_ref()))
@@ -438,6 +436,8 @@ impl Analyzer<'_> {
                     kind: StatementExitKind::Assign(Box::new(plan)),
                 });
             }
+        } else if is_aggregate_constructor(value) {
+            (AssignmentValue::Retained(self.aggregate_exit_parts(value, &scopes)?, CapturePrefix::None), None)
         } else {
             let plan = self.exiting_input_result(value, &scopes)?;
             let input = exiting_input_witness(&plan);
