@@ -430,9 +430,9 @@ impl Analyzer<'_> {
             || exiting_block_tail
             || (scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_) | ExprKind::Match { .. })))
         {
-            // A non-borrowing match can bypass later defer registrations
-            // even when there is no cleanup active inside this branch yet.
-            let require_active_defer = scoped || !exiting_match_tail;
+            // A forwarded borrow or an exiting match can affect later defer
+            // registrations even when no cleanup is active in the branch.
+            let require_active_defer = !scoped && !exiting_match_tail;
             if let Some(plan) = self.forwarded_result_plan(block, &scopes, require_active_defer) {
                 return Some(CleanupArm::ForwardedResult(plan));
             }
