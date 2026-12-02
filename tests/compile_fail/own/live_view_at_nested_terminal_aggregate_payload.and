@@ -1,0 +1,33 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string, types.tuple
+// since: v0.07
+// expect-error: E0603 at 17:37
+// no-other-diagnostics
+struct Data { text: String }
+
+fn check(outer: bool, inner: bool) {
+    var data = Data { text: String.from("hello") }
+    const source: ref Data = data
+    const saved = data.text.as_str()
+
+    const result = loop {
+        defer { println("loop"); }
+        const pair = (source.text.as_str()[1..], if outer {
+            defer { println("outer"); }
+            if inner {
+                break { data.text = String.from("changed"); 11 };
+            } else {
+                break 22;
+            }
+        } else {
+            break 33;
+        }, { println("unreachable"); 0 })
+        println("{pair.0}")
+    }
+    println("{result} {saved}")
+}
+
+fn main() {
+    check(true, true)
+    check(true, false)
+    check(false, false)
+}
