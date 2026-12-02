@@ -142,7 +142,15 @@ impl Analyzer<'_> {
         // Projected stores can retain a single RHS evaluation across the target.
         // A structured RHS would need a separate capture for each completion path.
         let ordinary_rhs = normal(value);
-        if self.scoped(value.ty) && !(local_view_store && (place.path.is_empty() || ordinary_rhs)) {
+        let inline_alias_store = value.ty == Ty::Str
+            && matches!(stmt, Stmt::Assign(..))
+            && self.inline_alias_root(place).is_some_and(|id| {
+                self.f.locals[id].kind == LocalKind::Ref(true) && self.alias_storage[id].is_some()
+            });
+        if self.scoped(value.ty)
+            && !(local_view_store && place.path.is_empty()
+                || ordinary_rhs && (local_view_store || inline_alias_store))
+        {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
