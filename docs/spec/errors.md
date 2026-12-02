@@ -63,6 +63,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0602 | Shared borrow while an exclusive borrow is live | [own.excl] |
 | E0603 | Move or assignment of a borrowed place | [own.excl] |
 | E0604 | `mut ref` binding from a shared place | [pat.bind] |
+| E0605 | Stage0 borrow checking exceeded its branch limit for an aggregate expression | [own.excl] |
 | E0610 | Borrowed parameter stored beyond the call | [own.param] |
 | E0611 | Scoped value stored in a non-scoped type, `Unscoped`-bounded container (`Box`, `Rc`, ...) or static | [own.ref.where] |
 | E0612 | `mut ref` return derived from non-`mut` parameters | [own.ref.return] |

@@ -59,8 +59,8 @@ impl Analyzer<'_> {
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
         // Bound the CFG expansion when several members branch independently.
-        let mut continuations = 64;
-        match &value.kind {
+        let mut continuations = Some(64);
+        let result = match &value.kind {
             ExprKind::Tuple(members) | ExprKind::Array(members) => self.split_member(
                 members.iter().collect::<Vec<_>>().iter(),
                 Vec::new(),
@@ -74,7 +74,13 @@ impl Analyzer<'_> {
                 &mut continuations,
             ),
             _ => None,
+        };
+        // A failed plan may fall back to a less precise scan. Exhaustion
+        // cannot be allowed to turn that fallback into successful checking.
+        if continuations.is_none() && self.aggregate_limit.get().is_none() {
+            self.aggregate_limit.set(Some(value.loc.span));
         }
+        result
     }
 
     fn split_member<'b>(
@@ -82,7 +88,7 @@ impl Analyzer<'_> {
         mut rest: std::slice::Iter<'_, &'b Expr>,
         mut leading: Vec<ResultPart<'b>>,
         scopes: &[&'b [Stmt]],
-        continuations: &mut usize,
+        continuations: &mut Option<usize>,
     ) -> Option<JumpResult<'b>> {
         let first = loop {
             let &member = rest.next()?;
@@ -126,7 +132,7 @@ impl Analyzer<'_> {
         arms: &'b [crate::ir::Arm],
         rest: std::slice::Iter<'_, &'b Expr>,
         scopes: &[&'b [Stmt]],
-        continuations: &mut usize,
+        continuations: &mut Option<usize>,
     ) -> Option<JumpResult<'b>> {
         if !self.supports_match_guard(scrutinee) {
             return None;
@@ -155,9 +161,10 @@ impl Analyzer<'_> {
         mut rest: std::slice::Iter<'_, &'b Expr>,
         mut parts: Vec<ResultPart<'b>>,
         scopes: &[&'b [Stmt]],
-        continuations: &mut usize,
+        continuations: &mut Option<usize>,
     ) -> Option<JumpResult<'b>> {
-        *continuations = continuations.checked_sub(1)?;
+        *continuations = continuations.and_then(|remaining| remaining.checked_sub(1));
+        (*continuations)?;
         loop {
             let remaining = rest.clone();
             let Some(&member) = rest.next() else { return Some(JumpResult::Parts(parts)) };

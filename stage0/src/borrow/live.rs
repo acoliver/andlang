@@ -47,6 +47,14 @@ impl Analyzer<'_> {
             return;
         }
         self.scan_live_block(body, &mut BTreeSet::new());
+        if let Some(span) = self.aggregate_limit.get() {
+            self.error(
+                "E0605",
+                span,
+                "borrow checking exceeded its branch limit for this aggregate".into(),
+                "split the aggregate into smaller expressions using local bindings",
+            );
+        }
     }
 
     fn scan_live_stmt(&mut self, stmt: &Stmt, live: &mut LiveSet) {

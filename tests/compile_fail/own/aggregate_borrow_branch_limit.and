@@ -1,0 +1,34 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0603 at 15:19
+// expect-error: E0605 at 23:20
+// no-other-diagnostics
+fn below_limit(choose: bool, stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    const result = (
+        if choose { if stop { return 7; }; first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        { first = [30, 31]; 0 }
+    )
+    result.0[0]
+}
+
+fn exceeds_limit(choose: bool, stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    const result = (
+        if choose { if stop { return 7; }; first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        if choose { first[..] } else { second[..] },
+        { first = [30, 31]; 0 }
+    )
+    result.0[0]
+}
+fn main() {}
