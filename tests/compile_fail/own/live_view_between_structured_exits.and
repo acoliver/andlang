@@ -1,6 +1,7 @@
 // spec: own.excl, expr.block, expr.if, expr.jump, expr.match, stmt.defer
 // since: v0.07
-// expect-error: E0601 at 14:9
+// expect-error: E0601 at 15:9
+// expect-error: E0601 at 31:9
 // no-other-diagnostics
 fn check(stop: bool) -> usize {
     var text = String.from("hello")
@@ -12,6 +13,26 @@ fn check(stop: bool) -> usize {
             false => (),
         };
         text.push_str("!")
+        {
+            match view.len() {
+                0 => { return 1 },
+                _ => (),
+            }
+        };
+    };
+    2
+}
+
+fn before_first_exit(stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("outer"); }
+    if true {
+        text.push_str("!")
+        match stop {
+            true => { return 0 },
+            false => (),
+        };
         {
             match view.len() {
                 0 => { return 1 },
