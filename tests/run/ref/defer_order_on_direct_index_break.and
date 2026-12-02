@@ -1,0 +1,13 @@
+// spec: expr.block, expr.index, expr.jump, expr.loop, stmt.defer, stmt.ref
+// since: v0.07
+// stdout: operand\niteration\n7\n
+fn main() {
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    const result = loop {
+        defer { println("iteration"); }
+        ref item = items[1][break { println("operand"); 7 }]
+        defer { println("unreachable cleanup"); }
+        break item;
+    }
+    println("{result}")
+}
