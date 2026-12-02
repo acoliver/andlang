@@ -1,0 +1,19 @@
+// spec: expr.block, expr.if, expr.jump, expr.order, stmt.defer, types.tuple
+// since: v0.07
+// stdout: member\nouter\nearly 7 0\nsuffix\nmember\nnext member\nouter\nnormal 1 2\n
+fn check(stop: bool) -> (str, i64, i64) {
+    defer { println("outer"); }
+    ("normal", {
+        defer { println("member"); }
+        if stop { return ("early", 7, 0); };
+        defer { println("suffix"); }
+        1
+    }, { println("next member"); 2 })
+}
+
+fn main() {
+    const early = check(true)
+    println("{early.0} {early.1} {early.2}")
+    const normal = check(false)
+    println("{normal.0} {normal.1} {normal.2}")
+}

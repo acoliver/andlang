@@ -127,6 +127,10 @@ enum ResultPart<'b> {
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
 }
 
+fn parts_have_exits(parts: &[ResultPart<'_>]) -> bool {
+    parts.iter().any(|part| matches!(part, ResultPart::ExitingPrefix(..)))
+}
+
 impl ResultPart<'_> {
     fn cleanup_use(&self, slot: usize) -> Option<LiveUse> {
         match self {
@@ -646,7 +650,7 @@ impl Analyzer<'_> {
 
     fn scan_cleanup_path(&mut self, path: CleanupPath<'_>, live: &mut LiveSet) {
         match path.result {
-            JumpResult::Parts(parts) => {
+            JumpResult::Parts(parts) if !parts_have_exits(&parts) => {
                 self.seed_cleanup_jump(path.jump, live);
                 self.scan_result_and_cleanup(parts, path.scopes.iter().copied(), live);
                 // Propagate entry evidence through unconditional scopes, not cleanup.

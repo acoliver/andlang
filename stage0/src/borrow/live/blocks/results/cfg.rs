@@ -513,7 +513,7 @@ pub(in crate::borrow::live::blocks) fn result_input<'b>(
     match result {
         JumpResult::Conditional { cond, .. } => Some(*cond),
         JumpResult::Match { scrutinee, .. } => Some(*scrutinee),
-        JumpResult::Parts(_) => operand,
+        JumpResult::Parts(parts) => operand.filter(|_| !parts_have_exits(parts)),
         JumpResult::Forwarded(plan) => {
             first_entry_input(plan.prefixes.iter().flat_map(|prefix| prefix.stmts), || forwarded_input(plan))
         }
@@ -570,8 +570,12 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) -> Option<()> {
         let (stmts, terminal) = self.statement_end(body);
+        let exiting_aggregate_tail = matches!(&terminal,
+            StatementEnd::Result { operand: Some(operand), .. } if is_exiting_aggregate(operand)
+        );
         // An aggregate initializer or assignment can need separate paths even without cleanup.
-        if defers(stmts).next().is_none()
+        if !exiting_aggregate_tail
+            && defers(stmts).next().is_none()
             && !stmts.iter().any(|stmt| {
                 (matches!(stmt, Stmt::Assign(..) | Stmt::CompoundAssign(..))
                     || matches!(stmt, Stmt::Let(_, Some(init)) if is_aggregate_constructor(init)))
@@ -590,7 +594,7 @@ impl Analyzer<'_> {
         // Even one exit can bypass defer registration. Only the fallthrough
         // edge should see the cleanup registered after that exit.
         // A structured tail can itself carry a borrow or exit before fallthrough.
-        if exits.is_empty() && !structured_tail {
+        if exits.is_empty() && !structured_tail && !exiting_aggregate_tail {
             return None;
         }
         let mut cfg = Cfg { nodes: Vec::new(), next_capture: self.capture_slots };

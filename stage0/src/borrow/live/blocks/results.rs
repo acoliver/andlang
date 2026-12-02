@@ -131,6 +131,10 @@ fn is_aggregate_constructor(expr: &Expr) -> bool {
     )
 }
 
+fn is_exiting_aggregate(expr: &Expr) -> bool {
+    is_aggregate_constructor(expr) && !normal(expr)
+}
+
 fn input_completes(input: &Expr) -> bool {
     input.ty != Ty::Never && cleanup_jump(input).is_none()
 }
@@ -292,7 +296,9 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) {
         match result {
-            JumpResult::Parts(parts) => self.scan_result_and_cleanup(parts, scopes.iter().copied(), live),
+            JumpResult::Parts(parts) if !parts_have_exits(&parts) => {
+                self.scan_result_and_cleanup(parts, scopes.iter().copied(), live);
+            }
             result => self.scan_result_cfg(result, scopes, &[], live),
         }
     }
@@ -319,6 +325,9 @@ impl Analyzer<'_> {
                 if self.scoped(value.ty) || !normal(value) =>
             {
                 self.match_jump_result(scrutinee, arms, scopes)
+            }
+            Some(value) if is_exiting_aggregate(value) => {
+                self.aggregate_exit_parts(value, scopes).map(JumpResult::Parts)
             }
             _ if operand.is_none_or(normal) => self.cleanup_result(operand).map(JumpResult::Parts),
             _ => None,
