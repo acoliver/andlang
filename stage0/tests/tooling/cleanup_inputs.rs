@@ -9,11 +9,11 @@ fn json_locates_read_after_defer_registration_but_not_after_cleanup() {
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
-    let operand = format!(r#""later_use":{{"path":"{path}","start":358,"end":368,"line":13,"column":9}}"#);
+    let operand = format!(r#""later_use":{{"path":"{path}","start":389,"end":399,"line":14,"column":9}}"#);
     assert!(lines[0].contains(&operand), "{text}");
-    assert!(!lines[1].contains(r#""later_use""#), "{text}");
+    assert!(lines[1..].iter().all(|line| !line.contains(r#""later_use""#)), "{text}");
 }
 
 #[test]
