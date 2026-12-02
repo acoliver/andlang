@@ -910,6 +910,7 @@ impl Analyzer<'_> {
         let local_name = |id: LocalId| Cow::Owned(format!("`{}`", self.f.locals[id].name));
         match use_ {
             LiveUse::Local(id) => self.alias_storage[id]
+                .or(self.alias_box_owner[id])
                 .map_or_else(
                     || self.borrows_owner(self.alias_borrow_source[id].unwrap_or(id), owner),
                     |root| root == owner,

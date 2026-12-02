@@ -48,6 +48,7 @@ pub fn check(p: &Program) -> Diagnostics {
             origins: vec![Origins::new(); f.locals.len()],
             alias: vec![false; f.locals.len()],
             alias_storage: vec![None; f.locals.len()],
+            alias_box_owner: vec![None; f.locals.len()],
             alias_borrow_source: vec![None; f.locals.len()],
             depth: vec![0; f.locals.len()],
             report: false,
@@ -94,6 +95,8 @@ struct Analyzer<'a> {
     alias: Vec<bool>,
     /// Definite storage roots of explicit aliases formed without indirection.
     alias_storage: Vec<Option<LocalId>>,
+    /// Owning box roots for aliases whose addresses are not inline storage.
+    alias_box_owner: Vec<Option<LocalId>>,
     /// Stable reference or slice backing an explicit alias reached through indirection.
     alias_borrow_source: Vec<Option<LocalId>>,
     /// Block nesting depth of each local's declaration.
@@ -353,6 +356,7 @@ impl Analyzer<'_> {
                         Some(root)
                     }
                 });
+                self.alias_box_owner[*id] = self.box_address_owner(p);
                 self.alias_borrow_source[*id] = self
                     .alias_initializer_source(p)
                     .filter(|_| !p.path.is_empty())
@@ -600,6 +604,16 @@ impl Analyzer<'_> {
 
     fn inline_alias_root(&self, p: &Place) -> Option<LocalId> {
         self.storage_root(p, false).filter(|&id| self.alias[id])
+    }
+
+    fn box_address_owner(&self, place: &Place) -> Option<LocalId> {
+        if !place.path.iter().any(|proj| matches!(proj, Proj::Deref)) {
+            return None;
+        }
+        // Storage-root tracking permits Box dereferences after inline projections.
+        // The whole-owner check excludes the separate root-reference case.
+        let owner = self.storage_root(place, true)?;
+        self.whole_owner(&Place::local(owner))
     }
 
     // Fields and fixed-array elements stay inside the root storage.

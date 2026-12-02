@@ -168,7 +168,10 @@ impl Analyzer<'_> {
     }
 
     fn projected_mut_address<'b>(&self, place: &Place, span: Span) -> Option<Member<'b>> {
-        if let Some(alias) = self.definite_alias(place) {
+        if let Some(alias) = self
+            .definite_alias(place)
+            .or_else(|| self.inline_alias_root(place).filter(|&id| self.alias_box_owner[id].is_some()))
+        {
             return Some(Member::RefAddress(alias));
         }
         if let Some(owner) = self.box_address_owner(place) {
@@ -179,16 +182,6 @@ impl Analyzer<'_> {
             return None;
         }
         self.stable_ref_projection(place).map(Member::RefAddress)
-    }
-
-    fn box_address_owner(&self, place: &Place) -> Option<LocalId> {
-        if !place.path.iter().any(|proj| matches!(proj, Proj::Deref)) {
-            return None;
-        }
-        // Storage-root tracking permits Box dereferences after inline projections.
-        // The whole-owner check excludes the separate root-reference case.
-        let owner = self.storage_root(place, true)?;
-        self.whole_owner(&Place::local(owner))
     }
 
     fn call_callee<'b>(&self, callee: &'b Expr) -> Option<Member<'b>> {
