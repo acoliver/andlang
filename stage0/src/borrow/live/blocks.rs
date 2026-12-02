@@ -697,7 +697,14 @@ impl Analyzer<'_> {
         self.capture_slots += result.len();
         // The complete result is live during cleanup. Each fresh borrow
         // stops contributing when we cross its own capture in the operand.
-        live.extend(result.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)));
+        for (i, part) in result.iter().enumerate() {
+            if let ResultPart::Captured { place, owner, .. } = part {
+                if self.owned_storage_root(place) == Some(*owner) {
+                    self.owned_capture_places.insert(slot + i, place.as_ref().clone());
+                }
+            }
+            live.extend(part.cleanup_use(slot + i));
+        }
         for (block, successor) in cleanup_steps(scopes) {
             if self.reported {
                 break;
@@ -710,6 +717,7 @@ impl Analyzer<'_> {
             }
             self.scan_result_part(part, slot + i, live);
         }
+        self.owned_capture_places.split_off(&slot);
         self.capture_slots = slot;
     }
 

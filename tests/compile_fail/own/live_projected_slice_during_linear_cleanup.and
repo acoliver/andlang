@@ -1,0 +1,14 @@
+// spec: own.excl, items.struct, expr.block, expr.index, stmt.assign, stmt.defer, types.array, types.slice
+// since: v0.07
+// expect-error: E0603 at 9:29
+// no-other-diagnostics
+struct Data { left: [i64; 2], right: [i64; 2] }
+fn check() -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const view = {
+        defer { data.left = [30, 31]; }
+        data.left[..]
+    }
+    view[0]
+}
+fn main() {}

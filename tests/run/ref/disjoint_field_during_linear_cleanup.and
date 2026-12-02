@@ -1,0 +1,12 @@
+// spec: own.excl, items.struct, expr.block, expr.index, stmt.assign, stmt.defer, types.array, types.slice
+// since: v0.07
+// stdout: 10 30\n
+struct Data { left: [i64; 2], right: [i64; 2] }
+fn main() {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const view = {
+        defer { data.right = [30, 31]; }
+        data.left[..]
+    }
+    println("{view[0]} {data.right[0]}")
+}
