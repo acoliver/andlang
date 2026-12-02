@@ -533,7 +533,15 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) -> Option<()> {
         let (stmts, terminal) = self.statement_end(body);
-        defers(stmts).next()?;
+        // Exiting assignments need separate store and exit paths even without cleanup.
+        if defers(stmts).next().is_none()
+            && !stmts.iter().any(|stmt| {
+                matches!(stmt, Stmt::Assign(..) | Stmt::CompoundAssign(..))
+                    && !falls_through(std::slice::from_ref(stmt), None)
+            })
+        {
+            return None;
+        }
         let exits = self.statement_exits(stmts, &[])?;
         let structured_tail = matches!(
             &terminal,
