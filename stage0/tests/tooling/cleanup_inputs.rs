@@ -479,3 +479,20 @@ fn json_identifies_deferred_view_after_referenced_member_return() {
         "{text}"
     );
 }
+
+#[test]
+fn json_distinguishes_deferred_and_destination_views_on_aggregate_jump() {
+    let path = "tests/compile_fail/own/live_deferred_and_destination_views_on_aggregate_jump.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for (line, binding) in lines.iter().zip(["for_cleanup", "at_outer_head"]) {
+        assert!(line.contains(r#""code":"E0603""#), "{line}");
+        let borrow = format!(
+            r#""operation":"assign","owner":"data","live_borrow":"`{binding}`","binding":"{binding}""#
+        );
+        assert!(line.contains(&borrow), "{line}");
+    }
+}
