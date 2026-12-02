@@ -94,7 +94,11 @@ graph for backward borrow liveness. This includes match arm selection,
 guards, nested conditionals, borrowed sequences, and forwarded results.
 Blocks with supported exits through `if`, `match`, or nested block
 statements also use the graph when an early exit can bypass later defer
-registrations. Each jump uses the scopes and registrations active at its
+registrations. The same planner handles reference-binding statements when
+it can lower each exiting index. Indices are evaluated left to right, and
+the reference is bound only after all indices complete normally. An exit
+skips the remaining indices, the binding, and any later registrations.
+Each jump uses the scopes and registrations active at its
 source; normal completion of a discarded statement runs only its local
 defers and keeps enclosing defers pending. Straight-line result evaluation
 and cleanup still use the direct transfer without building a graph.
