@@ -1,0 +1,33 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// stdout: separator 1\nouter 1\nseparator 2\nouter 2\ndone changed\nseparator 1\nbody a\nbody b\nlate a,b\nouter 1\ndone a,b\n
+
+fn check(redirect: bool) {
+    var step: i64 = 0
+    var text = String.from("a,b")
+    const saved = text.as_str()
+    outer: loop {
+        step += 1;
+        const iteration = step
+        defer { println("outer {iteration}"); }
+        for c in text.split({
+            defer { println("separator {iteration}"); }
+            if redirect && iteration == 1 { continue outer; };
+            if redirect && iteration == 2 {
+                text = String.from("changed");
+                break outer;
+            };
+            ","
+        }) {
+            println("body {c}")
+        }
+        defer { println("late {saved}"); }
+        break;
+    }
+    println("done {text}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}

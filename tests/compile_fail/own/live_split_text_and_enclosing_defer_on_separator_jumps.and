@@ -1,0 +1,56 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// expect-error: E0603 at 18:24
+// expect-error: E0603 at 44:24
+// no-other-diagnostics
+fn prepared_text(redirect: bool) {
+    var step: i64 = 0
+    var text = String.from("a,b")
+    const saved = text.as_str()
+    outer: loop {
+        step += 1;
+        const iteration = step
+        defer { println("outer {iteration}"); }
+        for c in text.split({
+            defer { println("separator {iteration}"); }
+            if redirect && iteration == 1 { continue outer; };
+            if redirect && iteration == 2 {
+                text = String.from("changed");
+                println("stays in separator");
+            };
+            ","
+        }) {
+            println("body {c}")
+        }
+        defer { println("late {saved}"); }
+        break;
+    }
+    println("done {text}")
+}
+
+fn registered_defer(redirect: bool) {
+    var step: i64 = 0
+    var text = String.from("a,b")
+    const saved = text.as_str()
+    outer: loop {
+        step += 1;
+        const iteration = step
+        defer { println("outer {iteration}"); }
+        defer { println("registered {saved}"); }
+        for c in text.split({
+            defer { println("separator {iteration}"); }
+            if redirect && iteration == 1 { continue outer; };
+            if redirect && iteration == 2 {
+                text = String.from("changed");
+                break outer;
+            };
+            ","
+        }) {
+            println("body {c}")
+        }
+        break;
+    }
+    println("done {text}")
+}
+
+fn main() {}
