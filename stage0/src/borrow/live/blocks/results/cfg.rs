@@ -600,6 +600,19 @@ impl Analyzer<'_> {
         self.scan_cfg(cfg, entry, live);
     }
 
+    pub(in crate::borrow::live) fn scan_fallthrough_aggregate(
+        &mut self,
+        value: &Expr,
+        live: &mut LiveSet,
+    ) -> Option<()> {
+        if !is_aggregate_constructor(value) || !self.scoped(value.ty) || !normal(value) {
+            return None;
+        }
+        let result = self.split_aggregate_result(value, &[])?;
+        self.scan_result_cfg(result, &[], &[], live);
+        Some(())
+    }
+
     pub(in crate::borrow::live) fn scan_fallthrough_view_store(
         &mut self,
         stmt: &Stmt,

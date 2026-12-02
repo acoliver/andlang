@@ -1,0 +1,22 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: first\nnext\n11\nsecond\nnext\n21\n
+fn check(choose: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    const pair = (if choose {
+        defer { println("first"); }
+        second = [40, 41];
+        first[..]
+    } else {
+        defer { println("second"); }
+        first = [30, 31];
+        second[..]
+    }, { println("next"); 1 })
+    pair.0[0] + pair.1
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}
