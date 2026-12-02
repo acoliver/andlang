@@ -1,0 +1,30 @@
+// spec: own.excl, expr.block, expr.call, expr.index, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.array, types.string, types.tuple
+// since: v0.07
+// expect-error: E0601 at 21:25
+// no-other-diagnostics
+fn main() {
+    var text = String.from("hello")
+    var head = String.from("head")
+    const head_view = head.as_str()
+    var step: i64 = 0
+    var slots = [0]
+    const result = outer: loop {
+        println(head_view)
+        step += 1;
+        defer { println("outer {text}"); }
+        slots[{
+            const cleanup_view = text.as_str()
+            defer { println("index {cleanup_view}"); }
+            loop {
+                const unused = break outer (text.as_str(), match step {
+                    1 => {
+                        text.push_str("!");
+                        continue outer;
+                    },
+                    _ => 2,
+                });
+            }
+        }] = 1;
+    }
+    println("{result.0} {result.1}")
+}
