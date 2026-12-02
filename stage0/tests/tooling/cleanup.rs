@@ -3,6 +3,19 @@
 use super::cli;
 
 #[test]
+fn json_locates_conflicting_member_of_borrowed_branch_aggregate() {
+    let path = "tests/compile_fail/own/live_defer_borrowed_aggregate_after_branch_match.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    assert!(text.contains(r#""live_borrow":"the outgoing result""#), "{text}");
+    let creation = format!(r#""creation":{{"path":"{path}","start":485,"end":498,"line":14,"column":31}}"#);
+    assert!(text.contains(&creation), "{text}");
+}
+
+#[test]
 fn json_reports_borrowed_branch_tail_live_during_cleanup() {
     let path = "tests/compile_fail/own/live_defer_borrowed_tail_after_branch_match.and";
     let out = cli(&["check", "--format=json", path]);
