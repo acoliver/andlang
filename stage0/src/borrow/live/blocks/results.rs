@@ -127,7 +127,11 @@ fn retained_store_arm<'b>(
 fn is_aggregate_constructor(expr: &Expr) -> bool {
     matches!(
         expr.kind,
-        ExprKind::Tuple(_) | ExprKind::Array(_) | ExprKind::Struct(..) | ExprKind::Variant(..)
+        ExprKind::Tuple(_)
+            | ExprKind::Array(_)
+            | ExprKind::Struct(..)
+            | ExprKind::Variant(..)
+            | ExprKind::Repeat(_, 1..)
     )
 }
 
@@ -162,15 +166,8 @@ impl Analyzer<'_> {
     ) -> Option<()> {
         if active.is_some()
             && !normal(value)
-            && !matches!(
-                value.kind,
-                ExprKind::Block(_)
-                    | ExprKind::Tuple(_)
-                    | ExprKind::Array(_)
-                    | ExprKind::Struct(..)
-                    | ExprKind::Variant(..)
-                    | ExprKind::Repeat(_, 1..)
-            )
+            && !matches!(value.kind, ExprKind::Block(_))
+            && !is_aggregate_constructor(value)
         {
             return None;
         }
