@@ -1,0 +1,21 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// stdout: operand 1\ninner 1\nouter 1\noperand 2\ninner 2\nvalue 7\nouter 2\n
+
+fn main() {
+    var step: i64 = 0
+    outer: loop {
+        step += 1;
+        defer { println("outer {step}"); }
+        const value = loop {
+            defer { println("inner {step}"); }
+            break {
+                defer { println("operand {step}"); }
+                if step == 1 { continue outer; };
+                7
+            };
+        }
+        println("value {value}")
+        break;
+    }
+}
