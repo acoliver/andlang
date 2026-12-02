@@ -322,6 +322,13 @@ impl Analyzer<'_> {
         loop {
             let remaining = rest.clone();
             let Some(member) = rest.next() else { return Some(JumpResult::Parts(parts)) };
+            if let Member::Expr(Expr { kind: ExprKind::Block(block), .. }) = *member {
+                if let Some(jump) = self.jump_arm(block, &scopes) {
+                    // The jump uses its destination's loans, not the unfinished aggregate.
+                    parts.push(ResultPart::Discard(Box::new(JumpResult::Exit(Box::new(jump)))));
+                    return Some(JumpResult::Parts(parts));
+                }
+            }
             let len = parts.len();
             if self.collect_member(member, &mut parts, &mut scopes).is_none() {
                 parts.truncate(len);
