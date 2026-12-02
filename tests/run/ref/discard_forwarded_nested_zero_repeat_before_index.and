@@ -1,0 +1,20 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: operand\nrhs\nindex\n20 0 30\n
+fn main() {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var views = [(second[..], [second[..]; 0]); 2]
+    views[{
+        println("index")
+        first = [30, 31];
+        1
+    }] = {
+        defer { println("rhs"); }
+        (second[..], [if true {
+            defer { println("operand"); }
+            first[..]
+        } else { second[..] }; 0])
+    }
+    println("{views[1].0[0]} {views[1].1.len()} {first[0]}")
+}
