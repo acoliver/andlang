@@ -1,6 +1,7 @@
 // spec: own.excl, expr.block, expr.if, expr.jump, stmt.defer
 // since: v0.07
-// expect-error: E0601 at 10:5
+// expect-error: E0601 at 11:5
+// expect-error: E0601 at 23:5
 // no-other-diagnostics
 fn check(choose: bool) -> usize {
     var text = String.from("hello")
@@ -8,7 +9,22 @@ fn check(choose: bool) -> usize {
     defer { println("cleanup"); }
     if choose { return 0 };
     text.push_str("!")
-    { return view.len(); };
+    {
+        defer { println("inner"); }
+        { var scratch: i64; return view.len(); };
+    };
+}
+
+fn with_entry_input(choose: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("cleanup"); }
+    if choose { return 0 };
+    text.push_str("!")
+    {
+        println("before operand")
+        return view.len();
+    };
 }
 
 fn main() {}
