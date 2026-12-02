@@ -9,11 +9,14 @@ fn json_cites_first_index_before_a_possible_exit_but_not_a_later_read() {
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
-    let index = format!(r#""later_use":{{"path":"{path}","start":423,"end":437,"line":12,"column":22}}"#);
+    let index = format!(r#""later_use":{{"path":"{path}","start":454,"end":468,"line":13,"column":22}}"#);
     assert!(lines[0].contains(&index), "{text}");
     assert!(!lines[1].contains(r#""later_use""#), "{text}");
+    let condition =
+        format!(r#""later_use":{{"path":"{path}","start":1104,"end":1119,"line":39,"column":25}}"#);
+    assert!(lines[2].contains(&condition), "{text}");
 }
 
 #[test]

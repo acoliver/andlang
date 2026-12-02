@@ -1,7 +1,8 @@
 // spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.defer, stmt.ref
 // since: v0.07
-// expect-error: E0601 at 11:5
-// expect-error: E0601 at 24:5
+// expect-error: E0601 at 12:5
+// expect-error: E0601 at 25:5
+// expect-error: E0601 at 38:5
 // no-other-diagnostics
 fn first_index(stop: bool) -> usize {
     var text = String.from("hello")
@@ -26,6 +27,16 @@ fn second_index(stop: bool) -> usize {
         if stop { return 0; };
         view.len() % 2
     }]
+    return item;
+}
+
+fn first_index_condition() -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    defer { println("cleanup"); }
+    text.push_str("!")
+    ref item = items[if view.is_empty() { return 0; } else { 1 }][1]
     return item;
 }
 
