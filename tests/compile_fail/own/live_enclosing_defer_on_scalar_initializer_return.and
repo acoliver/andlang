@@ -1,0 +1,18 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 11:21
+// no-other-diagnostics
+fn check(stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    return {
+        const length = if stop {
+            defer { text.push_str("!"); }
+            return 7;
+        } else { 21 }
+        length
+    };
+}
+
+fn main() {}

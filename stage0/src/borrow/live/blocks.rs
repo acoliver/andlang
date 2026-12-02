@@ -99,6 +99,7 @@ struct StatementExit<'b> {
 enum StatementExitKind<'b> {
     Conditional(Box<ConditionalStatement<'b>>),
     Structured(Box<JumpResult<'b>>),
+    Initialize(LocalId, Box<JumpResult<'b>>),
     Reference(Box<results::ReferenceExit<'b>>),
 }
 
@@ -326,6 +327,9 @@ impl Analyzer<'_> {
                 let prefix = &stmts[..index];
                 exits.push(match stmt {
                     Stmt::Expr(test) => self.nonterminal_statement_exit(prefix, test, inherited)?,
+                    Stmt::Let(id, Some(init)) => {
+                        self.initializer_statement_exit(prefix, *id, init, inherited)?
+                    }
                     Stmt::LetRef(id, place) => {
                         self.reference_statement_exit(prefix, *id, place, inherited)?
                     }

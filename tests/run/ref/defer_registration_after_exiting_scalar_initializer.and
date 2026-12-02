@@ -1,0 +1,24 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, stmt.defer
+// since: v0.07
+// stdout: initializer hello!\nouter\n7\nlater hello\nouter\n21\n
+fn check(stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("outer"); }
+    return {
+        const length = if stop {
+            defer {
+                text.push_str("!");
+                println("initializer {text}");
+            }
+            return 7;
+        } else { 21 }
+        defer { println("later {view}"); }
+        length
+    };
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

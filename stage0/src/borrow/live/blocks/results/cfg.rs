@@ -11,6 +11,7 @@ enum Op<'b> {
     Block(&'b Block),
     Cleanup(&'b Block, Option<&'b Block>),
     Bind(&'b crate::ir::Pat),
+    Initialize(LocalId),
     BindReference(LocalId, &'b Place),
     Statements(&'b [Stmt], Option<&'b Expr>),
     Destination(CleanupJump),
@@ -62,6 +63,10 @@ impl<'b> Cfg<'b> {
             // The planner has already attached enclosing scopes to the jump
             // arms. Fallthrough only cleans up the statement's local scopes.
             StatementExitKind::Structured(plan) => self.lower_result(*plan, &[], next),
+            StatementExitKind::Initialize(id, plan) => {
+                let bind = self.node(Op::Initialize(id), [next]);
+                self.lower_result(*plan, &[], bind)
+            }
             StatementExitKind::Reference(plan) => {
                 let mut entry = self.node(Op::BindReference(plan.id, plan.place), [next]);
                 for (index, result) in plan.indices.into_iter().rev() {
@@ -486,6 +491,9 @@ impl Analyzer<'_> {
             Op::Block(block) => self.scan_live_block(block, live),
             Op::Cleanup(block, successor) => self.scan_cleanup_block(block, successor, live),
             Op::Bind(pat) => kill_pattern_bindings(pat, live),
+            Op::Initialize(id) => {
+                live.remove(&LiveUse::Local(id));
+            }
             Op::BindReference(id, place) => self.bind_live_reference(id, place, live),
             Op::Statements(stmts, operand) => self.scan_statements(stmts, true, operand, live),
             Op::Destination(jump) => self.seed_cleanup_jump(jump, live),

@@ -70,6 +70,26 @@ impl Analyzer<'_> {
         }
     }
 
+    pub(super) fn initializer_statement_exit<'b>(
+        &self,
+        prefix: &'b [Stmt],
+        id: LocalId,
+        init: &'b Expr,
+        inherited: &[&'b [Stmt]],
+    ) -> Option<StatementExit<'b>> {
+        // Scoped results need a separate transfer from the result capture to the new local.
+        if self.scoped(init.ty) {
+            return None;
+        }
+        let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
+        let plan = self.structured_statement_result(init, &scopes)?;
+        Some(StatementExit {
+            index: prefix.len(),
+            input: result_input(&plan, None),
+            kind: StatementExitKind::Initialize(id, Box::new(plan)),
+        })
+    }
+
     pub(super) fn reference_statement_exit<'b>(
         &self,
         prefix: &'b [Stmt],
