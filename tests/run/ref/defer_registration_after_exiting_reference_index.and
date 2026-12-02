@@ -1,27 +1,37 @@
 // spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.defer, stmt.ref
 // since: v0.07
-// stdout: index hello!\n7\noperand hello\n21\n
-fn check(stop: bool) -> usize {
+// stdout: first hello!\n7\nsecond hello!\n8\noperand hello\n21\n
+fn check(stop: i32) -> usize {
     var text = String.from("hello")
     const view = text.as_str()
     var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
     return {
         ref item = items[{
-            if stop {
+            if stop == 1 {
                 defer {
                     text.push_str("!");
-                    println("index {text}");
+                    println("first {text}");
                 }
                 return 7;
             };
             1
-        }][1]
+        }][{
+            if stop == 2 {
+                defer {
+                    text.push_str("!");
+                    println("second {text}");
+                }
+                return 8;
+            };
+            1
+        }]
         defer { println("operand {view}"); }
         item
     };
 }
 
 fn main() {
-    println("{check(true)}")
-    println("{check(false)}")
+    println("{check(1)}")
+    println("{check(2)}")
+    println("{check(0)}")
 }
