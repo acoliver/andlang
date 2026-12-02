@@ -250,6 +250,11 @@ impl Analyzer<'_> {
         if let Some(jump) = self.match_terminal_jump(body, scopes) {
             return Some(JumpResult::Exit(Box::new(jump)));
         }
+        if let ExprKind::Block(block) = &body.kind {
+            if !self.scoped(body.ty) && !normal(body) {
+                return self.forwarded_result_plan(block, scopes, false).map(JumpResult::Forwarded);
+            }
+        }
         self.jump_result(Some(body), scopes)
     }
 

@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_deferred_read_after_forwarded_match_without_active_defer() {
+    let path = "tests/compile_fail/own/live_defer_after_forwarded_match_without_active_defer.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":428,"end":441,"line":17,"column":13}}"#);
+    assert!(text.contains(&later_use), "{text}");
+}
+
+#[test]
 fn json_locates_deferred_read_after_direct_match_guard() {
     let path = "tests/compile_fail/own/live_defer_after_direct_match_guard.and";
     let out = cli(&["check", "--format=json", path]);

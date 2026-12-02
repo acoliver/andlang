@@ -1,0 +1,28 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: early hello!\nhello\nhello!\n
+fn check(choose: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    match true {
+        true => {
+            match choose {
+                true => (),
+                false => {
+                    text.push_str("!")
+                    println("early {text}")
+                    return
+                },
+            }
+        },
+        _ => (),
+    };
+    defer { println(text); }
+    defer { text.push_str("!"); }
+    defer { println(view); }
+}
+
+fn main() {
+    check(false)
+    check(true)
+}
