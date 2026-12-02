@@ -137,12 +137,13 @@ impl Analyzer<'_> {
                 {
                     members.push(Member::AddressArg(arg));
                 }
-                // Inline fields, unlike indices or dereferences, need no
-                // separate address evaluation before invocation.
                 CallArg::Mut(place, _)
-                    if place.path.iter().all(|proj| matches!(proj, Proj::Field(_)))
-                        && matches!(place.root, Root::Local(id) if !self.alias[id]) =>
+                    if self.storage_root(place, false).is_some_and(|id| !self.alias[id])
+                        && place_indices(place).all(normal) =>
                 {
+                    // Evaluate indices in argument order, but check the
+                    // exclusive use only at invocation.
+                    members.extend(place_indices(place).map(Member::Expr));
                     invokes_mutably = true;
                 }
                 _ => return None,
