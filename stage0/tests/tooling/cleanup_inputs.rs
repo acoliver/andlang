@@ -3,6 +3,21 @@
 use super::cli;
 
 #[test]
+fn json_identifies_named_aggregate_retained_through_assignment_index() {
+    let path = "tests/compile_fail/own/live_named_aggregate_rhs_through_assignment_index.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0603""#), "{text}");
+    assert!(text
+        .contains(r#""operation":"assign","owner":"data","live_borrow":"`captured`","binding":"captured""#));
+    let binding =
+        format!(r#""binding_decl":{{"path":"{path}","start":546,"end":554,"line":14,"column":15}}"#);
+    assert!(text.contains(&binding), "{text}");
+}
+
+#[test]
 fn json_cites_forwarded_view_needed_for_cleanup_before_index_return() {
     let path = "tests/compile_fail/own/live_forwarded_match_view_before_index_return.and";
     let out = cli(&["check", "--format=json", path]);
