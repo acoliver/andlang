@@ -449,9 +449,11 @@ impl Analyzer<'_> {
             }
             let Some(plan) = self.mixed_plan(block, &scopes) else {
                 // Prefer the mixed plan where available. A wrapped match can
-                // still forward its result when the mixed planner cannot lower it.
+                // bypass later defer registration even without active cleanup.
                 if exit.returns_arm && !scoped && matches!(tail.map(|e| &e.kind), Some(ExprKind::Block(_))) {
-                    return self.forwarded_result(block, &scopes).map(CleanupArm::ForwardedResult);
+                    return self
+                        .forwarded_result_plan(block, &scopes, false)
+                        .map(CleanupArm::ForwardedResult);
                 }
                 return None;
             };
