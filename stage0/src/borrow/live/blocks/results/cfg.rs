@@ -91,14 +91,17 @@ impl<'b> Cfg<'b> {
     }
 
     fn scoped_statement_exit(&mut self, stmts: &'b [Stmt], exit: StatementExit<'b>, next: Node) -> Node {
-        let prefix = &stmts[..exit.index];
-        if defers(prefix).next().is_none() {
-            return self.statement_exit(exit, next);
+        self.with_registered(&stmts[..exit.index], |cfg| cfg.statement_exit(exit, next))
+    }
+
+    fn with_registered<T>(&mut self, stmts: &'b [Stmt], lower: impl FnOnce(&mut Self) -> T) -> T {
+        if defers(stmts).next().is_none() {
+            return lower(self);
         }
-        self.registered.push(prefix);
-        let entry = self.statement_exit(exit, next);
+        self.registered.push(stmts);
+        let result = lower(self);
         self.registered.pop();
-        entry
+        result
     }
 
     fn statement_exit(&mut self, exit: StatementExit<'b>, next: Node) -> Node {
@@ -740,7 +743,8 @@ impl Analyzer<'_> {
         }
         let mut cfg = Cfg { nodes: Vec::new(), registered: Vec::new(), next_capture: self.capture_slots };
         let dest = cfg.node(Op::Continuation, []);
-        let (terminal, operand) = self.lower_statement_end(&mut cfg, terminal, stmts, dest)?;
+        let (terminal, operand) =
+            cfg.with_registered(stmts, |cfg| self.lower_statement_end(cfg, terminal, stmts, dest))?;
         let entry = cfg.prefix_with_tail(stmts, exits, terminal, operand);
         self.scan_cfg(cfg, entry, live);
         Some(())
@@ -756,7 +760,7 @@ impl Analyzer<'_> {
         Some(match terminal {
             StatementEnd::Conditional(exit) => {
                 let input = exit.input;
-                (cfg.scoped_statement_exit(stmts, exit, dest), input)
+                (cfg.statement_exit(exit, dest), input)
             }
             StatementEnd::BorrowedTail(tail) => {
                 let result = self.borrowed_tail(stmts, tail)?;
