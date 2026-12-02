@@ -1,6 +1,7 @@
 // spec: own.excl, expr.block, expr.if, expr.match, expr.jump, stmt.defer
 // since: v0.07
-// expect-error: E0601 at 12:9
+// expect-error: E0601 at 13:9
+// expect-error: E0601 at 31:9
 // no-other-diagnostics
 fn check(outer: bool, early: bool) -> usize {
     var text = String.from("hello")
@@ -19,4 +20,24 @@ fn check(outer: bool, early: bool) -> usize {
     }
     2
 }
+
+fn before_evaluated_wrapper(outer: bool, early: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("cleanup"); }
+    if outer {
+        if early { return 0; };
+        println("checking")
+        text.push_str("!")
+        {
+            println("before match")
+            match view.len() {
+                0 => { return 1; },
+                _ => (),
+            }
+        }
+    }
+    2
+}
+
 fn main() {}
