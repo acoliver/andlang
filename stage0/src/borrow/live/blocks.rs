@@ -325,6 +325,9 @@ impl Analyzer<'_> {
                         self.structured_statement_exit(prefix, test, Some(scrutinee), inherited)?
                     }
                     ExprKind::Block(_) => self.structured_statement_exit(prefix, test, None, inherited)?,
+                    ExprKind::If(cond, ..) => self
+                        .statement_exit(prefix, index, test, false, inherited)
+                        .or_else(|| self.structured_statement_exit(prefix, test, Some(cond), inherited))?,
                     _ => self.statement_exit(prefix, index, test, false, inherited)?,
                 };
                 exits.push(exit);
