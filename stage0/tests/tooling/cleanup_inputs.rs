@@ -465,3 +465,17 @@ fn json_identifies_deferred_borrow_after_member_return_discards_tuple() {
         "{text}"
     );
 }
+
+#[test]
+fn json_identifies_deferred_view_after_referenced_member_return() {
+    let path = "tests/compile_fail/own/live_deferred_view_on_referenced_member_return.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0603""#), "{text}");
+    assert!(
+        text.contains(r#""operation":"assign","owner":"data","live_borrow":"`saved`","binding":"saved""#),
+        "{text}"
+    );
+}

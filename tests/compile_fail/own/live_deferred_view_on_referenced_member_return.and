@@ -1,0 +1,34 @@
+// spec: own.excl, own.ref, items.struct, expr.block, expr.call, expr.if, expr.index, expr.interp, expr.jump, expr.order, stmt.assign, stmt.defer, types.string, types.array, types.tuple
+// since: v0.07
+// expect-error: E0603 at 22:25
+// no-other-diagnostics
+struct Data { text: String, other: String }
+
+fn check(choose: bool, stop: bool) -> String {
+    var data = Data { text: String.from("hello"), other: String.from("there") }
+    const source: ref Data = data
+    var views: [(str, str); 2] = [("", ""); 2]
+    const saved = data.text.as_str()
+    defer { println(saved); }
+    views[{ println("index"); 1 }] = (if choose {
+        defer { println("text"); }
+        source.text.as_str()[1..][1..]
+    } else {
+        defer { println("fallback"); }
+        "fallback"
+    }, {
+        defer { println("member"); }
+        if stop {
+            data.text = String.from("changed");
+            return data.text.clone();
+        };
+        "tail"
+    })
+    String.from(views[1].0)
+}
+
+fn main() {
+    println("{check(true, true)}")
+    println("{check(true, false)}")
+    println("{check(false, false)}")
+}
