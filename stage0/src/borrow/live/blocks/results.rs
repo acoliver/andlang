@@ -37,6 +37,12 @@ enum AssignmentValue<'b> {
     Result(JumpResult<'b>),
     Match(&'b Expr, Vec<AssignmentMatchArm<'b>>),
     Branch(Box<AssignmentStoreBranch<'b>>),
+    Forwarded {
+        scopes: Vec<&'b [Stmt]>,
+        prefixes: Vec<SequencePrefix<'b>>,
+        input: Option<&'b Expr>,
+        result: Box<AssignmentExit<'b>>,
+    },
     Retained(Vec<ResultPart<'b>>, CapturePrefix<'b>),
 }
 
@@ -373,6 +379,9 @@ impl Analyzer<'_> {
                     reaches_store: false,
                 }));
             }
+            JumpResult::Forwarded(plan) if matches!(*plan.result, JumpResult::Match { .. }) => {
+                return self.retained_forwarded_assignment(plan, place, span, scopes);
+            }
             JumpResult::Conditional { cond, arms, .. } if producing_arms([&arms[0], &arms[1]]) => {
                 (cond, Vec::new(), Vec::new(), *arms)
             }
@@ -411,6 +420,30 @@ impl Analyzer<'_> {
             place,
             span,
             value: AssignmentValue::Branch(branch),
+            indices: Vec::new(),
+            reaches_store: false,
+        }))
+    }
+
+    fn retained_forwarded_assignment<'b>(
+        &self,
+        plan: ForwardedResult<'b>,
+        place: &'b Place,
+        span: Span,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<AssignmentMatchTransfer<'b>> {
+        let input = result_input(&plan.result, plan.tail);
+        let ForwardedResult { scopes: active, prefixes, result, .. } = plan;
+        let AssignmentMatchTransfer::Store(result) =
+            self.retained_assignment_transfer(*result, place, span, scopes)?
+        else {
+            return None;
+        };
+        let local = active[active.len() - prefixes.len()..].to_vec();
+        Some(AssignmentMatchTransfer::Store(AssignmentExit {
+            place,
+            span,
+            value: AssignmentValue::Forwarded { scopes: local, prefixes, input, result: Box::new(result) },
             indices: Vec::new(),
             reaches_store: false,
         }))

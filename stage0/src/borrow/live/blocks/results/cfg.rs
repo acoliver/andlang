@@ -72,7 +72,7 @@ impl<'b> Cfg<'b> {
                 let bind = self.node(Op::Initialize(id), [next]);
                 self.lower_result(*plan, &[], bind)
             }
-            StatementExitKind::Assign(plan) => self.assignment(*plan, next),
+            StatementExitKind::Assign(plan) => self.assignment(*plan, next, &[]),
             StatementExitKind::Reference(plan) => {
                 let bind = self.node(Op::BindReference(plan.id, plan.place), [next]);
                 self.index_inputs(plan.indices, bind)
@@ -80,11 +80,16 @@ impl<'b> Cfg<'b> {
         }
     }
 
-    fn assignment(&mut self, plan: AssignmentExit<'b>, next: Node) -> Node {
+    fn assignment(&mut self, plan: AssignmentExit<'b>, next: Node, scopes: &[&'b [Stmt]]) -> Node {
         match plan.value {
-            AssignmentValue::Match(scrutinee, arms) => self.match_assignment(scrutinee, arms, next),
-            AssignmentValue::Branch(branch) => self.assignment_store_branch(*branch, next),
-            _ => self.single_assignment(plan, next),
+            AssignmentValue::Match(scrutinee, arms) => self.match_assignment(scrutinee, arms, next, scopes),
+            AssignmentValue::Branch(branch) => self.assignment_store_branch(*branch, next, scopes),
+            AssignmentValue::Forwarded { scopes: local, prefixes, input, result } => {
+                let scopes: Vec<_> = scopes.iter().copied().chain(local).collect();
+                let entry = self.assignment(*result, next, &scopes);
+                self.forwarded_prefixes(prefixes, entry, input)
+            }
+            _ => self.single_assignment(plan, next, scopes),
         }
     }
 
@@ -93,12 +98,13 @@ impl<'b> Cfg<'b> {
         scrutinee: &'b Expr,
         arms: Vec<AssignmentMatchArm<'b>>,
         dest: Node,
+        scopes: &[&'b [Stmt]],
     ) -> Node {
         let mut later = self.node(Op::Join, []);
         for AssignmentMatchArm { arm, guard_plan, transfer } in arms.into_iter().rev() {
             let body = match transfer {
                 AssignmentMatchTransfer::Exit(jump) => self.jump(*jump),
-                AssignmentMatchTransfer::Store(plan) => self.assignment(plan, dest),
+                AssignmentMatchTransfer::Store(plan) => self.assignment(plan, dest, scopes),
             };
             let next = match (arm.guard.as_ref(), guard_plan) {
                 (Some(guard), Some(plan)) => self.guard(guard, plan, body, later),
@@ -110,15 +116,20 @@ impl<'b> Cfg<'b> {
         self.node(Op::Eval(scrutinee), [later])
     }
 
-    fn assignment_store_branch(&mut self, branch: AssignmentStoreBranch<'b>, dest: Node) -> Node {
+    fn assignment_store_branch(
+        &mut self,
+        branch: AssignmentStoreBranch<'b>,
+        dest: Node,
+        scopes: &[&'b [Stmt]],
+    ) -> Node {
         let AssignmentStoreBranch { cond, prefixes, then_store, else_store } = branch;
-        let then_node = self.single_assignment(then_store, dest);
-        let else_node = self.single_assignment(else_store, dest);
+        let then_node = self.single_assignment(then_store, dest, scopes);
+        let else_node = self.single_assignment(else_store, dest, scopes);
         let entry = self.node(Op::Eval(cond), [then_node, else_node]);
         self.forwarded_prefixes(prefixes, entry, Some(cond))
     }
 
-    fn single_assignment(&mut self, plan: AssignmentExit<'b>, next: Node) -> Node {
+    fn single_assignment(&mut self, plan: AssignmentExit<'b>, next: Node, scopes: &[&'b [Stmt]]) -> Node {
         let slot = self.next_capture;
         let uses = match &plan.value {
             AssignmentValue::Retained(parts, _) => {
@@ -133,6 +144,14 @@ impl<'b> Cfg<'b> {
             self.node(Op::Join, [])
         };
         let target = self.index_inputs(plan.indices, store);
+        // The value crosses forwarded RHS cleanup, but exits from the target
+        // do not use it unless they reach the store.
+        let target = if scopes.is_empty() {
+            target
+        } else {
+            let result = self.node(Op::ResultUse(uses.clone()), [target]);
+            self.cleanup(scopes.iter().copied(), result)
+        };
         match plan.value {
             AssignmentValue::Result(value) => self.lower_result(value, &[], target),
             AssignmentValue::Retained(parts, CapturePrefix::None) => self.capture_parts(parts, slot, target),
@@ -149,7 +168,7 @@ impl<'b> Cfg<'b> {
                 };
                 self.forwarded_prefixes(prefixes, entry, tail)
             }
-            AssignmentValue::Match(..) | AssignmentValue::Branch(_) => {
+            AssignmentValue::Match(..) | AssignmentValue::Branch(_) | AssignmentValue::Forwarded { .. } => {
                 unreachable!("branching assignments are lowered separately")
             }
         }
