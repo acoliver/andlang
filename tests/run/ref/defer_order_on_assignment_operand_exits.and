@@ -1,0 +1,39 @@
+// spec: expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: rhs\ncleanup rhs\nouter\n7\nrhs\nfirst\ncleanup first\nouter\n8\nrhs\nfirst\nsecond\ncleanup second\nouter\n9\nrhs\nfirst\nsecond\nlater 21\nouter\n21\n
+fn check(stop: usize) -> usize {
+    var values: [[usize; 2]; 2] = [[0, 0], [0, 1]]
+    defer { println("outer"); }
+    values[{
+        println("first")
+        if stop == 2 {
+            defer { println("cleanup first"); }
+            return 8;
+        };
+        1
+    }][{
+        println("second")
+        if stop == 3 {
+            defer { println("cleanup second"); }
+            return 9;
+        };
+        1
+    }] += {
+        println("rhs")
+        if stop == 1 {
+            defer { println("cleanup rhs"); }
+            return 7;
+        };
+        20
+    }
+    const stored = values[1][1]
+    defer { println("later {stored}"); }
+    stored
+}
+
+fn main() {
+    println("{check(1)}")
+    println("{check(2)}")
+    println("{check(3)}")
+    println("{check(0)}")
+}
