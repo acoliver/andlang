@@ -12,8 +12,8 @@ impl Analyzer<'_> {
         let mut places = Vec::new();
         self.collect_initializer_places(value, &mut places);
         self.binding_places[id] = places;
-        self.direct_mut_ref_places[id] = match &value.kind {
-            ExprKind::AddrOf(place, true) if self.owned_storage_root(place).is_some() => Some(place.clone()),
+        self.direct_ref_places[id] = match &value.kind {
+            ExprKind::AddrOf(place, _) if self.owned_storage_root(place).is_some() => Some(place.clone()),
             _ => None,
         };
     }
@@ -47,6 +47,13 @@ impl Analyzer<'_> {
             ExprKind::Block(block) => {
                 if let Some(tail) = &block.tail {
                     self.collect_initializer_places(tail, places);
+                }
+            }
+            ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_) | Ty::String) => {
+                if let Some(place) = place_of(base).and_then(|place| self.direct_ref_target(&place)) {
+                    if !places.contains(&place) {
+                        places.push(place);
+                    }
                 }
             }
             ExprKind::Slice { base, .. } => self.collect_initializer_places(base, places),
@@ -127,14 +134,24 @@ impl Analyzer<'_> {
             .then_some(self.binding_captures[source])?
     }
 
-    fn direct_mut_ref_destination(&self, place: &Place) -> Option<Place> {
+    fn direct_ref_target(&self, place: &Place) -> Option<Place> {
         let (Root::Local(id), [Proj::Deref, rest @ ..]) = (place.root, place.path.as_slice()) else {
             return None;
         };
         self.stable_ref_projection(place)?;
-        let mut target = self.direct_mut_ref_places[id].clone()?;
+        let mut target = self.direct_ref_places[id].clone()?;
         target.path.extend(rest.iter().cloned());
+        self.owned_storage_root(&target)?;
         Some(target)
+    }
+
+    fn direct_mut_ref_destination(&self, place: &Place) -> Option<Place> {
+        let Root::Local(id) = place.root else { return None };
+        let Ty::Ref(reference) = self.f.locals[id].ty else { return None };
+        if !self.p.refs[reference as usize].1 {
+            return None;
+        }
+        self.direct_ref_target(place)
     }
 
     fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
