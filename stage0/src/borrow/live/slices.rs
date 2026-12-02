@@ -67,8 +67,14 @@ impl Analyzer<'_> {
         Some(())
     }
 
-    pub(super) fn referenced_view_backing(&self, slice: &Expr) -> Option<(LocalId, Place)> {
-        let base = match &slice.kind {
+    pub(super) fn referenced_view_backing(&self, mut view: &Expr) -> Option<(LocalId, Place)> {
+        while let ExprKind::Slice { base, .. } = &view.kind {
+            if !matches!(base.ty, Ty::Slice(_) | Ty::Str) {
+                break;
+            }
+            view = base;
+        }
+        let base = match &view.kind {
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_) | Ty::String) => base.as_ref(),
             ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args) => {
                 let [CallArg::Borrow(base)] = args.as_slice() else { return None };
