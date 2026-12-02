@@ -157,14 +157,17 @@ impl Analyzer<'_> {
             return None;
         }
         // Aggregate origins are not field-sensitive. Each step must follow
-        // the only field that can carry non-static borrows.
+        // the only member that can carry non-static borrows. An index must
+        // also have no evaluation effects before it selects that member.
         let mut ty = local.ty;
         for projection in &place.path {
-            let Proj::Field(field) = *projection else { return None };
-            if !self.is_sole_borrowing_field(ty, field as usize) {
-                return None;
+            match (projection, ty) {
+                (Proj::Field(field), _) if self.is_sole_borrowing_field(ty, *field as usize) => {}
+                (Proj::Index(index, _), Ty::Array(array))
+                    if matches!(index.kind, ExprKind::Int(0)) && self.p.arrays[array as usize].1 == 1 => {}
+                _ => return None,
             }
-            ty = self.p.field_ty(ty, field);
+            ty = self.p.proj_ty(ty, projection);
         }
         Some(id)
     }
