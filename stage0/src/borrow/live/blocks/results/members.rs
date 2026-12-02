@@ -168,14 +168,12 @@ impl Analyzer<'_> {
     }
 
     fn box_address_owner(&self, place: &Place) -> Option<LocalId> {
-        let (Root::Local(owner), [Proj::Deref, ..]) = (place.root, place.path.as_slice()) else {
-            return None;
-        };
-        if !matches!(self.f.locals[owner].ty, Ty::Boxed(_)) {
+        if !place.path.iter().any(|proj| matches!(proj, Proj::Deref)) {
             return None;
         }
-        // After the first dereference, only owning Box dereferences preserve this root.
-        self.storage_root(place, true)?;
+        // Storage-root tracking permits Box dereferences after inline projections.
+        // The whole-owner check excludes the separate root-reference case.
+        let owner = self.storage_root(place, true)?;
         self.whole_owner(&Place::local(owner))
     }
 
