@@ -233,7 +233,7 @@ impl Analyzer<'_> {
                 // terminal jump uses those scopes only for cleanup.
                 JumpResult::Exit(Box::new(self.terminal_jump(tail, &scopes, scopes.len())?))
             } else if matches!(tail.kind, ExprKind::Match { .. })
-                || (matches!(tail.kind, ExprKind::If(..)) && !normal(tail))
+                || (matches!(tail.kind, ExprKind::If(..)) && (self.scoped(tail.ty) || !normal(tail)))
             {
                 self.jump_result(Some(tail), &scopes)?
             } else if normal(tail) {

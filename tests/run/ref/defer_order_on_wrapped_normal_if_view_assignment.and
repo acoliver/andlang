@@ -1,0 +1,23 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: inner\nbranch\nouter\n7\ninner\nbranch\nindex\nlater\nouter\n5\ninner\nbranch\nindex\nlater\nouter\n10\nindex\nlater\nouter\n8\n
+fn check(pick: bool, choose: bool, stop: bool) -> usize {
+    var text = String.from("hello")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{ if stop { return 7; }; println("index"); 1 }] = if pick {
+        defer { println("branch"); }
+        {
+            defer { println("inner"); }
+            if choose { text.as_str() } else { "other view" }
+        }
+    } else { "fallback" }
+    defer { println("later"); }
+    views[1].len()
+}
+fn main() {
+    println("{check(true, true, true)}")
+    println("{check(true, true, false)}")
+    println("{check(true, false, false)}")
+    println("{check(false, true, false)}")
+}
