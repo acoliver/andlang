@@ -148,17 +148,29 @@ impl Analyzer<'_> {
             return Some(id);
         }
         let place = place_of(value)?;
-        let (Root::Local(id), [Proj::Field(field)]) = (place.root, place.path.as_slice()) else {
+        let Root::Local(id) = place.root else { return None };
+        if place.path.is_empty() {
             return None;
-        };
+        }
         let local = &self.f.locals[id];
         if self.alias[id] || local.kind != LocalKind::Const || !self.p.is_copy(local.ty) {
             return None;
         }
-        // Aggregate origins are not field-sensitive. Reuse them only when
-        // this field is the sole source of non-static borrows.
-        let field = *field as usize;
-        let matches = match local.ty {
+        // Aggregate origins are not field-sensitive. Each step must follow
+        // the only field that can carry non-static borrows.
+        let mut ty = local.ty;
+        for projection in &place.path {
+            let Proj::Field(field) = *projection else { return None };
+            if !self.is_sole_borrowing_field(ty, field as usize) {
+                return None;
+            }
+            ty = self.p.field_ty(ty, field);
+        }
+        Some(id)
+    }
+
+    fn is_sole_borrowing_field(&self, ty: Ty, field: usize) -> bool {
+        match ty {
             Ty::Struct(record) => {
                 let fields = &self.p.structs[record as usize].fields;
                 let mut borrowed = fields
@@ -174,8 +186,7 @@ impl Analyzer<'_> {
                 borrowed.next() == Some(field) && borrowed.next().is_none()
             }
             _ => false,
-        };
-        matches.then_some(id)
+        }
     }
 
     pub(super) fn scan_jump_result(

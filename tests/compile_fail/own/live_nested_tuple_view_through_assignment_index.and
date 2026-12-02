@@ -1,0 +1,13 @@
+// spec: own.excl, own.copy, types.tuple, expr.block, expr.if, expr.index, expr.jump, stmt.assign, types.array, types.slice
+// since: v0.07
+// expect-error: E0603 at 10:20
+// no-other-diagnostics
+fn check() -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    const view = (0, (0, data[..]))
+    var views = [other[..]; 2]
+    views[{ data = [30, 31]; 1 }] = view.1.1
+    views[1][0]
+}
+fn main() {}
