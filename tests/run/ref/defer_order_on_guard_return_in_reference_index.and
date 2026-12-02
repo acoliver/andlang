@@ -1,0 +1,31 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, expr.order, stmt.defer, stmt.ref
+// since: v0.07
+// stdout: guard return\nguard hello!\nouter\n7\nguard fallthrough\nguard hello!\nfallback\nsecond index\nbinding 6\nouter\n21\n
+fn check(stop: bool) -> usize {
+    var text = String.from("hello")
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    defer { println("outer"); }
+    ref item = items[match true {
+        true if {
+            defer {
+                text.push_str("!");
+                println("guard {text}");
+            }
+            if stop {
+                println("guard return")
+                return 7;
+            }
+            println("guard fallthrough")
+            false
+        } => 0,
+        _ => { println("fallback"); 1 },
+    }][{ println("second index"); 1 }]
+    const view = text.as_str()
+    defer { println("binding {view.len()}"); }
+    return item;
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}
