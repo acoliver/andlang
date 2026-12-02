@@ -12,7 +12,7 @@ enum Op<'b> {
     Cleanup(&'b Block, Option<&'b Block>),
     Bind(&'b crate::ir::Pat),
     Initialize(LocalId),
-    Assign(&'b Place, Span),
+    Assign(&'b Place, Span, LiveSet),
     BindReference(LocalId, &'b Place),
     Statements(&'b [Stmt], Option<&'b Expr>),
     Destination(CleanupJump),
@@ -41,6 +41,10 @@ impl<'b> Cfg<'b> {
         // Forward flow: evaluate the operand, then unwind inner scopes
         // first and run each scope's defers in reverse registration order.
         next = self.cleanup(scopes.iter().copied(), next);
+        self.capture_parts(parts, slot, next)
+    }
+
+    fn capture_parts(&mut self, parts: Vec<ResultPart<'b>>, slot: usize, mut next: Node) -> Node {
         for (i, part) in parts.into_iter().enumerate().rev() {
             next = self.node(Op::Capture(part, slot + i), [next]);
         }
@@ -69,13 +73,24 @@ impl<'b> Cfg<'b> {
                 self.lower_result(*plan, &[], bind)
             }
             StatementExitKind::Assign(plan) => {
+                let slot = self.next_capture;
+                let uses = match &plan.value {
+                    AssignmentValue::Retained(parts) => {
+                        self.next_capture += parts.len();
+                        parts.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)).collect()
+                    }
+                    AssignmentValue::Result(_) => LiveSet::new(),
+                };
                 let store = if plan.reaches_store {
-                    self.node(Op::Assign(plan.place, plan.span), [next])
+                    self.node(Op::Assign(plan.place, plan.span, uses), [next])
                 } else {
                     self.node(Op::Join, [])
                 };
                 let target = self.index_inputs(plan.indices, store);
-                self.lower_result(plan.value, &[], target)
+                match plan.value {
+                    AssignmentValue::Result(value) => self.lower_result(value, &[], target),
+                    AssignmentValue::Retained(parts) => self.capture_parts(parts, slot, target),
+                }
             }
             StatementExitKind::Reference(plan) => {
                 let bind = self.node(Op::BindReference(plan.id, plan.place), [next]);
@@ -508,7 +523,10 @@ impl Analyzer<'_> {
             Op::Initialize(id) => {
                 live.remove(&LiveUse::Local(id));
             }
-            Op::Assign(place, span) => self.scan_live_store(place, span, live),
+            Op::Assign(place, span, uses) => {
+                live.extend(uses);
+                self.scan_live_store(place, span, live);
+            }
             Op::BindReference(id, place) => self.bind_live_reference(id, place, live),
             Op::Statements(stmts, operand) => self.scan_statements(stmts, true, operand, live),
             Op::Destination(jump) => self.seed_cleanup_jump(jump, live),

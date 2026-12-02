@@ -28,9 +28,14 @@ type IndexedInputs<'b> = Vec<(&'b Expr, Option<JumpResult<'b>>)>;
 pub(super) struct AssignmentExit<'b> {
     place: &'b Place,
     span: Span,
-    value: JumpResult<'b>,
+    value: AssignmentValue<'b>,
     indices: IndexedInputs<'b>,
     reaches_store: bool,
+}
+
+enum AssignmentValue<'b> {
+    Result(JumpResult<'b>),
+    Retained(Vec<ResultPart<'b>>),
 }
 
 fn input_completes(input: &Expr) -> bool {
@@ -131,28 +136,35 @@ impl Analyzer<'_> {
             Stmt::CompoundAssign(place, _, value, loc) => (place, value, loc.span),
             _ => return None,
         };
-        // An unprojected local string view consumes the result immediately after
-        // RHS cleanup. Other scoped stores may need to retain it through target
-        // evaluation or a write through an alias.
-        let direct_view_store = value.ty == Ty::Str
+        let local_view_store = value.ty == Ty::Str
             && matches!(stmt, Stmt::Assign(..))
-            && place.path.is_empty()
             && matches!(place.root, Root::Local(id) if self.f.locals[id].kind == LocalKind::Var && !self.alias[id]);
-        if self.scoped(value.ty) && !direct_view_store {
+        // Projected stores can retain a single RHS evaluation across the target.
+        // A structured RHS would need a separate capture for each completion path.
+        let ordinary_rhs = normal(value);
+        if self.scoped(value.ty) && !(local_view_store && (place.path.is_empty() || ordinary_rhs)) {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let plan = if normal(value) {
-            JumpResult::Parts(self.cleanup_result(Some(value))?)
+        let (plan, input) = if ordinary_rhs {
+            let parts = self.cleanup_result(Some(value))?;
+            let plan = if self.scoped(value.ty) {
+                AssignmentValue::Retained(parts)
+            } else {
+                AssignmentValue::Result(JumpResult::Parts(parts))
+            };
+            (plan, Some(value))
         } else {
-            self.exiting_input_result(value, &scopes)?
+            let plan = self.exiting_input_result(value, &scopes)?;
+            let input = exiting_input_witness(&plan);
+            (AssignmentValue::Result(plan), input)
         };
         let indices =
             if input_completes(value) { self.plan_index_inputs(place, &scopes)? } else { Vec::new() };
         let reaches_store = input_completes(value) && indices.iter().all(|(index, _)| input_completes(index));
         Some(StatementExit {
             index: prefix.len(),
-            input: if normal(value) { Some(value) } else { exiting_input_witness(&plan) },
+            input,
             kind: StatementExitKind::Assign(Box::new(AssignmentExit {
                 place,
                 span,
