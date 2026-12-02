@@ -1,0 +1,18 @@
+// spec: expr.block, expr.if, expr.index, expr.jump, expr.loop, expr.order, stmt.defer, stmt.ref
+// since: v0.07
+// stdout: first\niteration 1\ndone\niteration 2\n
+fn main() {
+    var count: usize = 0
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    loop {
+        count = count + 1
+        defer { println("iteration {count}"); }
+        if count == 2 {
+            println("done")
+            break;
+        }
+        ref item = items[{ println("first"); 1 }][continue]
+        defer { println("unreachable cleanup"); }
+        println("{item}")
+    }
+}
