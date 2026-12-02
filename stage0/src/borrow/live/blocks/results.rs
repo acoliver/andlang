@@ -222,8 +222,10 @@ impl Analyzer<'_> {
             Stmt::CompoundAssign(place, _, value, loc) => (place, value, loc.span),
             _ => return None,
         };
-        let view_rhs = matches!(value.ty, Ty::Str | Ty::Slice(_) | Ty::Ref(_) | Ty::Tuple(_) | Ty::Struct(_))
-            && self.p.is_copy(value.ty)
+        let view_rhs = matches!(
+            value.ty,
+            Ty::Str | Ty::Slice(_) | Ty::Ref(_) | Ty::Tuple(_) | Ty::Struct(_) | Ty::Array(_)
+        ) && self.p.is_copy(value.ty)
             && matches!(stmt, Stmt::Assign(..));
         let local_view_store = view_rhs
             && matches!(place.root, Root::Local(id) if self.f.locals[id].kind == LocalKind::Var && !self.alias[id]);
