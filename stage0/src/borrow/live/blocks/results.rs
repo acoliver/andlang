@@ -223,6 +223,10 @@ impl Analyzer<'_> {
                 else_arm,
             })));
         }
+        if matches!(guard.kind, ExprKind::Match { .. }) {
+            let plan = self.structured_statement_result(guard, scopes)?;
+            return Some(GuardPlan::Structured(Box::new(plan)));
+        }
         let ExprKind::Block(block) = &guard.kind else { return None };
         // Even without active defers, a jump from the guard can skip later
         // registrations in the enclosing block.

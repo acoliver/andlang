@@ -1,0 +1,25 @@
+// spec: own.excl, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: return\nouter\nselected\nhello\nhello!\nouter\nfallback\nhello\nhello!\nouter\n
+fn check(mode: i32) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println("outer"); }
+    match true {
+        true if match mode {
+            0 => { println("return"); return },
+            1 => true,
+            _ => false,
+        } => println("selected"),
+        _ => println("fallback"),
+    };
+    defer { println(text); }
+    defer { text.push_str("!"); }
+    defer { println(view); }
+}
+
+fn main() {
+    check(0)
+    check(1)
+    check(2)
+}
