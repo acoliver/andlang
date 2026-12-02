@@ -1,0 +1,21 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: member\n30\nmember\nnext member\n40\n
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    (data[..], {
+        defer { println("member"); }
+        if stop {
+            data = [30, 31];
+            return data[0];
+        };
+        1
+    }, { println("next member"); 2 });
+    data = [40, 41];
+    data[0]
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

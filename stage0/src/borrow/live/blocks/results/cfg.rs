@@ -579,6 +579,7 @@ impl Analyzer<'_> {
             && defers(stmts).next().is_none()
             && !stmts.iter().any(|stmt| {
                 (matches!(stmt, Stmt::Assign(..) | Stmt::CompoundAssign(..))
+                    || matches!(stmt, Stmt::Expr(expr) if is_exiting_aggregate(expr))
                     || matches!(stmt, Stmt::Let(_, Some(init)) if is_aggregate_constructor(init)))
                     && !falls_through(std::slice::from_ref(stmt), None)
             })

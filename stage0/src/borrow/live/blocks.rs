@@ -339,6 +339,9 @@ impl Analyzer<'_> {
             ExprKind::Match { .. } | ExprKind::Block(_) => {
                 self.structured_statement_exit(prefix, test, inherited)
             }
+            _ if results::is_exiting_aggregate(test) => {
+                self.structured_statement_exit(prefix, test, inherited)
+            }
             ExprKind::If(..) => self
                 .statement_exit(prefix, test, false, inherited)
                 .or_else(|| self.structured_statement_exit(prefix, test, inherited)),
@@ -352,7 +355,7 @@ impl Analyzer<'_> {
         test: &'b Expr,
         inherited: &[&'b [Stmt]],
     ) -> Option<StatementExit<'b>> {
-        if self.scoped(test.ty) {
+        if self.scoped(test.ty) && !results::is_exiting_aggregate(test) {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
