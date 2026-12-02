@@ -1,0 +1,32 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer, types.slice, types.array
+// since: v0.07
+// expect-error: E0603 at 12:21
+// expect-error: E0603 at 25:22
+// no-other-diagnostics
+fn first_member(stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var backup: [i64; 2] = [0, 0]
+    var views = [[backup[..], backup[..]]; 2]
+    defer { println("outer"); }
+    views[{ first = [30, 31]; 1 }] = {
+        if stop { return 7; };
+        [first[..], second[..]]
+    }
+    views[1][0][0] + views[1][1][0]
+}
+
+fn second_member(stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    var backup: [i64; 2] = [0, 0]
+    var views = [[backup[..], backup[..]]; 2]
+    defer { println("outer"); }
+    views[{ second = [30, 31]; 1 }] = {
+        if stop { return 7; };
+        [first[..], second[..]]
+    }
+    views[1][0][0] + views[1][1][0]
+}
+
+fn main() {}
