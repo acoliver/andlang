@@ -1,0 +1,20 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 12:21
+// no-other-diagnostics
+fn check(stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var values: [usize; 2] = [0, 0]
+    defer { println(view); }
+    values[{
+        if stop {
+            defer { text.push_str("!"); }
+            return 7;
+        };
+        1
+    }] = 21
+    values[1]
+}
+
+fn main() {}

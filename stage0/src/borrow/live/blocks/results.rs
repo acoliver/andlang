@@ -23,10 +23,24 @@ enum GuardPlan<'b> {
     Structured(Box<JumpResult<'b>>),
 }
 
+type IndexedInputs<'b> = Vec<(&'b Expr, Option<JumpResult<'b>>)>;
+
+pub(super) struct AssignmentExit<'b> {
+    place: &'b Place,
+    span: Span,
+    value: JumpResult<'b>,
+    indices: IndexedInputs<'b>,
+    reaches_store: bool,
+}
+
+fn input_completes(input: &Expr) -> bool {
+    input.ty != Ty::Never && cleanup_jump(input).is_none()
+}
+
 pub(super) struct ReferenceExit<'b> {
     id: LocalId,
     place: &'b Place,
-    indices: Vec<(&'b Expr, Option<JumpResult<'b>>)>,
+    indices: IndexedInputs<'b>,
 }
 
 fn exiting_input_witness<'b>(plan: &JumpResult<'b>) -> Option<&'b Expr> {
@@ -117,15 +131,29 @@ impl Analyzer<'_> {
             Stmt::CompoundAssign(place, _, value, loc) => (place, value, loc.span),
             _ => return None,
         };
-        if self.scoped(value.ty) || normal(value) || !place_indices(place).all(normal) {
+        // A scoped RHS would need its capture to stay live through the target indices.
+        if self.scoped(value.ty) {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let plan = self.exiting_input_result(value, &scopes)?;
+        let plan = if normal(value) {
+            JumpResult::Parts(self.cleanup_result(Some(value))?)
+        } else {
+            self.exiting_input_result(value, &scopes)?
+        };
+        let indices =
+            if input_completes(value) { self.plan_index_inputs(place, &scopes)? } else { Vec::new() };
+        let reaches_store = input_completes(value) && indices.iter().all(|(index, _)| input_completes(index));
         Some(StatementExit {
             index: prefix.len(),
-            input: exiting_input_witness(&plan),
-            kind: StatementExitKind::Assign(place, span, Box::new(plan)),
+            input: if normal(value) { Some(value) } else { exiting_input_witness(&plan) },
+            kind: StatementExitKind::Assign(Box::new(AssignmentExit {
+                place,
+                span,
+                value: plan,
+                indices,
+                reaches_store,
+            })),
         })
     }
 
@@ -160,15 +188,7 @@ impl Analyzer<'_> {
         inherited: &[&'b [Stmt]],
     ) -> Option<StatementExit<'b>> {
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
-        let mut indices = Vec::new();
-        for index in place_indices(place) {
-            let result = if normal(index) { None } else { Some(self.exiting_input_result(index, &scopes)?) };
-            indices.push((index, result));
-            // An unreachable index must not prevent analysis of an earlier jump.
-            if index.ty == Ty::Never || cleanup_jump(index).is_some() {
-                break;
-            }
-        }
+        let indices = self.plan_index_inputs(place, &scopes)?;
         let input = first_reference_index(place).and_then(|_| {
             let (index, result) = indices.first()?;
             result.as_ref().map_or(Some(*index), exiting_input_witness)
@@ -178,6 +198,19 @@ impl Analyzer<'_> {
             input,
             kind: StatementExitKind::Reference(Box::new(ReferenceExit { id, place, indices })),
         })
+    }
+
+    fn plan_index_inputs<'b>(&self, place: &'b Place, scopes: &[&'b [Stmt]]) -> Option<IndexedInputs<'b>> {
+        let mut indices = Vec::new();
+        for index in place_indices(place) {
+            let result = if normal(index) { None } else { Some(self.exiting_input_result(index, scopes)?) };
+            indices.push((index, result));
+            // An unreachable index must not prevent analysis of an earlier jump.
+            if !input_completes(index) {
+                break;
+            }
+        }
+        Some(indices)
     }
 
     pub(super) fn structured_statement_result<'b>(

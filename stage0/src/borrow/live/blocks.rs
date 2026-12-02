@@ -100,7 +100,7 @@ enum StatementExitKind<'b> {
     Conditional(Box<ConditionalStatement<'b>>),
     Structured(Box<JumpResult<'b>>),
     Initialize(LocalId, Box<JumpResult<'b>>),
-    Assign(&'b Place, Span, Box<JumpResult<'b>>),
+    Assign(Box<results::AssignmentExit<'b>>),
     Reference(Box<results::ReferenceExit<'b>>),
 }
 

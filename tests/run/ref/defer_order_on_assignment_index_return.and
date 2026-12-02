@@ -1,0 +1,27 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: rhs\nindex hello!\nouter\n7\nrhs\nindex complete\nlater hello\nouter\n21\n
+fn check(stop: bool) -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    var values: [usize; 2] = [0, 1]
+    defer { println("outer"); }
+    values[{
+        if stop {
+            defer {
+                text.push_str("!");
+                println("index {text}");
+            }
+            return 7;
+        };
+        println("index complete")
+        1
+    }] += { println("rhs"); 20 }
+    defer { println("later {view}"); }
+    values[1]
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

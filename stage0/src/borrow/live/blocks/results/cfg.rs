@@ -68,21 +68,30 @@ impl<'b> Cfg<'b> {
                 let bind = self.node(Op::Initialize(id), [next]);
                 self.lower_result(*plan, &[], bind)
             }
-            StatementExitKind::Assign(place, span, plan) => {
-                let store = self.node(Op::Assign(place, span), [next]);
-                self.lower_result(*plan, &[], store)
+            StatementExitKind::Assign(plan) => {
+                let store = if plan.reaches_store {
+                    self.node(Op::Assign(plan.place, plan.span), [next])
+                } else {
+                    self.node(Op::Join, [])
+                };
+                let target = self.index_inputs(plan.indices, store);
+                self.lower_result(plan.value, &[], target)
             }
             StatementExitKind::Reference(plan) => {
-                let mut entry = self.node(Op::BindReference(plan.id, plan.place), [next]);
-                for (index, result) in plan.indices.into_iter().rev() {
-                    entry = match result {
-                        Some(result) => self.lower_result(result, &[], entry),
-                        None => self.node(Op::Eval(index), [entry]),
-                    };
-                }
-                entry
+                let bind = self.node(Op::BindReference(plan.id, plan.place), [next]);
+                self.index_inputs(plan.indices, bind)
             }
         }
+    }
+
+    fn index_inputs(&mut self, indices: IndexedInputs<'b>, mut next: Node) -> Node {
+        for (index, result) in indices.into_iter().rev() {
+            next = match result {
+                Some(result) => self.lower_result(result, &[], next),
+                None => self.node(Op::Eval(index), [next]),
+            };
+        }
+        next
     }
 
     fn prefix_with_tail(
@@ -499,7 +508,7 @@ impl Analyzer<'_> {
             Op::Initialize(id) => {
                 live.remove(&LiveUse::Local(id));
             }
-            Op::Assign(place, span) => self.scan_live_assignment_target(place, span, live),
+            Op::Assign(place, span) => self.scan_live_store(place, span, live),
             Op::BindReference(id, place) => self.bind_live_reference(id, place, live),
             Op::Statements(stmts, operand) => self.scan_statements(stmts, true, operand, live),
             Op::Destination(jump) => self.seed_cleanup_jump(jump, live),
