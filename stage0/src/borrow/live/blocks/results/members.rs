@@ -9,6 +9,7 @@ enum Member<'b> {
     Callee(LocalId, &'b Expr),
     Invoke(&'b Expr),
     BoxAddress(LocalId, Span),
+    RefAddress(LocalId),
     Enter(&'b [Stmt], &'b Expr),
     Leave(&'b [Stmt]),
 }
@@ -149,13 +150,12 @@ impl Analyzer<'_> {
                     invokes_mutably = true;
                 }
                 CallArg::Mut(place, loc) => {
-                    // Fixed-array bounds are computed before the address into
-                    // the box is saved. Only the completed address keeps it live.
-                    let owner = self.box_address_owner(place)?;
+                    let address = self.projected_mut_address(place, loc.span)?;
+                    // The backend saves the address only after computing fixed-array bounds.
                     for index in place_indices(place) {
                         append_members(index, &mut members);
                     }
-                    members.push(Member::BoxAddress(owner, loc.span));
+                    members.push(address);
                     invokes_mutably = true;
                 }
                 _ => return None,
@@ -165,6 +165,17 @@ impl Analyzer<'_> {
             members.push(Member::Invoke(call));
         }
         self.split_members(call.loc.span, &members, scopes)
+    }
+
+    fn projected_mut_address<'b>(&self, place: &Place, span: Span) -> Option<Member<'b>> {
+        if let Some(owner) = self.box_address_owner(place) {
+            return Some(Member::BoxAddress(owner, span));
+        }
+        let [Proj::Deref, rest @ ..] = place.path.as_slice() else { return None };
+        if rest.iter().any(|proj| matches!(proj, Proj::Deref)) {
+            return None;
+        }
+        self.stable_ref_projection(place).map(Member::RefAddress)
     }
 
     fn box_address_owner(&self, place: &Place) -> Option<LocalId> {
@@ -339,6 +350,7 @@ impl Analyzer<'_> {
             }
             Member::Callee(id, expr) => parts.push(ResultPart::Stable(id, expr)),
             Member::BoxAddress(owner, span) => parts.push(ResultPart::BoxAddress(owner, span)),
+            Member::RefAddress(id) => parts.push(ResultPart::RefAddress(id)),
             Member::Invoke(call) => parts.push(ResultPart::Invoke(call)),
             Member::Enter(stmts, tail) => {
                 if falls_through(stmts, None) {

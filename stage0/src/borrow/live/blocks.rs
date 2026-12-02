@@ -123,6 +123,7 @@ enum ResultPart<'b> {
     Plain(&'b Expr),
     Invoke(&'b Expr),
     BoxAddress(LocalId, Span),
+    RefAddress(LocalId),
     Cleanup(&'b [Stmt]),
     Prefix(&'b [Stmt], &'b Expr),
     Discard(Box<JumpResult<'b>>),
@@ -727,6 +728,9 @@ impl Analyzer<'_> {
             ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
             ResultPart::BoxAddress(..) => {
                 live.remove(&usage.expect("box address has a loan"));
+            }
+            ResultPart::RefAddress(id) => {
+                live.insert(LiveUse::Local(id));
             }
             ResultPart::Invoke(call) => self.check_live_mut_args(call, live),
             ResultPart::Cleanup(stmts) => self.scan_result_and_cleanup(Vec::new(), [stmts], live),

@@ -161,7 +161,7 @@ impl ResultPart<'_> {
             Self::BoxAddress(owner, creation) => {
                 Some(LiveUse::CleanupResult { slot, owner: *owner, creation: *creation })
             }
-            Self::Stable(id, _) => Some(LiveUse::Local(*id)),
+            Self::Stable(id, _) | Self::RefAddress(id) => Some(LiveUse::Local(*id)),
             Self::Plain(_)
             | Self::Invoke(_)
             | Self::Cleanup(_)
