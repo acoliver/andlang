@@ -1,0 +1,11 @@
+// spec: own.excl, own.ref, items.struct, expr.call, expr.index, expr.interp, expr.order, types.string
+// since: v0.07
+// stdout: 5 there!\n
+struct Data { text: String, other: String }
+fn append(mut text: String) -> usize { text.push_str("!"); 0 }
+fn main() {
+    var data = Data { text: String.from("hello"), other: String.from("there") }
+    const source: ref Data = data
+    const saved = source.text[append(mut data.other)..].len()
+    println("{saved} {data.other}")
+}

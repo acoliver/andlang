@@ -165,6 +165,9 @@ impl Analyzer<'_> {
     pub(super) fn scan_string_slice(&mut self, view: &Expr, live: &mut LiveSet) {
         let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
         if let Some(place) = place_of(base) {
+            if self.scan_referenced_string_bounds(view, &place, live).is_some() {
+                return;
+            }
             if let Some(id) = self.borrowed_place_local(&place) {
                 live.insert(LiveUse::Local(id));
                 self.scan_inline_view(view, &place, live);
@@ -185,6 +188,32 @@ impl Analyzer<'_> {
         live.insert(usage);
         self.scan_direct_borrow(usage, &place, Some(view), live);
         self.release_slice_capture(slot);
+    }
+
+    fn scan_referenced_string_bounds(
+        &mut self,
+        view: &Expr,
+        source: &Place,
+        live: &mut LiveSet,
+    ) -> Option<()> {
+        if !matches!(source.path.as_slice(), [Proj::Deref, _, ..]) {
+            return None;
+        }
+        let backing = self.direct_ref_target(source)?;
+        let owner = self.owned_storage_root(&backing)?;
+        let slot = self.reserve_slice_capture(owner, &backing);
+        let usage = LiveUse::StringSlice {
+            slot,
+            owner,
+            creation: view.loc.span,
+            later_use: self.consumer_witness(view),
+        };
+        live.insert(usage);
+        self.scan_slice_bounds(view, live);
+        live.remove(&usage);
+        self.release_slice_capture(slot);
+        self.scan_place_use(source, live);
+        Some(())
     }
 
     fn reserve_slice_capture(&mut self, owner: LocalId, place: &Place) -> usize {
