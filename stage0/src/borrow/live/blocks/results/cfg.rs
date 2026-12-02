@@ -108,13 +108,9 @@ impl<'b> Cfg<'b> {
         match jump {
             JumpArm::Direct { path, inherited } => {
                 let dest = self.node(Op::Destination(path.jump), []);
-                let mut input = result_input(&path.result, path.operand);
-                let mut next = self.lower_result(path.result, &path.scopes, dest);
-                for stmts in path.scopes.into_iter().skip(inherited).rev() {
-                    next = self.node(Op::Statements(stmts, input), [next]);
-                    input = first_entry_input(stmts.iter(), || input);
-                }
-                next
+                let input = result_input(&path.result, path.operand);
+                let next = self.lower_result(path.result, &path.scopes, dest);
+                self.prepend_scopes(path.scopes.into_iter().skip(inherited), next, input)
             }
             JumpArm::Conditional(branch) => {
                 let then_node = self.jump(branch.then_arm);
@@ -136,10 +132,11 @@ impl<'b> Cfg<'b> {
         &mut self,
         scopes: impl DoubleEndedIterator<Item = &'b [Stmt]>,
         mut next: Node,
-        mut condition: Option<&'b Expr>,
+        mut input: Option<&'b Expr>,
     ) -> Node {
         for stmts in scopes.rev() {
-            next = self.node(Op::Statements(stmts, condition.take()), [next]);
+            next = self.node(Op::Statements(stmts, input), [next]);
+            input = first_entry_input(stmts.iter(), || input);
         }
         next
     }
