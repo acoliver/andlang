@@ -1,0 +1,19 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice
+// since: v0.07
+// stdout: operand\ncleanup\n7\noperand\ncleanup\nindex\n30\n
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var views = [[data[..]; 0]; 2]
+    views[{ println("index"); data = [30, 31]; 1 }] = [{
+        println("operand")
+        defer { println("cleanup"); }
+        if stop { return 7; };
+        data[..]
+    }; 0]
+    data[0]
+}
+
+fn main() {
+    println("{check(true)}")
+    println("{check(false)}")
+}

@@ -47,6 +47,7 @@ impl<'b> Cfg<'b> {
     fn capture_parts(&mut self, parts: Vec<ResultPart<'b>>, slot: usize, mut next: Node) -> Node {
         for (i, part) in parts.into_iter().enumerate().rev() {
             next = match part {
+                ResultPart::Discard(plan) => self.lower_result(*plan, &[], next),
                 ResultPart::ExitingPrefix(prefix, tail) => {
                     self.prefix_with_tail(prefix.stmts, prefix.exits, next, Some(tail))
                 }

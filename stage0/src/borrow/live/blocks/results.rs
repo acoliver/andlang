@@ -131,7 +131,7 @@ fn is_aggregate_constructor(expr: &Expr) -> bool {
             | ExprKind::Array(_)
             | ExprKind::Struct(..)
             | ExprKind::Variant(..)
-            | ExprKind::Repeat(_, 1..)
+            | ExprKind::Repeat(..)
     )
 }
 
@@ -191,7 +191,15 @@ impl Analyzer<'_> {
                 ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
                     fields.iter().try_for_each(|(_, v)| self.collect_result_parts(v, parts, active))?;
                 }
-                ExprKind::Repeat(operand, 0) => parts.push(ResultPart::Plain(operand)),
+                ExprKind::Repeat(operand, 0) => {
+                    if let Some(scopes) = active.filter(|_| !normal(operand)) {
+                        // Keep the operand live through its own cleanup, not through the store.
+                        let plan = self.exiting_input_result(operand, scopes)?;
+                        parts.push(ResultPart::Discard(Box::new(plan)));
+                    } else {
+                        parts.push(ResultPart::Plain(operand));
+                    }
+                }
                 ExprKind::Repeat(operand, _) => self.collect_result_parts(operand, parts, active)?,
                 _ => return None,
             }
