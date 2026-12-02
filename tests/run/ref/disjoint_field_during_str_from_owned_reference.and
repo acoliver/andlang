@@ -1,0 +1,14 @@
+// spec: own.excl, own.ref, items.struct, expr.call, expr.interp, stmt.assign, types.string
+// since: v0.07
+// stdout: hello away new\n
+struct Data { text: String, other: String }
+
+fn main() {
+    var data = Data { text: String.from("hello"), other: String.from("there") }
+    const source: ref Data = data
+    const view = source.text.as_str()
+    data.other = String.from("away");
+    print(view)
+    data.text = String.from("new");
+    println(" {data.other} {data.text}")
+}

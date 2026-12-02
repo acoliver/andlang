@@ -50,10 +50,11 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_) | Ty::String) => {
-                if let Some(place) = place_of(base).and_then(|place| self.direct_ref_target(&place)) {
-                    if !places.contains(&place) {
-                        places.push(place);
-                    }
+                self.collect_referenced_backing(base, places);
+            }
+            ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args) => {
+                if let [CallArg::Borrow(base)] = args.as_slice() {
+                    self.collect_referenced_backing(base, places);
                 }
             }
             ExprKind::Slice { base, .. } => self.collect_initializer_places(base, places),
@@ -72,6 +73,14 @@ impl Analyzer<'_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn collect_referenced_backing(&self, base: &Expr, places: &mut Vec<Place>) {
+        if let Some(place) = place_of(base).and_then(|place| self.direct_ref_target(&place)) {
+            if !places.contains(&place) {
+                places.push(place);
+            }
         }
     }
 
