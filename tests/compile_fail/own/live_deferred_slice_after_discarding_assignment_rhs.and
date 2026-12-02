@@ -1,0 +1,24 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer, types.array, types.slice
+// since: v0.07
+// expect-error: E0603 at 13:20
+// no-other-diagnostics
+fn check(stop: bool) -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [[other[..]], [other[..]]]
+    const saved = data[..]
+    defer { println("{saved[0]}"); }
+    views[{
+        if stop {
+            data = [30, 31];
+            return 7;
+        };
+        1
+    }] = {
+        defer { println("rhs"); }
+        [data[..]]
+    }
+    views[1][0][0]
+}
+
+fn main() {}

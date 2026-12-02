@@ -3,6 +3,22 @@
 use super::cli;
 
 #[test]
+fn json_identifies_deferred_borrow_after_index_return_discards_rhs() {
+    let path = "tests/compile_fail/own/live_deferred_slice_after_discarding_assignment_rhs.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0603""#), "{text}");
+    assert!(
+        text.contains(r#""operation":"assign","owner":"data","live_borrow":"`saved`","binding":"saved""#),
+        "{text}"
+    );
+    let creation = format!(r#""creation":{{"path":"{path}","start":345,"end":353,"line":9,"column":19}}"#);
+    assert!(text.contains(&creation), "{text}");
+}
+
+#[test]
 fn json_identifies_named_aggregate_retained_through_assignment_index() {
     let path = "tests/compile_fail/own/live_named_aggregate_rhs_through_assignment_index.and";
     let out = cli(&["check", "--format=json", path]);
