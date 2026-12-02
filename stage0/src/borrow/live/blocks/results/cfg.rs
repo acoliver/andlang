@@ -334,6 +334,11 @@ fn first_entry_input<'b>(
         Some(Stmt::Let(_, Some(value)) | Stmt::Expr(value)) => Some(value),
         // Assignment evaluates the RHS before the target place.
         Some(Stmt::Assign(_, value) | Stmt::CompoundAssign(_, _, value, _)) => Some(value),
+        // A single index into a local has no earlier projection inputs.
+        Some(Stmt::LetRef(_, place)) if matches!(place.root, Root::Local(_)) => match place.path.as_slice() {
+            [Proj::Index(index, _)] => Some(index),
+            _ => None,
+        },
         Some(_) => None,
         None => fallback(),
     }

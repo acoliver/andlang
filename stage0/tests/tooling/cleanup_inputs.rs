@@ -3,6 +3,18 @@
 use super::cli;
 
 #[test]
+fn json_locates_first_reference_index_in_forwarded_block() {
+    let path = "tests/compile_fail/own/live_view_across_forwarded_reference_index.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(r#""code":"E0601""#), "{text}");
+    let index = format!(r#""later_use":{{"path":"{path}","start":560,"end":574,"line":16,"column":34}}"#);
+    assert!(text.contains(&index), "{text}");
+}
+
+#[test]
 fn json_prefers_assignment_rhs_to_target_index_in_forwarded_block() {
     let path = "tests/compile_fail/own/live_view_across_forwarded_indexed_assignment.and";
     let out = cli(&["check", "--format=json", path]);
