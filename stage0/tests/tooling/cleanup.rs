@@ -3,6 +3,24 @@
 use super::cli;
 
 #[test]
+fn json_identifies_enclosing_defer_borrow_on_either_reference_index_return() {
+    let path = "tests/compile_fail/own/live_enclosing_defer_on_return_in_reference_index.and";
+    let out = cli(&["check", "--format=json", path]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = std::str::from_utf8(&out.stderr).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for (diagnostic, (start, end, line)) in lines.into_iter().zip([(273, 286, 8), (708, 721, 26)]) {
+        assert!(diagnostic.contains(r#""code":"E0601"#), "{diagnostic}");
+        assert!(diagnostic.contains(r#""live_borrow":"`view`","binding":"view""#), "{diagnostic}");
+        let creation = format!(
+            r#""creation":{{"path":"{path}","start":{start},"end":{end},"line":{line},"column":18}}"#
+        );
+        assert!(diagnostic.contains(&creation), "{diagnostic}");
+    }
+}
+
+#[test]
 fn json_identifies_loop_head_view_on_reference_index_continue() {
     let path = "tests/compile_fail/own/live_defer_on_continue_in_reference_index.and";
     let out = cli(&["check", "--format=json", path]);
