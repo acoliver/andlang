@@ -1,0 +1,29 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.string
+// since: v0.07
+// stdout: guard a\nfunction changed\nguard a\nfallback a\niteration a ab\nguard b\nfallback b\niteration b ab\nexhausted\nfunction ab\n
+
+fn check(early: bool) {
+    var text = String.from("ab")
+    defer { println("function {text}"); }
+    for c in text.chars() {
+        const saved = text.as_str();
+        match true {
+            true if {
+                defer { println("guard {c}"); }
+                if early {
+                    text = String.from("changed");
+                    return;
+                }
+                false
+            } => {},
+            _ => { println("fallback {c}"); },
+        };
+        defer { println("iteration {c} {saved}"); }
+    }
+    println("exhausted")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
