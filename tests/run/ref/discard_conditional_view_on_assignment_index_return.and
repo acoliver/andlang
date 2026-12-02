@@ -1,0 +1,30 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: rhs exit\nouter\n7\nrhs cleanup\nindex hello!\nouter\n8\nrhs cleanup\nindex\nouter\n5\n
+fn check(stop: usize) -> usize {
+    var text = String.from("hello")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{
+        if stop == 2 {
+            text.push_str("!")
+            println("index {text}")
+            return 8;
+        };
+        println("index")
+        1
+    }] = if stop == 1 {
+        defer { println("rhs exit"); }
+        return 7;
+    } else {
+        defer { println("rhs cleanup"); }
+        text.as_str()
+    }
+    views[1].len()
+}
+
+fn main() {
+    println("{check(1)}")
+    println("{check(2)}")
+    println("{check(0)}")
+}

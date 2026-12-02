@@ -35,7 +35,14 @@ pub(super) struct AssignmentExit<'b> {
 
 enum AssignmentValue<'b> {
     Result(JumpResult<'b>),
-    Retained(Vec<ResultPart<'b>>),
+    Retained(Vec<ResultPart<'b>>, Option<Box<AssignmentBranch<'b>>>),
+}
+
+struct AssignmentBranch<'b> {
+    cond: &'b Expr,
+    jump: JumpArm<'b>,
+    then_yields: bool,
+    block: &'b Block,
 }
 
 fn input_completes(input: &Expr) -> bool {
@@ -139,8 +146,6 @@ impl Analyzer<'_> {
         let local_view_store = value.ty == Ty::Str
             && matches!(stmt, Stmt::Assign(..))
             && matches!(place.root, Root::Local(id) if self.f.locals[id].kind == LocalKind::Var && !self.alias[id]);
-        // Projected stores can retain a single RHS evaluation across the target.
-        // A structured RHS would need a separate capture for each completion path.
         let ordinary_rhs = normal(value);
         let inline_alias_store = value.ty == Ty::Str
             && matches!(stmt, Stmt::Assign(..))
@@ -149,20 +154,20 @@ impl Analyzer<'_> {
             });
         // Inline fields have no target expressions between RHS cleanup and the store.
         let immediate_store = place.path.iter().all(|proj| matches!(proj, Proj::Field(_)));
-        if self.scoped(value.ty)
-            && !((local_view_store || inline_alias_store) && (immediate_store || ordinary_rhs))
-        {
+        if self.scoped(value.ty) && !(local_view_store || inline_alias_store) {
             return None;
         }
         let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
         let (plan, input) = if ordinary_rhs {
             let parts = self.cleanup_result(Some(value))?;
             let plan = if self.scoped(value.ty) {
-                AssignmentValue::Retained(parts)
+                AssignmentValue::Retained(parts, None)
             } else {
                 AssignmentValue::Result(JumpResult::Parts(parts))
             };
             (plan, Some(value))
+        } else if self.scoped(value.ty) && !immediate_store {
+            self.retained_conditional_assignment(value, &scopes)?
         } else {
             let plan = self.exiting_input_result(value, &scopes)?;
             let input = exiting_input_witness(&plan);
@@ -182,6 +187,24 @@ impl Analyzer<'_> {
                 reaches_store,
             })),
         })
+    }
+
+    fn retained_conditional_assignment<'b>(
+        &self,
+        value: &'b Expr,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<(AssignmentValue<'b>, Option<&'b Expr>)> {
+        let JumpResult::Conditional { cond, arms, .. } = self.conditional_jump_result(value, scopes)? else {
+            return None;
+        };
+        // With a single producing arm, only that arm needs the target continuation.
+        let (jump, then_yields, block, parts) = match *arms {
+            [CleanupArm::ArmResult { block, result }, CleanupArm::Jump(jump)] => (jump, true, block, result),
+            [CleanupArm::Jump(jump), CleanupArm::ArmResult { block, result }] => (jump, false, block, result),
+            _ => return None,
+        };
+        let branch = Box::new(AssignmentBranch { cond, jump, then_yields, block });
+        Some((AssignmentValue::Retained(parts, Some(branch)), Some(cond)))
     }
 
     pub(super) fn initializer_statement_exit<'b>(

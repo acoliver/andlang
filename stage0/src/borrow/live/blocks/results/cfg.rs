@@ -72,29 +72,42 @@ impl<'b> Cfg<'b> {
                 let bind = self.node(Op::Initialize(id), [next]);
                 self.lower_result(*plan, &[], bind)
             }
-            StatementExitKind::Assign(plan) => {
-                let slot = self.next_capture;
-                let uses = match &plan.value {
-                    AssignmentValue::Retained(parts) => {
-                        self.next_capture += parts.len();
-                        parts.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)).collect()
-                    }
-                    AssignmentValue::Result(_) => LiveSet::new(),
-                };
-                let store = if plan.reaches_store {
-                    self.node(Op::Assign(plan.place, plan.span, uses), [next])
-                } else {
-                    self.node(Op::Join, [])
-                };
-                let target = self.index_inputs(plan.indices, store);
-                match plan.value {
-                    AssignmentValue::Result(value) => self.lower_result(value, &[], target),
-                    AssignmentValue::Retained(parts) => self.capture_parts(parts, slot, target),
-                }
-            }
+            StatementExitKind::Assign(plan) => self.assignment(*plan, next),
             StatementExitKind::Reference(plan) => {
                 let bind = self.node(Op::BindReference(plan.id, plan.place), [next]);
                 self.index_inputs(plan.indices, bind)
+            }
+        }
+    }
+
+    fn assignment(&mut self, plan: AssignmentExit<'b>, next: Node) -> Node {
+        let slot = self.next_capture;
+        let uses = match &plan.value {
+            AssignmentValue::Retained(parts, _) => {
+                self.next_capture += parts.len();
+                parts.iter().enumerate().filter_map(|(i, part)| part.cleanup_use(slot + i)).collect()
+            }
+            AssignmentValue::Result(_) => LiveSet::new(),
+        };
+        let store = if plan.reaches_store {
+            self.node(Op::Assign(plan.place, plan.span, uses.clone()), [next])
+        } else {
+            self.node(Op::Join, [])
+        };
+        let target = self.index_inputs(plan.indices, store);
+        match plan.value {
+            AssignmentValue::Result(value) => self.lower_result(value, &[], target),
+            AssignmentValue::Retained(parts, None) => self.capture_parts(parts, slot, target),
+            AssignmentValue::Retained(parts, Some(branch)) => {
+                let AssignmentBranch { cond, jump, then_yields, block } = *branch;
+                // RHS cleanup consumes the outgoing result even if the target later exits.
+                let result = self.node(Op::ResultUse(uses), [target]);
+                let result = self.cleanup([block.stmts.as_slice()], result);
+                let capture = self.capture_parts(parts, slot, result);
+                let yields = self.node(Op::Statements(&block.stmts, block.tail.as_deref()), [capture]);
+                let exits = self.jump(jump);
+                let arms = if then_yields { [yields, exits] } else { [exits, yields] };
+                self.node(Op::Eval(cond), arms)
             }
         }
     }
