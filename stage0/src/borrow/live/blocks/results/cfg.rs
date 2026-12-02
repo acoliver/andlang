@@ -746,11 +746,11 @@ impl Analyzer<'_> {
         let saved = self.capture_slots;
         self.capture_slots = cfg.next_capture;
         // A consumer is visited before its capture in the backward scan.
-        // Register exact inline places up front, including for nested scans.
+        // Register exact owned places up front, including for nested scans.
         for (op, _) in &cfg.nodes {
             if let Op::Capture(ResultPart::Captured { place, owner, .. }, slot) = op {
-                if self.storage_root(place, false) == Some(*owner) {
-                    self.inline_capture_places.insert(*slot, place.as_ref().clone());
+                if self.owned_storage_root(place) == Some(*owner) {
+                    self.owned_capture_places.insert(*slot, place.as_ref().clone());
                 }
             }
         }
@@ -765,7 +765,7 @@ impl Analyzer<'_> {
             }
             facts.push(input);
         }
-        self.inline_capture_places.split_off(&saved);
+        self.owned_capture_places.split_off(&saved);
         self.capture_slots = saved;
         if !self.reported {
             *live = std::mem::take(&mut facts[entry]);
