@@ -25,7 +25,7 @@ struct ForwardedResult<'b> {
     scopes: Vec<&'b [Stmt]>,
     prefixes: Vec<SequencePrefix<'b>>,
     result: Box<JumpResult<'b>>,
-    tail: &'b Expr,
+    tail: Option<&'b Expr>,
 }
 
 struct BorrowedSequence<'b> {
@@ -199,19 +199,25 @@ impl Analyzer<'_> {
         let mut scopes = inherited.to_vec();
         let mut prefixes = Vec::new();
         let (result, tail) = loop {
-            let (stmts, tail) = block_end(body)?;
-            // A discarded non-borrowing statement can share tail lowering.
-            // Block wrappers preserve their own defer registrations.
-            if body.tail.is_none()
-                && (require_active_defer
-                    || !matches!(tail.kind, ExprKind::If(..) | ExprKind::Match { .. } | ExprKind::Block(_))
-                    || self.scoped(tail.ty)
-                    || normal(tail))
-            {
-                return None;
-            }
+            let (stmts, tail) = if require_active_defer {
+                (body.stmts.as_slice(), Some(body.tail.as_deref()?))
+            } else if let Some((prefix, end)) = block_end(body).filter(|(_, end)| {
+                body.tail.is_some()
+                    || (matches!(end.kind, ExprKind::If(..) | ExprKind::Match { .. } | ExprKind::Block(_))
+                        && !self.scoped(end.ty)
+                        && !normal(end))
+            }) {
+                (prefix, Some(end))
+            } else {
+                // There is no result to carry; the prefix still owns its
+                // exit edges and any cleanup registered on fallthrough.
+                (body.stmts.as_slice(), None)
+            };
             prefixes.push(SequencePrefix { stmts, exits: self.statement_exits(stmts, &scopes)? });
             scopes.push(stmts);
+            let Some(tail) = tail else {
+                break (Box::new(JumpResult::Parts(Vec::new())), None);
+            };
             if let ExprKind::Block(nested) = &tail.kind {
                 body = nested;
             } else {
@@ -227,7 +233,7 @@ impl Analyzer<'_> {
                 } else {
                     return None;
                 };
-                break (Box::new(result), tail);
+                break (Box::new(result), Some(tail));
             }
         };
         Some(ForwardedResult { scopes, prefixes, result, tail })
