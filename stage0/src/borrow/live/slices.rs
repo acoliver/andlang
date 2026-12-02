@@ -4,21 +4,7 @@ use super::*;
 
 impl Analyzer<'_> {
     pub(super) fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
-        if let Some(place) = self.referenced_array_slice_place(base) {
-            let owner = self.owned_storage_root(&place).expect("resolved slice backing is owned");
-            let slot = self.reserve_slice_capture(owner, &place);
-            let usage = LiveUse::IndexedSlice {
-                slot,
-                owner,
-                creation: base.loc.span,
-                later_use: self.consumer_witness(e),
-            };
-            live.insert(usage);
-            self.scan_live_result(index, live);
-            live.remove(&usage);
-            self.release_slice_capture(slot);
-            // The broader reference is used to form the slice, not to index it.
-            self.scan_live_result(base, live);
+        if self.scan_referenced_array_slice(e, base, Some(index), live).is_some() {
             return;
         }
         if let Some(id) = self.retained_view_local(base) {
@@ -50,11 +36,39 @@ impl Analyzer<'_> {
         }
     }
 
-    fn referenced_array_slice_place(&self, slice: &Expr) -> Option<Place> {
+    fn scan_referenced_array_slice(
+        &mut self,
+        consumer: &Expr,
+        slice: &Expr,
+        index: Option<&Expr>,
+        live: &mut LiveSet,
+    ) -> Option<()> {
         let ExprKind::Slice { base, .. } = &slice.kind else { return None };
         let place = place_of(base)?;
-        (matches!(base.ty, Ty::Array(_)) && matches!(place.path.as_slice(), [Proj::Deref, _, ..]))
-            .then(|| self.direct_ref_target(&place))?
+        if !matches!(base.ty, Ty::Array(_)) || !matches!(place.path.as_slice(), [Proj::Deref, _, ..]) {
+            return None;
+        }
+        let place = self.direct_ref_target(&place)?;
+        let owner = self.owned_storage_root(&place)?;
+        let slot = self.reserve_slice_capture(owner, &place);
+        let creation = slice.loc.span;
+        let later_use = self.consumer_witness(consumer);
+        let usage = if index.is_some() {
+            LiveUse::IndexedSlice { slot, owner, creation, later_use }
+        } else {
+            LiveUse::ArraySubview { slot, owner, creation, later_use }
+        };
+        live.insert(usage);
+        if let Some(index) = index {
+            self.scan_live_result(index, live);
+        } else {
+            self.scan_slice_bounds(consumer, live);
+        }
+        live.remove(&usage);
+        self.release_slice_capture(slot);
+        // Only forming the initial slice needs the broader reference.
+        self.scan_live_result(slice, live);
+        Some(())
     }
 
     fn consumer_witness(&self, consumer: &Expr) -> Option<Span> {
@@ -109,6 +123,9 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn scan_local_subview(&mut self, view: &Expr, base: &Expr, live: &mut LiveSet) {
+        if self.scan_referenced_array_slice(view, base, None, live).is_some() {
+            return;
+        }
         let Some(id) = self.subview_local(view) else {
             if let Some((owner, place, source)) = self.direct_slice_chain(view) {
                 // The source view has captured its pointer before the subview bounds.
