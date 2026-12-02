@@ -1,0 +1,32 @@
+// spec: own.excl, expr.block, expr.call, expr.index, expr.interp, expr.jump, expr.loop, expr.match, stmt.assign, stmt.defer, types.array, types.string, types.tuple
+// since: v0.07
+// expect-error: E0601 at 10:17
+// no-other-diagnostics
+fn check(redirect: bool) {
+    var original = String.from("original")
+    var replacement = String.from("replacement")
+    var slots = [0]
+    const result = outer: loop {
+        defer { replacement.push_str("!"); println("outer {original}"); }
+        const inner = middle: loop {
+            defer { println("middle"); }
+            slots[{
+                defer { println("index"); }
+                loop {
+                    const unused = break middle (original.as_str(), match redirect {
+                        true => { break outer (replacement.as_str(), 8); },
+                        false => 2,
+                    });
+                }
+            }] = 1;
+        }
+        println("middle result {inner.0} {inner.1}")
+        break ("normal", 0);
+    }
+    println("outer result {result.0} {result.1}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
