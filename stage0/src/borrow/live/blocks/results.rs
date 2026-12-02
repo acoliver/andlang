@@ -188,7 +188,8 @@ impl Analyzer<'_> {
             CleanupArm::Jump(_)
             | CleanupArm::Fallthrough { .. }
             | CleanupArm::ArmResult { .. }
-            | CleanupArm::Mixed(..) => true,
+            | CleanupArm::Mixed(..)
+            | CleanupArm::MixedResult(..) => true,
             CleanupArm::ForwardedResult(plan) => Self::localize_forwarded_fallthrough(plan, inherited),
             CleanupArm::BorrowedSequence(plan) => Self::localize_borrowed_sequence(plan, inherited),
             _ => false,
