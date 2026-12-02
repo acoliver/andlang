@@ -146,7 +146,7 @@ pub(super) fn is_inline_static_projection(mut value: &Expr) -> bool {
     loop {
         value = match &value.kind {
             ExprKind::Field(base, _) => base,
-            ExprKind::Index(base, _) if matches!(base.ty, Ty::Array(_)) => base,
+            ExprKind::Index(base, _) if matches!(base.ty, Ty::Array(_) | Ty::Slice(_)) => base,
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_) | Ty::Slice(_)) => base,
             ExprKind::Static(_) => return true,
             // Do not follow references or pointers into other storage.
