@@ -128,24 +128,36 @@ impl<'b> Cfg<'b> {
             AssignmentValue::Result(value) => self.lower_result(value, &[], target),
             AssignmentValue::Retained(parts, CapturePrefix::None) => self.capture_parts(parts, slot, target),
             AssignmentValue::Retained(parts, CapturePrefix::Conditional(branch)) => {
-                let AssignmentBranch { cond, jump, then_yields, block } = *branch;
-                // RHS cleanup consumes the outgoing result even if the target later exits.
                 let result = self.node(Op::ResultUse(uses), [target]);
-                let result = self.cleanup([block.stmts.as_slice()], result);
-                let capture = self.capture_parts(parts, slot, result);
-                let yields = self.node(Op::Statements(&block.stmts, block.tail.as_deref()), [capture]);
-                let exits = self.jump(jump);
-                let arms = if then_yields { [yields, exits] } else { [exits, yields] };
-                self.node(Op::Eval(cond), arms)
+                self.retained_branch(*branch, parts, slot, result)
             }
-            AssignmentValue::Retained(parts, CapturePrefix::Forwarded { scopes, prefixes, tail }) => {
+            AssignmentValue::Retained(parts, CapturePrefix::Forwarded { scopes, prefixes, tail, branch }) => {
                 let result = self.node(Op::ResultUse(uses), [target]);
                 let cleanup = self.cleanup(scopes, result);
-                let capture = self.capture_parts(parts, slot, cleanup);
-                self.forwarded_prefixes(prefixes, capture, tail)
+                let entry = match branch {
+                    Some(branch) => self.retained_branch(*branch, parts, slot, cleanup),
+                    None => self.capture_parts(parts, slot, cleanup),
+                };
+                self.forwarded_prefixes(prefixes, entry, tail)
             }
             AssignmentValue::Match(..) => unreachable!("match assignments are lowered separately"),
         }
+    }
+
+    fn retained_branch(
+        &mut self,
+        branch: AssignmentBranch<'b>,
+        parts: Vec<ResultPart<'b>>,
+        slot: usize,
+        next: Node,
+    ) -> Node {
+        let AssignmentBranch { cond, jump, then_yields, block } = branch;
+        let cleanup = self.cleanup([block.stmts.as_slice()], next);
+        let capture = self.capture_parts(parts, slot, cleanup);
+        let yields = self.node(Op::Statements(&block.stmts, block.tail.as_deref()), [capture]);
+        let exits = self.jump(jump);
+        let arms = if then_yields { [yields, exits] } else { [exits, yields] };
+        self.node(Op::Eval(cond), arms)
     }
 
     fn index_inputs(&mut self, indices: IndexedInputs<'b>, mut next: Node) -> Node {

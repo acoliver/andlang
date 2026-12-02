@@ -1,0 +1,26 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.jump, expr.match, stmt.assign, stmt.defer
+// since: v0.07
+// stdout: arm\nouter\n7\narm\nouter\n8\ntail\narm\nindex\nlater\nouter\n5\n
+fn check(choice: i32, stop: bool, yield_view: bool) -> usize {
+    var first = String.from("hello")
+    var views: [str; 2] = ["", ""]
+    defer { println("outer"); }
+    views[{ println("index"); 1 }] = match choice {
+        1 => {
+            defer { println("arm"); }
+            if stop { return 7; };
+            if yield_view {
+                defer { println("tail"); }
+                first.as_str()
+            } else { return 8; }
+        },
+        _ => "empty",
+    }
+    defer { println("later"); }
+    views[1].len()
+}
+fn main() {
+    println("{check(1, true, true)}")
+    println("{check(1, false, false)}")
+    println("{check(1, false, true)}")
+}

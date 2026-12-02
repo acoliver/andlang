@@ -42,7 +42,12 @@ enum AssignmentValue<'b> {
 enum CapturePrefix<'b> {
     None,
     Conditional(Box<AssignmentBranch<'b>>),
-    Forwarded { scopes: Vec<&'b [Stmt]>, prefixes: Vec<SequencePrefix<'b>>, tail: Option<&'b Expr> },
+    Forwarded {
+        scopes: Vec<&'b [Stmt]>,
+        prefixes: Vec<SequencePrefix<'b>>,
+        tail: Option<&'b Expr>,
+        branch: Option<Box<AssignmentBranch<'b>>>,
+    },
 }
 
 struct AssignmentMatchArm<'b> {
@@ -71,10 +76,42 @@ fn retained_arm_capture(result: JumpResult<'_>) -> Option<(Vec<ResultPart<'_>>, 
             let JumpResult::Parts(parts) = *result else { return None };
             // Only the arm-local scopes unwind before the target.
             let scopes = scopes.split_off(scopes.len() - prefixes.len());
-            Some((parts, CapturePrefix::Forwarded { scopes, prefixes, tail }))
+            Some((parts, CapturePrefix::Forwarded { scopes, prefixes, tail, branch: None }))
+        }
+        JumpResult::BorrowedSequence(plan) => {
+            let BorrowedSequence { mut scopes, mut wrappers, prefix, terminal, exits, .. } = *plan;
+            let ConditionalStatement { cond, then_arm, else_arm } = terminal;
+            let (parts, branch) = retained_branch(cond, [then_arm, else_arm])?;
+            // The jump arms and prefix exits already carry their full cleanup paths.
+            let mut scopes = scopes.split_off(scopes.len() - wrappers.len());
+            scopes.push(prefix);
+            wrappers.push(SequencePrefix { stmts: prefix, exits });
+            Some((
+                parts,
+                CapturePrefix::Forwarded {
+                    scopes,
+                    prefixes: wrappers,
+                    tail: Some(cond),
+                    branch: Some(branch),
+                },
+            ))
         }
         _ => None,
     }
+}
+
+fn retained_branch<'b>(
+    cond: &'b Expr,
+    arms: [CleanupArm<'b>; 2],
+) -> Option<(Vec<ResultPart<'b>>, Box<AssignmentBranch<'b>>)> {
+    // Only the producing arm needs the target continuation.
+    let (jump, then_yields, block, parts) = match arms {
+        [CleanupArm::ArmResult { block, result }, CleanupArm::Jump(jump)] => (jump, true, block, result),
+        [CleanupArm::Jump(jump), CleanupArm::ArmResult { block, result }] => (jump, false, block, result),
+        _ => return None,
+    };
+    let branch = Box::new(AssignmentBranch { cond, jump, then_yields, block });
+    Some((parts, branch))
 }
 
 fn input_completes(input: &Expr) -> bool {
@@ -288,13 +325,7 @@ impl Analyzer<'_> {
         let JumpResult::Conditional { cond, arms, .. } = self.conditional_jump_result(value, scopes)? else {
             return None;
         };
-        // With a single producing arm, only that arm needs the target continuation.
-        let (jump, then_yields, block, parts) = match *arms {
-            [CleanupArm::ArmResult { block, result }, CleanupArm::Jump(jump)] => (jump, true, block, result),
-            [CleanupArm::Jump(jump), CleanupArm::ArmResult { block, result }] => (jump, false, block, result),
-            _ => return None,
-        };
-        let branch = Box::new(AssignmentBranch { cond, jump, then_yields, block });
+        let (parts, branch) = retained_branch(cond, *arms)?;
         Some((AssignmentValue::Retained(parts, CapturePrefix::Conditional(branch)), Some(cond)))
     }
 
