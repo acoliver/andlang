@@ -1,0 +1,15 @@
+// spec: own.excl, expr.call, expr.index, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0601 at 11:37
+// no-other-diagnostics
+fn reset(mut data: [i64; 2]) -> i64 { data = [30, 31]; 1 }
+
+fn check() -> i64 {
+    var data: [i64; 2] = [10, 11]
+    var other: [i64; 2] = [20, 21]
+    var views = [(other[..], 0), (other[..], 0)]
+    views[1] = (data[..], reset(mut data))
+    views[1].0[0] + views[1].1
+}
+
+fn main() {}
