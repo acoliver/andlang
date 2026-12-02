@@ -8,6 +8,7 @@ enum Member<'b> {
     AddressArg(&'b CallArg),
     Callee(LocalId, &'b Expr),
     Invoke(&'b Expr),
+    BoxAddress(LocalId, Span),
     Enter(&'b [Stmt], &'b Expr),
     Leave(&'b [Stmt]),
 }
@@ -147,6 +148,13 @@ impl Analyzer<'_> {
                     }
                     invokes_mutably = true;
                 }
+                CallArg::Mut(place, loc) => {
+                    // Evaluating a boxed field saves an address into the allocation,
+                    // so the box must survive even before the exclusive use at invocation.
+                    let owner = self.box_address_owner(place)?;
+                    members.push(Member::BoxAddress(owner, loc.span));
+                    invokes_mutably = true;
+                }
                 _ => return None,
             }
         }
@@ -154,6 +162,18 @@ impl Analyzer<'_> {
             members.push(Member::Invoke(call));
         }
         self.split_members(call.loc.span, &members, scopes)
+    }
+
+    fn box_address_owner(&self, place: &Place) -> Option<LocalId> {
+        let (Root::Local(owner), [Proj::Deref, fields @ ..]) = (place.root, place.path.as_slice()) else {
+            return None;
+        };
+        if !matches!(self.f.locals[owner].ty, Ty::Boxed(_))
+            || !fields.iter().all(|proj| matches!(proj, Proj::Field(_)))
+        {
+            return None;
+        }
+        self.whole_owner(&Place::local(owner))
     }
 
     fn call_callee<'b>(&self, callee: &'b Expr) -> Option<Member<'b>> {
@@ -317,6 +337,7 @@ impl Analyzer<'_> {
                 parts.push(ResultPart::Captured { owner, place, value, source });
             }
             Member::Callee(id, expr) => parts.push(ResultPart::Stable(id, expr)),
+            Member::BoxAddress(owner, span) => parts.push(ResultPart::BoxAddress(owner, span)),
             Member::Invoke(call) => parts.push(ResultPart::Invoke(call)),
             Member::Enter(stmts, tail) => {
                 if falls_through(stmts, None) {

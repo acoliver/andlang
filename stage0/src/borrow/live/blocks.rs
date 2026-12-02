@@ -122,6 +122,7 @@ struct ConditionalExit<'b> {
 enum ResultPart<'b> {
     Plain(&'b Expr),
     Invoke(&'b Expr),
+    BoxAddress(LocalId, Span),
     Cleanup(&'b [Stmt]),
     Prefix(&'b [Stmt], &'b Expr),
     Discard(Box<JumpResult<'b>>),
@@ -129,26 +130,6 @@ enum ResultPart<'b> {
     ExitingPrefix(SequencePrefix<'b>, &'b Expr),
     Stable(LocalId, &'b Expr),
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
-}
-
-impl ResultPart<'_> {
-    fn cleanup_use(&self, slot: usize) -> Option<LiveUse> {
-        match self {
-            Self::Captured { owner, value, source, .. } => Some(LiveUse::CleanupResult {
-                slot,
-                owner: *owner,
-                creation: source.unwrap_or(value).loc.span,
-            }),
-            Self::Stable(id, _) => Some(LiveUse::Local(*id)),
-            Self::Plain(_)
-            | Self::Invoke(_)
-            | Self::Cleanup(_)
-            | Self::Prefix(..)
-            | Self::ExitingPrefix(..)
-            | Self::ConditionalExit { .. }
-            | Self::Discard(_) => None,
-        }
-    }
 }
 
 enum JumpResult<'b> {
@@ -744,6 +725,9 @@ impl Analyzer<'_> {
                 );
             }
             ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
+            ResultPart::BoxAddress(..) => {
+                live.remove(&usage.expect("box address has a loan"));
+            }
             ResultPart::Invoke(call) => self.check_live_mut_args(call, live),
             ResultPart::Cleanup(stmts) => self.scan_result_and_cleanup(Vec::new(), [stmts], live),
             ResultPart::Discard(_) | ResultPart::ExitingPrefix(..) | ResultPart::ConditionalExit { .. } => {

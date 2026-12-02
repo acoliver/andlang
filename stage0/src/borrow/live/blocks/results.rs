@@ -150,6 +150,29 @@ pub(super) fn is_exiting_call(expr: &Expr) -> bool {
         && !normal(expr)
 }
 
+impl ResultPart<'_> {
+    pub(super) fn cleanup_use(&self, slot: usize) -> Option<LiveUse> {
+        match self {
+            Self::Captured { owner, value, source, .. } => Some(LiveUse::CleanupResult {
+                slot,
+                owner: *owner,
+                creation: source.unwrap_or(value).loc.span,
+            }),
+            Self::BoxAddress(owner, creation) => {
+                Some(LiveUse::CleanupResult { slot, owner: *owner, creation: *creation })
+            }
+            Self::Stable(id, _) => Some(LiveUse::Local(*id)),
+            Self::Plain(_)
+            | Self::Invoke(_)
+            | Self::Cleanup(_)
+            | Self::Prefix(..)
+            | Self::ExitingPrefix(..)
+            | Self::ConditionalExit { .. }
+            | Self::Discard(_) => None,
+        }
+    }
+}
+
 pub(super) fn parts_have_exits(parts: &[ResultPart<'_>]) -> bool {
     parts.iter().any(|part| {
         matches!(
