@@ -1,0 +1,33 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.index, expr.jump, expr.order, stmt.assign, stmt.defer, types.array, types.slice
+// since: v0.07
+// stdout: first\nargument\nouter\n30\nfirst\nargument\ncall\nouter\n11\nsecond\nargument\ncall\nouter\n21\n
+fn read(view: [i64], tag: i64) -> i64 {
+    println("call")
+    view[0] + tag
+}
+
+fn check(choose: bool, stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    defer { println("outer"); }
+    read(if choose {
+        defer { println("first"); }
+        first[..]
+    } else {
+        defer { println("second"); }
+        second[..]
+    }, {
+        defer { println("argument"); }
+        if stop {
+            first = [30, 31];
+            return first[0];
+        };
+        1
+    })
+}
+
+fn main() {
+    println("{check(true, true)}")
+    println("{check(true, false)}")
+    println("{check(false, false)}")
+}

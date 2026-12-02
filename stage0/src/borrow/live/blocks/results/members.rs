@@ -177,7 +177,12 @@ impl Analyzer<'_> {
         scalar(value.ty)
             || (self.scoped(value.ty)
                 && self.p.is_copy(value.ty)
-                && matches!(value.kind, ExprKind::Tuple(_) | ExprKind::Struct(..) | ExprKind::Variant(..)))
+                && (matches!(value.kind, ExprKind::Tuple(_) | ExprKind::Struct(..) | ExprKind::Variant(..))
+                    || (matches!(value.ty, Ty::Str | Ty::Slice(_))
+                        && matches!(
+                            value.kind,
+                            ExprKind::If(..) | ExprKind::Match { .. } | ExprKind::Block(_)
+                        ))))
     }
 
     fn split_members<'b>(
