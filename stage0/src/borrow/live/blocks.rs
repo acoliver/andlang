@@ -99,6 +99,7 @@ struct StatementExit<'b> {
 enum StatementExitKind<'b> {
     Conditional(Box<ConditionalStatement<'b>>),
     Structured(Box<JumpResult<'b>>),
+    Reference(Box<results::ReferenceExit<'b>>),
 }
 
 struct ConditionalStatement<'b> {
@@ -322,10 +323,14 @@ impl Analyzer<'_> {
         // Validate each prefix before using it as an enclosing cleanup scope.
         for (index, stmt) in stmts.iter().enumerate() {
             if !falls_through(std::slice::from_ref(stmt), None) {
-                let Stmt::Expr(test) = stmt else { return None };
                 let prefix = &stmts[..index];
-                let exit = self.nonterminal_statement_exit(prefix, test, inherited)?;
-                exits.push(exit);
+                exits.push(match stmt {
+                    Stmt::Expr(test) => self.nonterminal_statement_exit(prefix, test, inherited)?,
+                    Stmt::LetRef(id, place) => {
+                        self.reference_statement_exit(prefix, *id, place, inherited)?
+                    }
+                    _ => return None,
+                });
             }
         }
         Some(exits)
@@ -608,7 +613,7 @@ impl Analyzer<'_> {
         let has_structured_exit = exits
             .iter()
             .chain(tail_exit.iter())
-            .any(|exit| matches!(exit.kind, StatementExitKind::Structured(_)));
+            .any(|exit| !matches!(exit.kind, StatementExitKind::Conditional(_)));
         (has_structured_exit || exits.len() + usize::from(tail_exit.is_some()) > 1)
             .then_some(MixedPlan::Sequence { block, exits, tail_exit })
     }

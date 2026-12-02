@@ -23,6 +23,12 @@ enum GuardPlan<'b> {
     Structured(Box<JumpResult<'b>>),
 }
 
+pub(super) struct ReferenceExit<'b> {
+    id: LocalId,
+    place: &'b Place,
+    indices: Vec<(&'b Expr, Option<JumpResult<'b>>)>,
+}
+
 impl Analyzer<'_> {
     pub(super) fn scan_jump_result(
         &mut self,
@@ -62,6 +68,35 @@ impl Analyzer<'_> {
             _ if operand.is_none_or(normal) => self.cleanup_result(operand).map(JumpResult::Parts),
             _ => None,
         }
+    }
+
+    pub(super) fn reference_statement_exit<'b>(
+        &self,
+        prefix: &'b [Stmt],
+        id: LocalId,
+        place: &'b Place,
+        inherited: &[&'b [Stmt]],
+    ) -> Option<StatementExit<'b>> {
+        let scopes: Vec<_> = inherited.iter().copied().chain([prefix]).collect();
+        let indices = place_indices(place)
+            .map(|index| {
+                let result = if normal(index) {
+                    None
+                } else {
+                    Some(self.structured_statement_result(index, &scopes)?)
+                };
+                Some((index, result))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let input = first_reference_index(place).and_then(|_| {
+            let (index, result) = indices.first()?;
+            result.as_ref().map_or(Some(*index), |plan| result_input(plan, None))
+        });
+        Some(StatementExit {
+            index: prefix.len(),
+            input,
+            kind: StatementExitKind::Reference(Box::new(ReferenceExit { id, place, indices })),
+        })
     }
 
     pub(super) fn structured_statement_result<'b>(

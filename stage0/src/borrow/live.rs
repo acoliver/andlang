@@ -61,17 +61,19 @@ impl Analyzer<'_> {
             Stmt::Assign(p, value) => self.scan_live_assignment(p, value, value.loc.span, live),
             Stmt::CompoundAssign(p, _, value, loc) => self.scan_live_assignment(p, value, loc.span, live),
             Stmt::LetRef(id, p) => {
-                if live.remove(&LiveUse::Local(*id)) && self.tracks_alias(*id) {
-                    if let Some(root) = self.inline_alias_root(p) {
-                        live.insert(LiveUse::Local(root));
-                    }
-                }
-                live.extend(self.alias_initializer_source(p).map(LiveUse::Local));
+                self.bind_live_reference(*id, p, live);
                 self.scan_live_indices(p, live);
             }
             // Cleanup on an early exit is not modeled yet.
             Stmt::Defer(_) => live.clear(),
         }
+    }
+
+    fn bind_live_reference(&self, id: LocalId, place: &Place, live: &mut LiveSet) {
+        if live.remove(&LiveUse::Local(id)) && self.tracks_alias(id) {
+            live.extend(self.inline_alias_root(place).map(LiveUse::Local));
+        }
+        live.extend(self.alias_initializer_source(place).map(LiveUse::Local));
     }
 
     fn scan_live_assignment(&mut self, p: &Place, value: &Expr, span: Span, live: &mut LiveSet) {
