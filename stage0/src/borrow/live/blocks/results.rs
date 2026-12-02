@@ -59,6 +59,14 @@ struct AssignmentMatchArm<'b> {
 enum AssignmentMatchTransfer<'b> {
     Exit(Box<JumpArm<'b>>),
     Store(AssignmentExit<'b>),
+    Branch(Box<AssignmentStoreBranch<'b>>),
+}
+
+struct AssignmentStoreBranch<'b> {
+    cond: &'b Expr,
+    prefixes: Vec<SequencePrefix<'b>>,
+    then_store: AssignmentExit<'b>,
+    else_store: AssignmentExit<'b>,
 }
 
 struct AssignmentBranch<'b> {
@@ -301,24 +309,68 @@ impl Analyzer<'_> {
                         (result, guard_plan)
                     }
                 };
-                let transfer = match result {
-                    JumpResult::Exit(jump) => AssignmentMatchTransfer::Exit(jump),
-                    result => {
-                        let (parts, prefix) = retained_arm_capture(result)?;
-                        let indices = self.plan_index_inputs(place, scopes)?;
-                        let reaches_store = indices.iter().all(|(index, _)| input_completes(index));
-                        AssignmentMatchTransfer::Store(AssignmentExit {
-                            place,
-                            span,
-                            value: AssignmentValue::Retained(parts, prefix),
-                            indices,
-                            reaches_store,
-                        })
-                    }
-                };
+                let transfer = self.retained_match_transfer(result, place, span, scopes)?;
                 Some(AssignmentMatchArm { arm, guard_plan: Some(guard_plan), transfer })
             })
             .collect()
+    }
+
+    fn retained_match_transfer<'b>(
+        &self,
+        result: JumpResult<'b>,
+        place: &'b Place,
+        span: Span,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<AssignmentMatchTransfer<'b>> {
+        let store = |parts, prefix| {
+            let indices = self.plan_index_inputs(place, scopes)?;
+            let reaches_store = indices.iter().all(|(index, _)| input_completes(index));
+            Some(AssignmentExit {
+                place,
+                span,
+                value: AssignmentValue::Retained(parts, prefix),
+                indices,
+                reaches_store,
+            })
+        };
+        let result = match result {
+            JumpResult::Exit(jump) => return Some(AssignmentMatchTransfer::Exit(jump)),
+            JumpResult::BorrowedSequence(plan)
+                if matches!(
+                    (&plan.terminal.then_arm, &plan.terminal.else_arm),
+                    (CleanupArm::ArmResult { .. }, CleanupArm::ArmResult { .. })
+                ) =>
+            {
+                let BorrowedSequence { scopes: active, mut wrappers, prefix, terminal, exits, .. } = *plan;
+                let mut local = active[active.len() - wrappers.len()..].to_vec();
+                local.push(prefix);
+                let arm_store = |arm| {
+                    let CleanupArm::ArmResult { block, result } = arm else { return None };
+                    let mut scopes = local.clone();
+                    scopes.push(block.stmts.as_slice());
+                    let prefixes = vec![SequencePrefix { stmts: &block.stmts, exits: Vec::new() }];
+                    store(
+                        result,
+                        CapturePrefix::Forwarded {
+                            scopes,
+                            prefixes,
+                            tail: block.tail.as_deref(),
+                            branch: None,
+                        },
+                    )
+                };
+                wrappers.push(SequencePrefix { stmts: prefix, exits });
+                return Some(AssignmentMatchTransfer::Branch(Box::new(AssignmentStoreBranch {
+                    cond: terminal.cond,
+                    prefixes: wrappers,
+                    then_store: arm_store(terminal.then_arm)?,
+                    else_store: arm_store(terminal.else_arm)?,
+                })));
+            }
+            result => result,
+        };
+        let (parts, prefix) = retained_arm_capture(result)?;
+        Some(AssignmentMatchTransfer::Store(store(parts, prefix)?))
     }
 
     fn retained_conditional_assignment<'b>(

@@ -98,6 +98,7 @@ impl<'b> Cfg<'b> {
             let body = match transfer {
                 AssignmentMatchTransfer::Exit(jump) => self.jump(*jump),
                 AssignmentMatchTransfer::Store(plan) => self.single_assignment(plan, dest),
+                AssignmentMatchTransfer::Branch(branch) => self.assignment_store_branch(*branch, dest),
             };
             let next = match (arm.guard.as_ref(), guard_plan) {
                 (Some(guard), Some(plan)) => self.guard(guard, plan, body, later),
@@ -107,6 +108,14 @@ impl<'b> Cfg<'b> {
             later = self.node(Op::Join, [matched, later]);
         }
         self.node(Op::Eval(scrutinee), [later])
+    }
+
+    fn assignment_store_branch(&mut self, branch: AssignmentStoreBranch<'b>, dest: Node) -> Node {
+        let AssignmentStoreBranch { cond, prefixes, then_store, else_store } = branch;
+        let then_node = self.single_assignment(then_store, dest);
+        let else_node = self.single_assignment(else_store, dest);
+        let entry = self.node(Op::Eval(cond), [then_node, else_node]);
+        self.forwarded_prefixes(prefixes, entry, Some(cond))
     }
 
     fn single_assignment(&mut self, plan: AssignmentExit<'b>, next: Node) -> Node {
