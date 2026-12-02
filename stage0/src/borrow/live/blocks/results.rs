@@ -252,7 +252,10 @@ impl Analyzer<'_> {
                 let arms = self.retained_match_assignment(scrutinee, arms, place, span, &scopes)?;
                 (AssignmentValue::Match(scrutinee, arms), Some(scrutinee.as_ref()))
             } else {
-                self.retained_conditional_assignment(value, &scopes)?
+                let result = self.jump_result(Some(value), &scopes)?;
+                let input = exiting_input_witness(&result);
+                let (parts, capture) = retained_arm_capture(result)?;
+                (AssignmentValue::Retained(parts, capture), input)
             }
         } else {
             let plan = self.exiting_input_result(value, &scopes)?;
@@ -371,18 +374,6 @@ impl Analyzer<'_> {
         };
         let (parts, prefix) = retained_arm_capture(result)?;
         Some(AssignmentMatchTransfer::Store(store(parts, prefix)?))
-    }
-
-    fn retained_conditional_assignment<'b>(
-        &self,
-        value: &'b Expr,
-        scopes: &[&'b [Stmt]],
-    ) -> Option<(AssignmentValue<'b>, Option<&'b Expr>)> {
-        let JumpResult::Conditional { cond, arms, .. } = self.conditional_jump_result(value, scopes)? else {
-            return None;
-        };
-        let (parts, branch) = retained_branch(cond, *arms)?;
-        Some((AssignmentValue::Retained(parts, CapturePrefix::Conditional(branch)), Some(cond)))
     }
 
     pub(super) fn initializer_statement_exit<'b>(
