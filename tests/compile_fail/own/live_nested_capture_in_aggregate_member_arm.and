@@ -1,0 +1,16 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0603 at 11:17
+// no-other-diagnostics
+fn check(outer: bool, inner: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    const result = (if outer {
+        (if inner { first[..] } else { second[..] }, 1)
+    } else { (second[..], 2) }, {
+        first = [30, 31];
+        0
+    })
+    result.0.0[0] + result.1
+}
+fn main() {}

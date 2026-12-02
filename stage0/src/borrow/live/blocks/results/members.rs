@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
 enum Member<'b> {
     Expr(&'b Expr),
     Enter(&'b [Stmt], &'b Expr),
@@ -25,15 +26,19 @@ fn append_members<'b>(value: &'b Expr, members: &mut Vec<Member<'b>>) {
         // A nonempty repeat evaluates its operand once and retains its value.
         ExprKind::Repeat(operand, 1..) => append_members(operand, members),
         ExprKind::Block(Block { stmts, tail: Some(tail), .. }) => {
-            if !stmts.is_empty() {
-                members.push(Member::Enter(stmts, tail));
-            }
-            append_members(tail, members);
-            if !stmts.is_empty() {
-                members.push(Member::Leave(stmts));
-            }
+            append_block_members(stmts, tail, members);
         }
         _ => members.push(Member::Expr(value)),
+    }
+}
+
+fn append_block_members<'b>(stmts: &'b [Stmt], tail: &'b Expr, members: &mut Vec<Member<'b>>) {
+    if !stmts.is_empty() {
+        members.push(Member::Enter(stmts, tail));
+    }
+    append_members(tail, members);
+    if !stmts.is_empty() {
+        members.push(Member::Leave(stmts));
     }
 }
 
@@ -135,10 +140,14 @@ impl Analyzer<'_> {
         }
         // Specialize the aggregate suffix for each arm so only the selected
         // borrow is live; leading members are shared by both arms.
-        let mut plan_arm = |block| {
-            let mut parts = Vec::new();
-            self.collect_member_block(block, &mut parts, Some(&scopes))?;
-            let result = self.plan_member_suffix(rest.clone(), parts, &scopes, continuations)?;
+        let mut plan_arm = |block: &'b Block| {
+            if let Some(jump) = self.jump_arm(block, &scopes) {
+                return Some(CleanupArm::Jump(jump));
+            }
+            let mut members = Vec::new();
+            append_block_members(&block.stmts, block.tail.as_deref()?, &mut members);
+            members.extend_from_slice(rest.as_slice());
+            let result = self.plan_member_suffix(members.iter(), Vec::new(), &scopes, continuations)?;
             Some(CleanupArm::ConditionalResult { prefix: &[], result })
         };
         let exit = ConditionalExit { prefix: &[], test: first, suffix: &[], tail: None, returns_arm: true };
@@ -172,9 +181,10 @@ impl Analyzer<'_> {
                 return None;
             };
             if !matches!(result, JumpResult::Exit(_)) {
-                let mut parts = Vec::new();
-                self.collect_result_parts(&arm.body, &mut parts, Some(scopes))?;
-                *result = self.plan_member_suffix(rest.clone(), parts, scopes, continuations)?;
+                let mut members = Vec::new();
+                append_members(&arm.body, &mut members);
+                members.extend_from_slice(rest.as_slice());
+                *result = self.plan_member_suffix(members.iter(), Vec::new(), scopes, continuations)?;
             }
         }
         Some(plan)

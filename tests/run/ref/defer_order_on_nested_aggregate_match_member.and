@@ -1,0 +1,28 @@
+// spec: own.excl, expr.block, expr.if, expr.index, expr.match, expr.order, stmt.assign, stmt.defer, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: first\ninner\narm\nsuffix\n11\nsecond\ninner\narm\nsuffix\n21\nfallback\nsuffix\n22\n
+fn check(use_nested: bool, choose_first: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    const result = (match use_nested {
+        true => {
+            defer { println("arm"); }
+            (if choose_first {
+                defer { println("first"); }
+                first[..]
+            } else {
+                defer { println("second"); }
+                first = [30, 31];
+                second[..]
+            }, { println("inner"); 1 })
+        },
+        false => { println("fallback"); (second[..], 2) },
+    }, { println("suffix"); 0 })
+    result.0.0[0] + result.0.1 + result.1
+}
+
+fn main() {
+    println("{check(true, true)}")
+    println("{check(true, false)}")
+    println("{check(false, true)}")
+}
