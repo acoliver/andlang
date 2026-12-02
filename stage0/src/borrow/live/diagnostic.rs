@@ -68,9 +68,10 @@ impl Analyzer<'_> {
         let owner = self.owned_storage_root(p)?;
         live.iter().find_map(|&use_| {
             let (slot, captured) = match use_ {
-                LiveUse::Argument { slot, owner, .. } | LiveUse::CleanupResult { slot, owner, .. } => {
-                    (slot, owner)
-                }
+                LiveUse::Argument { slot, owner, .. }
+                | LiveUse::CleanupResult { slot, owner, .. }
+                | LiveUse::FormattedView { slot, owner, .. }
+                | LiveUse::AggregateMember { slot, owner, .. } => (slot, owner),
                 _ => return None,
             };
             if captured != owner || !self.owned_capture_places.get(&slot)?.overlaps(p) {

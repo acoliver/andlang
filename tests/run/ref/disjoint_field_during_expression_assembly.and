@@ -1,0 +1,12 @@
+// spec: own.excl, items.struct, expr.call, expr.index, expr.interp, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// stdout: 10 1 30\n[10, 11] 1\n
+struct Data { left: [i64; 2], right: [i64; 2] }
+fn reset(mut field: [i64; 2]) -> i64 { field = [30, 31]; 1 }
+
+fn main() {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const pair = (data.left[..], reset(mut data.right))
+    println("{pair.0[0]} {pair.1} {data.right[0]}")
+    println("{data.left[..]:?} {reset(mut data.right)}")
+}

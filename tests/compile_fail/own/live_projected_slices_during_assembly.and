@@ -1,0 +1,22 @@
+// spec: own.excl, items.struct, expr.call, expr.index, expr.interp, expr.order, stmt.assign, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0601 at 10:44
+// expect-error: E0601 at 18:43
+// no-other-diagnostics
+struct Data { left: [i64; 2], right: [i64; 2] }
+fn reset(mut data: [i64; 2]) -> i64 { data = [30, 31]; 1 }
+fn check() -> i64 {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    const pair = (data.left[..], reset(mut data.left))
+    pair.0[0] + pair.1
+}
+
+fn format_view() {
+
+    var data = Data { left: [10, 11], right: [20, 21] }
+
+    println("{data.left[..]:?} {reset(mut data.left)}")
+
+}
+
+fn main() {}

@@ -544,15 +544,17 @@ impl Analyzer<'_> {
         // Rendering or assembly still needs the views after evaluation.
         let use_depth = self.pending_view_uses.len();
         live.extend(values.iter().enumerate().filter_map(|(i, (value, direct))| {
-            direct.as_ref().map(|(owner, _, value, source)| captured(i, *owner, value, *source)).or_else(
-                || {
-                    let id = self.retained_view_local(value)?;
-                    if matches!(value.kind, ExprKind::Local(local) if local == id) {
-                        self.pending_view_uses.extend(later_use.map(|span| (id, span)));
-                    }
-                    Some(LiveUse::Local(id))
-                },
-            )
+            if let Some((owner, place, value, source)) = direct {
+                if self.owned_storage_root(place) == Some(*owner) {
+                    self.owned_capture_places.insert(start + i, place.as_ref().clone());
+                }
+                return Some(captured(i, *owner, value, *source));
+            }
+            let id = self.retained_view_local(value)?;
+            if matches!(value.kind, ExprKind::Local(local) if local == id) {
+                self.pending_view_uses.extend(later_use.map(|span| (id, span)));
+            }
+            Some(LiveUse::Local(id))
         }));
         for (i, (value, direct)) in values.into_iter().enumerate() {
             if let Some((owner, place, _, source)) = direct {
@@ -561,6 +563,7 @@ impl Analyzer<'_> {
                 self.scan_live_result(value, live);
             }
         }
+        self.owned_capture_places.split_off(&start);
         self.capture_slots = start;
         self.pending_view_uses.truncate(use_depth);
     }
