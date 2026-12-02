@@ -264,7 +264,7 @@ impl Analyzer<'_> {
                 let arms = self.retained_match_assignment(scrutinee, arms, place, span, &scopes)?;
                 (AssignmentValue::Match(scrutinee, arms), Some(scrutinee.as_ref()))
             } else {
-                let result = self.jump_result(Some(value), &scopes)?;
+                let result = self.retained_assignment_rhs(value, &scopes)?;
                 let input = exiting_input_witness(&result);
                 let AssignmentMatchTransfer::Store(plan) =
                     self.retained_assignment_transfer(result, place, span, &scopes)?
@@ -298,6 +298,15 @@ impl Analyzer<'_> {
                 indices,
                 reaches_store,
             })),
+        })
+    }
+
+    fn retained_assignment_rhs<'b>(&self, value: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpResult<'b>> {
+        self.jump_result(Some(value), scopes).or_else(|| {
+            // An exit can skip a later registration even when no defer
+            // is active while the RHS is evaluated.
+            let ExprKind::Block(block) = &value.kind else { return None };
+            self.forwarded_result_plan(block, scopes, false).map(JumpResult::Forwarded)
         })
     }
 
