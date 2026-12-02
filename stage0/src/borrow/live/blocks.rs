@@ -199,8 +199,17 @@ impl Analyzer<'_> {
         let mut scopes = inherited.to_vec();
         let mut prefixes = Vec::new();
         let (result, tail) = loop {
-            let tail = body.tail.as_deref()?;
-            let stmts = body.stmts.as_slice();
+            let (stmts, tail) = block_end(body)?;
+            // For a discarded block, an exiting match statement can be lowered
+            // like a tail as long as it cannot carry a borrow into cleanup.
+            if body.tail.is_none()
+                && (require_active_defer
+                    || !matches!(tail.kind, ExprKind::Match { .. })
+                    || self.scoped(tail.ty)
+                    || normal(tail))
+            {
+                return None;
+            }
             prefixes.push(SequencePrefix { stmts, exits: self.statement_exits(stmts, &scopes)? });
             scopes.push(stmts);
             if let ExprKind::Block(nested) = &tail.kind {
