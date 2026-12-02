@@ -686,7 +686,7 @@ impl Analyzer<'_> {
         let plan = if is_aggregate_constructor(init) {
             self.aggregate_exit_parts(init, &scopes)
                 .map(JumpResult::Parts)
-                .or_else(|| self.split_tuple_initializer(init, &scopes))?
+                .or_else(|| self.split_tuple_result(init, &scopes))?
         } else {
             self.exiting_input_result(init, &scopes)?
         };
@@ -748,7 +748,7 @@ impl Analyzer<'_> {
             ExprKind::Block(block) => {
                 JumpResult::Forwarded(self.forwarded_result_plan(block, scopes, false)?)
             }
-            _ => self.jump_result(Some(test), scopes)?,
+            _ => self.jump_result(Some(test), scopes).or_else(|| self.split_tuple_result(test, scopes))?,
         };
         Self::localize_statement_arm_result(&mut plan, scopes.len()).then_some(plan)
     }

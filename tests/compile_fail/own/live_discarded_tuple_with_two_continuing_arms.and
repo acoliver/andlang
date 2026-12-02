@@ -1,0 +1,17 @@
+// spec: own.excl, expr.block, expr.call, expr.if, expr.jump, expr.order, types.array, types.slice, types.tuple
+// since: v0.07
+// expect-error: E0601 at 13:38
+// no-other-diagnostics
+fn reset(mut data: [i64; 2]) -> i64 { data = [30, 31]; 1 }
+
+fn check(choose: bool, stop: bool) -> i64 {
+    var first: [i64; 2] = [10, 11]
+    var second: [i64; 2] = [20, 21]
+    (if choose {
+        if stop { return 7; };
+        first[..]
+    } else { second[..] }, reset(mut first));
+    0
+}
+
+fn main() {}

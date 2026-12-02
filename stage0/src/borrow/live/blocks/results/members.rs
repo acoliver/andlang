@@ -56,12 +56,12 @@ impl Analyzer<'_> {
         self.collect_result_parts(survivor?, parts, Some(scopes))
     }
 
-    pub(super) fn split_tuple_initializer<'b>(
+    pub(super) fn split_tuple_result<'b>(
         &self,
-        init: &'b Expr,
+        value: &'b Expr,
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
-        let ExprKind::Tuple(members) = &init.kind else { return None };
+        let ExprKind::Tuple(members) = &value.kind else { return None };
         let (first, rest) = members.split_first()?;
         let ExprKind::If(cond, then, Some(otherwise)) = &first.kind else { return None };
         if !self.scoped(first.ty) || !normal(cond) {
