@@ -1,0 +1,29 @@
+// spec: own.excl, expr.block, expr.match, expr.jump, stmt.defer
+// since: v0.07
+// stdout: return\nhello!\nhello!\nselected hello!\nhello!\nfallback hello!\n
+fn check(mode: i32) {
+    var text = String.from("hello")
+    const result = {
+        match true {
+            true if {
+                defer {
+                    text.push_str("!");
+                    println(text);
+                }
+                match mode {
+                    0 => { println("return"); return },
+                    1 => true,
+                    _ => false,
+                }
+            } => ("selected", text.as_str()),
+            _ => ("fallback", text.as_str()),
+        }
+    }
+    println("{result.0} {result.1}")
+}
+
+fn main() {
+    check(0)
+    check(1)
+    check(2)
+}
