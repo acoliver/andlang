@@ -1,0 +1,28 @@
+// spec: own.excl, expr.block, expr.jump, stmt.defer
+// since: v0.07
+// stdout: operand 5\ninner hello!\nouter hello!?\n5\n
+fn length_before_cleanup() -> usize {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer {
+        text.push_str("?");
+        println("outer {text}");
+    }
+    {
+        defer {
+            text.push_str("!");
+            println("inner {text}");
+        }
+        {
+            return {
+                const length = view.len()
+                println("operand {length}")
+                length
+            };
+        };
+    };
+}
+
+fn main() {
+    println("{length_before_cleanup()}")
+}
