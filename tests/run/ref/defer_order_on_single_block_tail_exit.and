@@ -1,0 +1,23 @@
+// spec: expr.block, expr.if, expr.jump, expr.match, stmt.defer
+// since: v0.07
+// stdout: return\ninner\nbranch\nouter\nnormal\ninner\nbranch\nsuffix\nouter\nsuffix\nouter\n
+fn check(choose: bool, stop: bool) {
+    defer { println("outer"); }
+    if choose {
+        defer { println("branch"); }
+        {
+            defer { println("inner"); }
+            match stop {
+                true => { println("return"); return },
+                false => println("normal"),
+            }
+        }
+    };
+    println("suffix")
+}
+
+fn main() {
+    check(true, true)
+    check(true, false)
+    check(false, false)
+}
