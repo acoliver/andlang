@@ -17,7 +17,17 @@ impl Analyzer<'_> {
     // Each recorded place is a possible backing store. An unresolved arm
     // contributes no exact place, but does not erase the other arms' loans.
     fn collect_initializer_places(&self, value: &Expr, places: &mut Vec<Place>) {
-        if !matches!(value.ty, Ty::Str | Ty::Slice(_)) {
+        let shared_descriptor = matches!(value.ty, Ty::Ref(id)
+            if matches!(self.p.refs[id as usize], (Ty::Str | Ty::Slice(_), false)));
+        if shared_descriptor {
+            // A shared reference to a const descriptor retains its backing places.
+            if let ExprKind::AddrOf(place, false) = &value.kind {
+                if let (Root::Local(id), []) = (place.root, place.path.as_slice()) {
+                    self.collect_descriptor_places(id, places);
+                }
+                return;
+            }
+        } else if !matches!(value.ty, Ty::Str | Ty::Slice(_)) {
             return;
         }
         if let Some((owner, place, ..)) = self.direct_value_borrow(value) {
@@ -33,13 +43,10 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Slice { base, .. } => self.collect_initializer_places(base, places),
-            ExprKind::Local(id) => {
-                for place in &self.binding_places[*id] {
-                    if !places.contains(place) {
-                        places.push(place.clone());
-                    }
-                }
+            ExprKind::Deref(reference) if matches!(reference.ty, Ty::Ref(_)) => {
+                self.collect_initializer_places(reference, places);
             }
+            ExprKind::Local(id) => self.collect_descriptor_places(*id, places),
             ExprKind::If(_, then, Some(otherwise)) => {
                 for tail in [then.tail.as_deref(), otherwise.tail.as_deref()].into_iter().flatten() {
                     self.collect_initializer_places(tail, places);
@@ -51,6 +58,17 @@ impl Analyzer<'_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn collect_descriptor_places(&self, id: LocalId, places: &mut Vec<Place>) {
+        if self.f.locals[id].kind != LocalKind::Const || self.alias[id] {
+            return;
+        }
+        for place in &self.binding_places[id] {
+            if !places.contains(place) {
+                places.push(place.clone());
+            }
         }
     }
 
