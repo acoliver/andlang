@@ -19,7 +19,7 @@ enum MatchArmTransfer<'b> {
 
 enum GuardPlan<'b> {
     Plain,
-    Block { plan: ForwardedResult<'b>, full_scope_count: usize },
+    Block(ForwardedResult<'b>),
     Conditional(Box<MixedArm<'b>>),
     Structured(Box<JumpResult<'b>>),
 }
@@ -523,12 +523,7 @@ impl Analyzer<'_> {
                             transfer: AssignmentMatchTransfer::Exit(Box::new(jump)),
                         })
                     }
-                    MatchArmTransfer::Body { result, mut guard_plan } => {
-                        if !Self::statement_guard_fallthrough_is_local(&mut guard_plan) {
-                            return None;
-                        }
-                        (result, guard_plan)
-                    }
+                    MatchArmTransfer::Body { result, guard_plan } => (result, guard_plan),
                 };
                 let transfer = self.retained_assignment_transfer(result, place, span, scopes)?;
                 Some(AssignmentMatchArm { arm, guard_plan: Some(guard_plan), transfer })
@@ -752,10 +747,7 @@ impl Analyzer<'_> {
         let JumpResult::Match { arms, .. } = plan else { return false };
         arms.iter_mut().all(|arm| match &mut arm.transfer {
             MatchArmTransfer::GuardExit(_) => true,
-            MatchArmTransfer::Body { result, guard_plan } => {
-                Self::localize_statement_arm_result(result, inherited)
-                    && Self::statement_guard_fallthrough_is_local(guard_plan)
-            }
+            MatchArmTransfer::Body { result, .. } => Self::localize_statement_arm_result(result, inherited),
         })
     }
 
@@ -809,17 +801,6 @@ impl Analyzer<'_> {
         }
         plan.scopes = plan.scopes.split_off(inherited);
         true
-    }
-
-    fn statement_guard_fallthrough_is_local(guard: &mut GuardPlan<'_>) -> bool {
-        match guard {
-            GuardPlan::Plain | GuardPlan::Conditional(_) | GuardPlan::Structured(_) => true,
-            // Block guard scopes are already trimmed, but nested results
-            // must not add enclosing cleanup back on fallthrough.
-            GuardPlan::Block { plan, full_scope_count } => {
-                Self::localize_statement_arm_result(&mut plan.result, *full_scope_count)
-            }
-        }
     }
 
     fn match_jump_result<'b>(
@@ -924,9 +905,7 @@ impl Analyzer<'_> {
         let mut plan = self.forwarded_result_plan(block, scopes, false)?;
         // Guard completion unwinds only its own scopes. The exit plans
         // retain the enclosing defers for jumps out of the guard.
-        let full_scope_count = plan.scopes.len();
-        plan.scopes = plan.scopes.split_off(scopes.len());
-        Some(GuardPlan::Block { plan, full_scope_count })
+        Self::localize_forwarded_fallthrough(&mut plan, scopes.len()).then_some(GuardPlan::Block(plan))
     }
 
     fn match_terminal_jump<'b>(&self, expr: &'b Expr, scopes: &[&'b [Stmt]]) -> Option<JumpArm<'b>> {
