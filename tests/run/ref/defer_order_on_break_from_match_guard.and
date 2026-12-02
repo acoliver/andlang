@@ -1,0 +1,30 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.loop, expr.match, stmt.defer
+// since: v0.07
+// stdout: guard break\nguard cleanup\nhello!\n5\nguard cleanup\nfallback\nhello!\n7\n
+fn check(stop: bool) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    const length = loop {
+        defer {
+            text.push_str("!");
+            println(text);
+        }
+        break match true {
+            true if {
+                defer { println("guard cleanup"); }
+                if stop {
+                    println("guard break")
+                    break view.len();
+                }
+                false
+            } => 0,
+            _ => { println("fallback"); 7 },
+        };
+    }
+    println("{length}")
+}
+
+fn main() {
+    check(true)
+    check(false)
+}
