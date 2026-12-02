@@ -152,7 +152,7 @@ impl Analyzer<'_> {
                 ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Array(_) | Ty::Slice(_) | Ty::Str) => {
                     base
                 }
-                ExprKind::Static(_) => return true,
+                ExprKind::Static(_) | ExprKind::Str(_) => return true,
                 // Do not follow references or pointers into other storage.
                 _ => return false,
             };
