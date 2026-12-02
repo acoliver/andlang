@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Copy)]
 enum Member<'b> {
     Expr(&'b Expr),
+    AddressArg(&'b CallArg),
     Callee(LocalId, &'b Expr),
     Invoke(&'b Expr),
     Enter(&'b [Stmt], &'b Expr),
@@ -128,6 +129,13 @@ impl Analyzer<'_> {
             match arg {
                 CallArg::Borrow(value) | CallArg::Take(value) if self.is_inline_call_value(value) => {
                     append_members(value, &mut members);
+                }
+                CallArg::Borrow(value)
+                    if matches!(value.ty, Ty::Array(_))
+                        && normal(value)
+                        && self.direct_argument_borrow(arg).is_some() =>
+                {
+                    members.push(Member::AddressArg(arg));
                 }
                 // Inline fields, unlike indices or dereferences, need no
                 // separate address evaluation before invocation.
@@ -297,6 +305,10 @@ impl Analyzer<'_> {
     ) -> Option<()> {
         match *member {
             Member::Expr(expr) => self.collect_result_parts(expr, parts, Some(scopes))?,
+            Member::AddressArg(arg) => {
+                let (owner, place, value, source) = self.direct_argument_borrow(arg)?;
+                parts.push(ResultPart::Captured { owner, place, value, source });
+            }
             Member::Callee(id, expr) => parts.push(ResultPart::Stable(id, expr)),
             Member::Invoke(call) => parts.push(ResultPart::Invoke(call)),
             Member::Enter(stmts, tail) => {
