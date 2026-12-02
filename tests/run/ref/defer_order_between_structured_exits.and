@@ -1,0 +1,27 @@
+// spec: expr.block, expr.if, expr.jump, expr.match, stmt.defer
+// since: v0.07
+// stdout: first\nouter\nsecond\nbetween\nouter\nlate\nbetween\nsuffix\nouter\n
+fn check(stop: i32) {
+    defer { println("outer"); }
+    if true {
+        match stop {
+            0 => { println("first"); return },
+            _ => (),
+        };
+        defer { println("between"); }
+        {
+            match stop {
+                1 => { println("second"); return },
+                _ => (),
+            }
+        };
+        defer { println("late"); }
+    };
+    println("suffix")
+}
+
+fn main() {
+    check(0)
+    check(1)
+    check(2)
+}

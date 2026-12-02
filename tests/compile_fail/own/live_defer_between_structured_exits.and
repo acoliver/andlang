@@ -1,0 +1,27 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.match, stmt.defer
+// since: v0.07
+// expect-error: E0601 at 15:13
+// no-other-diagnostics
+fn check(stop: i32) {
+    var text = String.from("hello")
+    const view = text.as_str()
+    defer { println(view); }
+    if true {
+        match stop {
+            0 => { return },
+            _ => (),
+        };
+        defer {
+            text.push_str("!");
+        }
+        {
+            match stop {
+                1 => { return },
+                _ => (),
+            }
+        };
+        defer { println("late"); }
+    };
+}
+
+fn main() {}
