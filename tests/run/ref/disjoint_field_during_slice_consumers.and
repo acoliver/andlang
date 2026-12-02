@@ -1,0 +1,14 @@
+// spec: own.excl, items.struct, expr.call, expr.index, expr.interp, expr.order, stmt.assign, types.array, types.slice, types.string
+// since: v0.07
+// stdout: 10 10 4 30\n
+struct Data { values: [i64; 2], other: [i64; 2], text: String }
+fn reset(mut values: [i64; 2]) -> usize { values = [30, 31]; 0 }
+fn grow(mut text: String) -> usize { text.push_str("!"); 0 }
+
+fn main() {
+    var data = Data { values: [10, 11], other: [20, 21], text: String.from("abc") }
+    const indexed = data.values[..][grow(mut data.text)]
+    const view = data.values[..][reset(mut data.other)..]
+    const len = data.text[reset(mut data.other)..].len()
+    println("{indexed} {view[0]} {len} {data.other[0]}")
+}

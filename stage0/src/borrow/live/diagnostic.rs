@@ -71,7 +71,10 @@ impl Analyzer<'_> {
                 LiveUse::Argument { slot, owner, .. }
                 | LiveUse::CleanupResult { slot, owner, .. }
                 | LiveUse::FormattedView { slot, owner, .. }
-                | LiveUse::AggregateMember { slot, owner, .. } => (slot, owner),
+                | LiveUse::AggregateMember { slot, owner, .. }
+                | LiveUse::StringSlice { slot, owner, .. }
+                | LiveUse::IndexedSlice { slot, owner, .. }
+                | LiveUse::ArraySubview { slot, owner, .. } => (slot, owner),
                 _ => return None,
             };
             if captured != owner || !self.owned_capture_places.get(&slot)?.overlaps(p) {

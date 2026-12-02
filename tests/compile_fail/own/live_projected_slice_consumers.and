@@ -1,0 +1,23 @@
+// spec: own.excl, items.struct, expr.call, expr.index, expr.order, stmt.assign, types.array, types.slice, types.string
+// since: v0.07
+// expect-error: E0601 at 12:31
+// expect-error: E0601 at 16:44
+// expect-error: E0601 at 21:24
+// no-other-diagnostics
+struct Data { values: [i64; 2], text: String }
+fn reset(mut values: [i64; 2]) -> usize { values = [30, 31]; 0 }
+fn grow(mut text: String) -> usize { text.push_str("!"); 0 }
+fn index() -> i64 {
+    var data = Data { values: [10, 11], text: String.from("abc") }
+    data.values[..][reset(mut data.values)]
+}
+fn subview() -> usize {
+    var data = Data { values: [10, 11], text: String.from("abc") }
+    const view = data.values[..][reset(mut data.values)..]
+    view.len()
+}
+fn string_slice() -> usize {
+    var data = Data { values: [10, 11], text: String.from("abc") }
+    data.text[grow(mut data.text)..].len()
+}
+fn main() {}

@@ -4,6 +4,7 @@ mod blocks;
 mod calls;
 mod diagnostic;
 mod loops;
+mod slices;
 
 use super::*;
 use crate::ir::{BinOp, LoopId};
@@ -381,141 +382,6 @@ impl Analyzer<'_> {
             (ExprKind::Deref(_), Ty::Slice(_) | Ty::Str) => self.stable_ref_projection(&place_of(base)?),
             _ => None,
         }
-    }
-
-    fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
-        if let Some(id) = self.retained_view_local(base) {
-            live.insert(LiveUse::Local(id));
-            if self.reported {
-                return;
-            }
-            let use_span = (self.report && blocks::witness_falls_through(index)).then_some(e.loc.span);
-            self.with_pending_view_use(id, use_span, |this| this.scan_live_result(index, live));
-            if !self.reported {
-                self.scan_live_result(base, live);
-            }
-        } else if let Some((owner, place, source)) = self.direct_slice_chain(base) {
-            // The first slice captures the array pointer; subsequent bounds and
-            // the final index still need that storage.
-            let usage = LiveUse::IndexedSlice {
-                slot: self.capture_slots,
-                owner,
-                creation: source.loc.span,
-                later_use: self.consumer_witness(e),
-            };
-            self.capture_slots += 1;
-            live.insert(usage);
-            self.scan_live_result(index, live);
-            self.scan_slice_chain(usage, &place, base, source, live);
-            self.capture_slots -= 1;
-        } else {
-            self.scan_linear_result(e, live);
-        }
-    }
-
-    fn consumer_witness(&self, consumer: &Expr) -> Option<Span> {
-        (self.report && blocks::witness_falls_through(consumer)).then_some(consumer.loc.span)
-    }
-
-    fn with_pending_view_use(&mut self, id: LocalId, span: Option<Span>, scan: impl FnOnce(&mut Self)) {
-        // The evidence is valid only while checking operands that cannot
-        // jump past this consumer.
-        if let Some(span) = span {
-            self.pending_view_uses.push((id, span));
-        }
-        scan(self);
-        if span.is_some() {
-            self.pending_view_uses.pop();
-        }
-    }
-
-    fn scan_slice_chain(
-        &mut self,
-        usage: LiveUse,
-        place: &Place,
-        mut view: &Expr,
-        source: &Expr,
-        live: &mut LiveSet,
-    ) {
-        while !std::ptr::eq(view, source) {
-            self.scan_slice_bounds(view, live);
-            let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
-            view = base;
-        }
-        let slice = matches!(source.kind, ExprKind::Slice { .. }).then_some(source);
-        self.scan_direct_borrow(usage, place, slice, live);
-    }
-
-    fn direct_slice_chain<'b>(&self, mut view: &'b Expr) -> Option<(LocalId, Cow<'b, Place>, &'b Expr)> {
-        while let ExprKind::Slice { base, .. } = &view.kind {
-            if matches!(base.ty, Ty::Array(_) | Ty::String) {
-                let (owner, place) = self.direct_borrow_source(view)?;
-                return Some((owner, place, view));
-            }
-            view = base;
-        }
-        if matches!(view.kind, ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, _)) {
-            let (owner, place) = self.direct_borrow_source(view)?;
-            return Some((owner, place, view));
-        }
-        None
-    }
-
-    fn scan_local_subview(&mut self, view: &Expr, base: &Expr, live: &mut LiveSet) {
-        let Some(id) = self.subview_local(view) else {
-            if let Some((owner, place, source)) = self.direct_slice_chain(view) {
-                // The source view has captured its pointer before the subview bounds.
-                let slot = self.capture_slots;
-                let creation = source.loc.span;
-                let later_use = self.consumer_witness(view);
-                let usage = if view.ty == Ty::Str {
-                    LiveUse::StringSlice { slot, owner, creation, later_use }
-                } else {
-                    LiveUse::ArraySubview { slot, owner, creation, later_use }
-                };
-                self.capture_slots += 1;
-                live.insert(usage);
-                self.scan_slice_chain(usage, &place, view, source, live);
-                self.capture_slots -= 1;
-            } else {
-                self.scan_linear_result(view, live);
-            }
-            return;
-        };
-        // The saved base still points into its owner while the bounds run.
-        live.insert(LiveUse::Local(id));
-        let ExprKind::Slice { lo, hi, .. } = &view.kind else { unreachable!() };
-        let use_span = (self.report && lo.iter().chain(hi).all(|bound| blocks::witness_falls_through(bound)))
-            .then_some(view.loc.span);
-        self.with_pending_view_use(id, use_span, |this| this.scan_slice_bounds(view, live));
-        if !self.reported {
-            self.scan_live_result(base, live);
-        }
-    }
-
-    fn scan_string_slice(&mut self, view: &Expr, live: &mut LiveSet) {
-        let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
-        if let Some(place) = place_of(base) {
-            if let Some(id) = self.borrowed_place_local(&place) {
-                live.insert(LiveUse::Local(id));
-                self.scan_inline_view(view, &place, live);
-                return;
-            }
-        }
-        let Some((owner, place)) = self.direct_borrow_source(view) else {
-            self.scan_linear_result(view, live);
-            return;
-        };
-        let usage = LiveUse::StringSlice {
-            slot: self.capture_slots,
-            owner,
-            creation: view.loc.span,
-            later_use: self.consumer_witness(view),
-        };
-        self.capture_slots += 1;
-        live.insert(usage);
-        self.scan_direct_borrow(usage, &place, Some(view), live);
-        self.capture_slots -= 1;
     }
 
     fn scan_retained_values<'e>(
