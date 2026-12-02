@@ -1,0 +1,27 @@
+// spec: own.excl, expr.block, expr.if, expr.jump, expr.loop, expr.match, stmt.defer
+// since: v0.07
+// stdout: continue\nhello!\niteration\n5\niteration\n
+fn main() {
+    var iteration: i64 = 0
+    loop {
+        iteration = iteration + 1
+        var text = String.from("hello")
+        const view = text.as_str()
+        defer { println("iteration"); }
+        match true {
+            true if {
+                if iteration == 1 {
+                    defer {
+                        text.push_str("!");
+                        println(text);
+                    }
+                    println("continue")
+                    continue;
+                }
+                false
+            } => (),
+            _ => println("{view.len()}"),
+        };
+        break;
+    }
+}
