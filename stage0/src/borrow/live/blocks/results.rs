@@ -66,7 +66,14 @@ impl Analyzer<'_> {
         test: &'b Expr,
         scopes: &[&'b [Stmt]],
     ) -> Option<JumpResult<'b>> {
-        let mut plan = self.jump_result(Some(test), scopes)?;
+        let mut plan = match &test.kind {
+            // Exits can bypass defers registered after this statement, even
+            // when the block itself has no active cleanup.
+            ExprKind::Block(block) => {
+                JumpResult::Forwarded(self.forwarded_result_plan(block, scopes, false)?)
+            }
+            _ => self.jump_result(Some(test), scopes)?,
+        };
         Self::localize_statement_arm_result(&mut plan, scopes.len()).then_some(plan)
     }
 

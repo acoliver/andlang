@@ -186,10 +186,15 @@ impl Analyzer<'_> {
         self.scan_statements(&body.stmts, skip_defers, tail, live);
     }
 
-    fn forwarded_result<'b>(
+    fn forwarded_result<'b>(&self, body: &'b Block, inherited: &[&'b [Stmt]]) -> Option<ForwardedResult<'b>> {
+        self.forwarded_result_plan(body, inherited, true)
+    }
+
+    fn forwarded_result_plan<'b>(
         &self,
         mut body: &'b Block,
         inherited: &[&'b [Stmt]],
+        require_active_defer: bool,
     ) -> Option<ForwardedResult<'b>> {
         let mut scopes = inherited.to_vec();
         let mut prefixes = Vec::new();
@@ -201,7 +206,7 @@ impl Analyzer<'_> {
             if let ExprKind::Block(nested) = &tail.kind {
                 body = nested;
             } else {
-                if !scopes.iter().any(|stmts| defers(stmts).next().is_some()) {
+                if require_active_defer && !scopes.iter().any(|stmts| defers(stmts).next().is_some()) {
                     return None;
                 }
                 let result = if matches!(tail.kind, ExprKind::Match { .. })
