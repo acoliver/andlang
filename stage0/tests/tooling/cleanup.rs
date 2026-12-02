@@ -9,11 +9,14 @@ fn json_locates_only_the_guaranteed_input_of_a_discarded_block() {
     assert_eq!(out.status.code(), Some(1));
     let text = std::str::from_utf8(&out.stderr).unwrap();
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(lines.len(), 3, "{text}");
     assert!(lines.iter().all(|line| line.contains(r#""code":"E0601""#)), "{text}");
-    let later_use = format!(r#""later_use":{{"path":"{path}","start":324,"end":339,"line":13,"column":12}}"#);
+    let later_use = format!(r#""later_use":{{"path":"{path}","start":355,"end":370,"line":14,"column":12}}"#);
     assert!(lines[0].contains(&later_use), "{text}");
     assert!(!lines[1].contains(r#""later_use""#), "{text}");
+    let nonterminal =
+        format!(r#""later_use":{{"path":"{path}","start":752,"end":767,"line":35,"column":12}}"#);
+    assert!(lines[2].contains(&nonterminal), "{text}");
 }
 
 #[test]

@@ -345,7 +345,10 @@ fn jump_input<'b>(jump: &JumpArm<'b>) -> Option<&'b Expr> {
     }
 }
 
-fn result_input<'b>(result: &JumpResult<'b>, operand: Option<&'b Expr>) -> Option<&'b Expr> {
+pub(in crate::borrow::live::blocks) fn result_input<'b>(
+    result: &JumpResult<'b>,
+    operand: Option<&'b Expr>,
+) -> Option<&'b Expr> {
     match result {
         JumpResult::Conditional { cond, .. } => Some(*cond),
         JumpResult::Match { scrutinee, .. } => Some(*scrutinee),

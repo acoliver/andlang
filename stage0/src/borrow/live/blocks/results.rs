@@ -2,6 +2,8 @@
 
 mod cfg;
 
+pub(super) use cfg::result_input;
+
 use super::*;
 
 pub(super) struct MatchJumpArm<'b> {

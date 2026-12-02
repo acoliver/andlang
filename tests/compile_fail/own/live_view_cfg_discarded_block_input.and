@@ -1,7 +1,8 @@
 // spec: own.excl, expr.block, expr.if, expr.jump, stmt.defer
 // since: v0.07
-// expect-error: E0601 at 11:5
-// expect-error: E0601 at 22:5
+// expect-error: E0601 at 12:5
+// expect-error: E0601 at 23:5
+// expect-error: E0601 at 33:5
 // no-other-diagnostics
 fn input_read() {
     var text = String.from("hello")
@@ -23,6 +24,17 @@ fn arm_read(early: bool) {
     {
         if early { return } else { println(view); };
     };
+}
+
+fn nonterminal_input_read() {
+    var text = String.from("hello")
+    const view = text.as_str()
+
+    text.push_str("!")
+    {
+        if view.len() == 0 { return };
+    };
+    defer { println("cleanup"); }
 }
 
 fn main() {}

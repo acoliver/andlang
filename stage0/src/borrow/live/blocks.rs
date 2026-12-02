@@ -324,13 +324,12 @@ impl Analyzer<'_> {
                 let Stmt::Expr(test) = stmt else { return None };
                 let prefix = &stmts[..index];
                 let exit = match &test.kind {
-                    ExprKind::Match { scrutinee, .. } => {
-                        self.structured_statement_exit(prefix, test, Some(scrutinee), inherited)?
+                    ExprKind::Match { .. } | ExprKind::Block(_) => {
+                        self.structured_statement_exit(prefix, test, inherited)?
                     }
-                    ExprKind::Block(_) => self.structured_statement_exit(prefix, test, None, inherited)?,
-                    ExprKind::If(cond, ..) => self
+                    ExprKind::If(..) => self
                         .statement_exit(prefix, index, test, false, inherited)
-                        .or_else(|| self.structured_statement_exit(prefix, test, Some(cond), inherited))?,
+                        .or_else(|| self.structured_statement_exit(prefix, test, inherited))?,
                     _ => self.statement_exit(prefix, index, test, false, inherited)?,
                 };
                 exits.push(exit);
@@ -343,7 +342,6 @@ impl Analyzer<'_> {
         &self,
         prefix: &'b [Stmt],
         test: &'b Expr,
-        input: Option<&'b Expr>,
         inherited: &[&'b [Stmt]],
     ) -> Option<StatementExit<'b>> {
         if self.scoped(test.ty) {
@@ -353,7 +351,7 @@ impl Analyzer<'_> {
         let plan = self.structured_statement_result(test, &scopes)?;
         Some(StatementExit {
             index: prefix.len(),
-            input,
+            input: results::result_input(&plan, None),
             kind: StatementExitKind::Structured(Box::new(plan)),
         })
     }
