@@ -2,7 +2,13 @@
 
 use super::*;
 
-fn append_members<'b>(value: &'b Expr, members: &mut Vec<&'b Expr>) {
+enum Member<'b> {
+    Expr(&'b Expr),
+    Prefix(&'b [Stmt], &'b Expr),
+    Cleanup(&'b [Stmt]),
+}
+
+fn append_members<'b>(value: &'b Expr, members: &mut Vec<Member<'b>>) {
     // Inline constructors introduce no cleanup boundary. Their captures
     // must survive through the outer constructor's remaining members.
     match &value.kind {
@@ -16,10 +22,16 @@ fn append_members<'b>(value: &'b Expr, members: &mut Vec<&'b Expr>) {
                 append_members(value, members);
             }
         }
-        ExprKind::Block(Block { stmts, tail: Some(tail), .. }) if stmts.is_empty() => {
+        ExprKind::Block(Block { stmts, tail: Some(tail), .. }) if stmts.is_empty() || normal(value) => {
+            if !stmts.is_empty() {
+                members.push(Member::Prefix(stmts, tail));
+            }
             append_members(tail, members);
+            if defers(stmts).next().is_some() {
+                members.push(Member::Cleanup(stmts));
+            }
         }
-        _ => members.push(value),
+        _ => members.push(Member::Expr(value)),
     }
 }
 
@@ -94,19 +106,19 @@ impl Analyzer<'_> {
 
     fn split_member<'b>(
         &self,
-        mut rest: std::slice::Iter<'_, &'b Expr>,
+        mut rest: std::slice::Iter<'_, Member<'b>>,
         mut leading: Vec<ResultPart<'b>>,
         scopes: &[&'b [Stmt]],
         continuations: &mut Option<usize>,
     ) -> Option<JumpResult<'b>> {
         let first = loop {
-            let &member = rest.next()?;
-            if self.scoped(member.ty) && matches!(member.kind, ExprKind::If(..) | ExprKind::Match { .. }) {
-                break member;
+            let member = rest.next()?;
+            if let Member::Expr(expr) = *member {
+                if self.scoped(expr.ty) && matches!(expr.kind, ExprKind::If(..) | ExprKind::Match { .. }) {
+                    break expr;
+                }
             }
-            // Evaluate the shared prefix once. Only the continuing arms
-            // consume its captures.
-            self.collect_result_parts(member, &mut leading, Some(scopes))?;
+            self.collect_member(member, &mut leading, scopes)?;
         };
         if let ExprKind::Match { scrutinee, arms, .. } = &first.kind {
             let mut plan = self.split_member_match(scrutinee, arms, rest, scopes, continuations)?;
@@ -139,7 +151,7 @@ impl Analyzer<'_> {
         &self,
         scrutinee: &'b Expr,
         arms: &'b [crate::ir::Arm],
-        rest: std::slice::Iter<'_, &'b Expr>,
+        rest: std::slice::Iter<'_, Member<'b>>,
         scopes: &[&'b [Stmt]],
         continuations: &mut Option<usize>,
     ) -> Option<JumpResult<'b>> {
@@ -167,7 +179,7 @@ impl Analyzer<'_> {
 
     fn plan_member_suffix<'b>(
         &self,
-        mut rest: std::slice::Iter<'_, &'b Expr>,
+        mut rest: std::slice::Iter<'_, Member<'b>>,
         mut parts: Vec<ResultPart<'b>>,
         scopes: &[&'b [Stmt]],
         continuations: &mut Option<usize>,
@@ -176,14 +188,28 @@ impl Analyzer<'_> {
         (*continuations)?;
         loop {
             let remaining = rest.clone();
-            let Some(&member) = rest.next() else { return Some(JumpResult::Parts(parts)) };
+            let Some(member) = rest.next() else { return Some(JumpResult::Parts(parts)) };
             let len = parts.len();
-            if self.collect_result_parts(member, &mut parts, Some(scopes)).is_none() {
+            if self.collect_member(member, &mut parts, scopes).is_none() {
                 parts.truncate(len);
                 // This member needs its own continuations. Captures already
                 // made by the selected outer arm lead the new split.
                 return self.split_member(remaining, parts, scopes, continuations);
             }
         }
+    }
+
+    fn collect_member<'b>(
+        &self,
+        member: &Member<'b>,
+        parts: &mut Vec<ResultPart<'b>>,
+        scopes: &[&'b [Stmt]],
+    ) -> Option<()> {
+        match *member {
+            Member::Expr(expr) => self.collect_result_parts(expr, parts, Some(scopes))?,
+            Member::Prefix(stmts, tail) => parts.push(ResultPart::Prefix(stmts, tail)),
+            Member::Cleanup(stmts) => parts.push(ResultPart::Cleanup(stmts)),
+        }
+        Some(())
     }
 }
