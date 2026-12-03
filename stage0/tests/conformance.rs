@@ -276,11 +276,13 @@ fn conformance() {
     }
 }
 
-// Exercise this v0.08 exit criterion even while the conformance floor is v0.07.
+// Run the landed v0.08 maturity programs before the conformance floor moves.
 #[test]
-fn multi_module_maturity() {
-    let path = repo_root().join("tests/maturity/multi_module");
-    check_run(&path, &headers(&path).unwrap()).unwrap();
+fn v008_maturity() {
+    for program in ["multi_module", "brainfuck/main.and"] {
+        let path = repo_root().join("tests/maturity").join(program);
+        check_run(&path, &headers(&path).unwrap()).unwrap_or_else(|e| panic!("{program}: {e}"));
+    }
 }
 
 #[test]
