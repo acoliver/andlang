@@ -1,0 +1,17 @@
+sqrt(2) = 1.414214
+cbrt(-27) = -3
+hypot(5, 12) = 13
+floor(-2.5) = -3, fmod(7.5, 2) = 1.5
+atan2(1, 1) * 4 = 3.1415926536
+div(-17, 5) = -3 rem -2
+ascending: -26 -5 -4 0 3 5 8 9 15 31
+by magnitude: 0 3 -4 -5 5 8 9 15 -26 31
+bsearch 15: index 8
+bsearch 16: absent
+bsearch -26: index 0
+city 2: 8982000 at 51.5074
+city 4: 8982000 at 40.7128
+city 3: 3645000 at 52.52
+city 1: 2148000 at 48.8566
+City is 24 bytes
+bench checksum -139680

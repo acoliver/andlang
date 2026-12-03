@@ -45,7 +45,7 @@ run by passing the package directory to `andlang run`.
 | `grep_lite` ✓ | v0.08 | fs, args, option parsing, exit statuses 0/1/2 (matches `grep -F` on its fixtures) | |
 | `brainfuck` ✓ | v0.08 | interpreter dispatch, all eight instructions, nested-loop byte-cell multiplication | yes |
 | `json_parse` ✓ | v0.08 | two-module package, strict parser (UTF-8, `\u` surrogates, depth limit), byte-offset errors; output matches Python `json` and C/Rust twins | yes (the C twin allocates per node and is not tuned) |
-| `call_c` | v0.08 | extern "C", callbacks | |
+| `call_c` ✓ | v0.08 | libm via `@link("m")`, libc `qsort`/`bsearch` with `extern "C" fn` comparators, `@repr(C)` structs by value and by pointer; output matches C and Rust twins | yes (1.08× C: time is spent in libc `qsort`) |
 | `multi_module` ✓ | v0.08 | three modules, package visibility, aliased path dependency | |
 | `lox_interpreter` | v0.09 | a full tree-walking interpreter | yes |
 | `andlang_lexer` | v0.09 | the compiler's lexer in Andlang | yes |
