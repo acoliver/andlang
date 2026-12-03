@@ -601,6 +601,7 @@ impl<'a> Globals<'a> {
             .enumerate()
             .map(|(i, s)| ir::StructDef {
                 name: self.ty_name(Ty::Struct(i as u32)),
+                module: self.module_id_at(self.source_views[&s.decl.name.span.source]),
                 template: !s.params.is_empty()
                     || !self.concrete(Ty::Struct(i as u32))
                     || self.has_params(Ty::Struct(i as u32)),
@@ -638,6 +639,10 @@ impl<'a> Globals<'a> {
                 let concrete = self.concrete(Ty::Enum(e as u32));
                 ir::EnumDef {
                     name: self.ty_name(Ty::Enum(e as u32)),
+                    module: info.decl.map_or_else(
+                        || self.module_id_at(self.std_view),
+                        |d| self.module_id_at(self.source_views[&d.name.span.source]),
+                    ),
                     template: !info.params.is_empty() || !concrete || self.has_params(Ty::Enum(e as u32)),
                     copy: concrete && self.is_copy(Ty::Enum(e as u32)),
                     scoped: concrete && self.is_scoped(Ty::Enum(e as u32)),

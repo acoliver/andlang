@@ -26,7 +26,7 @@ use crate::ir::{
     FmtPart, FmtSpec, Function, IntTy, Intrinsic as In, IterSrc, LocalId, LocalKind, ParamMode, Pat, Place,
     Program, Proj, Root, Stmt, StrFn, Ty, UnOp,
 };
-use crate::source::PackageId;
+use crate::source::{ModuleId, PackageId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -63,13 +63,19 @@ fn mangle(p: &Program, f: &Function) -> String {
         Some((ty, m)) => format!("{}{}_{}", ty.len(), sanitize(ty), sanitize(m)),
         None => sanitize(name),
     };
+    qualified(p, &f.module, &local)
+}
+
+/// `and_<pkg>_<module>_<local>`, qualified by the declaring module unless it
+/// is the entry module (whose names stay unqualified, as before packages).
+fn qualified(p: &Program, module: &ModuleId, local: &str) -> String {
     let prefix = prefix(p);
-    match f.module.package {
-        PackageId::Std if f.module.name == "std" => format!("{prefix}_0s_{local}"),
-        PackageId::Std => format!("{prefix}_0b_{}_{local}", encode_module(&f.module.name)),
-        PackageId::ROOT if f.module.name == p.module => format!("{prefix}_{local}"),
-        PackageId::ROOT => format!("{prefix}_0m_{}_{local}", encode_module(&f.module.name)),
-        PackageId::User(id) => format!("{prefix}_0d_{id}_{}_{local}", encode_module(&f.module.name)),
+    match module.package {
+        PackageId::Std if module.name == "std" => format!("{prefix}_0s_{local}"),
+        PackageId::Std => format!("{prefix}_0b_{}_{local}", encode_module(&module.name)),
+        PackageId::ROOT if module.name == p.module => format!("{prefix}_{local}"),
+        PackageId::ROOT => format!("{prefix}_0m_{}_{local}", encode_module(&module.name)),
+        PackageId::User(id) => format!("{prefix}_0d_{id}_{}_{local}", encode_module(&module.name)),
     }
 }
 
@@ -90,7 +96,7 @@ fn struct_c_name(p: &Program, s: u32) -> String {
         // Instances are numbered: their names contain type arguments.
         return format!("{}_struct{}", prefix(p), s);
     }
-    format!("{}_T{}{}", prefix(p), name.len(), sanitize(name))
+    qualified(p, &def.module, &format!("T{}{}", name.len(), sanitize(name)))
 }
 
 fn static_c_name(p: &Program, i: usize) -> String {
@@ -192,8 +198,8 @@ fn c_type(p: &Program, t: Ty) -> Option<String> {
             // Instances of `Option`/`Result` are numbered.
             Some(_) => format!("{}_enum{}", prefix(p), e),
             None => {
-                let name = &p.enums[e as usize].name;
-                format!("{}_E{}{}", prefix(p), name.len(), sanitize(name))
+                let def = &p.enums[e as usize];
+                qualified(p, &def.module, &format!("E{}{}", def.name.len(), sanitize(&def.name)))
             }
         }),
         Ty::Fn(f) => Some(format!("{}_fn{}", prefix(p), f)),

@@ -2,6 +2,8 @@
 
 #[path = "package/module_aliases.rs"]
 mod module_aliases;
+#[path = "package/module_types.rs"]
+mod module_types;
 #[path = "package/std_path.rs"]
 mod std_path;
 
@@ -555,13 +557,16 @@ fn an_import_cannot_supply_the_entry_function() {
 fn unsupported_import_kinds_are_diagnosed_at_the_selection() {
     let fixture = Fixture::new();
     fixture.write("src/main.and", "import self.math.{Token, helper}\nfn main() {}\n");
-    fixture.write("src/math.and", "pub struct Token { value: i64 }\npkg fn helper() {}\n");
+    // A struct outside the entry module is allowed; importing it is not yet.
+    fixture
+        .write("src/math.and", "pub struct Token { value: i64 }\npkg fn helper() {}\nconst LIMIT: i64 = 3\n");
     let result = fixture.compile(CompileMode::EmitC);
     assert!(result.program.is_none() && result.c_source.is_none());
     let short = result.render_diagnostics(Format::Short);
     assert!(short.contains("src/main.and:1:19: error[E0200]"), "{short}");
     assert!(!short.contains("src/main.and:1:26: error"), "{short}");
-    assert!(short.contains("src/math.and:1:1: error[E0200]"), "{short}");
+    assert!(!short.contains("src/math.and:1:1: error"), "{short}");
+    assert!(short.contains("src/math.and:3:1: error[E0200]"), "{short}");
 }
 
 #[test]

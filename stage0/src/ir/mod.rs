@@ -227,6 +227,8 @@ impl Ty {
 #[derive(Debug)]
 pub struct StructDef {
     pub name: String,
+    /// The declaring module; C names of types from other modules are qualified by it.
+    pub module: crate::source::ModuleId,
     /// A generic struct's definition (its fields mention parameters); only
     /// its instances are emitted.
     pub template: bool,
@@ -269,6 +271,8 @@ pub enum Generic {
 #[derive(Debug)]
 pub struct EnumDef {
     pub name: String,
+    /// The declaring module (the standard library for built-in instances).
+    pub module: crate::source::ModuleId,
     /// A generic enum's definition; only its instances are emitted.
     pub template: bool,
     pub copy: bool,

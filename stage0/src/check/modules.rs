@@ -145,9 +145,18 @@ impl FnChecker<'_, '_> {
 fn unsupported_item(item: &ast::Item, view: usize, multiple_modules: bool) -> Option<&'static str> {
     if multiple_modules && matches!(item.kind, ItemKind::Impl(_)) {
         Some("explicit impl blocks in multi-module packages are not yet supported by stage0")
-    } else if view != 0 && !matches!(&item.kind, ItemKind::Fn(fun) if !fun.extern_c) {
-        Some("only Andlang function declarations are supported outside the entry module")
-    } else {
+    } else if view == 0 {
         None
+    } else {
+        match &item.kind {
+            ItemKind::Fn(fun) if !fun.extern_c => None,
+            // `@derive` generates impls from the entry module's text only.
+            ItemKind::Struct(s) if !s.derives.is_empty() => Some(DERIVE_OUTSIDE_ENTRY),
+            ItemKind::Enum(e) if !e.derives.is_empty() => Some(DERIVE_OUTSIDE_ENTRY),
+            ItemKind::Struct(_) | ItemKind::Enum(_) => None,
+            _ => Some("only functions, structs and enums are supported outside the entry module"),
+        }
     }
 }
+
+const DERIVE_OUTSIDE_ENTRY: &str = "`@derive` outside the entry module is not yet supported by stage0";
