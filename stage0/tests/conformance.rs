@@ -279,7 +279,7 @@ fn conformance() {
 // Run the landed v0.08 maturity programs before the conformance floor moves.
 #[test]
 fn v008_maturity() {
-    for program in ["multi_module", "brainfuck/main.and", "wc", "grep_lite"] {
+    for program in ["multi_module", "brainfuck/main.and", "wc", "grep_lite", "json_parse"] {
         let path = repo_root().join("tests/maturity").join(program);
         check_run(&path, &headers(&path).unwrap()).unwrap_or_else(|e| panic!("{program}: {e}"));
     }

@@ -1,0 +1,15 @@
+small.json: 10 values, depth 3
+  2 objects, 2 arrays, 1 nulls, 1 bools
+  7 strings (9 bytes), 3 numbers (sum 2)
+records.json: 29993 values, depth 7
+  3001 objects, 6001 arrays, 425 nulls, 1500 bools
+  19493 strings (103702 bytes), 13076 numbers (sum 2953557)
+trailing.json: error: trailing characters at byte 9
+unterminated.json: error: unterminated string at byte 5
+bad_escape.json: error: bad escape at byte 3
+leading_zero.json: error: leading zero at byte 4
+fraction.json: error: fractions and exponents are not supported at byte 8
+surrogate.json: error: unpaired surrogate at byte 7
+deep.json: error: nesting too deep at byte 256
+missing_colon.json: error: expected `:` at byte 5
+40 rounds: checksum 5347800

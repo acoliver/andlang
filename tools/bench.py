@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Performance suite runner (docs/evals/performance.md).
 
-For each benchmark directory under tests/maturity that has main.and, main.c
-and main.rs, builds all three, checks that their stdout is byte-identical,
+For each benchmark directory under tests/maturity that has an Andlang
+program (main.and, or a package with andlang.toml), main.c and main.rs, builds all three, checks that their stdout is byte-identical,
 and times them with hyperfine. Writes a Markdown report. On a loaded
 machine, `--interleave` runs the variants round-robin instead and reports
 each one's minimum (and median) time, which load affects least.
@@ -51,10 +51,20 @@ def tool_version(cmd):
         return "unknown"
 
 
+def is_package(src):
+    return os.path.exists(os.path.join(src, "andlang.toml"))
+
+
+def has_benchmark(src):
+    andlang = is_package(src) or os.path.exists(os.path.join(src, "main.and"))
+    return andlang and all(os.path.exists(os.path.join(src, f)) for f in ("main.c", "main.rs"))
+
+
 def build(name, andlang, outdir):
     src = os.path.join(MATURITY, name)
     exes = {v: os.path.join(outdir, f"{name}-{v}") for v in VARIANTS}
-    run([andlang, "build", "--release", os.path.join(src, "main.and"), "-o", exes["andlang"]])
+    program = src if is_package(src) else os.path.join(src, "main.and")
+    run([andlang, "build", "--release", program, "-o", exes["andlang"]])
     run(["cc", "-O2", "-ffp-contract=off", os.path.join(src, "main.c"), "-o", exes["c"], "-lm"])
     rust = ["rustc", "--edition=2021", "-C", "opt-level=3", "-C", "codegen-units=1", "-C", "panic=abort"]
     run(rust + [os.path.join(src, "main.rs"), "-o", exes["rust"]])
@@ -108,10 +118,7 @@ def main():
     a = ap.parse_args()
     if not a.interleave and not shutil.which("hyperfine"):
         sys.exit("hyperfine is required")
-    names = a.names or sorted(
-        d for d in os.listdir(MATURITY)
-        if all(os.path.exists(os.path.join(MATURITY, d, f)) for f in ("main.and", "main.c", "main.rs"))
-    )
+    names = a.names or sorted(d for d in os.listdir(MATURITY) if has_benchmark(os.path.join(MATURITY, d)))
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
         for name in names:

@@ -44,7 +44,7 @@ run by passing the package directory to `andlang run`.
 | `wc` ✓ | v0.08 | fs, args, two-module package, missing-file error | |
 | `grep_lite` ✓ | v0.08 | fs, args, option parsing, exit statuses 0/1/2 (matches `grep -F` on its fixtures) | |
 | `brainfuck` ✓ | v0.08 | interpreter dispatch, all eight instructions, nested-loop byte-cell multiplication | yes |
-| `json_parse` | v0.08 | parsing a file, Result errors | yes |
+| `json_parse` ✓ | v0.08 | two-module package, strict parser (UTF-8, `\u` surrogates, depth limit), byte-offset errors; output matches Python `json` and C/Rust twins | yes (the C twin allocates per node and is not tuned) |
 | `call_c` | v0.08 | extern "C", callbacks | |
 | `multi_module` ✓ | v0.08 | three modules, package visibility, aliased path dependency | |
 | `lox_interpreter` | v0.09 | a full tree-walking interpreter | yes |

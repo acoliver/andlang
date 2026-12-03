@@ -1,0 +1,117 @@
+// spec: mod.import, std.modules, items.enum, mem.collections, own.scoped, expr.match, err.result
+// since: v0.08
+// stdout-file: ../expected.out
+// Maturity program `json_parse`: reads JSON files into the v0.07 value tree
+// and reports statistics about each, or the byte offset of the first error.
+// The large document is parsed repeatedly to serve as a benchmark; `main.c`
+// and `main.rs` implement the same parser and produce identical output.
+import std.fs
+import self.json.{Json, parse}
+
+const DATA: str = "tests/maturity/json_parse/data/"
+const VALID: [str; 2] = ["small.json", "records.json"]
+const INVALID: [str; 8] = [
+    "trailing.json", "unterminated.json", "bad_escape.json", "leading_zero.json",
+    "fraction.json", "surrogate.json", "deep.json", "missing_colon.json",
+]
+const ROUNDS: usize = 40
+
+copy struct Stats {
+    values: usize,
+    objects: usize,
+    arrays: usize,
+    strings: usize,
+    string_bytes: usize,
+    numbers: usize,
+    sum: i64,
+    bools: usize,
+    nulls: usize,
+    depth: usize,
+}
+
+fn zero() -> Stats {
+    Stats { values: 0, objects: 0, arrays: 0, strings: 0, string_bytes: 0, numbers: 0, sum: 0, bools: 0, nulls: 0, depth: 0 }
+}
+
+/// Adds `v` (at nesting `depth`) and its descendants to `s`. Keys count as
+/// strings.
+fn walk(v: Json, depth: usize, mut s: Stats) {
+    s.values += 1
+    if depth > s.depth {
+        s.depth = depth
+    }
+    match v {
+        .Null => { s.nulls += 1 },
+        .Bool(_) => { s.bools += 1 },
+        .Num(n) => {
+            s.numbers += 1
+            s.sum = s.sum.wrapping_add(n)
+        },
+        .Str(text) => {
+            s.strings += 1
+            s.string_bytes += text.len()
+        },
+        .Arr(items) => {
+            s.arrays += 1
+            for item in items {
+                walk(item, depth + 1, mut s)
+            }
+        },
+        .Obj(members) => {
+            s.objects += 1
+            for m in members {
+                s.strings += 1
+                s.string_bytes += m.key.len()
+                walk(m.value, depth + 1, mut s)
+            }
+        },
+    }
+}
+
+fn read(name: str) -> String {
+    const path = "{DATA}{name}"
+    match fs.read_to_string(path.as_str()) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln("json_parse: {path}: {e}")
+            std.process.exit(2)
+        },
+    }
+}
+
+fn report(name: str, s: Stats) {
+    println("{name}: {s.values} values, depth {s.depth}")
+    println("  {s.objects} objects, {s.arrays} arrays, {s.nulls} nulls, {s.bools} bools")
+    println("  {s.strings} strings ({s.string_bytes} bytes), {s.numbers} numbers (sum {s.sum})")
+}
+
+fn main() {
+    for name in VALID {
+        const text = read(name)
+        var s = zero()
+        match parse(text.as_str()) {
+            Ok(v) => walk(v, 1, mut s),
+            Err(message) => println("{name}: error: {message}"),
+        }
+        report(name, s)
+    }
+    for name in INVALID {
+        const text = read(name)
+        match parse(text.as_str()) {
+            Ok(_) => println("{name}: unexpectedly valid"),
+            Err(message) => println("{name}: error: {message}"),
+        }
+    }
+    // The benchmark: parse the large document repeatedly.
+    const text = read("records.json")
+    var check: usize = 0
+    for _ in 0..ROUNDS {
+        var s = zero()
+        match parse(text.as_str()) {
+            Ok(v) => walk(v, 1, mut s),
+            Err(_) => {},
+        }
+        check += s.values + s.string_bytes
+    }
+    println("{ROUNDS} rounds: checksum {check}")
+}
