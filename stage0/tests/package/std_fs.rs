@@ -44,3 +44,52 @@ fn main() {
     assert!(lines[3].starts_with("err true ") && lines[3].contains("(os error "), "{stdout}");
     assert_eq!(lines[4], "missing code 2");
 }
+
+fn run_standalone(f: &Fixture, command: &str, file: &str) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .args([command, "--error-format=short"])
+        .arg(f.0.join(file))
+        .env("ANDLANG_CACHE_DIR", f.0.join("cache"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_standalone_file_can_import_standard_modules_but_not_its_own() {
+    let f = Fixture::new();
+    f.write("data.txt", "standalone\n");
+    f.write(
+        "tool.and",
+        r#"import std.fs
+import std.path.{extension}
+fn main() {
+    const name = "DIR/data.txt"
+    match fs.read_to_string(name) {
+        Ok(text) => {
+            const ext = extension(name).unwrap_or("none")
+            println("{ext} {text.len()}")
+        },
+        Err(e) => println("{e}"),
+    }
+    const empty: List[i32] = List.new()
+    println("{empty[1]}")
+}
+"#
+        .replace("DIR", &f.0.to_string_lossy()),
+    );
+    let output = run_standalone(&f, "run", "tool.and");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "txt 11\n");
+    // Panic locations still name a standalone file by its file name.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("at tool.and:13:"), "{stderr}");
+
+    f.write("own.and", "import self.helper.{x}\nfn main() {}\n");
+    let output = run_standalone(&f, "check", "own.and");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("own.and:1:8: error[E0200]: cannot import module `helper`: a standalone file"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+}

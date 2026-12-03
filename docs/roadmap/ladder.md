@@ -402,7 +402,9 @@ interfaces. In package mode, `import std.path` provides lexical `join`,
 `extension`, `file_stem`, and `parent`; `import std.fs` provides
 `read_to_string`, and `import std.io.{Error}` provides its error type, with
 `code()` and `Display`. `import std.env` provides `args` and `get` (D021).
-Other standard modules are not yet bundled. The
+Other standard modules are not yet bundled. A standalone file
+(`andlang run file.and`) can import these standard modules too, but no
+modules of its own. The
 prelude and existing intrinsic paths remain available. Unsupported: direct dependency
 paths in expressions without an import, unused-import warnings, and types
 qualified by a module alias (`h.Point`). Module aliases are not values and

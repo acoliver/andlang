@@ -228,6 +228,7 @@ impl<'a> Loader<'a> {
         self.schedule(target.clone(), sources).map_err(|error| {
             let code = match error {
                 LoadError::InvalidModulePath(_) => "E0203",
+                LoadError::Standalone => "E0200",
                 LoadError::NotUtf8 { .. } => "E0101",
                 _ => "E0003",
             };

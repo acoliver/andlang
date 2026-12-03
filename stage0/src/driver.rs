@@ -148,12 +148,32 @@ pub fn compile_with_mode(file: &SourceFile, mode: CompileMode, timings: &mut Tim
     let name = unit_name(&file.display_path);
     let file_name =
         Path::new(&file.display_path).file_name().and_then(|s| s.to_str()).unwrap_or(&file.display_path);
+    if !ast.imports.is_empty() {
+        return compile_standalone_graph(file, &name, file_name, mode, timings);
+    }
     let id = ModuleId { package: PackageId::ROOT, name: name.clone() };
     let modules = [check::ModuleInput { id: &id, source, file: &ast, bindings: None }];
     let (program, cdiags) = check_modules(&modules, &mut sources, &name, file_name, timings);
     diags.extend(cdiags);
     let c_source = emit_if_requested(program.as_ref(), &sources, mode, timings);
     Compiled { c_source, diags, sources }
+}
+
+/// A standalone file with imports: load it as a module graph, which can
+/// reach the bundled standard library modules.
+fn compile_standalone_graph(
+    file: &SourceFile,
+    name: &str,
+    file_name: &str,
+    mode: CompileMode,
+    timings: &mut Timings,
+) -> Compiled {
+    let sources = crate::package::PackageSources::standalone(name, file.clone());
+    let graph = timings
+        .measure("load", || crate::package::ModuleGraph::load(sources, name))
+        .expect("a preloaded standalone entry loads without I/O");
+    let compiled = package::compile_graph(&graph, name, Some(file_name), mode, timings);
+    Compiled { c_source: compiled.c_source, diags: compiled.diags, sources: compiled.sources }
 }
 
 fn check_modules(
@@ -357,7 +377,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn standalone_file_imports_require_the_package_api() {
+    fn standalone_files_import_standard_modules_but_not_their_own() {
         let text = "import self.helpers.{answer}\nfn main() {}";
         let source = SourceFile::new("imports.and", text.into());
         let compiled = compile_with_mode(&source, CompileMode::Check, &mut Timings::default());
@@ -365,7 +385,14 @@ mod tests {
         assert_eq!(compiled.diags.items.len(), 1);
         let diagnostic = &compiled.diags.items[0];
         assert_eq!(diagnostic.code, "E0200");
-        assert_eq!(diagnostic.span, Span::new(0, "import self.helpers.{answer}".len()));
-        assert!(diagnostic.message.contains("module loading and import resolution"));
+        let path = "import ".len().."import self.helpers".len();
+        assert_eq!((diagnostic.span.start, diagnostic.span.end), (path.start, path.end));
+        assert!(diagnostic.message.contains("a standalone file has no other modules"));
+
+        let text = "import std.path.{extension}\nfn main() { println(extension(\"a.b\").unwrap_or(\"\")) }";
+        let source = SourceFile::new("std_import.and", text.into());
+        let compiled = compile_with_mode(&source, CompileMode::EmitC, &mut Timings::default());
+        assert!(compiled.diags.items.is_empty(), "{:?}", compiled.diags.items);
+        assert!(compiled.c_source.is_some());
     }
 }

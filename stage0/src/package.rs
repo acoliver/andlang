@@ -25,7 +25,9 @@ use std::path::{Path, PathBuf};
 /// compiler file I/O, this assumes the tree is not being replaced during a
 /// lookup; it is not a sandbox for concurrently modified trees.
 pub struct PackageSources {
-    root: PathBuf,
+    /// The package root, or None for a standalone file, which has no other
+    /// modules of its own.
+    root: Option<PathBuf>,
     loaded: BTreeMap<String, SourceFile>,
 }
 
@@ -36,7 +38,13 @@ impl PackageSources {
         let root = package_root.as_ref();
         let root = fs::canonicalize(root).map_err(|error| LoadError::io(root, error))?;
         source_directory(&root)?;
-        Ok(Self { root, loaded: BTreeMap::new() })
+        Ok(Self { root: Some(root), loaded: BTreeMap::new() })
+    }
+
+    /// A standalone source file as module `name`. It can import standard
+    /// library modules, but no other modules of its own package.
+    pub fn standalone(name: &str, file: SourceFile) -> Self {
+        Self { root: None, loaded: BTreeMap::from([(name.to_owned(), file)]) }
     }
 
     /// Load one module by its name relative to `src/`: `main`, `lib`, or e.g.
@@ -46,13 +54,28 @@ impl PackageSources {
     pub fn load(&mut self, module: &str) -> Result<&SourceFile, LoadError> {
         match self.loaded.entry(module.to_owned()) {
             Entry::Occupied(entry) => Ok(entry.into_mut()),
-            Entry::Vacant(entry) => Ok(entry.insert(read_source(&self.root, module)?)),
+            Entry::Vacant(entry) => {
+                let root = self.root.as_deref().ok_or(LoadError::Standalone)?;
+                Ok(entry.insert(read_source(root, module)?))
+            }
         }
     }
 
     /// Transfer a source to a graph, preserving a preloaded buffer if present.
     fn take(&mut self, module: &str) -> Result<SourceFile, LoadError> {
-        self.loaded.remove(module).map_or_else(|| read_source(&self.root, module), Ok)
+        match self.loaded.remove(module) {
+            Some(source) => Ok(source),
+            None => read_source(self.root()?, module),
+        }
+    }
+
+    fn root(&self) -> Result<&Path, LoadError> {
+        self.root.as_deref().ok_or(LoadError::Standalone)
+    }
+
+    /// Whether this is a standalone file rather than a package.
+    pub fn is_standalone(&self) -> bool {
+        self.root.is_none()
     }
 
     /// Look up an already loaded source, without I/O.
@@ -70,6 +93,8 @@ impl PackageSources {
 #[derive(Debug)]
 pub enum LoadError {
     InvalidModulePath(String),
+    /// A standalone file imported a module of its own package.
+    Standalone,
     Io {
         path: PathBuf,
         error: io::Error,
@@ -93,6 +118,9 @@ impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidModulePath(module) => write!(f, "invalid module path {module:?}"),
+            Self::Standalone => {
+                f.write_str("a standalone file has no other modules; put it in a package with `andlang.toml`")
+            }
             Self::Io { path, error } => write!(f, "cannot access {}: {error}", path.display()),
             Self::Symlink(path) => {
                 write!(f, "symbolic links are not allowed in module paths: {}", path.display())

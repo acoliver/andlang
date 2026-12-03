@@ -27,10 +27,23 @@ pub fn compile_package(
     mode: CompileMode,
     timings: &mut Timings,
 ) -> CompiledPackage {
+    compile_graph(graph, package, None, mode, timings)
+}
+
+/// Like [`compile_package`], for a standalone file loaded as a graph so it
+/// can import standard library modules. Panic locations name the entry by
+/// `file_name`, as for any standalone file.
+pub fn compile_graph(
+    graph: &ModuleGraph,
+    package: &str,
+    file_name: Option<&str>,
+    mode: CompileMode,
+    timings: &mut Timings,
+) -> CompiledPackage {
     let mut sources = graph.sources.clone();
     let mut diags = Diagnostics { items: graph.diagnostics().map(|(_, d)| d.clone()).collect() };
     let (program, c_source) = if mode != CompileMode::SyntaxOnly && !diags.has_errors() {
-        let (program, checked) = check_graph(graph, package, &mut sources, timings);
+        let (program, checked) = check_graph(graph, package, file_name, &mut sources, timings);
         diags.extend(checked);
         let c_source = emit_if_requested(program.as_ref(), &sources, mode, timings);
         (program, c_source)
@@ -43,6 +56,7 @@ pub fn compile_package(
 fn check_graph(
     graph: &ModuleGraph,
     package: &str,
+    file_name: Option<&str>,
     sources: &mut SourceMap,
     timings: &mut Timings,
 ) -> (Option<ir::Program>, Diagnostics) {
@@ -64,7 +78,8 @@ fn check_graph(
         .collect();
     // Entry first, then qualified module order, regardless of import discovery order.
     modules.sort_by_key(|m| m.id != graph.entry());
-    let file_name = sources.get(modules[0].source).display_path.clone();
+    let file_name =
+        file_name.map_or_else(|| sources.get(modules[0].source).display_path.clone(), str::to_owned);
     let (program, checked) = check_modules(&modules, sources, package, &file_name, timings);
     diags.extend(checked);
     (program, diags)
