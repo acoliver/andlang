@@ -435,14 +435,12 @@ impl Parser {
                 if t.is_punct("@") {
                     return self.unsupported("field attributes are");
                 }
-                if t.is_kw(Kw::Pub) || t.is_kw(Kw::Pkg) {
-                    self.bump();
-                }
+                let vis = self.visibility();
                 let fname = self.ident("a field name")?;
                 self.expect_punct(":")?;
                 let ty = self.type_expr()?;
                 let default = if self.eat_punct("=") { Some(self.expr_no_assign()?) } else { None };
-                fields.push(FieldDecl { name: fname, ty, default });
+                fields.push(FieldDecl { vis, name: fname, ty, default });
                 let n = self.tok().clone();
                 if self.eat_punct(",") || n.is_punct("}") || n.nl_before {
                     continue;

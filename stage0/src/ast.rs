@@ -140,6 +140,7 @@ pub enum StructKind {
 
 #[derive(Debug, Clone)]
 pub struct FieldDecl {
+    pub vis: Visibility,
     pub name: Ident,
     pub ty: TypeExpr,
     /// Field default ([items.struct]); a constant expression.

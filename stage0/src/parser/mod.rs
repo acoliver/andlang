@@ -340,6 +340,18 @@ mod tests {
     }
 
     #[test]
+    fn named_struct_fields_keep_independent_visibility() {
+        let (file, errors) = parse_src("pub struct Record { x: i32, pub y: i32, pkg z: i32 }");
+        assert!(errors.is_empty());
+        let ItemKind::Struct(record) = &file.items[0].kind else { panic!("expected struct") };
+        let StructKind::Named(fields) = &record.kind else { panic!("expected named fields") };
+        assert_eq!(
+            fields.iter().map(|field| field.vis).collect::<Vec<_>>(),
+            [Visibility::Private, Visibility::Pub, Visibility::Pkg]
+        );
+    }
+
+    #[test]
     fn selective_self_import_keeps_name_and_source_spans() {
         let src = "import self.helpers.{answer}\nimport self.helpers.{answer as result, other}\nfn main() {}";
         let (f, codes) = parse_src(src);
