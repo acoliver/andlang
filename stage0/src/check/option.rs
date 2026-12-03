@@ -272,11 +272,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// `panic`, `assert`, `assert_eq`, `assert_ne`, `unreachable`, `todo`
-    /// ([err.panic]).
+    /// ([err.panic]), and `debug_assert`.
     pub(super) fn panic_builtin(&mut self, name: &str, args: &[ast::Arg], span: Span) -> ir::Expr {
         let loc = self.loc(span);
         let arity = match name {
-            "panic" | "assert" => 1,
+            "panic" | "assert" | "debug_assert" => 1,
             "assert_eq" | "assert_ne" => 2,
             _ => 0,
         };
@@ -302,12 +302,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             },
             "unreachable" => self.panic_expr(vec![FmtPart::Text("entered unreachable code".into())], loc),
             "todo" => self.panic_expr(vec![FmtPart::Text("not yet implemented".into())], loc),
-            "assert" => {
+            "assert" | "debug_assert" => {
                 let c = self.condition(&args[0].value);
                 let msg = format!("assertion failed: `{}`", src(self, &args[0].value));
                 let not = ir::Expr { kind: ir::ExprKind::Unary(UnOp::Not, Box::new(c)), ty: Ty::Bool, loc };
                 let p = self.panic_expr(vec![FmtPart::Text(msg)], loc);
-                unit_if(not, p)
+                let check = unit_if(not, p);
+                // Checked with all contracts on: debug builds, not `--release`
+                // ([contract.loop]).
+                if name == "debug_assert" {
+                    return self.when_contracts_on(crate::ir::ContractLevel::All, check, loc);
+                }
+                check
             }
             _ => {
                 let eq = name == "assert_eq";

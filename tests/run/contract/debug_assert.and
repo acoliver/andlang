@@ -1,0 +1,14 @@
+// spec: contract.loop, contract.check, err.panic
+// since: v0.08
+// exit: 101
+// stdout: checked\n
+// stderr: panic: assertion failed: `x > 5`\n  at debug_assert.and:12:5\n
+// `debug_assert(cond)` panics like `assert` in a debug build, and is not
+// checked with `--release` (or `--contracts=safety`).
+fn main() {
+    const x = 3
+    debug_assert(x < 10)
+    println("checked")
+    debug_assert(x > 5)
+    println("release only")
+}

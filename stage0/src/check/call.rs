@@ -129,7 +129,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             A::Name(id)
                 if matches!(
                     id.name.as_str(),
-                    "panic" | "assert" | "assert_eq" | "assert_ne" | "unreachable" | "todo"
+                    "panic" | "assert" | "debug_assert" | "assert_eq" | "assert_ne" | "unreachable" | "todo"
                 ) && self.lookup(&id.name).is_none()
                     && !self.g.items.contains_key(&id.name)
                     && !self.const_ctx =>
