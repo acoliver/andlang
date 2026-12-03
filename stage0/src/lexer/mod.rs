@@ -5,7 +5,10 @@
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::source::{SourceId, Span};
 
+mod dump;
 mod literals;
+
+pub use dump::dump;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kw {

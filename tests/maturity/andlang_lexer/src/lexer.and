@@ -1,0 +1,1072 @@
+// The Andlang lexer ([lex.*]), written in Andlang. It follows stage0's
+// lexer (stage0/src/lexer) and prints the same token dump as `andlang lex`:
+// one `START END NL KIND VALUE` line per token, then `error CODE START END`
+// per lexical error. Offsets are bytes; `NL` is 1 after a line break.
+
+/// A lexical error: its code number (`E0106` is 106) and byte range.
+copy struct Diag {
+    code: u32,
+    start: usize,
+    end: usize,
+}
+
+/// A decoded character and its length in bytes.
+copy struct Decoded {
+    c: char,
+    len: usize,
+}
+
+const KEYWORDS: [str; 39] = [
+    "as", "asm", "break", "comptime", "const", "continue", "copy", "defer", "dyn", "else",
+    "enum", "extern", "false", "fn", "for", "if", "impl", "import", "in", "is",
+    "loop", "match", "mut", "pkg", "pub", "ref", "return", "self", "Self", "static",
+    "struct", "take", "trait", "true", "type", "unsafe", "var", "where", "while",
+]
+
+/// Words reserved for future use: E0104 (E0108 for `let`).
+const RESERVED: [str; 17] = [
+    "async", "await", "gen", "yield", "macro", "move", "try", "union", "virtual", "override",
+    "final", "abstract", "do", "typeof", "let", "ghost", "proof",
+]
+
+const PUNCT3: [str; 4] = ["<<=", ">>=", "...", "..="]
+const PUNCT2: [str; 20] = [
+    "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
+    "==", "!=", "<=", ">=", "&&", "||", "..", "->", "=>", "?.",
+]
+const PUNCT1: [str; 25] = [
+    "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "<", ">", "=",
+    ".", ",", ":", ";", "?", "@", "(", ")", "[", "]", "{{", "}}",
+]
+
+const INT_SUFFIXES: [str; 12] = ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"]
+
+fn listed(words: [str; 39], w: str) -> bool {
+    for k in words {
+        if k == w {
+            return true
+        }
+    }
+    false
+}
+
+fn reserved(w: str) -> bool {
+    for k in RESERVED {
+        if k == w {
+            return true
+        }
+    }
+    false
+}
+
+fn int_suffix(s: str) -> bool {
+    for k in INT_SUFFIXES {
+        if k == s {
+            return true
+        }
+    }
+    false
+}
+
+fn is_ident_start(c: char) -> bool { c.is_ascii_alphabetic() || c == '_' }
+
+fn is_ident_continue(c: char) -> bool { c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_' }
+
+fn is_hex(c: char) -> bool {
+    c.is_ascii_digit() || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+fn digit_in(c: char, radix: u32) -> bool {
+    if radix == 16 {
+        is_hex(c)
+    } else if radix == 8 {
+        c >= '0' && c <= '7'
+    } else if radix == 2 {
+        c == '0' || c == '1'
+    } else {
+        c.is_ascii_digit()
+    }
+}
+
+fn hex_value(s: str) -> u32 {
+    var v: u32 = 0
+    for c in s.chars() {
+        const d = if c.is_ascii_digit() {
+            c as u32 - '0' as u32
+        } else if c >= 'a' && c <= 'f' {
+            c as u32 - 'a' as u32 + 10
+        } else {
+            c as u32 - 'A' as u32 + 10
+        }
+        v = v * 16 + d
+    }
+    v
+}
+
+/// `s` quoted for the dump: `\`, `"` and control characters escaped.
+pub fn quoted(s: str) -> String {
+    var out = String.from("\"")
+    for c in s.chars() {
+        if c == '\\' {
+            out.push_str("\\\\")
+        } else if c == '"' {
+            out.push_str("\\\"")
+        } else if c < ' ' || c == '\u{7f}' {
+            const v = c as u32
+            out.push_str("\\u\{{v:x}\}")
+        } else {
+            out.push(c)
+        }
+    }
+    out.push('"')
+    out
+}
+
+/// One line of a multi-line string body, without a trailing `\r`.
+fn without_cr(line: str) -> str {
+    if line.ends_with("\r") { line[0..line.len() - 1] } else { line }
+}
+
+/// The number of leading spaces and tabs.
+fn indentation(line: str) -> usize {
+    var n: usize = 0
+    while n < line.len() && (line.byte_at(n) == b' ' || line.byte_at(n) == b'\t') {
+        n += 1
+    }
+    n
+}
+
+/// The body of a multi-line string without the common indentation of its
+/// non-blank lines; a last line of only whitespace is dropped.
+fn dedent(raw: str) -> String {
+    var lines = List[String].new()
+    var start: usize = 0
+    for i in 0..raw.len() {
+        if raw.byte_at(i) == b'\n' {
+            lines.push(without_cr(raw[start..i]).to_string())
+            start = i + 1
+        }
+    }
+    lines.push(without_cr(raw[start..raw.len()]).to_string())
+    const last_blank = lines[lines.len() - 1].as_str().trim().is_empty()
+    var indent: usize = 0
+    var found = false
+    for l in lines {
+        if !l.as_str().trim().is_empty() {
+            const n = indentation(l.as_str())
+            if !found || n < indent {
+                indent = n
+                found = true
+            }
+        }
+    }
+    var count = lines.len()
+    if last_blank {
+        count -= 1
+    }
+    var out = String.new()
+    for i in 0..count {
+        if i > 0 {
+            out.push('\n')
+        }
+        const l = lines[i].as_str()
+        if l.len() >= indent {
+            out.push_str(l[indent..l.len()])
+        } else {
+            out.push_str(l.trim_start())
+        }
+    }
+    out
+}
+
+pub scoped struct Lexer {
+    src: str
+    pos: usize
+    /// The token lines so far.
+    out: String
+    diags: List[Diag]
+    /// The last token was `.`: `x.0.1` is two tuple fields, not a float.
+    after_dot: bool
+}
+
+pub fn new_lexer(src: str) -> Lexer {
+    Lexer { src, pos: 0, out: String.new(), diags: List.new(), after_dot: false }
+}
+
+impl Lexer {
+    /// The character starting at byte `i`, if any.
+    fn decode(self, i: usize) -> Decoded? {
+        if i >= self.src.len() {
+            return None
+        }
+        const b0 = self.src.byte_at(i) as u32
+        if b0 < 0x80 {
+            return Some(Decoded { c: char.from_u32(b0).unwrap(), len: 1 })
+        }
+        if b0 < 0xe0 {
+            return Some(Decoded { c: char.from_u32(((b0 & 0x1f) << 6) | self.cont(i + 1)).unwrap(), len: 2 })
+        }
+        if b0 < 0xf0 {
+            const v = ((b0 & 0x0f) << 12) | (self.cont(i + 1) << 6) | self.cont(i + 2)
+            return Some(Decoded { c: char.from_u32(v).unwrap(), len: 3 })
+        }
+        const v = ((b0 & 0x07) << 18) | (self.cont(i + 1) << 12) | (self.cont(i + 2) << 6) | self.cont(i + 3)
+        Some(Decoded { c: char.from_u32(v).unwrap(), len: 4 })
+    }
+
+    /// The low six bits of the continuation byte at `i`.
+    fn cont(self, i: usize) -> u32 { (self.src.byte_at(i) as u32) & 0x3f }
+
+    fn peek(self) -> char? {
+        match self.decode(self.pos) {
+            Some(d) => Some(d.c),
+            None => None,
+        }
+    }
+
+    /// The `n`th character after the current one (0 is the current one).
+    fn peek_at(self, n: usize) -> char? {
+        var i = self.pos
+        for _ in 0..n {
+            match self.decode(i) {
+                Some(d) => { i += d.len },
+                None => return None,
+            }
+        }
+        match self.decode(i) {
+            Some(d) => Some(d.c),
+            None => None,
+        }
+    }
+
+    fn peek_is(self, c: char) -> bool {
+        match self.peek() {
+            Some(p) => p == c,
+            None => false,
+        }
+    }
+
+    fn peek_at_is(self, n: usize, c: char) -> bool {
+        match self.peek_at(n) {
+            Some(p) => p == c,
+            None => false,
+        }
+    }
+
+    fn byte_is(self, i: usize, b: u8) -> bool {
+        i < self.src.len() && self.src.byte_at(i) == b
+    }
+
+    /// The bytes at `i` are those of `p` (`i` need not start a character).
+    fn bytes_at(self, i: usize, p: str) -> bool {
+        if i + p.len() > self.src.len() {
+            return false
+        }
+        for k in 0..p.len() {
+            if self.src.byte_at(i + k) != p.byte_at(k) {
+                return false
+            }
+        }
+        true
+    }
+
+    fn rest_starts_with(self, p: str) -> bool {
+        self.src[self.pos..self.src.len()].starts_with(p)
+    }
+
+    fn bump(mut self) -> char? {
+        match self.decode(self.pos) {
+            Some(d) => {
+                self.pos += d.len
+                Some(d.c)
+            },
+            None => None,
+        }
+    }
+
+    /// Moves past the current character.
+    fn advance(mut self) {
+        match self.bump() {
+            Some(_) => {},
+            None => {},
+        }
+    }
+
+    fn err(mut self, code: u32, start: usize, end: usize) {
+        self.diags.push(Diag { code, start, end })
+    }
+
+    fn push(mut self, kind: str, start: usize, nl: bool) {
+        const flag = if nl { 1 } else { 0 }
+        self.out.push_str("{start} {self.pos} {flag} {kind}\n")
+        self.after_dot = kind == "punct ."
+    }
+
+    /// Lexes the whole source, ending with the `eof` token.
+    pub fn run(mut self) {
+        var nl = false
+        loop {
+            if self.skip_trivia() {
+                nl = true
+            }
+            const start = self.pos
+            match self.peek() {
+                None => {
+                    self.push("eof", start, nl)
+                    return
+                },
+                Some(c) => {
+                    match self.token(c, start) {
+                        Some(kind) => {
+                            self.push(kind.as_str(), start, nl)
+                            nl = false
+                        },
+                        None => {},
+                    }
+                },
+            }
+        }
+    }
+
+    /// The dump: the token lines, then the errors.
+    pub fn dump(self) -> String {
+        var out = self.out.clone()
+        for d in self.diags {
+            out.push_str("error E0{d.code} {d.start} {d.end}\n")
+        }
+        out
+    }
+
+    /// Skips whitespace and comments; true if a line break was seen.
+    fn skip_trivia(mut self) -> bool {
+        var nl = false
+        loop {
+            if self.pos >= self.src.len() {
+                return nl
+            }
+            const b = self.src.byte_at(self.pos)
+            if b == b' ' || b == b'\t' {
+                self.pos += 1
+            } else if b == b'\n' {
+                nl = true
+                self.pos += 1
+            } else if b == b'\r' {
+                if self.byte_is(self.pos + 1, b'\n') {
+                    self.pos += 2
+                    nl = true
+                } else {
+                    self.err(102, self.pos, self.pos + 1)
+                    self.pos += 1
+                }
+            } else if b == b'/' && self.byte_is(self.pos + 1, b'/') {
+                while self.pos < self.src.len() && self.src.byte_at(self.pos) != b'\n' {
+                    self.pos += 1
+                }
+            } else if b == b'/' && self.byte_is(self.pos + 1, b'*') {
+                const (had_nl, closed) = self.block_comment()
+                if had_nl {
+                    nl = true
+                }
+                if !closed {
+                    return nl
+                }
+            } else {
+                return nl
+            }
+        }
+    }
+
+    /// A nested block comment: whether it held a line break, and whether it
+    /// was closed (E0103 if not).
+    fn block_comment(mut self) -> (bool, bool) {
+        const start = self.pos
+        self.pos += 2
+        var depth = 1
+        var nl = false
+        while depth > 0 {
+            if self.pos >= self.src.len() {
+                self.err(103, start, start + 2)
+                return (nl, false)
+            }
+            const b = self.src.byte_at(self.pos)
+            if b == b'/' && self.byte_is(self.pos + 1, b'*') {
+                depth += 1
+                self.pos += 2
+            } else if b == b'*' && self.byte_is(self.pos + 1, b'/') {
+                depth -= 1
+                self.pos += 2
+            } else {
+                if b == b'\n' {
+                    nl = true
+                }
+                self.pos += 1
+            }
+        }
+        (nl, true)
+    }
+
+    fn token(mut self, c: char, start: usize) -> String? {
+        if c == 'r' && (self.peek_at_is(1, '"') || (self.peek_at_is(1, '#') && self.raw_string_ahead())) {
+            return Some(self.raw_string(start))
+        }
+        if c == 'b' && self.peek_at_is(1, '\'') {
+            self.pos += 1
+            return Some(self.byte_literal(start))
+        }
+        if c == 'b' && self.peek_at_is(1, '"') {
+            self.pos += 1
+            return Some(self.byte_string(start))
+        }
+        if c == 'c' && self.peek_at_is(1, '"') {
+            self.pos += 1
+            return Some(self.quoted_string(start, "c"))
+        }
+        if c == '"' {
+            if self.rest_starts_with("\"\"\"") {
+                return Some(self.multiline_string(start))
+            }
+            return Some(self.quoted_string(start, "plain"))
+        }
+        if c == '\'' {
+            return Some(self.char_literal(start))
+        }
+        if c.is_ascii_digit() {
+            return Some(self.number(start))
+        }
+        if is_ident_start(c) || (c == 'r' && self.peek_at_is(1, '#')) {
+            return Some(self.ident(start))
+        }
+        if !c.is_ascii() && c.is_alphabetic() {
+            // Non-ASCII identifiers are full-profile ([lex.ident]).
+            loop {
+                match self.peek() {
+                    Some(n) if n.is_alphanumeric() || n == '_' => { self.advance() },
+                    _ => break,
+                }
+            }
+            self.err(200, start, self.pos)
+            return Some("ident {self.src[start..self.pos]}")
+        }
+        for p in PUNCT3 {
+            if self.rest_starts_with(p) {
+                self.pos += p.len()
+                return Some("punct {p}")
+            }
+        }
+        for p in PUNCT2 {
+            if self.rest_starts_with(p) {
+                self.pos += p.len()
+                return Some("punct {p}")
+            }
+        }
+        for p in PUNCT1 {
+            if self.rest_starts_with(p) {
+                self.pos += p.len()
+                return Some("punct {p}")
+            }
+        }
+        self.advance()
+        self.err(203, start, self.pos)
+        None
+    }
+
+    fn raw_string_ahead(self) -> bool {
+        var i = self.pos + 1
+        while self.byte_is(i, b'#') {
+            i += 1
+        }
+        self.byte_is(i, b'"')
+    }
+
+    fn ident(mut self, start: usize) -> String {
+        const raw = self.rest_starts_with("r#")
+        if raw {
+            self.pos += 2
+        }
+        const name_start = self.pos
+        loop {
+            match self.peek() {
+                Some(c) if is_ident_continue(c) => { self.advance() },
+                _ => break,
+            }
+        }
+        const word = self.src[name_start..self.pos]
+        if raw {
+            if word.is_empty() {
+                self.err(203, start, self.pos)
+            }
+            return "ident {word}"
+        }
+        if word == "_" {
+            return "underscore".to_string()
+        }
+        if listed(KEYWORDS, word) {
+            if word == "as" {
+                if self.peek_is('?') && !self.peek_at_is(1, '.') {
+                    self.pos += 1
+                    return "kw as?".to_string()
+                }
+                if self.peek_is('!') && !self.peek_at_is(1, '=') {
+                    self.pos += 1
+                    return "kw as!".to_string()
+                }
+            }
+            return "kw {word}"
+        }
+        if reserved(word) {
+            self.err(if word == "let" { 108 } else { 104 }, start, self.pos)
+        }
+        "ident {word}"
+    }
+
+    fn digits(mut self, radix: u32, start: usize) -> String {
+        var out = String.new()
+        var last_underscore = false
+        var first = true
+        loop {
+            match self.peek() {
+                Some('_') => {
+                    if first {
+                        self.err(203, self.pos, self.pos + 1)
+                    }
+                    last_underscore = true
+                    first = false
+                    self.advance()
+                },
+                Some(c) if digit_in(c, radix) => {
+                    out.push(c)
+                    last_underscore = false
+                    first = false
+                    self.advance()
+                },
+                _ => break,
+            }
+        }
+        if last_underscore {
+            self.err(203, start, self.pos)
+        }
+        out
+    }
+
+    fn suffix(mut self) -> String? {
+        const s = self.pos
+        match self.peek() {
+            Some(c) if c.is_ascii_alphabetic() => {},
+            _ => return None,
+        }
+        loop {
+            match self.peek() {
+                Some(c) if c.is_ascii_alphabetic() || c.is_ascii_digit() => { self.advance() },
+                _ => break,
+            }
+        }
+        Some(self.src[s..self.pos].to_string())
+    }
+
+    fn check_int_suffix(mut self, suffix: String?, start: usize) {
+        match suffix {
+            Some(s) if !int_suffix(s.as_str()) => self.err(203, start, self.pos),
+            _ => {},
+        }
+    }
+
+    fn number(mut self, start: usize) -> String {
+        const after_dot = self.after_dot
+        var radix: u32 = 10
+        if self.peek_is('0') {
+            if self.peek_at_is(1, 'x') {
+                radix = 16
+            } else if self.peek_at_is(1, 'o') {
+                radix = 8
+            } else if self.peek_at_is(1, 'b') {
+                radix = 2
+            }
+        }
+        if radix != 10 {
+            self.pos += 2
+            const d = self.digits(radix, start)
+            if d.is_empty() {
+                self.err(203, start, self.pos)
+            }
+            const prefix = if radix == 16 { "0x" } else if radix == 8 { "0o" } else { "0b" }
+            const suffix = self.suffix()
+            self.check_int_suffix(suffix, start)
+            return number_kind("int", "{prefix}{d}".as_str(), suffix)
+        }
+        var text = self.digits(10, start)
+        var is_float = false
+        if !after_dot && self.peek_is('.') && match self.peek_at(1) { Some(c) => c.is_ascii_digit(), None => false } {
+            self.advance()
+            text.push('.')
+            text.push_str(self.digits(10, start).as_str())
+            is_float = true
+        }
+        if self.peek_is('e') || self.peek_is('E') {
+            const sign = self.peek_at_is(1, '+') || self.peek_at_is(1, '-')
+            const digit_at: usize = if sign { 2 } else { 1 }
+            const digit_next = match self.peek_at(digit_at) {
+                Some(c) => c.is_ascii_digit(),
+                None => false,
+            }
+            if digit_next {
+                text.push('e')
+                self.advance()
+                if sign {
+                    text.push(self.bump().unwrap())
+                }
+                text.push_str(self.digits(10, start).as_str())
+                is_float = true
+            }
+        }
+        const suffix = self.suffix()
+        const float_suffix = match suffix {
+            Some(s) => s.as_str() == "f32" || s.as_str() == "f64",
+            None => false,
+        }
+        if float_suffix {
+            return number_kind("float", text.as_str(), suffix)
+        }
+        if is_float {
+            if suffix.is_some() {
+                self.err(203, start, self.pos)
+            }
+            return number_kind("float", text.as_str(), None)
+        }
+        self.check_int_suffix(suffix, start)
+        number_kind("int", text.as_str(), suffix)
+    }
+
+    /// An escape after its backslash, or None (reported) if it is invalid.
+    fn escape(mut self, allow_braces: bool) -> char? {
+        const start = self.pos - 1
+        const c = self.bump()?
+        if c == 'n' { return Some('\n') }
+        if c == 'r' { return Some('\r') }
+        if c == 't' { return Some('\t') }
+        if c == '\\' || c == '"' || c == '\'' { return Some(c) }
+        if c == '0' { return Some('\0') }
+        if (c == '{' || c == '}') && allow_braces { return Some(c) }
+        if c != 'u' {
+            self.err(106, start, self.pos)
+            return None
+        }
+        if !self.peek_is('{') {
+            self.err(106, start, self.pos)
+            return None
+        }
+        self.advance()
+        const hs = self.pos
+        loop {
+            match self.peek() {
+                Some(h) if is_hex(h) => { self.advance() },
+                _ => break,
+            }
+        }
+        const hex = self.src[hs..self.pos]
+        if !self.peek_is('}') || hex.is_empty() || hex.len() > 6 {
+            self.err(106, start, self.pos)
+            return None
+        }
+        self.advance()
+        match char.from_u32(hex_value(hex)) {
+            Some(ch) => Some(ch),
+            None => {
+                self.err(106, start, self.pos)
+                None
+            },
+        }
+    }
+
+    fn char_literal(mut self, start: usize) -> String {
+        self.advance()
+        var value = '\0'
+        match self.peek() {
+            None => {
+                self.err(107, start, self.pos)
+                return char_kind('\0')
+            },
+            Some(c) if c == '\n' || c == '\'' => {
+                self.err(107, start, self.pos)
+                return char_kind('\0')
+            },
+            Some('\\') => {
+                self.advance()
+                value = match self.escape(true) {
+                    Some(e) => e,
+                    None => '\0',
+                }
+            },
+            Some(_) => { value = self.bump().unwrap() },
+        }
+        if !self.peek_is('\'') {
+            self.err(107, start, self.pos)
+            return char_kind(value)
+        }
+        self.advance()
+        char_kind(value)
+    }
+
+    fn byte_escape(mut self) -> u32? {
+        const start = self.pos - 1
+        if self.peek_is('x') {
+            self.advance()
+            const hs = self.pos
+            for _ in 0..2 {
+                match self.peek() {
+                    Some(h) if is_hex(h) => { self.advance() },
+                    _ => {},
+                }
+            }
+            if self.pos - hs != 2 {
+                self.err(106, start, self.pos)
+                return None
+            }
+            return Some(hex_value(self.src[hs..self.pos]))
+        }
+        const c = self.escape(false)?
+        if c.is_ascii() {
+            Some(c as u32)
+        } else {
+            self.err(106, start, self.pos)
+            None
+        }
+    }
+
+    fn byte_literal(mut self, start: usize) -> String {
+        self.advance()
+        var value: u32 = 0
+        match self.peek() {
+            None => {
+                self.err(107, start, self.pos)
+                return "byte 0".to_string()
+            },
+            Some(c) if c == '\n' || c == '\'' => {
+                self.err(107, start, self.pos)
+                return "byte 0".to_string()
+            },
+            Some('\\') => {
+                self.advance()
+                value = match self.byte_escape() {
+                    Some(v) => v,
+                    None => 0,
+                }
+            },
+            Some(c) => {
+                self.advance()
+                if !c.is_ascii() {
+                    self.err(106, start, self.pos)
+                }
+                // Like `c as u8`: the low byte of the scalar value.
+                value = (c as u32) & 0xff
+            },
+        }
+        if !self.peek_is('\'') {
+            self.err(107, start, self.pos)
+        } else {
+            self.advance()
+        }
+        "byte {value}"
+    }
+
+    fn byte_string(mut self, start: usize) -> String {
+        self.advance()
+        var text = String.new()
+        loop {
+            match self.peek() {
+                None => {
+                    self.err(107, start, self.pos)
+                    break
+                },
+                Some('\n') => {
+                    self.err(107, start, self.pos)
+                    break
+                },
+                Some('"') => {
+                    self.advance()
+                    break
+                },
+                Some('\\') => {
+                    self.advance()
+                    match self.byte_escape() {
+                        Some(b) => text.push(char.from_u32(b).unwrap()),
+                        None => {},
+                    }
+                },
+                Some(c) => {
+                    self.advance()
+                    if !c.is_ascii() {
+                        self.err(106, self.pos - c.len_utf8(), self.pos)
+                    }
+                    text.push(c)
+                },
+            }
+        }
+        "str bytes text {quoted(text.as_str())}"
+    }
+
+    fn raw_string(mut self, start: usize) -> String {
+        self.advance()
+        var hashes: usize = 0
+        while self.peek_is('#') {
+            hashes += 1
+            self.advance()
+        }
+        self.advance()
+        const body_start = self.pos
+        var closing = String.from("\"")
+        for _ in 0..hashes {
+            closing.push('#')
+        }
+        var i = body_start
+        while i + closing.len() <= self.src.len() {
+            if self.bytes_at(i, closing.as_str()) {
+                const body = self.src[body_start..i]
+                self.pos = i + closing.len()
+                return "str raw text {quoted(body)}"
+            }
+            i += 1
+        }
+        self.pos = self.src.len()
+        self.err(107, start, start + 1 + hashes + 1)
+        "str raw".to_string()
+    }
+
+    /// Plain and C strings: escapes, `{{`/`}}`, interpolation.
+    fn quoted_string(mut self, start: usize, kind: str) -> String {
+        self.advance()
+        const c_string = kind == "c"
+        var parts = String.new()
+        var text = String.new()
+        var any_part = false
+        loop {
+            match self.peek() {
+                Some(c) if c == '\n' || c == '\r' => {
+                    self.err(107, start, start + 1)
+                    break
+                },
+                None => {
+                    self.err(107, start, start + 1)
+                    break
+                },
+                Some('"') => {
+                    self.advance()
+                    break
+                },
+                Some('\\') => {
+                    self.advance()
+                    match self.escape(true) {
+                        Some(c) => {
+                            if c_string && c == '\0' {
+                                self.err(106, self.pos - 2, self.pos)
+                            }
+                            text.push(c)
+                        },
+                        None => {},
+                    }
+                },
+                Some('{') if self.peek_at_is(1, '{') => {
+                    self.pos += 2
+                    text.push('{')
+                },
+                Some('}') if self.peek_at_is(1, '}') => {
+                    self.pos += 2
+                    text.push('}')
+                },
+                Some('{') => {
+                    if c_string {
+                        self.err(106, self.pos, self.pos + 1)
+                        self.advance()
+                        continue
+                    }
+                    if !text.is_empty() {
+                        parts.push_str(" text {quoted(text.as_str())}")
+                        text.clear()
+                        any_part = true
+                    }
+                    match self.interpolation() {
+                        Some(p) => {
+                            parts.push_str(p.as_str())
+                            any_part = true
+                        },
+                        None => break,
+                    }
+                },
+                Some('}') => {
+                    self.err(106, self.pos, self.pos + 1)
+                    self.advance()
+                },
+                Some(c) => {
+                    self.advance()
+                    text.push(c)
+                },
+            }
+        }
+        if !text.is_empty() || !any_part {
+            parts.push_str(" text {quoted(text.as_str())}")
+        }
+        "str {kind}{parts}"
+    }
+
+    /// `{expr[:spec]}` at `{`, as ` interp START END "SRC" ["SPEC"]`, with
+    /// the source range of `expr`; None (reported) if the string ends.
+    fn interpolation(mut self) -> String? {
+        const open = self.pos
+        self.advance()
+        const expr_start = self.pos
+        var depth = 0
+        var colon: usize = 0
+        var has_colon = false
+        loop {
+            match self.peek() {
+                None => {
+                    self.err(107, open, open + 1)
+                    return None
+                },
+                Some(c) if c == '\n' || c == '"' => {
+                    self.err(107, open, open + 1)
+                    return None
+                },
+                Some(c) if c == '(' || c == '[' || c == '{' => { depth += 1 },
+                Some(c) if c == ')' || c == ']' => { depth -= 1 },
+                Some('}') if depth == 0 => break,
+                Some('}') => { depth -= 1 },
+                Some(':') if depth == 0 && !has_colon => {
+                    colon = self.pos
+                    has_colon = true
+                },
+                _ => {},
+            }
+            self.advance()
+        }
+        const end = self.pos
+        self.advance()
+        const src = if has_colon { self.src[expr_start..colon] } else { self.src[expr_start..end] }
+        if src.trim().is_empty() {
+            self.err(106, open, self.pos)
+        }
+        var out = String.new()
+        out.push_str(" interp {expr_start} {end} {quoted(src)}")
+        if has_colon {
+            out.push_str(" {quoted(self.src[colon + 1..end])}")
+        }
+        Some(out)
+    }
+
+    /// `"""` multi-line strings ([lex.literal.string]).
+    fn multiline_string(mut self, start: usize) -> String {
+        self.pos += 3
+        const after_open = self.pos
+        var line_end = self.pos
+        while line_end < self.src.len() && self.src.byte_at(line_end) != b'\n' {
+            line_end += 1
+        }
+        if line_end < self.src.len() && without_cr(self.src[self.pos..line_end]).trim().is_empty() {
+            self.pos = line_end + 1
+        } else {
+            self.err(203, start, after_open)
+        }
+        const body_start = self.pos
+        var close = body_start
+        var found = false
+        while close + 3 <= self.src.len() {
+            if self.bytes_at(close, "\"\"\"") {
+                found = true
+                break
+            }
+            close += 1
+        }
+        if !found {
+            self.pos = self.src.len()
+            self.err(107, start, after_open)
+            return "str multiline".to_string()
+        }
+        self.pos = close + 3
+        const body = dedent(self.src[body_start..close])
+        const parts = self.multiline_parts(body.as_str(), start, after_open)
+        "str multiline{parts}"
+    }
+
+    /// The parts of a dedented multi-line body. Interpolations span the
+    /// whole literal, and errors its opening `"""`.
+    fn multiline_parts(mut self, body: str, start: usize, after_open: usize) -> String {
+        var sub = new_lexer(body)
+        var parts = String.new()
+        var text = String.new()
+        var any_part = false
+        loop {
+            match sub.peek() {
+                None => break,
+                Some('\\') => {
+                    sub.advance()
+                    match sub.escape(true) {
+                        Some(c) => text.push(c),
+                        None => {},
+                    }
+                },
+                Some('{') if sub.peek_at_is(1, '{') => {
+                    sub.pos += 2
+                    text.push('{')
+                },
+                Some('}') if sub.peek_at_is(1, '}') => {
+                    sub.pos += 2
+                    text.push('}')
+                },
+                Some('{') => {
+                    if !text.is_empty() {
+                        parts.push_str(" text {quoted(text.as_str())}")
+                        text.clear()
+                        any_part = true
+                    }
+                    const before = sub.pos
+                    match sub.interpolation() {
+                        Some(_) => {
+                            parts.push_str(multiline_interp(body, before, start, self.pos).as_str())
+                            any_part = true
+                        },
+                        None => break,
+                    }
+                },
+                Some(c) => {
+                    sub.advance()
+                    text.push(c)
+                },
+            }
+        }
+        for d in sub.diags {
+            self.err(d.code, start, after_open)
+        }
+        if !text.is_empty() || !any_part {
+            parts.push_str(" text {quoted(text.as_str())}")
+        }
+        parts
+    }
+}
+
+/// The interpolation at `open` in a multi-line body, spanning `start..end`.
+fn multiline_interp(body: str, open: usize, start: usize, end: usize) -> String {
+    var sub = new_lexer(body)
+    sub.pos = open
+    const p = sub.interpolation().unwrap()
+    // Replace the body offsets after ` interp ` with the literal's span.
+    var i: usize = 8
+    var spaces = 0
+    while spaces < 2 {
+        if p.as_str().byte_at(i) == b' ' {
+            spaces += 1
+        }
+        i += 1
+    }
+    " interp {start} {end} {p.as_str()[i..p.len()]}"
+}
+
+fn number_kind(kind: str, text: str, suffix: String?) -> String {
+    match suffix {
+        Some(s) => "{kind} {text} {s}",
+        None => "{kind} {text}",
+    }
+}
+
+fn char_kind(c: char) -> String {
+    const v = c as u32
+    "char {v:x}"
+}

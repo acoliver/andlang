@@ -1,0 +1,13 @@
+// Every kind of token, and some lexical errors.
+fn main() {
+    const n = 0x1F_u8 + 0b101 + 0o17 + 1_000i64 + 2.5e-3 + 7f32 + x.0.1
+    println("a {n:>4} {{b}} \u{e9}\t")
+    const s = r#"raw "quoted""# + b"\x41\n" + c"cs" + '\'' + b'z' + 'é'
+    const t = """
+        indented {n}
+          more
+        """
+    if a as? T != b as! U && r#type { _ = c ..= d ... e ?. f <<= 1 }
+    /* nested /* block */ comment */ let yield
+    const bad = "\q" + '' + 1__0 + 3u7 + €
+}

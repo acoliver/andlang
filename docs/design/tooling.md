@@ -12,6 +12,7 @@ they are designed as carefully as the language.
 | `andlang build` | Build the package | v0.01 (single file), v0.08 (packages) |
 | `andlang check` | Type-check without code generation | v0.02 |
 | `andlang test` | Run `@test` functions | v0.09 |
+| `andlang lex FILE` | Print the tokens and lexical errors, one per line (for comparing lexers) | v0.09 |
 | `andlang fmt` | Canonical formatter, no options | after v0.1 |
 | `andlang doc` | Generate docs from `///` comments | after v0.1 |
 | `andlang explain E0412` | Long-form explanation of an error code | v0.09 |

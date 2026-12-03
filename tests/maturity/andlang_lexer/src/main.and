@@ -1,0 +1,32 @@
+// spec: lex.token, lex.literal, lex.ident, lex.keyword, lex.comment, mod.import, std.modules
+// since: v0.08
+// args: tests/maturity/andlang_lexer/data/sample.txt tests/maturity/andlang_lexer/src/main.and
+// stdout-file: ../expected.out
+// Maturity program `andlang_lexer`: the Andlang lexer written in Andlang.
+// For each file named on the command line it prints `== PATH` and the same
+// token dump as `andlang lex PATH`; stage0/tests/andlang_lexer.rs compares
+// the two on every source file in tests/ and std/.
+import std.env
+import std.fs
+import self.lexer.{new_lexer}
+
+fn main() {
+    const args = env.args()
+    for i in 1..args.len() {
+        const path = args[i].as_str()
+        println("== {path}")
+        match fs.read_to_string(path) {
+            Ok(text) => {
+                var src = text.as_str()
+                // A leading byte order mark is ignored ([lex.source]).
+                if src.starts_with("\u{feff}") {
+                    src = src[3..src.len()]
+                }
+                var lx = new_lexer(src)
+                lx.run()
+                print(lx.dump())
+            },
+            Err(e) => println("unreadable: {e}"),
+        }
+    }
+}

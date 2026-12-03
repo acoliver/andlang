@@ -526,3 +526,9 @@ passes on a panic, a test returning `Result[(), E]` fails on `Err`).
 `@test` functions are removed from other builds, and stage0 reports tests
 outside the entry module (E0200) instead of running them. A malformed test
 signature is E0921.
+
+`andlang lex FILE` prints the token stream and lexical errors in a stable
+text form (`stage0/src/lexer/dump.rs`). The `andlang_lexer` maturity program
+reimplements the lexer in Andlang, and `stage0/tests/andlang_lexer.rs`
+checks that its output is identical on every UTF-8 source in `tests/` and
+`std/`.

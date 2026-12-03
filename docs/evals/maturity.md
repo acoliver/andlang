@@ -49,7 +49,7 @@ run by passing the package directory to `andlang run`.
 | `binary_search` ✓ | v0.08 | contracts: sortedness `requires`, `ensures` over `Option` results, `lower_bound`, `isqrt` | |
 | `multi_module` ✓ | v0.08 | three modules, package visibility, aliased path dependency | |
 | `lox_interpreter` | v0.09 | a full tree-walking interpreter | yes |
-| `andlang_lexer` | v0.09 | the compiler's lexer in Andlang | yes |
+| `andlang_lexer` ✓ | v0.09 | the compiler's lexer in Andlang: token dump identical to `andlang lex` on all 1,388 UTF-8 sources in `tests/` and `std/` (`stage0/tests/andlang_lexer.rs`), including lexical errors | yes (0.21 s for all 1,388 files, release build) |
 | `andlang_compiler` | v0.1 | the compiler itself | yes (self-build time) |
 
 ## Brainfuck benchmark criterion

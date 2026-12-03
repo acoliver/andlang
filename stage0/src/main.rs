@@ -17,6 +17,7 @@ Usage:
   andlang check <file.and> [--syntax-only]  check without generating code
   andlang emit-c <file.and> [-o <out.c>]    write the generated C
   andlang test <file.and> [<filter>]        run the `@test` functions whose names contain <filter>
+  andlang lex <file.and>                    print the tokens and lexical errors, one per line
 
 A package directory containing andlang.toml and src/main.and may replace <file.and>.
 
@@ -92,7 +93,7 @@ fn parse_args() -> Result<Options, String> {
         }
     }
     let command = command.ok_or("no command given")?;
-    if !matches!(command.as_str(), "run" | "build" | "check" | "emit-c" | "test") {
+    if !matches!(command.as_str(), "run" | "build" | "check" | "emit-c" | "test" | "lex") {
         return Err(format!("unknown command `{}`", command));
     }
     let file = file.ok_or("no source file given")?;
@@ -156,6 +157,11 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         }
     };
 
+    if opts.command == "lex" {
+        let (tokens, diags) = stage0::lexer::lex(&file.text);
+        print!("{}", stage0::lexer::dump(&tokens, &diags));
+        return if diags.has_errors() { ExitCode::from(1) } else { ExitCode::SUCCESS };
+    }
     let compiled = driver::compile_with_mode(&file, mode, opts.cfg(), timings);
     eprint!("{}", compiled.render_diagnostics(&file, opts.format));
     if compiled.diags.has_errors() {
