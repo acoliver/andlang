@@ -43,13 +43,22 @@ run by passing the package directory to `andlang run`.
 | `k_nucleotide` ✓ | v0.07 | Map-heavy | yes |
 | `wc` | v0.08 | fs, args | |
 | `grep_lite` | v0.08 | fs, str search | |
-| `brainfuck` | v0.08 | interpreter loop | yes |
+| `brainfuck` ✓ | v0.08 | interpreter dispatch, all eight instructions, nested-loop byte-cell multiplication | yes |
 | `json_parse` | v0.08 | parsing a file, Result errors | yes |
 | `call_c` | v0.08 | extern "C", callbacks | |
 | `multi_module` ✓ | v0.08 | three modules, package visibility, aliased path dependency | |
 | `lox_interpreter` | v0.09 | a full tree-walking interpreter | yes |
 | `andlang_lexer` | v0.09 | the compiler's lexer in Andlang | yes |
 | `andlang_compiler` | v0.1 | the compiler itself | yes (self-build time) |
+
+## Brainfuck benchmark criterion
+
+`brainfuck` interprets the same nested-loop multiplication program for 256
+fixed, deterministic operand pairs. Its source exercises `>`, `<`, `+`, `-`,
+`.`, `,`, `[` and `]`; the nested loops use byte-cell wraparound. The
+criterion is matching `expected.out` byte-for-byte across Andlang, C, Rust,
+and Rust with overflow checks. `tools/bench.py brainfuck` enforces this
+before timing; v0.08 records performance without a separate runtime threshold.
 
 Rosetta Code tasks are a source of additional programs once the core is in
 place; any task added must have a deterministic expected output.

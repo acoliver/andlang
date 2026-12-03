@@ -1,0 +1,83 @@
+// spec: expr.loop, items.fn, types.array, types.slice, types.string, types.int.overflow
+// since: v0.08
+// stdout-file: expected.out
+// Maturity benchmark `brainfuck`: interpret a nested-loop byte-cell program
+// that multiplies 256 deterministic operand pairs, then summarize its output.
+const PROGRAM: str = ",>,<[>[->+>+<<]>>[-<<+>>]<<<-]>>."
+const PROGRAM_LEN: usize = 33
+const CASES: usize = 256
+const TAPE_CELLS: usize = 4
+
+fn build_jumps(code: str, mut jumps: [usize], mut stack: [usize]) {
+    var depth: usize = 0
+    for ip in 0..code.len() {
+        if code[ip..ip + 1] == "[" {
+            stack[depth] = ip
+            depth += 1
+        } else if code[ip..ip + 1] == "]" {
+            depth -= 1
+            const open = stack[depth]
+            jumps[ip] = open
+            jumps[open] = ip
+        }
+    }
+}
+
+fn interpret(code: str, jumps: [usize], input: [u8]) -> u8 {
+    var tape = [0u8; TAPE_CELLS]
+    var pointer: usize = 0
+    var input_index: usize = 0
+    var output: u8 = 0
+    var ip: usize = 0
+    while ip < code.len() {
+        const instruction = code[ip..ip + 1]
+        if instruction == ">" {
+            pointer += 1
+        } else if instruction == "<" {
+            pointer -= 1
+        } else if instruction == "+" {
+            tape[pointer] = tape[pointer].wrapping_add(1)
+        } else if instruction == "-" {
+            tape[pointer] = tape[pointer].wrapping_sub(1)
+        } else if instruction == "." {
+            output = tape[pointer]
+        } else if instruction == "," {
+            tape[pointer] = input[input_index]
+            input_index += 1
+        } else if instruction == "[" {
+            if tape[pointer] == 0 {
+                ip = jumps[ip]
+            }
+        } else if instruction == "]" {
+            if tape[pointer] != 0 {
+                ip = jumps[ip]
+            }
+        }
+        ip += 1
+    }
+    output
+}
+
+fn main() {
+    var jumps = [0; PROGRAM_LEN]
+    var stack = [0; PROGRAM_LEN]
+    build_jumps(PROGRAM, mut jumps[..], mut stack[..])
+
+    var checksum: u64 = 0
+    var weighted: u64 = 0
+    var first: u8 = 0
+    var last: u8 = 0
+    for case_index in 0..CASES {
+        const left = ((case_index * 17 + 3) % 29 + 1) as! u8
+        const right = ((case_index * 11 + 5) % 31 + 1) as! u8
+        const input = [left, right]
+        const result = interpret(PROGRAM, jumps[..], input[..])
+        if case_index == 0 {
+            first = result
+        }
+        last = result
+        checksum += result as u64
+        weighted += (case_index as u64 + 1) * result as u64
+    }
+    println("cases={CASES} checksum={checksum} weighted={weighted} first={first} last={last}")
+}
