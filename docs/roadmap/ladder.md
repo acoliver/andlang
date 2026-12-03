@@ -418,7 +418,10 @@ functions that are not `pure` or through function values, no `mut`/`take`
 parameters, no `unsafe`. The standard library's query methods (`len`,
 `is_empty`, `get`, `first`, `last`, `contains`, `contains_key`, `is_some`,
 `is_none`, `is_ok`, `is_err`) are `pure`; its `pure` bodies are trusted.
-Not yet: `invariant` (E1106), trait-method contracts (E1104),
+Trait methods may declare contracts; each impl inherits them (checked on
+direct calls and through generic bounds), may add `ensures`, and may not add
+`requires` (E1104). Stage0 compares clauses by their text and needs an impl
+to keep the trait's parameter names. Not yet: `invariant` (E1106),
 `@safety_doc_only` and the `std` safety-clause check (E1102).
 C interop: `@link("name")` on an `extern "C"` block links the library
 (`-lname`). A function defined as `extern "C" fn f(...) { ... }` uses the C

@@ -339,7 +339,7 @@ impl<'a> Globals<'a> {
             let idx = self.fns.len() - 1;
             self.resolve_fn_bounds(idx);
             methods.insert(f.name.name.clone(), idx);
-            let _ = decl_fn;
+            self.fns[idx].implements = Some(decl_fn);
         }
         let missing: Vec<String> = self.traits[tid]
             .methods

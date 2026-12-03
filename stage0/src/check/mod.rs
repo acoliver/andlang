@@ -99,11 +99,14 @@ struct FnInfo<'a> {
     inst: Option<(usize, Vec<Ty>)>,
     /// The trait that declares this method.
     trait_: Option<u32>,
+    /// For a method of a trait impl: the trait's declaration of it, whose
+    /// contracts the method inherits ([contract.interface]).
+    implements: Option<usize>,
 }
 
 impl<'a> FnInfo<'a> {
     fn new(decl: &'a ast::FnDecl, owner: Option<Ty>, generics: Vec<u32>) -> Self {
-        FnInfo { decl, owner, generics, inst: None, trait_: None }
+        FnInfo { decl, owner, generics, inst: None, trait_: None, implements: None }
     }
 
     fn kind(&self) -> ir::FnKind {

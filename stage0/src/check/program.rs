@@ -514,7 +514,8 @@ impl<'a> Globals<'a> {
             let id = c.declare(&p.name, p.span, p.ty, LocalKind::Param(p.mode));
             param_ids.push(id);
         }
-        let body = c.fn_body(f, &params, ret);
+        let inherited = c.g.inherited_contracts(i);
+        let body = c.fn_body(f, &inherited, &params, ret);
         let name = c.g.fn_ir_name(f, owner, kind, i);
         let mut func = ir::Function {
             kind,
@@ -528,7 +529,7 @@ impl<'a> Globals<'a> {
             loops: 0,
             borrows_first,
             export: f.export.as_ref().map(|e| e.name.clone()),
-            preconditions: f.contracts.iter().any(|c| c.kind != ast::ContractKind::Ensures),
+            preconditions: f.contracts.iter().chain(&inherited).any(|c| c.kind != ast::ContractKind::Ensures),
         };
         c.finish(&mut func);
         self.pop_env(mark);
@@ -682,7 +683,13 @@ impl<'a> Globals<'a> {
 impl FnChecker<'_, '_> {
     /// The checked body of `f`: a block, or nothing for a foreign
     /// function (whose signature is checked instead, E0910).
-    fn fn_body(&mut self, f: &ast::FnDecl, params: &[SigParam], ret: Ty) -> ir::Block {
+    fn fn_body(
+        &mut self,
+        f: &ast::FnDecl,
+        inherited: &[ast::Contract],
+        params: &[SigParam],
+        ret: Ty,
+    ) -> ir::Block {
         match &f.body {
             Some(b) => {
                 if f.c_abi {
@@ -691,8 +698,8 @@ impl FnChecker<'_, '_> {
                 if f.pure_ {
                     self.check_pure_sig(f);
                 }
-                if !f.contracts.is_empty() {
-                    return self.contract_body(f, b, ret);
+                if !f.contracts.is_empty() || !inherited.is_empty() {
+                    return self.contract_body(f, inherited, b, ret);
                 }
                 self.unsafe_depth = u32::from(f.unsafe_);
                 let body = self.block_hint(b, Some(ret));

@@ -24,12 +24,64 @@ pub(super) struct ContractCtx {
     olds: Vec<ir::Stmt>,
 }
 
+impl Globals<'_> {
+    /// The clauses that method `i` inherits from the trait declaration it
+    /// implements ([contract.interface]). An impl may weaken `requires`,
+    /// never strengthen it: a `requires` clause of its own that the trait
+    /// does not have is E1104. (Its own `ensures` only strengthen, and the
+    /// trait's are checked too.)
+    pub(super) fn inherited_contracts(&mut self, i: usize) -> Vec<Contract> {
+        let Some(t) = self.fns[i].implements else { return Vec::new() };
+        let (imp, tr) = (self.fns[i].decl, self.fns[t].decl);
+        let text = |c: &Contract| {
+            let file = &self.sources.get(c.span.source).text;
+            file.get(c.span.start..c.span.end).unwrap_or("").to_string()
+        };
+        let trait_requires: Vec<String> =
+            tr.contracts.iter().filter(|c| c.kind != ContractKind::Ensures).map(text).collect();
+        let mut diags = Vec::new();
+        if self.fns[i].inst.is_none() {
+            for c in imp.contracts.iter().filter(|c| c.kind != ContractKind::Ensures) {
+                if !trait_requires.contains(&text(c)) {
+                    let msg = format!(
+                        "`{}` adds a precondition that the trait method does not have: an impl may weaken `requires`, not strengthen it",
+                        imp.name.name
+                    );
+                    diags.push(Diagnostic::error("E1104", c.span, msg));
+                }
+            }
+        }
+        // The clauses name the trait's parameters.
+        let names = |f: &ast::FnDecl| f.params.iter().map(|p| p.name.name.clone()).collect::<Vec<_>>();
+        let renamed = !tr.contracts.is_empty() && names(imp) != names(tr);
+        if renamed && self.fns[i].inst.is_none() {
+            let msg = "stage0 needs an impl of a method with contracts to use the trait's parameter names";
+            diags.push(Diagnostic::error("E0200", imp.name.span, msg));
+        }
+        self.diags.items.extend(diags);
+        if renamed {
+            return Vec::new();
+        }
+        tr.contracts.clone()
+    }
+}
+
 impl FnChecker<'_, '_> {
     /// The body of a function with contracts.
-    pub(super) fn contract_body(&mut self, f: &ast::FnDecl, body: &ast::Block, ret: Ty) -> ir::Block {
+    pub(super) fn contract_body(
+        &mut self,
+        f: &ast::FnDecl,
+        inherited: &[Contract],
+        body: &ast::Block,
+        ret: Ty,
+    ) -> ir::Block {
         let name = self.contract_fn_name(f);
+        // The trait's clauses, then the impl's own that differ from them.
+        let texts: Vec<String> = inherited.iter().map(|c| self.source_text(c.span)).collect();
+        let own = f.contracts.iter().filter(|c| !texts.contains(&self.source_text(c.span)));
+        let contracts: Vec<&Contract> = inherited.iter().chain(own).collect();
         let mut stmts = Vec::new();
-        for c in f.contracts.iter().filter(|c| c.kind != ContractKind::Ensures) {
+        for &c in contracts.iter().filter(|c| c.kind != ContractKind::Ensures) {
             if c.kind == ContractKind::RequiresSafety && !f.unsafe_ {
                 self.err("E1103", c.span, "`requires(safety)` applies only to an `unsafe fn`");
             }
@@ -38,7 +90,7 @@ impl FnChecker<'_, '_> {
             self.contract = None;
         }
         let ensures: Vec<&Contract> =
-            f.contracts.iter().filter(|c| c.kind == ContractKind::Ensures).collect();
+            contracts.into_iter().filter(|c| c.kind == ContractKind::Ensures).collect();
         self.unsafe_depth = u32::from(f.unsafe_);
         if ensures.is_empty() {
             let b = self.block_hint(body, Some(ret));
