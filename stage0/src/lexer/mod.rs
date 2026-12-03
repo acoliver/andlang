@@ -475,9 +475,11 @@ impl<'a> Lexer<'a> {
             self.err("E0200", start, self.pos, "non-ASCII identifiers are not yet supported by stage0");
             return Some(TokenKind::Ident(self.src[start..self.pos].to_string()));
         }
+        let rest = &self.bytes[self.pos..];
         for set in [PUNCT3, PUNCT2, PUNCT1] {
-            for p in set {
-                if self.src[self.pos..].starts_with(p) {
+            // Comparing the first byte first skips most of the table.
+            for p in set.iter().filter(|p| p.as_bytes()[0] == rest[0]) {
+                if rest.starts_with(p.as_bytes()) {
                     self.pos += p.len();
                     return Some(TokenKind::Punct(p));
                 }

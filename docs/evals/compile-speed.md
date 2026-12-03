@@ -40,6 +40,17 @@ For each test project, measure:
 
 CI fails if `cold`, `body_edit` or `cache_size` regress by more than 10%
 against the previous release on the reference machine.
+## Stage0 test-suite criterion (v0.09)
+
+`stage0/tests/compile_speed.rs` compiles every fixture under `tests/`
+(run and maturity programs through C generation, compile-fail and check
+fixtures through checking; the C compiler is not run) in one process, on
+all available cores, and fails above 10 seconds. It runs in CI as
+`cargo test --release --test compile_speed`. On the reference M2 Max
+(12 cores) the 1,367 fixtures take 1.3 s; serially, about 12 ms each, most
+of it lexing, parsing and checking the prelude, which every compilation
+repeats.
+
 ## Stage0 timing baseline
 
 `--timings` reports elapsed wall time as `timing STAGE N ns` on stderr,

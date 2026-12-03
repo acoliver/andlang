@@ -29,5 +29,7 @@ jobs:
         run: cargo build
       - name: Tests (unit, conformance, determinism, syntax corpus)
         run: cargo test
+      - name: Compile speed (the whole test suite in under 10 s, optimized compiler)
+        run: cargo test --release --test compile_speed -- --nocapture
       - name: Hello world
         run: ./target/debug/andlang run tests/run/hello.and
