@@ -1,0 +1,24 @@
+// spec: items.const, types.array
+// since: v0.07
+// stdout: a b\n3 0 2\nok\n
+// Array-typed constants, including nested and empty arrays, become array
+// values wherever they are used.
+const NAMES: [str; 2] = ["a", "b"]
+const GRID: [[i32; 2]; 2] = [[1, 2], [3, 4]]
+const EMPTY: [i32; 0] = []
+
+fn main() {
+    var line = String.new()
+    for name in NAMES {
+        if !line.is_empty() {
+            line.push(' ')
+        }
+        line.push_str(name)
+    }
+    println(line)
+    println("{GRID[1][0]} {EMPTY.len()} {NAMES.len()}")
+    match 2 {
+        x if x == GRID[0][1] => println("ok"),
+        _ => println("no"),
+    }
+}

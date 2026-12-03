@@ -572,6 +572,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         vals.into_iter().zip(tys).map(|(v, t)| self.value_expr(t, v, loc)).collect(),
                     )
                 }
+                Ty::Array(a) => {
+                    let elem = self.g.arrays[a as usize].0;
+                    ir::ExprKind::Array(vals.into_iter().map(|v| self.value_expr(elem, v, loc)).collect())
+                }
                 other => unreachable!("aggregate constant of type {:?}", other),
             },
         };
