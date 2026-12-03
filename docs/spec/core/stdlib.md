@@ -223,6 +223,16 @@ fn io.stdout() -> Stdout                        // write_str, flush
 fn io.stdin() -> Stdin                          // read_line, read_to_string
 ```
 
+In Stage0 package mode, `import std.path` provides all four path functions.
+They operate on `/`-separated strings without consulting the filesystem or
+resolving `.` and `..`. `join` returns an owned string: an absolute second
+argument replaces the first, and an empty argument leaves the other unchanged.
+
+The other three functions return slices of their input and ignore trailing
+slashes. `extension(".env")` is `None`, `extension("name.")` is `Some("")`,
+and `file_stem("archive.tar.gz")` is `Some("archive.tar")`. A bare filename
+has the empty string as its parent; the root `/` has no parent.
+
 `fs.read_to_string` reads the complete file as UTF-8, preserving its bytes
 (including NUL); an empty file succeeds with an empty `String`. Open, read,
 and close failures return `Err` with the OS error code. Invalid UTF-8 is not
