@@ -622,6 +622,16 @@ static AND_UNUSED and_fs_read_result and_fs_read_to_string(and_str path) {
     return result;
 }
 
+/* Private ABI for the standard library. out must point to a live owned
+ * String. Only replace it after the entire read and validation succeed. */
+int32_t and_rt_fs_read_utf8(uint8_t *path, size_t length, and_string *out) {
+    and_fs_read_result result = and_fs_read_to_string((and_str){path, length});
+    if (result.status != AND_FS_READ_OK) return result.error_code;
+    and_string_drop(out);
+    *out = result.text;
+    return 0;
+}
+
 static AND_UNUSED void and_string_push(and_string *s, uint32_t c) {
     uint8_t b[4];
     size_t n = and_utf8_encode(c, b);

@@ -115,3 +115,37 @@ fn read_to_string_preserves_content_and_reports_io_and_utf8_errors() {
         assert!(malformed.3.is_empty());
     }
 }
+
+#[test]
+fn generated_code_replaces_an_owned_string_only_on_a_successful_read() {
+    let temp = temp_dir();
+    std::fs::write(temp.0.join("valid"), b"hello\0world").unwrap();
+    std::fs::write(temp.0.join("invalid"), [0xff]).unwrap();
+    std::fs::write(temp.0.join("empty"), []).unwrap();
+    let program = r#"extern "C" {
+    fn and_rt_fs_read_utf8(path: *u8, length: usize, output: *mut String) -> i32
+}
+fn read(path: str, mut out: String) -> i32 {
+    unsafe { and_rt_fs_read_utf8(path.as_ptr(), path.len(), std.ptr.addr_of_mut(mut out)) }
+}
+fn main() {
+    var out = String.from("previous allocation")
+    for path in ["valid", "missing", "invalid", "valid\0suffix", "empty"] {
+        const code = read(path, mut out)
+        println("{code == 0} {out}")
+    }
+}
+"#;
+    std::fs::write(temp.0.join("read.and"), program).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .current_dir(&temp.0)
+        .env("ANDLANG_CACHE_DIR", temp.0.join("cache"))
+        .args(["run", "read.and"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        output.stdout,
+        b"true hello\0world\nfalse hello\0world\nfalse hello\0world\nfalse hello\0world\ntrue \n"
+    );
+}
