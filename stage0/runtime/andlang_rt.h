@@ -10,6 +10,7 @@
 #define _XOPEN_SOURCE 700
 #endif
 
+#include <errno.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -514,6 +515,111 @@ static AND_UNUSED uint32_t and_utf8_prev(const uint8_t *p, size_t *end) {
     while ((p[i] & 0xC0) == 0x80) i--;
     *end = i;
     return and_utf8_next(p, &i);
+}
+
+typedef enum {
+    AND_FS_READ_OK,
+    AND_FS_READ_IO_ERROR,
+    AND_FS_READ_INVALID_UTF8
+} and_fs_read_status;
+
+typedef struct {
+    and_fs_read_status status;
+    int error_code;
+    size_t invalid_at;
+    and_string text;
+} and_fs_read_result;
+
+/* Sets the valid UTF-8 prefix length (the full length on success), matching
+ * String::from_utf8's valid_up_to offset for malformed and truncated input. */
+static AND_UNUSED bool and_fs_valid_utf8(const uint8_t *bytes, size_t len, size_t *valid_up_to) {
+    size_t i = 0;
+    while (i < len) {
+        uint8_t lead = bytes[i];
+        size_t width;
+        if (lead <= 0x7f) width = 1;
+        else if (lead >= 0xc2 && lead <= 0xdf) width = 2;
+        else if (lead >= 0xe0 && lead <= 0xef) width = 3;
+        else if (lead >= 0xf0 && lead <= 0xf4) width = 4;
+        else { *valid_up_to = i; return false; }
+
+        if (width > len - i) { *valid_up_to = i; return false; }
+        if (width > 1) {
+            uint8_t second = bytes[i + 1];
+            if ((second & 0xc0) != 0x80 || (lead == 0xe0 && second < 0xa0) ||
+                (lead == 0xed && second > 0x9f) || (lead == 0xf0 && second < 0x90) ||
+                (lead == 0xf4 && second > 0x8f)) {
+                *valid_up_to = i;
+                return false;
+            }
+            for (size_t j = 2; j < width; j++) {
+                if ((bytes[i + j] & 0xc0) != 0x80) { *valid_up_to = i; return false; }
+            }
+        }
+        i += width;
+    }
+    *valid_up_to = len;
+    return true;
+}
+
+static AND_UNUSED and_fs_read_result and_fs_read_to_string(and_str path) {
+    and_fs_read_result result = {AND_FS_READ_OK, 0, 0, and_string_new()};
+    if (path.len == SIZE_MAX || (path.len != 0 && memchr(path.ptr, 0, path.len) != NULL)) {
+        result.status = AND_FS_READ_IO_ERROR;
+        result.error_code = EINVAL;
+        return result;
+    }
+
+    char *c_path = (char *)and_alloc(path.len + 1);
+    if (path.len != 0) memcpy(c_path, path.ptr, path.len);
+    c_path[path.len] = '\0';
+    errno = 0;
+    FILE *file = fopen(c_path, "rb");
+    int open_error = errno;
+    and_free(c_path);
+    if (file == NULL) {
+        result.status = AND_FS_READ_IO_ERROR;
+        result.error_code = open_error != 0 ? open_error : EIO;
+        return result;
+    }
+
+    uint8_t buffer[8192];
+    for (;;) {
+        errno = 0;
+        size_t count = fread(buffer, 1, sizeof buffer, file);
+        int read_error = errno;
+        if (count != 0) {
+            and_string_push_str(&result.text, (and_str){buffer, count});
+        }
+        if (count < sizeof buffer) {
+            if (ferror(file)) {
+                result.status = AND_FS_READ_IO_ERROR;
+                result.error_code = read_error != 0 ? read_error : EIO;
+            } else if (!feof(file)) {
+                result.status = AND_FS_READ_IO_ERROR;
+                result.error_code = EIO;
+            }
+            break;
+        }
+    }
+    errno = 0;
+    if (fclose(file) != 0 && result.status == AND_FS_READ_OK) {
+        result.status = AND_FS_READ_IO_ERROR;
+        result.error_code = errno != 0 ? errno : EIO;
+    }
+    if (result.status != AND_FS_READ_OK) {
+        and_string_drop(&result.text);
+        result.text = and_string_new();
+        return result;
+    }
+
+    if (!and_fs_valid_utf8(result.text.ptr, result.text.len, &result.invalid_at)) {
+        result.status = AND_FS_READ_INVALID_UTF8;
+        result.error_code = EILSEQ;
+        and_string_drop(&result.text);
+        result.text = and_string_new();
+    }
+    return result;
 }
 
 static AND_UNUSED void and_string_push(and_string *s, uint32_t c) {

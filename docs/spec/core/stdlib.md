@@ -223,6 +223,11 @@ fn io.stdout() -> Stdout                        // write_str, flush
 fn io.stdin() -> Stdin                          // read_line, read_to_string
 ```
 
+`fs.read_to_string` reads the complete file as UTF-8, preserving its bytes
+(including NUL); an empty file succeeds with an empty `String`. Open, read,
+and close failures return `Err` with the OS error code. Invalid UTF-8 is not
+replaced or returned partially: it returns `Err` with `EILSEQ`.
+
 `io.Error` implements `Display` and carries the OS error code.
 
 ## `std.env` and `std.process`
