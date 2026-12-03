@@ -56,6 +56,100 @@ fn main() { println("{helper.answer()} {h.answer()} {math.number()}"); }
 }
 
 #[test]
+fn qualified_function_values_in_the_same_package_keep_declaration_identity() {
+    let f = app();
+    f.write(
+        "app/src/helpers.and",
+        "fn offset() -> i32 { 2 }\npkg fn answer(x: i32) -> i32 { x + offset() }\n",
+    );
+    f.write(
+        "app/src/main.and",
+        r#"import self.helpers
+struct Local { answer: i32 }
+fn offset() -> i32 { 100 }
+fn answer(x: i32) -> i32 { x + offset() }
+fn apply[T](f: fn(T) -> T, x: T) -> T { f(x) }
+fn main() {
+    const callback: fn(i32) -> i32 = helpers.answer
+    println("{callback(40)} {apply(helpers.answer, 41)}")
+    const helpers = Local { answer: answer(40) }
+    println("{helpers.answer}")
+}
+"#,
+    );
+    let output = cli_run(&f);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"42 43\n140\n");
+}
+
+#[test]
+fn qualified_function_values_from_a_direct_dependency_have_their_own_signatures() {
+    let f = app();
+    f.write("helper/src/lib.and", "pub fn number(x: i64) -> i64 { x * 2 }\n");
+    f.write("helper/src/nested/math.and", "pub fn number(x: i32) -> i32 { x + 2 }\n");
+    f.write(
+        "app/src/main.and",
+        r#"import helper
+import helper.nested.math as m
+struct Local { number: i32 }
+fn apply(x: i64, f: fn(i64) -> i64) -> i64 { f(x) }
+fn local_number(helper: Local) -> i32 { helper.number }
+fn main() {
+    const callback: fn(i32) -> i32 = m.number
+    const inferred = helper.number
+    const shadowed = local_number(Local { number: 45 })
+    println("{apply(20, helper.number)} {callback(40)} {inferred(22)} {shadowed}")
+}
+"#,
+    );
+    let output = cli_run(&f);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"40 42 44 45\n");
+
+    f.write(
+        "app/src/main.and",
+        "import helper.nested.math as m\nfn main() { const callback: fn(i64) -> i64 = m.number; }\n",
+    );
+    let output = cli_command(&f, "check");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("error[E0401]") && stderr.contains("fn(i32) -> i32"), "{stderr}");
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+}
+
+#[test]
+fn qualified_function_values_report_visibility_and_missing_members_at_use_sites() {
+    let f = app();
+    f.write("app/src/helpers.and", "fn hidden() {}\n");
+    f.write("helper/src/lib.and", "import self.extra.{visible}\nfn hidden() {}\npkg fn package_only() {}\n");
+    f.write("helper/src/extra.and", "pub fn visible() {}\n");
+    f.write(
+        "app/src/main.and",
+        r#"import self.helpers
+import helper as h
+fn main() {
+    const a: fn() = helpers.hidden
+    const b: fn() = h.hidden
+    const c: fn() = h.package_only
+    const d: fn() = helpers.missing
+    const e: fn() = h.missing
+    const f: fn() = h.visible
+}
+"#,
+    );
+    let output = cli_command(&f, "check");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success(), "{stderr}");
+    for at in ["4:29", "5:23", "6:23"] {
+        assert!(stderr.contains(&format!("src/main.and:{at}: error[E0306]")), "{stderr}");
+    }
+    for at in ["7:29", "8:23", "9:23"] {
+        assert!(stderr.contains(&format!("src/main.and:{at}: error[E0305]")), "{stderr}");
+    }
+    assert_eq!(stderr.matches("error[").count(), 6, "{stderr}");
+}
+
+#[test]
 fn qualified_calls_report_visibility_and_missing_members_at_use_sites() {
     let f = app();
     f.write("app/src/helpers.and", "fn hidden() {}\npkg fn package_only() {}\n");
@@ -109,22 +203,26 @@ fn a_module_alias_does_not_fall_back_to_an_intrinsic_path() {
 }
 
 #[test]
-fn module_aliases_are_only_supported_for_qualified_calls() {
+fn module_aliases_are_not_values_and_only_qualify_andlang_functions() {
     let f = app();
-    f.write("app/src/helpers.and", "pub fn answer() -> i32 { 42 }\n");
+    f.write("app/src/helpers.and", "pkg fn id[T](take x: T) -> T { x }\n");
     for (statement, code, message) in [
         ("const x = helpers", "E0401", "is a module, not a value"),
-        ("const x = helpers.answer", "E0200", "module functions are only supported in calls"),
         ("const x: entry.Token = Token(42)", "E0200", "does not support types qualified by a module"),
-        ("entry.Token(42)", "E0200", "only supports qualified calls to Andlang functions"),
+        ("entry.Token(42)", "E0200", "only supports qualifying Andlang functions"),
+        ("const x = entry.Token", "E0200", "only supports qualifying Andlang functions"),
+        ("const x = helpers.id", "E0200", "using the generic function `id` as a value"),
+        ("const x = helpers.id[i32]", "E0200", "using the generic function `id` as a value"),
+        ("const x = entry.foreign", "E0200", "only supports qualifying Andlang functions"),
     ] {
         f.write(
             "app/src/main.and",
-            format!("import self.helpers\nimport self.main as entry\nstruct Token(i32)\nfn main() {{ {statement}; }}\n"),
+            format!("import self.helpers\nimport self.main as entry\nstruct Token(i32)\nextern \"C\" {{ fn foreign() }}\nfn main() {{ {statement}; }}\n"),
         );
         let output = cli_command(&f, "check");
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(!output.status.success(), "{stderr}");
         assert!(stderr.contains(&format!("error[{code}]")) && stderr.contains(message), "{stderr}");
+        assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
     }
 }

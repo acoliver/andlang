@@ -375,23 +375,28 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
 **Stage0 status:** `andlang run <package-dir>` reads `andlang.toml` and
 executes `src/main.and`. It supports whole-module imports and selective
 imports of Andlang functions from the same package and direct path
-dependencies. For example, `import self.helpers` binds `helpers` for calls
-like `helpers.answer()`, and `import helper.math as h` binds `h` to
-`src/math.and` in the dependency declared as `helper`. `import helper` binds
-`helper` to that dependency's `src/lib.and`. Imports are file-local, can be
-shadowed by locals, and are not re-exported. Each function uses its declaring
-file's bindings. `pub` functions are accessible across packages, `pkg`
-functions only within their package, and private functions only within their
-declaring file.
+dependencies. For example, `import self.helpers` binds `helpers` for direct
+calls such as `helpers.answer()` or function values such as
+`const callback: fn() -> i32 = helpers.answer`, which can be called with
+`callback()`. `import helper.math as h` binds `h` to `src/math.and` in the
+dependency declared as `helper`; `import helper` binds `helper` to that
+dependency's `src/lib.and`. Imports are file-local, can be shadowed by locals,
+and are not re-exported. Whether called
+directly or through a value, each function uses its declaring file's bindings.
+`pub` functions are accessible across packages, `pkg` functions only within
+their package, and private functions only within their declaring file.
 
 Only source modules reachable from the executable entry through imports are
 compiled. This slice does not build standalone libraries or emit package
 interfaces. It does not support explicit standard-library module imports (the
 prelude and existing intrinsic paths remain available), direct dependency
 paths in expressions without an import, unused-import warnings, or qualified
-types and qualified function values. Importing or qualifying non-function
-items or foreign functions is unsupported, as are non-function items outside
-the entry module and explicit impl blocks in multi-module builds.
+types. Module aliases are not values and only qualify functions declared in
+the imported module. Generic functions can be called but cannot be used as
+function values, even with explicit type arguments. Importing
+or qualifying non-function items or foreign functions is unsupported, as are
+non-function items outside the entry module and explicit impl blocks in
+multi-module builds.
 
 ## v0.09: ready to self-host
 

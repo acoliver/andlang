@@ -113,7 +113,7 @@ impl<'a> Globals<'a> {
             _ => Err(Diagnostic::error(
                 "E0200",
                 name.span,
-                "stage0 only supports qualified calls to Andlang functions",
+                "stage0 only supports qualifying Andlang functions",
             )
             .into()),
         }
@@ -121,8 +121,8 @@ impl<'a> Globals<'a> {
 }
 
 impl FnChecker<'_, '_> {
-    /// Only an unshadowed module binding can qualify a call. An ordinary
-    /// receiver (including a local or type parameter) stays on the method path.
+    /// Only an unshadowed module binding can qualify a function. Otherwise
+    /// the checker handles the expression as ordinary field or method syntax.
     pub(super) fn qualified_function(
         &self,
         base: &ast::Expr,

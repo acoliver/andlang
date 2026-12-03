@@ -41,7 +41,8 @@ with C emission optional. In directory mode, the CLI loads the manifest
 DAG first; each module edge resolves `self` or a direct dependency alias in
 its importing package. The loader keys modules by canonical package identity
 and dotted module name. The resolver binds those edges to original AST
-items, and typed calls keep the target's function ID through C emission.
+items. Both direct calls and function values keep the target's function ID
+through C emission, regardless of the spelling of the import.
 
 Module ASTs retain file-local offsets. Source IDs resolve primary and related
 spans independently. Dependency diagnostics name the physical source file;

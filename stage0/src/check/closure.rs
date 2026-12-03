@@ -85,11 +85,13 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// A function item used as a value ([types.fn]).
-    pub(super) fn fn_value(&mut self, id: &ast::Ident, span: Span) -> ir::Expr {
+    pub(super) fn fn_value(&mut self, i: usize, span: Span) -> ir::Expr {
         let loc = self.loc(span);
-        let Some(Item::Fn(i)) = self.g.items.get(&id.name).copied() else { unreachable!() };
         if !self.g.fns[i].generics.is_empty() {
-            self.generic_fn_value_error(id, span);
+            let name = &self.g.fns[i].decl.name.name;
+            let msg =
+                format!("using the generic function `{name}` as a value is not yet supported by stage0");
+            self.push(Diagnostic::error("E0200", span, msg).with_help("wrap the function call in a closure"));
             return error_expr(loc);
         }
         let sig = self.g.sigs[i].clone();
@@ -107,25 +109,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         args: &[&ast::Expr],
         span: Span,
     ) -> Option<ir::Expr> {
-        let A::Name(id) = &base.kind else { return None };
-        if self.lookup(&id.name).is_some() {
-            return None;
-        }
-        let Some(Item::Fn(i)) = self.g.items.get(&id.name).copied() else { return None };
+        let i = match self.fn_named(base)? {
+            Ok(i) => i,
+            Err(d) => {
+                self.push(*d);
+                return Some(error_expr(self.loc(span)));
+            }
+        };
         if self.g.fns[i].generics.is_empty() || !args.iter().all(|a| gen::expr_to_type(a).is_some()) {
             return None;
         }
-        self.generic_fn_value_error(id, span);
-        Some(error_expr(self.loc(span)))
-    }
-
-    fn generic_fn_value_error(&mut self, id: &ast::Ident, span: Span) {
-        let msg =
-            format!("using the generic function `{}` as a value is not yet supported by stage0", id.name);
-        self.push(
-            Diagnostic::error("E0200", span, msg)
-                .with_help(format!("wrap it in a closure: `x => {}(x)`", id.name)),
-        );
+        Some(self.fn_value(i, span))
     }
 
     /// `f(args)` where `f` is a value of a function type.

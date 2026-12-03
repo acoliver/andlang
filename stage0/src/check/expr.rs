@@ -86,18 +86,18 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
-    /// `base.name`: a field, or an enum variant, integer constant or
-    /// associated function named through a type ([expr.method]).
+    /// `base.name`: a module function, a field, or a member named through
+    /// a type ([mod.resolve], [expr.method]).
     fn field_expr(&mut self, e: &ast::Expr, base: &ast::Expr, name: &ast::Ident) -> ir::Expr {
         let loc = self.loc(e.span);
         if let Some(function) = self.qualified_function(base, name) {
-            match function {
-                Ok(_) => {
-                    self.err("E0200", name.span, "qualified module functions are only supported in calls")
+            return match function {
+                Ok(i) => self.fn_value(i, e.span),
+                Err(d) => {
+                    self.push(*d);
+                    error_expr(loc)
                 }
-                Err(d) => self.push(*d),
-            }
-            return error_expr(loc);
+            };
         }
         if path_of(e).is_some_and(|p| p[0] == "std" && self.unbound_path_root(&p[0])) {
             self.err("E0200", e.span, "this standard library item is not yet supported by stage0");
@@ -276,7 +276,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 None => error_expr(loc),
             },
             Some(Item::Struct(sid)) => self.struct_name_value(sid, id.span, loc),
-            Some(Item::Fn(_)) => self.fn_value(id, id.span),
+            Some(Item::Fn(i)) => self.fn_value(i, id.span),
             None if Builtin::from_name(&id.name).is_some() => {
                 self.err(
                     "E0200",
@@ -463,13 +463,6 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             A::Array(elems) => self.array_lit(elems, hint, e.span),
             A::Closure { params, ret, body } => self.closure(params, ret.as_ref(), body, hint, e.span),
-            A::Name(id)
-                if matches!(hint.map(|h| self.resolve(h)), Some(Ty::Fn(_)))
-                    && self.lookup(&id.name).is_none()
-                    && matches!(self.g.items.get(&id.name), Some(Item::Fn(_))) =>
-            {
-                self.fn_value(id, e.span)
-            }
             A::Repeat { value, count } => self.repeat_lit(value, count, hint, e.span),
             A::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref(), hint, e.span),
             A::Block(b) => {

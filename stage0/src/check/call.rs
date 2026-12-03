@@ -61,8 +61,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         self.builtin_call(callee, path_refs.as_deref(), item, args, span)
     }
 
-    /// The unshadowed function item named by a bare or qualified callee.
-    fn fn_named(&self, base: &ast::Expr) -> Option<Result<usize, Box<Diagnostic>>> {
+    /// The unshadowed function item named by a bare or qualified expression.
+    pub(super) fn fn_named(&self, base: &ast::Expr) -> Option<Result<usize, Box<Diagnostic>>> {
         if let A::Field { base, name } = &base.kind {
             return self.qualified_function(base, name);
         }
