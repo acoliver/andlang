@@ -1,0 +1,39 @@
+// spec: mod.import, std.modules, types.string, types.char, expr.loop, expr.match
+// since: v0.08
+// args: tests/maturity/wc/data/fox.txt tests/maturity/wc/data/unicode.txt tests/maturity/wc/data/empty.txt tests/maturity/wc/data/partial.txt tests/maturity/wc/data/missing.txt
+// stdout-file: ../expected.out
+// stderr-contains: wc: tests/maturity/wc/data/missing.txt:
+// exit: 1
+// Maturity program `wc`: counts lines, words, characters and bytes of each
+// file named on the command line, then the totals, like `wc -lwmc`.
+import std.env
+import std.fs
+import self.count.{Counts, count}
+
+fn show(c: Counts, name: str) {
+    println("{c.lines:>4} {c.words:>4} {c.chars:>5} {c.bytes:>5} {name}")
+}
+
+fn main() {
+    const args = env.args()
+    var total = Counts { lines: 0, words: 0, chars: 0, bytes: 0 }
+    var failed = false
+    for i in 1..args.len() {
+        const path = args[i].as_str()
+        match fs.read_to_string(path) {
+            Ok(text) => {
+                const c = count(text.as_str())
+                show(c, path)
+                total = total.plus(c)
+            },
+            Err(e) => {
+                eprintln("wc: {path}: {e}")
+                failed = true
+            },
+        }
+    }
+    show(total, "total")
+    if failed {
+        std.process.exit(1)
+    }
+}

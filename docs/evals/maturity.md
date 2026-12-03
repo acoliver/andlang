@@ -41,7 +41,7 @@ run by passing the package directory to `andlang run`.
 | `json_value` ✓ | v0.07 | recursive enums, parsing, printing | |
 | `spectral_norm` ✓ | v0.07 | floats, slices, calls | yes |
 | `k_nucleotide` ✓ | v0.07 | Map-heavy | yes |
-| `wc` | v0.08 | fs, args | |
+| `wc` ✓ | v0.08 | fs, args, two-module package, missing-file error | |
 | `grep_lite` | v0.08 | fs, str search | |
 | `brainfuck` ✓ | v0.08 | interpreter dispatch, all eight instructions, nested-loop byte-cell multiplication | yes |
 | `json_parse` | v0.08 | parsing a file, Result errors | yes |

@@ -324,3 +324,15 @@ compiler are correct.
   addresses is not sufficient. Test direct and generic calls, recursive
   derives, independence of clones, equality and hashing across distinct
   allocations, and rejection when a payload lacks the corresponding trait.
+
+## D021. `env.get` instead of `env.var`
+
+- **Decision:** The environment-variable lookup is
+  `fn env.get(name: str) -> String?`.
+- **Why:** `var` is a keyword, so the previously specified `env.var` could
+  only be called as `env.r#var(...)`. Standard library names must be
+  ordinary identifiers. `get` matches `Map.get`, which also returns an
+  optional value.
+- **Behavior:** A name containing NUL or `=` is never set and returns
+  `None`. A value that is not valid UTF-8 is not yet specified; Stage0
+  copies its bytes unchanged.

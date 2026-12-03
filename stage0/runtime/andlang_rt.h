@@ -632,6 +632,41 @@ int32_t and_rt_fs_read_utf8(uint8_t *path, size_t length, and_string *out) {
     return 0;
 }
 
+/* Process arguments and environment, for std.env. */
+static int and_argc;
+static char **and_argv;
+
+static AND_UNUSED void and_rt_args_init(int argc, char **argv) {
+    and_argc = argc;
+    and_argv = argv;
+}
+
+int32_t and_rt_arg_count(void) { return (int32_t)and_argc; }
+
+/* Replaces *out with argument i (0 <= i < and_rt_arg_count()). */
+void and_rt_arg(int32_t i, and_string *out) {
+    const char *arg = and_argv[i];
+    and_string_drop(out);
+    *out = and_string_new();
+    and_string_push_str(out, (and_str){(const uint8_t *)arg, strlen(arg)});
+}
+
+/* Replaces *out with the variable's value and returns true if `name` is set.
+ * A name containing NUL or '=' is never set. */
+bool and_rt_env_var(uint8_t *name, size_t length, and_string *out) {
+    if (memchr(name, 0, length) != NULL || memchr(name, '=', length) != NULL) return false;
+    char *c_name = (char *)and_alloc(length + 1);
+    memcpy(c_name, name, length);
+    c_name[length] = '\0';
+    const char *value = getenv(c_name);
+    and_free(c_name);
+    if (value == NULL) return false;
+    and_string_drop(out);
+    *out = and_string_new();
+    and_string_push_str(out, (and_str){(const uint8_t *)value, strlen(value)});
+    return true;
+}
+
 /* Private ABI for std.io: replaces *out with the system's message for an
  * error code. */
 void and_rt_os_error_message(int32_t code, and_string *out) {

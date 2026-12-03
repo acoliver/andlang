@@ -4,6 +4,8 @@
 mod module_aliases;
 #[path = "package/module_types.rs"]
 mod module_types;
+#[path = "package/std_env.rs"]
+mod std_env;
 #[path = "package/std_fs.rs"]
 mod std_fs;
 #[path = "package/std_path.rs"]

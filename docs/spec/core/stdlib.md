@@ -246,11 +246,16 @@ supported, write the error type as an imported name (`Error`, or an alias
 such as `IoError`) rather than `io.Error`. `e.code()` returns the OS error
 code, and `{e}` displays the system message followed by `(os error N)`.
 
+`import std.env` provides `args` and `get`. `env.args()` returns the
+arguments as given, starting with the program name; with `andlang run`,
+arguments after `--` follow it. `env.get` returns `None` for an unset
+variable and for a name containing NUL or `=`.
+
 ## `std.env` and `std.process`
 
 ```andlang-api
 fn env.args() -> List[String]                    // including program name
-fn env.var(name: str) -> String?
+fn env.get(name: str) -> String?                 // D021
 fn process.exit(code: i32) -> Never
 struct process.Command
 fn Command.new(program: str) -> Command

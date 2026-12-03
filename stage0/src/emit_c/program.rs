@@ -490,8 +490,9 @@ fn emit_prototypes<'p>(
 /// The C `main`: runs the program's `main`; one returning `Err(e)` prints
 /// `error: {e}` and exits with 1 ([err.exit]).
 fn emit_c_main(p: &Program, out: &mut String) {
-    let _ = writeln!(out, "int main(void) {{");
+    let _ = writeln!(out, "int main(int argc, char **argv) {{");
     out.push_str("    and_runtime_init();\n");
+    out.push_str("    and_rt_args_init(argc, argv);\n");
     let main_fn = &p.fns[p.main];
     match main_fn.ret {
         Ty::Enum(e) => {
