@@ -18,6 +18,7 @@ Usage:
   andlang emit-c <file.and> [-o <out.c>]    write the generated C
   andlang test <file.and> [<filter>]        run the `@test` functions whose names contain <filter>
   andlang lex <file.and>                    print the tokens and lexical errors, one per line
+  andlang explain <CODE>                    explain a diagnostic code, such as E0401
 
 A package directory containing andlang.toml and src/main.and may replace <file.and>.
 
@@ -103,6 +104,25 @@ fn parse_args() -> Result<Options, String> {
     Ok(Options { command, file, out, release, contracts, syntax_only, format, timings, run_args })
 }
 
+/// `andlang explain CODE` ([`stage0::explain`]): exit 2 for a usage error
+/// or an unknown code.
+fn explain(args: Vec<String>) -> ExitCode {
+    let [code] = args.as_slice() else {
+        eprintln!("andlang: `explain` takes one diagnostic code, such as E0401\n\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    match stage0::explain::explain(code) {
+        Some(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("andlang: `{code}` is not a diagnostic code; docs/spec/errors.md lists them all");
+            ExitCode::from(2)
+        }
+    }
+}
+
 impl Options {
     fn driver_error(&self, code: &str, msg: &str, path: &str) -> ExitCode {
         eprint!("{}", diag::render_driver_error(code, msg, path, self.format));
@@ -111,6 +131,10 @@ impl Options {
 }
 
 fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("explain") {
+        return explain(args.collect());
+    }
     let opts = match parse_args() {
         Ok(o) => o,
         Err(e) => {

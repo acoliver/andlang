@@ -48,6 +48,12 @@ they are designed as carefully as the language.
 
 ### Stage0 check and JSON diagnostics
 
+`andlang explain CODE` prints the code's entry in
+[`../spec/errors.md`](../spec/errors.md) and the section of the full
+specification for each rule it cites (the chapter introduction for a
+chapter-wide label such as `[attr]`), so explanations always match the
+specification. It exits 2 for a code that is not in the index.
+
 `andlang test FILE [-- FILTER]` prints `running N tests`, one
 `test NAME ... ok` or `... FAILED` line per selected test, the output of
 each failed test, and `test result: ok. P passed; F failed; S filtered out`.

@@ -12,6 +12,7 @@ pub mod diag;
 pub mod driver;
 pub mod emit_c;
 pub mod exhaust;
+pub mod explain;
 pub mod flow;
 pub mod ir;
 pub mod lexer;

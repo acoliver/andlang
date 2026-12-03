@@ -538,3 +538,7 @@ book's test suite vendored (MIT, `tests/maturity/lox_interpreter/lox`),
 `stage0/tests/lox.rs` applies the book's own jlox rules: 239 tests run, and
 all pass. Lox numbers are parsed with C's `atof`, since stage0's library has
 no float parsing.
+
+`andlang explain CODE` prints the code's index entry and the specification
+section of the rule it enforces; a unit test checks that every code in
+`docs/spec/errors.md` has one.
