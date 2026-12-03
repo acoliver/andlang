@@ -103,14 +103,14 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_panic(const char *msg, AND_LOC)
 #define AND_CONTRACTS 2
 #endif
 
-/* A failed `requires` (the caller's bug, reported at the call) or `ensures`
- * (the function's bug, reported at the clause). */
-static AND_NORETURN AND_COLD AND_UNUSED void and_contract_failed(bool post, const char *text, const char *fn,
-                                                                 and_location at) {
+/* A failed contract: `what` is precondition, postcondition or invariant;
+ * `how` says where `at` is (the call for a precondition, else the clause). */
+static AND_NORETURN AND_COLD AND_UNUSED void and_contract_failed(const char *what, const char *how, const char *text,
+                                                                 const char *fn, and_location at) {
     fflush(stdout);
-    fprintf(stderr, "panic: %s failed: %s\n", post ? "postcondition" : "precondition", text);
+    fprintf(stderr, "panic: %s failed: %s\n", what, text);
     if (at.file != NULL && at.line != 0)
-        fprintf(stderr, "  in %s, %s %s:%d:%d\n", fn, post ? "at" : "called at", at.file, at.line, at.col);
+        fprintf(stderr, "  in %s, %s %s:%d:%d\n", fn, how, at.file, at.line, at.col);
     else
         fprintf(stderr, "  in %s\n", fn);
     fflush(stderr);
