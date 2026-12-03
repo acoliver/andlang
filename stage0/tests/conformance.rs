@@ -6,8 +6,9 @@
 mod common;
 
 use common::spec_labels;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 /// The milestone in progress. Its fixtures run too: a fixture is committed
 /// with the feature it tests, so one that is "not yet due" would only go
@@ -56,6 +57,8 @@ struct Headers {
     stderr_contains: Vec<String>,
     exit: i32,
     args: Vec<String>,
+    /// Bytes for the program's standard input (empty if not given).
+    stdin: Vec<u8>,
     expect_errors: Vec<String>,
     expect_warnings: Vec<String>,
     no_other: bool,
@@ -71,6 +74,11 @@ fn unescape(s: &str) -> Vec<u8> {
                 Some('t') => out.push(b'\t'),
                 Some('\\') => out.push(b'\\'),
                 Some('0') => out.push(0),
+                // `\xHH`: one byte, for input that is not UTF-8.
+                Some('x') => {
+                    let hex: String = chars.by_ref().take(2).collect();
+                    out.push(u8::from_str_radix(&hex, 16).expect("two hex digits after `\\x`"));
+                }
                 Some(o) => {
                     out.push(b'\\');
                     out.extend(o.to_string().as_bytes());
@@ -113,6 +121,11 @@ fn headers(path: &Path) -> Result<Headers, String> {
             "stderr-contains" => h.stderr_contains.push(value.to_string()),
             "exit" => h.exit = value.trim().parse().map_err(|_| format!("bad exit: {}", value))?,
             "args" => h.args = value.split_whitespace().map(String::from).collect(),
+            "stdin" => h.stdin = unescape(value),
+            "stdin-file" => {
+                let p = path.parent().unwrap().join(value.trim());
+                h.stdin = std::fs::read(&p).map_err(|e| format!("{}: {}", p.display(), e))?;
+            }
             "expect-error" => h.expect_errors.push(value.trim().to_string()),
             "expect-warning" => h.expect_warnings.push(value.trim().to_string()),
             "no-other-diagnostics" => h.no_other = true,
@@ -139,12 +152,20 @@ fn applies(h: &Headers) -> bool {
 }
 
 fn check_run(path: &Path, h: &Headers) -> Result<(), String> {
-    let out: Output = andlang()
+    let mut child = andlang()
         .args(["run", "--error-format=short", &rel(path), "--"])
         .env_remove("ANDLANG_BACKTRACE")
         .args(&h.args)
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| e.to_string())?;
+    // Small inputs fit the pipe buffer; the compiler does not read stdin.
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    stdin.write_all(&h.stdin).map_err(|e| e.to_string())?;
+    drop(stdin);
+    let out: Output = child.wait_with_output().map_err(|e| e.to_string())?;
     let mut problems = Vec::new();
     let code = out.status.code().unwrap_or(-1);
     if code != h.exit {

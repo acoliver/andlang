@@ -1,0 +1,21 @@
+// spec: std.modules, err.result
+// since: v0.08
+// stdin: ok\n\xff\xfe\nnever read\n
+// stdout: ok\ninvalid input\n
+// A line that is not UTF-8 is an error, and appends nothing to the string.
+import std.io
+
+fn main() {
+    const input = io.stdin()
+    loop {
+        var line = String.new()
+        match input.read_line(mut line) {
+            Ok(0) => break,
+            Ok(_) => print(line),
+            Err(_) => {
+                println("invalid input{line}")
+                break
+            },
+        }
+    }
+}

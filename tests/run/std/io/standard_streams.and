@@ -1,0 +1,42 @@
+// spec: std.modules, err.result
+// since: v0.08
+// stdin: alpha\nbéta\n\nlast without newline
+// stdout: 1: alpha|\n2: béta|\n3: |\n4: last without newline|\nprompt> 4 lines, 33 bytes, rest 0\n
+// stderr: to stderr\n
+// `std.io.stdin()` reads lines (keeping each `\n`; 0 bytes at the end) and
+// the rest of the input; `stdout()` and `stderr()` write in order with
+// `print`, and `flush` writes out a prompt.
+import std.io
+import std.io.{Error}
+
+fn echo_lines() -> Result[(), Error] {
+    const input = io.stdin()
+    const out = io.stdout()
+    var total: usize = 0
+    var lines = 0
+    loop {
+        var line = String.new()
+        const n = input.read_line(mut line)?
+        if n == 0 {
+            break
+        }
+        total += n
+        lines += 1
+        print("{lines}: {line.trim_end()}|")
+        out.write_str("\n")?
+    }
+    out.write_str("prompt> ")?
+    out.flush()?
+    io.stderr().write_str("to stderr\n")?
+    var rest = String.new()
+    input.read_to_string(mut rest)?
+    println("{lines} lines, {total} bytes, rest {rest.len()}")
+    Ok(())
+}
+
+fn main() {
+    match echo_lines() {
+        Ok(()) => {},
+        Err(e) => println("error: {e}"),
+    }
+}

@@ -67,6 +67,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
                 r
             }
+            // The return type is already reported as an error.
+            _ if self.resolve(ret) == Ty::Error => return error_expr(loc),
             _ => {
                 let (early, want) = match g {
                     ir::Generic::Option => ("`None`", "an `Option` (`T?`)"),

@@ -652,6 +652,203 @@ int32_t and_rt_fs_read_utf8(uint8_t *path, size_t length, and_string *out) {
     return 0;
 }
 
+/* std.io standard streams. Each returns 0 or an errno value; input that is
+ * not UTF-8 is EILSEQ, and leaves `out` as it was. Reading and writing use
+ * the C streams, so they interleave in order with `print`. */
+static AND_UNUSED int32_t and_stdin_appended(and_string *out, size_t start, size_t *read) {
+    size_t invalid_at;
+    if (!and_fs_valid_utf8(out->ptr + start, out->len - start, &invalid_at)) {
+        out->len = start;
+        return EILSEQ;
+    }
+    *read = out->len - start;
+    return 0;
+}
+
+/* Appends the next line of stdin, with its '\n' if any; 0 bytes at the end. */
+int32_t and_rt_stdin_read_line(and_string *out, size_t *read) {
+    size_t start = out->len;
+    for (;;) {
+        errno = 0;
+        int c = getc(stdin);
+        if (c == EOF) {
+            if (ferror(stdin)) {
+                int code = errno != 0 ? errno : EIO;
+                clearerr(stdin);
+                out->len = start;
+                return code;
+            }
+            break;
+        }
+        uint8_t byte = (uint8_t)c;
+        and_string_reserve(out, 1);
+        out->ptr[out->len++] = byte;
+        if (byte == '\n') break;
+    }
+    return and_stdin_appended(out, start, read);
+}
+
+/* Appends the rest of stdin. */
+int32_t and_rt_stdin_read_to_string(and_string *out, size_t *read) {
+    size_t start = out->len;
+    uint8_t buffer[8192];
+    for (;;) {
+        errno = 0;
+        size_t count = fread(buffer, 1, sizeof buffer, stdin);
+        if (count != 0) and_string_push_str(out, (and_str){buffer, count});
+        if (count < sizeof buffer) {
+            if (ferror(stdin)) {
+                int code = errno != 0 ? errno : EIO;
+                clearerr(stdin);
+                out->len = start;
+                return code;
+            }
+            break;
+        }
+    }
+    return and_stdin_appended(out, start, read);
+}
+
+/* Writes to stdout (fd 1) or stderr (fd 2). Stderr is unbuffered; writing to
+ * it first flushes stdout, as `eprint` does. */
+int32_t and_rt_stream_write(int32_t fd, uint8_t *bytes, size_t length) {
+    FILE *stream = fd == 2 ? stderr : stdout;
+    if (fd == 2) fflush(stdout);
+    errno = 0;
+    if (length != 0 && fwrite(bytes, 1, length, stream) != length) return errno != 0 ? errno : EIO;
+    return 0;
+}
+
+int32_t and_rt_stream_flush(int32_t fd) {
+    errno = 0;
+    if (fflush(fd == 2 ? stderr : stdout) != 0) return errno != 0 ? errno : EIO;
+    return 0;
+}
+
+/* std.process: runs `program` with `args` (each an owned String), waiting for
+ * it. With `capture`, its stdout and stderr are appended to `out`/`err`;
+ * otherwise it shares this process's streams. `*status` is the exit code, or
+ * minus the signal number. Returns 0, or an errno value if the program could
+ * not be run (or EILSEQ if captured output is not UTF-8). */
+#if !defined(_WIN32)
+#include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
+
+static AND_UNUSED char *and_c_string(const uint8_t *p, size_t n) {
+    if (memchr(p, 0, n) != NULL) return NULL;
+    char *s = (char *)and_alloc(n + 1);
+    if (n != 0) memcpy(s, p, n);
+    s[n] = '\0';
+    return s;
+}
+
+/* Drains both pipes until each reaches end of file, without deadlocking
+ * on a child that fills one while we wait on the other. */
+static AND_UNUSED int and_drain_pipes(int fds[2], and_string *outs[2]) {
+    struct pollfd p[2] = {{fds[0], POLLIN, 0}, {fds[1], POLLIN, 0}};
+    int open = 2;
+    uint8_t buffer[8192];
+    while (open > 0) {
+        if (poll(p, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            return errno;
+        }
+        for (int i = 0; i < 2; i++) {
+            if (p[i].fd < 0 || p[i].revents == 0) continue;
+            ssize_t n = read(p[i].fd, buffer, sizeof buffer);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) {
+                close(p[i].fd);
+                p[i].fd = -1;
+                open--;
+                continue;
+            }
+            and_string_push_str(outs[i], (and_str){buffer, (size_t)n});
+        }
+    }
+    return 0;
+}
+
+int32_t and_rt_command_run(uint8_t *program, size_t program_length, and_string *args, size_t arg_count,
+                           bool capture, and_string *out, and_string *err, int32_t *status) {
+    char **argv = (char **)and_alloc((arg_count + 2) * sizeof(char *));
+    int code = 0;
+    size_t made = 0;
+    argv[made] = and_c_string(program, program_length);
+    if (argv[made] == NULL) code = EINVAL;
+    for (size_t i = 0; code == 0 && i < arg_count; i++) {
+        argv[++made] = and_c_string(args[i].ptr, args[i].len);
+        if (argv[made] == NULL) code = EINVAL;
+    }
+    int pipes[2][2] = {{-1, -1}, {-1, -1}};
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    if (code == 0 && capture) {
+        for (int i = 0; i < 2 && code == 0; i++) {
+            if (pipe(pipes[i]) != 0) code = errno;
+        }
+        if (code == 0) {
+            posix_spawn_file_actions_adddup2(&actions, pipes[0][1], 1);
+            posix_spawn_file_actions_adddup2(&actions, pipes[1][1], 2);
+            for (int i = 0; i < 2; i++) {
+                posix_spawn_file_actions_addclose(&actions, pipes[i][0]);
+                posix_spawn_file_actions_addclose(&actions, pipes[i][1]);
+            }
+        }
+    }
+    pid_t pid = 0;
+    if (code == 0) {
+        argv[made + 1] = NULL;
+        fflush(stdout);
+        fflush(stderr);
+        code = posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ);
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    for (size_t i = 0; i <= made; i++) {
+        if (argv[i] != NULL) and_free(argv[i]);
+    }
+    and_free(argv);
+    size_t out_start = out->len, err_start = err->len;
+    if (capture) {
+        for (int i = 0; i < 2; i++) {
+            if (pipes[i][1] >= 0) close(pipes[i][1]);
+        }
+        if (code == 0) {
+            int fds[2] = {pipes[0][0], pipes[1][0]};
+            and_string *outs[2] = {out, err};
+            code = and_drain_pipes(fds, outs);
+        } else {
+            for (int i = 0; i < 2; i++) {
+                if (pipes[i][0] >= 0) close(pipes[i][0]);
+            }
+        }
+    }
+    if (pid != 0) {
+        int wstatus = 0;
+        while (waitpid(pid, &wstatus, 0) < 0) {
+            if (errno != EINTR) {
+                if (code == 0) code = errno;
+                break;
+            }
+        }
+        *status = WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : WIFSIGNALED(wstatus) ? -WTERMSIG(wstatus) : -1;
+    }
+    size_t invalid_at;
+    if (code == 0 && capture
+        && (!and_fs_valid_utf8(out->ptr + out_start, out->len - out_start, &invalid_at)
+            || !and_fs_valid_utf8(err->ptr + err_start, err->len - err_start, &invalid_at))) {
+        code = EILSEQ;
+    }
+    if (code != 0) {
+        out->len = out_start;
+        err->len = err_start;
+    }
+    return code;
+}
+#endif
+
 /* Process arguments and environment, for std.env. */
 static int and_argc;
 static char **and_argv;

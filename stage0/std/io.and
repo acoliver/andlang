@@ -1,8 +1,14 @@
-// Input/output errors. An `Error` carries the operating system's error code
-// (`errno`), and displays the system's message for it.
+// Input/output errors and the standard streams. An `Error` carries the
+// operating system's error code (`errno`), and displays the system's message
+// for it. The streams share their buffers with `print` and `eprint`, so their
+// output interleaves in program order.
 
 extern "C" {
     fn and_rt_os_error_message(code: i32, out: *mut String)
+    fn and_rt_stdin_read_line(out: *mut String, read: *mut usize) -> i32
+    fn and_rt_stdin_read_to_string(out: *mut String, read: *mut usize) -> i32
+    fn and_rt_stream_write(fd: i32, bytes: *u8, length: usize) -> i32
+    fn and_rt_stream_flush(fd: i32) -> i32
 }
 
 pub struct Error {
@@ -21,5 +27,65 @@ impl Display for Error {
         var message = String.new()
         unsafe { and_rt_os_error_message(self.code, std.ptr.addr_of_mut(mut message)) }
         f.write_str("{message} (os error {self.code})")
+    }
+}
+
+fn check(code: i32) -> Result[(), Error] {
+    if code != 0 {
+        return Err(Error.from_code(code))
+    }
+    Ok(())
+}
+
+/// The process's standard input.
+pub struct Stdin {}
+
+/// The process's standard output (`print` writes here too).
+pub struct Stdout {}
+
+/// The process's standard error (`eprint` writes here too).
+pub struct Stderr {}
+
+pub fn stdin() -> Stdin { Stdin {} }
+
+pub fn stdout() -> Stdout { Stdout {} }
+
+pub fn stderr() -> Stderr { Stderr {} }
+
+impl Stdin {
+    /// Appends the next line, including its `\n` if it has one, to `line`,
+    /// and returns the number of bytes read: 0 at the end of the input.
+    /// Input that is not UTF-8 is an error (`EILSEQ`), and appends nothing.
+    pub fn read_line(self, mut line: String) -> Result[usize, Error] {
+        var read: usize = 0
+        const code = unsafe { and_rt_stdin_read_line(std.ptr.addr_of_mut(mut line), std.ptr.addr_of_mut(mut read)) }
+        check(code)?
+        Ok(read)
+    }
+
+    /// Appends the rest of the input to `text`, and returns the number of
+    /// bytes read.
+    pub fn read_to_string(self, mut text: String) -> Result[usize, Error] {
+        var read: usize = 0
+        const code = unsafe { and_rt_stdin_read_to_string(std.ptr.addr_of_mut(mut text), std.ptr.addr_of_mut(mut read)) }
+        check(code)?
+        Ok(read)
+    }
+}
+
+impl Stdout {
+    pub fn write_str(self, s: str) -> Result[(), Error] {
+        check(unsafe { and_rt_stream_write(1, s.as_ptr(), s.len()) })
+    }
+
+    /// Writes buffered output, for example a prompt without a newline.
+    pub fn flush(self) -> Result[(), Error] {
+        check(unsafe { and_rt_stream_flush(1) })
+    }
+}
+
+impl Stderr {
+    pub fn write_str(self, s: str) -> Result[(), Error] {
+        check(unsafe { and_rt_stream_write(2, s.as_ptr(), s.len()) })
     }
 }

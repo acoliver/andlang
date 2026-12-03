@@ -53,7 +53,7 @@ fn main() {
 | `stdout:` / `stdout-file:` | exact expected stdout (inline, `\n`-escaped, or a sibling `.out` file) |
 | `stderr:` / `stderr-contains:` | expected stderr |
 | `exit:` | expected exit code (default 0) |
-| `args:` / `stdin-file:` | program inputs |
+| `args:` / `stdin:` / `stdin-file:` | program inputs (`stdin:` is escaped like `stdout:`; without either, stdin is empty) |
 | `expect-error: CODE at LINE:COL` | a required diagnostic (repeatable) |
 | `expect-warning: CODE at LINE:COL` | a required warning (repeatable) |
 | `no-other-diagnostics` | fail if any unlisted diagnostic appears |

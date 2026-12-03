@@ -1,0 +1,41 @@
+// spec: std.modules, err.result
+// since: v0.08
+// stdout: hello from child\necho: exit status: 0 true\ncode 3\nstdout=out stderr=err ok=false\nsignal: 9\nmissing program: code true\n300000 300000 true\ndone\n
+// exit: 7
+// `std.process.Command` runs a program found on `PATH`: `status` shares this
+// process's streams (output stays in order, since stdout is flushed first);
+// `output` captures stdout and stderr, both large without deadlock. An exit
+// code, a signal, and a program that cannot start are reported.
+import std.process
+import std.process.{Command}
+
+fn main() {
+    match Command.new("echo").arg("hello").arg("from child").status() {
+        Ok(s) => println("echo: {s} {s.success()}"),
+        Err(e) => println("failed: {e}"),
+    }
+    match Command.new("sh").arg("-c").arg("printf out; printf err >&2; exit 3").output() {
+        Ok(o) => {
+            match o.status.code() {
+                Some(c) => println("code {c}"),
+                None => println("signal"),
+            }
+            println("stdout={o.stdout} stderr={o.stderr} ok={o.status.success()}")
+        },
+        Err(e) => println("failed: {e}"),
+    }
+    match Command.new("sh").arg("-c").arg("kill -9 $$").status() {
+        Ok(s) => println("{s}"),
+        Err(e) => println("failed: {e}"),
+    }
+    match Command.new("definitely-not-a-program-xyz").status() {
+        Ok(s) => println("{s}"),
+        Err(e) => println("missing program: code {e.code() != 0}"),
+    }
+    match Command.new("sh").arg("-c").arg("head -c 300000 /dev/zero | tr '\\0' a; head -c 300000 /dev/zero | tr '\\0' b >&2").output() {
+        Ok(o) => println("{o.stdout.len()} {o.stderr.len()} {o.status.success()}"),
+        Err(e) => println("failed: {e}"),
+    }
+    println("done")
+    process.exit(7)
+}

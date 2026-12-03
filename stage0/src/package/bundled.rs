@@ -5,6 +5,7 @@ const MODULES: &[(&str, &str)] = &[
     ("fs", include_str!("../../std/fs.and")),
     ("io", include_str!("../../std/io.and")),
     ("path", include_str!("../../std/path.and")),
+    ("process", include_str!("../../std/process.and")),
 ];
 
 pub(super) fn source(module: &str) -> Option<&'static str> {

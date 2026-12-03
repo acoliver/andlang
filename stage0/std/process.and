@@ -1,0 +1,112 @@
+// Running other programs. A `Command` names a program (found on `PATH` when
+// the name has no `/`) and its arguments; `status` runs it with this
+// process's standard streams, and `output` captures its stdout and stderr.
+
+import std.io.{Error}
+
+extern "C" {
+    fn and_rt_command_run(
+        program: *u8,
+        program_length: usize,
+        args: *String,
+        arg_count: usize,
+        capture: bool,
+        stdout: *mut String,
+        stderr: *mut String,
+        status: *mut i32,
+    ) -> i32
+}
+
+/// Ends this process with exit `code` (the same as the built-in
+/// `std.process.exit`), after flushing standard output.
+pub fn exit(code: i32) -> Never {
+    std.process.exit(code)
+}
+
+pub struct Command {
+    program: String,
+    args: List[String],
+}
+
+/// How a process ended: an exit code, or killed by a signal.
+pub copy struct ExitStatus {
+    /// The exit code, or minus the signal number.
+    raw: i32,
+}
+
+/// The result of `Command.output`.
+pub struct Output {
+    pub status: ExitStatus,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl ExitStatus {
+    /// True if the process exited with code 0.
+    pub pure fn success(self) -> bool { self.raw == 0 }
+
+    /// The exit code, or `None` if a signal ended the process.
+    pub pure fn code(self) -> i32? {
+        if self.raw >= 0 { Some(self.raw) } else { None }
+    }
+}
+
+impl Display for ExitStatus {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        if self.raw >= 0 {
+            f.write_str("exit status: {self.raw}")
+        } else {
+            f.write_str("signal: {-self.raw}")
+        }
+    }
+}
+
+impl Command {
+    pub fn new(program: str) -> Command {
+        Command { program: program.to_string(), args: List.new() }
+    }
+
+    /// Adds an argument: `Command.new("cc").arg("-c").arg(path)`.
+    pub fn arg(take self, a: str) -> Command {
+        var c = self
+        c.args.push(a.to_string())
+        c
+    }
+
+    /// Runs the program with this process's standard streams, and waits for
+    /// it. Failure to start it (for example, no such program) is an error.
+    pub fn status(self) -> Result[ExitStatus, Error] {
+        var out = String.new()
+        var err = String.new()
+        self.run(false, mut out, mut err)
+    }
+
+    /// Runs the program with its stdout and stderr captured, and waits for
+    /// it. Captured output that is not UTF-8 is an error (`EILSEQ`).
+    pub fn output(self) -> Result[Output, Error] {
+        var stdout = String.new()
+        var stderr = String.new()
+        const status = self.run(true, mut stdout, mut stderr)?
+        Ok(Output { status, stdout, stderr })
+    }
+
+    fn run(self, capture: bool, mut stdout: String, mut stderr: String) -> Result[ExitStatus, Error] {
+        var raw: i32 = 0
+        const code = unsafe {
+            and_rt_command_run(
+                self.program.as_str().as_ptr(),
+                self.program.len(),
+                self.args[..].as_ptr(),
+                self.args.len(),
+                capture,
+                std.ptr.addr_of_mut(mut stdout),
+                std.ptr.addr_of_mut(mut stderr),
+                std.ptr.addr_of_mut(mut raw),
+            )
+        }
+        if code != 0 {
+            return Err(Error.from_code(code))
+        }
+        Ok(ExitStatus { raw })
+    }
+}

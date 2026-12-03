@@ -404,6 +404,15 @@ interfaces. In package mode, `import std.path` provides lexical `join`,
 `extension`, `file_stem`, and `parent`; `import std.fs` provides
 `read_to_string`, and `import std.io.{Error}` provides its error type, with
 `code()` and `Display`. `import std.env` provides `args` and `get` (D021).
+`std.io` has `stdin()` (`read_line` keeps the `\n` and reads 0 bytes at the
+end; `read_to_string`), `stdout()` (`write_str`, `flush`) and `stderr()`.
+They share buffers with `print`/`eprint`, so output stays in order; input
+that is not UTF-8 is an `EILSEQ` error. `std.process` has `exit` and
+`Command` (`new`, `arg`, `status`, `output` with captured stdout and stderr
+as `String`s, `ExitStatus` with `success`/`code`). Commands are found on
+`PATH` (POSIX `posix_spawnp`; no Windows support in stage0), and there is no
+`env`, `current_dir`, stdin piping or `spawn`/`wait` yet.
+
 `@cfg(predicate)` on top-level items (functions, constants, types, impl
 and `extern` blocks) keeps an item only when the predicate holds; excluded
 items are removed after parsing, before imports are resolved, so
