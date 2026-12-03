@@ -340,6 +340,8 @@ pub struct FnDecl {
     pub unsafe_: bool,
     /// Declared in an `extern "C"` block ([ffi.extern]); `safe`: `@safe`.
     pub extern_c: bool,
+    /// The library named by `@link` on the foreign function's `extern` block.
+    pub link: Option<Ident>,
     pub safe: bool,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,

@@ -12,6 +12,13 @@ pub struct CompiledPackage {
 }
 
 impl CompiledPackage {
+    /// Libraries to link the executable with ([ffi.extern]).
+    pub fn link_libraries(&self) -> &[String] {
+        self.program.as_ref().map_or(&[], |p| &p.link_libraries)
+    }
+}
+
+impl CompiledPackage {
     pub fn render_diagnostics(&self, format: Format) -> String {
         render_diagnostics(&self.diags, &self.sources, format)
     }

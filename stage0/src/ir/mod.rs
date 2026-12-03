@@ -922,6 +922,9 @@ pub struct Program {
     pub boxes: Vec<Ty>,
     /// Interned function types.
     pub fn_types: Vec<FnTy>,
+    /// Libraries named by `@link` on foreign functions, sorted and without
+    /// duplicates; the program is linked with each ([ffi.extern]).
+    pub link_libraries: Vec<String>,
     /// Interned borrow types: the borrowed type, and whether exclusive.
     pub refs: Vec<(Ty, bool)>,
 }

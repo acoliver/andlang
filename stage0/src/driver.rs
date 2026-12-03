@@ -64,6 +64,8 @@ prelude!(
 
 pub struct Compiled {
     pub c_source: Option<String>,
+    /// Libraries to link the executable with ([ffi.extern]).
+    pub link_libraries: Vec<String>,
     pub diags: Diagnostics,
     sources: SourceMap,
 }
@@ -138,12 +140,12 @@ pub fn compile_with_mode(file: &SourceFile, mode: CompileMode, timings: &mut Tim
     let (tokens, mut diags) = timings.measure("lex", || lexer::lex(&file.text));
     // Lexical errors can cause misleading follow-on syntax errors.
     if diags.has_errors() {
-        return Compiled { c_source: None, diags, sources };
+        return Compiled { c_source: None, link_libraries: Vec::new(), diags, sources };
     }
     let (ast, pdiags) = timings.measure("parse", || parser::parse(tokens));
     diags.extend(pdiags);
     if mode == CompileMode::SyntaxOnly || diags.has_errors() {
-        return Compiled { c_source: None, diags, sources };
+        return Compiled { c_source: None, link_libraries: Vec::new(), diags, sources };
     }
     let name = unit_name(&file.display_path);
     let file_name =
@@ -156,7 +158,8 @@ pub fn compile_with_mode(file: &SourceFile, mode: CompileMode, timings: &mut Tim
     let (program, cdiags) = check_modules(&modules, &mut sources, &name, file_name, timings);
     diags.extend(cdiags);
     let c_source = emit_if_requested(program.as_ref(), &sources, mode, timings);
-    Compiled { c_source, diags, sources }
+    let link_libraries = program.map(|p| p.link_libraries).unwrap_or_default();
+    Compiled { c_source, link_libraries, diags, sources }
 }
 
 /// A standalone file with imports: load it as a module graph, which can
@@ -173,7 +176,8 @@ fn compile_standalone_graph(
         .measure("load", || crate::package::ModuleGraph::load(sources, name))
         .expect("a preloaded standalone entry loads without I/O");
     let compiled = package::compile_graph(&graph, name, Some(file_name), mode, timings);
-    Compiled { c_source: compiled.c_source, diags: compiled.diags, sources: compiled.sources }
+    let link_libraries = compiled.link_libraries().to_vec();
+    Compiled { c_source: compiled.c_source, link_libraries, diags: compiled.diags, sources: compiled.sources }
 }
 
 fn check_modules(
@@ -335,10 +339,21 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// Compiles C source to an executable in the cache, reusing a previous
 /// result when the C source, compiler and flags are unchanged. Returns the
 /// executable path.
-pub fn build_executable(source_path: &str, c_source: &str, profile: Profile) -> Result<PathBuf, String> {
+pub fn build_executable(
+    source_path: &str,
+    c_source: &str,
+    libraries: &[String],
+    profile: Profile,
+) -> Result<PathBuf, String> {
     let cc = cc_command();
     let flags = cc_flags(profile);
-    let key = fnv1a(&[c_source.as_bytes(), cc.join(" ").as_bytes(), flags.join(" ").as_bytes()]);
+    let links: Vec<String> = libraries.iter().map(|l| format!("-l{l}")).collect();
+    let key = fnv1a(&[
+        c_source.as_bytes(),
+        cc.join(" ").as_bytes(),
+        flags.join(" ").as_bytes(),
+        links.join(" ").as_bytes(),
+    ]);
     let name = emit_c::sanitize(&unit_name(source_path));
     let dir = cache_root(source_path).join(format!("{}-{:016x}", name, key));
     let exe = dir.join(if cfg!(windows) { format!("{}.exe", name) } else { name.clone() });
@@ -357,6 +372,7 @@ pub fn build_executable(source_path: &str, c_source: &str, profile: Profile) -> 
         .arg("-o")
         .arg(&tmp_exe)
         .arg(&c_path)
+        .args(&links)
         .arg("-lm")
         .output()
         .map_err(|e| format!("C compiler `{}` could not be run: {} (set CC to choose another)", cc[0], e))?;

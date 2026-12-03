@@ -1,5 +1,7 @@
 //! Filesystem and CLI contracts for package module loading, binding and execution.
 
+#[path = "package/ffi.rs"]
+mod ffi;
 #[path = "package/module_aliases.rs"]
 mod module_aliases;
 #[path = "package/module_types.rs"]
@@ -61,7 +63,8 @@ impl Fixture {
         let cache_anchor = self.0.join("src/main.and");
         let exe = driver::build_executable(
             cache_anchor.to_str().unwrap(),
-            &compiled.c_source.unwrap(),
+            compiled.c_source.as_deref().unwrap(),
+            compiled.link_libraries(),
             driver::Profile::Debug,
         )
         .unwrap();

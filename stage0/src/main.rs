@@ -137,7 +137,7 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
     }
-    finish(opts, compiled.c_source, &opts.file, timings)
+    finish(opts, compiled.c_source, &compiled.link_libraries, &opts.file, timings)
 }
 
 fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> ExitCode {
@@ -161,7 +161,8 @@ fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> 
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
     }
-    finish(opts, compiled.c_source, &root.join("src/main.and").to_string_lossy(), timings)
+    let source = root.join("src/main.and");
+    finish(opts, compiled.c_source.clone(), compiled.link_libraries(), &source.to_string_lossy(), timings)
 }
 
 fn report_dependency_error(opts: &Options, error: &DependencyError) -> ExitCode {
@@ -182,7 +183,13 @@ fn report_dependency_error(opts: &Options, error: &DependencyError) -> ExitCode 
     }
 }
 
-fn finish(opts: &Options, c_source: Option<String>, source: &str, timings: &mut Timings) -> ExitCode {
+fn finish(
+    opts: &Options,
+    c_source: Option<String>,
+    libraries: &[String],
+    source: &str,
+    timings: &mut Timings,
+) -> ExitCode {
     if opts.command == "check" {
         return ExitCode::SUCCESS;
     }
@@ -201,7 +208,8 @@ fn finish(opts: &Options, c_source: Option<String>, source: &str, timings: &mut 
     }
 
     let profile = if opts.release { Profile::Release } else { Profile::Debug };
-    let built = timings.measure("build-executable", || driver::build_executable(source, &c, profile));
+    let built =
+        timings.measure("build-executable", || driver::build_executable(source, &c, libraries, profile));
     let exe = match built {
         Ok(p) => p,
         Err(msg) => return opts.driver_error("E0002", &msg, &opts.file),

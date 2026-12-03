@@ -97,17 +97,41 @@ impl Parser {
 
     /// An item, or the functions of an `extern "C" { ... }` block.
     pub(super) fn items(&mut self) -> PResult<Vec<Item>> {
+        let start = self.tok().span;
+        let attrs = self.attributes()?;
         if self.tok().is_kw(Kw::Extern)
             && matches!(self.nth(1).kind, TokenKind::Str(_))
             && self.nth(2).is_punct("{")
         {
-            return self.extern_block();
+            if let Some((_, span)) = attrs.derives.as_ref() {
+                self.error("E0203", *span, "`@derive` applies only to structs and enums");
+                return Err(());
+            }
+            if let Some(lang) = &attrs.lang {
+                self.error("E0203", lang.span, "`@lang` does not apply to `extern` blocks");
+                return Err(());
+            }
+            return self.extern_block(attrs.link.map(|(name, _)| name));
         }
-        Ok(vec![self.item()?])
+        if let Some((_, span)) = attrs.link {
+            self.error("E0203", span, "`@link` applies only to `extern` blocks");
+            return Err(());
+        }
+        Ok(vec![self.item(start, attrs)?])
+    }
+
+    /// The library in `@link("name")`: what follows `-l` when linking, so
+    /// not empty, not an option and without whitespace ([ffi.extern]).
+    fn library_name(&mut self, name: Ident) -> PResult<Ident> {
+        if name.name.is_empty() || name.name.starts_with('-') || name.name.chars().any(char::is_whitespace) {
+            self.error("E0203", name.span, format!("invalid library name {:?}", name.name));
+            return Err(());
+        }
+        Ok(name)
     }
 
     /// `extern "C" { fn name(params) -> T ... }` ([ffi.extern]).
-    pub(super) fn extern_block(&mut self) -> PResult<Vec<Item>> {
+    pub(super) fn extern_block(&mut self, link: Option<Ident>) -> PResult<Vec<Item>> {
         self.bump(); // extern
         let abi_tok = self.bump();
         let abi = match &abi_tok.kind {
@@ -174,14 +198,14 @@ impl Parser {
             f.extern_c = true;
             f.safe = safe;
             f.vis = vis;
+            f.link = link.clone();
             items.push(Item { vis, kind: ItemKind::Fn(f), span: start.to(self.prev_span()), lang: None });
         }
         Ok(items)
     }
 
-    pub(super) fn item(&mut self) -> PResult<Item> {
-        let start = self.tok().span;
-        let Attrs { derives, lang } = self.attributes()?;
+    fn item(&mut self, start: Span, attrs: Attrs) -> PResult<Item> {
+        let Attrs { derives, lang, link: _ } = attrs;
         let mut item = self.item_inner(start)?;
         item.lang = lang;
         if let Some((d, span)) = derives {
@@ -211,6 +235,11 @@ impl Parser {
                     entry.0.extend(names);
                 }
                 "lang" => attrs.lang = Some(self.lang_name(at)?),
+                "link" => {
+                    let name = self.lang_name(at)?;
+                    let span = name.span;
+                    attrs.link = Some((self.library_name(name)?, span));
+                }
                 _ => {
                     let msg = format!("the attribute `@{}` is not yet supported by stage0", name.name);
                     self.error("E0200", at.to(name.span), &msg);
@@ -358,6 +387,7 @@ impl Parser {
             generics,
             unsafe_: false,
             extern_c: false,
+            link: None,
             safe: false,
             params,
             ret,

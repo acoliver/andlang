@@ -32,6 +32,8 @@ pub fn parse(tokens: Vec<Token>) -> (File, Diagnostics) {
 struct Attrs {
     derives: Option<(Vec<Ident>, Span)>,
     lang: Option<Ident>,
+    /// `@link("name")`, with the span of the whole attribute.
+    link: Option<(Ident, Span)>,
 }
 
 struct Parser {

@@ -577,6 +577,8 @@ impl<'a> Globals<'a> {
         let statics = self.static_defs();
         let enums = self.enum_defs();
         let [package, module, file_name] = names;
+        let link_libraries: std::collections::BTreeSet<String> =
+            self.fns.iter().filter_map(|f| Some(f.decl.link.as_ref()?.name.clone())).collect();
         ir::Program {
             package: package.to_string(),
             module: module.to_string(),
@@ -592,6 +594,7 @@ impl<'a> Globals<'a> {
             boxes: self.boxes,
             fn_types: self.fn_types,
             refs: self.refs,
+            link_libraries: link_libraries.into_iter().collect(),
         }
     }
 
