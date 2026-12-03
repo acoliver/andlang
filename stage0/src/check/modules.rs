@@ -57,7 +57,8 @@ impl<'a> Globals<'a> {
             .iter()
             .enumerate()
             .filter_map(|(i, e)| Some((e.decl?.name.span, Item::Enum(i as u32))));
-        self.declared = fns.chain(structs).chain(enums).collect();
+        let consts = self.consts.iter().enumerate().map(|(i, c)| (c.name.span, Item::Const(i)));
+        self.declared = fns.chain(structs).chain(enums).chain(consts).collect();
         let views: HashMap<_, _> = modules.iter().enumerate().map(|(i, m)| (m.id, i)).collect();
         for (view, module) in modules.iter().enumerate() {
             self.set_view(view);
@@ -101,7 +102,7 @@ impl<'a> Globals<'a> {
                 None => self.diags.push(Diagnostic::error(
                     "E0200",
                     selected.name.span,
-                    "stage0 only supports importing Andlang functions, structs and enums",
+                    "stage0 only supports importing Andlang functions, constants, structs and enums",
                 )),
             }
         }
@@ -111,7 +112,7 @@ impl<'a> Globals<'a> {
     fn importable(&self, item: &ast::Item) -> Option<Item> {
         match &item.kind {
             ItemKind::Fn(fun) if fun.extern_c => None,
-            ItemKind::Fn(_) | ItemKind::Struct(_) | ItemKind::Enum(_) => {
+            ItemKind::Fn(_) | ItemKind::Struct(_) | ItemKind::Enum(_) | ItemKind::Const(_) => {
                 self.declared.get(&crate::resolve::declared_name(item)?.span).copied()
             }
             _ => None,
@@ -171,10 +172,10 @@ fn unsupported_item(item: &ast::Item, view: usize) -> Option<&'static str> {
             // `@derive` generates impls from the entry module's text only.
             ItemKind::Struct(s) if !s.derives.is_empty() => Some(DERIVE_OUTSIDE_ENTRY),
             ItemKind::Enum(e) if !e.derives.is_empty() => Some(DERIVE_OUTSIDE_ENTRY),
-            ItemKind::Struct(_) | ItemKind::Enum(_) | ItemKind::Impl(_) => None,
-            _ => {
-                Some("only functions, structs, enums and impl blocks are supported outside the entry module")
-            }
+            ItemKind::Struct(_) | ItemKind::Enum(_) | ItemKind::Impl(_) | ItemKind::Const(_) => None,
+            _ => Some(
+                "only functions, constants, structs, enums and impl blocks are supported outside the entry module",
+            ),
         }
     }
 }

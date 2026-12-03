@@ -410,9 +410,10 @@ paths in expressions without an import, unused-import warnings, and types
 qualified by a module alias (`h.Point`). Module aliases are not values and
 only qualify functions declared in the imported module. Generic functions can
 be called but cannot be used as function values, even with explicit type
-arguments. Constants, statics, traits and foreign functions cannot be
-declared outside the entry module or imported; `@derive` is limited to the
-entry module.
+arguments. Any module can declare constants, and selective imports bind them.
+Statics and traits cannot be declared outside the entry module or imported,
+and foreign functions are callable only in their declaring module; `@derive`
+is limited to the entry module.
 
 ## v0.09: ready to self-host
 

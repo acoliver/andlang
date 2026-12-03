@@ -197,3 +197,26 @@ fn methods_keep_their_own_visibility() {
     assert!(stderr.contains("src/main.and:5:7: error[E0306]: method `reset` is not public"), "{stderr}");
     assert_eq!(stderr.matches("error[").count(), 2, "{stderr}");
 }
+
+#[test]
+fn constants_can_be_declared_in_any_module_and_imported() {
+    let f = app();
+    f.write(
+        "helper/src/lib.and",
+        "pub const LIMIT: i64 = 40 + 2\npub const WORDS: [str; 2] = [\"x\", \"y\"]\nconst SECRET: i64 = 7\npub fn secret() -> i64 { SECRET }\n",
+    );
+    f.write("app/src/sizes.and", "pkg const STEP: i64 = 3\n");
+    f.write(
+        "app/src/main.and",
+        "import helper.{LIMIT as L, WORDS, secret}\nimport self.sizes.{STEP}\nfn main() { println(\"{L + STEP} {WORDS[1]} {secret()}\") }\n",
+    );
+    let output = cli_run(&f);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"45 y 7\n");
+
+    f.write("app/src/main.and", "import helper.{SECRET}\nfn main() {}\n");
+    let output = cli_command(&f, "check");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("src/main.and:1:16: error[E0306]"), "{stderr}");
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+}
