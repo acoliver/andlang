@@ -1,0 +1,43 @@
+/// Command-line options: `grep_lite [-i] [-n] [-v] [-c] PATTERN FILE...`.
+pub struct Options {
+    pub ignore_case: bool,
+    pub line_numbers: bool,
+    pub invert: bool,
+    pub count_only: bool,
+    pub pattern: String,
+    pub files: List[String],
+}
+
+/// The options, or a usage message.
+pub fn parse(args: List[String]) -> Result[Options, String] {
+    var o = Options {
+        ignore_case: false,
+        line_numbers: false,
+        invert: false,
+        count_only: false,
+        pattern: String.new(),
+        files: List[String].new(),
+    }
+    var have_pattern = false
+    for i in 1..args.len() {
+        const a = args[i].as_str()
+        if !have_pattern && a.starts_with("-") && a.len() > 1 {
+            match a {
+                "-i" => { o.ignore_case = true },
+                "-n" => { o.line_numbers = true },
+                "-v" => { o.invert = true },
+                "-c" => { o.count_only = true },
+                _ => return Err("unknown option `{a}`"),
+            }
+        } else if !have_pattern {
+            o.pattern = String.from(a)
+            have_pattern = true
+        } else {
+            o.files.push(String.from(a))
+        }
+    }
+    if !have_pattern || o.files.is_empty() {
+        return Err(String.from("usage: grep_lite [-i] [-n] [-v] [-c] PATTERN FILE..."))
+    }
+    Ok(o)
+}

@@ -42,7 +42,7 @@ run by passing the package directory to `andlang run`.
 | `spectral_norm` ✓ | v0.07 | floats, slices, calls | yes |
 | `k_nucleotide` ✓ | v0.07 | Map-heavy | yes |
 | `wc` ✓ | v0.08 | fs, args, two-module package, missing-file error | |
-| `grep_lite` | v0.08 | fs, str search | |
+| `grep_lite` ✓ | v0.08 | fs, args, option parsing, exit statuses 0/1/2 (matches `grep -F` on its fixtures) | |
 | `brainfuck` ✓ | v0.08 | interpreter dispatch, all eight instructions, nested-loop byte-cell multiplication | yes |
 | `json_parse` | v0.08 | parsing a file, Result errors | yes |
 | `call_c` | v0.08 | extern "C", callbacks | |

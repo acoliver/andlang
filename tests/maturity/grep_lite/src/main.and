@@ -1,0 +1,73 @@
+// spec: mod.import, std.modules, types.string, expr.loop, expr.match, err.result
+// since: v0.08
+// args: -n -i error tests/maturity/grep_lite/data/app.log tests/maturity/grep_lite/data/notes.txt tests/maturity/grep_lite/data/missing.txt
+// stdout-file: ../expected.out
+// stderr-contains: grep_lite: tests/maturity/grep_lite/data/missing.txt:
+// exit: 2
+// Maturity program `grep_lite`: prints the lines of each file that contain a
+// fixed string, with grep's exit status (0 matched, 1 no match, 2 error).
+import std.env
+import std.fs
+import self.options.{Options, parse}
+
+/// Prints the matching lines of `text` (or their count); returns the count.
+fn search(o: Options, name: str, text: str, prefix: bool) -> usize {
+    const needle = if o.ignore_case { o.pattern.to_lower() } else { o.pattern.clone() }
+    var matches: usize = 0
+    var number: usize = 0
+    for line in text.lines() {
+        number += 1
+        const hit = if o.ignore_case {
+            line.to_lower().contains(needle.as_str())
+        } else {
+            line.contains(needle.as_str())
+        }
+        if hit == o.invert {
+            continue
+        }
+        matches += 1
+        if o.count_only {
+            continue
+        }
+        const file = if prefix { "{name}:" } else { String.new() }
+        const at = if o.line_numbers { "{number}:" } else { String.new() }
+        println("{file}{at}{line}")
+    }
+    if o.count_only {
+        if prefix { println("{name}:{matches}") } else { println("{matches}") }
+    }
+    matches
+}
+
+fn main() {
+    const o = match parse(env.args()) {
+        Ok(o) => o,
+        Err(message) => {
+            eprintln("grep_lite: {message}")
+            std.process.exit(2)
+        },
+    }
+    const prefix = o.files.len() > 1
+    var found = false
+    var failed = false
+    for i in 0..o.files.len() {
+        const name = o.files[i].as_str()
+        match fs.read_to_string(name) {
+            Ok(text) => {
+                if search(o, name, text.as_str(), prefix) > 0 {
+                    found = true
+                }
+            },
+            Err(e) => {
+                eprintln("grep_lite: {name}: {e}")
+                failed = true
+            },
+        }
+    }
+    if failed {
+        std.process.exit(2)
+    }
+    if !found {
+        std.process.exit(1)
+    }
+}

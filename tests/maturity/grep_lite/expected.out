@@ -1,0 +1,5 @@
+tests/maturity/grep_lite/data/app.log:1:Error: disk full
+tests/maturity/grep_lite/data/app.log:4:ERROR: retrying
+tests/maturity/grep_lite/data/app.log:5:error count: 2
+tests/maturity/grep_lite/data/notes.txt:2:no errors today
+tests/maturity/grep_lite/data/notes.txt:3:Résumé of errors
