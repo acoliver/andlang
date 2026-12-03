@@ -120,6 +120,62 @@ impl Parser {
         Ok(vec![self.item(start, attrs)?])
     }
 
+    /// `(C)` after `@repr` ([abi.layout]); the span of the attribute.
+    fn repr(&mut self, at: Span) -> PResult<Span> {
+        self.expect_punct("(")?;
+        let kind = self.ident("a representation such as `C`")?;
+        let close = self.tok().span;
+        self.expect_punct(")")?;
+        let span = at.to(close);
+        match kind.name.as_str() {
+            "C" => Ok(span),
+            "transparent" | "packed" | "align" => {
+                let msg = format!("`@repr({})` is not yet supported by stage0", kind.name);
+                self.error("E0200", span, msg);
+                Err(())
+            }
+            other => {
+                self.error("E0203", kind.span, format!("unknown representation `{other}`; expected `C`"));
+                Err(())
+            }
+        }
+    }
+
+    /// The symbol in `@export("name")`: a C identifier ([ffi.extern]).
+    fn export_name(&mut self, name: Ident) -> PResult<Ident> {
+        let mut chars = name.name.chars();
+        let valid = chars.next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+            && chars.all(|c| c == '_' || c.is_ascii_alphanumeric());
+        if !valid {
+            self.error("E0203", name.span, format!("`@export` needs a C identifier, not {:?}", name.name));
+            return Err(());
+        }
+        Ok(name)
+    }
+
+    /// `"C"` after `extern`: the only ABI in the core profile.
+    pub(super) fn abi(&mut self) -> PResult<()> {
+        let abi_tok = self.bump();
+        let abi = match &abi_tok.kind {
+            TokenKind::Str(lit) => match lit.parts.as_slice() {
+                [StrPart::Text(t)] if lit.kind == StrKind::Plain => t.clone(),
+                _ => String::new(),
+            },
+            _ => return self.unexpected("an ABI string such as `\"C\"`"),
+        };
+        match abi.as_str() {
+            "C" => Ok(()),
+            "system" => {
+                self.error("E0200", abi_tok.span, "the `\"system\"` ABI is not yet supported by stage0");
+                Err(())
+            }
+            _ => {
+                self.error("E0203", abi_tok.span, "unknown ABI: the core profile supports `extern \"C\"`");
+                Err(())
+            }
+        }
+    }
+
     /// The library in `@link("name")`: what follows `-l` when linking, so
     /// not empty, not an option and without whitespace ([ffi.extern]).
     fn library_name(&mut self, name: Ident) -> PResult<Ident> {
@@ -133,25 +189,7 @@ impl Parser {
     /// `extern "C" { fn name(params) -> T ... }` ([ffi.extern]).
     pub(super) fn extern_block(&mut self, link: Option<Ident>) -> PResult<Vec<Item>> {
         self.bump(); // extern
-        let abi_tok = self.bump();
-        let abi = match &abi_tok.kind {
-            TokenKind::Str(lit) => match lit.parts.as_slice() {
-                [StrPart::Text(t)] if lit.kind == StrKind::Plain => t.clone(),
-                _ => String::new(),
-            },
-            _ => unreachable!(),
-        };
-        match abi.as_str() {
-            "C" => {}
-            "system" => {
-                self.error("E0200", abi_tok.span, "the `\"system\"` ABI is not yet supported by stage0");
-                return Err(());
-            }
-            _ => {
-                self.error("E0203", abi_tok.span, "unknown ABI: the core profile supports `extern \"C\"`");
-                return Err(());
-            }
-        }
+        self.abi()?;
         self.bump(); // {
         let mut items = Vec::new();
         loop {
@@ -205,9 +243,25 @@ impl Parser {
     }
 
     fn item(&mut self, start: Span, attrs: Attrs) -> PResult<Item> {
-        let Attrs { derives, lang, link: _ } = attrs;
+        let Attrs { derives, lang, link: _, export, repr_c } = attrs;
         let mut item = self.item_inner(start)?;
         item.lang = lang;
+        if let Some(span) = repr_c {
+            match &mut item.kind {
+                ItemKind::Struct(s) => s.repr_c = true,
+                ItemKind::Enum(_) => {
+                    self.error("E0200", span, "`@repr(C)` enums are not yet supported by stage0")
+                }
+                _ => self.error("E0203", span, "`@repr` applies only to structs and enums"),
+            }
+        }
+        if let Some(export) = export {
+            match &mut item.kind {
+                ItemKind::Fn(f) if f.c_abi => f.export = Some(export),
+                // The item itself parsed, so later items are still checked.
+                _ => self.error("E0203", export.span, "`@export` applies only to `extern \"C\"` functions"),
+            }
+        }
         if let Some((d, span)) = derives {
             match &mut item.kind {
                 ItemKind::Struct(s) => s.derives = d,
@@ -235,6 +289,11 @@ impl Parser {
                     entry.0.extend(names);
                 }
                 "lang" => attrs.lang = Some(self.lang_name(at)?),
+                "repr" => attrs.repr_c = Some(self.repr(at)?),
+                "export" => {
+                    let name = self.lang_name(at)?;
+                    attrs.export = Some(self.export_name(name)?);
+                }
                 "link" => {
                     let name = self.lang_name(at)?;
                     let span = name.span;
@@ -313,7 +372,19 @@ impl Parser {
                 Ok(ItemKind::Fn(f))
             }
             TokenKind::Kw(Kw::Extern) => {
-                self.unsupported("exported `extern \"C\"` functions (with `@export`, v0.08) are")
+                self.bump();
+                self.abi()?;
+                if !self.tok().is_kw(Kw::Fn) {
+                    return self.unexpected("`fn` after `extern \"C\"`");
+                }
+                let mut f = self.fn_decl()?;
+                if f.body.is_none() {
+                    let msg = "an `extern \"C\"` function needs a body; declare foreign functions in an `extern \"C\" { ... }` block";
+                    self.error("E0203", f.sig_span, msg);
+                    return Err(());
+                }
+                f.c_abi = true;
+                Ok(ItemKind::Fn(f))
             }
             TokenKind::Kw(k @ (Kw::Comptime | Kw::Unsafe)) => {
                 self.unsupported(&format!("`{}` functions and blocks are", k.as_str()))
@@ -388,6 +459,8 @@ impl Parser {
             unsafe_: false,
             extern_c: false,
             link: None,
+            c_abi: false,
+            export: None,
             safe: false,
             params,
             ret,
@@ -510,6 +583,7 @@ impl Parser {
             derives: Vec::new(),
             copy,
             scoped,
+            repr_c: false,
             name,
             kind,
             span: kw.span.to(self.prev_span()),

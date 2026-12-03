@@ -39,6 +39,7 @@ pub(crate) fn check(
         g.enum_rules(eid);
     }
     g.check_scoped_fields();
+    g.check_repr_c();
     // Impl blocks, then every signature: calls may refer to functions
     // declared later.
     for file in modules.iter().map(|module| module.file).chain(derived.map(|(_, file)| file)) {
@@ -526,6 +527,7 @@ impl<'a> Globals<'a> {
             body,
             loops: 0,
             borrows_first,
+            export: f.export.as_ref().map(|e| e.name.clone()),
         };
         c.finish(&mut func);
         self.pop_env(mark);
@@ -682,6 +684,9 @@ impl FnChecker<'_, '_> {
     fn fn_body(&mut self, f: &ast::FnDecl, params: &[SigParam], ret: Ty) -> ir::Block {
         match &f.body {
             Some(b) => {
+                if f.c_abi {
+                    self.check_ffi_sig(f, params, ret);
+                }
                 self.unsafe_depth = u32::from(f.unsafe_);
                 let body = self.block_hint(b, Some(ret));
                 self.check_body_type(&body, b.span, &f.name.name);
@@ -712,5 +717,6 @@ fn template_stub(f: &ast::FnDecl, module: ModuleId) -> ir::Function {
         body: ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit },
         loops: 0,
         borrows_first: false,
+        export: None,
     }
 }

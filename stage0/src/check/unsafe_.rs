@@ -457,26 +457,22 @@ impl FnChecker<'_, '_> {
         })
     }
 
-    /// Foreign function signatures use FFI-safe types only (E0910).
+    /// Signatures of foreign functions and of functions defined with the C
+    /// ABI use FFI-safe types only (E0910).
     pub(super) fn check_ffi_sig(&mut self, decl: &ast::FnDecl, params: &[SigParam], ret: Ty) {
+        let what = if decl.c_abi { "an `extern \"C\"` function" } else { "a foreign function" };
         if !decl.generics.is_empty() {
-            self.err("E0910", decl.name.span, "a foreign function cannot be generic");
+            self.err("E0910", decl.name.span, format!("{what} cannot be generic"));
         }
-        let safe = |c: &Self, t: Ty| {
-            matches!(c.resolve(t), Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Ptr(_) | Ty::Error)
-        };
+        let safe = |c: &Self, t: Ty| c.g.ffi_safe(c.resolve(t));
         for (p, ap) in params.iter().zip(&decl.params) {
             if p.mode == ParamMode::Mut {
-                self.err(
-                    "E0910",
-                    ap.name.span,
-                    "parameters of foreign functions are passed by value, not `mut`",
-                );
+                self.err("E0910", ap.name.span, "parameters of C functions are passed by value, not `mut`");
             } else if !safe(self, p.ty) {
                 let msg = format!("`{}` is not FFI-safe", self.show(p.ty));
                 self.push(
                     Diagnostic::error("E0910", ap.ty.span(), msg).with_help(
-                        "foreign functions take integers, floats, `bool`, `char` and raw pointers",
+                        "C functions take integers, floats, `bool`, `char`, raw pointers and `extern \"C\" fn` pointers",
                     ),
                 );
             }
@@ -485,7 +481,7 @@ impl FnChecker<'_, '_> {
             let span = decl.ret.as_ref().map(|r| r.span()).unwrap_or(decl.sig_span);
             let msg = format!("`{}` is not FFI-safe", self.show(ret));
             self.push(Diagnostic::error("E0910", span, msg).with_help(
-                "foreign functions return integers, floats, `bool`, `char`, raw pointers or `()`",
+                "C functions return integers, floats, `bool`, `char`, raw pointers, `extern \"C\" fn` pointers or `()`",
             ));
         }
     }
@@ -510,4 +506,78 @@ fn unsafe_std_sig(path: &[&str]) -> Option<(In, Vec<P>, bool)> {
         ["std", "mem", "free"] => (In::MemFree, vec![P::Ptr], true),
         _ => return None,
     })
+}
+
+impl Globals<'_> {
+    /// Whether values of `t` cross the C ABI unchanged ([ffi.extern]).
+    pub(super) fn ffi_safe(&self, t: Ty) -> bool {
+        match t {
+            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Ptr(_) | Ty::Error => true,
+            Ty::Fn(f) => self.fn_types[f as usize].c_abi,
+            Ty::Struct(s) => self.structs[s as usize].decl.repr_c,
+            _ => false,
+        }
+    }
+
+    /// A `@repr(C)` struct is a C struct: not generic, at least one field
+    /// (C has no empty structs), and only FFI-safe fields (E0910).
+    pub(super) fn check_repr_c(&mut self) {
+        for sid in 0..self.structs.len() {
+            let decl = self.structs[sid].decl;
+            if !decl.repr_c {
+                continue;
+            }
+            let name = &decl.name;
+            if !decl.generics.is_empty() {
+                self.diags.push(Diagnostic::error(
+                    "E0910",
+                    name.span,
+                    "a `@repr(C)` struct cannot be generic",
+                ));
+                continue;
+            }
+            if self.structs[sid].fields.is_empty() {
+                let msg = "a `@repr(C)` struct needs at least one field: C has no empty structs";
+                self.diags.push(Diagnostic::error("E0910", name.span, msg));
+            }
+            for i in 0..self.structs[sid].fields.len() {
+                let (ty, span) = (self.structs[sid].fields[i].ty, self.structs[sid].fields[i].span);
+                if !self.ffi_safe(ty) {
+                    let msg = format!(
+                        "`{}` is not FFI-safe, so it cannot be a field of a `@repr(C)` struct",
+                        self.ty_name(ty)
+                    );
+                    self.diags.push(Diagnostic::error("E0910", span, msg));
+                }
+            }
+        }
+    }
+
+    /// An `extern "C" fn` type takes FFI-safe values by value and returns
+    /// one, or `()` (E0910).
+    pub(super) fn c_fn_type_ok(&mut self, f: &ir::FnTy, t: &ast::TypeExpr) -> bool {
+        let ast::TypeExpr::Fn(params, ret, _, span) = t else { unreachable!("not a function type") };
+        let mut ok = true;
+        for (&(mode, ty), (_, te)) in f.params.iter().zip(params) {
+            let msg = if mode != ParamMode::Borrow {
+                "`extern \"C\" fn` parameters are passed by value, not `mut` or `take`".to_string()
+            } else if !self.ffi_safe(ty) {
+                format!("`{}` is not FFI-safe", self.ty_name(ty))
+            } else {
+                continue;
+            };
+            self.diags.push(Diagnostic::error("E0910", te.span(), msg));
+            ok = false;
+        }
+        if !matches!(f.ret, Ty::Unit | Ty::Never) && !self.ffi_safe(f.ret) {
+            let at = ret.as_ref().map_or(*span, |r| r.span());
+            self.diags.push(Diagnostic::error(
+                "E0910",
+                at,
+                format!("`{}` is not FFI-safe", self.ty_name(f.ret)),
+            ));
+            ok = false;
+        }
+        ok
+    }
 }

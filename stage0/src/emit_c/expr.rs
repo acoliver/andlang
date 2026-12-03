@@ -478,6 +478,11 @@ impl<'a> FnEmitter<'a> {
                 let ptr = lv!(self.pointer(pl));
                 self.bind(e.ty, &ptr)
             }
+            ExprKind::FnRef(f) if matches!(e.ty, Ty::Fn(t) if self.prog.fn_types[t as usize].c_abi) => {
+                // A function defined with the C ABI is its own pointer.
+                let name = super::mangle(self.prog, &self.prog.fns[*f]);
+                self.bind(e.ty, &name)
+            }
             ExprKind::FnRef(f) => {
                 let thunk = format!("{}_thunk{}", prefix(self.prog), f);
                 {
@@ -493,7 +498,8 @@ impl<'a> FnEmitter<'a> {
                 let cv = v!(self.expr(c));
                 let Ty::Fn(f) = c.ty else { unreachable!("call of a non-function value") };
                 let ft = self.prog.fn_types[f as usize].clone();
-                let mut cargs = vec![format!("{}.env", cv)];
+                // A C function pointer takes no environment ([ffi.fnptr]).
+                let mut cargs = if ft.c_abi { Vec::new() } else { vec![format!("{}.env", cv)] };
                 let ret_ref = holds_ref(self.prog, ft.ret);
                 for (k, a) in args.iter().enumerate() {
                     let (mode, pty) = ft.params[k];
@@ -501,7 +507,11 @@ impl<'a> FnEmitter<'a> {
                         return Val::Never;
                     }
                 }
-                let call = format!("{}.code({})", cv, cargs.join(", "));
+                let call = if ft.c_abi {
+                    format!("{}({})", cv, cargs.join(", "))
+                } else {
+                    format!("{}.code({})", cv, cargs.join(", "))
+                };
                 let v = self.bind(e.ty, &call);
                 if ft.ret == Ty::Never {
                     self.line("for (;;) {}");

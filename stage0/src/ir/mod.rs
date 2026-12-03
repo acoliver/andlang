@@ -891,6 +891,8 @@ pub struct Function {
     pub loops: usize,
     /// Only the first argument can contribute to a returned borrow.
     pub borrows_first: bool,
+    /// The C symbol of a function exported with `@export` ([ffi.extern]).
+    pub export: Option<String>,
 }
 
 impl Function {
@@ -934,6 +936,9 @@ pub struct Program {
 pub struct FnTy {
     pub params: Vec<(ParamMode, Ty)>,
     pub ret: Ty,
+    /// An `extern "C" fn` pointer ([ffi.fnptr]): a bare C function pointer,
+    /// called with FFI-safe arguments by value, instead of a closure.
+    pub c_abi: bool,
 }
 
 #[cfg(test)]

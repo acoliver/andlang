@@ -1,0 +1,21 @@
+// spec: abi.layout
+// since: v0.07
+// expect-error: E0200 at 9:1
+// expect-error: E0200 at 12:1
+// expect-error: E0203 at 15:1
+// expect-error: E0203 at 18:7
+// no-other-diagnostics
+// Stage0 supports `@repr(C)` on structs only.
+@repr(transparent)
+struct Wrapper { x: i32 }
+
+@repr(C)
+enum Color { Red }
+
+@repr(C)
+fn f() {}
+
+@repr(Rust)
+struct S { x: i32 }
+
+fn main() {}

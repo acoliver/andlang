@@ -76,7 +76,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         self.scopes.pop();
         let (_, captures) = self.closures.borrow_mut().pop().unwrap();
         let end = self.locals.len();
-        let ty = self.g.intern_fn(ir::FnTy { params: pts, ret: rt });
+        let ty = self.g.intern_fn(ir::FnTy { params: pts, ret: rt, c_abi: false });
         ir::Expr {
             kind: ir::ExprKind::Closure { params: ids, body: Box::new(b), captures, locals: (start, end) },
             ty,
@@ -96,7 +96,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         let sig = self.g.sigs[i].clone();
         let params = sig.params.iter().map(|p| (p.mode, p.ty)).collect();
-        let ty = self.g.intern_fn(ir::FnTy { params, ret: sig.ret });
+        // A function defined with the C ABI is a bare C function pointer.
+        let c_abi = self.g.fns[i].decl.c_abi;
+        let ty = self.g.intern_fn(ir::FnTy { params, ret: sig.ret, c_abi });
         ir::Expr { kind: ir::ExprKind::FnRef(i), ty, loc }
     }
 

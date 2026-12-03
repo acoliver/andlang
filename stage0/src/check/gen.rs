@@ -406,7 +406,7 @@ impl<'a> Globals<'a> {
                 let ft = self.fn_types[f as usize].clone();
                 let params = ft.params.iter().map(|&(m, t)| (m, self.subst(t, map))).collect();
                 let ret = self.subst(ft.ret, map);
-                self.intern_fn(ir::FnTy { params, ret })
+                self.intern_fn(ir::FnTy { params, ret, c_abi: ft.c_abi })
             }
             Ty::Enum(e) => match self.enums[e as usize].generic.clone() {
                 Some((g @ (ir::Generic::Option | ir::Generic::Result), args)) => {

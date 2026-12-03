@@ -226,8 +226,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
 - To write the collections, part of v0.08's `unsafe` and FFI work was
   pulled forward: raw pointers, `unsafe` blocks and functions,
   `extern "C"` functions (foreign statics and C variadics are E0200), and
-  `std.ptr` and `std.mem`. `@repr(C)`, `@export` and `@link` remain in
-  v0.08.
+  `std.ptr` and `std.mem`. `@repr(C)`, `@export` and `@link` were left
+  to v0.08.
 - `Box.get` and `Box.get_mut` return borrows of the contents ([mem.box]).
   Stage0 requires a box place for these methods: bind an owned temporary
   to a local before calling `get`.
@@ -402,6 +402,15 @@ interfaces. In package mode, `import std.path` provides lexical `join`,
 `extension`, `file_stem`, and `parent`; `import std.fs` provides
 `read_to_string`, and `import std.io.{Error}` provides its error type, with
 `code()` and `Display`. `import std.env` provides `args` and `get` (D021).
+C interop: `@link("name")` on an `extern "C"` block links the library
+(`-lname`). A function defined as `extern "C" fn f(...) { ... }` uses the C
+ABI; naming it gives an `extern "C" fn(...)` pointer, which C code can call
+back (for example as a `qsort` comparator) and Andlang can call directly.
+`@export("symbol")` gives such a function C linkage under that symbol.
+`@repr(C)` structs have C layout and are FFI-safe when all their fields
+are. Closures and ordinary functions are not C function pointers. Nullable
+pointers (`extern "C" fn(...)?`), `@repr(C)` enums and `@repr(transparent)`
+are not yet supported.
 Other standard modules are not yet bundled. A standalone file
 (`andlang run file.and`) can import these standard modules too, but no
 modules of its own. The

@@ -1,0 +1,17 @@
+// spec: ffi.extern
+// since: v0.07
+// expect-error: E0203 at 9:1
+// expect-error: E0203 at 12:1
+// expect-error: E0203 at 15:12
+// no-other-diagnostics
+// `@export("symbol")` names a C identifier, and applies only to functions
+// defined with `extern "C"`, which need a body.
+@export("1bad")
+extern "C" fn bad_name() {}
+
+@export("plain")
+fn plain() {}
+
+extern "C" fn no_body(x: i32)
+
+fn main() {}

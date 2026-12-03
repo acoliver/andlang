@@ -26,7 +26,7 @@ pub(super) fn emit_types(p: &Program, out: &mut String) {
     all.extend((0..p.slices.len()).map(|s| Ty::Slice(s as u32)));
     all.extend((0..p.fn_types.len()).map(|f| Ty::Fn(f as u32)));
     all.retain(|&t| is_aggregate(p, t));
-    for &t in &all {
+    for &t in all.iter().filter(|&&t| !is_c_fn(p, t)) {
         let ct = c_type(p, t).unwrap();
         let _ = writeln!(out, "typedef struct {} {};", ct, ct);
     }
@@ -37,6 +37,10 @@ pub(super) fn emit_types(p: &Program, out: &mut String) {
     if !done.is_empty() {
         out.push('\n');
     }
+}
+
+fn is_c_fn(p: &Program, t: Ty) -> bool {
+    matches!(t, Ty::Fn(f) if p.fn_types[f as usize].c_abi)
 }
 
 /// The definition of aggregate `t`, after those of the types it holds by
@@ -50,6 +54,17 @@ fn type_def(p: &Program, t: Ty, done: &mut Vec<Ty>, out: &mut String) {
     match t {
         // A function value: code taking the environment first, and the
         // environment ([abi.closure]).
+        // A C function pointer ([ffi.fnptr]), after the pointer types it
+        // takes or returns.
+        Ty::Fn(f) if p.fn_types[f as usize].c_abi => {
+            let ft = &p.fn_types[f as usize];
+            for t in ft.params.iter().map(|&(_, t)| t).chain([ft.ret]) {
+                type_def(p, t, done, out);
+            }
+            let (ret, params) = fn_c_parts(p, ft, None);
+            let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
+            let _ = writeln!(out, "typedef {} (*{})({});", ret, ct, params);
+        }
         Ty::Fn(f) => {
             let (ret, params) = fn_c_parts(p, &p.fn_types[f as usize], None);
             let mut ps = vec!["void *".to_string()];
@@ -205,6 +220,8 @@ pub(super) fn main_error_write(err_ty: Ty, v: &str) -> String {
 pub(super) fn live_fns(p: &Program) -> Vec<bool> {
     let mut live = vec![false; p.fns.len()];
     let mut work = vec![p.main];
+    // Exported functions are called from C.
+    work.extend(p.fns.iter().enumerate().filter(|(_, f)| f.export.is_some()).map(|(i, _)| i));
     work.extend(p.structs.iter().filter_map(|s| s.drop_fn));
     work.extend(p.enums.iter().filter_map(|e| e.drop_fn));
     while let Some(i) = work.pop() {
@@ -428,6 +445,7 @@ fn emit_thunks(p: &Program, lifted: &mut Lifted) {
                 })
                 .collect(),
             ret: f.ret,
+            c_abi: false,
         };
         let names: Vec<String> = (0..ft.params.len()).map(|k| format!("a{}", k)).collect();
         let (ret, ps) = fn_c_parts(p, &ft, Some(&names));
@@ -483,7 +501,14 @@ fn emit_prototypes<'p>(
             }
             continue;
         }
-        let _ = writeln!(out, "{};", signature(p, f));
+        match &f.export {
+            Some(sym) => {
+                let _ = writeln!(out, "{} __asm__(AND_SYM(\"{}\"));", signature(p, f), sym);
+            }
+            None => {
+                let _ = writeln!(out, "{};", signature(p, f));
+            }
+        }
     }
 }
 

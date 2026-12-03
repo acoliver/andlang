@@ -82,7 +82,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let ft = self.g.fn_types[f as usize].clone();
                 let params = ft.params.iter().map(|&(m, t)| (m, self.final_ty(t))).collect();
                 let ret = self.final_ty(ft.ret);
-                return self.g.intern_fn(ir::FnTy { params, ret });
+                return self.g.intern_fn(ir::FnTy { params, ret, c_abi: ft.c_abi });
             }
             _ => {}
         }

@@ -28,7 +28,15 @@ impl Parser {
             TokenKind::Punct("(") => self.tuple_type(),
             TokenKind::Punct("[") => self.bracket_type(),
             TokenKind::Punct("*") => self.ptr_type(),
-            TokenKind::Kw(Kw::Fn) => self.fn_type(),
+            TokenKind::Kw(Kw::Fn) => self.fn_type(false),
+            TokenKind::Kw(Kw::Extern) if matches!(self.nth(1).kind, TokenKind::Str(_)) => {
+                self.bump();
+                self.abi()?;
+                if !self.tok().is_kw(Kw::Fn) {
+                    return self.unexpected("`fn` after `extern \"C\"`");
+                }
+                self.fn_type(true)
+            }
             TokenKind::Kw(Kw::Ref) | TokenKind::Kw(Kw::Mut)
                 if t.is_kw(Kw::Ref) || self.nth(1).is_kw(Kw::Ref) =>
             {
@@ -153,8 +161,8 @@ impl Parser {
         Ok(TypeExpr::Ptr(mutable, Box::new(inner), span))
     }
 
-    /// `fn(T, mut U, take V) -> R`.
-    fn fn_type(&mut self) -> PResult<TypeExpr> {
+    /// `fn(T, mut U, take V) -> R`; `c_abi` after `extern "C"`.
+    fn fn_type(&mut self, c_abi: bool) -> PResult<TypeExpr> {
         let kw = self.bump().span;
         self.expect_punct("(")?;
         let mut params = Vec::new();
@@ -176,7 +184,7 @@ impl Parser {
         let close = self.bump().span;
         let ret = if self.eat_punct("->") { Some(Box::new(self.type_expr()?)) } else { None };
         let end = ret.as_ref().map(|r| r.span()).unwrap_or(close);
-        Ok(TypeExpr::Fn(params, ret, kw.to(end)))
+        Ok(TypeExpr::Fn(params, ret, c_abi, kw.to(end)))
     }
 
     /// `ref T`, `mut ref T` and `ref(static) T`; `ref T?` is `(ref T)?`.

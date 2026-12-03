@@ -1,0 +1,33 @@
+// spec: abi.layout, ffi.extern, ffi.fnptr, unsafe.ptr
+// since: v0.07
+// stdout: 3 2\n2 3 1\n-2 1\n
+// `@repr(C)` structs have C layout: libc returns one by value, and qsort
+// sorts an array of them with an Andlang comparator.
+@repr(C)
+copy struct DivT { quot: i32, rem: i32 }
+
+@repr(C)
+copy struct Pair { key: i32, weight: f64 }
+
+extern "C" {
+    @safe fn div(numer: i32, denom: i32) -> DivT
+    fn qsort(base: *mut u8, count: usize, size: usize, compare: extern "C" fn(*u8, *u8) -> i32)
+}
+
+extern "C" fn by_weight(a: *u8, b: *u8) -> i32 {
+    const x = unsafe { std.ptr.read(a as *Pair) }
+    const y = unsafe { std.ptr.read(b as *Pair) }
+    if x.weight < y.weight { -1 } else if x.weight > y.weight { 1 } else { 0 }
+}
+
+extern "C" fn swap(p: Pair) -> Pair { Pair { key: -p.key, weight: p.weight * 2.0 } }
+
+fn main() {
+    const d = div(17, 5)
+    println("{d.quot} {d.rem}")
+    var ps: [Pair; 3] = [Pair { key: 1, weight: 2.5 }, Pair { key: 2, weight: 0.5 }, Pair { key: 3, weight: 1.5 }]
+    unsafe { qsort(std.ptr.addr_of_mut(mut ps) as *mut u8, ps.len(), std.mem.size_of[Pair](), by_weight) }
+    println("{ps[0].key} {ps[1].key} {ps[2].key}")
+    const s = swap(ps[0])
+    println("{s.key} {s.weight}")
+}

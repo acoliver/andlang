@@ -34,6 +34,10 @@ struct Attrs {
     lang: Option<Ident>,
     /// `@link("name")`, with the span of the whole attribute.
     link: Option<(Ident, Span)>,
+    /// `@export("name")`.
+    export: Option<Ident>,
+    /// The span of `@repr(C)`.
+    repr_c: Option<Span>,
 }
 
 struct Parser {

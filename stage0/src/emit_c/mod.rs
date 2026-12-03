@@ -850,6 +850,10 @@ pub(super) fn signature(p: &Program, f: &Function) -> String {
         }
     }
     let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
+    if f.export.is_some() {
+        // Exported with C linkage under its `@export` symbol ([ffi.extern]).
+        return format!("{} {}({})", ret, mangle(p, f), params);
+    }
     // Unused functions and methods are normal (a type's API is rarely used
     // in full by one program); C should not warn about them.
     format!("static AND_UNUSED {} {}({})", ret, mangle(p, f), params)

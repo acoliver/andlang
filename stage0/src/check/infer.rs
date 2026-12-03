@@ -139,7 +139,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             (Ty::Fn(x), Ty::Fn(y)) => {
                 let (fx, fy) = (self.g.fn_types[x as usize].clone(), self.g.fn_types[y as usize].clone());
-                fx.params.len() == fy.params.len()
+                // A C function pointer is not a closure ([ffi.fnptr]).
+                fx.c_abi == fy.c_abi
+                    && fx.params.len() == fy.params.len()
                     && fx.params.iter().zip(&fy.params).all(|(a, b)| a.0 == b.0 && self.unify(a.1, b.1))
                     && self.unify(fx.ret, fy.ret)
             }

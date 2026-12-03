@@ -160,9 +160,10 @@ pub fn fn_ty_name(f: &FnTy, show: &dyn Fn(Ty) -> String) -> String {
             ParamMode::Take => format!("take {}", show(*t)),
         })
         .collect();
+    let abi = if f.c_abi { "extern \"C\" " } else { "" };
     match f.ret {
-        Ty::Unit => format!("fn({})", ps.join(", ")),
-        r => format!("fn({}) -> {}", ps.join(", "), show(r)),
+        Ty::Unit => format!("{abi}fn({})", ps.join(", ")),
+        r => format!("{abi}fn({}) -> {}", ps.join(", "), show(r)),
     }
 }
 

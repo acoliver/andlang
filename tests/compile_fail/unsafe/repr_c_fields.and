@@ -1,0 +1,24 @@
+// spec: abi.layout, ffi.extern
+// since: v0.07
+// expect-error: E0910 at 11:14
+// expect-error: E0910 at 14:8
+// expect-error: E0910 at 17:8
+// expect-error: E0910 at 20:26
+// no-other-diagnostics
+// A `@repr(C)` struct is a C struct: not generic, not empty, and with only
+// FFI-safe fields (E0910).
+@repr(C)
+struct Bad { s: String, v: i32 }
+
+@repr(C)
+struct Empty {}
+
+@repr(C)
+struct Generic[T] { t: T }
+
+@repr(C)
+struct Nested { ok: i32, inner: Plain }
+
+struct Plain { x: i32 }
+
+fn main() {}

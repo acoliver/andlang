@@ -126,6 +126,8 @@ pub struct StructDecl {
     pub copy: bool,
     /// `scoped struct`: may hold borrows ([own.scoped]).
     pub scoped: bool,
+    /// `@repr(C)`: C layout, so the struct can cross the C ABI ([abi.layout]).
+    pub repr_c: bool,
     pub name: Ident,
     pub kind: StructKind,
     pub span: Span,
@@ -289,8 +291,9 @@ pub enum TypeExpr {
     Ref(bool, Box<TypeExpr>, Span),
     /// `ref(static) T` ([own.ref.where]).
     StaticRef(Box<TypeExpr>, Span),
-    /// `fn(A, mut B) -> R` ([types.fn]).
-    Fn(Vec<(ParamMode, TypeExpr)>, Option<Box<TypeExpr>>, Span),
+    /// `fn(A, mut B) -> R` ([types.fn]), or with `true`, the C function
+    /// pointer `extern "C" fn(A) -> R` ([ffi.fnptr]).
+    Fn(Vec<(ParamMode, TypeExpr)>, Option<Box<TypeExpr>>, bool, Span),
     /// `*T` / `*mut T` ([types.ptr]).
     Ptr(bool, Box<TypeExpr>, Span),
     /// `Item = T` in the arguments of a bound (`Iterator[Item = T]`).
@@ -319,7 +322,7 @@ impl TypeExpr {
             | TypeExpr::Slice(_, s)
             | TypeExpr::Ref(_, _, s)
             | TypeExpr::StaticRef(_, s)
-            | TypeExpr::Fn(_, _, s)
+            | TypeExpr::Fn(_, _, _, s)
             | TypeExpr::Ptr(_, _, s)
             | TypeExpr::Assoc(_, _, s) => *s,
         }
@@ -342,6 +345,11 @@ pub struct FnDecl {
     pub extern_c: bool,
     /// The library named by `@link` on the foreign function's `extern` block.
     pub link: Option<Ident>,
+    /// Defined with the C calling convention: `extern "C" fn f() { ... }`
+    /// ([ffi.extern]). Its value is an `extern "C" fn` pointer.
+    pub c_abi: bool,
+    /// The C symbol from `@export("name")`, for a `c_abi` function.
+    pub export: Option<Ident>,
     pub safe: bool,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,

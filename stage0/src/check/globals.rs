@@ -554,13 +554,17 @@ impl<'a> Globals<'a> {
                 }
                 self.intern_ref(t, *mutable)
             }
-            ast::TypeExpr::Fn(params, ret, _) => {
+            ast::TypeExpr::Fn(params, ret, c_abi, _) => {
                 let params = params.iter().map(|(m, t)| (*m, self.resolve_type(t, self_ty))).collect();
                 let ret = match ret {
                     Some(r) => self.resolve_type(r, self_ty),
                     None => Ty::Unit,
                 };
-                self.intern_fn(ir::FnTy { params, ret })
+                let f = ir::FnTy { params, ret, c_abi: *c_abi };
+                if *c_abi && !self.c_fn_type_ok(&f, t) {
+                    return Ty::Error;
+                }
+                self.intern_fn(f)
             }
             ast::TypeExpr::Ptr(mutable, inner, _) => {
                 let t = self.resolve_type(inner, self_ty);

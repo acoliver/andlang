@@ -1,0 +1,23 @@
+// spec: ffi.extern, ffi.fnptr
+// since: v0.07
+// expect-error: E0910 at 14:28
+// expect-error: E0910 at 15:26
+// expect-error: E0910 at 16:33
+// expect-error: E0910 at 16:38
+// expect-error: E0910 at 16:49
+// expect-error: E0910 at 17:15
+// expect-error: E0401 at 21:42
+// expect-error: E0401 at 22:42
+// no-other-diagnostics
+// C functions and `extern "C" fn` pointers take FFI-safe values by value
+// (E0910). Closures and ordinary functions are not C function pointers.
+extern "C" fn takes_str(s: str) -> i32 { 0 }
+extern "C" fn by_mut(mut x: i32) {}
+fn pointer(f: extern "C" fn(mut i32, String) -> String) {}
+extern "C" fn generic[T](x: i32) {}
+fn plain(x: i32) -> i32 { x }
+
+fn main() {
+    const f: extern "C" fn(i32) -> i32 = x => x
+    const g: extern "C" fn(i32) -> i32 = plain
+}
