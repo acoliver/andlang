@@ -1,9 +1,11 @@
-//! Same-package module sources and the graph of imports reachable from an entry.
+//! Package manifests, path dependencies, and same-package module imports.
 
+mod deps;
 mod graph;
 mod manifest;
 
 use crate::source::SourceFile;
+pub use deps::{DependencyError, DependencyGraph, PackageNode};
 pub use graph::{Module, ModuleGraph, ModuleImport};
 pub use manifest::{parse_manifest, Manifest, ManifestError, PackageKind, PackageMetadata, PathDependency};
 

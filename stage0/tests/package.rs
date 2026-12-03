@@ -594,3 +594,22 @@ fn cli_runs_public_helper_and_reports_private_import_at_use_site() {
     assert!(String::from_utf8_lossy(&failure.stderr).contains("src/main.and:1:22: error[E0306]"));
     assert!(failure.stdout.is_empty());
 }
+
+#[test]
+fn cli_detects_dependency_cycle_before_compilation() {
+    let fixture = Fixture::new();
+    let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n";
+    fixture.write("andlang.toml", format!("{manifest}[dependencies]\nhelper = {{ path = \"helper\" }}\n"));
+    fixture.write("helper/andlang.toml", format!("{manifest}[dependencies]\nparent = {{ path = \"..\" }}\n"));
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .arg("check")
+        .arg(&fixture.0)
+        .arg("--format=json")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(!result.status.success());
+    assert!(stderr.contains("\"code\":\"E0304\""), "{stderr}");
+    assert!(stderr.contains("cyclic package dependency"));
+    assert!(result.stdout.is_empty());
+}

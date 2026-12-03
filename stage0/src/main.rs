@@ -2,7 +2,7 @@
 
 use stage0::diag::{self, Format};
 use stage0::driver::{self, CompileMode, LoadError, Profile, Timings};
-use stage0::package::{parse_manifest, ModuleGraph, PackageKind, PackageSources};
+use stage0::package::{DependencyError, DependencyGraph, ModuleGraph, PackageKind, PackageSources};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -142,19 +142,15 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
 
 fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> ExitCode {
     let root = Path::new(&opts.file);
-    let path = root.join("andlang.toml");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) => return opts.driver_error("E0003", &e.to_string(), &path.to_string_lossy()),
+    let dependencies = match timings.measure("load-manifests", || DependencyGraph::load(root)) {
+        Ok(graph) => graph,
+        Err(error) => return report_dependency_error(opts, &error),
     };
-    let manifest = match parse_manifest(&text) {
-        Ok(manifest) => manifest,
-        Err(e) => return opts.driver_error("E0203", &e.to_string(), &path.to_string_lossy()),
-    };
+    let manifest = &dependencies.get(dependencies.root()).expect("loaded root").manifest;
     if !manifest.dependencies.is_empty() {
         return opts.driver_error("E0200", "path dependency compilation is not yet supported", &opts.file);
     }
-    if manifest.package.kind.is_some_and(|kinds| !kinds.contains(&PackageKind::Binary)) {
+    if manifest.package.kind.as_ref().is_some_and(|kinds| !kinds.contains(&PackageKind::Binary)) {
         return opts.driver_error("E0200", "only executable packages are currently supported", &opts.file);
     }
     let graph = timings.measure("load-package", || {
@@ -170,6 +166,24 @@ fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> 
         return ExitCode::from(1);
     }
     finish(opts, compiled.c_source, &root.join("src/main.and").to_string_lossy(), timings)
+}
+
+fn report_dependency_error(opts: &Options, error: &DependencyError) -> ExitCode {
+    match error {
+        DependencyError::Manifest { path, error } => {
+            opts.driver_error("E0203", &error.to_string(), &path.to_string_lossy())
+        }
+        DependencyError::Io { path, error } => {
+            opts.driver_error("E0003", &error.to_string(), &path.to_string_lossy())
+        }
+        DependencyError::NotFile(path) => {
+            opts.driver_error("E0003", "manifest is not a regular file", &path.to_string_lossy())
+        }
+        DependencyError::Cycle { chain } => {
+            let paths = chain.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" -> ");
+            opts.driver_error("E0304", &format!("cyclic package dependency: {paths}"), &opts.file)
+        }
+    }
 }
 
 fn finish(opts: &Options, c_source: Option<String>, source: &str, timings: &mut Timings) -> ExitCode {
