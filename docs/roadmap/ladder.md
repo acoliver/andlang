@@ -358,21 +358,29 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
 `--contracts=all|safety|none`.
 
 **Exit criteria:**
-- Conformance: `mod.*`, `pkg.manifest` (core), `items.vis`, `unsafe.*`,
+- ✓ Conformance: `mod.*`, `pkg.manifest` (core), `items.vis`, `unsafe.*`,
   `ffi.extern`, `ffi.fnptr`, `ffi.cstr`, `abi.layout` (`@repr(C)`),
   `ct.cfg`, `contract.*` (core).
-- Programs: `wc` (reads files from argv), `grep_lite`, `brainfuck`
+- ✓ Programs: `wc` (reads files from argv), `grep_lite`, `brainfuck`
   (interpreter; bench), `json_parse` (parse a file into the v0.07 value
   tree; bench), `call_c` (calls libm and qsort with a callback), a
-  three-module package with a path dependency.
-- Interop smoke test: export a function with `@export`, call it from a C
-  program.
+  three-module package with a path dependency (`multi_module`).
+- ✓ Interop smoke test: export a function with `@export`, call it from a C
+  program (`stage0/tests/package/ffi.rs`).
 - ✓ Contracts: `binary_search` and `bank_account` gain contracts; compile-fail
   tests for E1101–E1106; a test that a violated precondition and a violated
   postcondition each panic with the right message; std's `unsafe fn`s all
   carry `requires(safety)` or `@safety_doc_only`. (`tests/*/contract/`. E1102
   applies only to `std`, which has no `pub unsafe fn`, so it is covered by
   its user-code form W1102.)
+
+**Status: done** (stage0). 1,333 conformance tests including the 36
+maturity programs, all passing, also under AddressSanitizer and
+UndefinedBehaviorSanitizer, and with debug builds checking that every
+allocation is freed; the generated C compiles cleanly under strict warning
+flags apart from unused-code warnings, and cross-compiles for Linux (x86_64
+glibc, aarch64 musl). Results in
+[`../evals/results/v0.08.md`](../evals/results/v0.08.md).
 
 **Stage0 status:** `andlang run <package-dir>` reads `andlang.toml` and
 executes `src/main.and`. It supports whole-module imports and selective

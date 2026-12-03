@@ -11,12 +11,14 @@ Asgard: the refuge that survives Ragnarök.
 > Status: pre-alpha, local development. The first public release will be
 > 0.9. This repository contains the language specification, design
 > documents, roadmap and evaluation plans, and stage0, the bootstrap
-> compiler, at milestone v0.07 (integers, floats, loops, functions, structs,
+> compiler, at milestone v0.08 (integers, floats, loops, functions, structs,
 > methods, tuples, enums, pattern matching, `Option` and `Result`, arrays,
 > slices, `str`, `String`, `char`, format specs, `Box`, `Drop`, `defer`,
 > borrows, generics, traits with associated types, derives, closures, the
-> iteration protocol, an `unsafe`/`extern "C"` subset, and `List`, `Map`,
-> `Set` and `Arena` written in Andlang).
+> iteration protocol, `List`, `Map`, `Set` and `Arena` written in Andlang;
+> modules, packages with path dependencies, `@cfg`, C interop with `unsafe`,
+> raw pointers, `extern "C"`, `@export`, `@link` and C strings, the `fs`,
+> `env`, `path`, `io` and `process` standard modules, and contracts).
 
 ```sh
 cargo build
