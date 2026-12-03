@@ -13,7 +13,7 @@ use std::process::{Command, Output, Stdio};
 /// The milestone in progress. Its fixtures run too: a fixture is committed
 /// with the feature it tests, so one that is "not yet due" would only go
 /// unchecked. Later milestones' fixtures are skipped.
-const MILESTONE: &str = "v0.08";
+const MILESTONE: &str = "v0.09";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()

@@ -1,0 +1,7 @@
+// spec: lex.comment
+// since: v0.09
+// expect-error: E0103 at 6:1
+// no-other-diagnostics
+// A block comment that is never closed is an error at its start.
+/* nested /* closed */ but the outer one is not
+fn main() {}
