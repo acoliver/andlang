@@ -1,0 +1,11 @@
+// spec: items.test
+// since: v0.08
+// expect-error: E0203 at 7:1
+// expect-error: E0203 at 9:7
+// no-other-diagnostics
+// `@test` applies only to functions, and its only option is `should_panic`.
+@test
+struct S {}
+@test(often)
+fn f() {}
+fn main() {}

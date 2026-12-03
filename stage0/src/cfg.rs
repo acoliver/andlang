@@ -20,7 +20,7 @@ pub struct Config {
     pub target_family: &'static str,
     /// True in debug builds (not `--release`).
     pub debug_assertions: bool,
-    /// True when compiling tests (`andlang test`, not yet in stage0).
+    /// True when compiling tests (`andlang test`, [items.test]).
     pub test: bool,
 }
 

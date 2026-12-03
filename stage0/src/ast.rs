@@ -80,6 +80,15 @@ pub enum ItemKind {
     Alias(AliasDecl),
 }
 
+/// What a `@test` function is expected to do ([items.test]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestKind {
+    /// Return normally (or `Ok`).
+    Pass,
+    /// `@test(should_panic)`: panic.
+    ShouldPanic,
+}
+
 /// `type Name[T] = Type` ([items.alias]): another name for a type.
 #[derive(Debug, Clone)]
 pub struct AliasDecl {
@@ -373,6 +382,8 @@ pub struct FnDecl {
     pub pure_: bool,
     /// `@unchecked`: integer arithmetic in the body wraps ([attr.unchecked]).
     pub unchecked: bool,
+    /// `@test` or `@test(should_panic)` ([items.test]).
+    pub test: Option<TestKind>,
     /// `@safety_doc_only("reason")`: the safety condition of this `unsafe fn`
     /// is documented, not written as a contract ([contract.safety]).
     pub safety_doc_only: Option<Ident>,

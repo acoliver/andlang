@@ -1,5 +1,7 @@
 //! `andlang` command-line interface (stage0).
 
+mod test_runner;
+
 use stage0::diag::{self, Format};
 use stage0::driver::{self, CompileMode, Contracts, LoadError, Profile, Timings};
 use stage0::package::{DependencyError, DependencyGraph, ModuleGraph, PackageKind};
@@ -14,6 +16,7 @@ Usage:
   andlang build <file.and> [-o <out>]       compile to an executable
   andlang check <file.and> [--syntax-only]  check without generating code
   andlang emit-c <file.and> [-o <out.c>]    write the generated C
+  andlang test <file.and> [<filter>]        run the `@test` functions whose names contain <filter>
 
 A package directory containing andlang.toml and src/main.and may replace <file.and>.
 
@@ -89,7 +92,7 @@ fn parse_args() -> Result<Options, String> {
         }
     }
     let command = command.ok_or("no command given")?;
-    if !matches!(command.as_str(), "run" | "build" | "check" | "emit-c") {
+    if !matches!(command.as_str(), "run" | "build" | "check" | "emit-c" | "test") {
         return Err(format!("unknown command `{}`", command));
     }
     let file = file.ok_or("no source file given")?;
@@ -127,7 +130,9 @@ impl Options {
     /// The `@cfg` facts: the host target, and `debug_assertions` unless
     /// `--release` ([ct.cfg]).
     fn cfg(&self) -> stage0::cfg::Config {
-        stage0::cfg::Config::host(!self.release)
+        let mut config = stage0::cfg::Config::host(!self.release);
+        config.test = self.command == "test";
+        config
     }
 }
 
@@ -236,6 +241,12 @@ fn finish(
         Ok(p) => p,
         Err(msg) => return opts.driver_error("E0002", &msg, &opts.file),
     };
+
+    if opts.command == "test" {
+        let filter = opts.run_args.first().map_or("", String::as_str);
+        return test_runner::run(&exe, filter)
+            .unwrap_or_else(|msg| opts.driver_error("E0002", &msg, &exe.to_string_lossy()));
+    }
 
     if opts.command == "build" {
         let out = opts.out.clone().unwrap_or_else(|| driver::unit_name(source));

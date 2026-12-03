@@ -1,0 +1,26 @@
+// spec: items.test
+// since: v0.08
+// command: test
+// args: square
+// stdout: running 2 tests\ntest square_of_three ... ok\ntest square_of_negative ... ok\n\ntest result: ok. 2 passed; 0 failed; 1 filtered out\n
+// An argument after `--` selects the tests whose names contain it.
+fn square(x: i64) -> i64 { x * x }
+
+fn main() {
+    println("{square(4)}")
+}
+
+@test
+fn square_of_three() {
+    assert_eq(square(3), 9)
+}
+
+@test
+fn square_of_negative() {
+    assert_eq(square(-5), 25)
+}
+
+@test
+fn unrelated() {
+    assert(false)
+}

@@ -13,6 +13,7 @@ use crate::source::Span;
 
 /// Err means a diagnostic was already reported and the caller should
 /// recover by skipping.
+mod attrs;
 mod cfg;
 mod contracts;
 mod expr;
@@ -46,6 +47,8 @@ struct Attrs {
     cfg: Vec<CfgPred>,
     /// The span of `@unchecked`.
     unchecked: Option<Span>,
+    /// `@test` or `@test(should_panic)`, with the attribute's span.
+    test: Option<(TestKind, Span)>,
 }
 
 struct Parser {

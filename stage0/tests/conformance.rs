@@ -59,6 +59,9 @@ struct Headers {
     args: Vec<String>,
     /// Bytes for the program's standard input (empty if not given).
     stdin: Vec<u8>,
+    /// `// command: test` runs the fixture with `andlang test` instead of
+    /// `run` (or `check`, for diagnostics) ([items.test]).
+    test_command: bool,
     expect_errors: Vec<String>,
     expect_warnings: Vec<String>,
     no_other: bool,
@@ -124,6 +127,8 @@ fn headers(path: &Path) -> Result<Headers, String> {
             "exit" => h.exit = value.trim().parse().map_err(|_| format!("bad exit: {}", value))?,
             "args" => h.args = value.split_whitespace().map(String::from).collect(),
             "stdin" => h.stdin = unescape(value),
+            "command" if value.trim() == "test" => h.test_command = true,
+            "command" => return Err(format!("unknown command `{}`: only `test` can be given", value.trim())),
             "stdin-file" => {
                 let p = path.parent().unwrap().join(value.trim());
                 h.stdin = std::fs::read(&p).map_err(|e| format!("{}: {}", p.display(), e))?;
@@ -155,7 +160,7 @@ fn applies(h: &Headers) -> bool {
 
 fn check_run(path: &Path, h: &Headers) -> Result<(), String> {
     let mut child = andlang()
-        .args(["run", "--error-format=short", &rel(path), "--"])
+        .args([if h.test_command { "test" } else { "run" }, "--error-format=short", &rel(path), "--"])
         .env_remove("ANDLANG_BACKTRACE")
         .args(&h.args)
         .stdin(Stdio::piped())
@@ -219,8 +224,9 @@ fn diagnostics(stderr: &str) -> Vec<String> {
 /// `compile_fail` tests must be rejected (exit 1); `check` tests must be
 /// accepted (exit 0). Both compare the listed diagnostics.
 fn check_diagnostics(path: &Path, h: &Headers, expect_exit: i32) -> Result<(), String> {
+    let command = if h.test_command { "test" } else { "check" };
     let out =
-        andlang().args(["check", "--error-format=short", &rel(path)]).output().map_err(|e| e.to_string())?;
+        andlang().args([command, "--error-format=short", &rel(path)]).output().map_err(|e| e.to_string())?;
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let got = diagnostics(&stderr);
     let mut problems = Vec::new();

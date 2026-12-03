@@ -1,0 +1,13 @@
+// spec: items.test, ct.cfg
+// since: v0.08
+// stdout: tests are not compiled by `run`\n
+// `@test` functions are compiled only by `andlang test`.
+fn main() {
+    println("tests are not compiled by `run`")
+}
+
+// Removed before checking, so it may even name things that do not exist.
+@test
+fn not_compiled() {
+    no_such_function()
+}

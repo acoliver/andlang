@@ -47,6 +47,11 @@ they are designed as carefully as the language.
 
 ### Stage0 check and JSON diagnostics
 
+`andlang test FILE [-- FILTER]` prints `running N tests`, one
+`test NAME ... ok` or `... FAILED` line per selected test, the output of
+each failed test, and `test result: ok. P passed; F failed; S filtered out`.
+It exits 0 if every selected test passed and 1 otherwise.
+
 `andlang check FILE` runs the same front end as `emit-c`, including flow
 and borrow checks, but does not emit C, invoke `CC`, or touch the build cache.
 `--syntax-only` stops after lexing and parsing the user file. `check` writes

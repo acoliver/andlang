@@ -1,0 +1,22 @@
+// spec: items.test
+// since: v0.08
+// command: test
+// expect-error: E0921 at 12:4
+// expect-error: E0921 at 15:4
+// expect-error: E0921 at 18:4
+// no-other-diagnostics
+// A test takes no parameters, is not generic, and returns `()` or
+// `Result[(), E]`.
+
+@test
+fn takes(x: i32) {}
+
+@test
+fn generic[T]() {}
+
+@test
+fn returns_value() -> i32 { 1 }
+
+@test
+
+fn main() {}

@@ -1,0 +1,13 @@
+// spec: items.test, err.result
+// since: v0.08
+// command: test
+// expect-error: E0703 at 11:4
+// no-other-diagnostics
+// A failing test prints its `Err`, so the error type must be `Display`; the
+// error is reported at the test.
+struct Problem { code: i32 }
+
+@test
+fn not_display() -> Result[(), Problem] { Ok(()) }
+
+fn main() {}

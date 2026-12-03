@@ -4,7 +4,7 @@
 use crate::cfg::Config;
 use crate::diag::{Diagnostic, Diagnostics, Format};
 use crate::source::{ModuleId, PackageId, SourceFile, SourceId, SourceMap, Span};
-use crate::{ast, check, derive, emit_c, flow, ir, lexer, parser};
+use crate::{ast, check, derive, emit_c, flow, ir, lexer, parser, testgen};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -198,10 +198,28 @@ fn check_modules(
     config: Config,
     timings: &mut Timings,
 ) -> (Option<ir::Program>, Diagnostics) {
+    // `andlang test`: the entry module's `main` is replaced by the harness.
+    let (test_entry, mut diags) = match config.test {
+        true => (Some(testgen::without_main(modules[0].file)), test_diagnostics(modules)),
+        false => (None, Diagnostics::default()),
+    };
+    let test_modules: Vec<check::ModuleInput<'_>>;
+    let modules = match &test_entry {
+        Some(file) => {
+            test_modules = std::iter::once(check::ModuleInput { file, ..modules[0] })
+                .chain(modules[1..].iter().copied())
+                .collect();
+            &test_modules[..]
+        }
+        None => modules,
+    };
     let (derived, generated, prelude) = timings.measure("expand", || {
         let entry = sources.get(modules[0].source);
-        let (text, generated) = derive::generate(modules[0].file, &entry.text);
-        let derived = (!generated.is_empty()).then(|| parse_internal(sources, file_name, text));
+        let (mut text, mut generated) = derive::generate(modules[0].file, &entry.text);
+        if config.test {
+            testgen::harness(&testgen::collect(modules[0].file).0, &mut text, &mut generated);
+        }
+        let derived = (!text.is_empty()).then(|| parse_internal(sources, file_name, text));
         let prelude: Vec<_> = STD_SOURCES
             .iter()
             .map(|&(path, text)| {
@@ -213,8 +231,12 @@ fn check_modules(
         (derived, generated, prelude)
     });
     let ast = derived.as_ref().map(|(id, ast)| (*id, ast));
-    let (program, mut diags) =
+    if diags.has_errors() {
+        return (None, diags);
+    }
+    let (program, cdiags) =
         timings.measure("check", || check::check(modules, ast, &prelude, sources, package, file_name));
+    diags.extend(cdiags);
     let program =
         program.and_then(|mut p| check_ownership(&mut p, sources, &mut diags, timings).then_some(p));
     if let Some((id, _)) = derived {
@@ -272,6 +294,23 @@ fn emit_if_requested(
 /// Diagnostics inside generated derive code are reported at the `@derive`
 /// attribute. If the checker already explained why the trait cannot be
 /// derived (E0715), the consequences inside the generated code are dropped.
+/// E0921 for the entry module's malformed tests, and E0200 for tests in
+/// other modules, which stage0 does not run.
+fn test_diagnostics(modules: &[check::ModuleInput<'_>]) -> Diagnostics {
+    let mut diags = testgen::collect(modules[0].file).1;
+    for module in &modules[1..] {
+        for item in &module.file.items {
+            if let ast::ItemKind::Fn(f) = &item.kind {
+                if f.test.is_some() {
+                    let msg = "stage0 runs only the `@test` functions of the entry module";
+                    diags.push(Diagnostic::error("E0200", f.name.span, msg));
+                }
+            }
+        }
+    }
+    diags
+}
+
 fn remap_derived(diags: &mut Diagnostics, derived: &[derive::Derived], source: SourceId) {
     let explained: Vec<Span> = diags.items.iter().filter(|d| d.code == "E0715").map(|d| d.span).collect();
     let mut out = Vec::new();
@@ -283,7 +322,7 @@ fn remap_derived(diags: &mut Diagnostics, derived: &[derive::Derived], source: S
             if explained.contains(&g.attr) {
                 continue;
             }
-            d.message = format!("in the derived `{}` impl: {}", g.trait_name, d.message);
+            d.message = format!("in {}: {}", g.context, d.message);
             d.span = g.attr;
         }
         let remap = |span: Span| generated(span).map_or(span, |g| g.attr);

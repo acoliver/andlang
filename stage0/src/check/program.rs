@@ -3,6 +3,7 @@
 use super::*;
 
 /// One user module, with its original AST and file-local import bindings.
+#[derive(Clone, Copy)]
 pub(crate) struct ModuleInput<'a> {
     pub id: &'a ModuleId,
     pub source: SourceId,
@@ -412,7 +413,7 @@ impl<'a> Globals<'a> {
     fn find_main(&mut self) -> Option<usize> {
         match self.items.get("main") {
             Some(&Item::Fn(i))
-                if self.fns[i].decl.name.span.source == SourceId(0)
+                if self.source_views[&self.fns[i].decl.name.span.source] == 0
                     && self.fns[i].decl.name.name == "main" =>
             {
                 let m = self.fns[i].decl;

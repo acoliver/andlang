@@ -13,13 +13,14 @@ use std::fmt::Write as _;
 /// The traits stage0 derives.
 pub const DERIVABLE: &[&str] = &["PartialEq", "Eq", "PartialOrd", "Ord", "Clone", "Default", "Debug", "Hash"];
 
-/// One generated impl: its text range in the generated source, and the
-/// derived trait's name in the attribute.
+/// Generated code: its text range in the generated source, the span it is
+/// reported at (a `@derive` attribute, or a test), and what it is, for
+/// messages ("the derived `Clone` impl").
 pub struct Derived {
     pub start: usize,
     pub end: usize,
     pub attr: Span,
-    pub trait_name: String,
+    pub context: String,
 }
 
 struct Field {
@@ -96,7 +97,8 @@ pub fn generate(file: &ast::File, text: &str) -> (String, Vec<Derived>) {
                 _ => unreachable!(),
             };
             let _ = writeln!(out, "{} {{\n{}}}", header, body);
-            derived.push(Derived { start, end: out.len(), attr: d.span, trait_name: d.name.clone() });
+            let context = format!("the derived `{}` impl", d.name);
+            derived.push(Derived { start, end: out.len(), attr: d.span, context });
         }
     }
     (out, derived)

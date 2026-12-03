@@ -53,6 +53,7 @@ impl Parser {
                 unsafe_: false,
                 pure_: true,
                 unchecked: false,
+                test: None,
                 safety_doc_only: None,
                 extern_c: false,
                 link: None,

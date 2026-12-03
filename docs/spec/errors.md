@@ -88,6 +88,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0901 | Unsafe operation outside `unsafe` | [unsafe.ops] |
 | E0910 | Non-FFI-safe type in `extern` signature | [ffi.extern] |
 | E0920 | Unknown attribute | [attr] |
+| E0921 | `@test` function with parameters, generics, or a result other than `()` or `Result[(), E]` | [items.test] |
 | E0930 | SIMD lane index or swizzle out of range | [simd.ops] |
 | E0931 | Call to a `@target_feature` function without matching features outside `unsafe` | [simd.target] |
 | E0940 | Struct cannot satisfy its `@gpu_layout` rules without explicit padding | [hw.layout] |

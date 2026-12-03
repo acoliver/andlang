@@ -518,3 +518,11 @@ while a live `mut ref` binding borrows it is E0602.
 makes integer `+ - *`, negation and shifts wrap, with shift counts masked;
 division, remainder and indexing are still checked, and so are the
 function's contracts. It is the only attribute stage0 accepts on methods.
+
+`andlang test FILE [-- FILTER]` compiles with `cfg(test)`, replaces the
+entry module's `main` with a generated harness, and runs each `@test`
+function of the entry module in its own process (`@test(should_panic)`
+passes on a panic, a test returning `Result[(), E]` fails on `Err`).
+`@test` functions are removed from other builds, and stage0 reports tests
+outside the entry module (E0200) instead of running them. A malformed test
+signature is E0921.
