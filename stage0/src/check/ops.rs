@@ -62,11 +62,27 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     fn field_denial(&self, sid: u32, i: usize) -> Option<&'static str> {
         let info = &self.g.structs[sid as usize];
         let ast::StructKind::Named(fields) = &info.decl.kind else { return None };
-        let owner = self.g.source_views[&info.decl.name.span.source];
+        self.denial(info.decl.name.span, fields[i].vis)
+    }
+
+    /// Why a member declared at `declaration` with `vis` is not accessible
+    /// from the current module, if it is not ([items.vis]).
+    fn denial(&self, declaration: Span, vis: ast::Visibility) -> Option<&'static str> {
+        let owner = self.g.source_views[&declaration.source];
         if owner == self.g.view {
             return None;
         }
-        crate::resolve::visibility_denial(fields[i].vis, &self.g.module_id_at(owner), &self.g.module_id())
+        crate::resolve::visibility_denial(vis, &self.g.module_id_at(owner), &self.g.module_id())
+    }
+
+    /// E0306 unless method or associated function `f` is accessible here.
+    pub(super) fn check_method_access(&mut self, f: usize, name: &ast::Ident) -> Option<()> {
+        let decl = self.g.fns[f].decl;
+        if let Some(reason) = self.denial(decl.name.span, decl.vis) {
+            self.err("E0306", name.span, format!("method `{}` is {reason}", name.name));
+            return None;
+        }
+        Some(())
     }
 
     /// E0306 unless the named field is accessible from the current module.

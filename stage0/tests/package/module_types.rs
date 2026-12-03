@@ -136,3 +136,64 @@ fn main() {
     }
     assert_eq!(stderr.matches("error[").count(), 3, "{stderr}");
 }
+
+const COUNTER: &str = r#"pub struct Counter { count: i32 }
+impl Counter {
+    pub fn new() -> Counter { Counter { count: 0 } }
+    pub fn bump(mut self) { self.count += self.step() }
+    pub fn get(self) -> i32 { self.count }
+    fn step(self) -> i32 { 2 }
+    pkg fn reset(mut self) { self.count = 0 }
+}
+impl Display for Counter {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { f.write_str("Counter({self.count})") }
+}
+pub enum Dir { Up, Down }
+impl Dir {
+    pub fn flip(self) -> Dir { match self { .Up => .Down, .Down => .Up } }
+}
+"#;
+
+#[test]
+fn impl_blocks_in_any_module_provide_methods_across_modules() {
+    let f = app();
+    f.write("helper/src/lib.and", COUNTER);
+    f.write(
+        "app/src/local.and",
+        "pkg struct Tag { pkg name: String }\nimpl Tag {\n    pkg fn shout(self) -> String { \"{self.name}!\" }\n}\n",
+    );
+    f.write(
+        "app/src/main.and",
+        r#"import helper.{Counter, Dir}
+import self.local.{Tag}
+fn main() {
+    var c = Counter.new()
+    c.bump()
+    c.bump()
+    const d = Dir.Up.flip()
+    const t = Tag { name: String.from("hi") }
+    const up = match d { .Up => "up", .Down => "down" }
+    println("{c.get()} {c} {up} {t.shout()}")
+}
+"#,
+    );
+    let output = cli_run(&f);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"4 Counter(4) down hi!\n");
+}
+
+#[test]
+fn methods_keep_their_own_visibility() {
+    let f = app();
+    f.write("helper/src/lib.and", COUNTER);
+    f.write(
+        "app/src/main.and",
+        "import helper.{Counter}\nfn main() {\n    var c = Counter.new()\n    const s = c.step()\n    c.reset()\n}\n",
+    );
+    let output = cli_command(&f, "check");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("src/main.and:4:17: error[E0306]: method `step` is private"), "{stderr}");
+    assert!(stderr.contains("src/main.and:5:7: error[E0306]: method `reset` is not public"), "{stderr}");
+    assert_eq!(stderr.matches("error[").count(), 2, "{stderr}");
+}

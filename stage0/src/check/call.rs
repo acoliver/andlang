@@ -401,7 +401,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         let recv = slot.unwrap();
         let known = self.receiver_binds(rt, name);
-        let Some(idx) = self.user_method(rt, name) else {
+        let Some(idx) =
+            self.user_method(rt, name).filter(|&idx| self.check_method_access(idx, name).is_some())
+        else {
             self.skip_args(Some(args));
             return error_expr(loc);
         };

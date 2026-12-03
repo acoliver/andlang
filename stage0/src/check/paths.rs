@@ -59,6 +59,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let tr = self.resolve(t);
         let tpl = self.g.nominal_template(tr);
         if let Some(&f) = self.g.methods(tpl).and_then(|m| m.get(&name.name)) {
+            if self.check_method_access(f, name).is_none() {
+                self.skip_args(Some(args));
+                return error_expr(loc);
+            }
             let mut binds = Vec::new();
             if let Some(owner) = self.g.fns[f].owner {
                 let gens = self.g.fns[f].generics.clone();

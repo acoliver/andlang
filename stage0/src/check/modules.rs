@@ -14,7 +14,7 @@ impl<'a> Globals<'a> {
         for (view, module) in modules.iter().enumerate() {
             self.set_view(view);
             for item in &module.file.items {
-                if let Some(reason) = unsupported_item(item, view, modules.len() > 1) {
+                if let Some(reason) = unsupported_item(item, view) {
                     self.diags.push(Diagnostic::error("E0200", item.span, reason));
                 } else {
                     self.collect_item(item);
@@ -161,10 +161,8 @@ impl FnChecker<'_, '_> {
     }
 }
 
-fn unsupported_item(item: &ast::Item, view: usize, multiple_modules: bool) -> Option<&'static str> {
-    if multiple_modules && matches!(item.kind, ItemKind::Impl(_)) {
-        Some("explicit impl blocks in multi-module packages are not yet supported by stage0")
-    } else if view == 0 {
+fn unsupported_item(item: &ast::Item, view: usize) -> Option<&'static str> {
+    if view == 0 {
         None
     } else {
         match &item.kind {
@@ -172,8 +170,10 @@ fn unsupported_item(item: &ast::Item, view: usize, multiple_modules: bool) -> Op
             // `@derive` generates impls from the entry module's text only.
             ItemKind::Struct(s) if !s.derives.is_empty() => Some(DERIVE_OUTSIDE_ENTRY),
             ItemKind::Enum(e) if !e.derives.is_empty() => Some(DERIVE_OUTSIDE_ENTRY),
-            ItemKind::Struct(_) | ItemKind::Enum(_) => None,
-            _ => Some("only functions, structs and enums are supported outside the entry module"),
+            ItemKind::Struct(_) | ItemKind::Enum(_) | ItemKind::Impl(_) => None,
+            _ => {
+                Some("only functions, structs, enums and impl blocks are supported outside the entry module")
+            }
         }
     }
 }

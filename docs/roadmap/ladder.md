@@ -392,7 +392,9 @@ literals, patterns and variant paths. Same-named types in different modules
 stay distinct. Struct fields have their own visibility: outside the declaring
 module, reading, assigning, initializing or matching a field requires
 `pub` (or `pkg` within the package). A literal cannot fill an inaccessible
-field implicitly through a default or `..base`.
+field implicitly through a default or `..base`. Impl blocks may appear in any
+module. Inherent methods and associated functions have their own visibility,
+checked at each call; methods of a trait impl are as visible as the trait.
 
 Only source modules reachable from the executable entry through imports are
 compiled. This slice does not build standalone libraries or emit package
@@ -404,8 +406,8 @@ qualified by a module alias (`h.Point`). Module aliases are not values and
 only qualify functions declared in the imported module. Generic functions can
 be called but cannot be used as function values, even with explicit type
 arguments. Constants, statics, traits and foreign functions cannot be
-declared outside the entry module or imported; `@derive` and explicit impl
-blocks are limited to single-module builds or the entry module.
+declared outside the entry module or imported; `@derive` is limited to the
+entry module.
 
 ## v0.09: ready to self-host
 

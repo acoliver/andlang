@@ -331,6 +331,9 @@ pub type SelfParam = (ParamMode, Span);
 
 #[derive(Debug, Clone)]
 pub struct FnDecl {
+    /// Matches the item's visibility for a free function. A method has its
+    /// own; methods of a trait impl are as visible as the trait ([items.vis]).
+    pub vis: Visibility,
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     /// `unsafe fn` ([unsafe.ops]).

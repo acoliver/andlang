@@ -173,6 +173,7 @@ impl Parser {
             }
             f.extern_c = true;
             f.safe = safe;
+            f.vis = vis;
             items.push(Item { vis, kind: ItemKind::Fn(f), span: start.to(self.prev_span()), lang: None });
         }
         Ok(items)
@@ -251,7 +252,10 @@ impl Parser {
 
     pub(super) fn item_inner(&mut self, start: Span) -> PResult<Item> {
         let vis = self.visibility();
-        let kind = self.item_kind()?;
+        let mut kind = self.item_kind()?;
+        if let ItemKind::Fn(f) = &mut kind {
+            f.vis = vis;
+        }
         Ok(Item { vis, kind, span: start.to(self.prev_span()), lang: None })
     }
 
@@ -349,6 +353,7 @@ impl Parser {
             return self.unexpected("`{` to start the function body");
         };
         Ok(FnDecl {
+            vis: Visibility::Private,
             name,
             generics,
             unsafe_: false,
@@ -675,18 +680,23 @@ impl Parser {
         self.expect_punct("{")?;
         let mut fns = Vec::new();
         let mut assoc = Vec::new();
+        let trait_vis = trait_ref.as_ref().map(|_| Visibility::Pub);
         loop {
+            // In a trait impl, a visibility modifier is redundant but allowed.
+            let declared = self.visibility();
+            let vis = trait_vis.unwrap_or(declared);
             let t = self.tok().clone();
             match &t.kind {
-                TokenKind::Punct("}") => {
+                TokenKind::Punct("}") if declared == Visibility::Private => {
                     self.bump();
                     break;
                 }
                 TokenKind::Punct("@") => return self.unsupported("attributes are"),
-                TokenKind::Kw(Kw::Pub | Kw::Pkg) => {
-                    self.bump();
+                TokenKind::Kw(Kw::Fn) => {
+                    let mut f = self.fn_decl()?;
+                    f.vis = vis;
+                    fns.push(f);
                 }
-                TokenKind::Kw(Kw::Fn) => fns.push(self.fn_decl()?),
                 TokenKind::Kw(Kw::Type) => {
                     self.bump();
                     let name = self.ident("an associated type name")?;
@@ -700,6 +710,7 @@ impl Parser {
                     self.bump();
                     let mut f = self.fn_decl()?;
                     f.unsafe_ = true;
+                    f.vis = vis;
                     fns.push(f);
                 }
                 TokenKind::Kw(k @ (Kw::Comptime | Kw::Unsafe | Kw::Extern)) => {
