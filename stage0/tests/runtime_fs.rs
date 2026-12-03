@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const HARNESS: &str = r#"
@@ -29,8 +30,11 @@ impl Drop for TempDir {
 }
 
 fn temp_dir() -> TempDir {
+    // Tests run in parallel and the clock may be coarser than a nanosecond.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    let path = std::env::temp_dir().join(format!("andlang-fs-{}-{nonce}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("andlang-fs-{}-{nonce}-{n}", std::process::id()));
     std::fs::create_dir(&path).unwrap();
     TempDir(path)
 }
