@@ -1,0 +1,35 @@
+// spec: items.fn, items.impl
+// since: v0.08
+// stdout: 25 27\n
+// `@inline`, `@inline(never)` and `@cold` are hints on functions and
+// methods; they do not change a program's behavior.
+@inline
+fn square(x: i64) -> i64 { x * x }
+
+@inline(never)
+fn cube(x: i64) -> i64 { x * x * x }
+
+@cold
+fn report(msg: str) { eprintln("rare: {msg}") }
+
+struct Counter { n: i64 }
+
+impl Counter {
+    @inline
+    fn bump(mut self) { self.n += 1 }
+
+    @cold
+    pub fn reset(mut self) { self.n = 0 }
+}
+
+fn main() {
+    var c = Counter { n: 0 }
+    for i in 0..5 {
+        c.bump()
+    }
+    println("{square(c.n)} {cube(3)}")
+    if c.n > 100 {
+        report("big")
+        c.reset()
+    }
+}

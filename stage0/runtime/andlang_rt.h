@@ -23,10 +23,12 @@
 #define AND_NORETURN __attribute__((noreturn))
 #define AND_UNUSED __attribute__((unused))
 #define AND_COLD __attribute__((cold, noinline))
+#define AND_NOINLINE __attribute__((noinline))
 #else
 #define AND_NORETURN _Noreturn
 #define AND_UNUSED
 #define AND_COLD
+#define AND_NOINLINE
 #endif
 
 /* A borrowed UTF-8 string slice: `str`. */

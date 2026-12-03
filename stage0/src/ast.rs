@@ -70,7 +70,8 @@ pub enum CfgPred {
 
 #[derive(Debug, Clone)]
 pub enum ItemKind {
-    Fn(FnDecl),
+    /// Boxed: a function declaration is much larger than the other items.
+    Fn(Box<FnDecl>),
     Const(ConstDecl),
     Struct(StructDecl),
     Impl(ImplDecl),
@@ -78,6 +79,18 @@ pub enum ItemKind {
     Enum(EnumDecl),
     Trait(TraitDecl),
     Alias(AliasDecl),
+}
+
+/// An inlining hint on a function ([attr]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlineHint {
+    /// `@inline`: inline calls where reasonable.
+    Inline,
+    /// `@inline(never)`.
+    Never,
+    /// `@cold`: unlikely to be called, so never inlined (it overrides
+    /// `@inline`).
+    Cold,
 }
 
 /// What a `@test` function is expected to do ([items.test]).
@@ -384,6 +397,8 @@ pub struct FnDecl {
     pub unchecked: bool,
     /// `@test` or `@test(should_panic)` ([items.test]).
     pub test: Option<TestKind>,
+    /// `@inline`, `@inline(never)` or `@cold` ([attr]).
+    pub inline: Option<InlineHint>,
     /// `@safety_doc_only("reason")`: the safety condition of this `unsafe fn`
     /// is documented, not written as a contract ([contract.safety]).
     pub safety_doc_only: Option<Ident>,

@@ -49,6 +49,10 @@ struct Attrs {
     unchecked: Option<Span>,
     /// `@test` or `@test(should_panic)`, with the attribute's span.
     test: Option<(TestKind, Span)>,
+    /// `@inline` or `@inline(never)`, with the attribute's span.
+    inline: Option<(InlineHint, Span)>,
+    /// The span of `@cold`.
+    cold: Option<Span>,
 }
 
 struct Parser {

@@ -550,6 +550,7 @@ impl<'a> Globals<'a> {
                 .iter()
                 .chain(&plan.inherited)
                 .any(|c| c.kind != ast::ContractKind::Ensures),
+            inline: f.inline,
         };
         c.finish(&mut func);
         self.pop_env(mark);
@@ -759,5 +760,6 @@ fn template_stub(f: &ast::FnDecl, module: ModuleId) -> ir::Function {
         borrows_first: false,
         export: None,
         preconditions: false,
+        inline: None,
     }
 }

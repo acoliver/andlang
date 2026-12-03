@@ -901,6 +901,8 @@ pub struct Function {
     /// Has `requires` clauses: a failed one reports the call site, so calls
     /// record it ([contract.check]).
     pub preconditions: bool,
+    /// `@inline`, `@inline(never)` or `@cold`: a hint for the C compiler.
+    pub inline: Option<crate::ast::InlineHint>,
 }
 
 impl Function {

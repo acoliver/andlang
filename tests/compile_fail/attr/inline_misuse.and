@@ -1,0 +1,15 @@
+// spec: items.fn
+// since: v0.08
+// expect-error: E0203 at 9:1
+// expect-error: E0203 at 11:1
+// expect-error: E0203 at 13:9
+// no-other-diagnostics
+// `@inline` and `@cold` apply only to functions, and `@inline` takes only
+// `never`.
+@inline
+struct S {}
+@cold
+const X: i32 = 1
+@inline(always)
+fn f() {}
+fn main() {}

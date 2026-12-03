@@ -517,7 +517,10 @@ while a live `mut ref` binding borrows it is E0602.
 `@unchecked` on a function, a method or a block (`@unchecked { ... }`)
 makes integer `+ - *`, negation and shifts wrap, with shift counts masked;
 division, remainder and indexing are still checked, and so are the
-function's contracts. It is the only attribute stage0 accepts on methods.
+function's contracts. `@inline`, `@inline(never)` and `@cold` on
+functions and methods become C `inline`, `noinline` and `cold, noinline`
+hints. Stage0 compiles whole programs, so `@inline` has no interface
+effect. These four are the only attributes stage0 accepts on methods.
 
 `andlang test FILE [-- FILTER]` compiles with `cfg(test)`, replaces the
 entry module's `main` with a generated harness, and runs each `@test`

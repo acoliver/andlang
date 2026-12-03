@@ -2,6 +2,8 @@
 
 use super::*;
 
+const METHOD_ATTRS: &str = "only `@unchecked`, `@inline` and `@cold` are supported on methods by stage0";
+
 impl Parser {
     /// `(C)` after `@repr` ([abi.layout]); the span of the attribute.
     pub(super) fn repr(&mut self, at: Span) -> PResult<Span> {
@@ -63,6 +65,8 @@ impl Parser {
                 "repr" => attrs.repr_c = Some(self.repr(at)?),
                 "cfg" => attrs.cfg.push(self.cfg_attr()?),
                 "unchecked" => attrs.unchecked = Some(at.to(name.span)),
+                "inline" => attrs.inline = Some(self.inline_attr(at.to(name.span))?),
+                "cold" => attrs.cold = Some(at.to(name.span)),
                 "test" => attrs.test = Some(self.test_attr(at.to(name.span))?),
                 "safety_doc_only" => attrs.safety_doc_only = Some(self.lang_name(at)?),
                 "export" => {
@@ -129,7 +133,24 @@ impl Parser {
         Ok(Ident { name, span: at.to(close) })
     }
 
-    /// A method after its attributes; stage0 supports only `@unchecked` there.
+    /// The optional `(never)` after `@inline`.
+    fn inline_attr(&mut self, mut span: Span) -> PResult<(InlineHint, Span)> {
+        if !self.eat_punct("(") {
+            return Ok((InlineHint::Inline, span));
+        }
+        let arg = self.ident("`never`")?;
+        if arg.name != "never" {
+            let msg = format!("unknown inline option `{}`; expected `never`", arg.name);
+            self.error("E0203", arg.span, &msg);
+            return Err(());
+        }
+        span = span.to(self.tok().span);
+        self.expect_punct(")")?;
+        Ok((InlineHint::Never, span))
+    }
+
+    /// A method after its attributes: stage0 supports the function
+    /// attributes `@unchecked`, `@inline` and `@cold` there.
     /// `vis` was declared before the attributes; a trait impl's methods
     /// have the trait's visibility, `trait_vis`.
     pub(super) fn attributed_method(
@@ -141,6 +162,8 @@ impl Parser {
         let attrs = self.attributes()?;
         let Attrs {
             unchecked,
+            inline,
+            cold,
             derives: None,
             lang: None,
             link: None,
@@ -151,11 +174,11 @@ impl Parser {
             cfg,
         } = attrs
         else {
-            self.error("E0200", at, "only `@unchecked` is supported on methods by stage0");
+            self.error("E0200", at, METHOD_ATTRS);
             return Err(());
         };
         if !cfg.is_empty() {
-            self.error("E0200", at, "only `@unchecked` is supported on methods by stage0");
+            self.error("E0200", at, METHOD_ATTRS);
             return Err(());
         }
         let vis = match (trait_vis, self.visibility()) {
@@ -169,6 +192,7 @@ impl Parser {
         let mut f = self.fn_decl()?;
         f.vis = vis;
         f.unchecked = unchecked.is_some();
+        f.inline = if cold.is_some() { Some(InlineHint::Cold) } else { inline.map(|(hint, _)| hint) };
         Ok(f)
     }
 }

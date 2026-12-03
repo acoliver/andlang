@@ -19,6 +19,7 @@
 //!
 //! Output is deterministic for the same inputs, including source paths.
 
+use crate::ast::InlineHint;
 use crate::consteval::Value;
 use crate::flow::pat_binds;
 use crate::ir::{
@@ -850,13 +851,21 @@ pub(super) fn signature(p: &Program, f: &Function) -> String {
         }
     }
     let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
+    // Hints from `@inline`, `@inline(never)` and `@cold` ([attr]).
+    let hints = match f.inline {
+        Some(InlineHint::Cold) => "AND_COLD ",
+        Some(InlineHint::Never) => "AND_NOINLINE ",
+        // C99 `inline` on an external definition would not emit it.
+        Some(InlineHint::Inline) if f.export.is_none() => "inline ",
+        _ => "",
+    };
     if f.export.is_some() {
         // Exported with C linkage under its `@export` symbol ([ffi.extern]).
-        return format!("{} {}({})", ret, mangle(p, f), params);
+        return format!("{hints}{} {}({})", ret, mangle(p, f), params);
     }
     // Unused functions and methods are normal (a type's API is rarely used
     // in full by one program); C should not warn about them.
-    format!("static AND_UNUSED {} {}({})", ret, mangle(p, f), params)
+    format!("static AND_UNUSED {hints}{} {}({})", ret, mangle(p, f), params)
 }
 
 /// Whether a type is defined with a C struct by `emit_types`.

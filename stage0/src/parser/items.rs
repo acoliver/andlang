@@ -201,7 +201,7 @@ impl Parser {
             f.link = link.clone();
             items.push(Item {
                 vis,
-                kind: ItemKind::Fn(f),
+                kind: ItemKind::Fn(Box::new(f)),
                 span: start.to(self.prev_span()),
                 lang: None,
                 cfg: Vec::new(),
@@ -211,7 +211,19 @@ impl Parser {
     }
 
     fn item(&mut self, start: Span, attrs: Attrs) -> PResult<Item> {
-        let Attrs { derives, lang, link: _, export, repr_c, safety_doc_only, cfg, unchecked, test } = attrs;
+        let Attrs {
+            derives,
+            lang,
+            link: _,
+            export,
+            repr_c,
+            safety_doc_only,
+            cfg,
+            unchecked,
+            test,
+            inline,
+            cold,
+        } = attrs;
         let mut item = self.item_inner(start)?;
         item.lang = lang;
         item.cfg = cfg;
@@ -229,6 +241,18 @@ impl Parser {
             match &mut item.kind {
                 ItemKind::Fn(f) => f.unchecked = true,
                 _ => self.error("E0203", span, "`@unchecked` applies only to functions and blocks"),
+            }
+        }
+        if let Some((hint, span)) = inline {
+            match &mut item.kind {
+                ItemKind::Fn(f) => f.inline = Some(hint),
+                _ => self.error("E0203", span, "`@inline` applies only to functions"),
+            }
+        }
+        if let Some(span) = cold {
+            match &mut item.kind {
+                ItemKind::Fn(f) => f.inline = Some(InlineHint::Cold),
+                _ => self.error("E0203", span, "`@cold` applies only to functions"),
             }
         }
         if let Some(span) = repr_c {
@@ -292,12 +316,12 @@ impl Parser {
     fn item_kind(&mut self) -> PResult<ItemKind> {
         let t = self.tok().clone();
         match &t.kind {
-            TokenKind::Kw(Kw::Fn) => Ok(ItemKind::Fn(self.fn_decl()?)),
+            TokenKind::Kw(Kw::Fn) => Ok(ItemKind::Fn(Box::new(self.fn_decl()?))),
             TokenKind::Kw(Kw::Unsafe) if self.nth(1).is_kw(Kw::Fn) => {
                 self.bump();
                 let mut f = self.fn_decl()?;
                 f.unsafe_ = true;
-                Ok(ItemKind::Fn(f))
+                Ok(ItemKind::Fn(Box::new(f)))
             }
             TokenKind::Kw(Kw::Extern) => {
                 self.bump();
@@ -312,12 +336,12 @@ impl Parser {
                     return Err(());
                 }
                 f.c_abi = true;
-                Ok(ItemKind::Fn(f))
+                Ok(ItemKind::Fn(Box::new(f)))
             }
             TokenKind::Kw(k @ (Kw::Comptime | Kw::Unsafe)) => {
                 self.unsupported(&format!("`{}` functions and blocks are", k.as_str()))
             }
-            TokenKind::Ident(s) if s == "pure" => Ok(ItemKind::Fn(self.pure_fn()?)),
+            TokenKind::Ident(s) if s == "pure" => Ok(ItemKind::Fn(Box::new(self.pure_fn()?))),
             TokenKind::Ident(s)
                 if s == "scoped" && matches!(self.nth(1).kind, TokenKind::Kw(Kw::Struct | Kw::Enum)) =>
             {
@@ -386,6 +410,7 @@ impl Parser {
             pure_: false,
             unchecked: false,
             test: None,
+            inline: None,
             safety_doc_only: None,
             extern_c: false,
             link: None,
