@@ -1,0 +1,474 @@
+// The Lox tree-walking interpreter (Crafting Interpreters, chapters 7-13).
+// Environments, functions, classes and instances live in arenas and are
+// named by index, so closures and instances can be shared freely. Nothing
+// is ever freed: test programs are small.
+
+import self.scanner.{Token}
+import self.ast.{Expr, FunDecl, Lit, Program, Stmt}
+
+pub enum Value {
+    Nil,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    /// A function or bound method: an index into `Interp.fns`.
+    Fn(usize),
+    /// The native `clock()`.
+    Clock,
+    Class(usize),
+    Instance(usize),
+}
+
+pub fn copy_value(v: Value) -> Value {
+    match v {
+        .Nil => .Nil,
+        .Bool(b) => .Bool(b),
+        .Num(n) => .Num(n),
+        .Str(s) => .Str(s.clone()),
+        .Fn(f) => .Fn(f),
+        .Clock => .Clock,
+        .Class(c) => .Class(c),
+        .Instance(i) => .Instance(i),
+    }
+}
+
+/// A runtime error: its message and the line it happened on.
+pub struct RuntimeError {
+    pub msg: String,
+    pub line: i32,
+}
+
+fn fail(t: Token, msg: str) -> RuntimeError {
+    RuntimeError { msg: msg.to_string(), line: t.line }
+}
+
+/// An environment: its variables and the enclosing one (-1 for none).
+struct Env {
+    values: Map[String, Value],
+    enclosing: i64,
+}
+
+/// A function value: its declaration, the environment it closes over,
+/// and whether it is a class's `init`.
+copy struct LoxFn {
+    decl: usize,
+    closure: usize,
+    is_init: bool,
+}
+
+struct LoxClass {
+    name: String,
+    superclass: i64,
+    methods: Map[String, usize],
+}
+
+struct Instance {
+    class: usize,
+    fields: Map[String, Value],
+}
+
+pub struct Interp {
+    envs: List[Env],
+    fns: List[LoxFn],
+    classes: List[LoxClass],
+    instances: List[Instance],
+    depths: List[i32],
+}
+
+extern "C" {
+    fn clock() -> i64
+}
+
+/// `n` as Lox prints numbers: integral values without a fraction.
+pub fn format_number(n: f64) -> String {
+    if n == n && n - n == 0.0 && n == ((n as! i64) as! f64) && n < 1.0e15 && n > -1.0e15 {
+        if n == 0.0 && 1.0 / n < 0.0 {
+            return "-0".to_string()
+        }
+        const i = n as! i64
+        return "{i}"
+    }
+    "{n}"
+}
+
+pub fn new_interp(take depths: List[i32]) -> Interp {
+    var envs = List[Env].new()
+    var globals = Map[String, Value].new()
+    globals.insert("clock".to_string(), .Clock)
+    envs.push(Env { values: globals, enclosing: -1 })
+    Interp { envs, fns: List.new(), classes: List.new(), instances: List.new(), depths }
+}
+
+fn truthy(v: Value) -> bool {
+    match v {
+        .Nil => false,
+        .Bool(b) => b,
+        _ => true,
+    }
+}
+
+fn equal(take a: Value, take b: Value) -> bool {
+    match (a, b) {
+        (.Nil, .Nil) => true,
+        (.Bool(x), .Bool(y)) => x == y,
+        (.Num(x), .Num(y)) => x == y,
+        (.Str(x), .Str(y)) => x.as_str() == y.as_str(),
+        (.Fn(x), .Fn(y)) => x == y,
+        (.Clock, .Clock) => true,
+        (.Class(x), .Class(y)) => x == y,
+        (.Instance(x), .Instance(y)) => x == y,
+        _ => false,
+    }
+}
+
+impl Interp {
+    /// Runs the program's statements in the global environment.
+    pub fn run(mut self, prog: Program) -> Result[(), RuntimeError] {
+        for s in prog.stmts {
+            self.exec(prog, s, 0)?;
+        }
+        Ok(())
+    }
+
+    pub fn stringify(self, prog: Program, v: Value) -> String {
+        match v {
+            .Nil => "nil".to_string(),
+            .Bool(b) => "{b}",
+            .Num(n) => format_number(n),
+            .Str(s) => s.clone(),
+            .Fn(f) => "<fn {prog.funs[self.fns[f].decl].name.lexeme}>",
+            .Clock => "<native fn>".to_string(),
+            .Class(c) => self.classes[c].name.clone(),
+            .Instance(i) => "{self.classes[self.instances[i].class].name} instance",
+        }
+    }
+
+    fn new_env(mut self, enclosing: usize) -> usize {
+        self.envs.push(Env { values: Map.new(), enclosing: enclosing as! i64 })
+        self.envs.len() - 1
+    }
+
+    fn define(mut self, env: usize, name: str, take v: Value) {
+        self.envs[env].values.insert(name.to_string(), v);
+    }
+
+    fn ancestor(self, env: usize, distance: i32) -> usize {
+        var e = env
+        for _ in 0..distance {
+            e = self.envs[e].enclosing as! usize
+        }
+        e
+    }
+
+    fn get_at(self, env: usize, distance: i32, name: str) -> Value {
+        const e = self.ancestor(env, distance)
+        match self.envs[e].values.get(name) {
+            Some(v) => copy_value(v),
+            None => .Nil,
+        }
+    }
+
+    fn lookup(self, id: usize, name: Token, env: usize) -> Result[Value, RuntimeError] {
+        const d = self.depths[id]
+        const e = if d >= 0 { self.ancestor(env, d) } else { 0 }
+        match self.envs[e].values.get(name.lexeme) {
+            Some(v) => Ok(copy_value(v)),
+            None => Err(fail(name, "Undefined variable '{name.lexeme}'.".as_str())),
+        }
+    }
+
+    fn assign(mut self, id: usize, name: Token, take v: Value, env: usize) -> Result[(), RuntimeError] {
+        const d = self.depths[id]
+        const e = if d >= 0 { self.ancestor(env, d) } else { 0 }
+        if self.envs[e].values.get(name.lexeme).is_none() {
+            return Err(fail(name, "Undefined variable '{name.lexeme}'.".as_str()))
+        }
+        self.envs[e].values.insert(name.lexeme.clone(), v);
+        Ok(())
+    }
+
+    /// Runs `stmts` in `env`; `Some(v)` if a `return` ran.
+    fn exec_block(mut self, prog: Program, stmts: List[Stmt], env: usize) -> Result[Value?, RuntimeError] {
+        for s in stmts {
+            if self.exec(prog, s, env)? is Some(v) {
+                return Ok(Some(copy_value(v)))
+            }
+        }
+        Ok(None)
+    }
+
+    /// Runs `s` in `env`; `Some(v)` if a `return` ran.
+    fn exec(mut self, prog: Program, s: Stmt, env: usize) -> Result[Value?, RuntimeError] {
+        match s {
+            Stmt.Block(stmts) => {
+                const inner = self.new_env(env)
+                return self.exec_block(prog, stmts, inner)
+            },
+            Stmt.Class(name, superclass, methods) => self.class(prog, name, superclass, methods, env)?,
+            Stmt.Expression(e) => {
+                self.eval(prog, e, env)?;
+            },
+            Stmt.Function(f) => {
+                self.fns.push(LoxFn { decl: f, closure: env, is_init: false })
+                const v = Value.Fn(self.fns.len() - 1)
+                self.define(env, prog.funs[f].name.lexeme.as_str(), v)
+            },
+            Stmt.If(cond, then, other) => {
+                const c = self.eval(prog, cond, env)?
+                if truthy(c) {
+                    return self.exec(prog, then.get(), env)
+                }
+                if other is Some(o) {
+                    return self.exec(prog, o.get(), env)
+                }
+            },
+            Stmt.Print(e) => {
+                const v = self.eval(prog, e, env)?
+                println(self.stringify(prog, v))
+            },
+            Stmt.Return(_, value) => {
+                const v = match value {
+                    Some(e) => self.eval(prog, e, env)?,
+                    None => .Nil,
+                }
+                return Ok(Some(v))
+            },
+            Stmt.Var(name, init) => {
+                const v = match init {
+                    Some(e) => self.eval(prog, e, env)?,
+                    None => .Nil,
+                }
+                self.define(env, name.lexeme.as_str(), v)
+            },
+            Stmt.While(cond, body) => {
+                loop {
+                    const c = self.eval(prog, cond, env)?
+                    if !truthy(c) {
+                        break
+                    }
+                    if self.exec(prog, body.get(), env)? is Some(v) {
+                        return Ok(Some(copy_value(v)))
+                    }
+                }
+            },
+        }
+        Ok(None)
+    }
+
+    fn class(mut self, prog: Program, name: Token, superclass: Expr?, methods: List[usize], env: usize) -> Result[(), RuntimeError] {
+        var super_index: i64 = -1
+        if superclass is Some(s) {
+            match self.eval(prog, s, env)? {
+                .Class(c) => { super_index = c as! i64 },
+                _ => {
+                    const t = match s {
+                        Expr.Variable(_, n) => n.line,
+                        _ => name.line,
+                    }
+                    return Err(RuntimeError { msg: "Superclass must be a class.".to_string(), line: t })
+                },
+            }
+        }
+        self.define(env, name.lexeme.as_str(), .Nil)
+        var method_env = env
+        if super_index >= 0 {
+            method_env = self.new_env(env)
+            self.define(method_env, "super", .Class(super_index as! usize))
+        }
+        var table = Map[String, usize].new()
+        for m in methods {
+            const is_init = prog.funs[m].name.lexeme.as_str() == "init"
+            self.fns.push(LoxFn { decl: m, closure: method_env, is_init })
+            table.insert(prog.funs[m].name.lexeme.clone(), self.fns.len() - 1);
+        }
+        self.classes.push(LoxClass { name: name.lexeme.clone(), superclass: super_index, methods: table })
+        const v = Value.Class(self.classes.len() - 1)
+        self.define(env, name.lexeme.as_str(), v)
+        Ok(())
+    }
+
+    fn find_method(self, class: usize, name: str) -> usize? {
+        var c = class as! i64
+        while c >= 0 {
+            const k = c as! usize
+            if self.classes[k].methods.get(name) is Some(f) {
+                return Some(f)
+            }
+            c = self.classes[k].superclass
+        }
+        None
+    }
+
+    /// Method `f` with `this` bound to `instance`.
+    fn bind(mut self, f: usize, instance: usize) -> Value {
+        const method = self.fns[f]
+        const env = self.new_env(method.closure)
+        self.define(env, "this", .Instance(instance))
+        self.fns.push(LoxFn { decl: method.decl, closure: env, is_init: method.is_init })
+        Value.Fn(self.fns.len() - 1)
+    }
+
+    fn eval(mut self, prog: Program, e: Expr, env: usize) -> Result[Value, RuntimeError] {
+        match e {
+            Expr.Assign(id, name, value) => {
+                const v = self.eval(prog, value.get(), env)?
+                self.assign(id, name, copy_value(v), env)?
+                Ok(v)
+            },
+            Expr.Binary(l, op, r) => {
+                const a = self.eval(prog, l.get(), env)?
+                const b = self.eval(prog, r.get(), env)?
+                binary(op, a, b)
+            },
+            Expr.Call(callee, paren, args) => {
+                const f = self.eval(prog, callee.get(), env)?
+                var values = List[Value].new()
+                for a in args {
+                    values.push(self.eval(prog, a, env)?)
+                }
+                self.call(prog, f, values, paren)
+            },
+            Expr.Get(object, name) => {
+                const o = self.eval(prog, object.get(), env)?
+                match o {
+                    .Instance(i) => self.get_property(i, name),
+                    _ => Err(fail(name, "Only instances have properties.")),
+                }
+            },
+            Expr.Grouping(inner) => self.eval(prog, inner.get(), env),
+            Expr.Literal(lit) => Ok(match lit {
+                .Nil => .Nil,
+                .True => .Bool(true),
+                .False => .Bool(false),
+                .Num(n) => .Num(n),
+                .Str(s) => .Str(s.clone()),
+            }),
+            Expr.Logical(l, op, r) => {
+                const a = self.eval(prog, l.get(), env)?
+                if op.kind is .Or {
+                    if truthy(a) {
+                        return Ok(a)
+                    }
+                } else if !truthy(a) {
+                    return Ok(a)
+                }
+                self.eval(prog, r.get(), env)
+            },
+            Expr.Set(object, name, value) => {
+                const o = self.eval(prog, object.get(), env)?
+                const .Instance(i) = o else { return Err(fail(name, "Only instances have fields.")) }
+                const v = self.eval(prog, value.get(), env)?
+                self.instances[i].fields.insert(name.lexeme.clone(), copy_value(v));
+                Ok(v)
+            },
+            Expr.Super(id, _, method) => {
+                const d = self.depths[id]
+                const .Class(superclass) = self.get_at(env, d, "super") else { return Ok(.Nil) }
+                const .Instance(object) = self.get_at(env, d - 1, "this") else { return Ok(.Nil) }
+                match self.find_method(superclass, method.lexeme.as_str()) {
+                    Some(f) => Ok(self.bind(f, object)),
+                    None => Err(fail(method, "Undefined property '{method.lexeme}'.".as_str())),
+                }
+            },
+            Expr.This(id, keyword) => self.lookup(id, keyword, env),
+            Expr.Unary(op, right) => {
+                const v = self.eval(prog, right.get(), env)?
+                if op.kind is .Bang {
+                    return Ok(.Bool(!truthy(v)))
+                }
+                match v {
+                    .Num(n) => Ok(.Num(-n)),
+                    _ => Err(fail(op, "Operand must be a number.")),
+                }
+            },
+            Expr.Variable(id, name) => self.lookup(id, name, env),
+        }
+    }
+
+    fn get_property(mut self, i: usize, name: Token) -> Result[Value, RuntimeError] {
+        if self.instances[i].fields.get(name.lexeme) is Some(v) {
+            return Ok(copy_value(v))
+        }
+        match self.find_method(self.instances[i].class, name.lexeme.as_str()) {
+            Some(f) => Ok(self.bind(f, i)),
+            None => Err(fail(name, "Undefined property '{name.lexeme}'.".as_str())),
+        }
+    }
+
+    fn call(mut self, prog: Program, f: Value, args: List[Value], paren: Token) -> Result[Value, RuntimeError] {
+        match f {
+            .Fn(i) => {
+                check_arity(prog.funs[self.fns[i].decl].params.len(), args.len(), paren)?;
+                self.call_function(prog, i, args)
+            },
+            .Clock => {
+                check_arity(0, args.len(), paren)?
+                Ok(.Num((unsafe { clock() } as! f64) / 1000000.0))
+            },
+            .Class(c) => {
+                const instance = self.instances.len()
+                self.instances.push(Instance { class: c, fields: Map.new() })
+                match self.find_method(c, "init") {
+                    Some(init) => {
+                        check_arity(prog.funs[self.fns[init].decl].params.len(), args.len(), paren)?;
+                        const bound = self.bind(init, instance)
+                        const .Fn(b) = bound else { return Ok(.Nil) }
+                        self.call_function(prog, b, args)?;
+                    },
+                    None => { check_arity(0, args.len(), paren)?; },
+                }
+                Ok(.Instance(instance))
+            },
+            _ => Err(fail(paren, "Can only call functions and classes.")),
+        }
+    }
+
+    fn call_function(mut self, prog: Program, i: usize, args: List[Value]) -> Result[Value, RuntimeError] {
+        const f = self.fns[i]
+        const env = self.new_env(f.closure)
+        for k in 0..args.len() {
+            self.define(env, prog.funs[f.decl].params[k].lexeme.as_str(), copy_value(args[k]))
+        }
+        const returned = self.exec_block(prog, prog.funs[f.decl].body, env)?
+        if f.is_init {
+            return Ok(self.get_at(f.closure, 0, "this"))
+        }
+        Ok(returned.unwrap_or(.Nil))
+    }
+}
+
+fn check_arity(want: usize, got: usize, paren: Token) -> Result[(), RuntimeError] {
+    if want != got {
+        return Err(fail(paren, "Expected {want} arguments but got {got}.".as_str()))
+    }
+    Ok(())
+}
+
+fn binary(op: Token, take a: Value, take b: Value) -> Result[Value, RuntimeError] {
+    match op.kind {
+        .EqualEqual => return Ok(.Bool(equal(a, b))),
+        .BangEqual => return Ok(.Bool(!equal(a, b))),
+        .Plus => {
+            match (a, b) {
+                (.Num(x), .Num(y)) => return Ok(.Num(x + y)),
+                (.Str(x), .Str(y)) => {
+                    var s = x.clone()
+                    s.push_str(y.as_str())
+                    return Ok(.Str(s))
+                },
+                _ => return Err(fail(op, "Operands must be two numbers or two strings.")),
+            }
+        },
+        _ => {},
+    }
+    const (.Num(x), .Num(y)) = (a, b) else { return Err(fail(op, "Operands must be numbers.")) }
+    match op.kind {
+        .Minus => Ok(.Num(x - y)),
+        .Star => Ok(.Num(x * y)),
+        .Slash => Ok(.Num(x / y)),
+        .Greater => Ok(.Bool(x > y)),
+        .GreaterEqual => Ok(.Bool(x >= y)),
+        .Less => Ok(.Bool(x < y)),
+        _ => Ok(.Bool(x <= y)),
+    }
+}

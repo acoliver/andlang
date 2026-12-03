@@ -532,3 +532,9 @@ text form (`stage0/src/lexer/dump.rs`). The `andlang_lexer` maturity program
 reimplements the lexer in Andlang, and `stage0/tests/andlang_lexer.rs`
 checks that its output is identical on every UTF-8 source in `tests/` and
 `std/`.
+
+`lox_interpreter` is jlox from *Crafting Interpreters* in Andlang. With the
+book's test suite vendored (MIT, `tests/maturity/lox_interpreter/lox`),
+`stage0/tests/lox.rs` applies the book's own jlox rules: 239 tests run, and
+all pass. Lox numbers are parsed with C's `atof`, since stage0's library has
+no float parsing.

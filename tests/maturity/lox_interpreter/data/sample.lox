@@ -1,0 +1,39 @@
+// Closures, classes with inheritance, and recursion.
+fun makeCounter() {
+  var count = 0;
+  fun increment() {
+    count = count + 1;
+    return count;
+  }
+  return increment;
+}
+
+var counter = makeCounter();
+counter();
+print counter();
+
+class Shape {
+  init(name) { this.name = name; }
+  describe() { print this.name; return this.area(); }
+}
+
+class Square < Shape {
+  init(side) {
+    super.init("square");
+    this.side = side;
+  }
+  area() { return this.side * this.side; }
+}
+
+print Square(3).describe();
+
+fun fib(n) {
+  if (n < 2) return n;
+  return fib(n - 2) + fib(n - 1);
+}
+
+var total = 0;
+for (var i = 0; i < 20; i = i + 1) total = total + fib(i);
+print total;
+print 7 / 2;
+print "done";

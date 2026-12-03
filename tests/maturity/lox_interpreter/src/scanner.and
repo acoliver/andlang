@@ -1,0 +1,217 @@
+// The Lox scanner (Crafting Interpreters, chapter 4).
+
+pub copy enum TK {
+    LeftParen, RightParen, LeftBrace, RightBrace,
+    Comma, Dot, Minus, Plus, Semicolon, Slash, Star,
+    Bang, BangEqual, Equal, EqualEqual,
+    Greater, GreaterEqual, Less, LessEqual,
+    Identifier, Str, Number,
+    And, Class, Else, False, Fun, For, If, Nil, Or,
+    Print, Return, Super, This, True, Var, While,
+    Eof,
+}
+
+pub struct Token {
+    pub kind: TK,
+    pub lexeme: String,
+    pub line: i32,
+    /// The value of a number literal.
+    pub num: f64,
+    /// The contents of a string literal, without quotes.
+    pub text: String,
+}
+
+pub fn clone_token(t: Token) -> Token {
+    Token { kind: t.kind, lexeme: t.lexeme.clone(), line: t.line, num: t.num, text: t.text.clone() }
+}
+
+fn keyword(word: str) -> TK? {
+    match word {
+        "and" => Some(.And),
+        "class" => Some(.Class),
+        "else" => Some(.Else),
+        "false" => Some(.False),
+        "for" => Some(.For),
+        "fun" => Some(.Fun),
+        "if" => Some(.If),
+        "nil" => Some(.Nil),
+        "or" => Some(.Or),
+        "print" => Some(.Print),
+        "return" => Some(.Return),
+        "super" => Some(.Super),
+        "this" => Some(.This),
+        "true" => Some(.True),
+        "var" => Some(.Var),
+        "while" => Some(.While),
+        _ => None,
+    }
+}
+
+fn is_digit(b: u8) -> bool { b >= b'0' && b <= b'9' }
+
+fn is_alpha(b: u8) -> bool { (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || b == b'_' }
+
+extern "C" {
+    fn atof(s: *u8) -> f64
+}
+
+/// The value of a number literal (digits, optionally `.` and digits), as
+/// C's correctly rounded `atof` reads it.
+fn parse_number(s: str) -> f64 {
+    const c = CString.new(s).unwrap()
+    unsafe { atof(c.as_ptr()) }
+}
+
+scoped struct Scanner {
+    src: str
+    start: usize
+    current: usize
+    line: i32
+    tokens: List[Token]
+    errors: List[String]
+}
+
+impl Scanner {
+    fn at_end(self) -> bool { self.current >= self.src.len() }
+
+    fn peek(self) -> u8 { if self.at_end() { 0 } else { self.src.byte_at(self.current) } }
+
+    fn peek_next(self) -> u8 {
+        if self.current + 1 >= self.src.len() { 0 } else { self.src.byte_at(self.current + 1) }
+    }
+
+    fn advance(mut self) -> u8 {
+        const b = self.src.byte_at(self.current)
+        self.current += 1
+        b
+    }
+
+    fn matches(mut self, b: u8) -> bool {
+        if self.at_end() || self.src.byte_at(self.current) != b {
+            return false
+        }
+        self.current += 1
+        true
+    }
+
+    fn add(mut self, kind: TK) {
+        self.add_literal(kind, 0.0, "")
+    }
+
+    fn add_literal(mut self, kind: TK, num: f64, text: str) {
+        const lexeme = self.src[self.start..self.current].to_string()
+        self.tokens.push(Token { kind, lexeme, line: self.line, num, text: text.to_string() })
+    }
+
+    fn error(mut self, msg: str) {
+        self.errors.push("[line {self.line}] Error: {msg}")
+    }
+
+    fn string(mut self) {
+        while self.peek() != b'"' && !self.at_end() {
+            if self.peek() == b'\n' {
+                self.line += 1
+            }
+            self.current += 1
+        }
+        if self.at_end() {
+            self.error("Unterminated string.")
+            return
+        }
+        self.current += 1
+        const text = self.src[self.start + 1..self.current - 1]
+        self.add_literal(.Str, 0.0, text)
+    }
+
+    fn number(mut self) {
+        while is_digit(self.peek()) {
+            self.current += 1
+        }
+        if self.peek() == b'.' && is_digit(self.peek_next()) {
+            self.current += 1
+            while is_digit(self.peek()) {
+                self.current += 1
+            }
+        }
+        const value = parse_number(self.src[self.start..self.current])
+        self.add_literal(.Number, value, "")
+    }
+
+    fn identifier(mut self) {
+        while is_alpha(self.peek()) || is_digit(self.peek()) {
+            self.current += 1
+        }
+        match keyword(self.src[self.start..self.current]) {
+            Some(k) => self.add(k),
+            None => self.add(.Identifier),
+        }
+    }
+
+    fn scan_token(mut self) {
+        const c = self.advance()
+        match c {
+            b'(' => self.add(.LeftParen),
+            b')' => self.add(.RightParen),
+            b'{' => self.add(.LeftBrace),
+            b'}' => self.add(.RightBrace),
+            b',' => self.add(.Comma),
+            b'.' => self.add(.Dot),
+            b'-' => self.add(.Minus),
+            b'+' => self.add(.Plus),
+            b';' => self.add(.Semicolon),
+            b'*' => self.add(.Star),
+            b'!' => {
+                const k = if self.matches(b'=') { TK.BangEqual } else { TK.Bang }
+                self.add(k)
+            },
+            b'=' => {
+                const k = if self.matches(b'=') { TK.EqualEqual } else { TK.Equal }
+                self.add(k)
+            },
+            b'<' => {
+                const k = if self.matches(b'=') { TK.LessEqual } else { TK.Less }
+                self.add(k)
+            },
+            b'>' => {
+                const k = if self.matches(b'=') { TK.GreaterEqual } else { TK.Greater }
+                self.add(k)
+            },
+            b'/' => {
+                if self.matches(b'/') {
+                    while self.peek() != b'\n' && !self.at_end() {
+                        self.current += 1
+                    }
+                } else {
+                    self.add(.Slash)
+                }
+            },
+            b' ' | b'\r' | b'\t' => {},
+            b'\n' => { self.line += 1 },
+            b'"' => self.string(),
+            _ => {
+                if is_digit(c) {
+                    self.number()
+                } else if is_alpha(c) {
+                    self.identifier()
+                } else {
+                    // Skip the rest of a multi-byte character.
+                    while !self.at_end() && (self.peek() & 0xc0) == 0x80 {
+                        self.current += 1
+                    }
+                    self.error("Unexpected character.")
+                }
+            },
+        }
+    }
+}
+
+/// The tokens of `src`, ending with `Eof`, and the scanning errors.
+pub fn scan(src: str) -> (List[Token], List[String]) {
+    var s = Scanner { src, start: 0, current: 0, line: 1, tokens: List.new(), errors: List.new() }
+    while !s.at_end() {
+        s.start = s.current
+        s.scan_token()
+    }
+    s.tokens.push(Token { kind: .Eof, lexeme: String.new(), line: s.line, num: 0.0, text: String.new() })
+    (s.tokens, s.errors)
+}

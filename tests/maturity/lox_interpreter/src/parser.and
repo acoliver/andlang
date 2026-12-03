@@ -1,0 +1,455 @@
+// The Lox parser: recursive descent with panic-mode recovery (Crafting
+// Interpreters, chapters 6, 8-10, 12, 13). A syntax error is reported and
+// the parser skips to the next statement.
+
+import self.scanner.{TK, Token, clone_token}
+import self.ast.{Expr, FunDecl, Lit, Program, Stmt}
+
+/// A syntax error that has been reported.
+copy struct ParseError {}
+
+scoped struct Parser {
+    tokens: [Token]
+    current: usize
+    funs: List[FunDecl]
+    ids: usize
+    errors: List[String]
+}
+
+/// The program, and the syntax errors in report order.
+pub fn parse(tokens: [Token]) -> (Program, List[String]) {
+    var p = Parser { tokens, current: 0, funs: List.new(), ids: 0, errors: List.new() }
+    var stmts = List[Stmt].new()
+    while !p.at_end() {
+        match p.declaration() {
+            Some(s) => stmts.push(s),
+            None => {},
+        }
+    }
+    (Program { stmts, funs: p.funs, ids: p.ids }, p.errors)
+}
+
+impl Parser {
+    fn peek(self) -> ref Token { self.tokens[self.current] }
+
+    fn previous(self) -> ref Token { self.tokens[self.current - 1] }
+
+    fn at_end(self) -> bool { self.peek().kind is .Eof }
+
+    fn check(self, kind: TK) -> bool { !self.at_end() && same(self.peek().kind, kind) }
+
+    fn advance(mut self) -> Token {
+        if !self.at_end() {
+            self.current += 1
+        }
+        clone_token(self.previous())
+    }
+
+    fn matches(mut self, kind: TK) -> bool {
+        if self.check(kind) {
+            self.current += 1
+            return true
+        }
+        false
+    }
+
+    fn consume(mut self, kind: TK, msg: str) -> Result[Token, ParseError] {
+        if self.check(kind) {
+            return Ok(self.advance())
+        }
+        Err(self.error_at_current(msg))
+    }
+
+    fn error_at_current(mut self, msg: str) -> ParseError {
+        const t = clone_token(self.peek())
+        self.error(t, msg)
+    }
+
+    fn error(mut self, t: Token, msg: str) -> ParseError {
+        if t.kind is .Eof {
+            self.errors.push("[line {t.line}] Error at end: {msg}")
+        } else {
+            self.errors.push("[line {t.line}] Error at '{t.lexeme}': {msg}")
+        }
+        ParseError {}
+    }
+
+    fn next_id(mut self) -> usize {
+        self.ids += 1
+        self.ids - 1
+    }
+
+    /// Skips to the start of the next statement after a syntax error.
+    fn synchronize(mut self) {
+        self.advance();
+        while !self.at_end() {
+            if self.previous().kind is .Semicolon {
+                return
+            }
+            match self.peek().kind {
+                .Class | .Fun | .Var | .For | .If | .While | .Print | .Return => return,
+                _ => {},
+            }
+            self.advance();
+        }
+    }
+
+    fn declaration(mut self) -> Stmt? {
+        var result = if self.matches(.Class) {
+            self.class_declaration()
+        } else if self.matches(.Fun) {
+            self.function("function")
+        } else if self.matches(.Var) {
+            self.var_declaration()
+        } else {
+            self.statement()
+        }
+        match take result {
+            Ok(s) => Some(s),
+            Err(_) => {
+                self.synchronize()
+                None
+            },
+        }
+    }
+
+    fn class_declaration(mut self) -> Result[Stmt, ParseError] {
+        const name = self.consume(.Identifier, "Expect class name.")?
+        var superclass: Expr? = None
+        if self.matches(.Less) {
+            const s = self.consume(.Identifier, "Expect superclass name.")?
+            superclass = Some(Expr.Variable(self.next_id(), s))
+        }
+        self.consume(.LeftBrace, "Expect '{{' before class body.")?;
+        var methods = List[usize].new()
+        while !self.check(.RightBrace) && !self.at_end() {
+            match self.function("method")? {
+                Stmt.Function(i) => methods.push(i),
+                _ => {},
+            }
+        }
+        self.consume(.RightBrace, "Expect '}}' after class body.")?;
+        Ok(Stmt.Class(name, superclass, methods))
+    }
+
+    fn function(mut self, kind: str) -> Result[Stmt, ParseError] {
+        const name = self.consume(.Identifier, "Expect {kind} name.".as_str())?
+        self.consume(.LeftParen, "Expect '(' after {kind} name.".as_str())?;
+        var params = List[Token].new()
+        if !self.check(.RightParen) {
+            loop {
+                if params.len() >= 255 {
+                    const t = clone_token(self.peek())
+                    self.error(t, "Can't have more than 255 parameters.");
+                }
+                params.push(self.consume(.Identifier, "Expect parameter name.")?)
+                if !self.matches(.Comma) {
+                    break
+                }
+            }
+        }
+        self.consume(.RightParen, "Expect ')' after parameters.")?;
+        self.consume(.LeftBrace, "Expect '{{' before {kind} body.".as_str())?;
+        const body = self.block()?
+        self.funs.push(FunDecl { name, params, body })
+        Ok(Stmt.Function(self.funs.len() - 1))
+    }
+
+    fn var_declaration(mut self) -> Result[Stmt, ParseError] {
+        const name = self.consume(.Identifier, "Expect variable name.")?
+        var init: Expr? = None
+        if self.matches(.Equal) {
+            init = Some(self.expression()?)
+        }
+        self.consume(.Semicolon, "Expect ';' after variable declaration.")?;
+        Ok(Stmt.Var(name, init))
+    }
+
+    fn statement(mut self) -> Result[Stmt, ParseError] {
+        if self.matches(.For) {
+            return self.for_statement()
+        }
+        if self.matches(.If) {
+            return self.if_statement()
+        }
+        if self.matches(.Print) {
+            const value = self.expression()?
+            self.consume(.Semicolon, "Expect ';' after value.")?;
+            return Ok(Stmt.Print(value))
+        }
+        if self.matches(.Return) {
+            return self.return_statement()
+        }
+        if self.matches(.While) {
+            self.consume(.LeftParen, "Expect '(' after 'while'.")?;
+            const cond = self.expression()?
+            self.consume(.RightParen, "Expect ')' after condition.")?;
+            const body = self.statement()?
+            return Ok(Stmt.While(cond, Box.new(body)))
+        }
+        if self.matches(.LeftBrace) {
+            return Ok(Stmt.Block(self.block()?))
+        }
+        const e = self.expression()?
+        self.consume(.Semicolon, "Expect ';' after expression.")?;
+        Ok(Stmt.Expression(e))
+    }
+
+    /// `for` desugars to a block holding the initializer and a `while`.
+    fn for_statement(mut self) -> Result[Stmt, ParseError] {
+        self.consume(.LeftParen, "Expect '(' after 'for'.")?;
+        var init: Stmt? = None
+        if self.matches(.Semicolon) {
+        } else if self.matches(.Var) {
+            init = Some(self.var_declaration()?)
+        } else {
+            const e = self.expression()?
+            self.consume(.Semicolon, "Expect ';' after expression.")?;
+            init = Some(Stmt.Expression(e))
+        }
+        var cond: Expr? = None
+        if !self.check(.Semicolon) {
+            cond = Some(self.expression()?)
+        }
+        self.consume(.Semicolon, "Expect ';' after loop condition.")?;
+        var incr: Expr? = None
+        if !self.check(.RightParen) {
+            incr = Some(self.expression()?)
+        }
+        self.consume(.RightParen, "Expect ')' after for clauses.")?;
+        var body = self.statement()?
+        if incr.take_out() is Some(i) {
+            var both = List[Stmt].new()
+            both.push(body)
+            both.push(Stmt.Expression(i))
+            body = Stmt.Block(both)
+        }
+        const condition = match cond.take_out() {
+            Some(c) => c,
+            None => Expr.Literal(.True),
+        }
+        body = Stmt.While(condition, Box.new(body))
+        if init.take_out() is Some(s) {
+            var both = List[Stmt].new()
+            both.push(s)
+            both.push(body)
+            body = Stmt.Block(both)
+        }
+        Ok(body)
+    }
+
+    fn if_statement(mut self) -> Result[Stmt, ParseError] {
+        self.consume(.LeftParen, "Expect '(' after 'if'.")?;
+        const cond = self.expression()?
+        self.consume(.RightParen, "Expect ')' after if condition.")?;
+        const then = self.statement()?
+        var other: Box[Stmt]? = None
+        if self.matches(.Else) {
+            other = Some(Box.new(self.statement()?))
+        }
+        Ok(Stmt.If(cond, Box.new(then), other))
+    }
+
+    fn return_statement(mut self) -> Result[Stmt, ParseError] {
+        const keyword = clone_token(self.previous())
+        var value: Expr? = None
+        if !self.check(.Semicolon) {
+            value = Some(self.expression()?)
+        }
+        self.consume(.Semicolon, "Expect ';' after return value.")?;
+        Ok(Stmt.Return(keyword, value))
+    }
+
+    fn block(mut self) -> Result[List[Stmt], ParseError] {
+        var stmts = List[Stmt].new()
+        while !self.check(.RightBrace) && !self.at_end() {
+            match self.declaration() {
+                Some(s) => stmts.push(s),
+                None => {},
+            }
+        }
+        self.consume(.RightBrace, "Expect '}}' after block.")?;
+        Ok(stmts)
+    }
+
+    fn expression(mut self) -> Result[Expr, ParseError] { self.assignment() }
+
+    fn assignment(mut self) -> Result[Expr, ParseError] {
+        var e = self.or()?
+        if self.matches(.Equal) {
+            const equals = clone_token(self.previous())
+            const value = self.assignment()?
+            if e is Expr.Variable(_, name) {
+                return Ok(Expr.Assign(self.next_id(), clone_token(name), Box.new(value)))
+            }
+            match take e {
+                Expr.Get(object, name) => {
+                    return Ok(Expr.Set(object, name, Box.new(value)))
+                },
+                other => {
+                    // Reported, but the parser is not confused.
+                    self.error(equals, "Invalid assignment target.");
+                    return Ok(other)
+                },
+            }
+        }
+        Ok(e)
+    }
+
+    fn or(mut self) -> Result[Expr, ParseError] {
+        var e = self.and()?
+        while self.matches(.Or) {
+            const op = clone_token(self.previous())
+            const right = self.and()?
+            e = Expr.Logical(Box.new(e), op, Box.new(right))
+        }
+        Ok(e)
+    }
+
+    fn and(mut self) -> Result[Expr, ParseError] {
+        var e = self.equality()?
+        while self.matches(.And) {
+            const op = clone_token(self.previous())
+            const right = self.equality()?
+            e = Expr.Logical(Box.new(e), op, Box.new(right))
+        }
+        Ok(e)
+    }
+
+    fn equality(mut self) -> Result[Expr, ParseError] {
+        var e = self.comparison()?
+        while self.matches(.BangEqual) || self.matches(.EqualEqual) {
+            const op = clone_token(self.previous())
+            const right = self.comparison()?
+            e = Expr.Binary(Box.new(e), op, Box.new(right))
+        }
+        Ok(e)
+    }
+
+    fn comparison(mut self) -> Result[Expr, ParseError] {
+        var e = self.term()?
+        while self.matches(.Greater) || self.matches(.GreaterEqual) || self.matches(.Less) || self.matches(.LessEqual) {
+            const op = clone_token(self.previous())
+            const right = self.term()?
+            e = Expr.Binary(Box.new(e), op, Box.new(right))
+        }
+        Ok(e)
+    }
+
+    fn term(mut self) -> Result[Expr, ParseError] {
+        var e = self.factor()?
+        while self.matches(.Minus) || self.matches(.Plus) {
+            const op = clone_token(self.previous())
+            const right = self.factor()?
+            e = Expr.Binary(Box.new(e), op, Box.new(right))
+        }
+        Ok(e)
+    }
+
+    fn factor(mut self) -> Result[Expr, ParseError] {
+        var e = self.unary()?
+        while self.matches(.Slash) || self.matches(.Star) {
+            const op = clone_token(self.previous())
+            const right = self.unary()?
+            e = Expr.Binary(Box.new(e), op, Box.new(right))
+        }
+        Ok(e)
+    }
+
+    fn unary(mut self) -> Result[Expr, ParseError] {
+        if self.matches(.Bang) || self.matches(.Minus) {
+            const op = clone_token(self.previous())
+            const right = self.unary()?
+            return Ok(Expr.Unary(op, Box.new(right)))
+        }
+        self.call()
+    }
+
+    fn call(mut self) -> Result[Expr, ParseError] {
+        var e = self.primary()?
+        loop {
+            if self.matches(.LeftParen) {
+                e = self.finish_call(e)?
+            } else if self.matches(.Dot) {
+                const name = self.consume(.Identifier, "Expect property name after '.'.")?
+                e = Expr.Get(Box.new(e), name)
+            } else {
+                break
+            }
+        }
+        Ok(e)
+    }
+
+    fn finish_call(mut self, take callee: Expr) -> Result[Expr, ParseError] {
+        var args = List[Expr].new()
+        if !self.check(.RightParen) {
+            loop {
+                if args.len() >= 255 {
+                    const t = clone_token(self.peek())
+                    self.error(t, "Can't have more than 255 arguments.");
+                }
+                args.push(self.expression()?)
+                if !self.matches(.Comma) {
+                    break
+                }
+            }
+        }
+        const paren = self.consume(.RightParen, "Expect ')' after arguments.")?
+        Ok(Expr.Call(Box.new(callee), paren, args))
+    }
+
+    fn primary(mut self) -> Result[Expr, ParseError] {
+        if self.matches(.False) {
+            return Ok(Expr.Literal(.False))
+        }
+        if self.matches(.True) {
+            return Ok(Expr.Literal(.True))
+        }
+        if self.matches(.Nil) {
+            return Ok(Expr.Literal(.Nil))
+        }
+        if self.matches(.Number) {
+            return Ok(Expr.Literal(Lit.Num(self.previous().num)))
+        }
+        if self.matches(.Str) {
+            return Ok(Expr.Literal(Lit.Str(self.previous().text.clone())))
+        }
+        if self.matches(.Super) {
+            const keyword = clone_token(self.previous())
+            self.consume(.Dot, "Expect '.' after 'super'.")?;
+            const method = self.consume(.Identifier, "Expect superclass method name.")?
+            return Ok(Expr.Super(self.next_id(), keyword, method))
+        }
+        if self.matches(.This) {
+            return Ok(Expr.This(self.next_id(), clone_token(self.previous())))
+        }
+        if self.matches(.Identifier) {
+            return Ok(Expr.Variable(self.next_id(), clone_token(self.previous())))
+        }
+        if self.matches(.LeftParen) {
+            const e = self.expression()?
+            self.consume(.RightParen, "Expect ')' after expression.")?;
+            return Ok(Expr.Grouping(Box.new(e)))
+        }
+        Err(self.error_at_current("Expect expression."))
+    }
+}
+
+/// Token kinds are equal.
+pub fn same(a: TK, b: TK) -> bool {
+    index(a) == index(b)
+}
+
+fn index(k: TK) -> u8 {
+    match k {
+        .LeftParen => 0, .RightParen => 1, .LeftBrace => 2, .RightBrace => 3,
+        .Comma => 4, .Dot => 5, .Minus => 6, .Plus => 7, .Semicolon => 8,
+        .Slash => 9, .Star => 10, .Bang => 11, .BangEqual => 12, .Equal => 13,
+        .EqualEqual => 14, .Greater => 15, .GreaterEqual => 16, .Less => 17,
+        .LessEqual => 18, .Identifier => 19, .Str => 20, .Number => 21,
+        .And => 22, .Class => 23, .Else => 24, .False => 25, .Fun => 26,
+        .For => 27, .If => 28, .Nil => 29, .Or => 30, .Print => 31,
+        .Return => 32, .Super => 33, .This => 34, .True => 35, .Var => 36,
+        .While => 37, .Eof => 38,
+    }
+}

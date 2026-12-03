@@ -1,0 +1,58 @@
+// The Lox syntax tree (Crafting Interpreters, chapters 5, 8, 10, 12, 13).
+// Variable, assignment, `this` and `super` expressions carry an id: the
+// resolver records how many scopes out each one's variable lives.
+
+import self.scanner.{Token}
+
+pub enum Lit {
+    Nil,
+    True,
+    False,
+    Num(f64),
+    Str(String),
+}
+
+pub enum Expr {
+    Assign(usize, Token, Box[Expr]),
+    Binary(Box[Expr], Token, Box[Expr]),
+    Call(Box[Expr], Token, List[Expr]),
+    Get(Box[Expr], Token),
+    Grouping(Box[Expr]),
+    Literal(Lit),
+    Logical(Box[Expr], Token, Box[Expr]),
+    Set(Box[Expr], Token, Box[Expr]),
+    /// `super.method`: the `super` keyword and the method name.
+    Super(usize, Token, Token),
+    This(usize, Token),
+    Unary(Token, Box[Expr]),
+    Variable(usize, Token),
+}
+
+pub enum Stmt {
+    Block(List[Stmt]),
+    /// A class: its name, its superclass (a `Variable`), and its methods
+    /// (indices into `Program.funs`).
+    Class(Token, Expr?, List[usize]),
+    Expression(Expr),
+    /// A function declaration: an index into `Program.funs`.
+    Function(usize),
+    If(Expr, Box[Stmt], Box[Stmt]?),
+    Print(Expr),
+    Return(Token, Expr?),
+    Var(Token, Expr?),
+    While(Expr, Box[Stmt]),
+}
+
+pub struct FunDecl {
+    pub name: Token,
+    pub params: List[Token],
+    pub body: List[Stmt],
+}
+
+pub struct Program {
+    pub stmts: List[Stmt],
+    /// Every function and method, in the order their bodies were parsed.
+    pub funs: List[FunDecl],
+    /// The number of expression ids handed out.
+    pub ids: usize,
+}

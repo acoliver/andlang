@@ -1,0 +1,232 @@
+// The Lox resolver (Crafting Interpreters, chapter 11): for each variable
+// use, how many scopes out its declaration is (-1: a global), and the
+// static errors about scopes, `this`, `super` and `return`.
+
+import self.scanner.{Token}
+import self.ast.{Expr, FunDecl, Program, Stmt}
+
+copy enum FunctionType { None, Function, Initializer, Method }
+
+copy enum ClassType { None, Class, Subclass }
+
+/// One scope: its names, and whether each is defined yet.
+struct Scope {
+    names: Map[String, bool],
+}
+
+scoped struct Resolver {
+    funs: [FunDecl]
+    scopes: List[Scope]
+    depths: List[i32]
+    function: FunctionType
+    class: ClassType
+    errors: List[String]
+}
+
+/// The scope distance of every expression id, and the errors.
+pub fn resolve(prog: Program) -> (List[i32], List[String]) {
+    var depths = List[i32].new()
+    for _ in 0..prog.ids {
+        depths.push(-1)
+    }
+    var r = Resolver { funs: prog.funs[..], scopes: List.new(), depths, function: .None, class: .None, errors: List.new() }
+    for s in prog.stmts {
+        r.stmt(s)
+    }
+    (r.depths, r.errors)
+}
+
+impl Resolver {
+    fn error(mut self, t: Token, msg: str) {
+        self.errors.push("[line {t.line}] Error at '{t.lexeme}': {msg}")
+    }
+
+    fn begin_scope(mut self) {
+        self.scopes.push(Scope { names: Map.new() })
+    }
+
+    fn end_scope(mut self) {
+        self.scopes.pop();
+    }
+
+    fn declare(mut self, name: Token) {
+        const n = self.scopes.len()
+        if n == 0 {
+            return
+        }
+        if self.scopes[n - 1].names.get(name.lexeme).is_some() {
+            self.error(name, "Already a variable with this name in this scope.")
+        }
+        self.scopes[n - 1].names.insert(name.lexeme.clone(), false);
+    }
+
+    fn define(mut self, name: str) {
+        const n = self.scopes.len()
+        if n > 0 {
+            self.scopes[n - 1].names.insert(name.to_string(), true);
+        }
+    }
+
+    fn resolve_local(mut self, id: usize, name: str) {
+        var i = self.scopes.len()
+        while i > 0 {
+            i -= 1
+            if self.scopes[i].names.get(name).is_some() {
+                self.depths[id] = (self.scopes.len() - 1 - i) as! i32
+                return
+            }
+        }
+    }
+
+    fn block(mut self, stmts: List[Stmt]) {
+        for s in stmts {
+            self.stmt(s)
+        }
+    }
+
+    fn stmt(mut self, s: Stmt) {
+        match s {
+            Stmt.Block(stmts) => {
+                self.begin_scope()
+                self.block(stmts)
+                self.end_scope()
+            },
+            Stmt.Class(name, superclass, methods) => self.class(name, superclass, methods),
+            Stmt.Expression(e) => self.expr(e),
+            Stmt.Function(f) => {
+                const funs = self.funs
+                self.declare(funs[f].name)
+                self.define(funs[f].name.lexeme.as_str())
+                self.function(funs[f], .Function)
+            },
+            Stmt.If(cond, then, other) => {
+                self.expr(cond)
+                self.stmt(then.get())
+                if other is Some(o) {
+                    self.stmt(o.get())
+                }
+            },
+            Stmt.Print(e) => self.expr(e),
+            Stmt.Return(keyword, value) => {
+                if self.function is .None {
+                    self.error(keyword, "Can't return from top-level code.")
+                }
+                if value is Some(v) {
+                    if self.function is .Initializer {
+                        self.error(keyword, "Can't return a value from an initializer.")
+                    }
+                    self.expr(v)
+                }
+            },
+            Stmt.Var(name, init) => {
+                self.declare(name)
+                if init is Some(i) {
+                    self.expr(i)
+                }
+                self.define(name.lexeme.as_str())
+            },
+            Stmt.While(cond, body) => {
+                self.expr(cond)
+                self.stmt(body.get())
+            },
+        }
+    }
+
+    fn class(mut self, name: Token, superclass: Expr?, methods: List[usize]) {
+        const enclosing = self.class
+        self.class = .Class
+        self.declare(name)
+        self.define(name.lexeme.as_str())
+        if superclass is Some(s) {
+            if s is Expr.Variable(_, super_name) {
+                if super_name.lexeme.as_str() == name.lexeme.as_str() {
+                    self.error(super_name, "A class can't inherit from itself.")
+                }
+            }
+            self.class = .Subclass
+            self.expr(s)
+            self.begin_scope()
+            self.define("super")
+        }
+        self.begin_scope()
+        self.define("this")
+        for m in methods {
+            const funs = self.funs
+            const kind = if funs[m].name.lexeme.as_str() == "init" { FunctionType.Initializer } else { FunctionType.Method }
+            self.function(funs[m], kind)
+        }
+        self.end_scope()
+        if superclass.is_some() {
+            self.end_scope()
+        }
+        self.class = enclosing
+    }
+
+    fn function(mut self, f: FunDecl, kind: FunctionType) {
+        const enclosing = self.function
+        self.function = kind
+        self.begin_scope()
+        for p in f.params {
+            self.declare(p)
+            self.define(p.lexeme.as_str())
+        }
+        self.block(f.body)
+        self.end_scope()
+        self.function = enclosing
+    }
+
+    fn expr(mut self, e: Expr) {
+        match e {
+            Expr.Assign(id, name, value) => {
+                self.expr(value.get())
+                self.resolve_local(id, name.lexeme.as_str())
+            },
+            Expr.Binary(l, _, r) => {
+                self.expr(l.get())
+                self.expr(r.get())
+            },
+            Expr.Call(callee, _, args) => {
+                self.expr(callee.get())
+                for a in args {
+                    self.expr(a)
+                }
+            },
+            Expr.Get(object, _) => self.expr(object.get()),
+            Expr.Grouping(inner) => self.expr(inner.get()),
+            Expr.Literal(_) => {},
+            Expr.Logical(l, _, r) => {
+                self.expr(l.get())
+                self.expr(r.get())
+            },
+            Expr.Set(object, _, value) => {
+                self.expr(value.get())
+                self.expr(object.get())
+            },
+            Expr.Super(id, keyword, _) => {
+                if self.class is .None {
+                    self.error(keyword, "Can't use 'super' outside of a class.")
+                } else if self.class is .Class {
+                    self.error(keyword, "Can't use 'super' in a class with no superclass.")
+                }
+                self.resolve_local(id, "super")
+            },
+            Expr.This(id, keyword) => {
+                if self.class is .None {
+                    self.error(keyword, "Can't use 'this' outside of a class.")
+                    return
+                }
+                self.resolve_local(id, "this")
+            },
+            Expr.Unary(_, right) => self.expr(right.get()),
+            Expr.Variable(id, name) => {
+                const n = self.scopes.len()
+                if n > 0 {
+                    if self.scopes[n - 1].names.get(name.lexeme) is Some(false) {
+                        self.error(name, "Can't read local variable in its own initializer.")
+                    }
+                }
+                self.resolve_local(id, name.lexeme.as_str())
+            },
+        }
+    }
+}

@@ -1,0 +1,57 @@
+// spec: mod.import, std.modules, items.enum, mem.box, mem.collections, own.scoped, expr.match, err.result
+// since: v0.08
+// args: tests/maturity/lox_interpreter/data/sample.lox
+// stdout-file: ../expected.out
+// Maturity program `lox_interpreter`: a tree-walking interpreter for Lox,
+// from Crafting Interpreters (jlox). It runs one script and reports errors
+// as jlox does: syntax and resolution errors exit with 65, runtime errors
+// with 70. stage0/tests/lox.rs runs the book's test suite against it.
+import std.env
+import std.fs
+import std.process
+import self.scanner.{scan}
+import self.parser.{parse}
+import self.resolver.{resolve}
+import self.interp.{new_interp}
+
+fn main() {
+    const args = env.args()
+    if args.len() != 2 {
+        eprintln("Usage: lox_interpreter [script]")
+        process.exit(64)
+    }
+    const source = match fs.read_to_string(args[1].as_str()) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln("cannot read {args[1]}: {e}")
+            process.exit(66)
+        },
+    }
+    const (tokens, scan_errors) = scan(source.as_str())
+    const (program, parse_errors) = parse(tokens[..])
+    if !scan_errors.is_empty() || !parse_errors.is_empty() {
+        for e in scan_errors {
+            eprintln(e)
+        }
+        for e in parse_errors {
+            eprintln(e)
+        }
+        process.exit(65)
+    }
+    const (depths, resolve_errors) = resolve(program)
+    if !resolve_errors.is_empty() {
+        for e in resolve_errors {
+            eprintln(e)
+        }
+        process.exit(65)
+    }
+    var interp = new_interp(depths)
+    match interp.run(program) {
+        Ok(()) => {},
+        Err(e) => {
+            eprintln(e.msg)
+            eprintln("[line {e.line}]")
+            process.exit(70)
+        },
+    }
+}

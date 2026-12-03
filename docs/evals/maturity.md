@@ -48,7 +48,7 @@ run by passing the package directory to `andlang run`.
 | `call_c` ✓ | v0.08 | libm via `@link("m")`, libc `qsort`/`bsearch` with `extern "C" fn` comparators, `@repr(C)` structs by value and by pointer; output matches C and Rust twins | yes (1.08× C: time is spent in libc `qsort`) |
 | `binary_search` ✓ | v0.08 | contracts: sortedness `requires`, `ensures` over `Option` results, `lower_bound`, `isqrt` | |
 | `multi_module` ✓ | v0.08 | three modules, package visibility, aliased path dependency | |
-| `lox_interpreter` | v0.09 | a full tree-walking interpreter | yes |
+| `lox_interpreter` ✓ | v0.09 | a full tree-walking interpreter (scanner, parser, resolver, classes, closures; arenas for environments and objects): passes all 239 tests of the Crafting Interpreters suite that the book runs for jlox (`stage0/tests/lox.rs`) | yes (`fib(27)`: 0.23 s; the method-call benchmarks are slow because bound methods allocate environments that are never freed) |
 | `andlang_lexer` ✓ | v0.09 | the compiler's lexer in Andlang: token dump identical to `andlang lex` on all 1,388 UTF-8 sources in `tests/` and `std/` (`stage0/tests/andlang_lexer.rs`), including lexical errors | yes (0.21 s for all 1,388 files, release build) |
 | `andlang_compiler` | v0.1 | the compiler itself | yes (self-build time) |
 
