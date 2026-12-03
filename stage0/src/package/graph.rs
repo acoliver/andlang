@@ -142,6 +142,10 @@ impl<'a> Loader<'a> {
         let Entry::Vacant(slot) = self.scheduled.entry(id.clone()) else { return Ok(()) };
         let source = if id.package == PackageId::ROOT {
             self.root_sources.take(&id.name)?
+        } else if id.package == PackageId::Std {
+            let text = super::bundled::source(&id.name)
+                .ok_or_else(|| LoadError::InvalidModulePath(format!("std.{}", id.name)))?;
+            SourceFile::new(format!("std/{}.and", id.name.replace('.', "/")), text.into())
         } else {
             let root = self.scope.as_ref().expect("dependency import").root(id.package);
             let mut source = super::read_source(root, &id.name)?;
@@ -189,7 +193,9 @@ impl<'a> Loader<'a> {
                 .into());
             }
             from
-        } else if let Some(scope) = &self.scope {
+        } else if root.name == "std" {
+            PackageId::Std
+        } else if let Some(scope) = self.scope.as_ref().filter(|_| from != PackageId::Std) {
             scope.dependency(from, &root.name).ok_or_else(|| {
                 Diagnostic::error(
                     "E0305",
@@ -210,6 +216,14 @@ impl<'a> Loader<'a> {
         } else {
             segments.iter().map(|segment| segment.name.as_str()).collect::<Vec<_>>().join(".")
         };
+        if package == PackageId::Std && super::bundled::source(&name).is_none() {
+            return Err(Diagnostic::error(
+                "E0200",
+                span,
+                format!("standard module `std.{name}` is not yet bundled"),
+            )
+            .into());
+        }
         let target = ModuleId { package, name };
         self.schedule(target.clone(), sources).map_err(|error| {
             let code = match error {

@@ -2,6 +2,8 @@
 
 #[path = "package/module_aliases.rs"]
 mod module_aliases;
+#[path = "package/std_path.rs"]
+mod std_path;
 
 use stage0::ast::ImportKind;
 use stage0::diag::Format;

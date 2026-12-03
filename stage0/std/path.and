@@ -1,0 +1,99 @@
+// Lexical path operations. `/` is the path separator on every target; these
+// functions do not access the filesystem or normalize `.` and `..` components.
+
+/// Joins two slash-separated paths without normalizing their components.
+pub fn join(a: str, b: str) -> String {
+    if b.starts_with("/") {
+        return String.from(b)
+    }
+    if a.is_empty() {
+        return String.from(b)
+    }
+    if b.is_empty() {
+        return String.from(a)
+    }
+    var out = String.from(a)
+    if !a.ends_with("/") {
+        out.push('/')
+    }
+    out.push_str(b)
+    out
+}
+
+/// The final filename extension, excluding its leading dot.
+pub fn extension(p: str) -> str? {
+    const end = path_end(p)
+    if end == 0 {
+        return None
+    }
+    const start = file_start(p, end)
+    const name = p[start..end]
+    if name == "." || name == ".." {
+        return None
+    }
+    const Some(dot_at) = extension_dot(p, start, end) else { return None }
+    Some(p[dot_at + 1..end])
+}
+
+/// The final filename without its extension, preserving the original slice.
+pub fn file_stem(p: str) -> str? {
+    const end = path_end(p)
+    if end == 0 {
+        return None
+    }
+    const start = file_start(p, end)
+    const name = p[start..end]
+    if name == "." || name == ".." {
+        return None
+    }
+    const Some(dot_at) = extension_dot(p, start, end) else { return Some(name) }
+    Some(p[start..dot_at])
+}
+
+/// The path before its final component, preserving its original slice.
+pub fn parent(p: str) -> str? {
+    const end = path_end(p)
+    if end == 0 {
+        return None
+    }
+    var start = end
+    while start > 0 && p.byte_at(start - 1) != b'/' {
+        start -= 1
+    }
+    if start == 0 {
+        return Some(p[0..0])
+    }
+    var parent_end = start - 1
+    while parent_end > 0 && p.byte_at(parent_end - 1) == b'/' {
+        parent_end -= 1
+    }
+    if parent_end == 0 && p.starts_with("/") {
+        parent_end = 1
+    }
+    Some(p[0..parent_end])
+}
+
+fn path_end(p: str) -> usize {
+    var end = p.len()
+    while end > 0 && p.byte_at(end - 1) == b'/' {
+        end -= 1
+    }
+    end
+}
+
+fn file_start(p: str, end: usize) -> usize {
+    var start = end
+    while start > 0 && p.byte_at(start - 1) != b'/' {
+        start -= 1
+    }
+    start
+}
+
+fn extension_dot(p: str, start: usize, end: usize) -> usize? {
+    var i = end
+    while i > start + 1 {
+        i -= 1
+        if p.byte_at(i) == b'.' { return Some(i) }
+    }
+    None
+}

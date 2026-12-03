@@ -388,8 +388,9 @@ their package, and private functions only within their declaring file.
 
 Only source modules reachable from the executable entry through imports are
 compiled. This slice does not build standalone libraries or emit package
-interfaces. It does not support explicit standard-library module imports (the
-prelude and existing intrinsic paths remain available), direct dependency
+interfaces. In package mode `import std.path` provides lexical `join`, `extension`,
+`file_stem`, and `parent`; other standard modules are not yet bundled. The
+prelude and existing intrinsic paths remain available. Unsupported: direct dependency
 paths in expressions without an import, unused-import warnings, or qualified
 types. Module aliases are not values and only qualify functions declared in
 the imported module. Generic functions can be called but cannot be used as

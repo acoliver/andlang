@@ -1,5 +1,6 @@
 //! Package manifests, path dependencies, and same-package module imports.
 
+mod bundled;
 mod deps;
 mod graph;
 mod manifest;

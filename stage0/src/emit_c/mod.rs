@@ -65,7 +65,8 @@ fn mangle(p: &Program, f: &Function) -> String {
     };
     let prefix = prefix(p);
     match f.module.package {
-        PackageId::Std => format!("{prefix}_0s_{local}"),
+        PackageId::Std if f.module.name == "std" => format!("{prefix}_0s_{local}"),
+        PackageId::Std => format!("{prefix}_0b_{}_{local}", encode_module(&f.module.name)),
         PackageId::ROOT if f.module.name == p.module => format!("{prefix}_{local}"),
         PackageId::ROOT => format!("{prefix}_0m_{}_{local}", encode_module(&f.module.name)),
         PackageId::User(id) => format!("{prefix}_0d_{id}_{}_{local}", encode_module(&f.module.name)),
