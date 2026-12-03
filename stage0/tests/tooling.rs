@@ -112,6 +112,11 @@ fn json_contract_for_warning_and_error() {
             0,
             r#"{"version":1,"severity":"warning","code":"W0201","message":"`&` mixed with `==` without parentheses","path":"tests/check/bitwise_comparison_warning.and","span":{"start":170,"end":179,"line":8,"column":15},"help":"add parentheses to make the intended grouping explicit"}"#,
         ),
+        (
+            "tests/compile_fail/own/move_out_of_take_param_match.and",
+            1,
+            r#"{"version":1,"severity":"error","code":"E0530","message":"cannot move out of `s`, which borrows `e.0`","path":"tests/compile_fail/own/move_out_of_take_param_match.and","span":{"start":260,"end":261,"line":9,"column":24},"help":"rebind it with `var e = e`, then match on `take e` to move the value into the pattern's bindings"}"#,
+        ),
     ];
     for (path, status, expected) in cases {
         let out = cli(&["check", "--format=json", path]);

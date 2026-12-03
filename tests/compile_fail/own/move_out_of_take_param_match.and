@@ -1,0 +1,12 @@
+// spec: own.move.explicit, expr.match
+// since: v0.07
+// expect-error: E0530 at 9:24
+// no-other-diagnostics
+// `take` needs a `var` place, so an owned parameter is rebound first.
+enum E { A(String), B }
+
+fn pick(take e: E) -> String {
+    match e { .A(s) => s, .B => String.new() }
+}
+
+fn main() { println(pick(.A(String.from("x")))) }

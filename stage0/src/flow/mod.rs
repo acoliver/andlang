@@ -134,6 +134,8 @@ struct Analyzer<'a> {
     loops: Vec<LoopAcc>,
     /// For pattern bindings that borrow a part of a place: the names of
     /// that part and of the matched place (for messages).
+    /// For a binding that borrows part of a matched place: that part, and
+    /// how to move the whole place instead.
     borrowed: Vec<Option<(String, String)>>,
     /// The `defer` blocks registered in the enclosing scopes (copies, for
     /// checking them at every exit: they run there, [stmt.defer]).
@@ -405,14 +407,14 @@ impl Analyzer<'_> {
             .with_help("a `ref` binding borrows its place; move out of the place itself, or copy the value");
             return Some(d);
         }
-        if let Some((part, whole)) = self.borrowed[id].clone() {
+        if let Some((part, take)) = self.borrowed[id].clone() {
             let name = self.show_place(place);
             let d = Diagnostic::error(
                 "E0530",
                 span,
                 format!("cannot move out of `{}`, which borrows `{}`", name, part),
             )
-            .with_help(format!("match on `take {}` to move the value into the pattern's bindings", whole));
+            .with_help(format!("{take} to move the value into the pattern's bindings"));
             return Some(d);
         }
         if let (false, LocalKind::Param(mode @ (ParamMode::Borrow | ParamMode::Mut))) = (explicit, kind) {

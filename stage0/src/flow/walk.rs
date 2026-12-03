@@ -536,7 +536,7 @@ impl Analyzer<'_> {
     /// `whole`: `var` would move it out (E0531).
     fn borrowing_bind(&mut self, id: LocalId, part: &Place, whole: &Place) {
         let of = self.show_place(part);
-        let whole = self.show_place(whole);
+        let take = self.take_hint(whole);
         if self.f.locals[id].kind == LocalKind::Var {
             let name = self.f.locals[id].name.clone();
             let d = Diagnostic::error(
@@ -544,13 +544,23 @@ impl Analyzer<'_> {
                 self.f.locals[id].decl,
                 format!("cannot bind `{}` with `var`: it would move `{}` out of a borrowed place", name, of),
             )
-            .with_help(format!(
-                "match on `take {}` to move the value, or bind without `var` to borrow it",
-                whole
-            ));
+            .with_help(format!("{take} to move the value, or bind without `var` to borrow it"));
             self.report(Root::Local(id), d);
         }
-        self.borrowed[id] = Some((of, whole));
+        self.borrowed[id] = Some((of, take));
+    }
+
+    /// How to move out of the matched place: `take` needs a `var` root
+    /// ([own.move.explicit]), so an immutable owner is rebound first.
+    fn take_hint(&self, whole: &Place) -> String {
+        let shown = self.show_place(whole);
+        match whole.root {
+            Root::Local(root) if self.f.locals[root].kind != LocalKind::Var => {
+                let name = &self.f.locals[root].name;
+                format!("rebind it with `var {name} = {name}`, then match on `take {shown}`")
+            }
+            _ => format!("match on `take {shown}`"),
+        }
     }
 
     pub(super) fn bind(&mut self, pat: &Pat, src: Option<&Place>, moves: bool, s: &mut State) {
