@@ -519,7 +519,7 @@ fn unsupported_import_kinds_are_diagnosed_at_the_selection() {
     assert!(result.program.is_none() && result.c_source.is_none());
     let short = result.render_diagnostics(Format::Short);
     assert!(short.contains("src/main.and:1:19: error[E0200]"), "{short}");
-    assert!(short.contains("src/main.and:1:26: error[E0200]"), "{short}");
+    assert!(!short.contains("src/main.and:1:26: error"), "{short}");
     assert!(short.contains("src/math.and:1:1: error[E0200]"), "{short}");
 }
 
@@ -584,6 +584,10 @@ fn cli_runs_public_helper_and_reports_private_import_at_use_site() {
     let success = run();
     assert!(success.status.success(), "{}", String::from_utf8_lossy(&success.stderr));
     assert_eq!(success.stdout, b"42\n");
+    fixture.write("src/helpers.and", "pkg fn answer() -> i32 { 43 }");
+    let package_visible = run();
+    assert!(package_visible.status.success(), "{}", String::from_utf8_lossy(&package_visible.stderr));
+    assert_eq!(package_visible.stdout, b"43\n");
     fixture.write("src/helpers.and", "fn answer() -> i32 { 42 }");
     let failure = run();
     assert!(!failure.status.success());

@@ -373,8 +373,8 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   carry `requires(safety)` or `@safety_doc_only`.
 
 **Stage0 status:** The executable package driver API checks and emits
-selective `self` imports of public Andlang functions. It does not yet
-support other imported item kinds, `pkg` imports, non-function items
+selective `self` imports of `pub` and `pkg` Andlang functions. It does not yet
+support other imported item kinds, non-function items
 outside the entry module, or explicit impls in multi-module packages.
 `andlang run <package-dir>` reads `andlang.toml` and executes `src/main.and`;
 path dependencies and library-only targets are not yet compiled.

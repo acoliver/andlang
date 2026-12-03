@@ -75,13 +75,14 @@ impl<'a> Globals<'a> {
             let local = &selected.alias.as_ref().unwrap_or(&selected.name).name;
             let def = bindings.imports()[local];
             match &def.item.kind {
-                ItemKind::Fn(fun) if def.item.vis == ast::Visibility::Pub && !fun.extern_c => {
+                // The resolver already checked access from the importing module.
+                ItemKind::Fn(fun) if !fun.extern_c => {
                     self.items.insert(local.clone(), functions[&fun.name.span]);
                 }
                 _ => self.diags.push(Diagnostic::error(
                     "E0200",
                     selected.name.span,
-                    "stage0 only supports importing public Andlang functions",
+                    "stage0 only supports importing Andlang functions",
                 )),
             }
         }
