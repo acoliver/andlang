@@ -1,0 +1,20 @@
+// spec: types.layout, abi.layout, mem.inline, types.array
+// since: v0.08
+// stdout: 12 4\ntrue 12\ntrue\n
+// A `@repr(C)` struct has the C layout; other structs' layout is
+// unspecified. Fixed-size arrays, locals and fields are stored inline.
+@repr(C)
+struct Header { tag: u8, size: u32, count: u16 }
+
+struct Inline { values: [i64; 4], tag: u8 }
+
+struct Plain { a: u8, b: i64, c: u8 }
+
+fn main() {
+    // `@repr(C)` has C's layout: 1-byte tag, padding, 4-byte size, 2-byte count, padding.
+    println("{std.mem.size_of[Header]()} {std.mem.align_of[Header]()}")
+    // Arrays are stored inline: a struct holding `[i64; 4]` holds all 32 bytes.
+    println("{std.mem.size_of[Inline]() >= 33} {std.mem.size_of[[i32; 3]]()}")
+    // Other layouts are unspecified; only the fields' own sizes are fixed.
+    println("{std.mem.size_of[Plain]() >= 10}")
+}

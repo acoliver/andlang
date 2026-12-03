@@ -1,0 +1,8 @@
+// spec: lex.source
+// since: v0.08
+// expect-error: E0102 at 7:17
+// no-other-diagnostics
+// A carriage return that is not followed by a line feed is an error.
+fn main() {
+    println("a")    println("b")
+}

@@ -1,0 +1,13 @@
+// spec: own.norc, own.move, own.staging
+// since: v0.08
+// expect-error: E0505 at 12:13
+// no-other-diagnostics
+// A value with one owner cannot be used after it moves: the compiler does
+// not add reference counting or copies. The help suggests `.clone()`.
+fn consume(take s: String) {}
+
+fn main() {
+    const s = String.from("a")
+    consume(s)
+    println(s)
+}

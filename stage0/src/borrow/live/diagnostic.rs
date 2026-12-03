@@ -236,6 +236,7 @@ impl Analyzer<'_> {
         let msg = match operation {
             BorrowOperation::Move => format!("cannot move `{owner}` while {view} still borrows it"),
             BorrowOperation::Assign => format!("cannot assign to `{owner}` while {view} still borrows it"),
+            BorrowOperation::Read => format!("cannot use `{owner}` while {view} borrows it exclusively"),
             BorrowOperation::MutableArgument => {
                 format!("`{owner}` is passed as `mut` while {view} still borrows it")
             }
@@ -284,6 +285,16 @@ impl Analyzer<'_> {
         if self.reported || live.is_empty() {
             return;
         }
+        if let Some(place) = place_of(e) {
+            self.check_live_read(&place, e.loc.span, live);
+            // Only index operands remain to be checked inside a place.
+            for proj in &place.path {
+                if let Proj::Index(index, _) = proj {
+                    self.check_live_expr(index, live);
+                }
+            }
+            return;
+        }
         if let ExprKind::Move(p) | ExprKind::Take(p) = &e.kind {
             if let Some(conflict) = self.live_borrow_of(p, live) {
                 self.report_live_conflict(
@@ -300,6 +311,59 @@ impl Analyzer<'_> {
         if !self.reported {
             self.check_live_mut_args(e, live);
         }
+    }
+
+    /// Any use of a place conflicts with a live exclusive borrow of it.
+    pub(super) fn check_live_place_read(&mut self, e: &Expr, live: &LiveSet) {
+        if let Some(place) = place_of(e).filter(|_| self.report && !self.reported) {
+            self.check_live_read(&place, e.loc.span, live);
+        }
+    }
+
+    /// Every place read in `e`, as [`Self::check_live_read`] does for one.
+    pub(super) fn check_live_place_reads(&mut self, e: &Expr, live: &LiveSet) {
+        if !self.report || self.reported {
+            return;
+        }
+        if let Some(place) = place_of(e) {
+            self.check_live_read(&place, e.loc.span, live);
+            for proj in &place.path {
+                if let Proj::Index(index, _) = proj {
+                    self.check_live_place_reads(index, live);
+                }
+            }
+            return;
+        }
+        e.for_each_child(&mut |child| self.check_live_place_reads(child, live));
+    }
+
+    /// A read of an owned place while a live `mut ref` binding (or a `for x in
+    /// mut` element) borrows an overlapping place exclusively ([own.excl]).
+    pub(super) fn check_live_read(&mut self, p: &Place, span: Span, live: &LiveSet) {
+        let Root::Local(root) = p.root else { return };
+        if matches!(self.f.locals[root].kind, LocalKind::Ref(_)) || self.owned_storage_root(p).is_none() {
+            return;
+        }
+        let exclusive = live.iter().find_map(|&use_| match use_ {
+            LiveUse::Local(id)
+                if id != root
+                    && self.f.locals[id].kind == LocalKind::Ref(true)
+                    && self.alias_places[id].as_ref().is_some_and(|place| place.overlaps(p)) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        });
+        let Some(id) = exclusive else { return };
+        let Some(owner) = self.owned_storage_root(p) else { return };
+        let view = format!("`{}`", self.f.locals[id].name);
+        self.report_live_conflict(
+            (owner, LiveUse::Local(id), view),
+            BorrowOperation::Read,
+            "E0602",
+            span,
+            "use the `mut ref` binding for the last time before using its place",
+        );
     }
 
     pub(super) fn check_live_store(&mut self, p: &Place, span: Span, live: &LiveSet) {

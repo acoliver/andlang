@@ -1,0 +1,18 @@
+// spec: types.equiv, types.struct, types.tuple
+// since: v0.08
+// expect-error: E0401 at 13:20
+// no-other-diagnostics
+struct Meters { value: f64 }
+struct Feet { value: f64 }
+
+fn show(m: Meters) -> f64 { m.value }
+
+fn main() {
+    const f = Feet { value: 3.0 }
+    // Structs are nominal: the same fields do not make the same type.
+    println("{show(f)}")
+    // Tuples are structural.
+    const t: (i32, bool) = (1, true)
+    const u: (i32, bool) = t
+    println("{u.0}")
+}

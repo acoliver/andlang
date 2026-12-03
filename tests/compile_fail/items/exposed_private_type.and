@@ -1,0 +1,44 @@
+// spec: items.vis
+// since: v0.08
+// expect-error: E0302 at 19:18
+// expect-error: E0302 at 20:25
+// expect-error: E0302 at 24:25
+// expect-error: E0302 at 27:12
+// expect-error: E0302 at 31:21
+// expect-error: E0302 at 38:33
+// expect-error: E0302 at 42:18
+// no-other-diagnostics
+// A `pub` or `pkg` signature cannot mention a less visible type: function
+// parameters and results, `pub` fields, variant payloads, constants and
+// methods (as visible as both the method and its type). Generic parameters
+// and private fields or functions are not exposed.
+struct Hidden { x: i32 }
+pkg struct Internal { y: i32 }
+pub struct Shown { x: i32 }
+
+pub fn leak() -> Hidden { Hidden { x: 1 } }
+pub fn take_internal(i: Internal) -> i32 { i.y }
+pkg fn fine_pkg(i: Internal) -> i32 { i.y }
+fn fine_private(h: Hidden) -> i32 { h.x }
+pub fn generic[T](t: T) -> T { t }
+pub fn nested() -> List[Hidden]? { None }
+
+pub struct Exposes {
+    pub h: Hidden,
+    private_ok: Hidden,
+}
+
+pub enum Choice { A(Hidden), B }
+
+impl Hidden {
+    pub fn method_ok(self) -> Hidden { Hidden { x: self.x } }
+}
+
+impl Shown {
+    pub fn method_leak(self) -> Hidden { Hidden { x: self.x } }
+    fn method_private(self) -> Hidden { Hidden { x: self.x } }
+}
+
+pub const LIMIT: Internal = Internal { y: 1 }
+
+fn main() {}

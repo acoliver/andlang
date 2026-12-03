@@ -22,6 +22,9 @@ pub(crate) fn check(
 ) -> (Option<ir::Program>, Diagnostics) {
     let mut g = Globals::new(sources, modules, derived.map(|(id, _)| id), prelude);
     g.collect_modules(modules, derived, prelude);
+    for module in modules {
+        g.diags.extend(crate::resolve::exposure::check(module.file, module.bindings));
+    }
     // Unsupported package declarations cannot be lowered. Ordinary item errors
     // still allow subsequent phases to report independent diagnostics.
     if g.diags.items.iter().any(|d| d.code == "E0200") {

@@ -462,4 +462,22 @@ mod tests {
         assert!(compiled.diags.items.is_empty(), "{:?}", compiled.diags.items);
         assert!(compiled.c_source.is_some());
     }
+
+    /// The standard library cannot be replaced, so its own rule ([contract.safety])
+    /// is tested by checking a program with one more prelude file.
+    #[test]
+    fn std_unsafe_fn_must_state_its_safety_condition() {
+        let mut sources = SourceMap::default();
+        let (user, ast) = parse_internal(&mut sources, "user.and", "fn main() {}\n".into());
+        let mut prelude: Vec<_> =
+            STD_SOURCES.iter().map(|&(path, text)| parse_internal(&mut sources, path, text.into())).collect();
+        let extra = "pub unsafe fn unstated(p: *u8) -> u8 { *p }\n\
+                     pub unsafe fn stated(p: *u8) -> u8 requires(safety) !p.is_null() { *p }\n";
+        prelude.push(parse_internal(&mut sources, "std/extra.and", extra.into()));
+        let id = ModuleId { package: PackageId::ROOT, name: "user".into() };
+        let modules = [check::ModuleInput { id: &id, source: user, file: &ast, bindings: None }];
+        let (_, diags) = check::check(&modules, None, &prelude, &sources, "user", "user.and");
+        let codes: Vec<_> = diags.items.iter().map(|d| (d.code, d.message.as_str())).collect();
+        assert_eq!(codes, [("E1102", "the public `unsafe fn unstated` does not state its safety condition")]);
+    }
 }

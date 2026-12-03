@@ -1,0 +1,20 @@
+// spec: own.excl, own.place, stmt.ref
+// since: v0.08
+// stdout: b\na!\nxy\n
+// A `mut ref` binding borrows exactly its place: a disjoint field stays
+// usable, and the owner is usable again after the binding's last use.
+struct Pair { a: String, b: String }
+
+fn main() {
+    var p = Pair { a: String.from("a"), b: String.from("b") }
+    // A `mut ref` to one field leaves the other free.
+    mut ref a = p.a
+    println(p.b)
+    a.push_str("!")
+    // After its last use, the owner may be read again.
+    println(p.a)
+    var s = String.from("x")
+    mut ref m = s
+    m.push_str("y")
+    println(s)
+}

@@ -1,0 +1,14 @@
+// spec: gram.constraints, expr.if
+// since: v0.08
+// expect-error: E0203 at 11:13
+// expect-error: E0203 at 11:26
+// no-other-diagnostics
+// A struct literal at the top level of a condition must be in parentheses:
+// the `{` after `P` starts the `if` body.
+struct P { x: i32 }
+
+fn main() {
+    if P { x: 1 }.x == 1 {
+        println("needs parentheses")
+    }
+}

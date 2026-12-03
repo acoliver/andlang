@@ -1,0 +1,37 @@
+// spec: lex.ws, lex.ident, lex.punct, lex.token, gram.lex, gram.constraints, gram.check
+// since: v0.08
+// stdout: paren struct literal ok\n14 true true 1 -1 -1\n3 1065727 32 0 2 2\n
+// Tabs separate tokens; block comments nest; raw identifiers (`r#match`)
+// name keywords; `_` alone is the wildcard; integer literals take `_`,
+// `0x`/`0o`/`0b` prefixes and suffixes; tokenization is greedy, and `>>` in
+// `List[List[i32]]` needs no splitting since generics use `[ ]`. A struct
+// literal in a condition is written in parentheses. Like every file in
+// `tests/`, this one is part of the shared parser corpus ([gram.check]).
+struct P { x: i32 }
+
+fn r#match(r#fn: i32) -> i32 { r#fn + 1 }
+
+fn main() {
+	const tabbed = 1	+	2
+    /* outer /* nested */ still comment */
+    const big = 1_000_000 + 0xff_ff + 0o17 + 0b1010_1010 + 7u8 as i32
+    const shifted = 256 >> 2 >> 1
+    const nested: List[List[i32]] = List.new()
+    const p = P { x: 2 }
+    if (P { x: 1 }).x == 1 {
+        println("paren struct literal ok")
+    }
+    var _unused = 0
+    const _ = r#match(41)
+    var bits = 0b1100
+    bits &= 0b0110
+    bits |= 1
+    bits ^= 0b10
+    bits <<= 2
+    bits >>= 1
+    const logic = !(bits == 3) && (bits != 0 || false)
+    const cmp = 1 < 2 && 2 <= 2 && 3 > 2 && 3 >= 3
+    const arith = (7 + 3 - 1) * 2 / 3 % 5
+    println("{bits} {logic} {cmp} {arith} {~0i8} {-(arith)}")
+    println("{tabbed} {big} {shifted} {nested.len()} {r#match(1)} {p.x}")
+}

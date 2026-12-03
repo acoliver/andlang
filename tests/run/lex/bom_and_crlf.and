@@ -1,0 +1,9 @@
+﻿// spec: lex.source
+// since: v0.08
+// stdout: bom and crlf\nsecond line\n
+// This file starts with a byte order mark (ignored) and uses CR LF line
+// endings, which are line terminators like LF.
+fn main() {
+    println("bom and crlf")
+    println("second line")
+}

@@ -1,0 +1,44 @@
+// spec: own.place, own.pattern, pat.bind, types.ptr, types.struct
+// since: v0.08
+// stdout: box! 2 11 10 8\nc r=1.5\nc r=1.5\nstill c\n
+// Assignments and borrows reach every kind of place: nested fields, array
+// elements, `mut ref` bindings, the contents of a `Box`, and a raw pointer's
+// target (`*T`/`*mut T` are copy and need `unsafe` to dereference). Matching
+// a borrowed place binds without moving, so `s` can be matched again.
+struct Inner { name: String, count: i32 }
+struct Outer { inner: Inner, tags: [i32; 3] }
+
+enum Shape { Circle(String, f64), Square(String, f64) }
+
+static LIMIT: i32 = 10
+
+fn describe(s: Shape) -> String {
+    // Matching a borrowed place never moves: the names stay in `s`.
+    match s {
+        .Circle(name, r) => "{name} r={r}",
+        .Square(name, side) => "{name} side={side}",
+    }
+}
+
+fn main() {
+    var o = Outer { inner: Inner { name: String.from("box"), count: 1 }, tags: [1, 2, 3] }
+    // Places: fields of fields, array elements, `ref` bindings, statics,
+    // the contents of a `Box`, and a dereferenced raw pointer.
+    o.inner.count += 1
+    o.tags[2] = o.tags[0] + LIMIT
+    mut ref name = o.inner.name
+    name.push_str("!")
+    var b = Box.new(Inner { name: String.from("boxed"), count: 5 })
+    b.count *= 2
+    var n = 7
+    const p = std.ptr.addr_of_mut(mut n)
+    unsafe { *p = *p + 1 }
+    println("{o.inner.name} {o.inner.count} {o.tags[2]} {b.count} {n}")
+    const s = Shape.Circle(String.from("c"), 1.5)
+    println(describe(s))
+    println(describe(s))
+    match s {
+        .Circle(label, _) => println("still {label}"),
+        _ => {},
+    }
+}

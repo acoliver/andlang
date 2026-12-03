@@ -15,6 +15,8 @@ pub enum BorrowOperation {
     Move,
     Assign,
     MutableArgument,
+    /// A read (shared use) of a place with a live exclusive borrow (E0602).
+    Read,
 }
 
 #[derive(Clone, Debug)]
@@ -230,6 +232,7 @@ fn json_borrow(out: &mut String, borrow: &BorrowConflict, locations: [Option<Loc
         BorrowOperation::Move => "move",
         BorrowOperation::Assign => "assign",
         BorrowOperation::MutableArgument => "mutable_argument",
+        BorrowOperation::Read => "read",
     };
     out.push_str(r#","borrow":{"rule":"own.excl","operation":"#);
     json_string(out, operation);

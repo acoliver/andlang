@@ -1,0 +1,32 @@
+// spec: stmt.expr, expr.block, types.unit
+// since: v0.08
+// stdout: side 1\nside 2\nside 3\nside 4\n5 10 -1\n
+// An expression statement discards its value, with or without `;`; a
+// block's final expression is its value; and a diverging block or branch
+// (`return`, `panic`) has type `Never`, so it fits any expected type.
+fn side(n: i32) -> i32 {
+    println("side {n}")
+    n
+}
+
+fn pick(c: bool) -> i32 {
+    const v: i32 = if c { 1 } else { return -1 }
+    v * 10
+}
+
+fn never_returns() -> i32 {
+    panic("unreachable in this test")
+}
+
+fn main() {
+    side(1)
+    side(2);
+    const block = {
+        side(3)
+        side(4) + 1
+    }
+    println("{block} {pick(true)} {pick(false)}")
+    if false {
+        println("{never_returns()}")
+    }
+}

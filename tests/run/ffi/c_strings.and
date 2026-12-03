@@ -1,4 +1,4 @@
-// spec: ffi.cstr, ffi.extern
+// spec: ffi.cstr, ffi.extern, items.extern
 // since: v0.08
 // stdout: 8 false 8\nfrom puts\n0 true\n10 10\n0\nback: owned text\nNUL rejected\nPATH set: true true\ntab\there é 11\n
 // `c"..."` is a `CStr`: static bytes and a NUL, passed to C with `as_ptr`.

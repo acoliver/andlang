@@ -101,6 +101,8 @@ fn headers(path: &Path) -> Result<Headers, String> {
         path
     };
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    // A leading byte order mark is ignored, as the compiler ignores it ([lex.source]).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let mut h = Headers::default();
     for line in text.lines() {
         let Some(rest) = line.strip_prefix("// ") else { break };

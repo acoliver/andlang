@@ -1,0 +1,32 @@
+// spec: own.excl, stmt.ref
+// since: v0.08
+// expect-error: E0602 at 13:13
+// expect-error: E0602 at 20:15
+// expect-error: E0602 at 28:13
+// no-other-diagnostics
+// While a `mut ref` binding is live, its place cannot be used another way.
+struct Pair { a: String, b: String }
+
+fn read_while_borrowed() {
+    var s = String.from("a")
+    mut ref m = s
+    println(s)
+    m.push_str("b")
+}
+
+fn length_while_borrowed() {
+    var s = String.from("a")
+    mut ref m = s
+    const n = s.len()
+    m.push_str("b")
+    println("{n}")
+}
+
+fn field_while_borrowed() {
+    var p = Pair { a: String.from("a"), b: String.from("b") }
+    mut ref whole = p
+    println(p.b)
+    whole.a.push_str("!")
+}
+
+fn main() {}

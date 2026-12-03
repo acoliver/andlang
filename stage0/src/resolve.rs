@@ -6,6 +6,8 @@ use crate::package::ModuleGraph;
 use crate::source::{ModuleId, Span};
 use std::collections::BTreeMap;
 
+pub(crate) mod exposure;
+
 /// An original declaration. An import alias changes only the importing name.
 #[derive(Clone, Copy, Debug)]
 pub struct Definition<'a> {

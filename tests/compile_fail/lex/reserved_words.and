@@ -1,0 +1,13 @@
+// spec: lex.keyword
+// since: v0.08
+// expect-error: E0104 at 9:11
+// expect-error: E0104 at 10:9
+// expect-error: E0104 at 13:4
+// no-other-diagnostics
+// Words reserved for future use cannot name things.
+fn main() {
+    const async = 1
+    var yield = 2
+}
+
+fn override() {}

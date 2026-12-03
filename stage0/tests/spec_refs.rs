@@ -62,7 +62,8 @@ fn source_comments_cite_defined_labels() {
 /// The labels of the `// spec: a, b` line in the comment block that
 /// starts a test file.
 fn header_labels(text: &str) -> Vec<String> {
-    text.lines()
+    text.trim_start_matches('\u{feff}')
+        .lines()
         .map_while(|l| l.strip_prefix("// "))
         .find_map(|l| l.strip_prefix("spec:"))
         .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())

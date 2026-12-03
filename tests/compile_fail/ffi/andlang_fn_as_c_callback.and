@@ -1,0 +1,16 @@
+// spec: abi.default, ffi.fnptr
+// since: v0.08
+// expect-error: E0401 at 15:66
+// no-other-diagnostics
+extern "C" {
+    fn qsort(base: *mut u8, n: usize, size: usize, cmp: extern "C" fn(*u8, *u8) -> i32)
+}
+
+// A plain function has the unspecified Andlang ABI, so it cannot be passed
+// where C calls back through a C function pointer.
+fn compare(a: *u8, b: *u8) -> i32 { 0 }
+
+fn main() {
+    var xs: [u8; 2] = [2, 1]
+    unsafe { qsort(std.ptr.addr_of_mut(mut xs) as *mut u8, 2, 1, compare) }
+}

@@ -344,7 +344,7 @@ impl Analyzer<'_> {
                     let (what, at) = (self.show(place.root, p), *at);
                     let msg = format!("use of moved value `{}`", self.show_place(place));
                     let help = format!(
-                        "`{}` was moved on line {}; assign it a new value first, or copy the value before moving it",
+                        "`{0}` was moved on line {1}; move `{0}.clone()` there instead, or assign `{0}` a new value first",
                         what,
                         self.line_of(at)
                     );

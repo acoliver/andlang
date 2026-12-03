@@ -1,0 +1,14 @@
+// spec: own.check, own.ref.return, own.excl
+// since: v0.08
+// expect-error: E0603 at 12:12
+// no-other-diagnostics
+// Borrow checking uses only signatures: `first` returns a view into its
+// parameter, so the result keeps `text` borrowed whatever `first`'s body does.
+fn first(s: str) -> str { s[0..1] }
+
+fn main() {
+    var text = String.from("hello")
+    const head = first(text.as_str())
+    text = String.from("changed")
+    println(head)
+}

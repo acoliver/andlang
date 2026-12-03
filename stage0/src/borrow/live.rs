@@ -118,6 +118,7 @@ impl Analyzer<'_> {
     }
 
     fn scan_live_result(&mut self, e: &Expr, live: &mut LiveSet) {
+        self.check_live_place_read(e, live);
         match &e.kind {
             ExprKind::Return(value) => {
                 self.scan_live_jump(blocks::CleanupJump::Return, value.as_deref(), live)
@@ -433,6 +434,8 @@ impl Analyzer<'_> {
                 live.remove(&captured(i, owner, value, None));
                 self.scan_live_result(value, live);
             } else if let Some((owner, place, _, source)) = direct {
+                // The captured view reads its place now, under the live borrows.
+                self.check_live_place_reads(value, live);
                 self.scan_captured_value(captured(i, owner, value, source), &place, value, source, live);
             } else if !self.reported {
                 self.scan_live_result(value, live);

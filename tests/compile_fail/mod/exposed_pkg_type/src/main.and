@@ -1,0 +1,15 @@
+// spec: items.vis, mod.import
+// since: v0.08
+// stderr-contains: src/main.and:9:19: error[E0302]: `pkg` type `Token` is part of the `pub` function `first`
+// stderr-contains: src/lexer.and:3:28: error[E0302]: `pkg` type `Token` is part of the `pub` function `token`
+// An imported type keeps its declared visibility: a `pkg` type can be part
+// of `pkg` signatures, but not of `pub` ones in any module of the package.
+import self.lexer.{Token, token}
+
+pub fn first() -> Token { token("a") }
+
+pkg fn ok() -> Token { token("b") }
+
+fn main() {
+    println(ok().text)
+}
