@@ -47,7 +47,7 @@ static int64_t *numbers(size_t n, int64_t seed) {
 
 static void math(void) {
     printf("sqrt(2) = %.6f\n", sqrt(2.0));
-    printf("cbrt(-27) = %g\n", cbrt(-27.0));
+    printf("cbrt(-27) = %.4f\n", cbrt(-27.0));
     printf("hypot(5, 12) = %g\n", hypot(5.0, 12.0));
     printf("floor(-2.5) = %g, fmod(7.5, 2) = %g\n", floor(-2.5), fmod(7.5, 2.0));
     printf("atan2(1, 1) * 4 = %.10f\n", atan2(1.0, 1.0) * 4.0);

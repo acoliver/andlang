@@ -505,6 +505,12 @@ mod tests {
     }
 
     #[test]
+    fn full_profile_imports_and_const_arguments_are_unsupported() {
+        let (_, codes) = parse_src("import c \"stdio.h\"\ntype V = Simd[f32, 8]\nfn main() {}\n");
+        assert_eq!(codes, vec!["E0200", "E0200"]);
+    }
+
+    #[test]
     fn unsupported_is_reported_once_and_recovered() {
         let (f, codes) = parse_src(
             "fn main() {\n    lock m { }\n    println(\"ok\")\n}\ncomptime fn c() {}\nfn other() {}\n",

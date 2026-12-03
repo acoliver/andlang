@@ -1,6 +1,6 @@
 // spec: ffi.extern, unsafe.ops
 // since: v0.07
-// stdout: 3 5 1.5\n
+// stdout: 3.0000 5 1.5\n
 // `@link("m")` links the C math library for its block's functions.
 
 @link("m")
@@ -12,5 +12,5 @@ extern "C" {
 
 fn main() {
     const scaled = unsafe { ldexp(3.0, -1) }
-    println("{cbrt(27.0)} {hypot(3.0, 4.0)} {scaled}")
+    println("{cbrt(27.0):.4} {hypot(3.0, 4.0)} {scaled}")
 }

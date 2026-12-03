@@ -72,6 +72,10 @@ impl Parser {
         self.bump();
         let mut args = Vec::new();
         while !self.tok().is_punct("]") {
+            if matches!(self.tok().kind, TokenKind::Int { .. }) {
+                // `Simd[f32, 8]`: const generics are full-profile ([gen.const]).
+                return self.unsupported("const generic arguments are");
+            }
             if matches!(self.tok().kind, TokenKind::Ident(_)) && self.nth(1).is_punct("=") {
                 let n = self.ident("an associated type name")?;
                 self.bump(); // =

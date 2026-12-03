@@ -90,7 +90,7 @@ fn find(xs: &[i64], key: i64) -> Option<usize> {
 fn math() {
     unsafe {
         println!("sqrt(2) = {:.6}", sqrt(2.0));
-        println!("cbrt(-27) = {}", cbrt(-27.0));
+        println!("cbrt(-27) = {:.4}", cbrt(-27.0));
         println!("hypot(5, 12) = {}", hypot(5.0, 12.0));
         println!("floor(-2.5) = {}, fmod(7.5, 2) = {}", floor(-2.5), fmod(7.5, 2.0));
         println!("atan2(1, 1) * 4 = {:.10}", atan2(1.0, 1.0) * 4.0);

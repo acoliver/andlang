@@ -44,6 +44,12 @@ impl Parser {
 
     fn import_decl(&mut self) -> PResult<ImportDecl> {
         let start = self.bump().span;
+        if matches!(&self.tok().kind, TokenKind::Ident(c) if c == "c")
+            && matches!(self.nth(1).kind, TokenKind::Str(_))
+        {
+            // `import c "header.h"` is full-profile ([ffi.cimport]).
+            return self.unsupported("C header imports are");
+        }
         let same_package = self.tok().is_kw(Kw::SelfValue);
         let (path, kind) = self.import_path(same_package)?;
         let span = start.to(self.prev_span());
