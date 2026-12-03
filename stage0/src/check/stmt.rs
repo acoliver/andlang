@@ -208,7 +208,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let value_ir = self.deref_value(value_ir);
                 let loc = self.loc(place.span.to(value.span));
                 self.binary_types(op, pty, value_ir.ty, op_span);
-                out.push(ir::Stmt::CompoundAssign(p, op, value_ir, loc));
+                out.push(ir::Stmt::CompoundAssign(p, self.arith_op(op), value_ir, loc));
             }
         }
     }

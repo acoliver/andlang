@@ -1,0 +1,46 @@
+// spec: items.alias, types.equiv
+// since: v0.08
+// stdout: 5 2 1 7 25 2 0 1\n
+// `type Name[T] = Type` is another name for a type: it can stand anywhere
+// the type can, including struct literals, patterns and associated calls.
+// Its target resolves where the alias is declared, so a generic parameter
+// at the use site never captures a name in it.
+struct Point { x: i32, y: i32 }
+struct Item { v: i32 }
+
+type Meters = f64
+type Pair[T] = (T, T)
+type Grid = List[List[i32]]
+type P = Point
+type Items = List[Item]
+
+impl Point {
+    fn origin() -> Point { Point { x: 0, y: 0 } }
+}
+
+fn swap[T](take p: Pair[T]) -> Pair[T] { (p.1, p.0) }
+
+// The alias's `Item` is the struct, not this function's parameter.
+fn count[Item](xs: Items, extra: Item) -> usize { xs.len() }
+
+fn norm(p: P) -> i32 {
+    match p {
+        P { x, y } => x * x + y * y,
+    }
+}
+
+fn main() {
+    const d: Meters = 2.5
+    const e: f64 = d * 2.0
+    const q: (i32, i32) = swap((1, 2))
+    var g: Grid = List.new()
+    g.push(List.new())
+    g[0].push(7)
+    // An alias names the same type: values convert freely.
+    const a: P = Point { x: 3, y: 4 }
+    const b = P { x: 1, y: 1 }
+    const c = P.origin()
+    var xs = Items.new()
+    xs.push(Item { v: 1 })
+    println("{e} {q.0} {q.1} {g[0][0]} {norm(a)} {norm(b)} {c.x} {count(xs, true)}")
+}

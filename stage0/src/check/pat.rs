@@ -514,8 +514,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         Some(Ty::Struct(s)) => Some(s),
                         _ => None,
                     },
-                    [id] => match self.g.items.get(&id.name) {
-                        Some(Item::Struct(s)) => Some(*s),
+                    [id] => match self.g.items.get(&id.name).copied() {
+                        Some(Item::Struct(s)) => Some(s),
+                        Some(Item::Alias(i)) => self.g.alias_struct(i, id.span),
                         _ => None,
                     },
                     _ => None,

@@ -136,9 +136,24 @@ fn unary(op: UnOp, v: Value, ty: Ty, span: Span) -> R {
     match (op, v) {
         (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
         (UnOp::Neg, Value::Int(i)) => fit(-i, int_ty(ty), "attempt to negate with overflow", span),
-        (UnOp::Neg, Value::Float(f)) => Ok(Value::Float(-f)),
+        (UnOp::Neg | UnOp::WrappingNeg, Value::Float(f)) => Ok(Value::Float(-f)),
+        (UnOp::WrappingNeg, Value::Int(i)) => Ok(Value::Int(wrap(-i, int_ty(ty)))),
         (UnOp::BitNot, Value::Int(i)) => Ok(Value::Int(wrap(!i, int_ty(ty)))),
         _ => unreachable!("ill-typed unary operation"),
+    }
+}
+
+/// The `@unchecked` operators ([attr.unchecked]): results wrap, and shift
+/// counts are masked to the bit width.
+fn wrapping(op: BinOp, a: i128, b: i128, t: IntTy) -> i128 {
+    let count = (b & (t.bits() as i128 - 1)) as u32;
+    match op {
+        BinOp::WrappingAdd => wrap(a.wrapping_add(b), t),
+        BinOp::WrappingSub => wrap(a.wrapping_sub(b), t),
+        BinOp::WrappingMul => wrap(a.wrapping_mul(b), t),
+        BinOp::WrappingShl => wrap(a << count, t),
+        BinOp::WrappingShr => a >> count,
+        _ => unreachable!("not a wrapping operator"),
     }
 }
 
@@ -190,6 +205,9 @@ fn binary(op: BinOp, l: Value, r: Value, operand_ty: Ty, span: Span) -> R {
                         // i128), logical for unsigned (a is non-negative).
                         Ok(Value::Int(a >> b))
                     }
+                }
+                WrappingAdd | WrappingSub | WrappingMul | WrappingShl | WrappingShr => {
+                    Ok(Value::Int(wrapping(op, a, b, t)))
                 }
                 BitAnd => Ok(Value::Int(a & b)),
                 BitOr => Ok(Value::Int(a | b)),

@@ -44,6 +44,8 @@ struct Attrs {
     safety_doc_only: Option<Ident>,
     /// `@cfg(...)`, each of which must hold.
     cfg: Vec<CfgPred>,
+    /// The span of `@unchecked`.
+    unchecked: Option<Span>,
 }
 
 struct Parser {
@@ -497,8 +499,9 @@ mod tests {
 
     #[test]
     fn unsupported_is_reported_once_and_recovered() {
-        let (f, codes) =
-            parse_src("fn main() {\n    lock m { }\n    println(\"ok\")\n}\ntype A = i32\nfn other() {}\n");
+        let (f, codes) = parse_src(
+            "fn main() {\n    lock m { }\n    println(\"ok\")\n}\ncomptime fn c() {}\nfn other() {}\n",
+        );
         assert_eq!(codes, vec!["E0200", "E0200"]);
         assert_eq!(f.items.len(), 2);
     }

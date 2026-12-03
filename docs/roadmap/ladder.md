@@ -505,3 +505,16 @@ spans, fix suggestions where defined), `--format=json`, `andlang explain`;
   `tests/` and `std/`).
 - Stage0 compiles the full test suite in under 10 seconds on CI.
 - LLM eval baseline recorded ([`../evals/llm.md`](../evals/llm.md)).
+
+**Stage0 status:** `type Name[T] = Type` aliases are transparent: they can
+name struct literals, struct patterns and associated calls (`Alias.new()`),
+are imported like other items, and resolve where they are declared. Their
+parameters cannot have bounds, and enum variants cannot be named through an
+alias (`Alias.Variant`). A cycle of aliases is E0411. A `pub` or `pkg`
+signature that mentions a less visible type is E0302, and using a place
+while a live `mut ref` binding borrows it is E0602.
+
+`@unchecked` on a function, a method or a block (`@unchecked { ... }`)
+makes integer `+ - *`, negation and shifts wrap, with shift counts masked;
+division, remainder and indexing are still checked, and so are the
+function's contracts. It is the only attribute stage0 accepts on methods.

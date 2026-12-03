@@ -28,13 +28,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
                 match self.g.items.get(&id.name).copied() {
                     Some(Item::Struct(s)) => Some(self.fresh_nominal(Ty::Struct(s))),
+                    Some(Item::Alias(i)) => Some(self.g.alias_type(i, &[], id.span)),
                     _ => None,
                 }
             }
             ast::ExprKind::Instantiate { base: b, .. } | ast::ExprKind::Index { base: b, .. } => {
                 let ast::ExprKind::Name(id) = &b.kind else { return None };
                 if self.lookup(&id.name).is_some()
-                    || !matches!(self.g.items.get(&id.name), Some(Item::Struct(_) | Item::Enum(_)))
+                    || !matches!(
+                        self.g.items.get(&id.name),
+                        Some(Item::Struct(_) | Item::Enum(_) | Item::Alias(_))
+                    )
                 {
                     return None;
                 }

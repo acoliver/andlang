@@ -1,0 +1,19 @@
+// spec: attr.unchecked, types.int
+// since: v0.08
+// expect-error: E0405 at 15:9
+// no-other-diagnostics
+// Negating an unsigned integer is an error even where arithmetic wraps.
+
+fn f(x: u8) -> u8 {
+    @unchecked {
+        x / 0
+    }
+}
+
+fn g(x: u8) -> u8 {
+    @unchecked {
+        -x
+    }
+}
+
+fn main() {}

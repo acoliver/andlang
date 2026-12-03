@@ -686,6 +686,14 @@ impl<'a> Globals<'a> {
             return self.box_type(&tys, span);
         }
         if let [n] = name.as_slice() {
+            if let Some(Item::Alias(i)) = self.items.get(*n).copied() {
+                if tys.contains(&Ty::Error) {
+                    return Ty::Error;
+                }
+                return self.alias_type(i, &tys, span);
+            }
+        }
+        if let [n] = name.as_slice() {
             let params = self.item_params(n);
             if !params.is_empty() {
                 if tys.len() != params.len() {
@@ -820,6 +828,7 @@ impl<'a> Globals<'a> {
             }
             Some(Item::Struct(s)) => Some(Ty::Struct(s)),
             Some(Item::Enum(e)) => Some(Ty::Enum(e)),
+            Some(Item::Alias(i)) => Some(self.alias_type(i, &[], span)),
             Some(Item::Trait(_)) => {
                 let msg = format!("`{}` is a trait, not a type", name);
                 self.diags.push(Diagnostic::error("E0401", span, msg).with_help(

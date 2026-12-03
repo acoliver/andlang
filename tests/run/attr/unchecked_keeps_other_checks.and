@@ -1,0 +1,11 @@
+// spec: attr.unchecked
+// since: v0.08
+// exit: 101
+// stderr: panic: attempt to divide by zero\n  at unchecked_keeps_other_checks.and:9:32\n
+// `@unchecked` affects only `+ - *`, negation and shifts: division by zero
+// (and indexing) are still checked.
+fn main() {
+    const z = 0
+    const v: u8 = @unchecked { 255 / z }
+    println("{v}")
+}

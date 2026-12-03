@@ -35,6 +35,7 @@ pub(crate) fn check(
     g.set_view(0);
     g.resolve_item_bounds();
     g.resolve_types();
+    g.check_aliases();
     for sid in 0..g.structs.len() {
         g.struct_rules(sid);
     }
@@ -115,6 +116,7 @@ impl<'a> Globals<'a> {
             structs: Vec::new(),
             statics: Vec::new(),
             static_state: Vec::new(),
+            aliases: Vec::new(),
             tuples: Vec::new(),
             tuple_ids: HashMap::new(),
             enums: Vec::new(),
@@ -178,6 +180,10 @@ impl<'a> Globals<'a> {
             }
             ItemKind::Enum(e) => self.enum_item(e),
             ItemKind::Trait(t) => self.trait_item(t),
+            ItemKind::Alias(a) => {
+                self.aliases.push(AliasInfo { decl: a, state: AliasState::Idle });
+                Item::Alias(self.aliases.len() - 1)
+            }
             ItemKind::Impl(_) => unreachable!(),
         }
     }
@@ -715,6 +721,7 @@ impl FnChecker<'_, '_> {
                     return self.contract_body(f, plan, b, ret);
                 }
                 self.unsafe_depth = u32::from(f.unsafe_);
+                self.unchecked_depth = u32::from(f.unchecked);
                 let body = self.block_hint(b, Some(ret));
                 self.check_body_type(&body, b.span, &f.name.name);
                 body

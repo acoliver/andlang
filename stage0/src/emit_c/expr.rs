@@ -266,8 +266,9 @@ impl<'a> FnEmitter<'a> {
             ExprKind::Unary(op, x) => {
                 let v = v!(self.expr(x));
                 let c = match (op, e.ty) {
-                    (UnOp::Neg, Ty::Float(_)) => format!("(-{})", v),
+                    (UnOp::Neg | UnOp::WrappingNeg, Ty::Float(_)) => format!("(-{})", v),
                     (UnOp::Neg, _) => format!("and_neg_{}({}, {})", int_ty(e.ty).name(), v, self.loc_args(e)),
+                    (UnOp::WrappingNeg, _) => format!("and_wrapping_neg_{}({})", int_ty(e.ty).name(), v),
                     (UnOp::Not, _) => format!("!{}", v),
                     (UnOp::BitNot, _) => format!("({})~{}", c_int_type(int_ty(e.ty)), v),
                     (UnOp::Deref, _) => unreachable!("raw pointers are not yet supported"),

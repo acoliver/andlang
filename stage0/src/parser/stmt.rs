@@ -90,7 +90,9 @@ impl Parser {
             {
                 return self.unsupported("local items are")
             }
-            TokenKind::Punct("@") => return self.unsupported("attributes are"),
+            TokenKind::Punct("@") if !(self.nth(1).is_ident("unchecked") && self.nth(2).is_punct("{")) => {
+                return self.unsupported("attributes on statements are")
+            }
             TokenKind::Ident(s)
                 if s == "lock"
                     && matches!(self.nth(1).kind, TokenKind::Ident(_))

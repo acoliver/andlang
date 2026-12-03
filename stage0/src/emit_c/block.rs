@@ -355,6 +355,20 @@ impl<'a> FnEmitter<'a> {
             BinOp::Mul => format!("and_mul_{}({}, {}, {})", suffix(lt), l, r, loc),
             BinOp::Div => format!("and_div_{}({}, {}, {})", suffix(lt), l, r, loc),
             BinOp::Rem => format!("and_rem_{}({}, {}, {})", suffix(lt), l, r, loc),
+            BinOp::WrappingAdd => format!("and_wrapping_add_{}({}, {})", suffix(lt), l, r),
+            BinOp::WrappingSub => format!("and_wrapping_sub_{}({}, {})", suffix(lt), l, r),
+            BinOp::WrappingMul => format!("and_wrapping_mul_{}({}, {})", suffix(lt), l, r),
+            BinOp::WrappingShl | BinOp::WrappingShr => {
+                let name = if op == BinOp::WrappingShl { "shl" } else { "shr" };
+                // The count is masked to the bit width, which divides 2^32,
+                // so truncating it first keeps the same low bits.
+                let count = if int_ty(rt).signed() {
+                    format!("(uint32_t)(uint64_t)(int64_t){}", r)
+                } else {
+                    format!("(uint32_t){}", r)
+                };
+                format!("and_wrapping_{}_{}({}, {})", name, suffix(lt), l, count)
+            }
             BinOp::Shl | BinOp::Shr => {
                 let name = if op == BinOp::Shl { "shl" } else { "shr" };
                 // Negative counts become huge unsigned values and panic like

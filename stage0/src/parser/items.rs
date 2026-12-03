@@ -254,10 +254,16 @@ impl Parser {
     }
 
     fn item(&mut self, start: Span, attrs: Attrs) -> PResult<Item> {
-        let Attrs { derives, lang, link: _, export, repr_c, safety_doc_only, cfg } = attrs;
+        let Attrs { derives, lang, link: _, export, repr_c, safety_doc_only, cfg, unchecked } = attrs;
         let mut item = self.item_inner(start)?;
         item.lang = lang;
         item.cfg = cfg;
+        if let Some(span) = unchecked {
+            match &mut item.kind {
+                ItemKind::Fn(f) => f.unchecked = true,
+                _ => self.error("E0203", span, "`@unchecked` applies only to functions and blocks"),
+            }
+        }
         if let Some(span) = repr_c {
             match &mut item.kind {
                 ItemKind::Struct(s) => s.repr_c = true,
@@ -309,6 +315,7 @@ impl Parser {
                 "lang" => attrs.lang = Some(self.lang_name(at)?),
                 "repr" => attrs.repr_c = Some(self.repr(at)?),
                 "cfg" => attrs.cfg.push(self.cfg_attr()?),
+                "unchecked" => attrs.unchecked = Some(at.to(name.span)),
                 "safety_doc_only" => attrs.safety_doc_only = Some(self.lang_name(at)?),
                 "export" => {
                     let name = self.lang_name(at)?;
@@ -421,7 +428,7 @@ impl Parser {
             TokenKind::Kw(Kw::Import) => self.unsupported("imports are"),
             TokenKind::Kw(Kw::Trait) => Ok(ItemKind::Trait(self.trait_decl()?)),
             TokenKind::Kw(Kw::Const) => Ok(ItemKind::Const(self.const_decl()?)),
-            TokenKind::Kw(Kw::Type) => self.unsupported("type aliases are"),
+            TokenKind::Kw(Kw::Type) => Ok(ItemKind::Alias(self.alias_decl()?)),
             _ => self.unexpected("an item (`fn`, `struct`, `import`, ...)"),
         }
     }
@@ -476,6 +483,7 @@ impl Parser {
             generics,
             unsafe_: false,
             pure_: false,
+            unchecked: false,
             safety_doc_only: None,
             extern_c: false,
             link: None,
@@ -815,7 +823,7 @@ impl Parser {
                     self.bump();
                     break;
                 }
-                TokenKind::Punct("@") => return self.unsupported("attributes are"),
+                TokenKind::Punct("@") => fns.push(self.attributed_method(vis, trait_vis)?),
                 TokenKind::Kw(Kw::Fn) => {
                     let mut f = self.fn_decl()?;
                     f.vis = vis;
@@ -900,6 +908,60 @@ impl Parser {
         let value = self.expr_no_assign()?;
         self.end_of_statement()?;
         Ok(StaticDecl { name, ty, value })
+    }
+
+    /// A method after its attributes; stage0 supports only `@unchecked` there.
+    /// `vis` was declared before the attributes; a trait impl's methods
+    /// have the trait's visibility, `trait_vis`.
+    fn attributed_method(&mut self, vis: Visibility, trait_vis: Option<Visibility>) -> PResult<FnDecl> {
+        let at = self.tok().span;
+        let attrs = self.attributes()?;
+        let Attrs {
+            unchecked,
+            derives: None,
+            lang: None,
+            link: None,
+            export: None,
+            repr_c: None,
+            safety_doc_only: None,
+            cfg,
+        } = attrs
+        else {
+            self.error("E0200", at, "only `@unchecked` is supported on methods by stage0");
+            return Err(());
+        };
+        if !cfg.is_empty() {
+            self.error("E0200", at, "only `@unchecked` is supported on methods by stage0");
+            return Err(());
+        }
+        let vis = match (trait_vis, self.visibility()) {
+            (Some(fixed), _) => fixed,
+            (None, Visibility::Private) => vis,
+            (None, declared) => declared,
+        };
+        if !self.tok().is_kw(Kw::Fn) {
+            return self.unexpected("`fn` after the method's attributes");
+        }
+        let mut f = self.fn_decl()?;
+        f.vis = vis;
+        f.unchecked = unchecked.is_some();
+        Ok(f)
+    }
+
+    /// `type Name[T] = Type` ([items.alias]). Its parameters have no bounds:
+    /// the aliased type is checked where the alias is used.
+    fn alias_decl(&mut self) -> PResult<AliasDecl> {
+        self.bump(); // type
+        let name = self.ident("a type alias name")?;
+        let generics = self.generics()?;
+        if let Some(g) = generics.iter().find(|g| !g.bounds.is_empty()) {
+            self.error("E0203", g.name.span, "the parameters of a type alias cannot have bounds");
+            return Err(());
+        }
+        self.expect_punct("=")?;
+        let ty = self.type_expr()?;
+        self.end_of_statement()?;
+        Ok(AliasDecl { name, generics, ty })
     }
 
     /// `const NAME: T = expr` at module level ([items.const]).

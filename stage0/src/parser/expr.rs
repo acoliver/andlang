@@ -685,6 +685,13 @@ impl Parser {
             TokenKind::Kw(Kw::Match) => self.match_expr(),
             TokenKind::Kw(Kw::Loop | Kw::While | Kw::For) => self.block_like(),
             TokenKind::Kw(Kw::Return | Kw::Break | Kw::Continue) => self.jump(),
+            TokenKind::Punct("@") if self.nth(1).is_ident("unchecked") && self.nth(2).is_punct("{") => {
+                self.bump();
+                self.bump();
+                let b = self.block()?;
+                let span = t.span.to(b.span);
+                Ok(Expr { kind: ExprKind::Unchecked(b), span })
+            }
             TokenKind::Kw(Kw::Unsafe) if self.nth(1).is_punct("{") => {
                 self.bump();
                 let b = self.block()?;

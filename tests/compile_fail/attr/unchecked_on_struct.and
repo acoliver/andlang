@@ -1,0 +1,9 @@
+// spec: attr.unchecked
+// since: v0.08
+// expect-error: E0203 at 6:1
+// no-other-diagnostics
+// `@unchecked` applies to functions, methods and blocks.
+@unchecked
+struct S { x: i32 }
+
+fn main() {}

@@ -1,0 +1,61 @@
+// spec: attr.unchecked, expr.op, types.int
+// since: v0.08
+// exit: 101
+// stdout: 11831194018420276491\n738002931\n-28 -128 -128\n4 -128 2 3.5\n
+// stderr: panic: attempt to add with overflow\n  at unchecked_arithmetic.and:52:15\n
+// In an `@unchecked` function, method or block, integer `+ - *`, negation
+// and shifts wrap, and shift counts are masked (FNV-1a and a mixing
+// function, checked against Python). Outside it they still panic.
+struct Hasher { state: u64 }
+
+impl Hasher {
+    // FNV-1a: the multiplication is meant to wrap.
+    @unchecked
+    pub fn write(mut self, bytes: str) {
+        for b in bytes.bytes() {
+            self.state = (self.state ^ (b as u64)) * 0x100000001b3
+        }
+    }
+}
+
+@unchecked
+fn mix(x: u32, y: u32) -> u32 {
+    var h = x * 2654435761
+    h += y
+    h ^= h >> 15
+    h = h << 33
+    h - 1
+}
+
+fn wraps_in_block(x: i8) -> (i8, i8, i8) {
+    @unchecked {
+        const a = x + 100
+        const b = -x
+        var c = x
+        c *= 3
+        (a, b, c)
+    }
+}
+
+fn main() {
+    var h = Hasher { state: 0xcbf29ce484222325 }
+    h.write("hello")
+    println("{h.state}")
+    println("{mix(4000000000, 7)}")
+    const (a, b, c) = wraps_in_block(-128)
+    println("{a} {b} {c}")
+    // Constants fold the same way, and shift counts are masked.
+    const t = folded()
+    println("{t.0} {t.1} {t.2} {1.5 + 2.0}")
+    // Outside `@unchecked`, the same operation still panics.
+    const big: i8 = 100
+    println("{big + 100}")
+}
+
+const B: i8 = -128
+
+@unchecked
+fn folded() -> (u8, i8, u8) {
+    const c: u8 = 250 + 10
+    (c, -B, 1 << 9)
+}

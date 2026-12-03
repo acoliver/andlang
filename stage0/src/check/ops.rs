@@ -196,8 +196,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let Some(Ty::Struct(s)) = self.self_ty else { unreachable!() };
                 Some(s)
             }
-            [id] => match self.g.items.get(&id.name) {
-                Some(Item::Struct(s)) => Some(*s),
+            [id] => match self.g.items.get(&id.name).copied() {
+                Some(Item::Struct(s)) => Some(s),
+                Some(Item::Alias(i)) => self.g.alias_struct(i, id.span),
                 _ => None,
             },
             _ => None,
@@ -501,12 +502,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let r = self.resolve(v.ty);
                 matches!(r, Ty::Never | Ty::Error) || self.unify(v.ty, Ty::Bool)
             }
-            UnOp::Neg => self.require(v.ty, Class::Num),
+            UnOp::Neg | UnOp::WrappingNeg => self.require(v.ty, Class::Num),
             UnOp::BitNot => self.require(v.ty, Class::Int),
         };
         if !ok {
             let sym = match op {
-                UnOp::Neg => "-",
+                UnOp::Neg | UnOp::WrappingNeg => "-",
                 UnOp::Not => "!",
                 UnOp::BitNot => "~",
                 UnOp::Deref => "*",
@@ -526,6 +527,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             return error_expr(loc);
         }
         let ty = v.ty;
+        let op = if op == UnOp::Neg && self.unchecked_depth > 0 { UnOp::WrappingNeg } else { op };
         ir::Expr { kind: ir::ExprKind::Unary(op, Box::new(v)), ty, loc }
     }
 

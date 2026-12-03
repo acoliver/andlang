@@ -175,6 +175,7 @@ pub(crate) fn declared_name(item: &ast::Item) -> Option<&ast::Ident> {
         ItemKind::Static(decl) => Some(&decl.name),
         ItemKind::Enum(decl) => Some(&decl.name),
         ItemKind::Trait(decl) => Some(&decl.name),
+        ItemKind::Alias(decl) => Some(&decl.name),
         ItemKind::Impl(_) => None,
     }
 }

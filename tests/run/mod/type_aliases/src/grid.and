@@ -1,0 +1,3 @@
+pub struct Cell { pub v: i32 }
+pub type Row = List[Cell]
+pub type Grid = List[Row]

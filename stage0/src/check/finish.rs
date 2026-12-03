@@ -204,7 +204,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     fn zonk_node(&mut self, e: &mut ir::Expr) {
         let (ty, span) = (e.ty, e.loc.span);
         match &mut e.kind {
-            ir::ExprKind::Unary(UnOp::Neg, _) => self.unsigned_neg(ty, span),
+            ir::ExprKind::Unary(UnOp::Neg | UnOp::WrappingNeg, _) => self.unsigned_neg(ty, span),
             ir::ExprKind::If(_, t, el) => {
                 self.zonk_block_ty(t);
                 if let Some(el) = el {

@@ -20,6 +20,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             mut_views: Vec::new(),
             closures: std::cell::RefCell::new(Vec::new()),
             unsafe_depth: 0,
+            unchecked_depth: 0,
             std_callee: false,
             recv_let: Vec::new(),
             assign_lets: None,

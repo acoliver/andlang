@@ -77,6 +77,15 @@ pub enum ItemKind {
     Static(StaticDecl),
     Enum(EnumDecl),
     Trait(TraitDecl),
+    Alias(AliasDecl),
+}
+
+/// `type Name[T] = Type` ([items.alias]): another name for a type.
+#[derive(Debug, Clone)]
+pub struct AliasDecl {
+    pub name: Ident,
+    pub generics: Vec<GenericParam>,
+    pub ty: TypeExpr,
 }
 
 /// A generic parameter and its bounds ([gen.decl]); bounds from a `where`
@@ -362,6 +371,8 @@ pub struct FnDecl {
     /// `pure fn`: no observable effects, callable from contracts
     /// ([contract.pure]).
     pub pure_: bool,
+    /// `@unchecked`: integer arithmetic in the body wraps ([attr.unchecked]).
+    pub unchecked: bool,
     /// `@safety_doc_only("reason")`: the safety condition of this `unsafe fn`
     /// is documented, not written as a contract ([contract.safety]).
     pub safety_doc_only: Option<Ident>,
@@ -451,6 +462,9 @@ pub struct Arg {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnOp {
     Neg,
+    /// `-` in `@unchecked` code: wraps instead of panicking ([attr.unchecked]).
+    /// Produced by the checker, never parsed.
+    WrappingNeg,
     Not,
     BitNot,
     /// `*p`, dereferencing a raw pointer ([unsafe.ops]).
@@ -477,19 +491,27 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    /// `+ - * << >>` in `@unchecked` code: they wrap, and a shift count is
+    /// masked, instead of panicking ([attr.unchecked]). Produced by the
+    /// checker, never parsed.
+    WrappingAdd,
+    WrappingSub,
+    WrappingMul,
+    WrappingShl,
+    WrappingShr,
 }
 
 impl BinOp {
     pub fn symbol(self) -> &'static str {
         use BinOp::*;
         match self {
-            Add => "+",
-            Sub => "-",
-            Mul => "*",
+            Add | WrappingAdd => "+",
+            Sub | WrappingSub => "-",
+            Mul | WrappingMul => "*",
             Div => "/",
             Rem => "%",
-            Shl => "<<",
-            Shr => ">>",
+            Shl | WrappingShl => "<<",
+            Shr | WrappingShr => ">>",
             BitAnd => "&",
             BitOr => "|",
             BitXor => "^",
@@ -509,7 +531,28 @@ impl BinOp {
     }
 
     pub fn is_bitwise(self) -> bool {
-        matches!(self, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr)
+        matches!(
+            self,
+            BinOp::BitAnd
+                | BinOp::BitOr
+                | BinOp::BitXor
+                | BinOp::Shl
+                | BinOp::Shr
+                | BinOp::WrappingShl
+                | BinOp::WrappingShr
+        )
+    }
+
+    /// The operator as it behaves in `@unchecked` code ([attr.unchecked]).
+    pub fn unchecked(self) -> BinOp {
+        match self {
+            BinOp::Add => BinOp::WrappingAdd,
+            BinOp::Sub => BinOp::WrappingSub,
+            BinOp::Mul => BinOp::WrappingMul,
+            BinOp::Shl => BinOp::WrappingShl,
+            BinOp::Shr => BinOp::WrappingShr,
+            other => other,
+        }
     }
 }
 
@@ -666,6 +709,9 @@ pub enum ExprKind {
     },
     /// `unsafe { ... }` ([unsafe.ops]).
     Unsafe(Block),
+    /// `@unchecked { ... }`: integer arithmetic in the block wraps
+    /// ([attr.unchecked]).
+    Unchecked(Block),
 }
 
 #[derive(Debug, Clone)]

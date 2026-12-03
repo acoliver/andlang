@@ -19,6 +19,7 @@ use crate::ir::{
 use crate::source::{ModuleId, PackageId, SourceId, SourceMap, Span};
 use std::collections::HashMap;
 
+mod aliases;
 mod args;
 mod bounds;
 mod builtins;
@@ -69,6 +70,21 @@ enum Item {
     Static(usize),
     Enum(u32),
     Trait(u32),
+    Alias(usize),
+}
+
+/// A type alias, and whether its target is being resolved (to detect a
+/// cycle) or was found to be cyclic.
+struct AliasInfo<'a> {
+    decl: &'a ast::AliasDecl,
+    state: AliasState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AliasState {
+    Idle,
+    Resolving,
+    Cyclic,
 }
 
 #[derive(Clone)]
@@ -245,6 +261,7 @@ struct Globals<'a> {
     const_state: Vec<ConstState>,
     structs: Vec<StructInfo<'a>>,
     statics: Vec<&'a ast::StaticDecl>,
+    aliases: Vec<AliasInfo<'a>>,
     static_state: Vec<ConstState>,
     /// Interned tuple types ([types.tuple]); entries created during
     /// inference may contain inference variables and are re-interned once
@@ -346,6 +363,9 @@ struct FnChecker<'g, 'a> {
     closures: std::cell::RefCell<Vec<ClosureScope>>,
     /// Nesting depth of `unsafe` blocks; 1 in an `unsafe fn` ([unsafe.ops]).
     unsafe_depth: u32,
+    /// Nesting depth of `@unchecked` blocks; 1 in an `@unchecked fn`, whose
+    /// contracts are still checked ([attr.unchecked]).
+    unchecked_depth: u32,
     /// Checking the arguments of a standard library function: a `str`
     /// argument is accepted for a borrowed `String` parameter (map keys,
     /// `Borrow` in core/stdlib.md).

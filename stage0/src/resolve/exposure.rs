@@ -95,6 +95,9 @@ impl Exposure<'_, '_> {
                 }
             }),
             ItemKind::Impl(i) => self.impl_block(i),
+            ItemKind::Alias(a) => {
+                self.with_generics(&a.generics, |me| me.ty(&a.ty, vis, ("type alias", &a.name)))
+            }
         }
     }
 

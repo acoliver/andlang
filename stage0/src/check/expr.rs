@@ -57,6 +57,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             A::Closure { params, ret, body } => self.closure(params, ret.as_ref(), body, None, e.span),
             A::Unsafe(b) => self.unsafe_block(b, None, e.span),
+            A::Unchecked(b) => self.unchecked_block(b, None, e.span),
             A::Call { callee, args } => self.call(callee, args, None, e.span),
             A::Unary { op, operand } => self.unary(*op, operand, e.span),
             A::Binary { op, op_span, lhs, rhs } => self.binary_expr(*op, *op_span, lhs, rhs, loc),
@@ -147,6 +148,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Err(lr) => *lr,
         };
         let ty = self.binary_types(op, l.ty, r.ty, op_span);
+        let op = self.arith_op(op);
         ir::Expr { kind: ir::ExprKind::Binary(op, Box::new(l), Box::new(r)), ty, loc }
     }
 
@@ -259,6 +261,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             Some(Item::Trait(_)) => {
                 self.err("E0401", id.span, format!("`{}` is a trait, not a value", id.name));
+                error_expr(loc)
+            }
+            Some(Item::Alias(_)) => {
+                self.err("E0401", id.span, format!("`{}` is a type alias, not a value", id.name));
                 error_expr(loc)
             }
             Some(Item::Enum(e)) => {
@@ -410,6 +416,25 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// `unsafe { ... }` ([unsafe.ops]).
+    /// `@unchecked { ... }`: its integer `+ - * << >>` and negation wrap
+    /// ([attr.unchecked]).
+    pub(super) fn unchecked_block(&mut self, b: &ast::Block, hint: Option<Ty>, span: Span) -> ir::Expr {
+        self.unchecked_depth += 1;
+        let block = self.block_hint(b, hint);
+        self.unchecked_depth -= 1;
+        let ty = block.ty;
+        ir::Expr { kind: ir::ExprKind::Block(block), ty, loc: self.loc(span) }
+    }
+
+    /// An operator as written, or its wrapping form in `@unchecked` code.
+    pub(super) fn arith_op(&self, op: BinOp) -> BinOp {
+        if self.unchecked_depth > 0 {
+            op.unchecked()
+        } else {
+            op
+        }
+    }
+
     pub(super) fn unsafe_block(&mut self, b: &ast::Block, hint: Option<Ty>, span: Span) -> ir::Expr {
         self.unsafe_depth += 1;
         let block = self.block_hint(b, hint);
@@ -425,6 +450,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         match &e.kind {
             A::Paren(inner) => self.expr_hint(inner, hint),
             A::Unsafe(b) => self.unsafe_block(b, hint, e.span),
+            A::Unchecked(b) => self.unchecked_block(b, hint, e.span),
             A::InferredVariant(name) => self.inferred_variant(name, None, hint, e.span),
             A::Name(id) if self.prelude_variant(&id.name).is_some() => {
                 self.prelude_ctor(id, None, hint, e.span)

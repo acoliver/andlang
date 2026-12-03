@@ -1,0 +1,21 @@
+// spec: items.alias
+// since: v0.08
+// expect-error: E0411 at 13:6
+// expect-error: E0411 at 15:6
+// expect-error: E0402 at 17:9
+// expect-error: E0402 at 18:9
+// expect-error: E0305 at 20:16
+// expect-error: E0401 at 21:23
+// no-other-diagnostics
+// An alias cannot refer to itself, directly or through another alias; a
+// generic alias takes its declared number of arguments; an alias names a
+// type, not a value.
+type A = B
+type B = List[A]
+type C = C
+type Pair[T] = (T, T)
+fn f(x: Pair) {}
+fn g(x: Pair[i32, i32]) {}
+fn h(x: A) {}
+type Unknown = Nope
+fn main() { const v = Pair }

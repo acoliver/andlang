@@ -1,0 +1,23 @@
+// spec: items.alias, mod.import
+// since: v0.08
+// stdout: 5\n
+// Type aliases are imported like other items, and resolve in the module
+// that declares them.
+import self.grid.{Grid, Row, Cell}
+
+fn total(g: Grid) -> i32 {
+    var t = 0
+    for row in g {
+        for c in row { t += c.v }
+    }
+    t
+}
+
+fn main() {
+    var g: Grid = List.new()
+    var r: Row = Row.new()
+    r.push(Cell { v: 2 })
+    r.push(Cell { v: 3 })
+    g.push(r)
+    println("{total(g)}")
+}

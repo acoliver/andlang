@@ -115,8 +115,10 @@ impl FnChecker<'_, '_> {
         let ensures: Vec<&Contract> =
             contracts.into_iter().filter(|c| c.kind == ContractKind::Ensures).collect();
         self.unsafe_depth = u32::from(f.unsafe_);
+        self.unchecked_depth = u32::from(f.unchecked);
         if ensures.is_empty() && !inv.exits() {
             let b = self.block_hint(body, Some(ret));
+            self.unchecked_depth = 0;
             self.check_body_type(&b, body.span, &f.name.name);
             let loc = self.loc(body.span);
             let ty = b.ty;
@@ -134,6 +136,7 @@ impl FnChecker<'_, '_> {
         self.check_body_type(&b, body.span, &f.name.name);
         self.ret_loop = saved_exit;
         self.unsafe_depth = 0;
+        self.unchecked_depth = 0;
         let loc = self.loc(body.span);
         let value = ir::Expr { kind: ir::ExprKind::Block(b), ty: ret, loc };
         let brk = ir::Expr { kind: ir::ExprKind::Break(exit, Some(Box::new(value))), ty: Ty::Never, loc };

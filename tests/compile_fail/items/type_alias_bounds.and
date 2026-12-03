@@ -1,0 +1,8 @@
+// spec: items.alias, gen.decl
+// since: v0.08
+// expect-error: E0203 at 6:14
+// no-other-diagnostics
+// The parameters of a type alias have no bounds.
+type Bounded[T: Ord] = List[T]
+
+fn main() {}

@@ -52,6 +52,7 @@ impl Parser {
                 generics: Vec::new(),
                 unsafe_: false,
                 pure_: true,
+                unchecked: false,
                 safety_doc_only: None,
                 extern_c: false,
                 link: None,
