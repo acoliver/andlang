@@ -35,7 +35,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     pub(super) fn loc(&self, span: Span) -> Loc {
-        let (line, col) = self.g.src.line_col(span.start);
+        let (line, col) = self.g.sources.get(span.source).line_col(span.start);
         Loc { span, line, col }
     }
 

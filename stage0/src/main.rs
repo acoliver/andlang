@@ -2,6 +2,8 @@
 
 use stage0::diag::{self, Format};
 use stage0::driver::{self, CompileMode, LoadError, Profile, Timings};
+use stage0::package::{parse_manifest, ModuleGraph, PackageKind, PackageSources};
+use std::path::Path;
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
@@ -12,6 +14,8 @@ Usage:
   andlang build <file.and> [-o <out>]       compile to an executable
   andlang check <file.and> [--syntax-only]  check without generating code
   andlang emit-c <file.and> [-o <out.c>]    write the generated C
+
+A package directory containing andlang.toml and src/main.and may replace <file.and>.
 
 Options:
   --release              optimize (-O2) instead of the debug default (-O1)
@@ -109,6 +113,14 @@ fn main() -> ExitCode {
 }
 
 fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
+    let mode = match opts.command.as_str() {
+        "check" if opts.syntax_only => CompileMode::SyntaxOnly,
+        "check" => CompileMode::Check,
+        _ => CompileMode::EmitC,
+    };
+    if Path::new(&opts.file).is_dir() {
+        return execute_package(opts, mode, timings);
+    }
     let file = match timings.measure("load", || driver::load(&opts.file)) {
         Ok(f) => f,
         Err(LoadError::Unreadable(msg)) => {
@@ -120,20 +132,51 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         }
     };
 
-    let mode = match opts.command.as_str() {
-        "check" if opts.syntax_only => CompileMode::SyntaxOnly,
-        "check" => CompileMode::Check,
-        _ => CompileMode::EmitC,
-    };
     let compiled = driver::compile_with_mode(&file, mode, timings);
     eprint!("{}", compiled.render_diagnostics(&file, opts.format));
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
     }
+    finish(opts, compiled.c_source, &opts.file, timings)
+}
+
+fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> ExitCode {
+    let root = Path::new(&opts.file);
+    let path = root.join("andlang.toml");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) => return opts.driver_error("E0003", &e.to_string(), &path.to_string_lossy()),
+    };
+    let manifest = match parse_manifest(&text) {
+        Ok(manifest) => manifest,
+        Err(e) => return opts.driver_error("E0203", &e.to_string(), &path.to_string_lossy()),
+    };
+    if !manifest.dependencies.is_empty() {
+        return opts.driver_error("E0200", "path dependency compilation is not yet supported", &opts.file);
+    }
+    if manifest.package.kind.is_some_and(|kinds| !kinds.contains(&PackageKind::Binary)) {
+        return opts.driver_error("E0200", "only executable packages are currently supported", &opts.file);
+    }
+    let graph = timings.measure("load-package", || {
+        PackageSources::new(root).and_then(|sources| ModuleGraph::load(sources, "main"))
+    });
+    let graph = match graph {
+        Ok(graph) => graph,
+        Err(e) => return opts.driver_error("E0003", &e.to_string(), &opts.file),
+    };
+    let compiled = driver::compile_package(&graph, &manifest.package.name, mode, timings);
+    eprint!("{}", compiled.render_diagnostics(opts.format));
+    if compiled.diags.has_errors() {
+        return ExitCode::from(1);
+    }
+    finish(opts, compiled.c_source, &root.join("src/main.and").to_string_lossy(), timings)
+}
+
+fn finish(opts: &Options, c_source: Option<String>, source: &str, timings: &mut Timings) -> ExitCode {
     if opts.command == "check" {
         return ExitCode::SUCCESS;
     }
-    let c = compiled.c_source.expect("no errors implies C output");
+    let c = c_source.expect("no errors implies C output");
 
     if opts.command == "emit-c" {
         match &opts.out {
@@ -148,14 +191,14 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
     }
 
     let profile = if opts.release { Profile::Release } else { Profile::Debug };
-    let built = timings.measure("build-executable", || driver::build_executable(&opts.file, &c, profile));
+    let built = timings.measure("build-executable", || driver::build_executable(source, &c, profile));
     let exe = match built {
         Ok(p) => p,
         Err(msg) => return opts.driver_error("E0002", &msg, &opts.file),
     };
 
     if opts.command == "build" {
-        let out = opts.out.clone().unwrap_or_else(|| driver::unit_name(&opts.file));
+        let out = opts.out.clone().unwrap_or_else(|| driver::unit_name(source));
         if let Err(e) = std::fs::copy(&exe, &out) {
             return opts.driver_error("E0003", &format!("cannot write `{}`: {}", out, e), &out);
         }

@@ -1,21 +1,32 @@
 //! Source files and byte spans.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+/// Index into a compilation's source table. Zero is the entry source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct SourceId(pub usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Span {
+    pub source: SourceId,
     pub start: usize,
     pub end: usize,
 }
 
 impl Span {
     pub fn new(start: usize, end: usize) -> Self {
-        Span { start, end }
+        Span { source: SourceId(0), start, end }
+    }
+
+    pub(crate) fn rebase(self, source: SourceId, offset: usize) -> Self {
+        Span { source, start: self.start + offset, end: self.end + offset }
     }
 
     pub fn to(self, other: Span) -> Span {
-        Span { start: self.start.min(other.start), end: self.end.max(other.end) }
+        debug_assert_eq!(self.source, other.source, "cannot join spans from different sources");
+        Span { source: self.source, start: self.start.min(other.start), end: self.end.max(other.end) }
     }
 }
 
+#[derive(Clone)]
 pub struct SourceFile {
     /// Path as shown in diagnostics (as given on the command line).
     pub display_path: String,
@@ -51,5 +62,21 @@ impl SourceFile {
         let start = *self.line_starts.get(i)?;
         let end = self.line_starts.get(i + 1).copied().unwrap_or(self.text.len());
         Some(self.text[start..end].trim_end_matches(['\n', '\r']))
+    }
+}
+
+/// Retains independent source buffers for span lookup after parsing.
+#[derive(Default)]
+pub struct SourceMap(Vec<SourceFile>);
+
+impl SourceMap {
+    pub fn add(&mut self, file: SourceFile) -> SourceId {
+        let id = SourceId(self.0.len());
+        self.0.push(file);
+        id
+    }
+
+    pub fn get(&self, id: SourceId) -> &SourceFile {
+        &self.0[id.0]
     }
 }

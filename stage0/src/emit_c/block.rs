@@ -195,7 +195,7 @@ impl<'a> FnEmitter<'a> {
             format!("{}_closure{}", prefix(prog), l.count)
         };
         let mut child = FnEmitter {
-            library_location: self.library_location,
+            source_location: self.source_location,
             prog,
             func,
             strings: self.strings,

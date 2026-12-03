@@ -97,7 +97,7 @@ impl<'a> Globals<'a> {
     pub(super) fn resolve_enum(&mut self, eid: usize) {
         let prev = match self.enums[eid].decl {
             Some(d) => self.view_for(d.name.span),
-            None => self.in_std,
+            None => self.view,
         };
         self.resolve_enum_view(eid);
         self.set_view(prev);
@@ -199,7 +199,7 @@ impl<'a> Globals<'a> {
     pub(super) fn enum_tags(&mut self, eid: usize) {
         let prev = match self.enums[eid].decl {
             Some(d) => self.view_for(d.name.span),
-            None => self.in_std,
+            None => self.view,
         };
         self.enum_tags_view(eid);
         self.set_view(prev);
@@ -849,6 +849,21 @@ impl<'a> Globals<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn eval_item(
+        &mut self,
+        kind: ConstKind,
+        i: usize,
+        name: &ast::Ident,
+        ty_expr: Option<&ast::TypeExpr>,
+        value: &ast::Expr,
+        known_ty: Option<Ty>,
+    ) -> Option<(Ty, Value)> {
+        let prev = self.view_for(name.span);
+        let value = self.eval_item_in_view(kind, i, name, ty_expr, value, known_ty);
+        self.set_view(prev);
+        value
+    }
+
+    fn eval_item_in_view(
         &mut self,
         kind: ConstKind,
         i: usize,

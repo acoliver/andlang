@@ -3,7 +3,7 @@
 //! parser applies statement termination ([lex.semi]).
 
 use crate::diag::{Diagnostic, Diagnostics};
-use crate::source::Span;
+use crate::source::{SourceId, Span};
 
 mod literals;
 
@@ -264,16 +264,18 @@ const INT_SUFFIXES: &[&str] =
     &["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"];
 const FLOAT_SUFFIXES: &[&str] = &["f32", "f64"];
 
-/// Moves tokens lexed from a text that will sit at `base` in a larger
-/// source, including the spans of interpolated expressions.
-pub fn shift(toks: &mut [Token], base: usize) {
-    let sh = |s: Span| Span::new(s.start + base, s.end + base);
+/// Locates tokens and their interpolations in the containing source.
+pub(crate) fn rebase(toks: &mut [Token], source: SourceId, base: usize) {
+    map_spans(toks, |s| s.rebase(source, base));
+}
+
+pub(crate) fn map_spans(toks: &mut [Token], map: impl Fn(Span) -> Span) {
     for t in toks {
-        t.span = sh(t.span);
+        t.span = map(t.span);
         if let TokenKind::Str(lit) = &mut t.kind {
             for p in &mut lit.parts {
                 if let StrPart::Interp { span, .. } = p {
-                    *span = sh(*span);
+                    *span = map(*span);
                 }
             }
         }

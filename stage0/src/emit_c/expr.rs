@@ -570,7 +570,7 @@ impl<'a> FnEmitter<'a> {
                         return Val::Never;
                     }
                 }
-                let name = mangle(self.prog, &self.prog.fns[*target].name);
+                let name = mangle(self.prog, &self.prog.fns[*target]);
                 let call = format!("{}({})", name, cargs.join(", "));
                 if callee.std && !self.func.std {
                     self.library_call(e, &call)
@@ -611,7 +611,8 @@ impl<'a> FnEmitter<'a> {
             self.line(&format!("const and_location {} = and_caller;", saved));
             saved
         });
-        self.line(&format!("and_caller = (and_location){{ AND_FILE, {}, {} }};", e.loc.line, e.loc.col));
+        let file = self.file_c(e.loc.span);
+        self.line(&format!("and_caller = (and_location){{ {file}, {}, {} }};", e.loc.line, e.loc.col));
         let value = self.bind(e.ty, call);
         if let Some(saved) = saved {
             self.line(&format!("and_caller = {};", saved));

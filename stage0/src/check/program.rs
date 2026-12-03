@@ -2,33 +2,34 @@
 
 use super::*;
 
-/// Checks a whole program, phase by phase: items are collected, then
-/// declarations, impls and signatures are resolved, then every function
-/// body is checked into IR ([gen.compile]).
-pub fn check(
-    file: &ast::File,
-    src: &SourceFile,
+/// One user module, with its original AST and file-local import bindings.
+pub(crate) struct ModuleInput<'a> {
+    pub name: &'a str,
+    pub source: SourceId,
+    pub file: &'a ast::File,
+    pub bindings: Option<&'a crate::resolve::ModuleBindings<'a>>,
+}
+
+/// Checks an executable's modules: collect declarations, attach import aliases
+/// to those declarations, then check signatures and bodies in their own views.
+pub(crate) fn check(
+    modules: &[ModuleInput<'_>],
+    derived: Option<(SourceId, &ast::File)>,
+    prelude: &[(SourceId, ast::File)],
+    sources: &SourceMap,
     package: &str,
-    module: &str,
     file_name: &str,
-    std_base: usize,
 ) -> (Option<ir::Program>, Diagnostics) {
-    if !file.imports.is_empty() {
-        let mut diags = Diagnostics::default();
-        for import in &file.imports {
-            diags.push(Diagnostic::error(
-                "E0200",
-                import.span,
-                "module loading and import resolution are not yet supported by stage0",
-            ));
-        }
-        return (None, diags);
+    let mut g = Globals::new(sources, modules, derived.map(|(id, _)| id), prelude);
+    g.collect_modules(modules, derived, prelude);
+    // Unsupported package declarations cannot be lowered. Ordinary item errors
+    // still allow subsequent phases to report independent diagnostics.
+    if g.diags.items.iter().any(|d| d.code == "E0200") {
+        return (None, g.diags);
     }
-    let mut g = Globals::new(src, std_base);
-    g.collect_items(file);
     g.list_tpl = g.lang_struct(Lang::List);
     g.register_traits();
-    g.set_view(false);
+    g.set_view(0);
     g.resolve_item_bounds();
     g.resolve_types();
     for sid in 0..g.structs.len() {
@@ -40,8 +41,13 @@ pub fn check(
     g.check_scoped_fields();
     // Impl blocks, then every signature: calls may refer to functions
     // declared later.
-    g.register_impls(file);
-    g.set_view(false);
+    for file in modules.iter().map(|module| module.file).chain(derived.map(|(_, file)| file)) {
+        g.register_impls(file);
+    }
+    for (_, file) in prelude {
+        g.register_impls(file);
+    }
+    g.set_view(0);
     g.check_assoc_bounds();
     g.check_derives();
     for i in 0..g.fns.len() {
@@ -50,21 +56,30 @@ pub fn check(
     let main = g.find_main();
     g.eval_items();
     let fns = g.check_bodies();
-    g.set_view(false);
+    g.set_view(0);
     // Without `main` there is an error (E0001).
     match main {
         Some(main) if !g.diags.has_errors() => {
             let diags = std::mem::take(&mut g.diags);
-            (Some(g.into_program(fns, main, [package, module, file_name])), diags)
+            (Some(g.into_program(fns, main, [package, modules[0].name, file_name])), diags)
         }
         _ => (None, g.diags),
     }
 }
 
 impl<'a> Globals<'a> {
-    /// The tables for checking a program whose library code starts at
-    /// byte `std_base` of `src`.
-    fn new(src: &'a SourceFile, std_base: usize) -> Self {
+    fn new(
+        sources: &'a SourceMap,
+        modules: &[ModuleInput<'a>],
+        derived: Option<SourceId>,
+        prelude: &[(SourceId, ast::File)],
+    ) -> Self {
+        let mut source_views = HashMap::new();
+        for (view, module) in modules.iter().enumerate() {
+            source_views.insert(module.source, view);
+        }
+        source_views.extend(derived.map(|id| (id, 0)));
+        source_views.extend(prelude.iter().map(|(id, _)| (*id, modules.len())));
         Globals {
             params: Vec::new(),
             env: Vec::new(),
@@ -74,14 +89,17 @@ impl<'a> Globals<'a> {
             impls: Vec::new(),
             lang: HashMap::new(),
             slice_methods: HashMap::new(),
-            std_base,
+            std_view: modules.len(),
+            source_views,
+            module_names: modules.iter().map(|m| m.name).collect(),
             struct_ids: HashMap::new(),
             list_tpl: None,
-            other_items: HashMap::new(),
-            in_std: false,
+            views: vec![HashMap::new(); modules.len() + 1],
+            view: 0,
+            prelude_exports: HashMap::new(),
             generic_drops: Vec::new(),
             fn_instances: HashMap::new(),
-            src,
+            sources,
             items: HashMap::new(),
             fns: Vec::new(),
             sigs: Vec::new(),
@@ -108,28 +126,9 @@ impl<'a> Globals<'a> {
         }
     }
 
-    /// Collects the items of `file` into the tables and the two name
-    /// views ([items], [std.prelude]).
-    fn collect_items(&mut self, file: &'a ast::File) {
-        for item in &file.items {
-            self.collect_item(item);
-        }
-    }
-
-    fn collect_item(&mut self, item: &'a ast::Item) {
-        let name = match &item.kind {
-            ItemKind::Fn(f) => &f.name,
-            ItemKind::Const(c) => &c.name,
-            ItemKind::Struct(s) => &s.name,
-            ItemKind::Static(s) => &s.name,
-            ItemKind::Enum(e) => &e.name,
-            ItemKind::Trait(t) => &t.name,
-            ItemKind::Impl(_) => return,
-        };
-        // User items shadow the prelude's ([std.prelude]), for user code;
-        // the library keeps seeing its own items.
-        let std_item = self.is_std(name.span);
-        if !std_item && self.items.contains_key(&name.name) {
+    pub(super) fn collect_item(&mut self, item: &'a ast::Item) {
+        let Some(name) = crate::resolve::declared_name(item) else { return };
+        if self.items.contains_key(&name.name) && !self.is_std(name.span) {
             self.diags.push(Diagnostic::error(
                 "E0301",
                 name.span,
@@ -139,14 +138,9 @@ impl<'a> Globals<'a> {
         }
         let entry = self.item_entry(item);
         self.register_lang(item, entry);
-        if std_item {
-            self.other_items.insert(name.name.clone(), entry);
-            // A private library item is not visible to user code.
-            if item.vis != ast::Visibility::Private {
-                self.items.entry(name.name.clone()).or_insert(entry);
-            }
-        } else {
-            self.items.insert(name.name.clone(), entry);
+        self.items.insert(name.name.clone(), entry);
+        if self.is_std(name.span) && item.vis != ast::Visibility::Private {
+            self.prelude_exports.insert(name.name.clone(), entry);
         }
     }
 
@@ -403,7 +397,10 @@ impl<'a> Globals<'a> {
     /// The entry point and its signature ([items.fn]).
     fn find_main(&mut self) -> Option<usize> {
         match self.items.get("main") {
-            Some(&Item::Fn(i)) => {
+            Some(&Item::Fn(i))
+                if self.fns[i].decl.name.span.source == SourceId(0)
+                    && self.fns[i].decl.name.name == "main" =>
+            {
                 let m = self.fns[i].decl;
                 // `fn main()` or `fn main() -> Result[(), E]` with a
                 // displayable `E` ([items.fn]).
@@ -487,7 +484,7 @@ impl<'a> Globals<'a> {
     /// Checks function `i` (a declared function or an instance) into IR.
     fn check_fn(&mut self, i: usize) -> ir::Function {
         let in_std = self.is_std(self.fns[i].decl.name.span);
-        self.set_view(in_std);
+        self.view_for(self.fns[i].decl.name.span);
         let FnInfo { decl: f, owner, ref generics, ref inst, .. } = self.fns[i];
         let kind = if f.extern_c { ir::FnKind::Extern } else { self.fns[i].kind() };
         let generics = generics.clone();
@@ -496,7 +493,7 @@ impl<'a> Globals<'a> {
         let borrows_first = matches!(self.fn_lang(template), Some(Lang::OptionExpect | Lang::ResultExpect));
         // A trait method without a default body has nothing to check.
         if self.fns[i].trait_.is_some() && f.body.is_none() {
-            return template_stub(f);
+            return template_stub(f, self.module_name().into());
         }
         if std::env::var("ANDLANG_TRACE").is_ok() {
             eprintln!("checking {} {:?} {:?}", f.name.name, owner, tys);
@@ -520,6 +517,8 @@ impl<'a> Globals<'a> {
         let mut func = ir::Function {
             kind,
             name,
+            module: c.g.module_name().into(),
+            source: f.name.span.source,
             params: param_ids,
             ret,
             locals: Vec::new(),
@@ -593,7 +592,6 @@ impl<'a> Globals<'a> {
             boxes: self.boxes,
             fn_types: self.fn_types,
             refs: self.refs,
-            std_base: self.std_base,
         }
     }
 
@@ -694,10 +692,12 @@ impl FnChecker<'_, '_> {
 }
 
 /// A trait method without a default body: it has nothing to check.
-fn template_stub(f: &ast::FnDecl) -> ir::Function {
+fn template_stub(f: &ast::FnDecl, module: String) -> ir::Function {
     ir::Function {
         kind: ir::FnKind::Template,
         name: f.name.name.clone(),
+        module,
+        source: f.name.span.source,
         params: Vec::new(),
         ret: Ty::Unit,
         locals: Vec::new(),

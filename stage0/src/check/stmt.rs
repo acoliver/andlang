@@ -53,7 +53,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if bt == Ty::Never || self.unify(body.ty, self.ret) {
             return;
         }
-        let end = Span::new(span.end.saturating_sub(1), span.end);
+        let end = Span { start: span.end.saturating_sub(1), ..span };
         if body.tail.is_none() && bt == Ty::Unit {
             let d = Diagnostic::error(
                 "E0401",

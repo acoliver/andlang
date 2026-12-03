@@ -875,6 +875,9 @@ pub enum FnKind {
 pub struct Function {
     pub kind: FnKind,
     pub name: String,
+    /// Declaring module, not the module or alias at a use site.
+    pub module: String,
+    pub source: crate::source::SourceId,
     /// Parameters, in order; each is a local.
     pub params: Vec<LocalId>,
     pub ret: Ty,
@@ -913,8 +916,6 @@ pub struct Program {
     pub fn_types: Vec<FnTy>,
     /// Interned borrow types: the borrowed type, and whether exclusive.
     pub refs: Vec<(Ty, bool)>,
-    /// Source offsets at or after this are in the standard library.
-    pub std_base: usize,
 }
 
 /// A function type: parameter modes and types, and the result type.

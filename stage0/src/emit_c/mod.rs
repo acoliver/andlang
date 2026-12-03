@@ -48,7 +48,8 @@ pub fn sanitize(name: &str) -> String {
 /// Free functions are `and_<pkg>_<module>_<name>`. Methods (`Type.m`) are
 /// `and_<pkg>_<module>_<len><Type>_<m>`: the length prefix starts with a
 /// digit, which no free function name does, so the two never collide.
-fn mangle(p: &Program, name: &str) -> String {
+fn mangle(p: &Program, f: &Function) -> String {
+    let name = &f.name;
     // A foreign function ([ffi.extern]). The C allocator goes through the
     // runtime, which counts allocations in debug builds.
     if let Some(c) = name.strip_prefix('@') {
@@ -62,7 +63,17 @@ fn mangle(p: &Program, name: &str) -> String {
         Some((ty, m)) => format!("{}{}_{}", ty.len(), sanitize(ty), sanitize(m)),
         None => sanitize(name),
     };
-    format!("and_{}_{}_{}", sanitize(&p.package), sanitize(&p.module), local)
+    let prefix = prefix(p);
+    if f.std {
+        format!("{prefix}_0s_{local}")
+    } else if f.module == p.module {
+        format!("{prefix}_{local}")
+    } else {
+        // Segment lengths distinguish `a.b` from `a_b` and reserve the
+        // leading zero namespace from ordinary functions and methods.
+        let module = f.module.split('.').map(|s| format!("{}{}", s.len(), s)).collect::<Vec<_>>().join("_");
+        format!("{prefix}_0m_{}_{module}_{local}", module.len())
+    }
 }
 
 fn prefix(p: &Program) -> String {
@@ -455,10 +466,10 @@ enum Mode {
     User(usize),
 }
 
-pub type LibraryLocation<'a> = dyn Fn(crate::source::Span) -> Option<(&'static str, u32, u32)> + 'a;
+pub type SourceLocation<'a> = dyn Fn(crate::source::Span) -> Option<(String, u32, u32)> + 'a;
 
 struct FnEmitter<'a> {
-    library_location: &'a LibraryLocation<'a>,
+    source_location: &'a SourceLocation<'a>,
     prog: &'a Program,
     func: &'a Function,
     strings: &'a HashMap<String, usize>,
@@ -832,7 +843,7 @@ pub(super) fn signature(p: &Program, f: &Function) -> String {
     let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
     // Unused functions and methods are normal (a type's API is rarely used
     // in full by one program); C should not warn about them.
-    format!("static AND_UNUSED {} {}({})", ret, mangle(p, &f.name), params)
+    format!("static AND_UNUSED {} {}({})", ret, mangle(p, f), params)
 }
 
 /// Whether a type is defined with a C struct by `emit_types`.

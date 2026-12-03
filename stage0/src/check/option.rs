@@ -286,7 +286,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             self.err("E0402", span, msg);
             return error_expr(loc);
         }
-        let src = |me: &Self, e: &ast::Expr| me.g.src.text[e.span.start..e.span.end].to_string();
+        let src = |me: &Self, e: &ast::Expr| {
+            me.g.sources.get(e.span.source).text[e.span.start..e.span.end].to_string()
+        };
         let unit_if = |cond: ir::Expr, then: ir::Expr| {
             let b = ir::Block { stmts: Vec::new(), tail: Some(Box::new(then)), ty: Ty::Never };
             ir::Expr { kind: ir::ExprKind::If(Box::new(cond), b, None), ty: Ty::Unit, loc }

@@ -3,7 +3,7 @@
 use super::{LoadError, PackageSources};
 use crate::ast::{File, ImportDecl};
 use crate::diag::{self, Diagnostic, Diagnostics, Format, Severity};
-use crate::source::SourceFile;
+use crate::source::{SourceFile, SourceId};
 use crate::{lexer, parser};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -17,6 +17,7 @@ pub struct ModuleGraph {
 }
 
 pub struct Module {
+    pub(crate) source: SourceId,
     /// The original file AST (possibly recovered after a parse error), or
     /// `None` if lexing failed. Spans are byte offsets into this module's source.
     pub file: Option<File>,
@@ -86,7 +87,8 @@ impl ModuleGraph {
     }
 
     fn parse_module(&mut self, name: &str) -> Module {
-        let (file, diags) = parse_source(self.source(name));
+        let source = SourceId(self.modules.len());
+        let (file, diags) = parse_source(self.source(name), source);
         let syntax_ok = !diags.has_errors();
         self.diagnostics.extend(diags.items.into_iter().map(|d| (name.to_owned(), d)));
         let mut imports = Vec::new();
@@ -97,7 +99,7 @@ impl ModuleGraph {
                 }
             }
         }
-        Module { file, imports }
+        Module { source, file, imports }
     }
 
     fn load_import(&mut self, from: &str, decl: &ImportDecl) -> Option<String> {
@@ -127,10 +129,14 @@ impl ModuleGraph {
     }
 }
 
-fn parse_source(source: &SourceFile) -> (Option<File>, Diagnostics) {
+fn parse_source(source: &SourceFile, id: SourceId) -> (Option<File>, Diagnostics) {
     // Ignore a leading BOM without stripping it from the retained source.
     let start = if source.text.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
-    let (tokens, mut diags) = lexer::lex_from(&source.text, start);
+    let (mut tokens, mut diags) = lexer::lex_from(&source.text, start);
+    for d in &mut diags.items {
+        d.span.source = id;
+    }
+    lexer::rebase(&mut tokens, id, 0);
     if diags.has_errors() {
         return (None, diags);
     }

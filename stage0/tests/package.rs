@@ -1,6 +1,7 @@
 //! Filesystem contracts for same-package module loading and graph construction.
 
 use stage0::diag::Format;
+use stage0::driver::{self, CompileMode, CompiledPackage, Timings};
 use stage0::package::{LoadError, ModuleGraph, PackageSources};
 use std::fs;
 use std::io::ErrorKind;
@@ -33,6 +34,24 @@ impl Fixture {
 
     fn sources(&self) -> PackageSources {
         PackageSources::new(&self.0).unwrap()
+    }
+
+    fn compile(&self, mode: CompileMode) -> CompiledPackage {
+        let graph = ModuleGraph::load(self.sources(), "main").unwrap();
+        driver::compile_package(&graph, "example", mode, &mut Timings::default())
+    }
+
+    fn run(&self) -> std::process::Output {
+        let compiled = self.compile(CompileMode::EmitC);
+        assert!(!compiled.diags.has_errors(), "{}", compiled.render_diagnostics(Format::Human));
+        let cache_anchor = self.0.join("src/main.and");
+        let exe = driver::build_executable(
+            cache_anchor.to_str().unwrap(),
+            &compiled.c_source.unwrap(),
+            driver::Profile::Debug,
+        )
+        .unwrap();
+        std::process::Command::new(exe).env("ANDLANG_BACKTRACE", "1").output().unwrap()
     }
 }
 
@@ -383,4 +402,191 @@ fn bind_helper_imports_from_disk_at_their_original_declarations() {
     let (src, _) = graph.get("main").unwrap();
     assert_eq!(&src.text[errors[0].span.start..errors[0].span.end], "answer");
     assert!(bindings.module("main").unwrap().get("lookup").is_none());
+}
+
+#[test]
+fn imported_aliases_share_a_typed_target_and_helpers_keep_their_own_scope() {
+    use stage0::ir::ExprKind;
+
+    let fixture = Fixture::new();
+    fixture.write("src/main.and", "import self.math.{answer as first, answer as second}\nfn value() -> i64 { 1 }\nfn main() { first(); second(); }\n");
+    fixture.write("src/math.and", "pub fn answer() -> i64 { value() }\nfn value() -> i64 { 42 }\n");
+    let checked = fixture.compile(CompileMode::Check);
+    assert!(!checked.diags.has_errors(), "{}", checked.render_diagnostics(Format::Short));
+    let program = checked.program.unwrap();
+    let call_target = |expr: &stage0::ir::Expr| match &expr.kind {
+        ExprKind::Call(target, _) => *target,
+        other => panic!("expected a resolved call, got {other:?}"),
+    };
+    let main = &program.fns[program.main];
+    let calls: Vec<_> = main
+        .body
+        .stmts
+        .iter()
+        .filter_map(|stmt| match stmt {
+            stage0::ir::Stmt::Expr(expr) => Some(call_target(expr)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0], calls[1]);
+    let answer = &program.fns[calls[0]];
+    assert_eq!((&*answer.module, &*answer.name), ("math", "answer"));
+    let value = &program.fns[call_target(answer.body.tail.as_deref().unwrap())];
+    assert_eq!((&*value.module, &*value.name), ("math", "value"));
+}
+
+#[test]
+fn a_helper_cannot_see_the_callers_private_names() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "src/main.and",
+        "import self.math.{answer}\nfn main() { answer(); }\nfn secret() -> i64 { 1 }\n",
+    );
+    fixture.write("src/math.and", "// a different file\npub fn answer() -> i64 { secret() }\n");
+    let checked = fixture.compile(CompileMode::Check);
+    assert!(checked.program.is_none());
+    assert!(checked.render_diagnostics(Format::Short).contains("src/math.and:2:26: error[E0305]"));
+}
+
+#[test]
+fn helper_signature_uses_its_prelude_and_calls_link_to_the_declaring_module() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "src/main.and",
+        r#"
+import self.nested.math.{answer as evaluate}
+struct Option { unused: bool }
+fn value() -> i64 { 1 }
+fn main() {
+    const result = evaluate()
+    println("{value()} {result.unwrap()}")
+}
+"#,
+    );
+    fixture.write(
+        "src/nested/math.and",
+        r#"
+pub fn answer() -> Option[i64] { .Some(value()) }
+fn value() -> i64 { 42 }
+"#,
+    );
+    let output = fixture.run();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"1 42\n");
+}
+
+#[test]
+fn a_generic_helper_uses_its_imports_and_does_not_replace_the_callers_scope() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "src/main.and",
+        r#"
+import self.math.{answer as evaluate}
+pub fn provide() -> i64 { 6 }
+fn value() -> i64 { 1 }
+fn main() { const (x, y) = evaluate(21); println("{x} {y} {value()}"); }
+"#,
+    );
+    fixture.write(
+        "src/math.and",
+        r#"
+import self.main.{provide as value}
+pub fn answer[T](take x: T) -> (T, i64) { (x, value()) }
+"#,
+    );
+    let output = fixture.run();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, b"21 6 1\n");
+}
+
+#[test]
+fn an_import_cannot_supply_the_entry_function() {
+    let fixture = Fixture::new();
+    fixture.write("src/main.and", "import self.math.{answer as main}\n");
+    fixture.write("src/math.and", "pub fn answer() {}\nfn main() {}\n");
+    let result = fixture.compile(CompileMode::Check);
+    assert!(result.program.is_none());
+    assert!(result.render_diagnostics(Format::Short).contains("src/main.and:1:1: error[E0001]"));
+}
+
+#[test]
+fn unsupported_import_kinds_are_diagnosed_at_the_selection() {
+    let fixture = Fixture::new();
+    fixture.write("src/main.and", "import self.math.{Token, helper}\nfn main() {}\n");
+    fixture.write("src/math.and", "pub struct Token { value: i64 }\npkg fn helper() {}\n");
+    let result = fixture.compile(CompileMode::EmitC);
+    assert!(result.program.is_none() && result.c_source.is_none());
+    let short = result.render_diagnostics(Format::Short);
+    assert!(short.contains("src/main.and:1:19: error[E0200]"), "{short}");
+    assert!(short.contains("src/main.and:1:26: error[E0200]"), "{short}");
+    assert!(short.contains("src/math.and:1:1: error[E0200]"), "{short}");
+}
+
+#[test]
+fn ownership_diagnostics_in_an_imported_body_keep_secondary_file_locations() {
+    let fixture = Fixture::new();
+    fixture.write("src/main.and", "import self.math.{answer}\nfn main() { answer(); }\n");
+    fixture.write(
+        "src/math.and",
+        r#"// helper
+pub fn answer() {
+    var text = String.from("hello")
+    const view = text.as_str()
+    text.push_str("!")
+    println("{view}")
+}
+"#,
+    );
+    let result = fixture.compile(CompileMode::Check);
+    assert!(result.program.is_none());
+    let diag = result.diags.items.iter().find(|d| d.code == "E0601").expect("borrow conflict");
+    let borrow = diag.borrow.as_ref().unwrap();
+    let spans = [diag.span, borrow.owner_decl, borrow.binding_decl.unwrap(), borrow.later_use.unwrap()];
+    assert!(spans.iter().all(|span| result.sources.get(span.source).display_path == "src/math.and"));
+    let json = result.render_diagnostics(Format::Json);
+    assert!(json.matches("src/math.and").count() >= spans.len(), "{json}");
+    assert!(!json.contains("src/main.and"), "{json}");
+}
+
+#[test]
+fn a_panic_from_a_helpers_library_call_names_the_helper_as_the_caller() {
+    let fixture = Fixture::new();
+    fixture.write("src/main.and", "import self.math.{answer}\nfn main() { answer(); }\n");
+    fixture.write(
+        "src/math.and",
+        "// caller of the prelude\npub fn answer() { const x: i64? = .None; x.expect(\"missing\"); }\n",
+    );
+    let output = fixture.run();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("src/math.and:2:"), "{stderr}");
+    assert!(stderr.contains("std/prelude.and:"), "{stderr}");
+}
+
+#[test]
+fn cli_runs_public_helper_and_reports_private_import_at_use_site() {
+    let fixture = Fixture::new();
+    fixture.write("andlang.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n");
+    fixture.write(
+        "src/main.and",
+        "import self.helpers.{answer as lookup}\nfn main() { println(\"{lookup()}\"); }",
+    );
+    fixture.write("src/helpers.and", "pub fn answer() -> i32 { 42 }");
+    let run = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+            .arg("run")
+            .arg(&fixture.0)
+            .arg("--error-format=short")
+            .output()
+            .unwrap()
+    };
+    let success = run();
+    assert!(success.status.success(), "{}", String::from_utf8_lossy(&success.stderr));
+    assert_eq!(success.stdout, b"42\n");
+    fixture.write("src/helpers.and", "fn answer() -> i32 { 42 }");
+    let failure = run();
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("src/main.and:1:22: error[E0306]"));
+    assert!(failure.stdout.is_empty());
 }

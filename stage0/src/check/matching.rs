@@ -262,7 +262,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let else_b = else_.map(|b| {
             let blk = self.block(b);
             if self.resolve(blk.ty) != Ty::Never {
-                let end = Span::new(b.span.end.saturating_sub(1), b.span.end);
+                let end = Span { start: b.span.end.saturating_sub(1), ..b.span };
                 self.push(
                     Diagnostic::error(
                         "E0520",

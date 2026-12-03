@@ -191,7 +191,7 @@ fn push_error(diagnostics: &mut BTreeMap<String, Diagnostics>, module: &str, err
     diagnostics.entry(module.to_owned()).or_default().push(error);
 }
 
-fn declared_name(item: &ast::Item) -> Option<&ast::Ident> {
+pub(crate) fn declared_name(item: &ast::Item) -> Option<&ast::Ident> {
     match &item.kind {
         ItemKind::Fn(decl) => Some(&decl.name),
         ItemKind::Const(decl) => Some(&decl.name),

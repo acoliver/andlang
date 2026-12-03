@@ -337,7 +337,7 @@ impl<'a> FnEmitter<'a> {
             if let Mode::User(f) = mode {
                 // `fmt(self, mut f: Formatter)`: the formatter by pointer.
                 let o = self.temp();
-                let name = mangle(self.prog, &self.prog.fns[f].name);
+                let name = mangle(self.prog, &self.prog.fns[f]);
                 let arg = if c_type(self.prog, ty).is_some() { format!("{}, ", v) } else { String::new() };
                 self.line(&format!("{{ and_out {} = {}; (void){}({}&{}); }}", o, out, name, arg, o));
                 continue;
@@ -403,7 +403,7 @@ impl<'a> FnEmitter<'a> {
     /// without overwriting the location of an enclosing library operation.
     pub(super) fn loc_c(&self, loc: &Loc) -> String {
         if self.func.std {
-            if let Some((file, line, col)) = (self.library_location)(loc.span) {
+            if let Some((file, line, col)) = (self.source_location)(loc.span) {
                 return format!(
                     "(and_panic_site){{ and_caller, {{ {}, {}, {} }} }}",
                     c_string(file.as_bytes()),
@@ -413,7 +413,17 @@ impl<'a> FnEmitter<'a> {
             }
             return "(and_panic_site){ and_caller, {0} }".into();
         }
-        format!("(and_panic_site){{ {{ AND_FILE, {}, {} }}, {{0}} }}", loc.line, loc.col)
+        let file = self.file_c(loc.span);
+        format!("(and_panic_site){{ {{ {file}, {}, {} }}, {{0}} }}", loc.line, loc.col)
+    }
+
+    pub(super) fn file_c(&self, span: crate::source::Span) -> String {
+        if span.source != crate::source::SourceId(0) {
+            if let Some((file, _, _)) = (self.source_location)(span) {
+                return c_string(file.as_bytes());
+            }
+        }
+        "AND_FILE".into()
     }
 
     pub(super) fn str_const(&self, s: &str) -> String {

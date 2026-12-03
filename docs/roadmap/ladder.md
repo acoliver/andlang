@@ -372,6 +372,13 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   postcondition each panic with the right message; std's `unsafe fn`s all
   carry `requires(safety)` or `@safety_doc_only`.
 
+**Stage0 status:** The executable package driver API checks and emits
+selective `self` imports of public Andlang functions. It does not yet
+support other imported item kinds, `pkg` imports, non-function items
+outside the entry module, or explicit impls in multi-module packages.
+`andlang run <package-dir>` reads `andlang.toml` and executes `src/main.and`;
+path dependencies and library-only targets are not yet compiled.
+
 ## v0.09: ready to self-host
 
 **Features:** complete diagnostics (all core-profile error codes, secondary

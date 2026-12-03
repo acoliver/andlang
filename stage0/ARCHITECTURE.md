@@ -16,9 +16,10 @@ source text
   ▼
   │ parser         AST (ast.rs), shaped after the grammar; no name resolution
   ▼
+  │ resolve        bind selective package imports to original declarations
   │ derive         `@derive` → Andlang source text → lexer → parser
   ▼                (derived code obeys exactly the rules handwritten code does)
-AST of user code + derived code + standard library (std/*.and)
+per-module ASTs and bindings + derived code + standard library (std/*.and)
   │ check          names, types, generics, traits → typed IR (ir/)
   ▼
 typed IR           every expression has a resolved type and a source location;
@@ -34,7 +35,12 @@ cc → executable    (driver.rs runs the phases, the C compiler and the cache)
 
 The CLI's `check` stops before `emit_c`; `check --syntax-only` stops after
 parsing the user's source. The library's `driver::compile` still emits C
-unless called with `syntax_only`. See the
+unless called with `syntax_only`. `driver::compile_package` takes an
+explicitly loaded `ModuleGraph` and returns checked IR for the executable,
+with C emission optional. Module ASTs retain their own file-local offsets;
+source IDs let later phases resolve primary and related spans independently.
+The CLI selects package mode for explicit directory arguments; individual
+source file arguments do not discover packages. See the
 [timing baseline](../docs/evals/compile-speed.md#stage0-timing-baseline).
 
 ## Rules
@@ -78,6 +84,7 @@ unless called with `syntax_only`. See the
 | `source`, `diag` | — | spans, diagnostics, error codes |
 | `lexer/` | text → tokens | [lex.*] |
 | `parser/`, `ast` | tokens → AST | [gram.*] |
+| `package`, `resolve` | package sources → AST graph → import bindings | [mod.file], [mod.import], [mod.resolve] |
 | `derive` | AST → Andlang text | [trait.derive] |
 | `check/` | AST → `ir::Program` | names, types, inference, generics, traits, lowering |
 | `consteval` | const AST → values | [ct.const] |
@@ -169,9 +176,8 @@ unchanged.
    collection while a borrow into it is live is accepted. It is planned
    for v0.2 in the ladder. Returned borrows ([own.ref.return]) are
    checked, including borrows into a collection's buffer.
-5. **Locations in library code** are reported in the user's file: a
-   diagnostic at its end, and a library panic location with the line
-   counted from the start of the user's file.
+5. **Locations in generated derive bodies** are remapped to the attribute
+   for diagnostics; the runtime does not yet remap their panic locations.
 6. **Instances are re-checked** against concrete types rather than
    substituted. This is simple and gives good diagnostics, but it ties
    the checker to the emitter's needs. It will be revisited when the

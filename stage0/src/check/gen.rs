@@ -55,21 +55,25 @@ pub(super) struct ImplInfo {
 
 impl<'a> Globals<'a> {
     pub(super) fn is_std(&self, span: Span) -> bool {
-        span.start >= self.std_base
+        self.source_views[&span.source] == self.std_view
     }
 
-    /// Resolves names as the code at `span` sees them (the library or the
-    /// user's program); returns the previous view for `set_view`.
-    pub(super) fn view_for(&mut self, span: Span) -> bool {
-        let prev = self.in_std;
-        self.set_view(self.is_std(span));
+    pub(super) fn module_name(&self) -> &str {
+        self.module_names.get(self.view).copied().unwrap_or("std")
+    }
+
+    /// Resolves names as seen at the declaration, not at its use site.
+    pub(super) fn view_for(&mut self, span: Span) -> usize {
+        let prev = self.view;
+        self.set_view(self.source_views[&span.source]);
         prev
     }
 
-    pub(super) fn set_view(&mut self, std: bool) {
-        if self.in_std != std {
-            std::mem::swap(&mut self.items, &mut self.other_items);
-            self.in_std = std;
+    pub(super) fn set_view(&mut self, view: usize) {
+        if self.view != view {
+            std::mem::swap(&mut self.items, &mut self.views[self.view]);
+            std::mem::swap(&mut self.items, &mut self.views[view]);
+            self.view = view;
         }
     }
 

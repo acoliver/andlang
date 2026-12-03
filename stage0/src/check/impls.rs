@@ -8,7 +8,7 @@ impl<'a> Globals<'a> {
     /// functions generic over `Self` ([trait.decl]).
     pub(super) fn register_traits(&mut self) {
         for tid in 0..self.traits.len() {
-            self.set_view(self.is_std(self.traits[tid].decl.name.span));
+            self.view_for(self.traits[tid].decl.name.span);
             let decl = self.traits[tid].decl;
             let self_param = self.traits[tid].self_param;
             let tparams = self.traits[tid].params.clone();
@@ -50,26 +50,26 @@ impl<'a> Globals<'a> {
     /// The bounds of the generic parameters of functions, structs and enums.
     pub(super) fn resolve_item_bounds(&mut self) {
         for i in 0..self.fns.len() {
-            self.set_view(self.is_std(self.fns[i].decl.name.span));
+            self.view_for(self.fns[i].decl.name.span);
             self.resolve_fn_bounds(i);
         }
         for s in 0..self.structs.len() {
             let params = self.structs[s].params.clone();
             let decl = self.structs[s].decl;
-            self.set_view(self.is_std(decl.name.span));
+            self.view_for(decl.name.span);
             let mark = self.push_env(&params, None);
             self.resolve_bounds(&params, &decl.generics);
             self.pop_env(mark);
         }
         for e in 0..self.enums.len() {
             let Some(decl) = self.enums[e].decl else { continue };
-            self.set_view(self.is_std(decl.name.span));
+            self.view_for(decl.name.span);
             let params = self.enums[e].params.clone();
             let mark = self.push_env(&params, None);
             self.resolve_bounds(&params, &decl.generics);
             self.pop_env(mark);
         }
-        self.set_view(false);
+        self.set_view(0);
     }
 
     /// The bounds of a function's own generic parameters (the last ones).
@@ -109,7 +109,7 @@ impl<'a> Globals<'a> {
     pub(super) fn register_impls(&mut self, file: &'a ast::File) {
         for item in &file.items {
             let ast::ItemKind::Impl(imp) = &item.kind else { continue };
-            self.set_view(self.is_std(imp.span));
+            self.view_for(imp.span);
             let std = self.is_std(imp.span);
             let params = self.new_params(&imp.generics);
             let mark = self.push_env(&params, None);

@@ -765,7 +765,7 @@ impl Parser {
             match part {
                 StrPart::Text(s) => pieces.push(StrPiece::Text(s.clone())),
                 StrPart::Interp { src, spec, span } => {
-                    let exact = kind != StrKind::Multiline;
+                    let exact = kind != StrKind::Multiline && self.span_override.is_none();
                     let expr = self.interpolation(src, *span, exact)?;
                     pieces.push(StrPiece::Interp { expr: Box::new(expr), spec: spec.clone() });
                 }
@@ -891,12 +891,16 @@ impl Parser {
     /// not exact (multi-line strings), every diagnostic points at `span`.
     pub(super) fn interpolation(&mut self, src: &str, span: Span, exact: bool) -> PResult<Expr> {
         let (mut toks, ldiags) = lexer::lex(src);
+        if exact {
+            lexer::rebase(&mut toks, span.source, span.start);
+        } else {
+            lexer::map_spans(&mut toks, |_| span);
+        }
         for t in &mut toks {
-            t.span = if exact { Span::new(t.span.start + span.start, t.span.end + span.start) } else { span };
             t.nl_before = false;
         }
         for mut d in ldiags.items {
-            d.span = if exact { Span::new(d.span.start + span.start, d.span.end + span.start) } else { span };
+            d.span = if exact { d.span.rebase(span.source, span.start) } else { span };
             self.diags.push(d);
         }
         let mut sub = Parser::new(toks);

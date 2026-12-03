@@ -151,7 +151,7 @@ pub(super) fn glue_body(p: &Program, t: Ty, glue: &mut Glue) -> String {
         Ty::Struct(sid) => {
             let def = &p.structs[sid as usize];
             if let Some(f) = def.drop_fn {
-                let _ = writeln!(s, "    {}(p);", mangle(p, &p.fns[f].name));
+                let _ = writeln!(s, "    {}(p);", mangle(p, &p.fns[f]));
             }
             for i in 0..def.fields.len() as u32 {
                 field(
@@ -166,7 +166,7 @@ pub(super) fn glue_body(p: &Program, t: Ty, glue: &mut Glue) -> String {
         Ty::Enum(e) => {
             let def = &p.enums[e as usize];
             if let Some(f) = def.drop_fn {
-                let _ = writeln!(s, "    {}(p);", mangle(p, &p.fns[f].name));
+                let _ = writeln!(s, "    {}(p);", mangle(p, &p.fns[f]));
             }
             for (v, var) in def.variants.iter().enumerate() {
                 if !var.fields.iter().any(|f| p.needs_drop(f.ty)) {
@@ -249,13 +249,13 @@ pub(super) fn extern_decl(p: &Program, f: &Function) -> Option<String> {
         .filter_map(|&id| c_type(p, f.locals[id].ty).map(|ct| format!("{} l{}", ct, id)))
         .collect();
     let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
-    Some(format!("extern {} {}({}) __asm__(AND_SYM(\"{}\"));", ret, mangle(p, &f.name), params, sym))
+    Some(format!("extern {} {}({}) __asm__(AND_SYM(\"{}\"));", ret, mangle(p, f), params, sym))
 }
 
 /// The C translation unit for a checked program: the runtime, constants,
 /// types, prototypes, drop glue, lifted closures, function bodies and the
 /// C `main` ([ir] to C).
-pub fn emit(p: &Program, library_location: &LibraryLocation<'_>) -> String {
+pub fn emit(p: &Program, source_location: &SourceLocation<'_>) -> String {
     let live = live_fns(p);
     let live_fns = || p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f);
     let mut head = String::new();
@@ -277,7 +277,7 @@ pub fn emit(p: &Program, library_location: &LibraryLocation<'_>) -> String {
     let mut bodies = String::new();
     for f in live_fns() {
         if f.kind != crate::ir::FnKind::Extern {
-            bodies.push_str(&fn_definition(p, f, &strings, &glue, &lifted, library_location));
+            bodies.push_str(&fn_definition(p, f, &strings, &glue, &lifted, source_location));
         }
     }
     let mut lifted = lifted.into_inner();
@@ -337,10 +337,10 @@ fn fn_definition(
     strings: &HashMap<String, usize>,
     glue: &RefCell<Glue>,
     lifted: &RefCell<Lifted>,
-    library_location: &LibraryLocation<'_>,
+    source_location: &SourceLocation<'_>,
 ) -> String {
     let mut fe = FnEmitter {
-        library_location,
+        source_location,
         prog: p,
         func: f,
         strings,
@@ -441,7 +441,7 @@ fn emit_thunks(p: &Program, lifted: &mut Lifted) {
         let mut sig_params = vec!["void *env".to_string()];
         sig_params.extend(ps);
         let sig = format!("static AND_UNUSED {} {}_thunk{}({})", ret, prefix(p), i, sig_params.join(", "));
-        let call = format!("{}({})", mangle(p, &f.name), args.join(", "));
+        let call = format!("{}({})", mangle(p, f), args.join(", "));
         let body = if ret == "void" { format!("{};", call) } else { format!("return {};", call) };
         let _ = writeln!(lifted.protos, "{};", sig);
         let _ = writeln!(lifted.defs, "{} {{\n    (void)env;\n    {}\n}}\n", sig, body);
@@ -499,12 +499,8 @@ fn emit_c_main(p: &Program, out: &mut String) {
             // 1 ([err.exit]).
             let def = &p.enums[e as usize];
             let err_ty = def.variants[1].fields[0].ty;
-            let _ = writeln!(
-                out,
-                "    const {} r = {}();",
-                c_type(p, main_fn.ret).unwrap(),
-                mangle(p, &main_fn.name)
-            );
+            let _ =
+                writeln!(out, "    const {} r = {}();", c_type(p, main_fn.ret).unwrap(), mangle(p, main_fn));
             let _ = writeln!(out, "    if (r.tag == {}) {{", c_int_literal(def.variants[1].tag, def.tag_ty));
             out.push_str("        and_begin_stderr();\n");
             out.push_str("        and_write_bytes(AND_STDERR, \"error: \", 7);\n");
@@ -513,7 +509,7 @@ fn emit_c_main(p: &Program, out: &mut String) {
             out.push_str("        and_exit(1);\n    }\n");
         }
         _ => {
-            let _ = writeln!(out, "    {}();", mangle(p, &main_fn.name));
+            let _ = writeln!(out, "    {}();", mangle(p, main_fn));
         }
     }
     out.push_str("    return and_exit_ok();\n}\n");

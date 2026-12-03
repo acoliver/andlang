@@ -33,7 +33,7 @@ use crate::ir::{
     decode_variant_field, place_of, variant_field, BinOp, Block, CallArg, Expr, ExprKind, Function, IterSrc,
     LocalId, LocalKind, LoopId, ParamMode, Pat, Place, Program, Proj, Root, Stmt, Ty,
 };
-use crate::source::{SourceFile, Span};
+use crate::source::{SourceMap, Span};
 
 mod walk;
 
@@ -78,7 +78,7 @@ fn join(a: &State, b: &State) -> State {
     }
 }
 
-pub fn check(p: &mut Program, src: &SourceFile) -> Diagnostics {
+pub fn check(p: &mut Program, src: &SourceMap) -> Diagnostics {
     let mut diags = Diagnostics::default();
     // An instance repeats its template's checks: its diagnostics would be
     // duplicates. It is still analyzed, for the moves it makes.
@@ -125,7 +125,7 @@ struct LoopAcc {
 struct Analyzer<'a> {
     p: &'a Program,
     f: &'a Function,
-    src: &'a SourceFile,
+    src: &'a SourceMap,
     diags: &'a mut Diagnostics,
     /// Nonzero while iterating a loop to its fixpoint.
     quiet: u32,
@@ -230,7 +230,7 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn line_of(&self, span: Span) -> u32 {
-        self.src.line_col(span.start).0
+        self.src.get(span.source).line_col(span.start).0
     }
 
     /// Reports `d` once per root (later errors on the same variable are

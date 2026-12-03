@@ -16,7 +16,7 @@ use crate::exhaust;
 use crate::ir::{
     self, Builtin, CallArg, Conversion, FloatFn, FloatTy, FmtPart, IntTy, Loc, LocalId, LocalKind, LoopId, Ty,
 };
-use crate::source::{SourceFile, Span};
+use crate::source::{SourceId, SourceMap, Span};
 use std::collections::HashMap;
 
 mod args;
@@ -36,6 +36,7 @@ mod index;
 mod infer;
 mod lang;
 mod matching;
+mod modules;
 mod ops;
 mod option;
 mod pat;
@@ -45,7 +46,7 @@ mod stmt;
 mod unsafe_;
 use gen::{ImplInfo, ParamInfo, TraitInfo};
 use lang::Lang;
-pub use program::check;
+pub(crate) use program::{check, ModuleInput};
 
 /// `T = i64, U = bool` for messages about an instance.
 fn inst_desc(g: &Globals, generics: &[u32], tys: &[Ty]) -> String {
@@ -204,24 +205,25 @@ struct Globals<'a> {
     lang: HashMap<Lang, Item>,
     /// Methods of `[T]` written in the standard library (core/stdlib.md).
     slice_methods: HashMap<String, usize>,
-    /// Where the prelude's spans start.
-    std_base: usize,
+    /// The standard library shares a view, but each user module has its own.
+    std_view: usize,
+    source_views: HashMap<SourceId, usize>,
+    module_names: Vec<&'a str>,
+    /// `items` holds the active view, swapped out when entering another one.
+    views: Vec<HashMap<String, Item>>,
+    view: usize,
+    prelude_exports: HashMap<String, Item>,
     /// Interned instances of generic structs.
     struct_ids: HashMap<(u32, Vec<Ty>), u32>,
     /// The standard `List` struct: indexed, sliced and iterated like a
     /// slice (its first two fields are the data pointer and the length).
     list_tpl: Option<u32>,
-    /// The names as the standard library sees them: user items shadow
-    /// prelude items for user code only ([std.prelude]). `items` holds the
-    /// view of the code being resolved; `other_items` the other one.
-    other_items: HashMap<String, Item>,
-    in_std: bool,
     /// `impl[..] Drop for S[..]` of generic structs: (template, drop
     /// function, the impl's type, the impl's parameters).
     generic_drops: Vec<(u32, usize, Ty, Vec<u32>)>,
     /// Instances of generic functions.
     fn_instances: HashMap<(usize, Vec<Ty>), usize>,
-    src: &'a SourceFile,
+    sources: &'a SourceMap,
     items: HashMap<String, Item>,
     fns: Vec<FnInfo<'a>>,
     sigs: Vec<Sig>,
