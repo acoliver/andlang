@@ -20,8 +20,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Ty::Struct(sid) => {
                 let info = &self.g.structs[sid as usize];
                 if let Some(i) = info.fields.iter().position(|f| f.name == name.name) {
-                    if matches!(info.decl.kind, ast::StructKind::Named(_)) {
-                        return Some((i as u32, info.fields[i].ty));
+                    if let ast::StructKind::Named(fields) = &info.decl.kind {
+                        let vis = fields[i].vis;
+                        let ty = info.fields[i].ty;
+                        self.check_field_visibility(info.decl.name.span, vis, name)?;
+                        return Some((i as u32, ty));
                     }
                 }
                 let tname = info.decl.name.name.clone();
@@ -54,6 +57,25 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 None
             }
         }
+    }
+
+    fn check_field_visibility(
+        &mut self,
+        declaration: Span,
+        vis: ast::Visibility,
+        name: &ast::Ident,
+    ) -> Option<()> {
+        let owner = self.g.source_views[&declaration.source];
+        if owner == self.g.view {
+            return Some(());
+        }
+        if let Some(reason) =
+            crate::resolve::visibility_denial(vis, &self.g.module_id_at(owner), &self.g.module_id())
+        {
+            self.err("E0306", name.span, format!("field `{}` is {reason}", name.name));
+            return None;
+        }
+        Some(())
     }
 
     /// `t.0`: a tuple element or a tuple struct field.

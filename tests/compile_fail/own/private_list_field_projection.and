@@ -1,0 +1,15 @@
+// spec: items.vis
+// since: v0.08
+// expect-error: E0306 at 9:8
+// expect-error: E0306 at 13:8
+// no-other-diagnostics
+
+fn read_field() -> usize {
+    const xs = List[i32].new()
+    xs.cap
+}
+fn write_field() {
+    var xs = List[i32].new()
+    xs.len = 1;
+}
+fn main() {}

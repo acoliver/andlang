@@ -59,8 +59,12 @@ impl<'a> Globals<'a> {
     }
 
     pub(super) fn module_id(&self) -> ModuleId {
+        self.module_id_at(self.view)
+    }
+
+    pub(super) fn module_id_at(&self, view: usize) -> ModuleId {
         self.module_ids
-            .get(self.view)
+            .get(view)
             .map_or_else(|| ModuleId { package: PackageId::Std, name: "std".into() }, |id| (*id).clone())
     }
 

@@ -59,18 +59,18 @@ impl<'a> ModuleBindings<'a> {
             )
             .into());
         };
-        let denied = match definition.item.vis {
-            Visibility::Pub => None,
-            Visibility::Pkg if from.package != definition.module.package => {
-                Some("not public outside its package")
-            }
-            Visibility::Private if from != definition.module => Some("private to its declaring module"),
-            _ => None,
-        };
-        if let Some(reason) = denied {
+        if let Some(reason) = visibility_denial(definition.item.vis, definition.module, from) {
             return Err(Diagnostic::error("E0306", *span, format!("item `{name}` is {reason}")).into());
         }
         Ok(definition)
+    }
+}
+
+pub(crate) fn visibility_denial(vis: Visibility, owner: &ModuleId, from: &ModuleId) -> Option<&'static str> {
+    match vis {
+        Visibility::Pkg if owner.package != from.package => Some("not public outside its package"),
+        Visibility::Private if owner != from => Some("private to its declaring module"),
+        _ => None,
     }
 }
 
