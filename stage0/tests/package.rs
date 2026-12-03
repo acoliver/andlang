@@ -556,10 +556,12 @@ fn an_import_cannot_supply_the_entry_function() {
 #[test]
 fn unsupported_import_kinds_are_diagnosed_at_the_selection() {
     let fixture = Fixture::new();
-    fixture.write("src/main.and", "import self.math.{Token, helper}\nfn main() {}\n");
-    // A struct outside the entry module is allowed; importing it is not yet.
-    fixture
-        .write("src/math.and", "pub struct Token { value: i64 }\npkg fn helper() {}\nconst LIMIT: i64 = 3\n");
+    fixture.write("src/main.and", "import self.math.{LIMIT, helper}\nfn main() {}\n");
+    // Constants cannot yet be declared outside the entry module or imported.
+    fixture.write(
+        "src/math.and",
+        "pub struct Token { value: i64 }\npkg fn helper() {}\npkg const LIMIT: i64 = 3\n",
+    );
     let result = fixture.compile(CompileMode::EmitC);
     assert!(result.program.is_none() && result.c_source.is_none());
     let short = result.render_diagnostics(Format::Short);

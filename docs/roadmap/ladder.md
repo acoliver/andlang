@@ -386,18 +386,26 @@ directly or through a value, each function uses its declaring file's bindings.
 `pub` functions are accessible across packages, `pkg` functions only within
 their package, and private functions only within their declaring file.
 
+Any module can declare structs and enums, generic or not, and selective
+imports bind them (`import helper.{Point as P, Shape}`) for use in types,
+literals, patterns and variant paths. Same-named types in different modules
+stay distinct. Struct fields have their own visibility: outside the declaring
+module, reading, assigning, initializing or matching a field requires
+`pub` (or `pkg` within the package). A literal cannot fill an inaccessible
+field implicitly through a default or `..base`.
+
 Only source modules reachable from the executable entry through imports are
 compiled. This slice does not build standalone libraries or emit package
 interfaces. In package mode `import std.path` provides lexical `join`, `extension`,
 `file_stem`, and `parent`; other standard modules are not yet bundled. The
 prelude and existing intrinsic paths remain available. Unsupported: direct dependency
-paths in expressions without an import, unused-import warnings, or qualified
-types. Module aliases are not values and only qualify functions declared in
-the imported module. Generic functions can be called but cannot be used as
-function values, even with explicit type arguments. Importing
-or qualifying non-function items or foreign functions is unsupported, as are
-non-function items outside the entry module and explicit impl blocks in
-multi-module builds.
+paths in expressions without an import, unused-import warnings, and types
+qualified by a module alias (`h.Point`). Module aliases are not values and
+only qualify functions declared in the imported module. Generic functions can
+be called but cannot be used as function values, even with explicit type
+arguments. Constants, statics, traits and foreign functions cannot be
+declared outside the entry module or imported; `@derive` and explicit impl
+blocks are limited to single-module builds or the entry module.
 
 ## v0.09: ready to self-host
 

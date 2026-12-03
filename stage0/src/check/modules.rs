@@ -49,7 +49,15 @@ impl<'a> Globals<'a> {
         // The resolver gave us the original declaration. Its name span is
         // unique in this compilation (including the source ID), so imports
         // can refer directly to the allocated function ID, never to an alias.
-        self.function_ids = self.fns.iter().enumerate().map(|(i, f)| (f.decl.name.span, i)).collect();
+        let fns = self.fns.iter().enumerate().map(|(i, f)| (f.decl.name.span, Item::Fn(i)));
+        let structs =
+            self.structs.iter().enumerate().map(|(i, s)| (s.decl.name.span, Item::Struct(i as u32)));
+        let enums = self
+            .enums
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| Some((e.decl?.name.span, Item::Enum(i as u32))));
+        self.declared = fns.chain(structs).chain(enums).collect();
         let views: HashMap<_, _> = modules.iter().enumerate().map(|(i, m)| (m.id, i)).collect();
         for (view, module) in modules.iter().enumerate() {
             self.set_view(view);
@@ -85,17 +93,28 @@ impl<'a> Globals<'a> {
         for selected in selected {
             let local = &selected.alias.as_ref().unwrap_or(&selected.name).name;
             let Binding::Item(def) = bindings.imports()[local] else { unreachable!() };
-            match &def.item.kind {
-                // The resolver already checked access from the importing module.
-                ItemKind::Fn(fun) if !fun.extern_c => {
-                    self.items.insert(local.clone(), Item::Fn(self.function_ids[&fun.name.span]));
+            // The resolver already checked access from the importing module.
+            match self.importable(def.item) {
+                Some(item) => {
+                    self.items.insert(local.clone(), item);
                 }
-                _ => self.diags.push(Diagnostic::error(
+                None => self.diags.push(Diagnostic::error(
                     "E0200",
                     selected.name.span,
-                    "stage0 only supports importing Andlang functions",
+                    "stage0 only supports importing Andlang functions, structs and enums",
                 )),
             }
+        }
+    }
+
+    /// The checker entry for an imported declaration, if stage0 supports importing it.
+    fn importable(&self, item: &ast::Item) -> Option<Item> {
+        match &item.kind {
+            ItemKind::Fn(fun) if fun.extern_c => None,
+            ItemKind::Fn(_) | ItemKind::Struct(_) | ItemKind::Enum(_) => {
+                self.declared.get(&crate::resolve::declared_name(item)?.span).copied()
+            }
+            _ => None,
         }
     }
 
@@ -108,8 +127,8 @@ impl<'a> Globals<'a> {
     fn module_function(&self, target: usize, name: &ast::Ident) -> Result<usize, Box<Diagnostic>> {
         let bindings = self.module_bindings[target].expect("bound module import");
         let def = bindings.member(self.module_ids[self.view], self.module_ids[target], name)?;
-        match &def.item.kind {
-            ItemKind::Fn(fun) if !fun.extern_c => Ok(self.function_ids[&fun.name.span]),
+        match (&def.item.kind, self.importable(def.item)) {
+            (ItemKind::Fn(_), Some(Item::Fn(i))) => Ok(i),
             _ => Err(Diagnostic::error(
                 "E0200",
                 name.span,

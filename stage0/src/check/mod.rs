@@ -212,7 +212,8 @@ struct Globals<'a> {
     module_ids: Vec<&'a ModuleId>,
     module_bindings: Vec<Option<&'a crate::resolve::ModuleBindings<'a>>>,
     /// Top-level function declarations, identified by their original source spans.
-    function_ids: HashMap<Span, usize>,
+    /// Functions, structs and enums by the span of their declared name.
+    declared: HashMap<Span, Item>,
     /// `items` holds the active view, swapped out when entering another one.
     views: Vec<HashMap<String, Item>>,
     view: usize,
