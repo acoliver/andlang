@@ -16,11 +16,14 @@ use crate::source::Span;
 mod attrs;
 mod cfg;
 mod contracts;
+mod dump;
 mod expr;
 mod items;
 mod pat;
 mod stmt;
 mod types;
+
+pub use dump::dump;
 
 type PResult<T> = Result<T, ()>;
 

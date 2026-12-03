@@ -9,6 +9,7 @@ mod dump;
 mod literals;
 
 pub use dump::dump;
+pub(crate) use dump::quoted;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kw {

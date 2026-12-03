@@ -19,6 +19,7 @@ Usage:
   andlang emit-c <file.and> [-o <out.c>]    write the generated C
   andlang test <file.and> [<filter>]        run the `@test` functions whose names contain <filter>
   andlang lex <file.and>                    print the tokens and lexical errors, one per line
+  andlang parse <file.and>                  print the syntax tree and syntax errors
   andlang explain <CODE>                    explain a diagnostic code, such as E0401
 
 A package directory containing andlang.toml and src/main.and may replace <file.and>.
@@ -99,7 +100,7 @@ fn parse_args() -> Result<Options, String> {
         }
     }
     let command = command.ok_or("no command given")?;
-    if !matches!(command.as_str(), "run" | "build" | "check" | "emit-c" | "test" | "lex") {
+    if !matches!(command.as_str(), "run" | "build" | "check" | "emit-c" | "test" | "lex" | "parse") {
         return Err(format!("unknown command `{}`", command));
     }
     let file = file.ok_or("no source file given")?;
@@ -189,10 +190,8 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         }
     };
 
-    if opts.command == "lex" {
-        let (tokens, diags) = stage0::lexer::lex(&file.text);
-        print!("{}", stage0::lexer::dump(&tokens, &diags));
-        return if diags.has_errors() { ExitCode::from(1) } else { ExitCode::SUCCESS };
+    if opts.command == "lex" || opts.command == "parse" {
+        return dump_syntax(&opts.command, &file.text);
     }
     let compiled = driver::compile_with_mode(&file, mode, opts.cfg(), timings);
     eprint!("{}", compiled.render_diagnostics(&file, opts.format));
@@ -209,6 +208,30 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         return ExitCode::from(1);
     }
     finish(opts, compiled.c_source, &compiled.link_libraries, &opts.file, timings)
+}
+
+/// `andlang lex` and `andlang parse`. As in compilation, a file with
+/// lexical errors is not parsed: `parse` then prints only those errors.
+fn dump_syntax(command: &str, text: &str) -> ExitCode {
+    let (tokens, diags) = stage0::lexer::lex(text);
+    let (text, failed) = if command == "lex" || diags.has_errors() {
+        let dump = stage0::lexer::dump(&tokens, &diags);
+        let dump = if command == "lex" {
+            dump
+        } else {
+            dump.lines().filter(|l| l.starts_with("error ")).map(|l| format!("{l}\n")).collect()
+        };
+        (dump, diags.has_errors())
+    } else {
+        let (file, diags) = stage0::parser::parse(tokens);
+        (stage0::parser::dump(&file, &diags), diags.has_errors())
+    };
+    print!("{text}");
+    if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> ExitCode {

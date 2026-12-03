@@ -84,7 +84,7 @@ fn string_part(out: &mut String, part: &StrPart) {
     }
 }
 
-fn quoted(out: &mut String, s: &str) {
+pub(crate) fn quoted(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
