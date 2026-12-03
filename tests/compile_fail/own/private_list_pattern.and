@@ -1,0 +1,10 @@
+// spec: items.vis
+// since: v0.08
+// expect-error: E0306 at 7:18
+// expect-error: E0306 at 7:29
+// no-other-diagnostics
+fn list_size(xs: List[i32]) -> usize {
+    const List { len: size, cap, .. } = xs
+    size + cap
+}
+fn main() {}

@@ -20,10 +20,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             Ty::Struct(sid) => {
                 let info = &self.g.structs[sid as usize];
                 if let Some(i) = info.fields.iter().position(|f| f.name == name.name) {
-                    if let ast::StructKind::Named(fields) = &info.decl.kind {
-                        let vis = fields[i].vis;
+                    if matches!(info.decl.kind, ast::StructKind::Named(_)) {
                         let ty = info.fields[i].ty;
-                        self.check_field_visibility(info.decl.name.span, vis, name)?;
+                        self.check_struct_field(sid, i, name)?;
                         return Some((i as u32, ty));
                     }
                 }
@@ -59,23 +58,45 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
-    fn check_field_visibility(
-        &mut self,
-        declaration: Span,
-        vis: ast::Visibility,
-        name: &ast::Ident,
-    ) -> Option<()> {
-        let owner = self.g.source_views[&declaration.source];
+    /// Why a named field of `sid` is not accessible here, if it is not ([items.vis]).
+    fn field_denial(&self, sid: u32, i: usize) -> Option<&'static str> {
+        let info = &self.g.structs[sid as usize];
+        let ast::StructKind::Named(fields) = &info.decl.kind else { return None };
+        let owner = self.g.source_views[&info.decl.name.span.source];
         if owner == self.g.view {
-            return Some(());
+            return None;
         }
-        if let Some(reason) =
-            crate::resolve::visibility_denial(vis, &self.g.module_id_at(owner), &self.g.module_id())
-        {
+        crate::resolve::visibility_denial(fields[i].vis, &self.g.module_id_at(owner), &self.g.module_id())
+    }
+
+    /// E0306 unless the named field is accessible from the current module.
+    pub(super) fn check_struct_field(&mut self, sid: u32, i: usize, name: &ast::Ident) -> Option<()> {
+        if let Some(reason) = self.field_denial(sid, i) {
             self.err("E0306", name.span, format!("field `{}` is {reason}", name.name));
             return None;
         }
         Some(())
+    }
+
+    /// A literal cannot fill inaccessible fields implicitly, from a default
+    /// or `..base` ([items.vis]). False if an error was reported.
+    fn omitted_fields_accessible(&mut self, sid: u32, given: &[(u32, ir::Expr)], path: Span) -> bool {
+        let n = self.g.structs[sid as usize].fields.len();
+        let hidden: Vec<String> = (0..n)
+            .filter(|&i| !given.iter().any(|(j, _)| *j as usize == i) && self.field_denial(sid, i).is_some())
+            .map(|i| format!("`{}`", self.g.structs[sid as usize].fields[i].name))
+            .collect();
+        if hidden.is_empty() {
+            return true;
+        }
+        let tname = &self.g.structs[sid as usize].decl.name.name;
+        let (what, verb) = if hidden.len() == 1 { ("field", "is") } else { ("fields", "are") };
+        let msg = format!(
+            "`{tname}` cannot be constructed here: {what} {} {verb} not accessible",
+            hidden.join(", ")
+        );
+        self.err("E0306", path, msg);
+        false
     }
 
     /// `t.0`: a tuple element or a tuple struct field.
@@ -121,7 +142,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let decl_fields: Vec<(String, Ty)> =
             self.g.structs[sid as usize].fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
         let mut out: Vec<(u32, ir::Expr)> = Vec::new();
-        let mut ok = self.explicit_fields(&tname, &decl_fields, fields, &mut out);
+        let mut ok = self.explicit_fields(sid, &tname, &decl_fields, fields, &mut out);
+        ok &= self.omitted_fields_accessible(sid, &out, path[0].span);
         let mut stmts = Vec::new();
         let base_expr = base.map(|b| {
             let v = self.expr(b);
@@ -194,6 +216,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// E0412 for a repeated one). False if an error was reported.
     fn explicit_fields(
         &mut self,
+        sid: u32,
         tname: &str,
         decl_fields: &[(String, Ty)],
         fields: &[ast::FieldInit],
@@ -222,6 +245,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 );
                 ok = false;
                 continue;
+            }
+            // Keep the value so an access error does not also report the field as missing.
+            if self.check_struct_field(sid, i, &f.name).is_none() {
+                ok = false;
             }
             let vspan = f.value.as_ref().map(|v| v.span).unwrap_or(f.name.span);
             if !self.coerce(value.ty, decl_fields[i].1, vspan, "expected") {

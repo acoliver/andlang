@@ -544,6 +544,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     self.pat_mismatch(*span, &format!("`{}`", tname), t);
                     return ir::Pat::Wild;
                 }
+                for name in fields.iter().filter_map(|fp| fp.name.as_ref()) {
+                    if let Some(i) = decl.iter().position(|(n, _)| n.as_deref() == Some(name.name.as_str())) {
+                        self.check_struct_field(sid, i, name);
+                    }
+                }
                 let fs = self.field_pats(&tname, &decl, fields, *rest, *span, kind, b, or);
                 ir::Pat::Struct(sid, fs)
             }

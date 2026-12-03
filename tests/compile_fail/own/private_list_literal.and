@@ -1,0 +1,18 @@
+// spec: items.vis
+// since: v0.08
+// expect-error: E0306 at 11:12
+// expect-error: E0306 at 11:38
+// expect-error: E0306 at 11:46
+// expect-error: E0306 at 15:5
+// no-other-diagnostics
+// A struct with private fields cannot be built by a literal outside its
+// module, whether the fields are given, defaulted or taken from `..base`.
+fn make_list() -> List[i32] {
+    List { ptr: std.ptr.null[i32](), len: 0, cap: 0 }
+}
+
+fn copy_list(xs: List[i32]) -> List[i32] {
+    List { ..xs }
+}
+
+fn main() {}
