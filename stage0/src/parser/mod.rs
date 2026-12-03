@@ -340,6 +340,37 @@ mod tests {
     }
 
     #[test]
+    fn selective_self_import_keeps_name_and_source_spans() {
+        let src = "import self.helpers.{answer}\nimport self.helpers.{answer as result, other}\nfn main() {}";
+        let (f, codes) = parse_src(src);
+        assert!(codes.is_empty());
+        let import = &f.imports[0];
+        assert_eq!(
+            import.path.iter().map(|id| id.name.as_str()).collect::<Vec<_>>(),
+            vec!["self", "helpers"]
+        );
+        assert_eq!(import.items[0].name.name, "answer");
+        assert!(import.items[0].alias.is_none());
+        assert_eq!(&src[import.span.start..import.span.end], "import self.helpers.{answer}");
+        assert_eq!(&src[import.path[0].span.start..import.path[0].span.end], "self");
+        assert_eq!(&src[import.path[1].span.start..import.path[1].span.end], "helpers");
+
+        let aliased = &f.imports[1];
+        assert_eq!(aliased.items[0].alias.as_ref().unwrap().name, "result");
+        assert_eq!(aliased.items[1].name.name, "other");
+        assert_eq!(&src[aliased.items[0].span.start..aliased.items[0].span.end], "answer as result");
+        assert_eq!(f.items.len(), 1);
+    }
+
+    #[test]
+    fn imports_must_precede_items() {
+        let (f, codes) = parse_src("fn main() {}\nimport self.helpers.{answer}\nfn later() {}");
+        assert_eq!(codes, vec!["E0203"]);
+        assert_eq!(f.imports.len(), 1);
+        assert_eq!(f.items.len(), 2);
+    }
+
+    #[test]
     fn statements_on_one_line_need_semicolons() {
         let (_, codes) = parse_src("fn main() { a() b() }");
         assert_eq!(codes, vec!["E0203"]);

@@ -7,7 +7,13 @@ impl Parser {
 
     pub(super) fn file(&mut self) -> File {
         let mut file = File::default();
+        let mut seen_item = false;
         while !self.at_eof() {
+            if self.tok().is_kw(Kw::Import) {
+                self.file_import(&mut file, seen_item);
+                continue;
+            }
+            seen_item = true;
             let start = self.pos;
             match self.items() {
                 Ok(items) => file.items.extend(items),
@@ -20,6 +26,78 @@ impl Parser {
             }
         }
         file
+    }
+
+    fn file_import(&mut self, file: &mut File, seen_item: bool) {
+        // import_decl always consumes the import keyword, even on error.
+        match self.import_decl() {
+            Ok(import) => {
+                if seen_item {
+                    self.error("E0203", import.span, "imports must appear before items");
+                }
+                file.imports.push(import);
+            }
+            Err(()) if !(self.tok().nl_before && is_item_start(self.tok())) => self.skip_item(),
+            Err(()) => {}
+        }
+    }
+
+    fn import_decl(&mut self) -> PResult<ImportDecl> {
+        let start = self.bump().span;
+        let path = self.import_path(start)?;
+        let items = self.import_items()?;
+        Ok(ImportDecl { path, items, span: start.to(self.prev_span()) })
+    }
+
+    fn import_path(&mut self, start: Span) -> PResult<Vec<Ident>> {
+        let root = if self.tok().is_kw(Kw::SelfValue) {
+            let span = self.bump().span;
+            Ident { name: "self".into(), span }
+        } else {
+            self.ident("a package name or `self`")?
+        };
+        let mut path = vec![root];
+        let mut selective = false;
+        while self.eat_punct(".") {
+            if self.tok().is_punct("{") {
+                selective = true;
+                break;
+            }
+            path.push(self.ident("a module name")?);
+        }
+        if !selective {
+            self.error(
+                "E0200",
+                start.to(self.prev_span()),
+                "non-selective imports are not yet supported by stage0",
+            );
+            return Err(());
+        }
+        Ok(path)
+    }
+
+    fn import_items(&mut self) -> PResult<Vec<ImportItem>> {
+        self.expect_punct("{")?;
+        let mut items = Vec::new();
+        while !self.tok().is_punct("}") {
+            let name = self.ident("an imported item name")?;
+            let alias = if self.tok().is_kw(Kw::As) {
+                self.bump();
+                Some(self.ident("an import alias")?)
+            } else {
+                None
+            };
+            let span = alias.as_ref().map_or(name.span, |alias| name.span.to(alias.span));
+            items.push(ImportItem { name, alias, span });
+            if !self.eat_punct(",") && !self.tok().is_punct("}") {
+                return self.unexpected("`,` or `}` in an import list");
+            }
+        }
+        if items.is_empty() {
+            return self.unexpected("an imported item name");
+        }
+        self.bump();
+        Ok(items)
     }
 
     /// An item, or the functions of an `extern "C" { ... }` block.

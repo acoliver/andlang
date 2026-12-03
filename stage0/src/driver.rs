@@ -356,3 +356,21 @@ pub fn build_executable(source_path: &str, c_source: &str, profile: Profile) -> 
     std::fs::rename(&tmp_exe, &exe).map_err(|e| format!("cannot write `{}`: {}", exe.display(), e))?;
     Ok(exe)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imports_are_rejected_until_module_loading_is_implemented() {
+        let text = "import self.helpers.{answer}\nfn main() {}";
+        let source = SourceFile::new("imports.and", text.into());
+        let compiled = compile_with_mode(&source, CompileMode::Check, &mut Timings::default());
+        assert!(compiled.c_source.is_none());
+        assert_eq!(compiled.diags.items.len(), 1);
+        let diagnostic = &compiled.diags.items[0];
+        assert_eq!(diagnostic.code, "E0200");
+        assert_eq!(diagnostic.span, Span::new(0, "import self.helpers.{answer}".len()));
+        assert!(diagnostic.message.contains("module loading and import resolution"));
+    }
+}

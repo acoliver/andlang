@@ -11,7 +11,23 @@ pub struct Ident {
 
 #[derive(Debug, Default, Clone)]
 pub struct File {
+    pub imports: Vec<ImportDecl>,
     pub items: Vec<Item>,
+}
+
+/// A file-scoped selective import, `import path.to.module.{Name as Alias}`.
+#[derive(Debug, Clone)]
+pub struct ImportDecl {
+    pub path: Vec<Ident>,
+    pub items: Vec<ImportItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportItem {
+    pub name: Ident,
+    pub alias: Option<Ident>,
+    pub span: Span,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

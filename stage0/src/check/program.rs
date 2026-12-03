@@ -13,6 +13,17 @@ pub fn check(
     file_name: &str,
     std_base: usize,
 ) -> (Option<ir::Program>, Diagnostics) {
+    if !file.imports.is_empty() {
+        let mut diags = Diagnostics::default();
+        for import in &file.imports {
+            diags.push(Diagnostic::error(
+                "E0200",
+                import.span,
+                "module loading and import resolution are not yet supported by stage0",
+            ));
+        }
+        return (None, diags);
+    }
     let mut g = Globals::new(src, std_base);
     g.collect_items(file);
     g.list_tpl = g.lang_struct(Lang::List);
