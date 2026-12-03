@@ -51,6 +51,8 @@ fn compile_harness(temp: &TempDir) -> PathBuf {
         .arg(&source)
         .arg("-o")
         .arg(&binary)
+        // The runtime uses <math.h>; glibc keeps it in libm.
+        .arg("-lm")
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
