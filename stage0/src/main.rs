@@ -1,7 +1,7 @@
 //! `andlang` command-line interface (stage0).
 
 use stage0::diag::{self, Format};
-use stage0::driver::{self, CompileMode, LoadError, Profile, Timings};
+use stage0::driver::{self, CompileMode, Contracts, LoadError, Profile, Timings};
 use stage0::package::{DependencyError, DependencyGraph, ModuleGraph, PackageKind};
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -19,6 +19,8 @@ A package directory containing andlang.toml and src/main.and may replace <file.a
 
 Options:
   --release              optimize (-O2) instead of the debug default (-O1)
+  --contracts=MODE       run-time contract checks: `all` (debug default),
+                         `safety` (release default: only `requires(safety)`), or `none`
   --error-format=FORMAT  `human` (default), `short`, or `json`
   --format=json          alias for --error-format=json (JSON Lines on stderr)
   --timings              report stage wall times on stderr (not with JSON diagnostics)
@@ -35,6 +37,7 @@ struct Options {
     file: String,
     out: Option<String>,
     release: bool,
+    contracts: Option<Contracts>,
     syntax_only: bool,
     format: Format,
     timings: bool,
@@ -47,6 +50,7 @@ fn parse_args() -> Result<Options, String> {
     let mut file = None;
     let mut out = None;
     let mut release = false;
+    let mut contracts = None;
     let mut syntax_only = false;
     let mut format = Format::Human;
     let mut timings = false;
@@ -62,6 +66,13 @@ fn parse_args() -> Result<Options, String> {
                 std::process::exit(0);
             }
             "--release" => release = true,
+            s if s.starts_with("--contracts=") => {
+                let mode = &s["--contracts=".len()..];
+                let parsed = Contracts::parse(mode);
+                contracts = Some(
+                    parsed.ok_or(format!("unknown contract mode `{mode}`: expected all, safety or none"))?,
+                );
+            }
             "--syntax-only" => syntax_only = true,
             "--timings" => timings = true,
             "-o" => out = Some(args.next().ok_or("`-o` needs a path")?),
@@ -85,7 +96,7 @@ fn parse_args() -> Result<Options, String> {
     if timings && format == Format::Json {
         return Err("cannot combine `--timings` with JSON diagnostics".into());
     }
-    Ok(Options { command, file, out, release, syntax_only, format, timings, run_args })
+    Ok(Options { command, file, out, release, contracts, syntax_only, format, timings, run_args })
 }
 
 impl Options {
@@ -207,7 +218,10 @@ fn finish(
         return ExitCode::SUCCESS;
     }
 
-    let profile = if opts.release { Profile::Release } else { Profile::Debug };
+    let mut profile = if opts.release { Profile::RELEASE } else { Profile::DEBUG };
+    if let Some(contracts) = opts.contracts {
+        profile.contracts = contracts;
+    }
     let built =
         timings.measure("build-executable", || driver::build_executable(source, &c, libraries, profile));
     let exe = match built {

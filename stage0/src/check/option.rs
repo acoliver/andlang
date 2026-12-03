@@ -92,7 +92,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ir::Generic::Option => {
                 let none =
                     ir::Expr { kind: ir::ExprKind::Variant(reid, 0, Vec::new()), ty: Ty::Enum(reid), loc };
-                let ret = ir::Expr { kind: ir::ExprKind::Return(Some(Box::new(none))), ty: Ty::Never, loc };
+                let ret = self.leave_fn(Some(none), loc);
                 ir::Arm { pat: ir::Pat::Variant(eid, bad_v, Vec::new()), guard: None, body: ret }
             }
             ir::Generic::Result | ir::Generic::User(_) => {
@@ -100,7 +100,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 let e = self.local_expr(err_id, loc);
                 let err =
                     ir::Expr { kind: ir::ExprKind::Variant(reid, 1, vec![(0, e)]), ty: Ty::Enum(reid), loc };
-                let ret = ir::Expr { kind: ir::ExprKind::Return(Some(Box::new(err))), ty: Ty::Never, loc };
+                let ret = self.leave_fn(Some(err), loc);
                 ir::Arm { pat, guard: None, body: ret }
             }
         };

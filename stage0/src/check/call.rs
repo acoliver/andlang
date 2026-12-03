@@ -109,6 +109,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
             }
             A::InferredVariant(name) => return Some(self.inferred_variant(name, Some(args), None, span)),
+            // `old` is a keyword in `ensures`; elsewhere only an unbound `old`.
+            A::Name(id)
+                if id.name == "old"
+                    && (self.contract.is_some()
+                        || (self.lookup("old").is_none() && !self.g.items.contains_key("old"))) =>
+            {
+                return Some(self.old_call(args, span));
+            }
             A::Name(id) if self.prelude_variant(&id.name).is_some() => {
                 return Some(self.prelude_ctor(id, Some(args), None, span));
             }

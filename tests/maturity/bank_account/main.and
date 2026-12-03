@@ -1,10 +1,11 @@
-// spec: items.struct, items.impl, own.move, own.param, own.init, types.tuple
-// since: v0.04
+// spec: items.struct, items.impl, own.move, own.param, own.init, types.tuple, contract.syntax, contract.meaning
+// since: v0.08
 // stdout-file: expected.out
 // Maturity program `bank_account`: accounts are non-copy structs that are
 // moved, updated through `mut self`, and closed with `take self`. Amounts
 // are integer cents; overdrafts are rejected and reported through a result
-// tuple (enums and `Result` arrive in v0.05).
+// tuple (enums and `Result` arrive in v0.05). Since v0.08, contracts state
+// what each operation requires and guarantees, and are checked at run time.
 copy struct Money {
     cents: i64,
 }
@@ -13,10 +14,14 @@ impl Money {
     fn of(dollars: i64, cents: i64) -> Money {
         Money { cents: dollars * 100 + cents }
     }
-    fn plus(self, o: Money) -> Money {
+    fn plus(self, o: Money) -> Money
+        ensures result.cents == self.cents + o.cents
+    {
         Money { cents: self.cents + o.cents }
     }
-    fn minus(self, o: Money) -> Money {
+    fn minus(self, o: Money) -> Money
+        ensures result.cents == self.cents - o.cents
+    {
         Money { cents: self.cents - o.cents }
     }
     fn show(self) {
@@ -58,13 +63,26 @@ impl Account {
         Account { owner: Owner { name, id }, balance: initial }
     }
 
-    fn deposit(mut self, amount: Money) {
+    fn deposit(mut self, amount: Money)
+        requires amount.cents > 0
+        ensures self.balance.cents == old(self.balance.cents) + amount.cents
+        ensures self.deposits == old(self.deposits) + 1
+    {
         self.balance = self.balance.plus(amount)
         self.deposits += 1
     }
 
     /// Returns whether the withdrawal happened, and the balance after it.
-    fn withdraw(mut self, amount: Money) -> (bool, Money) {
+    fn withdraw(mut self, amount: Money) -> (bool, Money)
+        requires amount.cents > 0
+        ensures self.balance.cents >= -self.overdraft_limit.cents
+        ensures result.1.cents == self.balance.cents
+        ensures if result.0 {
+            self.balance.cents == old(self.balance.cents) - amount.cents
+        } else {
+            self.balance.cents == old(self.balance.cents) && self.rejected == old(self.rejected) + 1
+        }
+    {
         const after = self.balance.minus(amount)
         if after.cents < -self.overdraft_limit.cents {
             self.rejected += 1
@@ -77,7 +95,11 @@ impl Account {
 
     /// Monthly interest, rounded down to whole cents; none on a negative
     /// balance.
-    fn add_interest(mut self, rate_bp: i64) -> Money {
+    fn add_interest(mut self, rate_bp: i64) -> Money
+        requires rate_bp >= 0
+        ensures result.cents >= 0
+        ensures self.balance.cents == old(self.balance.cents) + result.cents
+    {
         if self.balance.cents <= 0 {
             return Money { cents: 0 }
         }
@@ -100,7 +122,10 @@ impl Account {
 
 /// Moves money between two accounts; both are borrowed exclusively for the
 /// call, which the caller's `mut` markers make visible.
-fn transfer(mut from: Account, mut to: Account, amount: Money) -> bool {
+fn transfer(mut from: Account, mut to: Account, amount: Money) -> bool
+    requires amount.cents > 0
+    ensures from.balance.cents + to.balance.cents == old(from.balance.cents) + old(to.balance.cents)
+{
     const (ok, _) = from.withdraw(amount)
     if ok {
         to.deposit(amount)

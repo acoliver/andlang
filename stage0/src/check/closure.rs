@@ -24,6 +24,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let saved_ret = self.ret;
         let saved_loops = std::mem::take(&mut self.loops);
         let saved_barrier = self.defer_barrier.take();
+        // `return` in a closure leaves the closure.
+        let saved_exit = self.ret_loop.take();
         self.scopes.push(Vec::new());
         let mut ids = Vec::new();
         let mut pts = Vec::new();
@@ -73,6 +75,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         self.ret = saved_ret;
         self.loops = saved_loops;
         self.defer_barrier = saved_barrier;
+        self.ret_loop = saved_exit;
         self.scopes.pop();
         let (_, captures) = self.closures.borrow_mut().pop().unwrap();
         let end = self.locals.len();

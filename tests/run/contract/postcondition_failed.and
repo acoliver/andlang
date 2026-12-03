@@ -1,0 +1,32 @@
+// spec: contract.meaning, contract.check, contract.syntax
+// since: v0.08
+// exit: 101
+// stdout: 15\n
+// stderr: panic: postcondition failed: self.balance == old(self.balance) - amount\n  in Account.withdraw, at postcondition_failed.and:20:9\n
+// A failed `ensures` is the function's bug: it names the clause.
+struct Account { balance: i64 }
+
+impl Account {
+    fn deposit(mut self, amount: i64)
+        requires amount > 0
+        ensures self.balance == old(self.balance) + amount
+    {
+        self.balance += amount
+    }
+
+    // A bug: a fee nobody asked for.
+    fn withdraw(mut self, amount: i64)
+        requires amount > 0 && amount <= self.balance
+        ensures self.balance == old(self.balance) - amount
+    {
+        self.balance -= amount + 1
+    }
+}
+
+fn main() {
+    var a = Account { balance: 10 }
+    a.deposit(5)
+    println("{a.balance}")
+    a.withdraw(3)
+    println("unreachable")
+}

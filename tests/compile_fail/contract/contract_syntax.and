@@ -1,0 +1,53 @@
+// spec: contract.syntax, contract.safety
+// since: v0.08
+// expect-error: E1103 at 14:5
+// expect-error: E1105 at 20:14
+// expect-error: E1105 at 26:14
+// expect-error: E1105 at 32:17
+// expect-error: E0401 at 38:13
+// expect-error: E1105 at 44:5
+// expect-error: E0200 at 48:17
+// no-other-diagnostics
+// `requires(safety)` needs an `unsafe fn` (E1103); `result` and `old` belong
+// to `ensures`, and `old` cannot see `result` (E1105); a clause is a `bool`.
+fn safety_on_safe(x: i64) -> i64
+    requires(safety) x > 0
+{
+    x
+}
+
+fn result_in_requires(x: i64) -> i64
+    requires result > 0
+{
+    x
+}
+
+fn old_in_requires(x: i64) -> i64
+    requires old(x) > 0
+{
+    x
+}
+
+fn old_of_result(x: i64) -> i64
+    ensures old(result) == x
+{
+    x
+}
+
+fn not_bool(x: i64) -> i64
+    ensures x + 1
+{
+    x
+}
+
+fn old_outside(x: i64) -> i64 {
+    old(x)
+}
+
+fn old_string(s: String) -> usize
+    ensures old(s) == s
+{
+    s.len()
+}
+
+fn main() {}

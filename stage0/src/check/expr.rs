@@ -232,7 +232,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 }
             }
         }
-        ir::Expr { kind: ir::ExprKind::Return(v.map(Box::new)), ty: Ty::Never, loc }
+        self.leave_fn(v, loc)
     }
 
     pub(super) fn name(&mut self, id: &ast::Ident, loc: Loc) -> ir::Expr {

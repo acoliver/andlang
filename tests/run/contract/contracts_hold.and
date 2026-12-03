@@ -1,0 +1,87 @@
+// spec: contract.syntax, contract.meaning, contract.check, contract.safety
+// since: v0.08
+// stdout: sum_digits done\nsum 6\nsum_digits done\nnot a digit: x\n20\n1\n4\n0\nearly\nlate\n
+// Contracts that hold: `result` sees every normal return, including
+// `return`, `?` and a closure's own `return`; defers run before the
+// postcondition; contracts on generic, recursive and `unsafe` functions.
+fn parse_digit(c: char) -> Result[i64, String]
+    ensures match result {
+        Ok(d) => d >= 0 && d <= 9,
+        Err(_) => true,
+    }
+{
+    if c >= '0' && c <= '9' {
+        return Ok((c as i64) - ('0' as i64))
+    }
+    Err("not a digit: {c}")
+}
+
+fn sum_digits(s: str) -> Result[i64, String]
+    ensures match result {
+        Ok(n) => n >= 0,
+        Err(_) => true,
+    }
+{
+    var total: i64 = 0
+    defer { println("sum_digits done") }
+    for c in s.chars() {
+        total += parse_digit(c)?
+    }
+    Ok(total)
+}
+
+fn apply_twice(x: i64) -> i64
+    ensures result == x * 4
+{
+    const double = (v: i64) -> i64 => {
+        return v * 2
+    }
+    double(double(x))
+}
+
+fn largest[T: Ord](xs: [T]) -> usize
+    requires xs.len() > 0
+    ensures result < xs.len()
+{
+    var best: usize = 0
+    for i in 0..xs.len() {
+        if xs[i] > xs[best] { best = i }
+    }
+    best
+}
+
+unsafe fn first_unchecked(xs: [i64]) -> i64
+    requires(safety) xs.len() > 0
+{
+    xs[0]
+}
+
+fn countdown(n: i64) -> i64
+    requires n >= 0
+    ensures result == 0
+{
+    if n == 0 { return 0 }
+    countdown(n - 1)
+}
+
+fn early(flag: bool)
+    ensures true
+{
+    if flag {
+        println("early")
+        return
+    }
+    println("late")
+}
+
+fn main() {
+    match sum_digits("123") { Ok(n) => println("sum {n}"), Err(e) => println(e) }
+    match sum_digits("1x3") { Ok(n) => println("sum {n}"), Err(e) => println(e) }
+    println("{apply_twice(5)}")
+    const xs: [i64; 3] = [4, 9, 2]
+    println("{largest(xs[..])}")
+    println("{unsafe { first_unchecked(xs[..]) }}")
+    println("{countdown(5)}")
+    early(true)
+    early(false)
+}

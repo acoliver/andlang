@@ -1,0 +1,139 @@
+// spec: contract.syntax, contract.meaning, contract.check, types.slice, types.option
+// since: v0.08
+// stdout-file: expected.out
+// Maturity program `binary_search`: searches over sorted slices, with
+// contracts stating what each search requires (sorted input) and
+// guarantees (where the key is, or that it is absent). The contracts are
+// checked at run time in debug builds.
+
+fn is_sorted(xs: [i64]) -> bool {
+    for i in 1..xs.len() {
+        if xs[i - 1] > xs[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn contains(xs: [i64], key: i64) -> bool {
+    for x in xs {
+        if x == key {
+            return true
+        }
+    }
+    false
+}
+
+/// The index of `key` in `xs`, if it is there.
+fn binary_search(xs: [i64], key: i64) -> usize?
+    requires is_sorted(xs)
+    ensures match result {
+        Some(i) => i < xs.len() && xs[i] == key,
+        None => !contains(xs, key),
+    }
+{
+    var lo: usize = 0
+    var hi = xs.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if xs[mid] == key {
+            return Some(mid)
+        }
+        if xs[mid] < key {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    None
+}
+
+/// The first index whose element is at least `key` (`xs.len()` if none):
+/// where `key` would be inserted to keep `xs` sorted.
+fn lower_bound(xs: [i64], key: i64) -> usize
+    requires is_sorted(xs)
+    ensures result <= xs.len()
+    ensures result == xs.len() || xs[result] >= key
+    ensures result == 0 || xs[result - 1] < key
+{
+    var lo: usize = 0
+    var hi = xs.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if xs[mid] < key {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+/// The number of elements equal to `key`.
+fn count(xs: [i64], key: i64) -> usize
+    requires is_sorted(xs)
+    ensures result <= xs.len()
+{
+    lower_bound(xs, key + 1) - lower_bound(xs, key)
+}
+
+/// Integer square root by binary search over the answer.
+fn isqrt(n: i64) -> i64
+    requires n >= 0
+    // Written with division so the check itself cannot overflow.
+    ensures result >= 0 && (result == 0 || result <= n / result)
+    ensures n / (result + 1) < result + 1
+{
+    var lo: i64 = 0
+    var hi: i64 = if n < 2 { n + 1 } else { n / 2 + 1 }
+    while hi - lo > 1 {
+        const mid = lo + (hi - lo) / 2
+        if mid <= n / mid {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+fn show(r: usize?) -> String {
+    match r {
+        Some(i) => "found at {i}",
+        None => "absent".to_string(),
+    }
+}
+
+fn main() {
+    const xs: [i64; 10] = [-7, -2, 0, 3, 3, 3, 8, 13, 21, 34]
+    for key in [-7, 3, 4, 34, 35, -100] {
+        println("search {key}: {show(binary_search(xs[..], key))}, lower bound {lower_bound(xs[..], key)}, count {count(xs[..], key)}")
+    }
+    const empty: [i64; 0] = []
+    println("empty: {show(binary_search(empty[..], 1))}, lower bound {lower_bound(empty[..], 1)}")
+    for n in [0, 1, 2, 3, 4, 15, 16, 17, 99, 100, 1000000, 9223372036854775807] {
+        println("isqrt({n}) = {isqrt(n)}")
+    }
+
+    // A larger search: every value of a sorted sequence is found where it
+    // is, and every value between them is absent.
+    var data: List[i64] = List.new()
+    for i in 0..1000 {
+        data.push(i * 3)
+    }
+    var found = 0
+    var absent = 0
+    for k in 0..3000 {
+        match binary_search(data[..], k) {
+            Some(i) => {
+                if data[i] == k {
+                    found += 1
+                }
+            },
+            None => {
+                absent += 1
+            },
+        }
+    }
+    println("found {found}, absent {absent}")
+}

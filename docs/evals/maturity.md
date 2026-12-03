@@ -24,7 +24,7 @@ run by passing the package directory to `andlang run`.
 | `gcd_lcm` ✓ | v0.03 | functions | |
 | `ackermann` ✓ | v0.03 | deep recursion | yes |
 | `vectors` ✓ | v0.04 | copy structs, methods | |
-| `bank_account` ✓ | v0.04 | move structs, `mut self` | |
+| `bank_account` ✓ | v0.04 | move structs, `mut self`; contracts (`requires`, `ensures`, `old`, `result`) since v0.08 | |
 | `nbody` ✓ | v0.04 | floats, structs | yes |
 | `calculator` ✓ | v0.05 | enums, match, tokenizing | |
 | `traffic_light` ✓ | v0.05 | state machines | |
@@ -46,6 +46,7 @@ run by passing the package directory to `andlang run`.
 | `brainfuck` ✓ | v0.08 | interpreter dispatch, all eight instructions, nested-loop byte-cell multiplication | yes |
 | `json_parse` ✓ | v0.08 | two-module package, strict parser (UTF-8, `\u` surrogates, depth limit), byte-offset errors; output matches Python `json` and C/Rust twins | yes (the C twin allocates per node and is not tuned) |
 | `call_c` ✓ | v0.08 | libm via `@link("m")`, libc `qsort`/`bsearch` with `extern "C" fn` comparators, `@repr(C)` structs by value and by pointer; output matches C and Rust twins | yes (1.08× C: time is spent in libc `qsort`) |
+| `binary_search` ✓ | v0.08 | contracts: sortedness `requires`, `ensures` over `Option` results, `lower_bound`, `isqrt` | |
 | `multi_module` ✓ | v0.08 | three modules, package visibility, aliased path dependency | |
 | `lox_interpreter` | v0.09 | a full tree-walking interpreter | yes |
 | `andlang_lexer` | v0.09 | the compiler's lexer in Andlang | yes |

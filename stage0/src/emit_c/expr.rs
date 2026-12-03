@@ -132,6 +132,27 @@ impl<'a> FnEmitter<'a> {
                 self.builtin_expr(e)
             }
             ExprKind::Call(..) | ExprKind::Print(..) | ExprKind::Panic(..) => self.call_expr(e),
+            // `AND_CONTRACTS` is set when the C is compiled, so the checking
+            // mode belongs to the final build ([contract.check]).
+            ExprKind::ContractsOn(level) => self.bind(e.ty, &format!("(AND_CONTRACTS >= {})", *level as u8)),
+            ExprKind::ContractFail(f) => {
+                // A precondition names the caller's call site; a postcondition
+                // the clause, since the function broke it.
+                let at = if f.postcondition {
+                    let file = self.file_c(e.loc.span);
+                    format!("(and_location){{ {file}, {}, {} }}", e.loc.line, e.loc.col)
+                } else {
+                    "and_caller".to_string()
+                };
+                self.line(&format!(
+                    "and_contract_failed({}, {}, {}, {});",
+                    f.postcondition,
+                    super::c_string(f.text.as_bytes()),
+                    super::c_string(f.function.as_bytes()),
+                    at
+                ));
+                Val::Never
+            }
             ExprKind::Variant(..) | ExprKind::Is(..) | ExprKind::Tag(..) | ExprKind::FromTag(..) => {
                 self.enum_expr(e)
             }
@@ -582,7 +603,7 @@ impl<'a> FnEmitter<'a> {
                 }
                 let name = mangle(self.prog, &self.prog.fns[*target]);
                 let call = format!("{}({})", name, cargs.join(", "));
-                if callee.is_std() && !self.func.is_std() {
+                if (callee.is_std() && !self.func.is_std()) || callee.preconditions {
                     self.library_call(e, &call)
                 } else {
                     self.bind(e.ty, &call)

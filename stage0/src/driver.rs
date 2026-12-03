@@ -281,10 +281,36 @@ fn remap_derived(diags: &mut Diagnostics, derived: &[derive::Derived], source: S
     diags.items = out;
 }
 
+/// How the final program is built.
 #[derive(Clone, Copy)]
-pub enum Profile {
-    Debug,
-    Release,
+pub struct Profile {
+    /// `--release`: optimize, and no allocation counting.
+    pub release: bool,
+    pub contracts: Contracts,
+}
+
+impl Profile {
+    pub const DEBUG: Profile = Profile { release: false, contracts: Contracts::All };
+    pub const RELEASE: Profile = Profile { release: true, contracts: Contracts::Safety };
+}
+
+/// Which contract clauses are checked at run time ([contract.check]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Contracts {
+    None,
+    Safety,
+    All,
+}
+
+impl Contracts {
+    pub fn parse(s: &str) -> Option<Contracts> {
+        Some(match s {
+            "all" => Contracts::All,
+            "safety" => Contracts::Safety,
+            "none" => Contracts::None,
+            _ => return None,
+        })
+    }
 }
 
 pub fn cc_command() -> Vec<String> {
@@ -298,11 +324,17 @@ fn cc_flags(profile: Profile) -> Vec<&'static str> {
     // -ffp-contract=off: no fused multiply-add, so float results are exactly
     // the IEEE 754 results the spec requires ([types.float]).
     let mut flags = vec!["-std=c11", "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"];
-    match profile {
+    if profile.release {
+        flags.push("-O2");
+    } else {
         // Debug builds check that every allocation is freed.
-        Profile::Debug => flags.extend(["-O1", "-DAND_COUNT_ALLOCS"]),
-        Profile::Release => flags.push("-O2"),
+        flags.extend(["-O1", "-DAND_COUNT_ALLOCS"]);
     }
+    flags.push(match profile.contracts {
+        Contracts::None => "-DAND_CONTRACTS=0",
+        Contracts::Safety => "-DAND_CONTRACTS=1",
+        Contracts::All => "-DAND_CONTRACTS=2",
+    });
     flags
 }
 

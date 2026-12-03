@@ -65,7 +65,7 @@ impl Fixture {
             cache_anchor.to_str().unwrap(),
             compiled.c_source.as_deref().unwrap(),
             compiled.link_libraries(),
-            driver::Profile::Debug,
+            driver::Profile::DEBUG,
         )
         .unwrap();
         std::process::Command::new(exe).env("ANDLANG_BACKTRACE", "1").output().unwrap()

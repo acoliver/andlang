@@ -528,6 +528,7 @@ impl<'a> Globals<'a> {
             loops: 0,
             borrows_first,
             export: f.export.as_ref().map(|e| e.name.clone()),
+            preconditions: f.contracts.iter().any(|c| c.kind != ast::ContractKind::Ensures),
         };
         c.finish(&mut func);
         self.pop_env(mark);
@@ -687,10 +688,18 @@ impl FnChecker<'_, '_> {
                 if f.c_abi {
                     self.check_ffi_sig(f, params, ret);
                 }
+                if !f.contracts.is_empty() {
+                    return self.contract_body(f, b, ret);
+                }
                 self.unsafe_depth = u32::from(f.unsafe_);
                 let body = self.block_hint(b, Some(ret));
                 self.check_body_type(&body, b.span, &f.name.name);
                 body
+            }
+            None if !f.contracts.is_empty() => {
+                let msg = "contracts on functions without a body (trait methods, foreign functions) are not yet supported by stage0";
+                self.err("E0200", f.contracts[0].span, msg);
+                ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit }
             }
             None if f.extern_c => {
                 self.check_ffi_sig(f, params, ret);
@@ -718,5 +727,6 @@ fn template_stub(f: &ast::FnDecl, module: ModuleId) -> ir::Function {
         loops: 0,
         borrows_first: false,
         export: None,
+        preconditions: false,
     }
 }

@@ -97,6 +97,26 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_panic(const char *msg, AND_LOC)
     exit(101);
 }
 
+/* Contract checks ([contract.check]): 2 checks every clause, 1 only
+ * `requires(safety)`, 0 none. Set with -DAND_CONTRACTS when compiling. */
+#ifndef AND_CONTRACTS
+#define AND_CONTRACTS 2
+#endif
+
+/* A failed `requires` (the caller's bug, reported at the call) or `ensures`
+ * (the function's bug, reported at the clause). */
+static AND_NORETURN AND_COLD AND_UNUSED void and_contract_failed(bool post, const char *text, const char *fn,
+                                                                 and_location at) {
+    fflush(stdout);
+    fprintf(stderr, "panic: %s failed: %s\n", post ? "postcondition" : "precondition", text);
+    if (at.file != NULL && at.line != 0)
+        fprintf(stderr, "  in %s, %s %s:%d:%d\n", fn, post ? "at" : "called at", at.file, at.line, at.col);
+    else
+        fprintf(stderr, "  in %s\n", fn);
+    fflush(stderr);
+    exit(101);
+}
+
 /* `std.process.exit(code)` ([err.exit]): flush stdout, exit immediately. */
 static AND_NORETURN AND_UNUSED void and_exit(int32_t code) {
     if (fflush(stdout) != 0) and_io_panic("stdout");

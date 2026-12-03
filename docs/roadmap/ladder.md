@@ -402,6 +402,19 @@ interfaces. In package mode, `import std.path` provides lexical `join`,
 `extension`, `file_stem`, and `parent`; `import std.fs` provides
 `read_to_string`, and `import std.io.{Error}` provides its error type, with
 `code()` and `Display`. `import std.env` provides `args` and `get` (D021).
+Contracts: `requires`, `requires(safety)` and `ensures` clauses on
+functions with a body are type-checked as `bool` expressions and checked at
+run time. `result` and `old(expr)` work in `ensures` (E1105 elsewhere), and
+`requires(safety)` needs an `unsafe fn` (E1103). Every normal return, including
+`return` and `?`, reaches the postconditions after the function's defers.
+A failed `requires` reports the caller's call site; a failed `ensures`
+reports the clause. `--contracts=all|safety|none` picks the checks when the
+final program is compiled; debug builds check all and `--release` only
+safety clauses. Stage0 limits: `old` of integers, floats and `bool` only;
+no contracts on functions without a body; a contract whose evaluation
+panics reports that panic rather than a contract failure. Not yet:
+`pure fn` (E1101), `invariant` (E1106), trait-method contracts (E1104),
+`@safety_doc_only` and the `std` safety-clause check (E1102).
 C interop: `@link("name")` on an `extern "C"` block links the library
 (`-lname`). A function defined as `extern "C" fn f(...) { ... }` uses the C
 ABI; naming it gives an `extern "C" fn(...)` pointer, which C code can call

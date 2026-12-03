@@ -1,0 +1,20 @@
+search -7: found at 0, lower bound 0, count 1
+search 3: found at 5, lower bound 3, count 3
+search 4: absent, lower bound 6, count 0
+search 34: found at 9, lower bound 9, count 1
+search 35: absent, lower bound 10, count 0
+search -100: absent, lower bound 0, count 0
+empty: absent, lower bound 0
+isqrt(0) = 0
+isqrt(1) = 1
+isqrt(2) = 1
+isqrt(3) = 1
+isqrt(4) = 2
+isqrt(15) = 3
+isqrt(16) = 4
+isqrt(17) = 4
+isqrt(99) = 9
+isqrt(100) = 10
+isqrt(1000000) = 1000
+isqrt(9223372036854775807) = 3037000499
+found 1000, absent 2000

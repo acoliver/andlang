@@ -23,6 +23,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             std_callee: false,
             recv_let: Vec::new(),
             assign_lets: None,
+            ret_loop: None,
+            contract: None,
         }
     }
 
@@ -276,6 +278,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             )
             .with_help("`is` bindings are visible only in the rest of an `&&` chain and the block it guards");
             self.push(d);
+            return;
+        }
+        if self.misplaced_result(id) {
             return;
         }
         let mut d = Diagnostic::error("E0305", id.span, format!("unknown name `{}`", id.name));

@@ -440,10 +440,8 @@ impl Parser {
         let sig_span = fn_span.to(self.prev_span());
         let mut outer_bounds = Vec::new();
         self.where_clause_outer(&mut generics, Some(&mut outer_bounds))?;
+        let contracts = self.contracts()?;
         let t = self.tok().clone();
-        if t.is_ident("requires") || t.is_ident("ensures") {
-            return self.unsupported("contracts are");
-        }
         let body = if t.is_punct("{") {
             Some(self.block()?)
         } else if t.is_punct(";") || t.nl_before || t.is_punct("}") || matches!(t.kind, TokenKind::Eof) {
@@ -468,7 +466,41 @@ impl Parser {
             body,
             sig_span,
             outer_bounds,
+            contracts,
         })
+    }
+
+    /// `requires`, `requires(safety)` and `ensures` clauses before a body
+    /// ([contract.syntax]). Each clause is one expression; a `{` after it
+    /// starts the body, not a struct literal.
+    fn contracts(&mut self) -> PResult<Vec<Contract>> {
+        let mut out = Vec::new();
+        loop {
+            let t = self.tok().clone();
+            let kind = if t.is_ident("requires") {
+                ContractKind::Requires
+            } else if t.is_ident("ensures") {
+                ContractKind::Ensures
+            } else {
+                return Ok(out);
+            };
+            self.bump();
+            // `requires (a || b)` is an ordinary clause.
+            let safety = kind == ContractKind::Requires
+                && self.tok().is_punct("(")
+                && self.nth(1).is_ident("safety")
+                && self.nth(2).is_punct(")");
+            let kind = if safety {
+                self.bump();
+                self.bump();
+                self.bump();
+                ContractKind::RequiresSafety
+            } else {
+                kind
+            };
+            let expr = self.with_no_struct(true, |p| p.expr_no_assign())?;
+            out.push(Contract { kind, span: t.span.to(expr.span), expr });
+        }
     }
 
     /// The parameters up to the closing `)`, which is not consumed.

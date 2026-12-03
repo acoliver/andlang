@@ -318,6 +318,8 @@ macro_rules! traversals {
                     | K::Static(_)
                     | K::Char(_)
                     | K::FnRef(_)
+                    | K::ContractsOn(_)
+                    | K::ContractFail(_)
                     | K::SizeOf(..)
                     | K::Continue(_)
                     | K::Break(_, None)

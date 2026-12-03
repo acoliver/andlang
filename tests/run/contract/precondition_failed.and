@@ -1,0 +1,32 @@
+// spec: contract.meaning, contract.check
+// since: v0.08
+// exit: 101
+// stdout: 2\n
+// stderr: panic: precondition failed: is_sorted(xs)\n  in first_at_least, called at precondition_failed.and:31:15\n
+// A failed `requires` is the caller's bug: it names the call site.
+fn is_sorted(xs: [i64]) -> bool {
+    for i in 1..xs.len() {
+        if xs[i - 1] > xs[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn first_at_least(xs: [i64], key: i64) -> usize
+    requires is_sorted(xs)
+    ensures result <= xs.len()
+{
+    var i: usize = 0
+    while i < xs.len() && xs[i] < key {
+        i += 1
+    }
+    i
+}
+
+fn main() {
+    const sorted: [i64; 4] = [1, 3, 5, 7]
+    println("{first_at_least(sorted[..], 4)}")
+    const unsorted: [i64; 3] = [3, 1, 2]
+    println("{first_at_least(unsorted[..], 2)}")
+}

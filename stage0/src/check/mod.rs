@@ -24,6 +24,7 @@ mod bounds;
 mod builtins;
 mod call;
 mod closure;
+mod contracts;
 mod data;
 mod enums;
 mod expr;
@@ -348,6 +349,11 @@ struct FnChecker<'g, 'a> {
     /// (`a.get_mut(id).x = v`, `arena[id].x += 1`) is held in a hidden local
     /// whose `Let` is collected here and emitted before the assignment.
     assign_lets: Option<Vec<ir::Stmt>>,
+    /// In a body with postconditions: the loop that `return` leaves, so
+    /// they are checked ([contract.syntax]).
+    ret_loop: Option<LoopId>,
+    /// Checking a contract clause.
+    contract: Option<contracts::ContractCtx>,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
 }

@@ -361,6 +361,25 @@ pub struct FnDecl {
     /// `where` bounds on names that are not the function's own parameters
     /// (in a method: the impl's parameters).
     pub outer_bounds: Vec<GenericParam>,
+    /// `requires` and `ensures` clauses, in order ([contract.syntax]).
+    pub contracts: Vec<Contract>,
+}
+
+/// One contract clause of a function ([contract.syntax]).
+#[derive(Debug, Clone)]
+pub struct Contract {
+    pub kind: ContractKind,
+    pub expr: Expr,
+    /// From the keyword to the end of the expression.
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContractKind {
+    Requires,
+    /// `requires(safety)` ([contract.safety]).
+    RequiresSafety,
+    Ensures,
 }
 
 #[derive(Debug, Clone)]

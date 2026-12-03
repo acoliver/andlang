@@ -800,6 +800,11 @@ pub enum ExprKind {
     FromTag(u32, Box<Expr>),
     /// A panic with its message ([err.panic]).
     Panic(Vec<FmtPart>),
+    /// Whether contract checks of this level run in the final build
+    /// ([contract.check]); a constant of the build, not of the program.
+    ContractsOn(ContractLevel),
+    /// A contract check that failed ([contract.check]).
+    ContractFail(Box<ContractFailure>),
     Loop(LoopId, Block),
     While(LoopId, Box<Expr>, Block),
     /// `for var in start..end` (or `..=` if inclusive).
@@ -893,6 +898,9 @@ pub struct Function {
     pub borrows_first: bool,
     /// The C symbol of a function exported with `@export` ([ffi.extern]).
     pub export: Option<String>,
+    /// Has `requires` clauses: a failed one reports the call site, so calls
+    /// record it ([contract.check]).
+    pub preconditions: bool,
 }
 
 impl Function {
@@ -929,6 +937,25 @@ pub struct Program {
     pub link_libraries: Vec<String>,
     /// Interned borrow types: the borrowed type, and whether exclusive.
     pub refs: Vec<(Ty, bool)>,
+}
+
+/// Which contract checks run: `requires(safety)` clauses run unless
+/// contracts are off; the others only with `--contracts=all`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContractLevel {
+    Safety = 1,
+    All = 2,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContractFailure {
+    /// A postcondition (the function's bug) rather than a precondition (the
+    /// caller's bug).
+    pub postcondition: bool,
+    /// The clause's source text.
+    pub text: String,
+    /// The function, as written in source.
+    pub function: String,
 }
 
 /// A function type: parameter modes and types, and the result type.

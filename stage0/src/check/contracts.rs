@@ -1,0 +1,188 @@
+//! Function contracts: `requires`, `requires(safety)` and `ensures`, checked
+//! at run time ([contract]).
+//!
+//! A function with contracts is checked as
+//!
+//! ```text
+//! { <requires checks>; <old values>; const result = <body>; <ensures checks>; result }
+//! ```
+//!
+//! where every `return` in the body leaves `<body>` (a one-pass loop) rather
+//! than the function, so postconditions see every normal return. Each check
+//! is `if <contracts on> { if !(clause) { <fail> } }`; whether contracts are
+//! on is decided when the final program is compiled ([contract.check]).
+
+use super::*;
+use crate::ast::{Contract, ContractKind};
+use crate::ir::{ContractFailure, ContractLevel};
+
+/// The contract being checked, for `result` and `old`.
+pub(super) struct ContractCtx {
+    /// `result` in an `ensures` clause; `None` in a `requires` clause.
+    result: Option<LocalId>,
+    /// The `old(...)` values, evaluated on entry.
+    olds: Vec<ir::Stmt>,
+}
+
+impl FnChecker<'_, '_> {
+    /// The body of a function with contracts.
+    pub(super) fn contract_body(&mut self, f: &ast::FnDecl, body: &ast::Block, ret: Ty) -> ir::Block {
+        let name = self.contract_fn_name(f);
+        let mut stmts = Vec::new();
+        for c in f.contracts.iter().filter(|c| c.kind != ContractKind::Ensures) {
+            if c.kind == ContractKind::RequiresSafety && !f.unsafe_ {
+                self.err("E1103", c.span, "`requires(safety)` applies only to an `unsafe fn`");
+            }
+            self.contract = Some(ContractCtx { result: None, olds: Vec::new() });
+            stmts.push(self.contract_check(c, &name));
+            self.contract = None;
+        }
+        let ensures: Vec<&Contract> =
+            f.contracts.iter().filter(|c| c.kind == ContractKind::Ensures).collect();
+        self.unsafe_depth = u32::from(f.unsafe_);
+        if ensures.is_empty() {
+            let b = self.block_hint(body, Some(ret));
+            self.check_body_type(&b, body.span, &f.name.name);
+            let loc = self.loc(body.span);
+            let ty = b.ty;
+            return ir::Block {
+                stmts,
+                tail: Some(Box::new(ir::Expr { kind: ir::ExprKind::Block(b), ty, loc })),
+                ty,
+            };
+        }
+        // Every `return` in the body breaks out of this one-pass loop.
+        let exit = self.n_loops;
+        self.n_loops += 1;
+        let saved_exit = self.ret_loop.replace(exit);
+        let b = self.block_hint(body, Some(ret));
+        self.check_body_type(&b, body.span, &f.name.name);
+        self.ret_loop = saved_exit;
+        self.unsafe_depth = 0;
+        let loc = self.loc(body.span);
+        let value = ir::Expr { kind: ir::ExprKind::Block(b), ty: ret, loc };
+        let brk = ir::Expr { kind: ir::ExprKind::Break(exit, Some(Box::new(value))), ty: Ty::Never, loc };
+        let once = ir::Block { stmts: Vec::new(), tail: Some(Box::new(brk)), ty: Ty::Never };
+        let once = ir::Expr { kind: ir::ExprKind::Loop(exit, once), ty: ret, loc };
+        self.scopes.push(Vec::new());
+        let result = self.declare("result", f.sig_span, ret, LocalKind::Const);
+        self.contract = Some(ContractCtx { result: Some(result), olds: Vec::new() });
+        let checks: Vec<ir::Stmt> = ensures.iter().map(|c| self.contract_check(c, &name)).collect();
+        let ctx = self.contract.take().expect("set above");
+        self.scopes.pop();
+        stmts.extend(ctx.olds);
+        stmts.push(ir::Stmt::Let(result, Some(once)));
+        stmts.extend(checks);
+        let tail = ir::Expr { kind: ir::ExprKind::Local(result), ty: ret, loc };
+        ir::Block { stmts, tail: Some(Box::new(tail)), ty: ret }
+    }
+
+    /// `return` leaves the function, or, in a body with postconditions, the
+    /// loop around the body so they are checked.
+    pub(super) fn leave_fn(&self, value: Option<ir::Expr>, loc: Loc) -> ir::Expr {
+        let kind = match self.ret_loop {
+            Some(exit) => ir::ExprKind::Break(exit, value.map(Box::new)),
+            None => ir::ExprKind::Return(value.map(Box::new)),
+        };
+        ir::Expr { kind, ty: Ty::Never, loc }
+    }
+
+    /// `if <on> { if !(clause) { <fail> } }` for one clause.
+    fn contract_check(&mut self, c: &Contract, function: &str) -> ir::Stmt {
+        let loc = self.loc(c.span);
+        let cond = self.expr_hint(&c.expr, Some(Ty::Bool));
+        let (cond, _) = self.coerce_expr(cond, Ty::Bool, c.expr.span, "a contract clause must be");
+        let failure = ContractFailure {
+            postcondition: c.kind == ContractKind::Ensures,
+            text: self.source_text(c.expr.span),
+            function: function.to_string(),
+        };
+        let fail = ir::Expr { kind: ir::ExprKind::ContractFail(Box::new(failure)), ty: Ty::Never, loc };
+        let not = ir::Expr { kind: ir::ExprKind::Unary(ast::UnOp::Not, Box::new(cond)), ty: Ty::Bool, loc };
+        let failed = ir::Block { stmts: Vec::new(), tail: Some(Box::new(fail)), ty: Ty::Never };
+        let test = ir::Expr { kind: ir::ExprKind::If(Box::new(not), failed, None), ty: Ty::Unit, loc };
+        let level =
+            if c.kind == ContractKind::RequiresSafety { ContractLevel::Safety } else { ContractLevel::All };
+        ir::Stmt::Expr(self.when_contracts_on(level, test, loc))
+    }
+
+    fn when_contracts_on(&self, level: ContractLevel, then: ir::Expr, loc: Loc) -> ir::Expr {
+        let on = ir::Expr { kind: ir::ExprKind::ContractsOn(level), ty: Ty::Bool, loc };
+        let ty = then.ty;
+        let block = ir::Block { stmts: Vec::new(), tail: Some(Box::new(then)), ty };
+        ir::Expr { kind: ir::ExprKind::If(Box::new(on), block, None), ty: Ty::Unit, loc }
+    }
+
+    /// `old(e)` in an `ensures` clause: `e` evaluated on entry, but only when
+    /// contracts are checked ([contract.syntax]). Elsewhere it is E1105.
+    pub(super) fn old_call(&mut self, args: &[ast::Arg], span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let result = match &self.contract {
+            Some(ContractCtx { result: Some(r), .. }) => *r,
+            _ => {
+                self.err("E1105", span, "`old` is only valid in an `ensures` clause");
+                return error_expr(loc);
+            }
+        };
+        let [arg] = args else {
+            self.err("E0402", span, "`old` takes one value");
+            return error_expr(loc);
+        };
+        // The value is taken before the function runs, so it cannot see
+        // `result`.
+        let saved = std::mem::replace(&mut self.locals[result].name, "(result)".into());
+        let e = self.expr(&arg.value);
+        self.locals[result].name = saved;
+        let ty = self.resolve(e.ty);
+        // Stage0 keeps `old` values of scalar types, which have a placeholder
+        // for the case where contracts are off and `e` is not evaluated.
+        let zero = match ty {
+            Ty::Int(_) => ir::ExprKind::Int(0),
+            Ty::Float(_) => ir::ExprKind::Float(0.0),
+            Ty::Bool => ir::ExprKind::Bool(false),
+            Ty::Error => return error_expr(loc),
+            _ => {
+                let msg =
+                    format!("stage0 supports `old` of integers, floats and `bool`, not `{}`", self.show(ty));
+                self.err("E0200", arg.value.span, msg);
+                return error_expr(loc);
+            }
+        };
+        let zero = ir::Expr { kind: zero, ty, loc };
+        let on = ir::Expr { kind: ir::ExprKind::ContractsOn(ContractLevel::All), ty: Ty::Bool, loc };
+        let block = |x: ir::Expr| ir::Block { stmts: Vec::new(), tail: Some(Box::new(x)), ty };
+        let value = ir::Expr { kind: ir::ExprKind::If(Box::new(on), block(e), Some(block(zero))), ty, loc };
+        let id = self.declare("(old)", span, ty, LocalKind::Const);
+        self.locals[id].hidden = true;
+        self.contract.as_mut().expect("checked above").olds.push(ir::Stmt::Let(id, Some(value)));
+        self.local_expr(id, loc)
+    }
+
+    /// `result` outside `ensures` (E1105), when no local has that name.
+    pub(super) fn misplaced_result(&mut self, id: &ast::Ident) -> bool {
+        let Some(ctx) = &self.contract else { return false };
+        if id.name != "result" {
+            return false;
+        }
+        let msg = if ctx.result.is_some() {
+            // Only inside `old(...)`, where `result` is hidden.
+            "`old` cannot refer to `result`: its value is taken before the function runs"
+        } else {
+            "`result` is only valid in an `ensures` clause"
+        };
+        self.err("E1105", id.span, msg);
+        true
+    }
+
+    fn contract_fn_name(&self, f: &ast::FnDecl) -> String {
+        match self.self_ty {
+            Some(o) => format!("{}.{}", self.g.ty_name(self.g.nominal_template(o)), f.name.name),
+            None => f.name.name.clone(),
+        }
+    }
+
+    fn source_text(&self, span: Span) -> String {
+        let text = &self.g.sources.get(span.source).text;
+        text.get(span.start..span.end).unwrap_or("").to_string()
+    }
+}
