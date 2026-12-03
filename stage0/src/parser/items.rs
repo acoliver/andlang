@@ -47,7 +47,9 @@ impl Parser {
         let same_package = self.tok().is_kw(Kw::SelfValue);
         let path = self.import_path(start, same_package)?;
         let items = self.import_items()?;
-        Ok(ImportDecl { same_package, path, items, span: start.to(self.prev_span()) })
+        let span = start.to(self.prev_span());
+        self.end_of_statement()?;
+        Ok(ImportDecl { same_package, path, items, span })
     }
 
     fn import_path(&mut self, start: Span, same_package: bool) -> PResult<Vec<Ident>> {

@@ -363,6 +363,16 @@ mod tests {
     }
 
     #[test]
+    fn import_uses_normal_statement_boundaries() {
+        let (f, errors) = parse_src("import self.a.{x}; import self.b.{y}; fn main() {}");
+        assert!(errors.is_empty());
+        assert_eq!(f.imports.len(), 2);
+        assert_eq!(f.items.len(), 1);
+        let (_, errors) = parse_src("import self.a.{x} fn main() {}");
+        assert_eq!(errors, ["E0203"]);
+    }
+
+    #[test]
     fn imports_must_precede_items() {
         let (f, codes) = parse_src("fn main() {}\nimport self.helpers.{answer}\nfn later() {}");
         assert_eq!(codes, vec!["E0203"]);
