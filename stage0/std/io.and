@@ -1,0 +1,25 @@
+// Input/output errors. An `Error` carries the operating system's error code
+// (`errno`), and displays the system's message for it.
+
+extern "C" {
+    fn and_rt_os_error_message(code: i32, out: *mut String)
+}
+
+pub struct Error {
+    code: i32
+}
+
+impl Error {
+    /// The operating system's error code.
+    pub fn code(self) -> i32 { self.code }
+
+    pkg fn from_code(code: i32) -> Error { Error { code } }
+}
+
+impl Display for Error {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        var message = String.new()
+        unsafe { and_rt_os_error_message(self.code, std.ptr.addr_of_mut(mut message)) }
+        f.write_str("{message} (os error {self.code})")
+    }
+}

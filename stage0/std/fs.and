@@ -1,0 +1,18 @@
+// Whole-file operations on the host filesystem.
+
+import std.io.{Error}
+
+extern "C" {
+    fn and_rt_fs_read_utf8(path: *u8, length: usize, out: *mut String) -> i32
+}
+
+/// Reads the whole file at `path` as UTF-8. Failure to open, read or close
+/// the file, and invalid UTF-8 (`EILSEQ`), return the OS error code.
+pub fn read_to_string(path: str) -> Result[String, Error] {
+    var text = String.new()
+    const code = unsafe { and_rt_fs_read_utf8(path.as_ptr(), path.len(), std.ptr.addr_of_mut(mut text)) }
+    if code != 0 {
+        return Err(Error.from_code(code))
+    }
+    Ok(text)
+}

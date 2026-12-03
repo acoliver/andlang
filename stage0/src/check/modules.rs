@@ -166,7 +166,8 @@ fn unsupported_item(item: &ast::Item, view: usize) -> Option<&'static str> {
         None
     } else {
         match &item.kind {
-            ItemKind::Fn(fun) if !fun.extern_c => None,
+            // Foreign functions are callable only within their declaring module.
+            ItemKind::Fn(_) => None,
             // `@derive` generates impls from the entry module's text only.
             ItemKind::Struct(s) if !s.derives.is_empty() => Some(DERIVE_OUTSIDE_ENTRY),
             ItemKind::Enum(e) if !e.derives.is_empty() => Some(DERIVE_OUTSIDE_ENTRY),

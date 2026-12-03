@@ -4,6 +4,8 @@
 mod module_aliases;
 #[path = "package/module_types.rs"]
 mod module_types;
+#[path = "package/std_fs.rs"]
+mod std_fs;
 #[path = "package/std_path.rs"]
 mod std_path;
 
@@ -361,7 +363,7 @@ fn graph_rejects_invalid_and_external_paths_without_local_fallback() {
         concat!(
             "import self.{x}\n",
             "import self.r#_.{x}\n",
-            "import std.io.{x}\n",
+            "import std.net.{x}\n",
             "import r#self.io.{x}\n",
         ),
     );
@@ -379,7 +381,7 @@ fn graph_rejects_invalid_and_external_paths_without_local_fallback() {
         .collect();
     assert_eq!(
         actual,
-        [("E0203", "self"), ("E0203", "self.r#_"), ("E0200", "std.io"), ("E0200", "r#self.io")]
+        [("E0203", "self"), ("E0203", "self.r#_"), ("E0200", "std.net"), ("E0200", "r#self.io")]
     );
 }
 

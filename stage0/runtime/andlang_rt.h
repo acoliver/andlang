@@ -632,6 +632,16 @@ int32_t and_rt_fs_read_utf8(uint8_t *path, size_t length, and_string *out) {
     return 0;
 }
 
+/* Private ABI for std.io: replaces *out with the system's message for an
+ * error code. */
+void and_rt_os_error_message(int32_t code, and_string *out) {
+    const char *message = strerror(code);
+    size_t len = strlen(message);
+    and_string_drop(out);
+    *out = and_string_new();
+    and_string_push_str(out, (and_str){(const uint8_t *)message, len});
+}
+
 static AND_UNUSED void and_string_push(and_string *s, uint32_t c) {
     uint8_t b[4];
     size_t n = and_utf8_encode(c, b);

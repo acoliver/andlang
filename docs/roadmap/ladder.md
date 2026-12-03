@@ -398,8 +398,10 @@ checked at each call; methods of a trait impl are as visible as the trait.
 
 Only source modules reachable from the executable entry through imports are
 compiled. This slice does not build standalone libraries or emit package
-interfaces. In package mode `import std.path` provides lexical `join`, `extension`,
-`file_stem`, and `parent`; other standard modules are not yet bundled. The
+interfaces. In package mode, `import std.path` provides lexical `join`,
+`extension`, `file_stem`, and `parent`; `import std.fs` provides
+`read_to_string`, and `import std.io.{Error}` provides its error type, with
+`code()` and `Display`. Other standard modules are not yet bundled. The
 prelude and existing intrinsic paths remain available. Unsupported: direct dependency
 paths in expressions without an import, unused-import warnings, and types
 qualified by a module alias (`h.Point`). Module aliases are not values and

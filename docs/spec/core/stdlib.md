@@ -240,6 +240,12 @@ replaced or returned partially: it returns `Err` with `EILSEQ`.
 
 `io.Error` implements `Display` and carries the OS error code.
 
+In Stage0 package mode, `import std.fs` provides `read_to_string`, and
+`import std.io.{Error}` names its error type. Until module-qualified types are
+supported, write the error type as an imported name (`Error`, or an alias
+such as `IoError`) rather than `io.Error`. `e.code()` returns the OS error
+code, and `{e}` displays the system message followed by `(os error N)`.
+
 ## `std.env` and `std.process`
 
 ```andlang-api
