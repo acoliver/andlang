@@ -1,9 +1,11 @@
 //! Same-package module sources and the graph of imports reachable from an entry.
 
 mod graph;
+mod manifest;
 
 use crate::source::SourceFile;
 pub use graph::{Module, ModuleGraph, ModuleImport};
+pub use manifest::{parse_manifest, Manifest, ManifestError, PackageKind, PackageMetadata, PathDependency};
 
 use std::collections::{btree_map::Entry, BTreeMap};
 use std::error::Error;
