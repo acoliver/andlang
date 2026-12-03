@@ -336,7 +336,10 @@ impl Analyzer<'_> {
                     local.name,
                     self.line_of(local.decl)
                 );
-                self.report(place.root, Diagnostic::error("E0510", span, msg).with_help(help));
+                let decl = local.decl;
+                let d =
+                    Diagnostic::error("E0510", span, msg).with_help(help).with_related(decl, "declared here");
+                self.report(place.root, d);
                 return false;
             }
             St::Moved(m) => {
@@ -348,14 +351,18 @@ impl Analyzer<'_> {
                         what,
                         self.line_of(at)
                     );
-                    self.report(place.root, Diagnostic::error("E0505", span, msg).with_help(help));
+                    let d =
+                        Diagnostic::error("E0505", span, msg).with_help(help).with_related(at, "moved here");
+                    self.report(place.root, d);
                     return false;
                 }
                 if let Some((p, at)) = m.iter().find(|(p, _)| is_prefix(path, p)) {
                     let (part, at) = (self.show(place.root, p), *at);
                     let msg = format!("use of partially moved value `{}`", self.show_place(place));
                     let help = format!("`{}` was moved on line {}", part, self.line_of(at));
-                    self.report(place.root, Diagnostic::error("E0506", span, msg).with_help(help));
+                    let d =
+                        Diagnostic::error("E0506", span, msg).with_help(help).with_related(at, "moved here");
+                    self.report(place.root, d);
                     return false;
                 }
             }

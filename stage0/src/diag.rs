@@ -31,6 +31,22 @@ pub struct BorrowConflict {
     pub later_use: Option<Span>,
 }
 
+/// A secondary span: another place that explains the diagnostic.
+#[derive(Clone, Debug)]
+pub struct Related {
+    pub span: Span,
+    pub message: String,
+}
+
+/// A suggested edit: replace `span` with `replacement`. Machine-applicable
+/// fixes are guaranteed to compile and keep the meaning ([tooling]).
+#[derive(Clone, Debug)]
+pub struct Fix {
+    pub span: Span,
+    pub replacement: String,
+    pub machine_applicable: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
     pub severity: Severity,
@@ -39,6 +55,8 @@ pub struct Diagnostic {
     pub span: Span,
     pub help: Option<String>,
     pub borrow: Option<BorrowConflict>,
+    pub related: Vec<Related>,
+    pub fixes: Vec<Fix>,
 }
 
 impl Diagnostic {
@@ -50,6 +68,8 @@ impl Diagnostic {
             span,
             help: None,
             borrow: None,
+            related: Vec::new(),
+            fixes: Vec::new(),
         }
     }
 
@@ -61,12 +81,55 @@ impl Diagnostic {
             span,
             help: None,
             borrow: None,
+            related: Vec::new(),
+            fixes: Vec::new(),
         }
     }
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self
+    }
+
+    /// Adds a secondary span.
+    pub fn with_related(mut self, span: Span, message: impl Into<String>) -> Self {
+        self.related.push(Related { span, message: message.into() });
+        self
+    }
+
+    /// Adds a suggested replacement of `span`.
+    pub fn with_fix(mut self, span: Span, replacement: impl Into<String>, machine_applicable: bool) -> Self {
+        self.fixes.push(Fix { span, replacement: replacement.into(), machine_applicable });
+        self
+    }
+
+    /// Attaches a borrow conflict; where the borrow was created and is used
+    /// later become secondary spans.
+    pub fn with_borrow(mut self, borrow: BorrowConflict) -> Self {
+        if let Some(span) = borrow.creation {
+            self = self.with_related(span, format!("`{}` is borrowed here", borrow.owner));
+        }
+        if let Some(span) = borrow.later_use {
+            self = self.with_related(span, "the borrow is used later here");
+        }
+        self.borrow = Some(borrow);
+        self
+    }
+
+    /// Applies `remap` to every span after the primary one.
+    pub fn remap_secondary(&mut self, remap: impl Fn(Span) -> Span) {
+        if let Some(b) = &mut self.borrow {
+            b.owner_decl = remap(b.owner_decl);
+            b.binding_decl = b.binding_decl.map(&remap);
+            b.creation = b.creation.map(&remap);
+            b.later_use = b.later_use.map(&remap);
+        }
+        for r in &mut self.related {
+            r.span = remap(r.span);
+        }
+        for f in &mut self.fixes {
+            f.span = remap(f.span);
+        }
     }
 }
 
@@ -132,60 +195,157 @@ pub(crate) fn render_with_locations<'a>(
         Severity::Error => "error",
         Severity::Warning => "warning",
     };
-    let mut out = String::new();
     match format {
         Format::Json => {
-            out = render_json(
+            let tail = json_tail(d, &locate);
+            render_json(
                 sev,
                 d.code,
                 &d.message,
                 d.help.as_deref(),
                 &file.display_path,
                 Some((d.span, line, col)),
-                d.borrow.as_ref().map(|b| {
-                    (
-                        b,
-                        [
-                            locate(b.owner_decl),
-                            b.binding_decl.and_then(&locate),
-                            b.creation.and_then(&locate),
-                            b.later_use.and_then(&locate),
-                        ],
-                    )
-                }),
-            );
+                &tail,
+            )
         }
         Format::Short => {
-            let _ =
-                writeln!(out, "{}:{}:{}: {}[{}]: {}", file.display_path, line, col, sev, d.code, d.message);
+            format!("{}:{}:{}: {}[{}]: {}\n", file.display_path, line, col, sev, d.code, d.message)
         }
-        Format::Human => {
-            let gutter = line.to_string();
-            let pad = " ".repeat(gutter.len());
-            let _ = writeln!(out, "{}[{}]: {}", sev, d.code, d.message);
-            let _ = writeln!(out, "{}--> {}:{}:{}", pad, file.display_path, line, col);
-            if let Some(text) = file.line_text(line) {
-                let _ = writeln!(out, "{} |", pad);
-                let _ = writeln!(out, "{} | {}", gutter, text);
-                let width = d.span.end.saturating_sub(d.span.start).max(1);
-                let width = width.min(text.len().saturating_sub(col as usize - 1).max(1));
-                let caret_pad: String =
-                    text.chars().take(col as usize - 1).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
-                let _ = writeln!(out, "{} | {}{}", pad, caret_pad, "^".repeat(width));
-            }
-            if let Some(help) = &d.help {
-                let _ = writeln!(out, "{} = help: {}", pad, help);
-            }
-            out.push('\n');
+        Format::Human => render_human(d, file, sev, &locate),
+    }
+}
+
+fn render_human<'a>(
+    d: &Diagnostic,
+    file: &SourceFile,
+    sev: &str,
+    locate: &impl Fn(Span) -> Option<Location<'a>>,
+) -> String {
+    let (line, col) = file.line_col(d.span.start);
+    let gutter = line.to_string();
+    let pad = " ".repeat(gutter.len());
+    let mut out = String::new();
+    let _ = writeln!(out, "{}[{}]: {}", sev, d.code, d.message);
+    let _ = writeln!(out, "{}--> {}:{}:{}", pad, file.display_path, line, col);
+    if let Some(text) = file.line_text(line) {
+        let _ = writeln!(out, "{} |", pad);
+        let _ = writeln!(out, "{} | {}", gutter, text);
+        let width = d.span.end.saturating_sub(d.span.start).max(1);
+        let width = width.min(text.len().saturating_sub(col as usize - 1).max(1));
+        let caret_pad: String =
+            text.chars().take(col as usize - 1).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+        let _ = writeln!(out, "{} | {}{}", pad, caret_pad, "^".repeat(width));
+    }
+    for r in &d.related {
+        if let Some(l) = locate(r.span) {
+            let _ = writeln!(out, "{} = note: {}:{}:{}: {}", pad, l.path, l.line, l.column, r.message);
         }
     }
+    if let Some(help) = &d.help {
+        let _ = writeln!(out, "{} = help: {}", pad, help);
+    }
+    for f in &d.fixes {
+        let original = file.text.get(f.span.start..f.span.end).filter(|_| f.span.source == d.span.source);
+        match original {
+            Some(o) => {
+                let _ = writeln!(out, "{} = fix: replace `{}` with `{}`", pad, o, f.replacement);
+            }
+            None => {
+                let _ = writeln!(out, "{} = fix: write `{}`", pad, f.replacement);
+            }
+        }
+    }
+    out.push('\n');
     out
+}
+
+/// The optional JSON members after `help`: `borrow`, `related`, `fixes`.
+fn json_tail<'a>(d: &Diagnostic, locate: &impl Fn(Span) -> Option<Location<'a>>) -> String {
+    let mut out = String::new();
+    if let Some(b) = &d.borrow {
+        let locations = [
+            locate(b.owner_decl),
+            b.binding_decl.and_then(locate),
+            b.creation.and_then(locate),
+            b.later_use.and_then(locate),
+        ];
+        json_borrow(&mut out, b, locations);
+    }
+    let related: Vec<(&Related, Location<'_>)> =
+        d.related.iter().filter_map(|r| locate(r.span).map(|l| (r, l))).collect();
+    if !related.is_empty() {
+        out.push_str(r#","related":["#);
+        for (i, (r, l)) in related.iter().enumerate() {
+            out.push_str(if i == 0 { "{" } else { ",{" });
+            json_location(&mut out, l);
+            out.push_str(r#","message":"#);
+            json_string(&mut out, &r.message);
+            out.push('}');
+        }
+        out.push(']');
+    }
+    let fixes: Vec<(&Fix, Location<'_>)> =
+        d.fixes.iter().filter_map(|f| locate_fix(f, locate).map(|l| (f, l))).collect();
+    if !fixes.is_empty() {
+        out.push_str(r#","fixes":["#);
+        for (i, (f, l)) in fixes.iter().enumerate() {
+            out.push_str(if i == 0 { "{" } else { ",{" });
+            json_location(&mut out, l);
+            out.push_str(r#","replacement":"#);
+            json_string(&mut out, &f.replacement);
+            let applicability = if f.machine_applicable { "machine-applicable" } else { "maybe-incorrect" };
+            let _ = write!(out, r#","applicability":"{applicability}"}}"#);
+        }
+        out.push(']');
+    }
+    out
+}
+
+/// A fix may insert text (an empty span), which `locate` does not accept.
+fn locate_fix<'a>(f: &Fix, locate: &impl Fn(Span) -> Option<Location<'a>>) -> Option<Location<'a>> {
+    if f.span.start < f.span.end {
+        return locate(f.span);
+    }
+    let wider = Span { end: f.span.start + 1, ..f.span };
+    locate(wider).map(|l| Location { span: f.span, ..l })
+}
+
+fn json_location(out: &mut String, l: &Location<'_>) {
+    out.push_str(r#""path":"#);
+    json_string(out, l.path);
+    let _ = write!(
+        out,
+        r#","start":{},"end":{},"line":{},"column":{}"#,
+        l.span.start, l.span.end, l.line, l.column
+    );
+}
+
+/// `text` with the machine-applicable `fixes` applied, and how many were
+/// applied. A fix that overlaps an earlier one is skipped.
+pub fn apply_fixes(text: &str, fixes: &[Fix]) -> (String, usize) {
+    let mut chosen: Vec<&Fix> =
+        fixes.iter().filter(|f| f.machine_applicable && f.span.end <= text.len()).collect();
+    chosen.sort_by_key(|f| (f.span.start, f.span.end));
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    let mut applied = 0;
+    for f in chosen {
+        if f.span.start < at {
+            continue;
+        }
+        out.push_str(&text[at..f.span.start]);
+        out.push_str(&f.replacement);
+        at = f.span.end;
+        applied += 1;
+    }
+    out.push_str(&text[at..]);
+    (out, applied)
 }
 
 /// Driver failures have a path but no source span.
 pub fn render_driver_error(code: &str, message: &str, path: &str, format: Format) -> String {
     match format {
-        Format::Json => render_json("error", code, message, None, path, None, None),
+        Format::Json => render_json("error", code, message, None, path, None, ""),
         Format::Human | Format::Short => format!("error[{}]: {}\n", code, message),
     }
 }
@@ -197,7 +357,7 @@ fn render_json(
     help: Option<&str>,
     path: &str,
     span: Option<(Span, u32, u32)>,
-    borrow: Option<(&BorrowConflict, [Option<Location<'_>>; 4])>,
+    tail: &str,
 ) -> String {
     let mut out = String::from(r#"{"version":1,"severity":"#);
     json_string(&mut out, severity);
@@ -220,9 +380,7 @@ fn render_json(
     } else {
         out.push_str("null");
     }
-    if let Some((borrow, locations)) = borrow {
-        json_borrow(&mut out, borrow, locations);
-    }
+    out.push_str(tail);
     out.push_str("}\n");
     out
 }

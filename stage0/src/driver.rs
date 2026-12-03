@@ -76,6 +76,12 @@ impl Compiled {
     pub fn render_diagnostics(&self, _file: &SourceFile, format: Format) -> String {
         render_diagnostics(&self.diags, &self.sources, format)
     }
+
+    /// The suggested fixes in the file shown as `display_path`.
+    pub fn fixes_in(&self, display_path: &str) -> Vec<crate::diag::Fix> {
+        let in_file = |f: &&crate::diag::Fix| self.sources.get(f.span.source).display_path == display_path;
+        self.diags.items.iter().flat_map(|d| d.fixes.iter().filter(in_file)).cloned().collect()
+    }
 }
 
 fn render_diagnostics(diags: &Diagnostics, sources: &SourceMap, format: Format) -> String {
@@ -325,13 +331,7 @@ fn remap_derived(diags: &mut Diagnostics, derived: &[derive::Derived], source: S
             d.message = format!("in {}: {}", g.context, d.message);
             d.span = g.attr;
         }
-        let remap = |span: Span| generated(span).map_or(span, |g| g.attr);
-        if let Some(b) = &mut d.borrow {
-            b.owner_decl = remap(b.owner_decl);
-            b.binding_decl = b.binding_decl.map(remap);
-            b.creation = b.creation.map(remap);
-            b.later_use = b.later_use.map(remap);
-        }
+        d.remap_secondary(|span: Span| generated(span).map_or(span, |g| g.attr));
         out.push(d);
     }
     diags.items = out;

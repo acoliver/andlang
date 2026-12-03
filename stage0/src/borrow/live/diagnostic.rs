@@ -241,8 +241,8 @@ impl Analyzer<'_> {
                 format!("`{owner}` is passed as `mut` while {view} still borrows it")
             }
         };
-        let mut diagnostic = Diagnostic::error(code, span, msg).with_help(help);
-        diagnostic.borrow = Some(BorrowConflict {
+        let diagnostic = Diagnostic::error(code, span, msg).with_help(help);
+        let conflict = BorrowConflict {
             operation,
             owner,
             live_borrow: view,
@@ -277,8 +277,8 @@ impl Analyzer<'_> {
                 }
                 LiveUse::CleanupResult { .. } => None,
             },
-        });
-        self.report_error(diagnostic);
+        };
+        self.report_error(diagnostic.with_borrow(conflict));
     }
 
     pub(super) fn check_live_expr(&mut self, e: &Expr, live: &LiveSet) {

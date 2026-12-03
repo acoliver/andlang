@@ -326,6 +326,21 @@ impl<'a> Lexer<'a> {
         self.bytes.get(i).copied()
     }
 
+    /// E0108 for `let` at `start..pos`, with its machine-applicable fix
+    /// ([lex.keyword]): `let mut` becomes `var`, and `let` becomes `const`.
+    fn let_error(&self, start: usize) -> Diagnostic {
+        let rest = &self.src[self.pos..];
+        let gap = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        let after = &rest[gap..];
+        let is_mut = gap > 0
+            && after.starts_with("mut")
+            && !after[3..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        let (end, replacement) = if is_mut { (self.pos + gap + 3, "var") } else { (self.pos, "const") };
+        Diagnostic::error("E0108", Span::new(start, self.pos), "`let` is not an Andlang keyword")
+            .with_help("use `const` for an immutable binding or `var` for a mutable one")
+            .with_fix(Span::new(start, end), replacement, true)
+    }
+
     pub(super) fn bump(&mut self) -> Option<char> {
         let c = self.peek()?;
         self.pos += c.len_utf8();
@@ -537,10 +552,7 @@ impl<'a> Lexer<'a> {
         }
         if RESERVED.contains(&word) {
             if word == "let" {
-                self.diags.push(
-                    Diagnostic::error("E0108", Span::new(start, self.pos), "`let` is not an Andlang keyword")
-                        .with_help("use `const` for an immutable binding or `var` for a mutable one"),
-                );
+                self.diags.push(self.let_error(start));
             } else {
                 self.err("E0104", start, self.pos, format!("`{}` is reserved for future use", word));
             }

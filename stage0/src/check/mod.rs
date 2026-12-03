@@ -255,6 +255,8 @@ struct Globals<'a> {
     fn_instances: HashMap<(usize, Vec<Ty>), usize>,
     sources: &'a SourceMap,
     items: HashMap<String, Item>,
+    /// Where each item's name is declared, for E0301's secondary span.
+    item_spans: HashMap<String, Span>,
     fns: Vec<FnInfo<'a>>,
     sigs: Vec<Sig>,
     consts: Vec<&'a ast::ConstDecl>,

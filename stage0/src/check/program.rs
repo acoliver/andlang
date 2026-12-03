@@ -110,6 +110,7 @@ impl<'a> Globals<'a> {
             fn_instances: HashMap::new(),
             sources,
             items: HashMap::new(),
+            item_spans: HashMap::new(),
             fns: Vec::new(),
             sigs: Vec::new(),
             consts: Vec::new(),
@@ -139,16 +140,21 @@ impl<'a> Globals<'a> {
     pub(super) fn collect_item(&mut self, item: &'a ast::Item) {
         let Some(name) = crate::resolve::declared_name(item) else { return };
         if self.items.contains_key(&name.name) && !self.is_std(name.span) {
-            self.diags.push(Diagnostic::error(
+            let mut d = Diagnostic::error(
                 "E0301",
                 name.span,
                 format!("the name `{}` is defined more than once", name.name),
-            ));
+            );
+            if let Some(&first) = self.item_spans.get(&name.name) {
+                d = d.with_related(first, "first defined here");
+            }
+            self.diags.push(d);
             return;
         }
         let entry = self.item_entry(item);
         self.register_lang(item, entry);
         self.items.insert(name.name.clone(), entry);
+        self.item_spans.insert(name.name.clone(), name.span);
         if self.is_std(name.span) && item.vis != ast::Visibility::Private {
             self.prelude_exports.insert(name.name.clone(), entry);
         }

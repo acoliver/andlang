@@ -200,8 +200,21 @@ Other diagnostics may omit the whole object, even with the same error code.
 
 Generated derive diagnostics use their remapped user location. Consumers
 should key on version, severity, code and span rather than message wording
-or JSON key order. Stage0 does not emit secondary spans or machine-applicable
-fixes. Usage errors and a `run` program's own stderr are outside this
+or JSON key order.
+
+A diagnostic can have secondary spans and suggested fixes. In JSON they are
+the optional arrays `related` (objects with `path`, `start`, `end`, `line`,
+`column` and `message`) and `fixes` (the same location members, plus
+`replacement` and `applicability`: `machine-applicable` or
+`maybe-incorrect`); human output shows them as `= note:` and `= fix:`
+lines, and the short format omits them. Stage0 gives secondary spans for a
+use after a move (E0505, E0506: where it was moved), an unassigned local
+(E0510: its declaration), a duplicate item (E0301: the first definition)
+and borrow conflicts (where the borrow is created and used later), and the
+machine-applicable fix for `let` (E0108: `const`, or `var` for `let mut`).
+`andlang check --fix FILE` applies the machine-applicable fixes to `FILE`,
+reports how many, and exits as the check did; run it again to confirm.
+Usage errors and a `run` program's own stderr are outside this
 format; use `check` for a compiler-only stream. `--timings` cannot be
 combined with JSON. The default human format and `--error-format=short`
 are unchanged.

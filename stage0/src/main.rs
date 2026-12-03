@@ -15,6 +15,7 @@ Usage:
   andlang run <file.and> [-- <args>...]     compile and run
   andlang build <file.and> [-o <out>]       compile to an executable
   andlang check <file.and> [--syntax-only]  check without generating code
+                 [--fix]                    and apply the machine-applicable fixes to <file.and>
   andlang emit-c <file.and> [-o <out.c>]    write the generated C
   andlang test <file.and> [<filter>]        run the `@test` functions whose names contain <filter>
   andlang lex <file.and>                    print the tokens and lexical errors, one per line
@@ -44,6 +45,8 @@ struct Options {
     release: bool,
     contracts: Option<Contracts>,
     syntax_only: bool,
+    /// `check --fix`: apply machine-applicable fixes to the file.
+    fix: bool,
     format: Format,
     timings: bool,
     run_args: Vec<String>,
@@ -57,6 +60,7 @@ fn parse_args() -> Result<Options, String> {
     let mut release = false;
     let mut contracts = None;
     let mut syntax_only = false;
+    let mut fix = false;
     let mut format = Format::Human;
     let mut timings = false;
     let mut run_args = Vec::new();
@@ -79,6 +83,7 @@ fn parse_args() -> Result<Options, String> {
                 );
             }
             "--syntax-only" => syntax_only = true,
+            "--fix" => fix = true,
             "--timings" => timings = true,
             "-o" => out = Some(args.next().ok_or("`-o` needs a path")?),
             "--error-format=short" => format = Format::Short,
@@ -101,7 +106,10 @@ fn parse_args() -> Result<Options, String> {
     if timings && format == Format::Json {
         return Err("cannot combine `--timings` with JSON diagnostics".into());
     }
-    Ok(Options { command, file, out, release, contracts, syntax_only, format, timings, run_args })
+    if fix && (command != "check" || Path::new(&file).is_dir()) {
+        return Err("`--fix` applies to `check` on a single file".into());
+    }
+    Ok(Options { command, file, out, release, contracts, syntax_only, fix, format, timings, run_args })
 }
 
 /// `andlang explain CODE` ([`stage0::explain`]): exit 2 for a usage error
@@ -188,6 +196,15 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
     }
     let compiled = driver::compile_with_mode(&file, mode, opts.cfg(), timings);
     eprint!("{}", compiled.render_diagnostics(&file, opts.format));
+    if opts.fix {
+        let (text, applied) = diag::apply_fixes(&file.text, &compiled.fixes_in(&file.display_path));
+        if applied > 0 {
+            if let Err(e) = std::fs::write(&opts.file, text) {
+                return opts.driver_error("E0003", &e.to_string(), &opts.file);
+            }
+            eprintln!("andlang: applied {applied} fix(es) to {}; check again", opts.file);
+        }
+    }
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
     }
