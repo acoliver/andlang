@@ -1,0 +1,13 @@
+// spec: ffi.cstr, unsafe.ops
+// since: v0.08
+// expect-error: E0901 at 10:15
+// expect-error: E0306 at 11:34
+// expect-error: E0401 at 12:26
+// no-other-diagnostics
+// `CStr.from_ptr` is unsafe; a `CString` is built with `CString.new`, not its
+// private fields; a `CStr` is not a number.
+fn main() {
+    const p = CStr.from_ptr(std.ptr.null[u8]())
+    const q: CString = CString { bytes: String.new() }
+    const r: CStr = c"x" + 1
+}

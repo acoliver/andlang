@@ -14,6 +14,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             A::Bool(b) => ir::Expr { kind: ir::ExprKind::Bool(*b), ty: Ty::Bool, loc },
             A::Unit => ir::Expr { kind: ir::ExprKind::Unit, ty: Ty::Unit, loc },
             A::Str(pieces) => self.str_lit(pieces, e.span),
+            A::CStr(text) => self.cstr_lit(text, e.span),
             A::Char(c) => ir::Expr { kind: ir::ExprKind::Char(*c as u32), ty: Ty::Char, loc },
             A::Array(elems) => self.array_lit(elems, None, e.span),
             A::Repeat { value, count } => self.repeat_lit(value, count, None, e.span),

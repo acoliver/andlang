@@ -404,6 +404,13 @@ interfaces. In package mode, `import std.path` provides lexical `join`,
 `extension`, `file_stem`, and `parent`; `import std.fs` provides
 `read_to_string`, and `import std.io.{Error}` provides its error type, with
 `code()` and `Display`. `import std.env` provides `args` and `get` (D021).
+`c"..."` has type `CStr` (static bytes and a NUL; `as_ptr`, `len`,
+`is_empty`, `to_string` with a UTF-8 check, and `unsafe CStr.from_ptr` with
+`requires(safety) !p.is_null()`), and `CString.new(text)` owns a copy
+(`None` if `text` contains NUL; `as_ptr`, `len`, `as_c_str`). Stage0 puts
+both in the prelude rather than `std.ffi`, and a `c"..."` is not a constant
+expression.
+
 `std.io` has `stdin()` (`read_line` keeps the `\n` and reads 0 bytes at the
 end; `read_to_string`), `stdout()` (`write_str`, `flush`) and `stderr()`.
 They share buffers with `print`/`eprint`, so output stays in order; input

@@ -1,0 +1,9 @@
+// spec: ffi.cstr, lex.literal
+// since: v0.08
+// expect-error: E0106 at 8:26
+// expect-error: E0106 at 8:28
+// expect-error: E0106 at 9:15
+// no-other-diagnostics
+// A C string literal cannot interpolate or contain NUL.
+fn main() { const a = c"x{1}y"
+ const b = c"n\0m" }

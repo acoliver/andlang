@@ -756,7 +756,16 @@ impl Parser {
         let kind = lit.kind;
         match kind {
             StrKind::Bytes => return self.unsupported("byte strings are"),
-            StrKind::C => return self.unsupported("C strings are"),
+            StrKind::C => {
+                self.bump();
+                // The lexer rejects interpolation and NUL in a C string.
+                let text = lit
+                    .parts
+                    .iter()
+                    .map(|p| if let StrPart::Text(s) = p { s.as_str() } else { "" })
+                    .collect();
+                return Ok(Expr { kind: ExprKind::CStr(text), span: t.span });
+            }
             _ => {}
         }
         self.bump();

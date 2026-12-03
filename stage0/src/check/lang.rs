@@ -31,6 +31,10 @@ pub(super) enum Lang {
     Result,
     List,
     FmtError,
+    // C strings ([ffi.cstr]): the type of `c"..."`, and the function that
+    // builds one from the literal's bytes and NUL.
+    CStr,
+    CStrLiteral,
     // Functions behind `std` paths (stage0 has no modules).
     MemTakeOut,
     OptionExpect,
@@ -59,6 +63,8 @@ const NAMES: &[(Lang, &str)] = &[
     (Lang::Result, "result"),
     (Lang::List, "list"),
     (Lang::FmtError, "fmt_error"),
+    (Lang::CStr, "cstr"),
+    (Lang::CStrLiteral, "cstr_literal"),
     (Lang::MemTakeOut, "std.mem.take_out"),
     (Lang::OptionExpect, "option.expect"),
     (Lang::ResultExpect, "result.expect"),

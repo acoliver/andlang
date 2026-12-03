@@ -1,0 +1,79 @@
+// C strings ([ffi.cstr]): `CStr`, a borrowed, NUL-terminated byte view (the
+// type of `c"..."`), and `CString`, the owned version. Their pointers can be
+// passed to C functions that take `*u8` (`const char *`).
+
+// Runtime functions only: a user program may declare C's own `strlen` with
+// another signature.
+extern "C" {
+    fn and_rt_cstr_len(p: *u8) -> usize
+    fn and_rt_utf8_string(bytes: *u8, length: usize, out: *mut String) -> bool
+}
+
+/// A borrowed C string: `len` bytes at `ptr`, then a NUL.
+@lang("cstr")
+pub copy struct CStr {
+    ptr: *u8,
+    len: usize,
+}
+
+/// `c"text"`: `text` is the literal's bytes followed by its NUL.
+@lang("cstr_literal")
+fn cstr_literal(text: str) -> CStr {
+    CStr { ptr: text.as_ptr(), len: text.len() - 1 }
+}
+
+impl CStr {
+    /// The C string at `p`, up to its first NUL.
+    pub unsafe fn from_ptr(p: *u8) -> CStr
+        requires(safety) !p.is_null()
+    {
+        CStr { ptr: p, len: and_rt_cstr_len(p) }
+    }
+
+    /// The pointer to the first byte, for C functions.
+    pub pure fn as_ptr(self) -> *u8 { self.ptr }
+
+    /// The number of bytes before the NUL.
+    pub pure fn len(self) -> usize { self.len }
+
+    pub pure fn is_empty(self) -> bool { self.len == 0 }
+
+    /// The bytes as a `String`, or `None` if they are not UTF-8.
+    pub fn to_string(self) -> String? {
+        var out = String.new()
+        const ok = unsafe { and_rt_utf8_string(self.ptr, self.len, std.ptr.addr_of_mut(mut out)) }
+        if ok { Some(out) } else { None }
+    }
+}
+
+/// An owned C string.
+pub struct CString {
+    /// The text followed by one NUL.
+    bytes: String,
+}
+
+impl CString {
+    /// A C string with the bytes of `text`, or `None` if `text` contains a
+    /// NUL, which C would read as its end.
+    pub fn new(text: str) -> CString? {
+        for c in text.chars() {
+            if c == '\0' {
+                return None
+            }
+        }
+        var bytes = String.with_capacity(text.len() + 1)
+        bytes.push_str(text)
+        bytes.push('\0')
+        Some(CString { bytes })
+    }
+
+    /// The pointer to the first byte. It is valid while the `CString` lives
+    /// and is not changed.
+    pub fn as_ptr(self) -> *u8 { self.bytes.as_str().as_ptr() }
+
+    /// The number of bytes before the NUL.
+    pub fn len(self) -> usize { self.bytes.len() - 1 }
+
+    /// A borrowed view, valid while the `CString` lives.
+    pub fn as_c_str(self) -> CStr { CStr { ptr: self.as_ptr(), len: self.len() } }
+}

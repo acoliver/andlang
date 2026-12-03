@@ -543,6 +543,8 @@ pub enum ExprKind {
     /// A string literal. One `Text` piece and no interpolation for plain
     /// literals.
     Str(Vec<StrPiece>),
+    /// `c"..."`: the text, without its NUL ([ffi.cstr]).
+    CStr(String),
     Unit,
     Name(Ident),
     Field {

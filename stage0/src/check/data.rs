@@ -290,6 +290,18 @@ impl FnChecker<'_, '_> {
 
     /// A string literal used as a value: `str`, or a new `String` if it
     /// interpolates ([lex.literal.interp]).
+    /// `c"text"`: the library's `CStr` for the static bytes of `text` and a
+    /// NUL ([ffi.cstr]).
+    pub(super) fn cstr_lit(&mut self, text: &str, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let (Some(f), Some(sid)) = (self.g.lang_fn(Lang::CStrLiteral), self.g.lang_struct(Lang::CStr)) else {
+            self.err("E0200", span, "C strings need the standard library's `CStr`");
+            return error_expr(loc);
+        };
+        let bytes = ir::Expr { kind: ir::ExprKind::Str(format!("{text}\0")), ty: Ty::Str, loc };
+        ir::Expr { kind: ir::ExprKind::Call(f, vec![ir::CallArg::Borrow(bytes)]), ty: Ty::Struct(sid), loc }
+    }
+
     pub(super) fn str_lit(&mut self, pieces: &[StrPiece], span: Span) -> ir::Expr {
         let loc = self.loc(span);
         if let [StrPiece::Text(s)] = pieces {

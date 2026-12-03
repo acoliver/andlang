@@ -1,0 +1,9 @@
+// spec: ffi.cstr, contract.safety
+// since: v0.08
+// exit: 101
+// stderr: panic: precondition failed: !p.is_null()\n  in CStr.from_ptr, called at cstr_from_null.and:7:24\n
+// `CStr.from_ptr` states its safety condition, checked in debug builds.
+fn main() {
+    const p = unsafe { CStr.from_ptr(std.ptr.null[u8]()) }
+    println("{p.len()}")
+}

@@ -849,6 +849,19 @@ int32_t and_rt_command_run(uint8_t *program, size_t program_length, and_string *
 }
 #endif
 
+/* Replaces *out with `length` bytes at `bytes` and returns true, if they are
+ * UTF-8; else leaves it and returns false. For C strings ([ffi.cstr]). */
+size_t and_rt_cstr_len(uint8_t *p) { return strlen((const char *)p); }
+
+bool and_rt_utf8_string(uint8_t *bytes, size_t length, and_string *out) {
+    size_t invalid_at;
+    if (!and_fs_valid_utf8(bytes, length, &invalid_at)) return false;
+    and_string_drop(out);
+    *out = and_string_new();
+    and_string_push_str(out, (and_str){bytes, length});
+    return true;
+}
+
 /* Process arguments and environment, for std.env. */
 static int and_argc;
 static char **and_argv;

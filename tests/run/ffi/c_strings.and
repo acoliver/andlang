@@ -1,0 +1,47 @@
+// spec: ffi.cstr, ffi.extern
+// since: v0.08
+// stdout: 8 false 8\nfrom puts\n0 true\n10 10\n0\nback: owned text\nNUL rejected\nPATH set: true true\ntab\there é 11\n
+// `c"..."` is a `CStr`: static bytes and a NUL, passed to C with `as_ptr`.
+// `CString` owns its bytes and rejects text containing NUL; `CStr.from_ptr`
+// views a C string (here from `getenv`), and `to_string` checks its UTF-8.
+extern "C" {
+    fn strlen(p: *u8) -> usize
+    fn puts(s: *u8) -> i32
+    fn getenv(name: *u8) -> *u8
+    fn strcmp(a: *u8, b: *u8) -> i32
+}
+
+fn main() {
+    const hello = c"hello, C"
+    println("{hello.len()} {hello.is_empty()} {unsafe { strlen(hello.as_ptr()) }}")
+    unsafe { puts(c"from puts".as_ptr()) }
+    const empty = c""
+    println("{empty.len()} {empty.is_empty()}")
+    match CString.new("owned text") {
+        Some(owned) => {
+            println("{owned.len()} {unsafe { strlen(owned.as_ptr()) }}")
+            const view = owned.as_c_str()
+            const literal = c"owned text"
+            println("{unsafe { strcmp(view.as_ptr(), literal.as_ptr()) }}")
+            match view.to_string() {
+                Some(s) => println("back: {s}"),
+                None => println("not UTF-8"),
+            }
+        },
+        None => println("has NUL"),
+    }
+    match CString.new("a\0b") {
+        Some(_) => println("unexpected"),
+        None => println("NUL rejected"),
+    }
+    const home = unsafe { getenv(c"PATH".as_ptr()) }
+    if !home.is_null() {
+        const path = unsafe { CStr.from_ptr(home) }
+        println("PATH set: {path.len() > 0} {path.to_string().is_some()}")
+    }
+    const s = c"tab\there é"
+    match s.to_string() {
+        Some(t) => println("{t} {s.len()}"),
+        None => println("bad"),
+    }
+}
