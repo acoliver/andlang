@@ -58,8 +58,10 @@ impl<'a> Globals<'a> {
         self.source_views[&span.source] == self.std_view
     }
 
-    pub(super) fn module_name(&self) -> &str {
-        self.module_names.get(self.view).copied().unwrap_or("std")
+    pub(super) fn module_id(&self) -> ModuleId {
+        self.module_ids
+            .get(self.view)
+            .map_or_else(|| ModuleId { package: PackageId::Std, name: "std".into() }, |id| (*id).clone())
     }
 
     /// Resolves names as seen at the declaration, not at its use site.

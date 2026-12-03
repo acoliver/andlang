@@ -1,0 +1,10 @@
+// spec: mod.file, mod.import, mod.resolve, pkg.manifest, items.vis
+// since: v0.08
+// stdout-file: ../expected.out
+import self.report.{show}
+
+fn main() {
+    show(32)
+    show(68)
+    show(212)
+}

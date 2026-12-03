@@ -402,7 +402,7 @@ impl<'a> FnEmitter<'a> {
     /// Pass the source frame with the caller so each check can report both
     /// without overwriting the location of an enclosing library operation.
     pub(super) fn loc_c(&self, loc: &Loc) -> String {
-        if self.func.std {
+        if self.func.is_std() {
             if let Some((file, line, col)) = (self.source_location)(loc.span) {
                 return format!(
                     "(and_panic_site){{ and_caller, {{ {}, {}, {} }} }}",

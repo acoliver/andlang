@@ -372,12 +372,23 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   postcondition each panic with the right message; std's `unsafe fn`s all
   carry `requires(safety)` or `@safety_doc_only`.
 
-**Stage0 status:** The executable package driver API checks and emits
-selective `self` imports of `pub` and `pkg` Andlang functions. It does not yet
-support other imported item kinds, non-function items
-outside the entry module, or explicit impls in multi-module packages.
-`andlang run <package-dir>` reads `andlang.toml` and executes `src/main.and`;
-path dependencies and library-only targets are not yet compiled.
+**Stage0 status:** `andlang run <package-dir>` reads `andlang.toml` and
+executes `src/main.and`. It supports selective `self` imports and selective
+imports of `pub` Andlang functions from local path dependencies. For example,
+`import helper.math.{answer as lookup}` selects `answer` from `src/math.and`
+in the dependency declared as `helper`; `import helper.{answer}` selects
+from `src/lib.and`. Only aliases in the importing package's own manifest
+are in scope. Dependencies can use their own direct dependencies, but neither
+their aliases nor their imported names are re-exported. `pkg` stays within the
+declaring package, and private items stay within their declaring file.
+
+Only source modules reachable from the executable entry through imports are
+compiled. This slice does not build standalone libraries or emit package
+interfaces. It does not support whole-module imports, qualified module calls,
+explicit standard-library module imports (the prelude is still available),
+unused-import warnings, imports of non-function items or foreign functions,
+non-function items outside the entry module, or explicit impl blocks in
+multi-module builds.
 
 ## v0.09: ready to self-host
 

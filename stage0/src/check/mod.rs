@@ -16,7 +16,7 @@ use crate::exhaust;
 use crate::ir::{
     self, Builtin, CallArg, Conversion, FloatFn, FloatTy, FmtPart, IntTy, Loc, LocalId, LocalKind, LoopId, Ty,
 };
-use crate::source::{SourceId, SourceMap, Span};
+use crate::source::{ModuleId, PackageId, SourceId, SourceMap, Span};
 use std::collections::HashMap;
 
 mod args;
@@ -208,7 +208,7 @@ struct Globals<'a> {
     /// The standard library shares a view, but each user module has its own.
     std_view: usize,
     source_views: HashMap<SourceId, usize>,
-    module_names: Vec<&'a str>,
+    module_ids: Vec<&'a ModuleId>,
     /// `items` holds the active view, swapped out when entering another one.
     views: Vec<HashMap<String, Item>>,
     view: usize,

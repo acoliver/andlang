@@ -27,6 +27,11 @@ fn cache_dir() -> PathBuf {
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+    // A package is one test program. Its imported files are not standalone tests.
+    if dir.join("andlang.toml").is_file() {
+        out.push(dir.to_owned());
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
     entries.sort();
@@ -77,6 +82,13 @@ fn unescape(s: &str) -> Vec<u8> {
 }
 
 fn headers(path: &Path) -> Result<Headers, String> {
+    let entry;
+    let path = if path.is_dir() {
+        entry = path.join("src/main.and");
+        &entry
+    } else {
+        path
+    };
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut h = Headers::default();
     for line in text.lines() {
@@ -262,6 +274,13 @@ fn conformance() {
     if !failures.is_empty() {
         panic!("\n{}\n", failures.join("\n"));
     }
+}
+
+// Exercise this v0.08 exit criterion even while the conformance floor is v0.07.
+#[test]
+fn multi_module_maturity() {
+    let path = repo_root().join("tests/maturity/multi_module");
+    check_run(&path, &headers(&path).unwrap()).unwrap();
 }
 
 #[test]

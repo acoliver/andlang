@@ -572,7 +572,7 @@ impl<'a> FnEmitter<'a> {
                 }
                 let name = mangle(self.prog, &self.prog.fns[*target]);
                 let call = format!("{}({})", name, cargs.join(", "));
-                if callee.std && !self.func.std {
+                if callee.is_std() && !self.func.is_std() {
                     self.library_call(e, &call)
                 } else {
                     self.bind(e.ty, &call)

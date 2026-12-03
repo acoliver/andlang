@@ -2,7 +2,7 @@
 //! compiler, and the build cache.
 
 use crate::diag::{Diagnostic, Diagnostics, Format};
-use crate::source::{SourceFile, SourceId, SourceMap, Span};
+use crate::source::{ModuleId, PackageId, SourceFile, SourceId, SourceMap, Span};
 use crate::{ast, check, derive, emit_c, flow, ir, lexer, parser};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -148,7 +148,8 @@ pub fn compile_with_mode(file: &SourceFile, mode: CompileMode, timings: &mut Tim
     let name = unit_name(&file.display_path);
     let file_name =
         Path::new(&file.display_path).file_name().and_then(|s| s.to_str()).unwrap_or(&file.display_path);
-    let modules = [check::ModuleInput { name: &name, source, file: &ast, bindings: None }];
+    let id = ModuleId { package: PackageId::ROOT, name: name.clone() };
+    let modules = [check::ModuleInput { id: &id, source, file: &ast, bindings: None }];
     let (program, cdiags) = check_modules(&modules, &mut sources, &name, file_name, timings);
     diags.extend(cdiags);
     let c_source = emit_if_requested(program.as_ref(), &sources, mode, timings);
@@ -222,7 +223,7 @@ fn emit_if_requested(
         emit_c::emit(p, &|span| {
             let source = sources.get(span.source);
             let (line, col) = source.line_col(span.start);
-            Some((source.display_path.clone(), line, col))
+            Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
         })
     }))
 }

@@ -37,10 +37,18 @@ The CLI's `check` stops before `emit_c`; `check --syntax-only` stops after
 parsing the user's source. The library's `driver::compile` still emits C
 unless called with `syntax_only`. `driver::compile_package` takes an
 explicitly loaded `ModuleGraph` and returns checked IR for the executable,
-with C emission optional. Module ASTs retain their own file-local offsets;
-source IDs let later phases resolve primary and related spans independently.
-The CLI selects package mode for explicit directory arguments; individual
-source file arguments do not discover packages. See the
+with C emission optional. In directory mode, the CLI loads the manifest
+DAG first; each module edge resolves `self` or a direct dependency alias in
+its importing package. The loader keys modules by canonical package identity
+and dotted module name. The resolver binds those edges to original AST
+items, and typed calls keep the target's function ID through C emission.
+
+Module ASTs retain file-local offsets. Source IDs resolve primary and related
+spans independently. Dependency diagnostics name the physical source file;
+runtime locations use a relocatable package-qualified label with the original
+`src/...` suffix, so generated C does not embed the checkout path. Individual
+source-file arguments do not discover packages.
+See the
 [timing baseline](../docs/evals/compile-speed.md#stage0-timing-baseline).
 
 ## Rules

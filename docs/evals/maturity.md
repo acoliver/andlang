@@ -5,7 +5,8 @@ Programs that show the language can express real work. Each lives in
 expected stdout, stderr and exit code, as in the conformance suite), an
 optional `expected.out`, and, where marked
 **bench**, equivalent C and Rust implementations used by the performance
-suite.
+suite. Package programs instead put their headers in `src/main.and` and are
+run by passing the package directory to `andlang run`.
 
 ✓ marks programs that pass today.
 
@@ -45,7 +46,7 @@ suite.
 | `brainfuck` | v0.08 | interpreter loop | yes |
 | `json_parse` | v0.08 | parsing a file, Result errors | yes |
 | `call_c` | v0.08 | extern "C", callbacks | |
-| `multi_module` | v0.08 | packages, modules, visibility | |
+| `multi_module` ✓ | v0.08 | three modules, package visibility, aliased path dependency | |
 | `lox_interpreter` | v0.09 | a full tree-walking interpreter | yes |
 | `andlang_lexer` | v0.09 | the compiler's lexer in Andlang | yes |
 | `andlang_compiler` | v0.1 | the compiler itself | yes (self-build time) |

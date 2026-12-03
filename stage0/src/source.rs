@@ -1,5 +1,24 @@
 //! Source files and byte spans.
 
+/// Compilation-local package identity. User packages are numbered by canonical
+/// directory, not by manifest name or import alias.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackageId {
+    User(usize),
+    Std,
+}
+
+impl PackageId {
+    pub const ROOT: Self = Self::User(0);
+}
+
+/// A dotted module name is unique only within its declaring package.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ModuleId {
+    pub package: PackageId,
+    pub name: String,
+}
+
 /// Index into a compilation's source table. Zero is the entry source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SourceId(pub usize);
@@ -31,6 +50,8 @@ pub struct SourceFile {
     /// Path as shown in diagnostics (as given on the command line).
     pub display_path: String,
     pub text: String,
+    /// Relocatable name for generated runtime frames when diagnostics use a physical path.
+    pub(crate) runtime_path: Option<String>,
     line_starts: Vec<usize>,
 }
 
@@ -42,7 +63,7 @@ impl SourceFile {
                 line_starts.push(i + 1);
             }
         }
-        SourceFile { display_path: display_path.into(), text, line_starts }
+        SourceFile { display_path: display_path.into(), text, line_starts, runtime_path: None }
     }
 
     /// 1-based line and column (column counts Unicode scalar values).
@@ -66,7 +87,7 @@ impl SourceFile {
 }
 
 /// Retains independent source buffers for span lookup after parsing.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SourceMap(Vec<SourceFile>);
 
 impl SourceMap {

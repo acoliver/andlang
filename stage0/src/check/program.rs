@@ -4,7 +4,7 @@ use super::*;
 
 /// One user module, with its original AST and file-local import bindings.
 pub(crate) struct ModuleInput<'a> {
-    pub name: &'a str,
+    pub id: &'a ModuleId,
     pub source: SourceId,
     pub file: &'a ast::File,
     pub bindings: Option<&'a crate::resolve::ModuleBindings<'a>>,
@@ -61,7 +61,7 @@ pub(crate) fn check(
     match main {
         Some(main) if !g.diags.has_errors() => {
             let diags = std::mem::take(&mut g.diags);
-            (Some(g.into_program(fns, main, [package, modules[0].name, file_name])), diags)
+            (Some(g.into_program(fns, main, [package, &modules[0].id.name, file_name])), diags)
         }
         _ => (None, g.diags),
     }
@@ -91,7 +91,7 @@ impl<'a> Globals<'a> {
             slice_methods: HashMap::new(),
             std_view: modules.len(),
             source_views,
-            module_names: modules.iter().map(|m| m.name).collect(),
+            module_ids: modules.iter().map(|m| m.id).collect(),
             struct_ids: HashMap::new(),
             list_tpl: None,
             views: vec![HashMap::new(); modules.len() + 1],
@@ -483,7 +483,6 @@ impl<'a> Globals<'a> {
 
     /// Checks function `i` (a declared function or an instance) into IR.
     fn check_fn(&mut self, i: usize) -> ir::Function {
-        let in_std = self.is_std(self.fns[i].decl.name.span);
         self.view_for(self.fns[i].decl.name.span);
         let FnInfo { decl: f, owner, ref generics, ref inst, .. } = self.fns[i];
         let kind = if f.extern_c { ir::FnKind::Extern } else { self.fns[i].kind() };
@@ -493,7 +492,7 @@ impl<'a> Globals<'a> {
         let borrows_first = matches!(self.fn_lang(template), Some(Lang::OptionExpect | Lang::ResultExpect));
         // A trait method without a default body has nothing to check.
         if self.fns[i].trait_.is_some() && f.body.is_none() {
-            return template_stub(f, self.module_name().into());
+            return template_stub(f, self.module_id());
         }
         if std::env::var("ANDLANG_TRACE").is_ok() {
             eprintln!("checking {} {:?} {:?}", f.name.name, owner, tys);
@@ -517,14 +516,13 @@ impl<'a> Globals<'a> {
         let mut func = ir::Function {
             kind,
             name,
-            module: c.g.module_name().into(),
+            module: c.g.module_id(),
             source: f.name.span.source,
             params: param_ids,
             ret,
             locals: Vec::new(),
             body,
             loops: 0,
-            std: in_std,
             borrows_first,
         };
         c.finish(&mut func);
@@ -692,7 +690,7 @@ impl FnChecker<'_, '_> {
 }
 
 /// A trait method without a default body: it has nothing to check.
-fn template_stub(f: &ast::FnDecl, module: String) -> ir::Function {
+fn template_stub(f: &ast::FnDecl, module: ModuleId) -> ir::Function {
     ir::Function {
         kind: ir::FnKind::Template,
         name: f.name.name.clone(),
@@ -703,7 +701,6 @@ fn template_stub(f: &ast::FnDecl, module: String) -> ir::Function {
         locals: Vec::new(),
         body: ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit },
         loops: 0,
-        std: false,
         borrows_first: false,
     }
 }

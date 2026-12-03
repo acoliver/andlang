@@ -1,6 +1,7 @@
 //! Filesystem contracts for the manifest-only package dependency graph.
 
-use stage0::package::{DependencyError, DependencyGraph, ModuleGraph, PackageSources};
+use stage0::package::{DependencyError, DependencyGraph, ModuleGraph};
+use stage0::source::{ModuleId, PackageId};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -200,9 +201,10 @@ fn a_same_package_module_cycle_is_legal() {
     let packages = DependencyGraph::load(f.0.join("app")).unwrap();
     assert_eq!(packages.dependency_order(), [packages.root()]);
 
-    let modules = ModuleGraph::load(PackageSources::new(packages.root()).unwrap(), "main").unwrap();
+    let modules = ModuleGraph::load_with_dependencies(&packages, "main").unwrap();
     assert!(!modules.has_errors());
-    assert_eq!(modules.get("main").unwrap().1.imports[0].target, "peer");
-    assert_eq!(modules.get("peer").unwrap().1.imports[0].target, "main");
+    let peer = ModuleId { package: PackageId::ROOT, name: "peer".into() };
+    assert_eq!(modules.get(modules.entry()).unwrap().1.imports[0].target, peer);
+    assert_eq!(&modules.get(&peer).unwrap().1.imports[0].target, modules.entry());
     assert!(modules.bind_imports().unwrap().diagnostics().values().all(|d| !d.has_errors()));
 }

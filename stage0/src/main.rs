@@ -2,7 +2,7 @@
 
 use stage0::diag::{self, Format};
 use stage0::driver::{self, CompileMode, LoadError, Profile, Timings};
-use stage0::package::{DependencyError, DependencyGraph, ModuleGraph, PackageKind, PackageSources};
+use stage0::package::{DependencyError, DependencyGraph, ModuleGraph, PackageKind};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -147,15 +147,11 @@ fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> 
         Err(error) => return report_dependency_error(opts, &error),
     };
     let manifest = &dependencies.get(dependencies.root()).expect("loaded root").manifest;
-    if !manifest.dependencies.is_empty() {
-        return opts.driver_error("E0200", "path dependency compilation is not yet supported", &opts.file);
-    }
     if manifest.package.kind.as_ref().is_some_and(|kinds| !kinds.contains(&PackageKind::Binary)) {
         return opts.driver_error("E0200", "only executable packages are currently supported", &opts.file);
     }
-    let graph = timings.measure("load-package", || {
-        PackageSources::new(root).and_then(|sources| ModuleGraph::load(sources, "main"))
-    });
+    let graph =
+        timings.measure("load-package", || ModuleGraph::load_with_dependencies(&dependencies, "main"));
     let graph = match graph {
         Ok(graph) => graph,
         Err(e) => return opts.driver_error("E0003", &e.to_string(), &opts.file),

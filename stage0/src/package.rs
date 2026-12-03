@@ -49,6 +49,11 @@ impl PackageSources {
         }
     }
 
+    /// Transfer a source to a graph, preserving a preloaded buffer if present.
+    fn take(&mut self, module: &str) -> Result<SourceFile, LoadError> {
+        self.loaded.remove(module).map_or_else(|| read_source(&self.root, module), Ok)
+    }
+
     /// Look up an already loaded source, without I/O.
     pub fn get(&self, module: &str) -> Option<&SourceFile> {
         self.loaded.get(module)

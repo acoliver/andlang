@@ -1,0 +1,1 @@
+pub fn to_celsius(f: i32) -> i32 { (f - 32) * 5 / 9 }

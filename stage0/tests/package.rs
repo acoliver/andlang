@@ -1,8 +1,9 @@
-//! Filesystem contracts for same-package module loading and graph construction.
+//! Filesystem and CLI contracts for package module loading, binding and execution.
 
 use stage0::diag::Format;
 use stage0::driver::{self, CompileMode, CompiledPackage, Timings};
-use stage0::package::{LoadError, ModuleGraph, PackageSources};
+use stage0::package::{DependencyGraph, LoadError, ModuleGraph, PackageSources};
+use stage0::source::{ModuleId, PackageId};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -59,6 +60,10 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+fn root_module(name: &str) -> ModuleId {
+    ModuleId { package: PackageId::ROOT, name: name.into() }
 }
 
 fn error<T>(result: Result<T, LoadError>) -> LoadError {
@@ -224,20 +229,21 @@ fn graph_keeps_reachable_files_separate_with_original_spans() {
     let mut sources = fixture.sources();
     sources.load("unused").unwrap();
     sources.load("json.match").unwrap();
+    fixture.write("src/json/match.and", [0xff]); // the preloaded buffer still belongs to this graph
 
     let graph = ModuleGraph::load(sources, "main").unwrap();
-    assert_eq!(graph.entry(), "main");
+    assert_eq!(graph.entry(), &root_module("main"));
     assert!(!graph.has_errors());
-    let names: Vec<_> = graph.iter().map(|(name, _, _)| name).collect();
+    let names: Vec<_> = graph.iter().map(|(id, _, _)| id.name.as_str()).collect();
     assert_eq!(names, ["json.match", "main", "shared"]);
-    assert!(graph.get("unused").is_none());
+    assert!(graph.get(&root_module("unused")).is_none());
 
-    let (source, main) = graph.get("main").unwrap();
+    let (source, main) = graph.get(&root_module("main")).unwrap();
     assert_eq!(source.display_path, "src/main.and");
     assert_eq!(source.text, entry);
     let file = main.file.as_ref().unwrap();
     let [edge] = main.imports.as_slice() else { panic!("expected one import edge") };
-    assert_eq!(edge.target, "json.match");
+    assert_eq!(edge.target, root_module("json.match"));
     let decl = &file.imports[edge.declaration];
     assert_eq!(&entry[decl.span.start..decl.span.end], "import self.json.r#match.{read as load}");
     let alias = decl.items[0].alias.as_ref().unwrap();
@@ -246,7 +252,7 @@ fn graph_keeps_reachable_files_separate_with_original_spans() {
     let (source, nested) = graph.get(&edge.target).unwrap();
     assert_eq!(source.display_path, "src/json/match.and");
     assert_eq!(nested.file.as_ref().unwrap().items.len(), 2);
-    assert_eq!(nested.imports[0].target, "shared");
+    assert_eq!(nested.imports[0].target, root_module("shared"));
 }
 
 #[test]
@@ -262,8 +268,14 @@ fn graph_preserves_back_edges_and_shared_targets() {
     for (name, expected) in
         [("lib", &["right", "left", "lib"][..]), ("left", &["right"]), ("right", &["lib", "left"])]
     {
-        let targets: Vec<_> =
-            graph.get(name).unwrap().1.imports.iter().map(|edge| edge.target.as_str()).collect();
+        let targets: Vec<_> = graph
+            .get(&root_module(name))
+            .unwrap()
+            .1
+            .imports
+            .iter()
+            .map(|edge| edge.target.name.as_str())
+            .collect();
         assert_eq!(targets, expected);
     }
 }
@@ -277,7 +289,7 @@ fn graph_reports_missing_imports_in_worklist_order_at_each_site() {
 
     let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
     assert!(graph.has_errors());
-    assert!(graph.get("missing").is_none());
+    assert!(graph.get(&root_module("missing")).is_none());
     let diagnostics: Vec<_> = graph.diagnostics().collect();
     assert_eq!(diagnostics.len(), 2);
     for ((source, diagnostic), path) in diagnostics.into_iter().zip(["src/zed.and", "src/aaa.and"]) {
@@ -298,10 +310,10 @@ fn graph_keeps_parser_errors_in_the_imported_file() {
 
     let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
     assert!(graph.has_errors());
-    let (_, broken) = graph.get("broken").unwrap();
+    let (_, broken) = graph.get(&root_module("broken")).unwrap();
     assert_eq!(broken.file.as_ref().unwrap().items.len(), 1);
     assert!(broken.imports.is_empty());
-    assert!(graph.get("unused").is_none());
+    assert!(graph.get(&root_module("unused")).is_none());
     assert_eq!(graph.diagnostics().count(), 1);
     assert!(graph.render_diagnostics(Format::Short).starts_with("src/broken.and:2:13: error[E0203]:"));
 }
@@ -315,8 +327,8 @@ fn graph_distinguishes_unreadable_targets_from_lexically_invalid_sources() {
 
     let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
     assert!(graph.has_errors());
-    assert!(graph.get("bad_utf8").is_none());
-    assert!(graph.get("bad_comment").unwrap().1.file.is_none());
+    assert!(graph.get(&root_module("bad_utf8")).is_none());
+    assert!(graph.get(&root_module("bad_comment")).unwrap().1.file.is_none());
     let diagnostics: Vec<_> = graph
         .diagnostics()
         .map(|(source, d)| (source.display_path.as_str(), d.code, &source.text[d.span.start..d.span.end]))
@@ -373,7 +385,7 @@ fn graph_reports_restricted_paths_at_the_import_site() {
 
     let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
     assert!(graph.has_errors());
-    assert!(graph.get("linked").is_none());
+    assert!(graph.get(&root_module("linked")).is_none());
     let diagnostics: Vec<_> = graph.diagnostics().collect();
     let [(source, diagnostic)] = diagnostics.as_slice() else { panic!("expected one path error") };
     assert_eq!(source.display_path, "src/main.and");
@@ -389,19 +401,35 @@ fn bind_helper_imports_from_disk_at_their_original_declarations() {
     let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
     let bindings = graph.bind_imports().unwrap();
     assert!(bindings.diagnostics().is_empty());
-    let found = bindings.module("main").unwrap().get("lookup").unwrap();
-    let (_, helper) = graph.get("helpers").unwrap();
+    let found = bindings.module(graph.entry()).unwrap().get("lookup").unwrap();
+    let (_, helper) = graph.get(&root_module("helpers")).unwrap();
     assert!(std::ptr::eq(found.item, &helper.file.as_ref().unwrap().items[0]));
 
     fixture.write("src/helpers.and", "fn answer() -> i32 { 42 }");
     let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
     let bindings = graph.bind_imports().unwrap();
-    let errors = &bindings.diagnostics()["main"].items;
+    let errors = &bindings.diagnostics()[graph.entry()].items;
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, "E0306");
-    let (src, _) = graph.get("main").unwrap();
+    let (src, _) = graph.get(&root_module("main")).unwrap();
     assert_eq!(&src.text[errors[0].span.start..errors[0].span.end], "answer");
-    assert!(bindings.module("main").unwrap().get("lookup").is_none());
+    assert!(bindings.module(graph.entry()).unwrap().get("lookup").is_none());
+}
+
+#[test]
+fn import_name_conflicts_point_to_the_selection() {
+    let f = Fixture::new();
+    f.write("src/main.and", "import self.helpers.{lookup, answer as local}\nfn local() {}\n");
+    f.write("src/helpers.and", "pub fn lookup() {}\npub fn answer() {}\n");
+    let graph = ModuleGraph::load(f.sources(), "main").unwrap();
+    let bindings = graph.bind_imports().unwrap();
+    let [diagnostic] = bindings.diagnostics()[graph.entry()].items.as_slice() else {
+        panic!("expected one conflict");
+    };
+    assert_eq!(diagnostic.code, "E0303");
+    let (source, module) = graph.get(graph.entry()).unwrap();
+    assert_eq!(diagnostic.span, module.file.as_ref().unwrap().imports[0].items[1].span);
+    assert_eq!(&source.text[diagnostic.span.start..diagnostic.span.end], "answer as local");
 }
 
 #[test]
@@ -431,9 +459,9 @@ fn imported_aliases_share_a_typed_target_and_helpers_keep_their_own_scope() {
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0], calls[1]);
     let answer = &program.fns[calls[0]];
-    assert_eq!((&*answer.module, &*answer.name), ("math", "answer"));
+    assert_eq!((answer.module.name.as_str(), &*answer.name), ("math", "answer"));
     let value = &program.fns[call_target(answer.body.tail.as_deref().unwrap())];
-    assert_eq!((&*value.module, &*value.name), ("math", "value"));
+    assert_eq!((value.module.name.as_str(), &*value.name), ("math", "value"));
 }
 
 #[test]
@@ -612,4 +640,172 @@ fn cli_detects_dependency_cycle_before_compilation() {
     assert!(stderr.contains("\"code\":\"E0304\""), "{stderr}");
     assert!(stderr.contains("cyclic package dependency"));
     assert!(result.stdout.is_empty());
+}
+
+fn manifest(name: &str, dependencies: &str) -> String {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2027\"\n{dependencies}")
+}
+
+fn cli_run(fixture: &Fixture) -> std::process::Output {
+    cli_command(fixture, "run")
+}
+
+fn cli_command(fixture: &Fixture, command: &str) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .arg(command)
+        .arg(fixture.0.join("app"))
+        .arg("--error-format=short")
+        .env("ANDLANG_CACHE_DIR", fixture.0.join("cache"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn cli_runs_path_dependencies_with_colliding_module_and_package_names() {
+    let f = Fixture::new();
+    f.write("app/andlang.toml", manifest("same", "[dependencies]\nleft = { path = \"../left\" }\nagain = { path = \"../left\" }\nright = { path = \"../right\" }\n"));
+    for (directory, n) in [("left", 41), ("right", 42)] {
+        f.write(&format!("{directory}/andlang.toml"), manifest("same", "kind = [\"lib\"]\n"));
+        f.write(
+            &format!("{directory}/src/lib.and"),
+            "import self.hidden.{number}\npub fn answer() -> i32 { number() }\n",
+        );
+        f.write(&format!("{directory}/src/hidden.and"), format!("pkg fn number() -> i32 {{ {n} }}\n"));
+        f.write(&format!("{directory}/src/unused.and"), [0xff]);
+    }
+    f.write("app/src/lib.and", "pkg fn answer() -> i32 { 40 }\n");
+    f.write(
+        "app/src/main.and",
+        concat!(
+            "import self.lib.{answer as local}\n",
+            "import left.lib.{answer as first}\n",
+            "import again.{answer as same_first}\n",
+            "import right.lib.{answer as second}\n",
+            "fn main() { println(\"{local()} {first()} {same_first()} {second()}\"); }\n",
+        ),
+    );
+    let result = cli_run(&f);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(result.stdout, b"40 41 41 42\n");
+}
+
+#[test]
+fn cli_path_import_rejects_pkg_and_private_at_the_selection() {
+    let f = Fixture::new();
+    f.write("app/andlang.toml", manifest("app", "[dependencies]\nhelper = { path = \"../helper\" }\n"));
+    f.write("app/src/main.and", "import helper.lib.{package_only, hidden}\nfn main() {}\n");
+    f.write("helper/andlang.toml", manifest("helper", ""));
+    f.write("helper/src/lib.and", "pkg fn package_only() {}\nfn hidden() {}\n");
+    let result = cli_run(&f);
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(!result.status.success(), "{stderr}");
+    assert!(stderr.contains("src/main.and:1:20: error[E0306]"), "{stderr}");
+    assert!(stderr.contains("src/main.and:1:34: error[E0306]"), "{stderr}");
+    assert!(result.stdout.is_empty());
+}
+
+#[test]
+fn cli_path_import_aliases_are_local_to_the_declaring_manifest() {
+    let f = Fixture::new();
+    f.write("app/andlang.toml", manifest("app", "[dependencies]\nhelper = { path = \"../helper\" }\n"));
+    f.write(
+        "helper/andlang.toml",
+        manifest("helper", "[dependencies]\nleaf_alias = { path = \"../leaf\" }\n"),
+    );
+    f.write("leaf/andlang.toml", manifest("leaf", ""));
+    f.write("helper/src/lib.and", "import leaf_alias.lib.{number}\npub fn answer() -> i32 { number() }\n");
+    f.write("leaf/src/lib.and", "pub fn number() -> i32 { 42 }\n");
+    let program = "import helper.lib.{answer}\nfn main() { println(\"{answer()}\"); }\n";
+    f.write("app/src/main.and", program);
+    let result = cli_run(&f);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(result.stdout, b"42\n");
+    for root in ["leaf_alias", "leaf"] {
+        f.write("app/src/main.and", format!("import {root}.lib.{{number}}\n{program}"));
+        let result = cli_run(&f);
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(!result.status.success(), "{stderr}");
+        assert!(stderr.contains("src/main.and:1:8: error[E0305]"), "{stderr}");
+        assert!(stderr.contains(root), "{stderr}");
+    }
+    f.write("app/src/main.and", format!("import helper.lib.{{number}}\n{program}"));
+    let result = cli_run(&f);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("src/main.and:1:20: error[E0305]"));
+}
+
+#[test]
+fn cli_preserves_dependency_paths_in_diagnostics_and_panics() {
+    let f = Fixture::new();
+    f.write("app/andlang.toml", manifest("app", "[dependencies]\nhelper = { path = \"../helper\" }\n"));
+    f.write("helper/andlang.toml", manifest("helper", ""));
+    f.write("app/src/main.and", "import helper.nested.math.{fail}\nfn main() { fail(); }\n");
+    let module = "helper/src/nested/math.and";
+    f.write(module, "// original line 1\npub fn fail() { missing(); }\n");
+    let result = cli_run(&f);
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(!result.status.success(), "{stderr}");
+    let physical = f.0.join(module).canonicalize().unwrap();
+    assert!(stderr.contains(&format!("{}:2:17: error[E0305]", physical.display())), "{stderr}");
+    f.write(module, "// original line 1\npub fn fail() { panic(\"dependency panic\"); }\n");
+    let result = cli_run(&f);
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(!result.status.success(), "{stderr}");
+    assert!(stderr.contains(&format!("/{module}:2:")), "{stderr}");
+    assert!(stderr.contains("dependency panic"), "{stderr}");
+
+    let result = cli_command(&f, "emit-c");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let c = String::from_utf8(result.stdout).unwrap();
+    assert!(c.contains(&format!("/{module}")));
+    assert!(!c.contains(f.0.canonicalize().unwrap().to_str().unwrap()));
+}
+
+#[test]
+fn dependency_aliases_share_one_declaration_and_typed_target() {
+    use stage0::ir::{ExprKind, Stmt};
+
+    let f = Fixture::new();
+    f.write(
+        "app/andlang.toml",
+        manifest(
+            "app",
+            "[dependencies]\na = { path = \"../helper\" }\nb = { path = \"../helper/../helper\" }\n",
+        ),
+    );
+    f.write("helper/andlang.toml", manifest("helper", ""));
+    f.write("helper/src/lib.and", "pub fn answer() {}\n");
+    f.write(
+        "app/src/main.and",
+        "import a.lib.{answer as first}\nimport b.lib.{answer as second}\nfn main() { first(); second(); }\n",
+    );
+    let dependencies = DependencyGraph::load(f.0.join("app")).unwrap();
+    let graph = ModuleGraph::load_with_dependencies(&dependencies, "main").unwrap();
+    assert_eq!(graph.iter().count(), 2);
+    let bindings = graph.bind_imports().unwrap();
+    let imports = bindings.module(graph.entry()).unwrap().imports();
+    let first = imports["first"];
+    let second = imports["second"];
+    assert_ne!(first.module.package, PackageId::ROOT);
+    assert_eq!(first.module, second.module);
+    let (source, module) = graph.get(first.module).unwrap();
+    assert!(std::ptr::eq(first.item, second.item));
+    assert!(std::ptr::eq(first.item, &module.file.as_ref().unwrap().items[0]));
+    assert_eq!(first.item.span.source, module.source);
+
+    let checked = driver::compile_package(&graph, "app", CompileMode::Check, &mut Timings::default());
+    assert!(!checked.diags.has_errors(), "{}", checked.render_diagnostics(Format::Short));
+    let program = checked.program.unwrap();
+    let [Stmt::Expr(a), Stmt::Expr(b)] = program.fns[program.main].body.stmts.as_slice() else {
+        panic!("expected two call statements");
+    };
+    let (ExprKind::Call(a, _), ExprKind::Call(b, _)) = (&a.kind, &b.kind) else {
+        panic!("expected two resolved calls");
+    };
+    assert_eq!(a, b);
+    let target = &program.fns[*a];
+    assert_eq!(&target.module, first.module);
+    assert_eq!(target.name, "answer");
+    assert_eq!(target.source, module.source);
+    assert_eq!(checked.sources.get(target.source).display_path, source.display_path);
 }

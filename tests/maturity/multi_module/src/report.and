@@ -1,0 +1,5 @@
+import units.lib.{to_celsius as convert}
+
+pkg fn show(f: i32) {
+    println("{f} F = {convert(f)} C")
+}

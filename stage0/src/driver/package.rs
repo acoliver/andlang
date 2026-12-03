@@ -18,8 +18,8 @@ impl CompiledPackage {
 }
 
 /// Check an executable package graph, optionally emitting one C translation
-/// unit. The caller selects the entry and package name; no manifest or
-/// dependency packages are read. Syntax-only mode reports graph diagnostics
+/// unit. The graph includes any reachable dependency modules; this phase
+/// performs no module or manifest I/O. Syntax-only mode reports graph diagnostics
 /// without binding imports or checking bodies.
 pub fn compile_package(
     graph: &ModuleGraph,
@@ -27,13 +27,7 @@ pub fn compile_package(
     mode: CompileMode,
     timings: &mut Timings,
 ) -> CompiledPackage {
-    let mut loaded: Vec<_> = graph.iter().collect();
-    loaded.sort_by_key(|(_, _, module)| module.source);
-    let mut sources = SourceMap::default();
-    for (_, source, module) in loaded {
-        let id = sources.add(source.clone());
-        assert_eq!(id, module.source);
-    }
+    let mut sources = graph.sources.clone();
     let mut diags = Diagnostics { items: graph.diagnostics().map(|(_, d)| d.clone()).collect() };
     let (program, c_source) = if mode != CompileMode::SyntaxOnly && !diags.has_errors() {
         let (program, checked) = check_graph(graph, package, &mut sources, timings);
@@ -61,15 +55,15 @@ fn check_graph(
     }
     let mut modules: Vec<_> = graph
         .iter()
-        .map(|(name, _, module)| check::ModuleInput {
-            name,
+        .map(|(id, _, module)| check::ModuleInput {
+            id,
             source: module.source,
             file: module.file.as_ref().expect("valid graph"),
-            bindings: bindings.module(name),
+            bindings: bindings.module(id),
         })
         .collect();
-    // Entry first, then dotted-name order, regardless of import discovery order.
-    modules.sort_by_key(|m| m.name != graph.entry());
+    // Entry first, then qualified module order, regardless of import discovery order.
+    modules.sort_by_key(|m| m.id != graph.entry());
     let file_name = sources.get(modules[0].source).display_path.clone();
     let (program, checked) = check_modules(&modules, sources, package, &file_name, timings);
     diags.extend(checked);

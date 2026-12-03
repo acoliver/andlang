@@ -875,8 +875,8 @@ pub enum FnKind {
 pub struct Function {
     pub kind: FnKind,
     pub name: String,
-    /// Declaring module, not the module or alias at a use site.
-    pub module: String,
+    /// Declaring package and module, never the module or alias at a use site.
+    pub module: crate::source::ModuleId,
     pub source: crate::source::SourceId,
     /// Parameters, in order; each is a local.
     pub params: Vec<LocalId>,
@@ -885,11 +885,15 @@ pub struct Function {
     pub body: Block,
     /// Number of loops (loop ids are `0..loops`).
     pub loops: usize,
-    /// Defined in the standard library: its panics report the location of
-    /// the user code that called into the library.
-    pub std: bool,
     /// Only the first argument can contribute to a returned borrow.
     pub borrows_first: bool,
+}
+
+impl Function {
+    /// Standard library panics report the user call site.
+    pub fn is_std(&self) -> bool {
+        self.module.package == crate::source::PackageId::Std
+    }
 }
 
 #[derive(Debug)]

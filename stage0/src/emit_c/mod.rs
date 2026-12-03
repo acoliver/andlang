@@ -17,8 +17,7 @@
 //! drop flag (`dN`), and parts of it that may be moved have their own flags,
 //! so destruction follows the moves made at run time.
 //!
-//! Output is deterministic: no timestamps, no absolute paths, and source
-//! order everywhere.
+//! Output is deterministic for the same inputs, including source paths.
 
 use crate::consteval::Value;
 use crate::flow::pat_binds;
@@ -27,6 +26,7 @@ use crate::ir::{
     FmtPart, FmtSpec, Function, IntTy, Intrinsic as In, IterSrc, LocalId, LocalKind, ParamMode, Pat, Place,
     Program, Proj, Root, Stmt, StrFn, Ty, UnOp,
 };
+use crate::source::PackageId;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -64,16 +64,18 @@ fn mangle(p: &Program, f: &Function) -> String {
         None => sanitize(name),
     };
     let prefix = prefix(p);
-    if f.std {
-        format!("{prefix}_0s_{local}")
-    } else if f.module == p.module {
-        format!("{prefix}_{local}")
-    } else {
-        // Segment lengths distinguish `a.b` from `a_b` and reserve the
-        // leading zero namespace from ordinary functions and methods.
-        let module = f.module.split('.').map(|s| format!("{}{}", s.len(), s)).collect::<Vec<_>>().join("_");
-        format!("{prefix}_0m_{}_{module}_{local}", module.len())
+    match f.module.package {
+        PackageId::Std => format!("{prefix}_0s_{local}"),
+        PackageId::ROOT if f.module.name == p.module => format!("{prefix}_{local}"),
+        PackageId::ROOT => format!("{prefix}_0m_{}_{local}", encode_module(&f.module.name)),
+        PackageId::User(id) => format!("{prefix}_0d_{id}_{}_{local}", encode_module(&f.module.name)),
     }
+}
+
+fn encode_module(name: &str) -> String {
+    // Segment lengths distinguish dotted names from names with underscores.
+    let module = name.split('.').map(|s| format!("{}{}", s.len(), s)).collect::<Vec<_>>().join("_");
+    format!("{}_{module}", module.len())
 }
 
 fn prefix(p: &Program) -> String {
