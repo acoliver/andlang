@@ -87,7 +87,7 @@ fn check_graph(
     modules.sort_by_key(|m| m.id != graph.entry());
     let file_name =
         file_name.map_or_else(|| sources.get(modules[0].source).display_path.clone(), str::to_owned);
-    let (program, checked) = check_modules(&modules, sources, package, &file_name, timings);
+    let (program, checked) = check_modules(&modules, sources, package, &file_name, graph.config(), timings);
     diags.extend(checked);
     (program, diags)
 }

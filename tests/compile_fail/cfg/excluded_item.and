@@ -1,0 +1,11 @@
+// spec: ct.cfg
+// since: v0.08
+// expect-error: E0305 at 10:15
+// no-other-diagnostics
+// An item whose `@cfg` predicate does not hold does not exist.
+@cfg(target_os = "nowhere")
+fn missing() -> i32 { 1 }
+
+fn main() {
+    println("{missing()}")
+}

@@ -14,6 +14,7 @@ mod std_fs;
 mod std_path;
 
 use stage0::ast::ImportKind;
+use stage0::cfg::Config;
 use stage0::diag::Format;
 use stage0::driver::{self, CompileMode, CompiledPackage, Timings};
 use stage0::package::{DependencyGraph, LoadError, ModuleGraph, PackageSources};
@@ -53,7 +54,7 @@ impl Fixture {
     }
 
     fn compile(&self, mode: CompileMode) -> CompiledPackage {
-        let graph = ModuleGraph::load(self.sources(), "main").unwrap();
+        let graph = ModuleGraph::load(self.sources(), "main", Config::host(true)).unwrap();
         driver::compile_package(&graph, "example", mode, &mut Timings::default())
     }
 
@@ -247,7 +248,7 @@ fn graph_keeps_reachable_files_separate_with_original_spans() {
     sources.load("json.match").unwrap();
     fixture.write("src/json/match.and", [0xff]); // the preloaded buffer still belongs to this graph
 
-    let graph = ModuleGraph::load(sources, "main").unwrap();
+    let graph = ModuleGraph::load(sources, "main", Config::host(true)).unwrap();
     assert_eq!(graph.entry(), &root_module("main"));
     assert!(!graph.has_errors());
     let names: Vec<_> = graph.iter().map(|(id, _, _)| id.name.as_str()).collect();
@@ -279,7 +280,7 @@ fn graph_preserves_back_edges_and_shared_targets() {
     fixture.write("src/left.and", "import self.right.{x}\n");
     fixture.write("src/right.and", "import self.lib.{x}\nimport self.left.{x}\n");
 
-    let graph = ModuleGraph::load(fixture.sources(), "lib").unwrap();
+    let graph = ModuleGraph::load(fixture.sources(), "lib", Config::host(true)).unwrap();
     assert_eq!(graph.iter().count(), 3);
     assert!(!graph.has_errors());
     for (name, expected) in
@@ -304,7 +305,7 @@ fn graph_reports_missing_imports_in_worklist_order_at_each_site() {
     fixture.write("src/zed.and", "import self.main.{x}\nimport self.missing.{x}\n");
     fixture.write("src/aaa.and", "import self.zed.{x}\nimport self.missing.{x}\n");
 
-    let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
+    let graph = ModuleGraph::load(fixture.sources(), "main", Config::host(true)).unwrap();
     assert!(graph.has_errors());
     assert!(graph.get(&root_module("missing")).is_none());
     let diagnostics: Vec<_> = graph.diagnostics().collect();
@@ -325,7 +326,7 @@ fn graph_keeps_parser_errors_in_the_imported_file() {
     fixture.write("src/broken.and", "import self.unused.{x}\nimport self.123.{x}\nfn okay() {}\n");
     fixture.write("src/unused.and", "");
 
-    let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
+    let graph = ModuleGraph::load(fixture.sources(), "main", Config::host(true)).unwrap();
     assert!(graph.has_errors());
     let (_, broken) = graph.get(&root_module("broken")).unwrap();
     assert_eq!(broken.file.as_ref().unwrap().items.len(), 1);
@@ -342,7 +343,7 @@ fn graph_distinguishes_unreadable_targets_from_lexically_invalid_sources() {
     fixture.write("src/bad_utf8.and", [0xff]);
     fixture.write("src/bad_comment.and", "\u{feff}/* unclosed\n");
 
-    let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
+    let graph = ModuleGraph::load(fixture.sources(), "main", Config::host(true)).unwrap();
     assert!(graph.has_errors());
     assert!(graph.get(&root_module("bad_utf8")).is_none());
     assert!(graph.get(&root_module("bad_comment")).unwrap().1.file.is_none());
@@ -355,7 +356,7 @@ fn graph_distinguishes_unreadable_targets_from_lexically_invalid_sources() {
         [("src/main.and", "E0101", "self.bad_utf8"), ("src/bad_comment.and", "E0103", "/*")]
     );
     assert!(matches!(
-        error(ModuleGraph::load(fixture.sources(), "bad_utf8")),
+        error(ModuleGraph::load(fixture.sources(), "bad_utf8", Config::host(true))),
         LoadError::NotUtf8 { offset: 0, .. }
     ));
 }
@@ -375,7 +376,7 @@ fn graph_rejects_invalid_and_external_paths_without_local_fallback() {
     fixture.write("src/io.and", "fn x() {}\n");
     fixture.write("src/std/io.and", "fn x() {}\n");
 
-    let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
+    let graph = ModuleGraph::load(fixture.sources(), "main", Config::host(true)).unwrap();
     assert_eq!(graph.iter().count(), 1);
     let actual: Vec<_> = graph
         .diagnostics()
@@ -400,7 +401,7 @@ fn graph_reports_restricted_paths_at_the_import_site() {
     fixture.write("outside.and", "fn x() {}\n");
     symlink("../outside.and", fixture.0.join("src/linked.and")).unwrap();
 
-    let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
+    let graph = ModuleGraph::load(fixture.sources(), "main", Config::host(true)).unwrap();
     assert!(graph.has_errors());
     assert!(graph.get(&root_module("linked")).is_none());
     let diagnostics: Vec<_> = graph.diagnostics().collect();
@@ -415,7 +416,7 @@ fn bind_helper_imports_from_disk_at_their_original_declarations() {
     let fixture = Fixture::new();
     fixture.write("src/main.and", "import self.helpers.{answer as lookup}\nfn main() { println(lookup()); }");
     fixture.write("src/helpers.and", "pub fn answer() -> i32 { 42 }");
-    let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
+    let graph = ModuleGraph::load(fixture.sources(), "main", Config::host(true)).unwrap();
     let bindings = graph.bind_imports().unwrap();
     assert!(bindings.diagnostics().is_empty());
     let Some(Binding::Item(found)) = bindings.module(graph.entry()).unwrap().get("lookup") else {
@@ -425,7 +426,7 @@ fn bind_helper_imports_from_disk_at_their_original_declarations() {
     assert!(std::ptr::eq(found.item, &helper.file.as_ref().unwrap().items[0]));
 
     fixture.write("src/helpers.and", "fn answer() -> i32 { 42 }");
-    let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
+    let graph = ModuleGraph::load(fixture.sources(), "main", Config::host(true)).unwrap();
     let bindings = graph.bind_imports().unwrap();
     let errors = &bindings.diagnostics()[graph.entry()].items;
     assert_eq!(errors.len(), 1);
@@ -440,7 +441,7 @@ fn import_name_conflicts_point_to_the_selection() {
     let f = Fixture::new();
     f.write("src/main.and", "import self.helpers.{lookup, answer as local}\nfn local() {}\n");
     f.write("src/helpers.and", "pub fn lookup() {}\npub fn answer() {}\n");
-    let graph = ModuleGraph::load(f.sources(), "main").unwrap();
+    let graph = ModuleGraph::load(f.sources(), "main", Config::host(true)).unwrap();
     let bindings = graph.bind_imports().unwrap();
     let [diagnostic] = bindings.diagnostics()[graph.entry()].items.as_slice() else {
         panic!("expected one conflict");
@@ -807,7 +808,7 @@ fn dependency_aliases_share_one_declaration_and_typed_target() {
         "import a.lib.{answer as first}\nimport b.lib as second\nfn main() { first(); second.answer(); }\n",
     );
     let dependencies = DependencyGraph::load(f.0.join("app")).unwrap();
-    let graph = ModuleGraph::load_with_dependencies(&dependencies, "main").unwrap();
+    let graph = ModuleGraph::load_with_dependencies(&dependencies, "main", Config::host(true)).unwrap();
     assert_eq!(graph.iter().count(), 2);
     let bindings = graph.bind_imports().unwrap();
     let imports = bindings.module(graph.entry()).unwrap().imports();

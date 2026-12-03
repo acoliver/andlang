@@ -111,7 +111,12 @@ impl Parser {
                 self.error("E0203", lang.span, "`@lang` does not apply to `extern` blocks");
                 return Err(());
             }
-            return self.extern_block(attrs.link.map(|(name, _)| name));
+            // `@cfg` on the block applies to each of its functions.
+            let mut fns = self.extern_block(attrs.link.map(|(name, _)| name))?;
+            for f in &mut fns {
+                f.cfg.clone_from(&attrs.cfg);
+            }
+            return Ok(fns);
         }
         if let Some((_, span)) = attrs.link {
             self.error("E0203", span, "`@link` applies only to `extern` blocks");
@@ -237,15 +242,22 @@ impl Parser {
             f.safe = safe;
             f.vis = vis;
             f.link = link.clone();
-            items.push(Item { vis, kind: ItemKind::Fn(f), span: start.to(self.prev_span()), lang: None });
+            items.push(Item {
+                vis,
+                kind: ItemKind::Fn(f),
+                span: start.to(self.prev_span()),
+                lang: None,
+                cfg: Vec::new(),
+            });
         }
         Ok(items)
     }
 
     fn item(&mut self, start: Span, attrs: Attrs) -> PResult<Item> {
-        let Attrs { derives, lang, link: _, export, repr_c, safety_doc_only } = attrs;
+        let Attrs { derives, lang, link: _, export, repr_c, safety_doc_only, cfg } = attrs;
         let mut item = self.item_inner(start)?;
         item.lang = lang;
+        item.cfg = cfg;
         if let Some(span) = repr_c {
             match &mut item.kind {
                 ItemKind::Struct(s) => s.repr_c = true,
@@ -296,6 +308,7 @@ impl Parser {
                 }
                 "lang" => attrs.lang = Some(self.lang_name(at)?),
                 "repr" => attrs.repr_c = Some(self.repr(at)?),
+                "cfg" => attrs.cfg.push(self.cfg_attr()?),
                 "safety_doc_only" => attrs.safety_doc_only = Some(self.lang_name(at)?),
                 "export" => {
                     let name = self.lang_name(at)?;
@@ -351,7 +364,7 @@ impl Parser {
         if let ItemKind::Fn(f) = &mut kind {
             f.vis = vis;
         }
-        Ok(Item { vis, kind, span: start.to(self.prev_span()), lang: None })
+        Ok(Item { vis, kind, span: start.to(self.prev_span()), lang: None, cfg: Vec::new() })
     }
 
     /// `pub`, `pkg` or nothing ([items.vis]).
@@ -477,91 +490,6 @@ impl Parser {
             outer_bounds,
             contracts,
         })
-    }
-
-    /// `requires`, `requires(safety)` and `ensures` clauses before a body
-    /// ([contract.syntax]). Each clause is one expression; a `{` after it
-    /// starts the body, not a struct literal.
-    fn contracts(&mut self) -> PResult<Vec<Contract>> {
-        let mut out = Vec::new();
-        loop {
-            let t = self.tok().clone();
-            let kind = if t.is_ident("requires") {
-                ContractKind::Requires
-            } else if t.is_ident("ensures") {
-                ContractKind::Ensures
-            } else {
-                return Ok(out);
-            };
-            self.bump();
-            // `requires (a || b)` is an ordinary clause.
-            let safety = kind == ContractKind::Requires
-                && self.tok().is_punct("(")
-                && self.nth(1).is_ident("safety")
-                && self.nth(2).is_punct(")");
-            let kind = if safety {
-                self.bump();
-                self.bump();
-                self.bump();
-                ContractKind::RequiresSafety
-            } else {
-                kind
-            };
-            let expr = self.with_no_struct(true, |p| p.expr_no_assign())?;
-            out.push(Contract { kind, span: t.span.to(expr.span), expr });
-        }
-    }
-
-    /// `invariant` clauses after a struct, each as the body of a hidden
-    /// `pure` method of the struct ([contract.syntax]).
-    fn invariants(&mut self) -> PResult<Vec<FnDecl>> {
-        let mut out = Vec::new();
-        while self.tok().is_ident("invariant") {
-            let kw = self.bump().span;
-            let expr = self.with_no_struct(true, |p| p.expr_no_assign())?;
-            let span = kw.to(expr.span);
-            let body = Block { span: expr.span, stmts: vec![Stmt::Expr { expr, semi: false }] };
-            out.push(FnDecl {
-                vis: Visibility::Private,
-                // Unnameable in source, and distinct in C.
-                name: Ident { name: format!("(invariant{})", out.len()), span },
-                generics: Vec::new(),
-                unsafe_: false,
-                pure_: true,
-                safety_doc_only: None,
-                extern_c: false,
-                link: None,
-                c_abi: false,
-                export: None,
-                safe: false,
-                params: Vec::new(),
-                ret: Some(TypeExpr::Path(vec![Ident { name: "bool".into(), span }], span)),
-                self_param: Some((ParamMode::Borrow, span)),
-                body: Some(body),
-                sig_span: span,
-                outer_bounds: Vec::new(),
-                contracts: Vec::new(),
-            });
-            self.end_of_statement()?;
-        }
-        Ok(out)
-    }
-
-    /// `pure fn ...` ([contract.pure]).
-    fn pure_fn(&mut self) -> PResult<FnDecl> {
-        self.bump(); // pure
-                     // `pure unsafe fn` parses, to be rejected as E1101 by the checker.
-        let unsafe_ = self.tok().is_kw(Kw::Unsafe);
-        if unsafe_ {
-            self.bump();
-        }
-        if !self.tok().is_kw(Kw::Fn) {
-            return self.unexpected("`fn` after `pure`");
-        }
-        let mut f = self.fn_decl()?;
-        f.pure_ = true;
-        f.unsafe_ = unsafe_;
-        Ok(f)
     }
 
     /// The parameters up to the closing `)`, which is not consumed.

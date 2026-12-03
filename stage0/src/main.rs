@@ -123,6 +123,14 @@ fn main() -> ExitCode {
     status
 }
 
+impl Options {
+    /// The `@cfg` facts: the host target, and `debug_assertions` unless
+    /// `--release` ([ct.cfg]).
+    fn cfg(&self) -> stage0::cfg::Config {
+        stage0::cfg::Config::host(!self.release)
+    }
+}
+
 fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
     let mode = match opts.command.as_str() {
         "check" if opts.syntax_only => CompileMode::SyntaxOnly,
@@ -143,7 +151,7 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         }
     };
 
-    let compiled = driver::compile_with_mode(&file, mode, timings);
+    let compiled = driver::compile_with_mode(&file, mode, opts.cfg(), timings);
     eprint!("{}", compiled.render_diagnostics(&file, opts.format));
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
@@ -161,8 +169,8 @@ fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> 
     if manifest.package.kind.as_ref().is_some_and(|kinds| !kinds.contains(&PackageKind::Binary)) {
         return opts.driver_error("E0200", "only executable packages are currently supported", &opts.file);
     }
-    let graph =
-        timings.measure("load-package", || ModuleGraph::load_with_dependencies(&dependencies, "main"));
+    let graph = timings
+        .measure("load-package", || ModuleGraph::load_with_dependencies(&dependencies, "main", opts.cfg()));
     let graph = match graph {
         Ok(graph) => graph,
         Err(e) => return opts.driver_error("E0003", &e.to_string(), &opts.file),

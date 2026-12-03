@@ -13,6 +13,8 @@ use crate::source::Span;
 
 /// Err means a diagnostic was already reported and the caller should
 /// recover by skipping.
+mod cfg;
+mod contracts;
 mod expr;
 mod items;
 mod pat;
@@ -40,6 +42,8 @@ struct Attrs {
     repr_c: Option<Span>,
     /// `@safety_doc_only("reason")`.
     safety_doc_only: Option<Ident>,
+    /// `@cfg(...)`, each of which must hold.
+    cfg: Vec<CfgPred>,
 }
 
 struct Parser {

@@ -1,0 +1,64 @@
+// spec: ct.cfg
+// since: v0.08
+// stdout: true unix debug\n1\nunix point 3\n
+// `@cfg` keeps an item only when its predicate holds, so alternatives may
+// share a name; excluded items are never checked (`only_in_tests` does not
+// type-check). It applies to functions, constants, structs, impl blocks and
+// `extern` blocks. Conformance builds are debug builds on Unix hosts.
+@cfg(target_os = "linux")
+fn os_name() -> str { "linux" }
+
+@cfg(target_os = "macos")
+fn os_name() -> str { "macos" }
+
+@cfg(not(any(target_os = "linux", target_os = "macos")))
+fn os_name() -> str { "other" }
+
+@cfg(target_family = "unix")
+const FAMILY: str = "unix"
+
+@cfg(not(target_family = "unix"))
+const FAMILY: str = "not unix"
+
+@cfg(debug_assertions)
+fn mode() -> str { "debug" }
+
+@cfg(not(debug_assertions))
+fn mode() -> str { "release" }
+
+@cfg(test)
+fn only_in_tests() -> i32 { this_does_not_type_check }
+
+@cfg(all(target_family = "unix", not(target_arch = "nonexistent")))
+struct Unix { fd: i32 }
+
+@cfg(any())
+struct Never { x: i32 }
+
+
+struct Point { x: i32 }
+
+@cfg(target_family = "unix")
+impl Point {
+    fn describe(self) -> str { "unix point" }
+}
+
+@cfg(not(target_family = "unix"))
+impl Point {
+    fn describe(self) -> str { "other point" }
+}
+
+@cfg(target_family = "unix")
+extern "C" {
+    fn abs(x: i32) -> i32
+}
+
+fn main() {
+    // Exactly one `os_name` is compiled; which one depends on the host.
+    const known = os_name() == "linux" || os_name() == "macos" || os_name() == "other"
+    println("{known} {FAMILY} {mode()}")
+    const u = Unix { fd: 1 }
+    println("{u.fd}")
+    const p = Point { x: -3 }
+    println("{p.describe()} {unsafe { abs(p.x) }}")
+}

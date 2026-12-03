@@ -4,6 +4,7 @@
 
 pub mod ast;
 pub mod borrow;
+pub mod cfg;
 pub mod check;
 pub mod consteval;
 pub mod derive;

@@ -1,5 +1,6 @@
 //! Filesystem contracts for the manifest-only package dependency graph.
 
+use stage0::cfg::Config;
 use stage0::package::{DependencyError, DependencyGraph, ModuleGraph};
 use stage0::source::{ModuleId, PackageId};
 use std::fs;
@@ -201,7 +202,7 @@ fn a_same_package_module_cycle_is_legal() {
     let packages = DependencyGraph::load(f.0.join("app")).unwrap();
     assert_eq!(packages.dependency_order(), [packages.root()]);
 
-    let modules = ModuleGraph::load_with_dependencies(&packages, "main").unwrap();
+    let modules = ModuleGraph::load_with_dependencies(&packages, "main", Config::host(true)).unwrap();
     assert!(!modules.has_errors());
     let peer = ModuleId { package: PackageId::ROOT, name: "peer".into() };
     assert_eq!(modules.get(modules.entry()).unwrap().1.imports[0].target, peer);

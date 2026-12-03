@@ -1,4 +1,5 @@
 use super::{cli_run, manifest, Fixture};
+use stage0::cfg::Config;
 use stage0::package::{DependencyGraph, ModuleGraph};
 use stage0::source::{ModuleId, PackageId};
 
@@ -62,7 +63,7 @@ fn std_path_module_graph_uses_reserved_std_package_identity() {
     f.write("spoof/src/path.and", "pub fn impostor() {}\n");
 
     let dependencies = DependencyGraph::load(f.0.join("app")).unwrap();
-    let graph = ModuleGraph::load_with_dependencies(&dependencies, "main").unwrap();
+    let graph = ModuleGraph::load_with_dependencies(&dependencies, "main", Config::host(true)).unwrap();
     let path = ModuleId { package: PackageId::Std, name: "path".into() };
     let (source, _) = graph.get(&path).expect("bundled standard module");
     assert_eq!(source.display_path, "std/path.and");

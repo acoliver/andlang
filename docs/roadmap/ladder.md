@@ -404,6 +404,15 @@ interfaces. In package mode, `import std.path` provides lexical `join`,
 `extension`, `file_stem`, and `parent`; `import std.fs` provides
 `read_to_string`, and `import std.io.{Error}` provides its error type, with
 `code()` and `Display`. `import std.env` provides `args` and `get` (D021).
+`@cfg(predicate)` on top-level items (functions, constants, types, impl
+and `extern` blocks) keeps an item only when the predicate holds; excluded
+items are removed after parsing, before imports are resolved, so
+alternatives may share a name. Predicates: `target_os`, `target_arch`,
+`target_family` (stage0 compiles for the host), `debug_assertions` (not
+with `--release`), `test` (false until `andlang test`), and `all`, `any`,
+`not`. Stage0 does not yet accept `@cfg` on fields, variants, statements or
+methods inside an impl block.
+
 Contracts: `requires`, `requires(safety)` and `ensures` clauses on
 functions with a body are type-checked as `bool` expressions and checked at
 run time. `result` and `old(expr)` work in `ensures` (E1105 elsewhere), and

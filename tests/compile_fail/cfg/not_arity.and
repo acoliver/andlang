@@ -1,0 +1,7 @@
+// spec: ct.cfg
+// since: v0.08
+// expect-error: E0203 at 5:6
+// no-other-diagnostics
+@cfg(not(test, debug_assertions))
+fn a() {}
+fn main() {}

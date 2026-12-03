@@ -1,6 +1,7 @@
 //! Driver: reading sources, running the compiler phases, invoking the C
 //! compiler, and the build cache.
 
+use crate::cfg::Config;
 use crate::diag::{Diagnostic, Diagnostics, Format};
 use crate::source::{ModuleId, PackageId, SourceFile, SourceId, SourceMap, Span};
 use crate::{ast, check, derive, emit_c, flow, ir, lexer, parser};
@@ -130,11 +131,17 @@ impl fmt::Display for Timings {
 /// Compiles to C. With `syntax_only`, stops after parsing instead.
 pub fn compile(file: &SourceFile, syntax_only: bool) -> Compiled {
     let mode = if syntax_only { CompileMode::SyntaxOnly } else { CompileMode::EmitC };
-    compile_with_mode(file, mode, &mut Timings::default())
+    compile_with_mode(file, mode, Config::host(true), &mut Timings::default())
 }
 
 /// Shares the front end across modes. Only `EmitC` runs the C emitter.
-pub fn compile_with_mode(file: &SourceFile, mode: CompileMode, timings: &mut Timings) -> Compiled {
+/// `config` decides which `@cfg` items are compiled ([ct.cfg]).
+pub fn compile_with_mode(
+    file: &SourceFile,
+    mode: CompileMode,
+    config: Config,
+    timings: &mut Timings,
+) -> Compiled {
     let mut sources = SourceMap::default();
     let source = sources.add(file.clone());
     let (tokens, mut diags) = timings.measure("lex", || lexer::lex(&file.text));
@@ -142,7 +149,8 @@ pub fn compile_with_mode(file: &SourceFile, mode: CompileMode, timings: &mut Tim
     if diags.has_errors() {
         return Compiled { c_source: None, link_libraries: Vec::new(), diags, sources };
     }
-    let (ast, pdiags) = timings.measure("parse", || parser::parse(tokens));
+    let (mut ast, pdiags) = timings.measure("parse", || parser::parse(tokens));
+    config.configure(&mut ast);
     diags.extend(pdiags);
     if mode == CompileMode::SyntaxOnly || diags.has_errors() {
         return Compiled { c_source: None, link_libraries: Vec::new(), diags, sources };
@@ -151,11 +159,11 @@ pub fn compile_with_mode(file: &SourceFile, mode: CompileMode, timings: &mut Tim
     let file_name =
         Path::new(&file.display_path).file_name().and_then(|s| s.to_str()).unwrap_or(&file.display_path);
     if !ast.imports.is_empty() {
-        return compile_standalone_graph(file, &name, file_name, mode, timings);
+        return compile_standalone_graph(file, &name, file_name, mode, config, timings);
     }
     let id = ModuleId { package: PackageId::ROOT, name: name.clone() };
     let modules = [check::ModuleInput { id: &id, source, file: &ast, bindings: None }];
-    let (program, cdiags) = check_modules(&modules, &mut sources, &name, file_name, timings);
+    let (program, cdiags) = check_modules(&modules, &mut sources, &name, file_name, config, timings);
     diags.extend(cdiags);
     let c_source = emit_if_requested(program.as_ref(), &sources, mode, timings);
     let link_libraries = program.map(|p| p.link_libraries).unwrap_or_default();
@@ -169,11 +177,12 @@ fn compile_standalone_graph(
     name: &str,
     file_name: &str,
     mode: CompileMode,
+    config: Config,
     timings: &mut Timings,
 ) -> Compiled {
     let sources = crate::package::PackageSources::standalone(name, file.clone());
     let graph = timings
-        .measure("load", || crate::package::ModuleGraph::load(sources, name))
+        .measure("load", || crate::package::ModuleGraph::load(sources, name, config))
         .expect("a preloaded standalone entry loads without I/O");
     let compiled = package::compile_graph(&graph, name, Some(file_name), mode, timings);
     let link_libraries = compiled.link_libraries().to_vec();
@@ -185,14 +194,21 @@ fn check_modules(
     sources: &mut SourceMap,
     package: &str,
     file_name: &str,
+    config: Config,
     timings: &mut Timings,
 ) -> (Option<ir::Program>, Diagnostics) {
     let (derived, generated, prelude) = timings.measure("expand", || {
         let entry = sources.get(modules[0].source);
         let (text, generated) = derive::generate(modules[0].file, &entry.text);
         let derived = (!generated.is_empty()).then(|| parse_internal(sources, file_name, text));
-        let prelude: Vec<_> =
-            STD_SOURCES.iter().map(|&(path, text)| parse_internal(sources, path, text.into())).collect();
+        let prelude: Vec<_> = STD_SOURCES
+            .iter()
+            .map(|&(path, text)| {
+                let (id, mut ast) = parse_internal(sources, path, text.into());
+                config.configure(&mut ast);
+                (id, ast)
+            })
+            .collect();
         (derived, generated, prelude)
     });
     let ast = derived.as_ref().map(|(id, ast)| (*id, ast));
@@ -428,7 +444,8 @@ mod tests {
     fn standalone_files_import_standard_modules_but_not_their_own() {
         let text = "import self.helpers.{answer}\nfn main() {}";
         let source = SourceFile::new("imports.and", text.into());
-        let compiled = compile_with_mode(&source, CompileMode::Check, &mut Timings::default());
+        let compiled =
+            compile_with_mode(&source, CompileMode::Check, Config::host(true), &mut Timings::default());
         assert!(compiled.c_source.is_none());
         assert_eq!(compiled.diags.items.len(), 1);
         let diagnostic = &compiled.diags.items[0];
@@ -439,7 +456,8 @@ mod tests {
 
         let text = "import std.path.{extension}\nfn main() { println(extension(\"a.b\").unwrap_or(\"\")) }";
         let source = SourceFile::new("std_import.and", text.into());
-        let compiled = compile_with_mode(&source, CompileMode::EmitC, &mut Timings::default());
+        let compiled =
+            compile_with_mode(&source, CompileMode::EmitC, Config::host(true), &mut Timings::default());
         assert!(compiled.diags.items.is_empty(), "{:?}", compiled.diags.items);
         assert!(compiled.c_source.is_some());
     }

@@ -52,6 +52,20 @@ pub struct Item {
     pub span: Span,
     /// `@lang("name")` ([attr.lang]).
     pub lang: Option<Ident>,
+    /// `@cfg(...)` predicates, all of which must hold ([ct.cfg]).
+    pub cfg: Vec<CfgPred>,
+}
+
+/// A `@cfg` predicate ([ct.cfg]).
+#[derive(Debug, Clone)]
+pub enum CfgPred {
+    /// `test` or `debug_assertions`.
+    Flag(Ident),
+    /// `target_os = "linux"` and the like.
+    Is(Ident, String),
+    All(Vec<CfgPred>),
+    Any(Vec<CfgPred>),
+    Not(Box<CfgPred>),
 }
 
 #[derive(Debug, Clone)]

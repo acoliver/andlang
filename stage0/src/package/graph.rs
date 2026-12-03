@@ -2,6 +2,7 @@
 
 use super::{DependencyGraph, LoadError, PackageSources};
 use crate::ast::{File, ImportDecl};
+use crate::cfg::Config;
 use crate::diag::{self, Diagnostic, Diagnostics, Format};
 use crate::source::{ModuleId, PackageId, SourceFile, SourceId, SourceMap};
 use crate::{lexer, parser};
@@ -15,6 +16,9 @@ pub struct ModuleGraph {
     pub(crate) sources: SourceMap,
     modules: BTreeMap<ModuleId, Module>,
     diagnostics: Diagnostics,
+    /// The configuration the files were loaded for; items it excludes are
+    /// already removed ([ct.cfg]).
+    config: Config,
 }
 
 pub struct Module {
@@ -35,17 +39,25 @@ pub struct ModuleImport {
 
 impl ModuleGraph {
     /// Load the entry and follow `self` imports, without a manifest.
-    pub fn load(sources: PackageSources, entry: &str) -> Result<Self, LoadError> {
-        Loader::new(sources, None).load(entry)
+    pub fn load(sources: PackageSources, entry: &str, config: Config) -> Result<Self, LoadError> {
+        Loader::new(sources, None, config).load(entry)
     }
 
     /// Load the entry and follow imports breadth-first, in source
     /// order. Only aliases from the importing package's own manifest are in
     /// scope. An unreadable entry returns a `LoadError`; other failures are
     /// attached to the source graph.
-    pub fn load_with_dependencies(dependencies: &DependencyGraph, entry: &str) -> Result<Self, LoadError> {
+    pub fn load_with_dependencies(
+        dependencies: &DependencyGraph,
+        entry: &str,
+        config: Config,
+    ) -> Result<Self, LoadError> {
         let sources = PackageSources::new(dependencies.root())?;
-        Loader::new(sources, Some(PackageScope::new(dependencies))).load(entry)
+        Loader::new(sources, Some(PackageScope::new(dependencies)), config).load(entry)
+    }
+
+    pub fn config(&self) -> Config {
+        self.config
     }
 
     pub fn entry(&self) -> &ModuleId {
@@ -108,11 +120,12 @@ struct Loader<'a> {
     root_sources: PackageSources,
     scheduled: BTreeMap<ModuleId, SourceId>,
     pending: VecDeque<ModuleId>,
+    config: Config,
 }
 
 impl<'a> Loader<'a> {
-    fn new(sources: PackageSources, scope: Option<PackageScope<'a>>) -> Self {
-        Self { scope, root_sources: sources, scheduled: BTreeMap::new(), pending: VecDeque::new() }
+    fn new(sources: PackageSources, scope: Option<PackageScope<'a>>, config: Config) -> Self {
+        Self { scope, root_sources: sources, scheduled: BTreeMap::new(), pending: VecDeque::new(), config }
     }
 
     fn load(mut self, entry: &str) -> Result<ModuleGraph, LoadError> {
@@ -122,11 +135,15 @@ impl<'a> Loader<'a> {
             sources: SourceMap::default(),
             modules: BTreeMap::new(),
             diagnostics: Diagnostics::default(),
+            config: self.config,
         };
         self.schedule(entry, &mut graph.sources)?;
         while let Some(id) = self.pending.pop_front() {
             let source = self.scheduled[&id];
-            let (file, diags) = parse_source(graph.sources.get(source), source);
+            let (mut file, diags) = parse_source(graph.sources.get(source), source);
+            if let Some(file) = &mut file {
+                self.config.configure(file);
+            }
             let syntax_ok = !diags.has_errors();
             graph.diagnostics.extend(diags);
             let imports = match &file {
