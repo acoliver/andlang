@@ -1,0 +1,49 @@
+// spec: contract.meaning, contract.syntax, contract.check
+// since: v0.08
+// exit: 101
+// stdout: 10 18 8\n
+// stderr: panic: invariant failed: lo <= hi\n  in Range.set_hi, on exit, at invariant_on_exit.and:9:5\n
+// A `pub` method checks the invariant of its result (a constructor) and of
+// `mut self` on exit; a private helper may break it temporarily.
+struct Range { lo: i64, hi: i64 }
+    invariant lo <= hi
+
+impl Range {
+    pub fn new(lo: i64, hi: i64) -> Range {
+        Range { lo, hi }
+    }
+
+    pub fn len(self) -> i64 { hi_minus_lo(self) }
+
+    pub fn set_hi(mut self, hi: i64) {
+        self.hi = hi
+    }
+
+    pub fn widen(mut self, by: i64) {
+        self.lo -= by
+        self.hi += by
+    }
+
+    // Private: may break the invariant temporarily.
+    fn shift_lo(mut self, to: i64) {
+        self.lo = to
+    }
+
+    pub fn move_to(mut self, lo: i64) {
+        const width = self.hi - self.lo
+        self.shift_lo(lo + width + 1)
+        self.hi = lo + width
+        self.lo = lo
+    }
+}
+
+pure fn hi_minus_lo(r: Range) -> i64 { r.hi - r.lo }
+
+fn main() {
+    var r = Range.new(1, 5)
+    r.widen(2)
+    r.move_to(10)
+    println("{r.lo} {r.hi} {r.len()}")
+    r.set_hi(0)
+    println("unreachable")
+}

@@ -482,6 +482,7 @@ impl<'a> Globals<'a> {
             methods: HashMap::new(),
             defaults: Vec::new(),
             drop_fn: None,
+            invariants: Vec::new(),
             params: Vec::new(),
             generic: Some((tpl, args.clone())),
             state: 2,

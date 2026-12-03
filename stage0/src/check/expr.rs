@@ -236,6 +236,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     pub(super) fn name(&mut self, id: &ast::Ident, loc: Loc) -> ir::Expr {
+        if let Some(field) = self.invariant_field(id) {
+            return field;
+        }
         if let Some(local) = self.lookup(&id.name) {
             let ty = self.locals[local].ty;
             return ir::Expr { kind: ir::ExprKind::Local(local), ty, loc };

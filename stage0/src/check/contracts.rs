@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::ast::{Contract, ContractKind};
-use crate::ir::{ContractFailure, ContractLevel};
+use crate::ir::{ContractFailure, ContractLevel, ContractSide};
 
 /// The contract being checked, for `result` and `old`.
 pub(super) struct ContractCtx {
@@ -24,7 +24,24 @@ pub(super) struct ContractCtx {
     olds: Vec<ir::Stmt>,
 }
 
+/// What a function's body checks besides its own clauses.
+pub(super) struct ContractPlan {
+    /// Clauses of the trait method it implements.
+    pub(super) inherited: Vec<Contract>,
+    pub(super) invariants: super::invariants::InvariantPlan,
+}
+
+impl ContractPlan {
+    pub(super) fn any(&self) -> bool {
+        !self.inherited.is_empty() || !self.invariants.checks.is_empty()
+    }
+}
+
 impl Globals<'_> {
+    pub(super) fn contract_plan(&mut self, i: usize) -> ContractPlan {
+        ContractPlan { inherited: self.inherited_contracts(i), invariants: self.invariant_plan(i) }
+    }
+
     /// The clauses that method `i` inherits from the trait declaration it
     /// implements ([contract.interface]). An impl may weaken `requires`,
     /// never strengthen it: a `requires` clause of its own that the trait
@@ -71,11 +88,14 @@ impl FnChecker<'_, '_> {
     pub(super) fn contract_body(
         &mut self,
         f: &ast::FnDecl,
-        inherited: &[Contract],
+        plan: &ContractPlan,
         body: &ast::Block,
         ret: Ty,
     ) -> ir::Block {
         let name = self.contract_fn_name(f);
+        let inherited = &plan.inherited;
+        let inv = &plan.invariants;
+        let receiver = self.lookup("self");
         // The trait's clauses, then the impl's own that differ from them.
         let texts: Vec<String> = inherited.iter().map(|c| self.source_text(c.span)).collect();
         let own = f.contracts.iter().filter(|c| !texts.contains(&self.source_text(c.span)));
@@ -89,10 +109,13 @@ impl FnChecker<'_, '_> {
             stmts.push(self.contract_check(c, &name));
             self.contract = None;
         }
+        if let (true, Some(s)) = (inv.entry, receiver) {
+            stmts.extend(self.invariant_checks(inv, s, true, &name));
+        }
         let ensures: Vec<&Contract> =
             contracts.into_iter().filter(|c| c.kind == ContractKind::Ensures).collect();
         self.unsafe_depth = u32::from(f.unsafe_);
-        if ensures.is_empty() {
+        if ensures.is_empty() && !inv.exits() {
             let b = self.block_hint(body, Some(ret));
             self.check_body_type(&b, body.span, &f.name.name);
             let loc = self.loc(body.span);
@@ -125,6 +148,12 @@ impl FnChecker<'_, '_> {
         stmts.extend(ctx.olds);
         stmts.push(ir::Stmt::Let(result, Some(once)));
         stmts.extend(checks);
+        if let (true, Some(s)) = (inv.exit_self, receiver) {
+            stmts.extend(self.invariant_checks(inv, s, false, &name));
+        }
+        if inv.exit_result {
+            stmts.extend(self.invariant_checks(inv, result, false, &name));
+        }
         let tail = ir::Expr { kind: ir::ExprKind::Local(result), ty: ret, loc };
         ir::Block { stmts, tail: Some(Box::new(tail)), ty: ret }
     }
@@ -147,7 +176,11 @@ impl FnChecker<'_, '_> {
         self.purity = saved;
         let (cond, _) = self.coerce_expr(cond, Ty::Bool, c.expr.span, "a contract clause must be");
         let failure = ContractFailure {
-            postcondition: c.kind == ContractKind::Ensures,
+            side: if c.kind == ContractKind::Ensures {
+                ContractSide::Postcondition
+            } else {
+                ContractSide::Precondition
+            },
             text: self.source_text(c.expr.span),
             function: function.to_string(),
         };
@@ -160,7 +193,7 @@ impl FnChecker<'_, '_> {
         ir::Stmt::Expr(self.when_contracts_on(level, test, loc))
     }
 
-    fn when_contracts_on(&self, level: ContractLevel, then: ir::Expr, loc: Loc) -> ir::Expr {
+    pub(super) fn when_contracts_on(&self, level: ContractLevel, then: ir::Expr, loc: Loc) -> ir::Expr {
         let on = ir::Expr { kind: ir::ExprKind::ContractsOn(level), ty: Ty::Bool, loc };
         let ty = then.ty;
         let block = ir::Block { stmts: Vec::new(), tail: Some(Box::new(then)), ty };
@@ -233,8 +266,27 @@ impl FnChecker<'_, '_> {
         // An `unsafe` one is already rejected; its unsafe operations would
         // only repeat that.
         if !f.unsafe_ && self.g.module_id().package != crate::source::PackageId::Std {
-            self.purity = Some("a `pure fn`");
+            self.purity = Some(if self.invariant_of.is_some() { "an invariant" } else { "a `pure fn`" });
         }
+    }
+
+    /// A `pub unsafe fn` states its safety condition: a `requires(safety)`
+    /// clause or `@safety_doc_only` ([contract.safety]). Missing both is E1102
+    /// in the standard library and W1102 elsewhere.
+    pub(super) fn check_safety_contract(&mut self, f: &ast::FnDecl) {
+        let stated =
+            f.safety_doc_only.is_some() || f.contracts.iter().any(|c| c.kind == ContractKind::RequiresSafety);
+        if !f.unsafe_ || f.extern_c || f.vis != ast::Visibility::Pub || stated {
+            return;
+        }
+        let msg = format!("the public `unsafe fn {}` does not state its safety condition", f.name.name);
+        let help = "add a `requires(safety)` clause, or `@safety_doc_only(\"reason\")` if it cannot be written as an expression";
+        let d = if self.g.module_id().package == crate::source::PackageId::Std {
+            Diagnostic::error("E1102", f.name.span, msg)
+        } else {
+            Diagnostic::warning("W1102", f.name.span, msg)
+        };
+        self.push(d.with_help(help));
     }
 
     /// `result` outside `ensures` (E1105), when no local has that name.
@@ -260,7 +312,7 @@ impl FnChecker<'_, '_> {
         }
     }
 
-    fn source_text(&self, span: Span) -> String {
+    pub(super) fn source_text(&self, span: Span) -> String {
         let text = &self.g.sources.get(span.source).text;
         text.get(span.start..span.end).unwrap_or("").to_string()
     }

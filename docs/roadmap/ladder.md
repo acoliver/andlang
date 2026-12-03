@@ -367,10 +367,12 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   three-module package with a path dependency.
 - Interop smoke test: export a function with `@export`, call it from a C
   program.
-- Contracts: `binary_search` and `bank_account` gain contracts; compile-fail
+- ✓ Contracts: `binary_search` and `bank_account` gain contracts; compile-fail
   tests for E1101–E1106; a test that a violated precondition and a violated
   postcondition each panic with the right message; std's `unsafe fn`s all
-  carry `requires(safety)` or `@safety_doc_only`.
+  carry `requires(safety)` or `@safety_doc_only`. (`tests/*/contract/`. E1102
+  applies only to `std`, which has no `pub unsafe fn`, so it is covered by
+  its user-code form W1102.)
 
 **Stage0 status:** `andlang run <package-dir>` reads `andlang.toml` and
 executes `src/main.and`. It supports whole-module imports and selective
@@ -421,8 +423,15 @@ parameters, no `unsafe`. The standard library's query methods (`len`,
 Trait methods may declare contracts; each impl inherits them (checked on
 direct calls and through generic bounds), may add `ensures`, and may not add
 `requires` (E1104). Stage0 compares clauses by their text and needs an impl
-to keep the trait's parameter names. Not yet: `invariant` (E1106),
-`@safety_doc_only` and the `std` safety-clause check (E1102).
+to keep the trait's parameter names. A struct `invariant` may name the
+struct's fields, `self` and `pure` functions (E1106); a `pub` or `pkg`
+method checks it on `self` on entry, on `mut self` on exit, and on a
+returned struct (constructors), while private helpers may break it
+temporarily (stage0: non-generic structs; no enum invariants). A
+`pub unsafe fn` without `requires(safety)` or `@safety_doc_only("reason")`
+is W1102, and E1102 in `std` (which has no `pub unsafe fn` yet). Not yet:
+`@assume_contracts`, loop `invariant`/`decreases`, `assert`/`debug_assert`
+as contract statements ([contract.loop] is [full]).
 C interop: `@link("name")` on an `extern "C"` block links the library
 (`-lname`). A function defined as `extern "C" fn f(...) { ... }` uses the C
 ABI; naming it gives an `extern "C" fn(...)` pointer, which C code can call

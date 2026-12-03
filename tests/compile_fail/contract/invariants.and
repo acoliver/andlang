@@ -1,0 +1,28 @@
+// spec: contract.meaning, contract.pure
+// since: v0.08
+// expect-error: E1101 at 18:15
+// expect-error: E1106 at 19:24
+// expect-error: E0200 at 22:5
+// no-other-diagnostics
+// An invariant names the struct's fields, `self` and `pure` functions (E1106),
+// is free of effects (E1101); generic structs cannot have one yet (E0200).
+const LIMIT: i64 = 10
+
+fn noisy(x: i64) -> bool {
+    println("checked")
+    x > 0
+}
+
+struct Gauge { level: i64, max: i64 }
+    invariant level <= max && max <= LIMIT
+    invariant noisy(level)
+    invariant level >= minimum
+
+struct Pair[T] { a: T, b: T }
+    invariant true
+
+fn main() {
+    const minimum = 0
+    const g = Gauge { level: minimum, max: 5 }
+    println("{g.level}")
+}

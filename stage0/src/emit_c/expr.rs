@@ -136,21 +136,23 @@ impl<'a> FnEmitter<'a> {
             // mode belongs to the final build ([contract.check]).
             ExprKind::ContractsOn(level) => self.bind(e.ty, &format!("(AND_CONTRACTS >= {})", *level as u8)),
             ExprKind::ContractFail(f) => {
-                // A precondition names the caller's call site; a postcondition
-                // the clause, since the function broke it.
-                let at = if f.postcondition {
+                use crate::ir::ContractSide as S;
+                // A precondition names the caller's call site; the others the
+                // clause, since the function or type broke it.
+                let (what, how) = match f.side {
+                    S::Precondition => ("precondition", "called at"),
+                    S::Postcondition => ("postcondition", "at"),
+                    S::InvariantOnEntry => ("invariant", "on entry, at"),
+                    S::InvariantOnExit => ("invariant", "on exit, at"),
+                };
+                let at = if f.side == S::Precondition {
+                    "and_caller".to_string()
+                } else {
                     let file = self.file_c(e.loc.span);
                     format!("(and_location){{ {file}, {}, {} }}", e.loc.line, e.loc.col)
-                } else {
-                    "and_caller".to_string()
                 };
-                self.line(&format!(
-                    "and_contract_failed({}, {}, {}, {});",
-                    f.postcondition,
-                    super::c_string(f.text.as_bytes()),
-                    super::c_string(f.function.as_bytes()),
-                    at
-                ));
+                let strings = [what, how, &f.text, &f.function].map(|s| super::c_string(s.as_bytes()));
+                self.line(&format!("and_contract_failed({}, {at});", strings.join(", ")));
                 Val::Never
             }
             ExprKind::Variant(..) | ExprKind::Is(..) | ExprKind::Tag(..) | ExprKind::FromTag(..) => {

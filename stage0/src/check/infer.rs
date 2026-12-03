@@ -26,6 +26,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ret_loop: None,
             contract: None,
             purity: None,
+            invariant_of: None,
         }
     }
 
@@ -281,7 +282,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             self.push(d);
             return;
         }
-        if self.misplaced_result(id) {
+        if self.misplaced_result(id) || self.misplaced_in_invariant(id) {
             return;
         }
         let mut d = Diagnostic::error("E0305", id.span, format!("unknown name `{}`", id.name));

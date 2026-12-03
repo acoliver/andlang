@@ -1,0 +1,26 @@
+// spec: contract.meaning, contract.syntax, contract.pure
+// since: v0.08
+// exit: 101
+// stdout: 3\n
+// stderr: panic: invariant failed: lo <= hi\n  in Range.grow, on entry, at invariant_on_entry.and:9:5\n
+// A `pub` method checks the invariant of `self` on entry; an invariant may
+// call `pure` methods, which check nothing themselves.
+struct Range { lo: i64, hi: i64 }
+    invariant lo <= hi
+    invariant self.width() < 1000
+
+impl Range {
+    pub pure fn width(self) -> i64 { self.hi - self.lo }
+
+    pub fn grow(mut self) {
+        self.hi += 1
+    }
+}
+
+fn main() {
+    var ok = Range { lo: 0, hi: 2 }
+    ok.grow()
+    println("{ok.width()}")
+    var bad = Range { lo: 3, hi: 1 }
+    bad.grow()
+}

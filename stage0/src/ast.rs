@@ -128,6 +128,10 @@ pub struct StructDecl {
     pub scoped: bool,
     /// `@repr(C)`: C layout, so the struct can cross the C ABI ([abi.layout]).
     pub repr_c: bool,
+    /// One hidden `pure fn (invariantN)(self) -> bool` per `invariant` clause
+    /// ([contract.meaning]): its body is the clause, and its `sig_span` the
+    /// whole clause.
+    pub invariants: Vec<FnDecl>,
     pub name: Ident,
     pub kind: StructKind,
     pub span: Span,
@@ -344,6 +348,9 @@ pub struct FnDecl {
     /// `pure fn`: no observable effects, callable from contracts
     /// ([contract.pure]).
     pub pure_: bool,
+    /// `@safety_doc_only("reason")`: the safety condition of this `unsafe fn`
+    /// is documented, not written as a contract ([contract.safety]).
+    pub safety_doc_only: Option<Ident>,
     /// Declared in an `extern "C"` block ([ffi.extern]); `safe`: `@safe`.
     pub extern_c: bool,
     /// The library named by `@link` on the foreign function's `extern` block.

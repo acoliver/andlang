@@ -38,6 +38,8 @@ struct Attrs {
     export: Option<Ident>,
     /// The span of `@repr(C)`.
     repr_c: Option<Span>,
+    /// `@safety_doc_only("reason")`.
+    safety_doc_only: Option<Ident>,
 }
 
 struct Parser {

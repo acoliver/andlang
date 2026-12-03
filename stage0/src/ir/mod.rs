@@ -947,11 +947,21 @@ pub enum ContractLevel {
     All = 2,
 }
 
+/// Which kind of contract check failed, and so whose bug it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContractSide {
+    /// The caller's bug: reported at the call.
+    Precondition,
+    /// The function's bug: reported at the clause.
+    Postcondition,
+    /// A type invariant, on entry to or exit from a `pub` method.
+    InvariantOnEntry,
+    InvariantOnExit,
+}
+
 #[derive(Debug, Clone)]
 pub struct ContractFailure {
-    /// A postcondition (the function's bug) rather than a precondition (the
-    /// caller's bug).
-    pub postcondition: bool,
+    pub side: ContractSide,
     /// The clause's source text.
     pub text: String,
     /// The function, as written in source.

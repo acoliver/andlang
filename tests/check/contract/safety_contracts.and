@@ -1,0 +1,26 @@
+// spec: contract.safety
+// since: v0.08
+// expect-warning: W1102 at 7:15
+// no-other-diagnostics
+// A `pub unsafe fn` states its safety condition: `requires(safety)` or
+// `@safety_doc_only`. Missing both is a warning outside `std` (W1102).
+pub unsafe fn read_first(xs: [i64]) -> i64 {
+    xs[0]
+}
+
+pub unsafe fn read_checked(xs: [i64]) -> i64
+    requires(safety) xs.len() > 0
+{
+    xs[0]
+}
+
+@safety_doc_only("the pointer came from this module's allocator")
+pub unsafe fn from_handle(p: *i64) -> i64 {
+    *p
+}
+
+unsafe fn private_helper(p: *i64) -> i64 {
+    *p
+}
+
+fn main() {}

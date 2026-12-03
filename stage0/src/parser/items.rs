@@ -243,7 +243,7 @@ impl Parser {
     }
 
     fn item(&mut self, start: Span, attrs: Attrs) -> PResult<Item> {
-        let Attrs { derives, lang, link: _, export, repr_c } = attrs;
+        let Attrs { derives, lang, link: _, export, repr_c, safety_doc_only } = attrs;
         let mut item = self.item_inner(start)?;
         item.lang = lang;
         if let Some(span) = repr_c {
@@ -260,6 +260,12 @@ impl Parser {
                 ItemKind::Fn(f) if f.c_abi => f.export = Some(export),
                 // The item itself parsed, so later items are still checked.
                 _ => self.error("E0203", export.span, "`@export` applies only to `extern \"C\"` functions"),
+            }
+        }
+        if let Some(reason) = safety_doc_only {
+            match &mut item.kind {
+                ItemKind::Fn(f) if f.unsafe_ => f.safety_doc_only = Some(reason),
+                _ => self.error("E0203", reason.span, "`@safety_doc_only` applies only to `unsafe fn`s"),
             }
         }
         if let Some((d, span)) = derives {
@@ -290,6 +296,7 @@ impl Parser {
                 }
                 "lang" => attrs.lang = Some(self.lang_name(at)?),
                 "repr" => attrs.repr_c = Some(self.repr(at)?),
+                "safety_doc_only" => attrs.safety_doc_only = Some(self.lang_name(at)?),
                 "export" => {
                     let name = self.lang_name(at)?;
                     attrs.export = Some(self.export_name(name)?);
@@ -456,6 +463,7 @@ impl Parser {
             generics,
             unsafe_: false,
             pure_: false,
+            safety_doc_only: None,
             extern_c: false,
             link: None,
             c_abi: false,
@@ -502,6 +510,41 @@ impl Parser {
             let expr = self.with_no_struct(true, |p| p.expr_no_assign())?;
             out.push(Contract { kind, span: t.span.to(expr.span), expr });
         }
+    }
+
+    /// `invariant` clauses after a struct, each as the body of a hidden
+    /// `pure` method of the struct ([contract.syntax]).
+    fn invariants(&mut self) -> PResult<Vec<FnDecl>> {
+        let mut out = Vec::new();
+        while self.tok().is_ident("invariant") {
+            let kw = self.bump().span;
+            let expr = self.with_no_struct(true, |p| p.expr_no_assign())?;
+            let span = kw.to(expr.span);
+            let body = Block { span: expr.span, stmts: vec![Stmt::Expr { expr, semi: false }] };
+            out.push(FnDecl {
+                vis: Visibility::Private,
+                // Unnameable in source, and distinct in C.
+                name: Ident { name: format!("(invariant{})", out.len()), span },
+                generics: Vec::new(),
+                unsafe_: false,
+                pure_: true,
+                safety_doc_only: None,
+                extern_c: false,
+                link: None,
+                c_abi: false,
+                export: None,
+                safe: false,
+                params: Vec::new(),
+                ret: Some(TypeExpr::Path(vec![Ident { name: "bool".into(), span }], span)),
+                self_param: Some((ParamMode::Borrow, span)),
+                body: Some(body),
+                sig_span: span,
+                outer_bounds: Vec::new(),
+                contracts: Vec::new(),
+            });
+            self.end_of_statement()?;
+        }
+        Ok(out)
     }
 
     /// `pure fn ...` ([contract.pure]).
@@ -625,10 +668,9 @@ impl Parser {
             self.end_of_statement()?;
             StructKind::Unit
         };
-        if self.tok().is_ident("invariant") {
-            return self.unsupported("struct invariants are");
-        }
+        let invariants = self.invariants()?;
         Ok(StructDecl {
+            invariants,
             generics,
             derives: Vec::new(),
             copy,

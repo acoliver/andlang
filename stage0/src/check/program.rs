@@ -49,6 +49,7 @@ pub(crate) fn check(
         g.register_impls(file);
     }
     g.set_view(0);
+    g.register_invariants();
     g.check_assoc_bounds();
     g.check_derives();
     for i in 0..g.fns.len() {
@@ -186,6 +187,7 @@ impl<'a> Globals<'a> {
             methods: HashMap::new(),
             defaults: Vec::new(),
             drop_fn: None,
+            invariants: Vec::new(),
             params,
             generic: None,
             state: 0,
@@ -514,8 +516,12 @@ impl<'a> Globals<'a> {
             let id = c.declare(&p.name, p.span, p.ty, LocalKind::Param(p.mode));
             param_ids.push(id);
         }
-        let inherited = c.g.inherited_contracts(i);
-        let body = c.fn_body(f, &inherited, &params, ret);
+        c.invariant_of = c.g.fns[i].invariant_of;
+        if kind != ir::FnKind::Instance {
+            c.check_safety_contract(f);
+        }
+        let plan = c.g.contract_plan(i);
+        let body = c.fn_body(f, &plan, &params, ret);
         let name = c.g.fn_ir_name(f, owner, kind, i);
         let mut func = ir::Function {
             kind,
@@ -529,7 +535,11 @@ impl<'a> Globals<'a> {
             loops: 0,
             borrows_first,
             export: f.export.as_ref().map(|e| e.name.clone()),
-            preconditions: f.contracts.iter().chain(&inherited).any(|c| c.kind != ast::ContractKind::Ensures),
+            preconditions: f
+                .contracts
+                .iter()
+                .chain(&plan.inherited)
+                .any(|c| c.kind != ast::ContractKind::Ensures),
         };
         c.finish(&mut func);
         self.pop_env(mark);
@@ -686,7 +696,7 @@ impl FnChecker<'_, '_> {
     fn fn_body(
         &mut self,
         f: &ast::FnDecl,
-        inherited: &[ast::Contract],
+        plan: &contracts::ContractPlan,
         params: &[SigParam],
         ret: Ty,
     ) -> ir::Block {
@@ -698,8 +708,8 @@ impl FnChecker<'_, '_> {
                 if f.pure_ {
                     self.check_pure_sig(f);
                 }
-                if !f.contracts.is_empty() || !inherited.is_empty() {
-                    return self.contract_body(f, inherited, b, ret);
+                if !f.contracts.is_empty() || plan.any() {
+                    return self.contract_body(f, plan, b, ret);
                 }
                 self.unsafe_depth = u32::from(f.unsafe_);
                 let body = self.block_hint(b, Some(ret));

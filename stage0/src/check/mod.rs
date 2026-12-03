@@ -35,6 +35,7 @@ mod globals;
 mod impls;
 mod index;
 mod infer;
+mod invariants;
 mod lang;
 mod matching;
 mod modules;
@@ -102,11 +103,13 @@ struct FnInfo<'a> {
     /// For a method of a trait impl: the trait's declaration of it, whose
     /// contracts the method inherits ([contract.interface]).
     implements: Option<usize>,
+    /// The hidden method of an `invariant` clause of this struct.
+    invariant_of: Option<u32>,
 }
 
 impl<'a> FnInfo<'a> {
     fn new(decl: &'a ast::FnDecl, owner: Option<Ty>, generics: Vec<u32>) -> Self {
-        FnInfo { decl, owner, generics, inst: None, trait_: None, implements: None }
+        FnInfo { decl, owner, generics, inst: None, trait_: None, implements: None, invariant_of: None }
     }
 
     fn kind(&self) -> ir::FnKind {
@@ -176,6 +179,8 @@ struct StructInfo<'a> {
     defaults: Vec<ConstState>,
     /// The `Drop.drop` implementation (index in `fns`).
     drop_fn: Option<usize>,
+    /// The hidden method of each `invariant` clause (index in `fns`).
+    invariants: Vec<usize>,
     /// Generic parameters of a template.
     params: Vec<u32>,
     /// For an instance of a generic struct: the template and arguments.
@@ -360,6 +365,9 @@ struct FnChecker<'g, 'a> {
     /// Checking code that must be free of effects: a `pure fn` or a
     /// contract clause, named for E1101 ([contract.pure]).
     purity: Option<&'static str>,
+    /// Checking an `invariant` clause of this struct: bare names are its
+    /// fields ([contract.meaning]).
+    invariant_of: Option<u32>,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
 }

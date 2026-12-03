@@ -1,0 +1,8 @@
+// spec: contract.safety
+// since: v0.08
+// expect-error: E0203 at 5:1
+// no-other-diagnostics
+@safety_doc_only("not unsafe")
+pub fn ordinary() {}
+
+fn main() {}
