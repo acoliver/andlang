@@ -281,8 +281,13 @@ pub fn shift(toks: &mut [Token], base: usize) {
 }
 
 pub fn lex(text: &str) -> (Vec<Token>, Diagnostics) {
+    lex_from(text, 0)
+}
+
+/// Start at a UTF-8 boundary without rebasing token or diagnostic spans.
+pub(crate) fn lex_from(text: &str, pos: usize) -> (Vec<Token>, Diagnostics) {
     let mut lx =
-        Lexer { src: text, bytes: text.as_bytes(), pos: 0, diags: Diagnostics::default(), toks: Vec::new() };
+        Lexer { src: text, bytes: text.as_bytes(), pos, diags: Diagnostics::default(), toks: Vec::new() };
     lx.run();
     (lx.toks, lx.diags)
 }

@@ -18,6 +18,8 @@ pub struct File {
 /// A file-scoped selective import, `import path.to.module.{Name as Alias}`.
 #[derive(Debug, Clone)]
 pub struct ImportDecl {
+    /// True if the path starts with the `self` keyword, not a raw identifier.
+    pub same_package: bool,
     pub path: Vec<Ident>,
     pub items: Vec<ImportItem>,
     pub span: Span,

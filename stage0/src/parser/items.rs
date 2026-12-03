@@ -44,13 +44,14 @@ impl Parser {
 
     fn import_decl(&mut self) -> PResult<ImportDecl> {
         let start = self.bump().span;
-        let path = self.import_path(start)?;
+        let same_package = self.tok().is_kw(Kw::SelfValue);
+        let path = self.import_path(start, same_package)?;
         let items = self.import_items()?;
-        Ok(ImportDecl { path, items, span: start.to(self.prev_span()) })
+        Ok(ImportDecl { same_package, path, items, span: start.to(self.prev_span()) })
     }
 
-    fn import_path(&mut self, start: Span) -> PResult<Vec<Ident>> {
-        let root = if self.tok().is_kw(Kw::SelfValue) {
+    fn import_path(&mut self, start: Span, same_package: bool) -> PResult<Vec<Ident>> {
+        let root = if same_package {
             let span = self.bump().span;
             Ident { name: "self".into(), span }
         } else {

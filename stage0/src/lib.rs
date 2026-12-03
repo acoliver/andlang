@@ -16,4 +16,5 @@ pub mod ir;
 pub mod lexer;
 pub mod package;
 pub mod parser;
+pub mod resolve;
 pub mod source;

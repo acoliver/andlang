@@ -1,7 +1,10 @@
-//! On-demand same-package module sources ([mod.file]). This layer only reads
-//! source text; the caller supplies the package root and decides what to load.
+//! Same-package module sources and the graph of imports reachable from an entry.
+
+mod graph;
 
 use crate::source::SourceFile;
+pub use graph::{Module, ModuleGraph, ModuleImport};
+
 use std::collections::{btree_map::Entry, BTreeMap};
 use std::error::Error;
 use std::ffi::OsStr;
