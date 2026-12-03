@@ -1,0 +1,10 @@
+// spec: mod.cycles, pkg.manifest
+// since: v0.08
+// stderr-contains: error[E0304]: cyclic package dependency
+// Packages must form a directed acyclic graph: `a` depends on `b`, which
+// depends on `a` (E0304).
+import b
+
+fn main() {
+    println("{b.f()}")
+}

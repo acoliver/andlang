@@ -9,7 +9,10 @@ use common::spec_labels;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const MILESTONE: &str = "v0.07";
+/// The milestone in progress. Its fixtures run too: a fixture is committed
+/// with the feature it tests, so one that is "not yet due" would only go
+/// unchecked. Later milestones' fixtures are skipped.
+const MILESTONE: &str = "v0.08";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -273,24 +276,6 @@ fn conformance() {
     eprintln!("conformance: {} passed, {} failed, {} not yet due", passed, failures.len(), not_due);
     if !failures.is_empty() {
         panic!("\n{}\n", failures.join("\n"));
-    }
-}
-
-// Run the landed v0.08 maturity programs before the conformance floor moves.
-#[test]
-fn v008_maturity() {
-    for program in [
-        "multi_module",
-        "brainfuck/main.and",
-        "wc",
-        "grep_lite",
-        "json_parse",
-        "call_c/main.and",
-        "binary_search/main.and",
-        "bank_account/main.and",
-    ] {
-        let path = repo_root().join("tests/maturity").join(program);
-        check_run(&path, &headers(&path).unwrap()).unwrap_or_else(|e| panic!("{program}: {e}"));
     }
 }
 

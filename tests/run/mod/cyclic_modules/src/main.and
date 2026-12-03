@@ -1,0 +1,11 @@
+// spec: mod.cycles, mod.import
+// since: v0.08
+// stdout: true true false\n
+// Modules of one package may import each other cyclically: `even` and `odd`
+// call each other.
+import self.even
+import self.odd
+
+fn main() {
+    println("{even.is_even(10)} {odd.is_odd(7)} {even.is_even(3)}")
+}
