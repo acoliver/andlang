@@ -589,6 +589,16 @@ impl<'a> Globals<'a> {
                 let t = self.resolve_type(inner, self_ty);
                 self.instance(ir::Generic::Option, vec![t])
             }
+            ast::TypeExpr::Path(path, span) | ast::TypeExpr::Generic(path, _, span)
+                if self.is_module_type_path(path) =>
+            {
+                self.diags.push(Diagnostic::error(
+                    "E0200",
+                    *span,
+                    "stage0 does not support types qualified by a module",
+                ));
+                Ty::Error
+            }
             ast::TypeExpr::Generic(path, args, span) => self.generic_type(path, args, *span, self_ty),
             ast::TypeExpr::Tuple(elems, _) => {
                 let tys = elems.iter().map(|e| self.resolve_type(e, self_ty)).collect();
@@ -711,8 +721,7 @@ impl<'a> Globals<'a> {
                     "E0200",
                     span,
                     format!("the generic type `{}` is not yet supported by stage0", name.join(".")),
-                )
-                .with_help("stage0 has no modules yet; name the type without a path");
+                );
                 self.diags.push(d);
             }
         }

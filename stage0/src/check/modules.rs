@@ -1,6 +1,8 @@
 //! Checker name views and the supported subset of bound imports ([mod.resolve]).
 
 use super::*;
+use crate::ast::ImportKind;
+use crate::resolve::Binding;
 
 impl<'a> Globals<'a> {
     pub(super) fn collect_modules(
@@ -27,7 +29,7 @@ impl<'a> Globals<'a> {
         }
         // All direct declarations must be indexed before aliases are installed,
         // including when two modules import from each other.
-        self.bind_functions(modules);
+        self.bind_imports(modules);
         self.set_view(self.std_view);
         for (_, file) in prelude {
             for item in &file.items {
@@ -43,16 +45,16 @@ impl<'a> Globals<'a> {
         self.set_view(0);
     }
 
-    fn bind_functions(&mut self, modules: &[ModuleInput<'_>]) {
+    fn bind_imports(&mut self, modules: &[ModuleInput<'_>]) {
         // The resolver gave us the original declaration. Its name span is
         // unique in this compilation (including the source ID), so imports
         // can refer directly to the allocated function ID, never to an alias.
-        let functions: HashMap<_, _> =
-            self.fns.iter().enumerate().map(|(i, f)| (f.decl.name.span, Item::Fn(i))).collect();
+        self.function_ids = self.fns.iter().enumerate().map(|(i, f)| (f.decl.name.span, i)).collect();
+        let views: HashMap<_, _> = modules.iter().enumerate().map(|(i, m)| (m.id, i)).collect();
         for (view, module) in modules.iter().enumerate() {
             self.set_view(view);
             for decl in &module.file.imports {
-                self.bind_import(decl, module.bindings, &functions);
+                self.bind_import(decl, module.bindings, &views);
             }
         }
     }
@@ -61,7 +63,7 @@ impl<'a> Globals<'a> {
         &mut self,
         decl: &ast::ImportDecl,
         bindings: Option<&crate::resolve::ModuleBindings<'_>>,
-        functions: &HashMap<Span, Item>,
+        views: &HashMap<&ModuleId, usize>,
     ) {
         let Some(bindings) = bindings else {
             self.diags.push(Diagnostic::error(
@@ -71,13 +73,22 @@ impl<'a> Globals<'a> {
             ));
             return;
         };
-        for selected in &decl.items {
+        let selected = match &decl.kind {
+            ImportKind::Module { alias } => {
+                let local = &alias.as_ref().unwrap_or_else(|| decl.path.last().unwrap()).name;
+                let Binding::Module(target) = bindings.imports()[local] else { unreachable!() };
+                self.items.insert(local.clone(), Item::Module(views[target]));
+                return;
+            }
+            ImportKind::Selective(selected) => selected,
+        };
+        for selected in selected {
             let local = &selected.alias.as_ref().unwrap_or(&selected.name).name;
-            let def = bindings.imports()[local];
+            let Binding::Item(def) = bindings.imports()[local] else { unreachable!() };
             match &def.item.kind {
                 // The resolver already checked access from the importing module.
                 ItemKind::Fn(fun) if !fun.extern_c => {
-                    self.items.insert(local.clone(), functions[&fun.name.span]);
+                    self.items.insert(local.clone(), Item::Fn(self.function_ids[&fun.name.span]));
                 }
                 _ => self.diags.push(Diagnostic::error(
                     "E0200",
@@ -86,6 +97,48 @@ impl<'a> Globals<'a> {
                 )),
             }
         }
+    }
+
+    pub(super) fn is_module_type_path(&self, path: &[ast::Ident]) -> bool {
+        matches!(path, [root, _, ..]
+            if self.env_lookup(&root.name).is_none()
+                && matches!(self.items.get(&root.name), Some(Item::Module(_))))
+    }
+
+    fn module_function(&self, target: usize, name: &ast::Ident) -> Result<usize, Box<Diagnostic>> {
+        let bindings = self.module_bindings[target].expect("bound module import");
+        let def = bindings.member(self.module_ids[self.view], self.module_ids[target], name)?;
+        match &def.item.kind {
+            ItemKind::Fn(fun) if !fun.extern_c => Ok(self.function_ids[&fun.name.span]),
+            _ => Err(Diagnostic::error(
+                "E0200",
+                name.span,
+                "stage0 only supports qualified calls to Andlang functions",
+            )
+            .into()),
+        }
+    }
+}
+
+impl FnChecker<'_, '_> {
+    /// Only an unshadowed module binding can qualify a call. An ordinary
+    /// receiver (including a local or type parameter) stays on the method path.
+    pub(super) fn qualified_function(
+        &self,
+        base: &ast::Expr,
+        name: &ast::Ident,
+    ) -> Option<Result<usize, Box<Diagnostic>>> {
+        let A::Name(id) = &base.kind else { return None };
+        if self.lookup(&id.name).is_some() || self.g.env_lookup(&id.name).is_some() {
+            return None;
+        }
+        let Some(Item::Module(target)) = self.g.items.get(&id.name).copied() else { return None };
+        Some(self.g.module_function(target, name))
+    }
+
+    /// Intrinsic spellings are fallback paths, not replacements for bindings.
+    pub(super) fn unbound_path_root(&self, name: &str) -> bool {
+        self.lookup(name).is_none() && self.g.env_lookup(name).is_none() && !self.g.items.contains_key(name)
     }
 }
 

@@ -192,13 +192,12 @@ impl FnChecker<'_, '_> {
         };
         let path = path_of(base)?;
         let path: Vec<&str> = path.iter().map(|s| s.as_str()).collect();
-        if !matches!(
-            path.as_slice(),
-            ["std", "ptr", "null"] | ["std", "mem", "size_of" | "align_of" | "alloc"]
-        ) {
-            return None;
-        }
-        if self.lookup("std").is_some() {
+        if !self.unbound_path_root(path[0])
+            || !matches!(
+                path.as_slice(),
+                ["std", "ptr", "null"] | ["std", "mem", "size_of" | "align_of" | "alloc"]
+            )
+        {
             return None;
         }
         let loc = self.loc(span);

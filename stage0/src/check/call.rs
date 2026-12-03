@@ -31,13 +31,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         let path = path_of(callee);
         let path_refs: Option<Vec<&str>> = path.as_ref().map(|p| p.iter().map(|s| s.as_str()).collect());
-        if let Some(p) = path_refs.as_deref() {
+        let intrinsic_path = path_refs.as_deref().filter(|p| self.unbound_path_root(p[0]));
+        if let Some(p) = intrinsic_path {
             if let Some(e) = self.std_path_call(p, args, hint, span) {
                 return e;
             }
         }
         if let A::Field { base, name } = &callee.kind {
-            if !matches!(path_refs.as_deref(), Some(["std", ..])) {
+            if let Some(f) = self.qualified_function(base, name) {
+                return self.call_named(f, None, args, span);
+            }
+            if !matches!(intrinsic_path, Some(["std", ..])) {
                 return self.method_call(base, name, args, span);
             }
         }
@@ -48,6 +52,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         match item {
             Some(Item::Fn(i)) => return self.user_call(i, None, args, span),
             Some(Item::Struct(sid)) => return self.tuple_struct(sid, args, span),
+            Some(Item::Module(_)) => return self.expr(callee),
             _ => {}
         }
         if let (Some(["Self"]), Some(Ty::Struct(sid))) = (path_refs.as_deref(), self.self_ty) {
@@ -56,15 +61,36 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         self.builtin_call(callee, path_refs.as_deref(), item, args, span)
     }
 
-    /// The function item `base` names, unless a local shadows it.
-    fn fn_named(&self, base: &ast::Expr) -> Option<usize> {
+    /// The unshadowed function item named by a bare or qualified callee.
+    fn fn_named(&self, base: &ast::Expr) -> Option<Result<usize, Box<Diagnostic>>> {
+        if let A::Field { base, name } = &base.kind {
+            return self.qualified_function(base, name);
+        }
         let A::Name(id) = &base.kind else { return None };
         if self.lookup(&id.name).is_some() {
             return None;
         }
         match self.g.items.get(&id.name).copied() {
-            Some(Item::Fn(f)) => Some(f),
+            Some(Item::Fn(f)) => Some(Ok(f)),
             _ => None,
+        }
+    }
+
+    fn call_named(
+        &mut self,
+        function: Result<usize, Box<Diagnostic>>,
+        targs: Option<&[ast::Expr]>,
+        args: &[ast::Arg],
+        span: Span,
+    ) -> ir::Expr {
+        match (function, targs) {
+            (Ok(f), None) => self.user_call(f, None, args, span),
+            (Ok(f), Some(targs)) => self.explicit_call(f, targs, args, span),
+            (Err(d), _) => {
+                self.push(*d);
+                self.skip_args(Some(args));
+                error_expr(self.loc(span))
+            }
         }
     }
 
@@ -74,12 +100,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         match &callee.kind {
             A::Instantiate { base, args: targs } => {
                 if let Some(f) = self.fn_named(base) {
-                    return Some(self.explicit_call(f, targs, args, span));
+                    return Some(self.call_named(f, Some(targs), args, span));
                 }
             }
             A::Index { base, index } => {
                 if let Some(f) = self.fn_named(base) {
-                    return Some(self.explicit_call(f, std::slice::from_ref(index), args, span));
+                    return Some(self.call_named(f, Some(std::slice::from_ref(index)), args, span));
                 }
             }
             A::InferredVariant(name) => return Some(self.inferred_variant(name, Some(args), None, span)),

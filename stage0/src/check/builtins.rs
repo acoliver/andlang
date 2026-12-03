@@ -20,7 +20,7 @@ impl FnChecker<'_, '_> {
         hint: Option<Ty>,
         span: Span,
     ) -> Option<ir::Expr> {
-        if path.first() == Some(&"std") && self.lookup("std").is_none() {
+        if path.first() == Some(&"std") {
             if path == ["std", "panic", "with_error"] && self.g.is_std(span) {
                 return Some(self.panic_with_error(args, span));
             }
@@ -30,9 +30,6 @@ impl FnChecker<'_, '_> {
         }
         let loc = self.loc(span);
         let (f, params, ret) = path_sig(path)?;
-        if self.lookup(path[0]).is_some() || self.g.items.contains_key(path[0]) {
-            return None;
-        }
         let Some(out) = self.path_args(path, f, &params, args, hint, span) else {
             return Some(error_expr(loc));
         };

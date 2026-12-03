@@ -349,16 +349,17 @@ mod tests {
             import.path.iter().map(|id| id.name.as_str()).collect::<Vec<_>>(),
             vec!["self", "helpers"]
         );
-        assert_eq!(import.items[0].name.name, "answer");
-        assert!(import.items[0].alias.is_none());
+        let ImportKind::Selective(items) = &import.kind else { panic!("expected selective import") };
+        assert_eq!(items[0].name.name, "answer");
+        assert!(items[0].alias.is_none());
         assert_eq!(&src[import.span.start..import.span.end], "import self.helpers.{answer}");
         assert_eq!(&src[import.path[0].span.start..import.path[0].span.end], "self");
         assert_eq!(&src[import.path[1].span.start..import.path[1].span.end], "helpers");
 
-        let aliased = &f.imports[1];
-        assert_eq!(aliased.items[0].alias.as_ref().unwrap().name, "result");
-        assert_eq!(aliased.items[1].name.name, "other");
-        assert_eq!(&src[aliased.items[0].span.start..aliased.items[0].span.end], "answer as result");
+        let ImportKind::Selective(items) = &f.imports[1].kind else { panic!("expected selective import") };
+        assert_eq!(items[0].alias.as_ref().unwrap().name, "result");
+        assert_eq!(items[1].name.name, "other");
+        assert_eq!(&src[items[0].span.start..items[0].span.end], "answer as result");
         assert_eq!(f.items.len(), 1);
     }
 
@@ -370,6 +371,25 @@ mod tests {
         assert_eq!(f.items.len(), 1);
         let (_, errors) = parse_src("import self.a.{x} fn main() {}");
         assert_eq!(errors, ["E0203"]);
+    }
+
+    #[test]
+    fn module_import_aliases_and_statement_boundaries() {
+        let src = "import self.helpers; import helper.lib as r#match\nfn main() {}";
+        let (f, errors) = parse_src(src);
+        assert!(errors.is_empty());
+        let [local, external] = f.imports.as_slice() else { panic!("expected two imports") };
+        assert!(local.same_package);
+        assert!(!external.same_package);
+        assert!(matches!(local.kind, ImportKind::Module { alias: None }));
+        let ImportKind::Module { alias: Some(alias) } = &external.kind else { panic!("expected alias") };
+        assert_eq!(alias.name, "match");
+        assert_eq!(&src[alias.span.start..alias.span.end], "r#match");
+        assert_eq!(f.items.len(), 1);
+        for invalid in ["import self.a fn main() {}", "import self.a as", "import self.a.*"] {
+            let (_, errors) = parse_src(invalid);
+            assert_eq!(errors, ["E0203"], "{invalid}");
+        }
     }
 
     #[test]

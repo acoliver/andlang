@@ -15,14 +15,20 @@ pub struct File {
     pub items: Vec<Item>,
 }
 
-/// A file-scoped selective import, `import path.to.module.{Name as Alias}`.
+/// A file-scoped import of a module or selected declarations from it.
 #[derive(Debug, Clone)]
 pub struct ImportDecl {
     /// True if the path starts with the `self` keyword, not a raw identifier.
     pub same_package: bool,
     pub path: Vec<Ident>,
-    pub items: Vec<ImportItem>,
+    pub kind: ImportKind,
     pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum ImportKind {
+    Module { alias: Option<Ident> },
+    Selective(Vec<ImportItem>),
 }
 
 #[derive(Debug, Clone)]

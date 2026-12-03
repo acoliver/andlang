@@ -90,7 +90,16 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// associated function named through a type ([expr.method]).
     fn field_expr(&mut self, e: &ast::Expr, base: &ast::Expr, name: &ast::Ident) -> ir::Expr {
         let loc = self.loc(e.span);
-        if path_of(e).is_some_and(|p| p.first().is_some_and(|s| s == "std")) {
+        if let Some(function) = self.qualified_function(base, name) {
+            match function {
+                Ok(_) => {
+                    self.err("E0200", name.span, "qualified module functions are only supported in calls")
+                }
+                Err(d) => self.push(*d),
+            }
+            return error_expr(loc);
+        }
+        if path_of(e).is_some_and(|p| p[0] == "std" && self.unbound_path_root(&p[0])) {
             self.err("E0200", e.span, "this standard library item is not yet supported by stage0");
             return error_expr(loc);
         }
@@ -240,6 +249,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             return self.prelude_ctor(id, None, None, id.span);
         }
         match self.g.items.get(&id.name).copied() {
+            Some(Item::Module(_)) => {
+                self.err("E0401", id.span, format!("`{}` is a module, not a value", id.name));
+                error_expr(loc)
+            }
             Some(Item::Trait(_)) => {
                 self.err("E0401", id.span, format!("`{}` is a trait, not a value", id.name));
                 error_expr(loc)

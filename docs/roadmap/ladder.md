@@ -373,22 +373,25 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   carry `requires(safety)` or `@safety_doc_only`.
 
 **Stage0 status:** `andlang run <package-dir>` reads `andlang.toml` and
-executes `src/main.and`. It supports selective `self` imports and selective
-imports of `pub` Andlang functions from local path dependencies. For example,
-`import helper.math.{answer as lookup}` selects `answer` from `src/math.and`
-in the dependency declared as `helper`; `import helper.{answer}` selects
-from `src/lib.and`. Only aliases in the importing package's own manifest
-are in scope. Dependencies can use their own direct dependencies, but neither
-their aliases nor their imported names are re-exported. `pkg` stays within the
-declaring package, and private items stay within their declaring file.
+executes `src/main.and`. It supports whole-module imports and selective
+imports of Andlang functions from the same package and direct path
+dependencies. For example, `import self.helpers` binds `helpers` for calls
+like `helpers.answer()`, and `import helper.math as h` binds `h` to
+`src/math.and` in the dependency declared as `helper`. `import helper` binds
+`helper` to that dependency's `src/lib.and`. Imports are file-local, can be
+shadowed by locals, and are not re-exported. Each function uses its declaring
+file's bindings. `pub` functions are accessible across packages, `pkg`
+functions only within their package, and private functions only within their
+declaring file.
 
 Only source modules reachable from the executable entry through imports are
 compiled. This slice does not build standalone libraries or emit package
-interfaces. It does not support whole-module imports, qualified module calls,
-explicit standard-library module imports (the prelude is still available),
-unused-import warnings, imports of non-function items or foreign functions,
-non-function items outside the entry module, or explicit impl blocks in
-multi-module builds.
+interfaces. It does not support explicit standard-library module imports (the
+prelude and existing intrinsic paths remain available), direct dependency
+paths in expressions without an import, unused-import warnings, or qualified
+types and qualified function values. Importing or qualifying non-function
+items or foreign functions is unsupported, as are non-function items outside
+the entry module and explicit impl blocks in multi-module builds.
 
 ## v0.09: ready to self-host
 

@@ -1,8 +1,13 @@
 //! Filesystem and CLI contracts for package module loading, binding and execution.
 
+#[path = "package/module_aliases.rs"]
+mod module_aliases;
+
+use stage0::ast::ImportKind;
 use stage0::diag::Format;
 use stage0::driver::{self, CompileMode, CompiledPackage, Timings};
 use stage0::package::{DependencyGraph, LoadError, ModuleGraph, PackageSources};
+use stage0::resolve::Binding;
 use stage0::source::{ModuleId, PackageId};
 use std::fs;
 use std::io::ErrorKind;
@@ -246,7 +251,8 @@ fn graph_keeps_reachable_files_separate_with_original_spans() {
     assert_eq!(edge.target, root_module("json.match"));
     let decl = &file.imports[edge.declaration];
     assert_eq!(&entry[decl.span.start..decl.span.end], "import self.json.r#match.{read as load}");
-    let alias = decl.items[0].alias.as_ref().unwrap();
+    let ImportKind::Selective(items) = &decl.kind else { panic!("expected selective import") };
+    let alias = items[0].alias.as_ref().unwrap();
     assert_eq!(&entry[alias.span.start..alias.span.end], "load");
     assert_eq!(file.items.len(), 1);
     let (source, nested) = graph.get(&edge.target).unwrap();
@@ -401,7 +407,9 @@ fn bind_helper_imports_from_disk_at_their_original_declarations() {
     let graph = ModuleGraph::load(fixture.sources(), "main").unwrap();
     let bindings = graph.bind_imports().unwrap();
     assert!(bindings.diagnostics().is_empty());
-    let found = bindings.module(graph.entry()).unwrap().get("lookup").unwrap();
+    let Some(Binding::Item(found)) = bindings.module(graph.entry()).unwrap().get("lookup") else {
+        panic!("expected imported item");
+    };
     let (_, helper) = graph.get(&root_module("helpers")).unwrap();
     assert!(std::ptr::eq(found.item, &helper.file.as_ref().unwrap().items[0]));
 
@@ -428,7 +436,10 @@ fn import_name_conflicts_point_to_the_selection() {
     };
     assert_eq!(diagnostic.code, "E0303");
     let (source, module) = graph.get(graph.entry()).unwrap();
-    assert_eq!(diagnostic.span, module.file.as_ref().unwrap().imports[0].items[1].span);
+    let ImportKind::Selective(items) = &module.file.as_ref().unwrap().imports[0].kind else {
+        panic!("expected selective import");
+    };
+    assert_eq!(diagnostic.span, items[1].span);
     assert_eq!(&source.text[diagnostic.span.start..diagnostic.span.end], "answer as local");
 }
 
@@ -777,19 +788,19 @@ fn dependency_aliases_share_one_declaration_and_typed_target() {
     f.write("helper/src/lib.and", "pub fn answer() {}\n");
     f.write(
         "app/src/main.and",
-        "import a.lib.{answer as first}\nimport b.lib.{answer as second}\nfn main() { first(); second(); }\n",
+        "import a.lib.{answer as first}\nimport b.lib as second\nfn main() { first(); second.answer(); }\n",
     );
     let dependencies = DependencyGraph::load(f.0.join("app")).unwrap();
     let graph = ModuleGraph::load_with_dependencies(&dependencies, "main").unwrap();
     assert_eq!(graph.iter().count(), 2);
     let bindings = graph.bind_imports().unwrap();
     let imports = bindings.module(graph.entry()).unwrap().imports();
-    let first = imports["first"];
-    let second = imports["second"];
+    let (Binding::Item(first), Binding::Module(second)) = (imports["first"], imports["second"]) else {
+        panic!("expected item and module bindings");
+    };
     assert_ne!(first.module.package, PackageId::ROOT);
-    assert_eq!(first.module, second.module);
-    let (source, module) = graph.get(first.module).unwrap();
-    assert!(std::ptr::eq(first.item, second.item));
+    assert_eq!(first.module, second);
+    let (source, module) = graph.get(second).unwrap();
     assert!(std::ptr::eq(first.item, &module.file.as_ref().unwrap().items[0]));
     assert_eq!(first.item.span.source, module.source);
 

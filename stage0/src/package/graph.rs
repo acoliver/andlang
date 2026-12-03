@@ -34,12 +34,12 @@ pub struct ModuleImport {
 }
 
 impl ModuleGraph {
-    /// Load the entry and follow selective `self` imports, without a manifest.
+    /// Load the entry and follow `self` imports, without a manifest.
     pub fn load(sources: PackageSources, entry: &str) -> Result<Self, LoadError> {
         Loader::new(sources, None).load(entry)
     }
 
-    /// Load the entry and follow selective imports breadth-first, in source
+    /// Load the entry and follow imports breadth-first, in source
     /// order. Only aliases from the importing package's own manifest are in
     /// scope. An unreadable entry returns a `LoadError`; other failures are
     /// attached to the source graph.

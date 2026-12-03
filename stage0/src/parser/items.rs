@@ -45,14 +45,21 @@ impl Parser {
     fn import_decl(&mut self) -> PResult<ImportDecl> {
         let start = self.bump().span;
         let same_package = self.tok().is_kw(Kw::SelfValue);
-        let path = self.import_path(start, same_package)?;
-        let items = self.import_items()?;
+        let (path, kind) = self.import_path(same_package)?;
         let span = start.to(self.prev_span());
         self.end_of_statement()?;
-        Ok(ImportDecl { same_package, path, items, span })
+        Ok(ImportDecl { same_package, path, kind, span })
     }
 
-    fn import_path(&mut self, start: Span, same_package: bool) -> PResult<Vec<Ident>> {
+    fn import_alias(&mut self) -> PResult<Option<Ident>> {
+        if self.tok().is_kw(Kw::As) {
+            self.bump();
+            return Ok(Some(self.ident("an import alias")?));
+        }
+        Ok(None)
+    }
+
+    fn import_path(&mut self, same_package: bool) -> PResult<(Vec<Ident>, ImportKind)> {
         let root = if same_package {
             let span = self.bump().span;
             Ident { name: "self".into(), span }
@@ -60,23 +67,13 @@ impl Parser {
             self.ident("a package name or `self`")?
         };
         let mut path = vec![root];
-        let mut selective = false;
         while self.eat_punct(".") {
             if self.tok().is_punct("{") {
-                selective = true;
-                break;
+                return Ok((path, ImportKind::Selective(self.import_items()?)));
             }
             path.push(self.ident("a module name")?);
         }
-        if !selective {
-            self.error(
-                "E0200",
-                start.to(self.prev_span()),
-                "non-selective imports are not yet supported by stage0",
-            );
-            return Err(());
-        }
-        Ok(path)
+        Ok((path, ImportKind::Module { alias: self.import_alias()? }))
     }
 
     fn import_items(&mut self) -> PResult<Vec<ImportItem>> {
@@ -84,12 +81,7 @@ impl Parser {
         let mut items = Vec::new();
         while !self.tok().is_punct("}") {
             let name = self.ident("an imported item name")?;
-            let alias = if self.tok().is_kw(Kw::As) {
-                self.bump();
-                Some(self.ident("an import alias")?)
-            } else {
-                None
-            };
+            let alias = self.import_alias()?;
             let span = alias.as_ref().map_or(name.span, |alias| name.span.to(alias.span));
             items.push(ImportItem { name, alias, span });
             if !self.eat_punct(",") && !self.tok().is_punct("}") {

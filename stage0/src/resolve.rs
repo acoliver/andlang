@@ -1,9 +1,9 @@
-//! I/O-free binding of selective imports ([mod.import], [mod.resolve]).
+//! I/O-free binding of module and selective imports ([mod.import], [mod.resolve]).
 
-use crate::ast::{self, ImportItem, ItemKind, Visibility};
+use crate::ast::{self, Ident, ImportDecl, ImportKind, ItemKind, Visibility};
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::package::ModuleGraph;
-use crate::source::ModuleId;
+use crate::source::{ModuleId, Span};
 use std::collections::BTreeMap;
 
 /// An original declaration. An import alias changes only the importing name.
@@ -13,11 +13,18 @@ pub struct Definition<'a> {
     pub item: &'a ast::Item,
 }
 
+/// An imported module namespace or an alias for a declaration.
+#[derive(Clone, Copy, Debug)]
+pub enum Binding<'a> {
+    Module(&'a ModuleId),
+    Item(Definition<'a>),
+}
+
 /// The direct declarations and imported names visible in one module.
 #[derive(Debug, Default)]
 pub struct ModuleBindings<'a> {
     definitions: BTreeMap<String, Definition<'a>>,
-    imports: BTreeMap<String, Definition<'a>>,
+    imports: BTreeMap<String, Binding<'a>>,
 }
 
 impl<'a> ModuleBindings<'a> {
@@ -27,13 +34,43 @@ impl<'a> ModuleBindings<'a> {
     }
 
     /// Successfully bound imports, keyed by their local name or alias.
-    pub fn imports(&self) -> &BTreeMap<String, Definition<'a>> {
+    pub fn imports(&self) -> &BTreeMap<String, Binding<'a>> {
         &self.imports
     }
 
     /// Look up a direct declaration or an imported binding.
-    pub fn get(&self, name: &str) -> Option<&Definition<'a>> {
-        self.definitions.get(name).or_else(|| self.imports.get(name))
+    pub fn get(&self, name: &str) -> Option<Binding<'a>> {
+        self.definitions.get(name).copied().map(Binding::Item).or_else(|| self.imports.get(name).copied())
+    }
+
+    /// Look up a member from another module's scope. Imported names are never exported.
+    pub(crate) fn member(
+        &self,
+        from: &ModuleId,
+        target: &ModuleId,
+        member: &Ident,
+    ) -> Result<Definition<'a>, Box<Diagnostic>> {
+        let Ident { name, span } = member;
+        let Some(&definition) = self.definitions.get(name) else {
+            return Err(Diagnostic::error(
+                "E0305",
+                *span,
+                format!("no item named `{name}` in module `{}`", target.name),
+            )
+            .into());
+        };
+        let denied = match definition.item.vis {
+            Visibility::Pub => None,
+            Visibility::Pkg if from.package != definition.module.package => {
+                Some("not public outside its package")
+            }
+            Visibility::Private if from != definition.module => Some("private to its declaring module"),
+            _ => None,
+        };
+        if let Some(reason) = denied {
+            return Err(Diagnostic::error("E0306", *span, format!("item `{name}` is {reason}")).into());
+        }
+        Ok(definition)
     }
 }
 
@@ -53,14 +90,36 @@ impl<'a> GraphBindings<'a> {
         &self.diagnostics
     }
 
-    fn bind(&mut self, from: &'a ModuleId, target: &ModuleId, selected: &ImportItem) {
-        let definition = self.resolve_selected(from, target, selected);
-        let local = selected.alias.as_ref().unwrap_or(&selected.name);
+    fn bind_import(&mut self, from: &'a ModuleId, target: &ModuleId, decl: &ImportDecl) {
+        let (&target, _) = self.modules.get_key_value(target).expect("collected target module");
+        match &decl.kind {
+            ImportKind::Module { alias } => {
+                let local = alias.as_ref().unwrap_or_else(|| decl.path.last().expect("nonempty path"));
+                self.bind(from, local, local.span, Ok(Binding::Module(target)));
+            }
+            ImportKind::Selective(items) => {
+                for selected in items {
+                    let local = selected.alias.as_ref().unwrap_or(&selected.name);
+                    let binding =
+                        self.modules[target].member(from, target, &selected.name).map(Binding::Item);
+                    self.bind(from, local, selected.span, binding);
+                }
+            }
+        }
+    }
+
+    fn bind(
+        &mut self,
+        from: &'a ModuleId,
+        local: &Ident,
+        span: Span,
+        binding: Result<Binding<'a>, Box<Diagnostic>>,
+    ) {
         let bindings = self.modules.get_mut(from).expect("collected importing module");
         let conflict = bindings.get(&local.name).is_some();
-        match definition {
-            Ok(definition) if !conflict => {
-                bindings.imports.insert(local.name.clone(), definition);
+        match binding {
+            Ok(binding) if !conflict => {
+                bindings.imports.insert(local.name.clone(), binding);
             }
             Ok(_) => {}
             Err(error) => self.diagnostics.entry(from).or_default().push(*error),
@@ -68,41 +127,10 @@ impl<'a> GraphBindings<'a> {
         if conflict {
             self.diagnostics.entry(from).or_default().push(Diagnostic::error(
                 "E0303",
-                selected.span,
+                span,
                 format!("the imported name `{}` conflicts with another name in this module", local.name),
             ));
         }
-    }
-
-    fn resolve_selected(
-        &self,
-        from: &ModuleId,
-        target: &ModuleId,
-        selected: &ImportItem,
-    ) -> Result<Definition<'a>, Box<Diagnostic>> {
-        let name = &selected.name.name;
-        let span = selected.name.span;
-        // Only declarations are exported, never names imported by the target.
-        let Some(&definition) = self.modules[target].definitions.get(name) else {
-            return Err(Diagnostic::error(
-                "E0305",
-                span,
-                format!("no item named `{name}` in module `{}`", target.name),
-            )
-            .into());
-        };
-        let denied = match definition.item.vis {
-            Visibility::Pub => None,
-            Visibility::Pkg if from.package != definition.module.package => {
-                Some("not public outside its package")
-            }
-            Visibility::Private if from != definition.module => Some("private to its declaring module"),
-            _ => None,
-        };
-        if let Some(reason) = denied {
-            return Err(Diagnostic::error("E0306", span, format!("item `{name}` is {reason}")).into());
-        }
-        Ok(definition)
     }
 }
 
@@ -121,9 +149,7 @@ impl ModuleGraph {
         for (id, _, module) in self.iter() {
             let file = module.file.as_ref().expect("valid graph");
             for edge in &module.imports {
-                for selected in &file.imports[edge.declaration].items {
-                    result.bind(id, &edge.target, selected);
-                }
+                result.bind_import(id, &edge.target, &file.imports[edge.declaration]);
             }
         }
         Some(result)

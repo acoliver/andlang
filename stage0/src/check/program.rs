@@ -92,6 +92,8 @@ impl<'a> Globals<'a> {
             std_view: modules.len(),
             source_views,
             module_ids: modules.iter().map(|m| m.id).collect(),
+            module_bindings: modules.iter().map(|m| m.bindings).collect(),
+            function_ids: HashMap::new(),
             struct_ids: HashMap::new(),
             list_tpl: None,
             views: vec![HashMap::new(); modules.len() + 1],

@@ -60,6 +60,7 @@ fn inst_desc(g: &Globals, generics: &[u32], tys: &[Ty]) -> String {
 
 #[derive(Clone, Copy)]
 enum Item {
+    Module(usize),
     Fn(usize),
     Const(usize),
     Struct(u32),
@@ -209,6 +210,9 @@ struct Globals<'a> {
     std_view: usize,
     source_views: HashMap<SourceId, usize>,
     module_ids: Vec<&'a ModuleId>,
+    module_bindings: Vec<Option<&'a crate::resolve::ModuleBindings<'a>>>,
+    /// Top-level function declarations, identified by their original source spans.
+    function_ids: HashMap<Span, usize>,
     /// `items` holds the active view, swapped out when entering another one.
     views: Vec<HashMap<String, Item>>,
     view: usize,
