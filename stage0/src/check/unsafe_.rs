@@ -23,8 +23,17 @@ enum P {
 }
 
 impl FnChecker<'_, '_> {
-    /// E0901 unless inside an `unsafe` block or function.
+    /// E1101 for an effect in a `pure fn` or a contract clause
+    /// ([contract.pure]).
+    pub(super) fn require_pure(&mut self, span: Span, what: &str) {
+        if let Some(context) = self.purity {
+            self.err("E1101", span, format!("{what} is not allowed in {context}"));
+        }
+    }
+
+    /// E0901 unless inside an `unsafe` block or function; never in pure code.
     pub(super) fn require_unsafe(&mut self, span: Span, what: &str) {
+        self.require_pure(span, what);
         if self.unsafe_depth == 0 {
             self.push(
                 Diagnostic::error("E0901", span, format!("{} requires an `unsafe` block", what))

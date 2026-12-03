@@ -219,6 +219,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// `print(...)` and the other printing built-ins: one format string.
     fn print_call(&mut self, b: Builtin, name: &str, args: &[ast::Arg], span: Span) -> ir::Expr {
         let loc = self.loc(span);
+        self.require_pure(span, &format!("output (`{name}`)"));
         if args.len() != 1 {
             self.err("E0402", span, format!("`{}` takes 1 argument but {} were given", name, args.len()));
             return error_expr(loc);
@@ -240,6 +241,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             );
             return error_expr(loc);
         }
+        self.require_pure(span, "`std.process.exit`");
         let code = self.expr(&args[0].value);
         self.coerce(code.ty, Ty::Int(IntTy::I32), args[0].value.span, "expected");
         ir::Expr { kind: ir::ExprKind::Exit(Box::new(code)), ty: Ty::Never, loc }

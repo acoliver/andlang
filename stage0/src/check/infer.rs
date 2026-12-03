@@ -25,6 +25,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             assign_lets: None,
             ret_loop: None,
             contract: None,
+            purity: None,
         }
     }
 

@@ -4,7 +4,7 @@
 // stdout: 2\n
 // stderr: panic: precondition failed: is_sorted(xs)\n  in first_at_least, called at precondition_failed.and:31:15\n
 // A failed `requires` is the caller's bug: it names the call site.
-fn is_sorted(xs: [i64]) -> bool {
+pure fn is_sorted(xs: [i64]) -> bool {
     for i in 1..xs.len() {
         if xs[i - 1] > xs[i] {
             return false

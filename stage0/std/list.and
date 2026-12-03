@@ -23,11 +23,11 @@ impl[T] List[T] {
         l
     }
 
-    pub fn len(self) -> usize {
+    pub pure fn len(self) -> usize {
         self.len
     }
 
-    pub fn is_empty(self) -> bool {
+    pub pure fn is_empty(self) -> bool {
         self.len == 0
     }
 
@@ -134,21 +134,21 @@ impl[T] List[T] {
         }
     }
 
-    pub fn first(self) -> ref T? {
+    pub pure fn first(self) -> ref T? {
         if self.len == 0 {
             return None
         }
         unsafe { Some(*self.ptr) }
     }
 
-    pub fn last(self) -> ref T? {
+    pub pure fn last(self) -> ref T? {
         if self.len == 0 {
             return None
         }
         unsafe { Some(*self.ptr.add(self.len - 1)) }
     }
 
-    pub fn get(self, i: usize) -> ref T? {
+    pub pure fn get(self, i: usize) -> ref T? {
         if i >= self.len {
             return None
         }
@@ -249,7 +249,7 @@ impl[T: Default] List[T] {
 }
 
 impl[T: PartialEq] List[T] {
-    pub fn contains(self, v: T) -> bool {
+    pub pure fn contains(self, v: T) -> bool {
         for x in self {
             if x == v {
                 return true
@@ -445,21 +445,21 @@ unsafe fn merge_sort[T](p: *mut T, n: usize, cmp: fn(T, T) -> Ordering) {
 /// The slice methods written in Andlang (core/stdlib.md, `List[T]`); `len`,
 /// `is_empty`, `contains`, `swap`, `reverse` and `fill` are built in.
 impl[T] [T] {
-    pub fn first(self) -> ref T? {
+    pub pure fn first(self) -> ref T? {
         if self.len() == 0 {
             return None
         }
         Some(self[0])
     }
 
-    pub fn last(self) -> ref T? {
+    pub pure fn last(self) -> ref T? {
         if self.len() == 0 {
             return None
         }
         Some(self[self.len() - 1])
     }
 
-    pub fn get(self, i: usize) -> ref T? {
+    pub pure fn get(self, i: usize) -> ref T? {
         if i >= self.len() {
             return None
         }

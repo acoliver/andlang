@@ -27,11 +27,11 @@ impl[K: Hash + Eq, V] Map[K, V] {
         Map { entries: List.new(), table: List.new() }
     }
 
-    pub fn len(self) -> usize {
+    pub pure fn len(self) -> usize {
         self.entries.len()
     }
 
-    pub fn is_empty(self) -> bool {
+    pub pure fn is_empty(self) -> bool {
         self.entries.len() == 0
     }
 
@@ -97,7 +97,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
         None
     }
 
-    pub fn get(self, k: K) -> ref V? {
+    pub pure fn get(self, k: K) -> ref V? {
         if self.find(k, map_hash(k)) is Some(e) {
             return Some(self.entries[e].value)
         }
@@ -111,7 +111,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
         None
     }
 
-    pub fn contains_key(self, k: K) -> bool {
+    pub pure fn contains_key(self, k: K) -> bool {
         self.find(k, map_hash(k)) is Some(_)
     }
 
@@ -257,11 +257,11 @@ impl[T: Hash + Eq] Set[T] {
         Set { map: Map.new() }
     }
 
-    pub fn len(self) -> usize {
+    pub pure fn len(self) -> usize {
         self.map.len()
     }
 
-    pub fn is_empty(self) -> bool {
+    pub pure fn is_empty(self) -> bool {
         self.map.len() == 0
     }
 
@@ -270,7 +270,7 @@ impl[T: Hash + Eq] Set[T] {
         self.map.insert(v, ()) is None
     }
 
-    pub fn contains(self, v: T) -> bool {
+    pub pure fn contains(self, v: T) -> bool {
         self.map.contains_key(v)
     }
 

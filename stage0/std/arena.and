@@ -71,7 +71,7 @@ impl[T] Arena[T] {
         id.index as usize
     }
 
-    pub fn get(self, id: Id[T]) -> ref T {
+    pub pure fn get(self, id: Id[T]) -> ref T {
         self.items[self.check(id)]
     }
 
@@ -80,11 +80,11 @@ impl[T] Arena[T] {
         self.items[i]
     }
 
-    pub fn len(self) -> usize {
+    pub pure fn len(self) -> usize {
         self.items.len()
     }
 
-    pub fn is_empty(self) -> bool {
+    pub pure fn is_empty(self) -> bool {
         self.items.len() == 0
     }
 

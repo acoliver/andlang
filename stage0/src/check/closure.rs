@@ -136,6 +136,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         span: Span,
     ) -> ir::Expr {
         let loc = self.loc(span);
+        // Any function could be behind the value.
+        self.require_pure(span, "calling a function value");
         let ft = match self.resolve(callee.ty) {
             Ty::Fn(f) => self.g.fn_types[f as usize].clone(),
             Ty::Error => {

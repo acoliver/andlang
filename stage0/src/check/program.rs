@@ -688,6 +688,9 @@ impl FnChecker<'_, '_> {
                 if f.c_abi {
                     self.check_ffi_sig(f, params, ret);
                 }
+                if f.pure_ {
+                    self.check_pure_sig(f);
+                }
                 if !f.contracts.is_empty() {
                     return self.contract_body(f, b, ret);
                 }

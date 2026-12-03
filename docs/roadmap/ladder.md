@@ -412,8 +412,13 @@ reports the clause. `--contracts=all|safety|none` picks the checks when the
 final program is compiled; debug builds check all and `--release` only
 safety clauses. Stage0 limits: `old` of integers, floats and `bool` only;
 no contracts on functions without a body; a contract whose evaluation
-panics reports that panic rather than a contract failure. Not yet:
-`pure fn` (E1101), `invariant` (E1106), trait-method contracts (E1104),
+panics reports that panic rather than a contract failure. `pure fn` and
+contract clauses are free of effects (E1101): no output, no calls to
+functions that are not `pure` or through function values, no `mut`/`take`
+parameters, no `unsafe`. The standard library's query methods (`len`,
+`is_empty`, `get`, `first`, `last`, `contains`, `contains_key`, `is_some`,
+`is_none`, `is_ok`, `is_err`) are `pure`; its `pure` bodies are trusted.
+Not yet: `invariant` (E1106), trait-method contracts (E1104),
 `@safety_doc_only` and the `std` safety-clause check (E1102).
 C interop: `@link("name")` on an `extern "C"` block links the library
 (`-lname`). A function defined as `extern "C" fn f(...) { ... }` uses the C

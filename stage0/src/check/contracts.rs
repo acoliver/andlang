@@ -90,7 +90,9 @@ impl FnChecker<'_, '_> {
     /// `if <on> { if !(clause) { <fail> } }` for one clause.
     fn contract_check(&mut self, c: &Contract, function: &str) -> ir::Stmt {
         let loc = self.loc(c.span);
+        let saved = self.purity.replace("a contract");
         let cond = self.expr_hint(&c.expr, Some(Ty::Bool));
+        self.purity = saved;
         let (cond, _) = self.coerce_expr(cond, Ty::Bool, c.expr.span, "a contract clause must be");
         let failure = ContractFailure {
             postcondition: c.kind == ContractKind::Ensures,
@@ -156,6 +158,31 @@ impl FnChecker<'_, '_> {
         self.locals[id].hidden = true;
         self.contract.as_mut().expect("checked above").olds.push(ir::Stmt::Let(id, Some(value)));
         self.local_expr(id, loc)
+    }
+
+    /// A `pure fn` takes no `mut` or `take` parameters and is not `unsafe`;
+    /// its body is then checked as pure code ([contract.pure]). The standard
+    /// library's `pure` declarations are trusted: their bodies may use
+    /// `unsafe` internally.
+    pub(super) fn check_pure_sig(&mut self, f: &ast::FnDecl) {
+        if let Some((mode, span)) = f.self_param {
+            if mode != ast::ParamMode::Borrow {
+                self.err("E1101", span, "a `pure fn` cannot take `mut self` or `take self`");
+            }
+        }
+        for p in &f.params {
+            if p.mode != ast::ParamMode::Borrow {
+                self.err("E1101", p.name.span, "a `pure fn` cannot take `mut` or `take` parameters");
+            }
+        }
+        if f.unsafe_ {
+            self.err("E1101", f.name.span, "a `pure fn` cannot be `unsafe`");
+        }
+        // An `unsafe` one is already rejected; its unsafe operations would
+        // only repeat that.
+        if !f.unsafe_ && self.g.module_id().package != crate::source::PackageId::Std {
+            self.purity = Some("a `pure fn`");
+        }
     }
 
     /// `result` outside `ensures` (E1105), when no local has that name.

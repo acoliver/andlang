@@ -1,0 +1,65 @@
+// spec: contract.pure, contract.syntax, contract.meaning
+// since: v0.08
+// stdout: 6\n3\nfirst 4\ncount 2\nempty false\n
+// `pure fn`s are ordinary functions that contracts may call, as are the
+// standard library's query methods (`len`, `get`, `contains`, `is_some`).
+
+pure fn sum(xs: [i64]) -> i64 {
+    var total: i64 = 0
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+struct Stack { items: List[i64] }
+
+impl Stack {
+    pure fn size(self) -> usize { self.items.len() }
+
+    fn push(mut self, v: i64)
+        ensures self.size() == old(self.size()) + 1
+        ensures self.items.last().is_some()
+    {
+        self.items.push(v)
+    }
+
+    fn pop(mut self) -> i64?
+        ensures match result {
+            Some(_) => self.size() + 1 == old(self.size()),
+            None => self.items.is_empty(),
+        }
+    {
+        self.items.pop()
+    }
+}
+
+fn count_of(xs: List[i64], v: i64) -> usize
+    requires xs.contains(v) || !xs.is_empty() || xs.len() == 0
+    ensures result <= xs.len()
+{
+    var n: usize = 0
+    for x in xs {
+        if x == v {
+            n += 1
+        }
+    }
+    n
+}
+
+fn main() {
+    const xs: [i64; 3] = [1, 2, 3]
+    println("{sum(xs[..])}")
+    var s = Stack { items: List.new() }
+    s.push(4)
+    s.push(2)
+    s.push(4)
+    println("{s.size()}")
+    match s.items.get(0) {
+        Some(v) => println("first {v}"),
+        None => println("none"),
+    }
+    println("count {count_of(s.items, 4)}")
+    s.pop()
+    println("empty {s.items.is_empty()}")
+}

@@ -354,6 +354,9 @@ struct FnChecker<'g, 'a> {
     ret_loop: Option<LoopId>,
     /// Checking a contract clause.
     contract: Option<contracts::ContractCtx>,
+    /// Checking code that must be free of effects: a `pure fn` or a
+    /// contract clause, named for E1101 ([contract.pure]).
+    purity: Option<&'static str>,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
 }

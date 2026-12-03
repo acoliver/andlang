@@ -1,0 +1,55 @@
+// spec: contract.pure
+// since: v0.08
+// expect-error: E1101 at 18:22
+// expect-error: E1101 at 32:5
+// expect-error: E1101 at 36:5
+// expect-error: E1101 at 37:5
+// expect-error: E1101 at 40:20
+// expect-error: E1101 at 42:16
+// expect-error: E1101 at 47:14
+// no-other-diagnostics
+// A `pure fn` and every contract clause are free of effects (E1101): no
+// output, no calls to functions that are not `pure`, no calls through
+// function values, no `mut`/`take` parameters, no `unsafe`.
+struct Counter { n: i64 }
+
+impl Counter {
+    pure fn get(self) -> i64 { self.n }
+    pure fn bump(mut self) { self.n += 1 }
+}
+
+fn noisy(x: i64) -> i64 {
+    println("noisy")
+    x
+}
+
+pure fn total(xs: [i64]) -> i64 {
+    var sum: i64 = 0
+    for x in xs {
+        sum += x
+    }
+    const twice = (v: i64) -> i64 => v * 2
+    twice(sum)
+}
+
+pure fn effects(x: i64) -> i64 {
+    println("x is {x}")
+    noisy(x)
+}
+
+pure fn takes(take s: String) -> usize { s.len() }
+
+pure unsafe fn raw(p: *i64) -> i64 { *p }
+
+pure fn uses_list(xs: List[i64]) -> usize { xs.len() }
+
+fn guarded(x: i64) -> i64
+    requires noisy(x) > 0
+{
+    x
+}
+
+fn main() {
+    const c = Counter { n: 1 }
+    println("{c.get()}")
+}

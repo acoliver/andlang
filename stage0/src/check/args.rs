@@ -33,6 +33,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if decl.unsafe_ || (decl.extern_c && !decl.safe) {
             let what = if decl.extern_c { "foreign" } else { "unsafe" };
             self.require_unsafe(span, &format!("calling the {} function `{}`", what, name));
+        } else if !decl.pure_ {
+            self.require_pure(span, &format!("calling `{}`, which is not a `pure fn`,", name));
         }
         let generic = !self.g.fns[idx].generics.is_empty() && self.g.fns[idx].inst.is_none();
         let (tys, sig) = if generic {

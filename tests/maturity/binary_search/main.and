@@ -6,7 +6,7 @@
 // guarantees (where the key is, or that it is absent). The contracts are
 // checked at run time in debug builds.
 
-fn is_sorted(xs: [i64]) -> bool {
+pure fn is_sorted(xs: [i64]) -> bool {
     for i in 1..xs.len() {
         if xs[i - 1] > xs[i] {
             return false
@@ -15,7 +15,7 @@ fn is_sorted(xs: [i64]) -> bool {
     true
 }
 
-fn contains(xs: [i64], key: i64) -> bool {
+pure fn contains(xs: [i64], key: i64) -> bool {
     for x in xs {
         if x == key {
             return true

@@ -389,7 +389,7 @@ impl Parser {
             TokenKind::Kw(k @ (Kw::Comptime | Kw::Unsafe)) => {
                 self.unsupported(&format!("`{}` functions and blocks are", k.as_str()))
             }
-            TokenKind::Ident(s) if s == "pure" => self.unsupported("`pure` functions are"),
+            TokenKind::Ident(s) if s == "pure" => Ok(ItemKind::Fn(self.pure_fn()?)),
             TokenKind::Ident(s)
                 if s == "scoped" && matches!(self.nth(1).kind, TokenKind::Kw(Kw::Struct | Kw::Enum)) =>
             {
@@ -455,6 +455,7 @@ impl Parser {
             name,
             generics,
             unsafe_: false,
+            pure_: false,
             extern_c: false,
             link: None,
             c_abi: false,
@@ -501,6 +502,23 @@ impl Parser {
             let expr = self.with_no_struct(true, |p| p.expr_no_assign())?;
             out.push(Contract { kind, span: t.span.to(expr.span), expr });
         }
+    }
+
+    /// `pure fn ...` ([contract.pure]).
+    fn pure_fn(&mut self) -> PResult<FnDecl> {
+        self.bump(); // pure
+                     // `pure unsafe fn` parses, to be rejected as E1101 by the checker.
+        let unsafe_ = self.tok().is_kw(Kw::Unsafe);
+        if unsafe_ {
+            self.bump();
+        }
+        if !self.tok().is_kw(Kw::Fn) {
+            return self.unexpected("`fn` after `pure`");
+        }
+        let mut f = self.fn_decl()?;
+        f.pure_ = true;
+        f.unsafe_ = unsafe_;
+        Ok(f)
     }
 
     /// The parameters up to the closing `)`, which is not consumed.
@@ -852,7 +870,11 @@ impl Parser {
                 TokenKind::Kw(k @ (Kw::Comptime | Kw::Unsafe | Kw::Extern)) => {
                     return self.unsupported(&format!("`{}` functions are", k.as_str()))
                 }
-                TokenKind::Ident(s) if s == "pure" => return self.unsupported("`pure` functions are"),
+                TokenKind::Ident(s) if s == "pure" => {
+                    let mut f = self.pure_fn()?;
+                    f.vis = vis;
+                    fns.push(f);
+                }
                 _ => return self.unexpected("`fn` or `}` in an impl block"),
             }
         }

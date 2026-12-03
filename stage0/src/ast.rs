@@ -341,6 +341,9 @@ pub struct FnDecl {
     pub generics: Vec<GenericParam>,
     /// `unsafe fn` ([unsafe.ops]).
     pub unsafe_: bool,
+    /// `pure fn`: no observable effects, callable from contracts
+    /// ([contract.pure]).
+    pub pure_: bool,
     /// Declared in an `extern "C"` block ([ffi.extern]); `safe`: `@safe`.
     pub extern_c: bool,
     /// The library named by `@link` on the foreign function's `extern` block.
