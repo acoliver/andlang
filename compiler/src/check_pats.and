@@ -59,10 +59,15 @@ impl Globals {
     }
 
     /// The non-generic enum of a variant pattern.
-    fn pat_enum(self, path: [Ident], dot: bool, t: Ty) -> u32? {
-        const e = if dot {
-            if self.resolve(t) is .Enum(e) { Some(e) } else { None }
-        } else if path.len() != 1 {
+    /// The enum of `.Name` (the matched value's) or of `Type.Name` and
+    /// `Self.Name`, a generic one with fresh arguments (stage0's
+    /// `dot_pat_enum` and `named_pat_enum`); None for an unknown one
+    /// (E0404, E0305: not ported).
+    fn pat_enum(mut self, src: Sources, path: [Ident], dot: bool, t: Ty) -> u32? {
+        if dot {
+            return if self.resolve(t) is .Enum(e) { Some(e) } else { None }
+        }
+        const e = if path.len() != 1 {
             None
         } else if path[0].name.as_str() == "Self" {
             if self.body.self_ty is Some(.Enum(e)) { Some(e) } else { None }
@@ -72,8 +77,11 @@ impl Globals {
             None
         }
         match e {
-            Some(x) if self.enums[x as usize].params.is_empty() && self.enums[x as usize].generic is None => Some(x),
-            _ => None,
+            Some(x) => match self.fresh_nominal(src, Ty.Enum(x)) {
+                .Enum(y) => Some(y),
+                _ => None,
+            },
+            None => None,
         }
     }
 
@@ -84,10 +92,10 @@ impl Globals {
             }
             return self.tuple_struct_pat(src, name, fields, rest, t, kind, mut b, first, in_or)
         }
-        const eid = match self.pat_enum(path, dot, t) {
+        const eid = match self.pat_enum(src, path, dot, t) {
             Some(e) => e,
             None => {
-                self.unported("variant patterns of generic or unknown enums")
+                self.unported("E0404 and E0305 for a variant pattern")
                 return None
             },
         }
