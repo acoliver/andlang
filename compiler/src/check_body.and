@@ -5,7 +5,7 @@
 
 import self.ast.{TypeExpr, Expr as AstExpr, ExprKind as A, Stmt as AstStmt, Block as AstBlock, Ident, Span, BinOp, UnOp, Pat as AstPat, ParamMode}
 import self.types.{Ty, IntTy, FloatTy, int_from_name}
-import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, Builtin, builtin_named, FmtPart, CallArg, Place, local_place}
+import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, Builtin, builtin_named, FmtPart, CallArg, Place, Proj, local_place}
 import self.globals.{Globals, Sources, Entry}
 import self.body.{Class, LoopCtx}
 import self.const_expr.{cexpr}
@@ -145,14 +145,20 @@ impl Globals {
 
     /// A local named as an assignment target (other places are not ported).
     pub fn local_place(mut self, src: Sources, e: Id[AstExpr]) -> (Place, Ty)? {
-        const (p, t) = self.assign_place(src, e)?
+        var (p, t) = self.assign_place(src, e)?
         const l = match p.root {
             .Local(l) => l,
             .Static(_) => return None,
         }
         self.capture(l, true)
-        if p.path.is_empty() && self.resolve(t) is .Ref(_) {
-            self.unported("assigning through a `mut ref`")
+        // A binding holding a `mut ref T` names the borrowed place: an
+        // assignment writes through it (stage0's `write_through_mut_ref`).
+        if p.path.is_empty() && !(self.body.locals[l as usize].kind is .Var) && self.resolve(t) is .Ref(r) && self.tables.refs[r as usize].1 {
+            p.path.push(Proj.Deref)
+            t = self.tables.refs[r as usize].0
+        }
+        if p.path.is_empty() && self.resolve(t) is .Ref(_) && !(self.body.locals[l as usize].kind is .Var) {
+            self.unported("E0503 for assigning to a shared `ref`")
             return None
         }
         // Behind a borrow the borrow decides, and an element of a slice
