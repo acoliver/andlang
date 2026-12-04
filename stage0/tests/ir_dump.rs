@@ -1,0 +1,121 @@
+//! `andlang ir`: the typed IR as the checker produces it, the reference the
+//! self-hosted checker is compared with (docs/roadmap/v0.1-mvp.md).
+
+use stage0::cfg::Config;
+use stage0::driver::{self, CompileMode, Timings};
+use stage0::source::SourceFile;
+use std::path::{Path, PathBuf};
+
+fn ir(path: &str, text: &str) -> driver::Compiled {
+    let file = SourceFile::new(path, text.to_string());
+    driver::compile_with_mode(&file, CompileMode::Ir, Config::host(true), &mut Timings::new(false))
+}
+
+/// The functions of the dump declared in the entry module (`u0`).
+fn user_functions(dump: &str) -> String {
+    let mut out = String::new();
+    let mut keep = false;
+    for line in dump.lines() {
+        if let Some(rest) = line.strip_prefix("  fn ") {
+            keep = rest.split(' ').nth(3).is_some_and(|m| m.starts_with("u0:"));
+        } else if !line.starts_with("    ") {
+            keep = false;
+        }
+        if keep {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+#[test]
+fn functions_types_and_spans() {
+    let src = "struct P { x: i32, y: i32 }\nfn sum(p: P) -> i32 { p.x + p.y }\n\
+               fn main() {\n    var p = P { x: 1, y: 2 }\n    p.x += 3\n    println(\"{sum(p):>4}\")\n}\n";
+    let compiled = ir("t.and", src);
+    assert!(!compiled.diags.has_errors());
+    let expected = "  fn 0 sum normal u0:t src=0 params=[0] ret=i32 loops=0 export=- inline=-
+    local 0 p P param borrow @35:36
+    block : i32
+      tail
+        binary + : i32 @50:59
+          field 0 : i32 @50:53
+            local 0 : P @50:51
+          field 1 : i32 @56:59
+            local 0 : P @56:57
+  fn 1 main normal u0:t src=0 params=[] ret=() loops=0 export=- inline=-
+    local 0 p P var @82:83
+    block : ()
+      let 0
+        struct 0 : P @86:102
+          field 0
+            int 1 : i32 @93:94
+          field 1
+            int 2 : i32 @99:100
+      compound + @107:115
+        place local 0
+          field 0
+        int 3 : i32 @114:115
+      tail
+        print Println : () @120:142
+          spec \" >4\"
+            call 0 : i32 @130:136
+              arg borrow
+                local 0 : P @134:135
+";
+    assert_eq!(user_functions(compiled.output.as_deref().unwrap()), expected);
+}
+
+#[test]
+fn ownership_analysis_does_not_run() {
+    // A use after a move is reported by ownership analysis, after the
+    // checker: the IR is still produced.
+    let src = "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    eat(s)\n    eat(s)\n}\n";
+    let compiled = ir("t.and", src);
+    assert!(!compiled.diags.has_errors(), "{:?}", compiled.diags.items);
+    assert!(compiled.output.unwrap().contains("  fn "));
+    // A type error stops before the IR.
+    let compiled = ir("t.and", "fn main() { const x: i32 = true }\n");
+    assert!(compiled.diags.has_errors() && compiled.output.is_none());
+}
+
+fn fixtures(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.join("andlang.toml").is_file() {
+            continue;
+        } else if p.is_dir() {
+            fixtures(&p, out);
+        } else if p.extension().is_some_and(|e| e == "and") {
+            out.push(p);
+        }
+    }
+}
+
+/// Every expression kind the checker produces can be dumped.
+#[test]
+fn every_program_fixture_dumps() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut files = Vec::new();
+    fixtures(&root.join("tests/run"), &mut files);
+    assert!(files.len() > 300, "only {} fixtures", files.len());
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let chunks: Vec<&[PathBuf]> = files.chunks(files.len().div_ceil(workers)).collect();
+    std::thread::scope(|s| {
+        for chunk in chunks {
+            s.spawn(move || {
+                for path in chunk {
+                    let file = driver::load(&path.to_string_lossy()).ok().unwrap();
+                    let mut config = Config::host(true);
+                    config.test =
+                        file.text.lines().map_while(|l| l.strip_prefix("// ")).any(|l| l == "command: test");
+                    let compiled =
+                        driver::compile_with_mode(&file, CompileMode::Ir, config, &mut Timings::new(false));
+                    assert!(compiled.output.is_some(), "{}: no IR", path.display());
+                }
+            });
+        }
+    });
+}

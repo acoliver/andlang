@@ -5,6 +5,7 @@
 pub use crate::ast::{BinOp, ParamMode, UnOp};
 use crate::source::Span;
 
+pub mod dump;
 mod walk;
 pub use walk::*;
 

@@ -65,7 +65,7 @@ prelude!(
 );
 
 pub struct Compiled {
-    pub c_source: Option<String>,
+    pub output: Option<String>,
     /// Libraries to link the executable with ([ffi.extern]).
     pub link_libraries: Vec<String>,
     pub diags: Diagnostics,
@@ -101,6 +101,9 @@ pub enum CompileMode {
     SyntaxOnly,
     Check,
     EmitC,
+    /// Stops after type checking, before ownership analysis, and outputs
+    /// the typed IR as text (`andlang ir`).
+    Ir,
 }
 
 /// Stage wall times in execution order. Disabled runs do not read the clock.
@@ -154,13 +157,13 @@ pub fn compile_with_mode(
     let (tokens, mut diags) = timings.measure("lex", || lexer::lex(&file.text));
     // Lexical errors can cause misleading follow-on syntax errors.
     if diags.has_errors() {
-        return Compiled { c_source: None, link_libraries: Vec::new(), diags, sources };
+        return Compiled { output: None, link_libraries: Vec::new(), diags, sources };
     }
     let (mut ast, pdiags) = timings.measure("parse", || parser::parse(tokens));
     config.configure(&mut ast);
     diags.extend(pdiags);
     if mode == CompileMode::SyntaxOnly || diags.has_errors() {
-        return Compiled { c_source: None, link_libraries: Vec::new(), diags, sources };
+        return Compiled { output: None, link_libraries: Vec::new(), diags, sources };
     }
     let name = unit_name(&file.display_path);
     let file_name =
@@ -170,11 +173,11 @@ pub fn compile_with_mode(
     }
     let id = ModuleId { package: PackageId::ROOT, name: name.clone() };
     let modules = [check::ModuleInput { id: &id, source, file: &ast, bindings: None }];
-    let (program, cdiags) = check_modules(&modules, &mut sources, &name, file_name, config, timings);
+    let (program, cdiags) = check_modules(&modules, &mut sources, &name, file_name, config, mode, timings);
     diags.extend(cdiags);
-    let c_source = emit_if_requested(program.as_ref(), &sources, mode, timings);
+    let output = output(program.as_ref(), &sources, mode, timings);
     let link_libraries = program.map(|p| p.link_libraries).unwrap_or_default();
-    Compiled { c_source, link_libraries, diags, sources }
+    Compiled { output, link_libraries, diags, sources }
 }
 
 /// A standalone file with imports: load it as a module graph, which can
@@ -193,7 +196,7 @@ fn compile_standalone_graph(
         .expect("a preloaded standalone entry loads without I/O");
     let compiled = package::compile_graph(&graph, name, Some(file_name), mode, timings);
     let link_libraries = compiled.link_libraries().to_vec();
-    Compiled { c_source: compiled.c_source, link_libraries, diags: compiled.diags, sources: compiled.sources }
+    Compiled { output: compiled.output, link_libraries, diags: compiled.diags, sources: compiled.sources }
 }
 
 fn check_modules(
@@ -202,6 +205,7 @@ fn check_modules(
     package: &str,
     file_name: &str,
     config: Config,
+    mode: CompileMode,
     timings: &mut Timings,
 ) -> (Option<ir::Program>, Diagnostics) {
     // `andlang test`: the entry module's `main` is replaced by the harness.
@@ -243,8 +247,10 @@ fn check_modules(
     let (program, cdiags) =
         timings.measure("check", || check::check(modules, ast, &prelude, sources, package, file_name));
     diags.extend(cdiags);
-    let program =
-        program.and_then(|mut p| check_ownership(&mut p, sources, &mut diags, timings).then_some(p));
+    // `Ir` shows the checker's output: ownership analysis rewrites it.
+    let program = program.and_then(|mut p| {
+        (mode == CompileMode::Ir || check_ownership(&mut p, sources, &mut diags, timings)).then_some(p)
+    });
     if let Some((id, _)) = derived {
         remap_derived(&mut diags, &generated, id);
     }
@@ -281,20 +287,26 @@ fn check_ownership(
     !failed
 }
 
-fn emit_if_requested(
+/// The text `mode` produces from a checked program: the C source, or the
+/// typed IR.
+fn output(
     program: Option<&ir::Program>,
     sources: &SourceMap,
     mode: CompileMode,
     timings: &mut Timings,
 ) -> Option<String> {
-    let p = program.filter(|_| mode == CompileMode::EmitC)?;
-    Some(timings.measure("emit-c", || {
-        emit_c::emit(p, &|span| {
-            let source = sources.get(span.source);
-            let (line, col) = source.line_col(span.start);
-            Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
-        })
-    }))
+    let p = program?;
+    match mode {
+        CompileMode::EmitC => Some(timings.measure("emit-c", || {
+            emit_c::emit(p, &|span| {
+                let source = sources.get(span.source);
+                let (line, col) = source.line_col(span.start);
+                Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
+            })
+        })),
+        CompileMode::Ir => Some(ir::dump::dump(p)),
+        CompileMode::SyntaxOnly | CompileMode::Check => None,
+    }
 }
 
 /// Diagnostics inside generated derive code are reported at the `@derive`
@@ -429,7 +441,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// executable path.
 pub fn build_executable(
     source_path: &str,
-    c_source: &str,
+    output: &str,
     libraries: &[String],
     profile: Profile,
 ) -> Result<PathBuf, String> {
@@ -437,7 +449,7 @@ pub fn build_executable(
     let flags = cc_flags(profile);
     let links: Vec<String> = libraries.iter().map(|l| format!("-l{l}")).collect();
     let key = fnv1a(&[
-        c_source.as_bytes(),
+        output.as_bytes(),
         cc.join(" ").as_bytes(),
         flags.join(" ").as_bytes(),
         links.join(" ").as_bytes(),
@@ -451,7 +463,7 @@ pub fn build_executable(
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("cannot create cache directory `{}`: {}", dir.display(), e))?;
     let c_path = dir.join(format!("{}.c", name));
-    write_atomic(&c_path, c_source.as_bytes())
+    write_atomic(&c_path, output.as_bytes())
         .map_err(|e| format!("cannot write `{}`: {}", c_path.display(), e))?;
     let tmp_exe = dir.join(format!("{}.tmp{}", name, std::process::id()));
     let output = Command::new(&cc[0])
@@ -486,7 +498,7 @@ mod tests {
         let source = SourceFile::new("imports.and", text.into());
         let compiled =
             compile_with_mode(&source, CompileMode::Check, Config::host(true), &mut Timings::default());
-        assert!(compiled.c_source.is_none());
+        assert!(compiled.output.is_none());
         assert_eq!(compiled.diags.items.len(), 1);
         let diagnostic = &compiled.diags.items[0];
         assert_eq!(diagnostic.code, "E0200");
@@ -499,7 +511,7 @@ mod tests {
         let compiled =
             compile_with_mode(&source, CompileMode::EmitC, Config::host(true), &mut Timings::default());
         assert!(compiled.diags.items.is_empty(), "{:?}", compiled.diags.items);
-        assert!(compiled.c_source.is_some());
+        assert!(compiled.output.is_some());
     }
 
     /// The standard library cannot be replaced, so its own rule ([contract.safety])

@@ -4,9 +4,10 @@ use super::*;
 use crate::package::ModuleGraph;
 
 pub struct CompiledPackage {
-    /// Available after successful checking (including ownership analysis).
+    /// Available after successful checking (including ownership analysis,
+    /// except in `CompileMode::Ir`).
     pub program: Option<ir::Program>,
-    pub c_source: Option<String>,
+    pub output: Option<String>,
     pub diags: Diagnostics,
     pub sources: SourceMap,
 }
@@ -49,15 +50,15 @@ pub fn compile_graph(
 ) -> CompiledPackage {
     let mut sources = graph.sources.clone();
     let mut diags = Diagnostics { items: graph.diagnostics().map(|(_, d)| d.clone()).collect() };
-    let (program, c_source) = if mode != CompileMode::SyntaxOnly && !diags.has_errors() {
-        let (program, checked) = check_graph(graph, package, file_name, &mut sources, timings);
+    let (program, output) = if mode != CompileMode::SyntaxOnly && !diags.has_errors() {
+        let (program, checked) = check_graph(graph, package, file_name, &mut sources, mode, timings);
         diags.extend(checked);
-        let c_source = emit_if_requested(program.as_ref(), &sources, mode, timings);
-        (program, c_source)
+        let output = output(program.as_ref(), &sources, mode, timings);
+        (program, output)
     } else {
         (None, None)
     };
-    CompiledPackage { program, c_source, diags, sources }
+    CompiledPackage { program, output, diags, sources }
 }
 
 fn check_graph(
@@ -65,6 +66,7 @@ fn check_graph(
     package: &str,
     file_name: Option<&str>,
     sources: &mut SourceMap,
+    mode: CompileMode,
     timings: &mut Timings,
 ) -> (Option<ir::Program>, Diagnostics) {
     let bindings = timings.measure("resolve", || graph.bind_imports().expect("valid graph"));
@@ -87,7 +89,8 @@ fn check_graph(
     modules.sort_by_key(|m| m.id != graph.entry());
     let file_name =
         file_name.map_or_else(|| sources.get(modules[0].source).display_path.clone(), str::to_owned);
-    let (program, checked) = check_modules(&modules, sources, package, &file_name, graph.config(), timings);
+    let (program, checked) =
+        check_modules(&modules, sources, package, &file_name, graph.config(), mode, timings);
     diags.extend(checked);
     (program, diags)
 }

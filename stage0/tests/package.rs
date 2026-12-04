@@ -64,7 +64,7 @@ impl Fixture {
         let cache_anchor = self.0.join("src/main.and");
         let exe = driver::build_executable(
             cache_anchor.to_str().unwrap(),
-            compiled.c_source.as_deref().unwrap(),
+            compiled.output.as_deref().unwrap(),
             compiled.link_libraries(),
             driver::Profile::DEBUG,
         )
@@ -571,7 +571,7 @@ fn unsupported_import_kinds_are_diagnosed_at_the_selection() {
         "pub struct Token { value: i64 }\npkg fn helper() {}\npkg static LIMIT: i64 = 3\n",
     );
     let result = fixture.compile(CompileMode::EmitC);
-    assert!(result.program.is_none() && result.c_source.is_none());
+    assert!(result.program.is_none() && result.output.is_none());
     let short = result.render_diagnostics(Format::Short);
     assert!(short.contains("src/main.and:1:19: error[E0200]"), "{short}");
     assert!(!short.contains("src/main.and:1:26: error"), "{short}");

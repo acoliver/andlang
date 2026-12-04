@@ -40,10 +40,10 @@ fn stages(out: &Output) -> Vec<&str> {
 fn compile_api_still_emits_c_unless_syntax_only() {
     let file = SourceFile::new("hello.and", "fn main() {}".into());
     let compiled = driver::compile(&file, false);
-    assert!(compiled.c_source.is_some());
+    assert!(compiled.output.is_some());
     assert!(!compiled.diags.has_errors());
     let syntax = driver::compile(&file, true);
-    assert!(syntax.c_source.is_none());
+    assert!(syntax.output.is_none());
     assert!(!syntax.diags.has_errors());
 }
 

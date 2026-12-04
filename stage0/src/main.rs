@@ -20,6 +20,7 @@ Usage:
   andlang test <file.and> [<filter>]        run the `@test` functions whose names contain <filter>
   andlang lex <file.and>                    print the tokens and lexical errors, one per line
   andlang parse <file.and>                  print the syntax tree and syntax errors
+  andlang ir <file.and>                     print the typed IR the checker produces
   andlang explain <CODE>                    explain a diagnostic code, such as E0401
 
 A package directory containing andlang.toml and src/main.and may replace <file.and>.
@@ -100,7 +101,7 @@ fn parse_args() -> Result<Options, String> {
         }
     }
     let command = command.ok_or("no command given")?;
-    if !matches!(command.as_str(), "run" | "build" | "check" | "emit-c" | "test" | "lex" | "parse") {
+    if !matches!(command.as_str(), "run" | "build" | "check" | "emit-c" | "test" | "lex" | "parse" | "ir") {
         return Err(format!("unknown command `{}`", command));
     }
     let file = file.ok_or("no source file given")?;
@@ -174,6 +175,7 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
     let mode = match opts.command.as_str() {
         "check" if opts.syntax_only => CompileMode::SyntaxOnly,
         "check" => CompileMode::Check,
+        "ir" => CompileMode::Ir,
         _ => CompileMode::EmitC,
     };
     if Path::new(&opts.file).is_dir() {
@@ -207,7 +209,7 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
     }
-    finish(opts, compiled.c_source, &compiled.link_libraries, &opts.file, timings)
+    finish(opts, compiled.output, &compiled.link_libraries, &opts.file, timings)
 }
 
 /// `andlang lex` and `andlang parse`. As in compilation, a file with
@@ -256,7 +258,7 @@ fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> 
         return ExitCode::from(1);
     }
     let source = root.join("src/main.and");
-    finish(opts, compiled.c_source.clone(), compiled.link_libraries(), &source.to_string_lossy(), timings)
+    finish(opts, compiled.output.clone(), compiled.link_libraries(), &source.to_string_lossy(), timings)
 }
 
 fn report_dependency_error(opts: &Options, error: &DependencyError) -> ExitCode {
@@ -279,7 +281,7 @@ fn report_dependency_error(opts: &Options, error: &DependencyError) -> ExitCode 
 
 fn finish(
     opts: &Options,
-    c_source: Option<String>,
+    output: Option<String>,
     libraries: &[String],
     source: &str,
     timings: &mut Timings,
@@ -287,7 +289,11 @@ fn finish(
     if opts.command == "check" {
         return ExitCode::SUCCESS;
     }
-    let c = c_source.expect("no errors implies C output");
+    if opts.command == "ir" {
+        print!("{}", output.expect("no errors implies the IR"));
+        return ExitCode::SUCCESS;
+    }
+    let c = output.expect("no errors implies C output");
 
     if opts.command == "emit-c" {
         match &opts.out {
