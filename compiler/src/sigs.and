@@ -54,20 +54,29 @@ impl Globals {
         }
         const d = self.fns[i as usize].decl
         const f = fn_decl(src, d, None)
-        if !f.params.is_empty() || !self.main_ret_ok(self.sigs[i as usize].ret) {
+        // `fn main()` or `fn main() -> Result[(), E]`, where `E` must be
+        // displayable (E0703).
+        const ret = self.sigs[i as usize].ret
+        if self.main_error_ty(ret) is Some(t) && !displayable(t) && f.ret is Some(r) {
+            const name = self.ty_name(src, t)
+            const span = src.files[d.file as usize].types.get(r).span()
+            self.error("E0703", d.file, span, "`main` returns `Result[(), {name}]`, but `{name}` cannot be displayed")
+        }
+        const ret_ok = ret is .Unit || ret is .Error || self.main_error_ty(ret) is Some(_)
+        if !f.params.is_empty() || !ret_ok {
             self.error("E0004", d.file, f.sig_span, "`main` must have the signature `fn main()`".to_string())
         }
         Some(i)
     }
 
-    fn main_ret_ok(self, ret: Ty) -> bool {
+    /// `E` if `ret` is `Result[(), E]`.
+    fn main_error_ty(self, ret: Ty) -> Ty? {
         match ret {
-            .Unit | .Error => true,
             .Enum(e) => match self.enums[e as usize].generic {
-                Some((.Result, args)) => args[0] is .Unit && displayable(args[1]),
-                _ => false,
+                Some((.Result, args)) if args[0] is .Unit => Some(args[1]),
+                _ => None,
             },
-            _ => false,
+            _ => None,
         }
     }
 

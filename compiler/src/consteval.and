@@ -114,6 +114,10 @@ impl Globals {
                 self.error("E1004", file, span, msg.to_string())
                 None
             },
+            Err(.Forbidden(what, span)) => {
+                self.error("E1004", file, span, "not a constant expression: {what}")
+                None
+            },
             Err(.NotPorted(form, span)) => {
                 self.error("X0001", file, span, "{form} in a constant")
                 None

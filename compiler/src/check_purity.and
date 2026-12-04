@@ -1,0 +1,58 @@
+// Pure code ([contract.pure], stage0/src/check/contracts.rs
+// `check_pure_sig` and unsafe_.rs `require_pure`): a `pure fn` takes its
+// parameters by shared borrow and is not `unsafe`; its body, an
+// invariant's, and a contract clause may not have effects (E1101).
+
+import self.ast.{Span, FnDecl}
+import self.globals.{Globals, Sources}
+
+/// What pure code is checked as, for the message.
+pub enum Purity {
+    PureFn,
+    Invariant,
+    Contract,
+}
+
+fn purity_name(p: Purity) -> str {
+    match p {
+        .PureFn => "a `pure fn`",
+        .Invariant => "an invariant",
+        .Contract => "a contract",
+    }
+}
+
+impl Globals {
+    /// The signature of a `pure fn` (stage0's `check_pure_sig`); its body
+    /// is checked as pure unless it is `unsafe` or in the library.
+    pub fn check_pure_sig(mut self, src: Sources, f: FnDecl) {
+        const file = self.body.file
+        if f.self_param is Some(sp) && !(sp.mode is .Borrow) {
+            self.error("E1101", file, sp.span, "a `pure fn` cannot take `mut self` or `take self`".to_string())
+        }
+        for p in f.params {
+            if !(p.mode is .Borrow) {
+                self.error("E1101", file, p.name.span, "a `pure fn` cannot take `mut` or `take` parameters".to_string())
+            }
+        }
+        if f.unsafe_ {
+            self.error("E1101", file, f.name.span, "a `pure fn` cannot be `unsafe`".to_string())
+        }
+        if !f.unsafe_ && !self.std_package(src, file) {
+            self.body.purity = Some(if self.body.invariant_of is Some(_) { Purity.Invariant } else { Purity.PureFn })
+        }
+    }
+
+    /// Whether `file` belongs to the standard library: the prelude or a
+    /// bundled standard module.
+    fn std_package(self, src: Sources, file: u32) -> bool {
+        self.is_std(file) || ((file as usize) < src.labels.len() && src.labels[file as usize].as_str().starts_with("std:"))
+    }
+
+    /// E1101 for an effect (`what`, at `span`) in pure code.
+    pub fn require_pure(mut self, span: Span, what: str) {
+        if self.body.purity is Some(p) {
+            const file = self.body.file
+            self.error("E1101", file, span, "{what} is not allowed in {purity_name(p)}")
+        }
+    }
+}

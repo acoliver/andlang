@@ -5,6 +5,7 @@
 // Invariants and contracts inherited from a trait are not ported yet,
 // nor E1103.
 
+import self.check_purity.{Purity}
 import self.ast.{Block as AstBlock, Contract, ContractKind, FnDecl, Span, UnOp, Arg, Expr as AstExpr}
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, ContractSide}
@@ -163,7 +164,9 @@ impl Globals {
         const saved = self.body.file
         self.body.file = c.file
         const cspan = cexpr(src, self.body.file, c.expr).span
+        const purity = std.mem.replace(mut self.body.purity, Some(Purity.Contract))
         const v = self.expr_hint(src, c.expr, Some(Ty.Bool))
+        self.body.purity = purity
         const cond = self.coerce_expr(src, v, Ty.Bool, cspan)
         const text = self.source_text(src, cspan)
         self.body.file = saved

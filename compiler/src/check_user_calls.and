@@ -21,7 +21,21 @@ impl Globals {
     /// A call of function `f` whose generic arguments `known` are given
     /// (the rest are inferred), with the receiver `recv` (named at
     /// `rspan`) as the first argument of a method.
+    /// A call of an `unsafe` or foreign function needs `unsafe`; of any
+    /// but a `pure fn`, impure code (stage0's `user_call_known`).
+    fn call_effects(mut self, src: Sources, f: u32, span: Span) {
+        ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
+        const name = d.name.name.clone()
+        if d.unsafe_ || (d.extern_c && !d.safe) {
+            const what = if d.extern_c { "foreign" } else { "unsafe" }
+            self.require_unsafe("calling the {what} function `{name}`".as_str())
+        } else if !d.pure_ {
+            self.require_pure(span, "calling `{name}`, which is not a `pure fn`,".as_str())
+        }
+    }
+
     pub fn call_known(mut self, src: Sources, f: u32, known: [(u32, Ty)], take recv: Recv?, rspan: Span, args: [Arg], span: Span) -> Id[Expr] {
+        self.call_effects(src, f, span)
         const generic = !self.fns[f as usize].generics.is_empty() && self.fns[f as usize].inst is None
         var tys = List[Ty].new()
         var map = List[(u32, Ty)].new()

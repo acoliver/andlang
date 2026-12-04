@@ -385,7 +385,7 @@ impl Parser {
             }
             var f = self.fn_decl()?
             if f.body.is_none() {
-                self.error("E0203", f.sig_span, "an `extern \"C\"` function needs a body")
+                self.error("E0203", f.sig_span, "an `extern \"C\"` function needs a body; declare foreign functions in an `extern \"C\" {{ ... }}` block")
                 return None
             }
             f.c_abi = true
@@ -726,7 +726,8 @@ impl Parser {
             }
             if !found {
                 if !has_outer {
-                    self.error("E0305", name.span, "not a generic parameter of this item")
+                    const msg = "`{name.name}` is not a generic parameter of this item"
+                    self.error("E0305", name.span, msg.as_str())
                     return None
                 }
                 outer.push(GenericParam { name, bounds })

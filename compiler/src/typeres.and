@@ -3,7 +3,7 @@
 
 import self.ast.{TypeExpr, ArrayLen, Ident, Span, FnTypeParam}
 import self.types.{Ty, FloatTy, FnTy, FnParam, int_from_name}
-import self.globals.{Globals, Sources, Entry, Generic, Bound, alias_decl, copy_tys, copy_ids}
+import self.globals.{Globals, Sources, Entry, Generic, Bound, alias_decl, struct_decl, copy_tys, copy_ids}
 import self.collect.{joined, copy_type_ids}
 
 /// The primitive and built-in types, by name.
@@ -42,7 +42,7 @@ impl Globals {
                 const r = self.resolve_type(src, file, inner, self_ty)
                 if r is .Error { Ty.Error } else { self.tables.pointer(r, mutable) }
             },
-            .Fn(params, ret, c_abi, _) => self.fn_type(src, file, params[..], ret, c_abi, self_ty),
+            .Fn(params, ret, c_abi, span) => self.fn_type(src, file, params[..], ret, c_abi, span, self_ty),
             .Assoc(_, _, span) => {
                 const msg = "`Name = T` is only allowed in the arguments of a trait bound".to_string()
                 self.error("E0401", file, span, msg)
@@ -71,13 +71,51 @@ impl Globals {
         }
     }
 
-    fn fn_type(mut self, src: Sources, file: u32, params: [FnTypeParam], ret: Id[TypeExpr]?, c_abi: bool, self_ty: Ty?) -> Ty {
+    fn fn_type(mut self, src: Sources, file: u32, params: [FnTypeParam], ret: Id[TypeExpr]?, c_abi: bool, span: Span, self_ty: Ty?) -> Ty {
         var ps = List[FnParam].new()
         for p in params {
             ps.push(FnParam { mode: p.mode, ty: self.resolve_type(src, file, p.ty, self_ty) })
         }
         const r = if ret is Some(rt) { self.resolve_type(src, file, rt, self_ty) } else { Ty.Unit }
+        if c_abi && !self.c_fn_type_ok(src, file, ps[..], params, r, if ret is Some(rt) { src.files[file as usize].types.get(rt).span() } else { span }) {
+            return Ty.Error
+        }
         self.tables.function(FnTy { params: ps, ret: r, c_abi })
+    }
+
+    /// Whether values of `t` cross the C ABI unchanged (stage0's
+    /// `ffi_safe`).
+    pub fn ffi_safe(self, src: Sources, t: Ty) -> bool {
+        match t {
+            .Int(_) | .Float(_) | .Bool | .Char | .Ptr(_) | .Error => true,
+            .Fn(f) => self.tables.fn_types[f as usize].c_abi,
+            .Struct(s) => struct_decl(src, self.structs[s as usize].decl).repr_c,
+            _ => false,
+        }
+    }
+
+    /// An `extern "C" fn` type takes FFI-safe values by value and returns
+    /// one, or `()` (E0910; stage0's `c_fn_type_ok`). `ret_span` is the
+    /// result type's, or the whole type's without one.
+    fn c_fn_type_ok(mut self, src: Sources, file: u32, ps: [FnParam], params: [FnTypeParam], ret: Ty, ret_span: Span) -> bool {
+        var ok = true
+        for k in 0..ps.len() {
+            const msg = if !(ps[k].mode is .Borrow) {
+                "`extern \"C\" fn` parameters are passed by value, not `mut` or `take`".to_string()
+            } else if !self.ffi_safe(src, ps[k].ty) {
+                "`{self.ty_name(src, ps[k].ty)}` is not FFI-safe"
+            } else {
+                continue
+            }
+            self.error("E0910", file, src.files[file as usize].types.get(params[k].ty).span(), msg)
+            ok = false
+        }
+        if !(ret is .Unit) && !(ret is .Never) && !self.ffi_safe(src, ret) {
+            const msg = "`{self.ty_name(src, ret)}` is not FFI-safe"
+            self.error("E0910", file, ret_span, msg)
+            ok = false
+        }
+        ok
     }
 
     /// `[T; n]`.

@@ -85,6 +85,8 @@ pub struct Diag {
     pub code: String
     pub start: usize
     pub end: usize
+    /// The message; empty for the lexer's, whose messages are not ported.
+    pub message: String
 }
 
 /// A copy of an optional string.

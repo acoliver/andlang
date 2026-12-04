@@ -2,7 +2,7 @@
 // and literals given their values (stage0/src/check/program.rs `check_fn`,
 // `fn_body`, and check/finish.rs).
 
-import self.ast.{Span, Block as AstBlock}
+import self.ast.{Span, Block as AstBlock, FnDecl}
 import self.types.{Ty, FloatTy}
 import self.ir.{IterSrc, Place, Expr, ExprKind, Block, Stmt, CallArg, FmtPart, LocalKind, Local}
 import self.globals.{Globals, Sources, fn_decl}
@@ -46,6 +46,12 @@ impl Globals {
         self.body.invariant_of = self.fns[i].invariant_of
         const clauses = self.contract_clauses(src, i)
         const plan = self.invariant_plan(src, i)
+        if f.c_abi || (f.extern_c && f.body is None) {
+            self.check_ffi_sig(src, f, i)
+        }
+        if f.pure_ && f.body is Some(_) {
+            self.check_pure_sig(src, f)
+        }
         const body = match f.body {
             Some(b) if self.body.unported is None => {
                 const cs = clauses.unwrap()
@@ -76,6 +82,33 @@ impl Globals {
             self.error("E0401", self.body.file, b.span, msg)
         }
         body
+    }
+
+    /// The signature of a C function (stage0's `check_ffi_sig`): not
+    /// generic, parameters by value, FFI-safe types (E0910).
+    fn check_ffi_sig(mut self, src: Sources, f: FnDecl, i: usize) {
+        const what = if f.c_abi { "an `extern \"C\"` function" } else { "a foreign function" }
+        const file = self.body.file
+        if !f.generics.is_empty() {
+            self.error("E0910", file, f.name.span, "{what} cannot be generic")
+        }
+        for k in 0..f.params.len() {
+            const t = self.sigs[i].params[k].ty
+            if f.params[k].mode is .Mut {
+                const msg = "parameters of C functions are passed by value, not `mut`".to_string()
+                self.error("E0910", file, f.params[k].name.span, msg)
+            } else if !self.ffi_safe(src, self.resolve(t)) {
+                const msg = "`{self.show_ty(src, t)}` is not FFI-safe"
+                self.error("E0910", file, src.files[file as usize].types.get(f.params[k].ty).span(), msg)
+            }
+        }
+        const ret = self.sigs[i].ret
+        const r = self.resolve(ret)
+        if !(r is .Unit) && !(r is .Never) && !self.ffi_safe(src, r) {
+            const span = if f.ret is Some(rt) { src.files[file as usize].types.get(rt).span() } else { f.sig_span }
+            const msg = "`{self.show_ty(src, ret)}` is not FFI-safe"
+            self.error("E0910", file, span, msg)
+        }
     }
 
     /// The finished function: final types throughout.

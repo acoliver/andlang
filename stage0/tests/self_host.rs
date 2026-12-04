@@ -310,3 +310,80 @@ fn ir_functions_match_stage0() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert!(same >= AT_LEAST, "only {same} functions identical (at least {AT_LEAST} expected)");
 }
+
+/// Stage0's diagnostics for a program it rejects, as `andlang ir
+/// --error-format=short` prints them (files named by their path relative
+/// to the repository, package files from the package root).
+fn stage0_rejection(path: &Path) -> Option<String> {
+    use stage0::diag::Format;
+    use stage0::driver::{self, CompileMode, Timings};
+    use stage0::package::{DependencyGraph, ModuleGraph};
+    let config = stage0::cfg::Config::host(true);
+    let mut timings = Timings::new(false);
+    let mode = CompileMode::Ir(stage0::ir::Depth::Bodies);
+    if path.is_dir() {
+        let deps = DependencyGraph::load(path).ok()?;
+        let name = deps.get(deps.root())?.manifest.package.name.clone();
+        let graph = ModuleGraph::load_with_dependencies(&deps, "main", config).ok()?;
+        let c = driver::compile_package(&graph, &name, mode, &mut timings);
+        return (c.output.is_none() && c.diags.has_errors()).then(|| c.render_diagnostics(Format::Short));
+    }
+    let loaded = driver::load(&path.to_string_lossy()).ok()?;
+    let rel = path.strip_prefix(repo_root()).unwrap().to_string_lossy().into_owned();
+    let file = stage0::source::SourceFile::new(rel, loaded.text);
+    let c = driver::compile_with_mode(&file, mode, config, &mut timings);
+    (c.output.is_none() && c.diags.has_errors()).then(|| c.render_diagnostics(&file, Format::Short))
+}
+
+/// The self-hosted compiler's diagnostics for a program stage0 rejects:
+/// None if stage0 accepts it, NotPorted if the port stops at a form or
+/// error it does not handle yet (exit status 3).
+fn compare_rejection(path: &Path) -> Option<Outcome> {
+    let want = stage0_rejection(path)?;
+    let rel = path.strip_prefix(repo_root()).unwrap();
+    let out = Command::new(compiler()).arg("ir").arg(rel).current_dir(repo_root()).output().unwrap();
+    if out.status.code() == Some(3) {
+        return Some(Outcome::NotPorted);
+    }
+    let got = String::from_utf8_lossy(&out.stderr);
+    if out.status.code() == Some(1) && got == want {
+        return Some(Outcome::Same);
+    }
+    Some(Outcome::Differs(format!(
+        "{}:\n  stage0:\n{want}  compiler (status {:?}):\n{got}",
+        rel.display(),
+        out.status.code()
+    )))
+}
+
+/// For the programs stage0 rejects, the diagnostics the self-hosted
+/// compiler reports are stage0's, in its short format, unless it stops at
+/// something not yet ported. `AT_LEAST` is raised as the port proceeds.
+#[test]
+fn diagnostics_match_stage0() {
+    const AT_LEAST: usize = 44;
+    let _ = compiler();
+    let programs = programs();
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(p) = programs.get(i) else { break };
+                if let Some(o) = compare_rejection(p) {
+                    results.lock().unwrap().push(o);
+                }
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    let same = results.iter().filter(|o| matches!(o, Outcome::Same)).count();
+    let not_ported = results.iter().filter(|o| matches!(o, Outcome::NotPorted)).count();
+    let differ: Vec<&String> =
+        results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
+    eprintln!("diagnostics: {same} identical, {not_ported} not yet ported, {} different", differ.len());
+    assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
+    assert!(same >= AT_LEAST, "only {same} programs' diagnostics identical (at least {AT_LEAST} expected)");
+}

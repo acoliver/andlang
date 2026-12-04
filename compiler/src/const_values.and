@@ -93,7 +93,12 @@ impl Globals {
         const c = cexpr(src, file, callee)
         const (e, name) = match c.kind {
             .Field(base, name) if self.enum_path(src, file, base) is Some(e) => (e, name.clone()),
-            _ => return Err(Stop.NotConstant(span)),
+            // A call of a declared function is not constant (stage0's
+            // `const_call`); the other callees are not ported.
+            .Name(id) if self.lookup(id.name.as_str()) is Some(.Fn(_)) && id.name.as_str() != "old" => {
+                return Err(Stop.Forbidden("function calls need `comptime` (not in the core profile)", span))
+            },
+            _ => return Err(Stop.NotPorted("this call", span)),
         }
         self.expect_ty(src, file, span, Ty.Enum(e), want)?
         const v = match self.variant_index(e, name.name.as_str()) {

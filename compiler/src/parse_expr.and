@@ -269,14 +269,14 @@ impl Parser {
             const e_lhs = self.ast.exprs.get(lhs)
             const chained = e_lhs.kind is .Binary(prev, ..) && is_comparison(prev)
             if is_comparison(op.op) && chained {
-                self.error("E0202", op_span, "comparison operators cannot be chained")
+                self.error("E0202", op_span, "comparison operators cannot be chained; use `&&` (`a < b && b < c`)")
                 return None
             }
             self.skip()
             const rhs = self.binary(op.prec + 1)?
             if is_comparison(op.op) {
-                self.warn_bitwise_operand(lhs)
-                self.warn_bitwise_operand(rhs)
+                self.warn_bitwise_operand(op.op, lhs)
+                self.warn_bitwise_operand(op.op, rhs)
             }
             const s = join(self.espan(lhs), self.espan(rhs))
             lhs = self.add_expr(ExprKind.Binary(op.op, op_span, lhs, rhs), s)
@@ -285,11 +285,12 @@ impl Parser {
 
     /// W0201: a bitwise operation as an unparenthesized operand of a
     /// comparison.
-    fn warn_bitwise_operand(mut self, side: Id[Expr]) {
+    fn warn_bitwise_operand(mut self, op: BinOp, side: Id[Expr]) {
         const e_side = self.ast.exprs.get(side)
         if e_side.kind is .Binary(inner, ..) && is_bitwise(inner) {
             const s = self.espan(side)
-            self.error("W0201", s, "bitwise operator mixed with a comparison without parentheses")
+            const msg = "`{inner.symbol()}` mixed with `{op.symbol()}` without parentheses"
+            self.error("W0201", s, msg.as_str())
         }
     }
 

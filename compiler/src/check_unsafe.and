@@ -17,6 +17,9 @@ impl Globals {
     /// An operation only allowed in `unsafe` code; E0901 outside it is not
     /// ported.
     pub fn require_unsafe(mut self, what: str) {
+        if self.body.purity is Some(_) {
+            self.unported("E1101 for {what}")
+        }
         if self.body.unsafe_depth == 0 {
             self.unported("E0901 for {what}")
         }
@@ -94,6 +97,8 @@ impl Globals {
 
     /// A call of a local of a function type.
     pub fn call_value(mut self, src: Sources, callee: Id[Expr], args: [Arg], span: Span) -> Id[Expr] {
+        // Any function could be behind the value.
+        self.require_pure(span, "calling a function value")
         const fid = match self.resolve(self.ty_of(callee)) {
             .Fn(f) => f,
             _ => {

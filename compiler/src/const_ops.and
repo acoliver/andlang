@@ -14,6 +14,8 @@ pub enum Stop {
     Panic(ref(static) str, Span),
     /// Not a constant expression (E1004).
     NotConstant(Span),
+    /// A form constants may not use (E1004, with what it is).
+    Forbidden(ref(static) str, Span),
     /// A form the self-hosted checker does not handle yet.
     NotPorted(ref(static) str, Span),
 }

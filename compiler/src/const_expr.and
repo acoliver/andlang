@@ -162,7 +162,7 @@ impl Globals {
                 for p in pieces {
                     match p {
                         .Text(t) => text.push_str(t.as_str()),
-                        .Interp(_, _) => return Err(Stop.NotConstant(span)),
+                        .Interp(_, _) => return Err(Stop.Forbidden("an interpolated string allocates a `String`", span)),
                     }
                 }
                 Ok(Value.Str(text))
@@ -177,7 +177,7 @@ impl Globals {
             },
             .Paren(y) => self.eval_at(src, file, y, want),
             .Unary(op, y) => self.unary(src, file, span, op, y, want),
-            .Binary(op, op_span, l, r) => self.binary(src, file, op, op_span, l, r, want),
+            .Binary(op, op_span, l, r) => self.binary(src, file, op, [op_span, span], l, r, want),
             .Cast(kind, y, t) => self.cast(src, file, span, kind, y, t, want),
             _ => self.eval_place(src, file, e, want),
         }
@@ -210,9 +210,13 @@ impl Globals {
                 if b.stmts.len() == 1 && b.stmts[0] is .Expr(y, false) {
                     return self.eval_at(src, file, y, want)
                 }
-                Err(Stop.NotConstant(span))
+                Err(Stop.NotPorted("this block", span))
             },
-            _ => Err(Stop.NotConstant(span)),
+            .Try(_) => Err(Stop.Forbidden("`?`", span)),
+            .Return(_) => Err(Stop.Forbidden("`return`", span)),
+            // Stage0 checks other forms in full before finding them not
+            // constant; that is not ported.
+            _ => Err(Stop.NotPorted("this expression form", span)),
         }
     }
 
@@ -286,7 +290,12 @@ impl Globals {
         }
     }
 
-    fn binary(mut self, src: Sources, file: u32, op: BinOp, span: Span, l: Id[Expr], r: Id[Expr], want: Ty) -> Result[Value, Stop] {
+    /// `l op r`; `spans` are the operator's (for type errors) and the
+    /// whole expression's (for evaluation errors, as stage0's `consteval`
+    /// reports them).
+    fn binary(mut self, src: Sources, file: u32, op: BinOp, spans: [Span; 2], l: Id[Expr], r: Id[Expr], want: Ty) -> Result[Value, Stop] {
+        const span = spans[0]
+        const whole = spans[1]
         match op {
             .And | .Or => {
                 self.expect_ty(src, file, span, Ty.Bool, want)?
@@ -304,19 +313,19 @@ impl Globals {
                 const rv = self.eval_at(src, file, r, t)?
                 match compare_values(op, lv, rv) {
                     Some(b) => Ok(Value.Bool(b)),
-                    None => Err(Stop.NotConstant(span)),
+                    None => Err(Stop.NotConstant(whole)),
                 }
             },
             .Shl | .Shr => {
                 const rt = if self.const_ty(src, file, r) is Some(t) { t } else { want }
                 const lv = self.eval_at(src, file, l, want)?
                 const rv = self.eval_at(src, file, r, rt)?
-                self.arith(op, lv, rv, want, span)
+                self.arith(op, lv, rv, want, whole)
             },
             _ => {
                 const lv = self.eval_at(src, file, l, want)?
                 const rv = self.eval_at(src, file, r, want)?
-                self.arith(op, lv, rv, want, span)
+                self.arith(op, lv, rv, want, whole)
             },
         }
     }

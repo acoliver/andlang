@@ -18,6 +18,7 @@ import self.cfg.{host}
 import self.derive.{generate}
 import self.globals.{Sources}
 import self.packages.{Package, packages}
+import self.diag.{short}
 
 /// The standard library sources, in the order stage0 bundles them.
 const STD_FILES: [str; 8] = [
@@ -25,30 +26,42 @@ const STD_FILES: [str; 8] = [
     "arena.and", "ffi.and",
 ]
 
-/// A source file's tree, configured for the host, and its text.
-fn load(file: str) -> Result[(Ast, String), String] {
+/// A source file's tree, configured for the host, its text, and its
+/// syntax warnings rendered as diagnostics of `shown` (the path they
+/// name).
+fn load(file: str, shown: str) -> Result[(Ast, String, String), String] {
     const text = match fs.read_to_string(file) {
         Ok(t) => t,
         Err(e) => return Err("error[E0003]: {file}: {e}"),
     }
     const body = if text.as_str().starts_with("\u{feff}") { text.as_str()[3..text.len()] } else { text.as_str() }
-    var ast = parse_text(file, body)?
+    var (ast, warnings) = parse_text(shown, body)?
     host(true).configure(mut ast)
-    Ok((ast, body.to_string()))
+    Ok((ast, body.to_string(), warnings))
 }
 
-pub fn parse_text(file: str, body: str) -> Result[Ast, String] {
+/// The tree of `body` and its syntax warnings, rendered; on a syntax
+/// error, all its syntax diagnostics rendered, as stage0 reports them
+/// (stage0's driver stops there). The lexer's messages are not ported.
+pub fn parse_text(shown: str, body: str) -> Result[(Ast, String), String] {
     const (tokens, diags) = lex(body)
     if !diags.is_empty() {
-        return Err("{file}: lexical errors")
+        return Err("not yet ported: the messages of lexical errors".to_string())
     }
     const (ast, pdiags) = parse(tokens)
+    var out = String.new()
+    var failed = false
     for d in pdiags {
-        if d.code.as_str().starts_with("E") {
-            return Err("{file}: syntax errors")
+        if d.message.is_empty() {
+            return Err("not yet ported: the messages of lexical errors".to_string())
         }
+        failed = failed || d.code.as_str().starts_with("E")
+        out.push_str(short(shown, body, d.code.as_str(), d.start, d.message.as_str()).as_str())
     }
-    Ok(ast)
+    if failed {
+        return Err(out)
+    }
+    Ok((ast, out))
 }
 
 fn std_dir() -> String {
@@ -71,11 +84,14 @@ pub fn sources(file: str) -> Result[Sources, String] {
 }
 
 fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String) -> Result[Sources, String] {
-    const (user, text) = load(file)?
+    // Stage0 names a package's files from its root (`src/main.and`).
+    const shown = if src_dir is Some(_) { "src/main.and".to_string() } else { file.to_string() }
+    const (user, text, warnings) = load(file, shown.as_str())?
     // The derived impls are generated from the entry file as stage0's
     // driver does, before the library is loaded.
     const derived = generate(user, text.as_str())
-    var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new() }
+    var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), warnings }
+    m.paths.push(shown)
     m.labels.push("u0:{module}")
     m.ids.push(0)
     m.files.push(user)
@@ -85,13 +101,14 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     var texts = m.texts
     const users = files.len() as! u32
     if !derived.is_empty() {
-        files.push(parse_text("derived impls", derived.as_str())?)
+        const (dast, _) = parse_text("derived impls", derived.as_str())?
+        files.push(dast)
         texts.push(derived.clone())
     }
     const std_first = files.len() as! u32
     const dir = std_dir()
     for name in STD_FILES {
-        const (ast, t) = load(path.join(dir.as_str(), name).as_str())?
+        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), name)?
         files.push(ast)
         texts.push(t)
     }
@@ -104,7 +121,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         aliases.push(a)
     }
     const package = pkgs[0].name.clone()
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases })
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths: m.paths, warnings: m.warnings })
 }
 
 /// The user's modules, in view order: each one's tree, text, label and
@@ -114,6 +131,10 @@ struct Modules {
     texts: List[String]
     labels: List[String]
     ids: List[u32]
+    /// The path stage0's diagnostics name each module's file by.
+    paths: List[String]
+    /// The syntax warnings of the files, rendered, in the order loaded.
+    warnings: String
 }
 
 /// The standard modules bundled with the compiler (stage0's
@@ -195,7 +216,9 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
         for label in found {
             if !seen.contains(label.clone()) {
                 seen.push(label.clone())
-                const (ast, t) = load(module_path(label.as_str(), src_dir, pkgs).as_str())?
+                const shown = display_path(label.as_str())
+                const (ast, t, w) = load(module_path(label.as_str(), src_dir, pkgs).as_str(), shown.as_str())?
+                m.warnings.push_str(w.as_str())
                 const id = loaded.len() as! u32 + 1
                 loaded.push((label.clone(), ast, t, id))
             }
@@ -213,6 +236,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
             }
         }
         const (label, ast, t, id) = loaded.remove(best)
+        m.paths.push(display_path(label.as_str()))
         m.files.push(ast)
         m.texts.push(t)
         m.labels.push(label)
@@ -242,6 +266,17 @@ fn module_path(label: str, src_dir: String?, pkgs: [Package]) -> String {
         Some(d) => path.join(d.as_str(), rel.as_str()),
         None => rel,
     }
+}
+
+/// The path stage0's diagnostics name a module's file by: `std/io.and`,
+/// or `src/a/b.and` in its package (stage0's `PackageSources`).
+fn display_path(label: str) -> String {
+    const colon = if label.find(":") is Some(c) { c } else { 0 }
+    var rel = String.new()
+    for c in label[colon + 1..label.len()].chars() {
+        if c == '.' { rel.push('/') } else { rel.push(c) }
+    }
+    if label.starts_with("std:") { "std/{rel}.and" } else { "src/{rel}.and" }
 }
 
 /// The package number of a user module's label (`u1:lib` is in 1).

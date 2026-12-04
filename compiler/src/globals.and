@@ -44,6 +44,10 @@ pub struct Sources {
     pub source_ids: List[u32]
     /// Each user package's dependency aliases and their package numbers.
     pub aliases: List[List[(String, u32)]]
+    /// The path diagnostics name each user view's file by.
+    pub paths: List[String]
+    /// The syntax warnings of the user's files, rendered.
+    pub warnings: String
 }
 
 /// The source number stage0 gives file `f`.
@@ -409,7 +413,25 @@ impl Globals {
         self.problems.push(Problem { code: code.to_string(), file, span, message })
     }
 
-    pub fn has_errors(self) -> bool { !self.problems.is_empty() }
+    /// Whether an error (not a warning) was reported.
+    pub fn has_errors(self) -> bool {
+        for p in self.problems {
+            if !p.code.as_str().starts_with("W") {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Whether a diagnostic with `code` was reported.
+    pub fn has_code(self, code: str) -> bool {
+        for p in self.problems {
+            if p.code.as_str() == code {
+                return true
+            }
+        }
+        false
+    }
 
     /// The view of a file's declarations.
     pub fn file_view(self, file: u32) -> usize {

@@ -211,6 +211,7 @@ impl Globals {
             self.unported("E0402 for `std.process.exit`")
             return self.error_expr(span)
         }
+        self.require_pure(span, "`std.process.exit`")
         const code = self.expr(src, args[0].value)
         const aspan = cexpr(src, self.body.file, args[0].value).span
         const _ = self.coerce(src, self.ty_of(code), Ty.Int(IntTy.I32), aspan)

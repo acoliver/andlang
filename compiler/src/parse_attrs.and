@@ -7,7 +7,7 @@ import self.ast.{
     Span, Stmt, TestKind, TypeExpr, Visibility, join,
 }
 import self.parser.{Parser}
-import self.token.{Kw, TokenKind}
+import self.token.{Kw, TokenKind, quoted}
 
 /// The attributes before an item, with their spans.
 pub struct Attrs {
@@ -98,7 +98,8 @@ impl Parser {
                     attrs.link = Some(self.library_name(n)?)
                 },
                 _ => {
-                    self.error("E0200", whole, "unsupported attribute")
+                    const msg = "the attribute `@{name.name}` is not yet supported by stage0"
+                    self.error("E0200", whole, msg.as_str())
                     return None
                 },
             }
@@ -118,10 +119,12 @@ impl Parser {
             return Some(s)
         }
         if k == "transparent" || k == "packed" || k == "align" {
-            self.error("E0200", s, "unsupported representation")
+            const msg = "`@repr({k})` is not yet supported by stage0"
+            self.error("E0200", s, msg.as_str())
             return None
         }
-        self.error("E0203", kind.span, "unknown representation")
+        const msg = "unknown representation `{k}`; expected `C`"
+        self.error("E0203", kind.span, msg.as_str())
         None
     }
 
@@ -137,7 +140,8 @@ impl Parser {
             first = false
         }
         if !valid {
-            self.error("E0203", name.span, "`@export` needs a C identifier")
+            const msg = "`@export` needs a C identifier, not {quoted(name.name.as_str())}"
+            self.error("E0203", name.span, msg.as_str())
             return None
         }
         Some(name)
@@ -153,7 +157,8 @@ impl Parser {
             }
         }
         if bad {
-            self.error("E0203", name.span, "invalid library name")
+            const msg = "invalid library name {quoted(name.name.as_str())}"
+            self.error("E0203", name.span, msg.as_str())
             return None
         }
         Some(name)
@@ -166,7 +171,8 @@ impl Parser {
         }
         const arg = self.ident("`should_panic`")?
         if arg.name.as_str() != "should_panic" {
-            self.error("E0203", arg.span, "unknown test option")
+            const msg = "unknown test option `{arg.name}`; expected `should_panic`"
+            self.error("E0203", arg.span, msg.as_str())
             return None
         }
         s = join(s, self.tok_span())
@@ -211,7 +217,8 @@ impl Parser {
         }
         const arg = self.ident("`never`")?
         if arg.name.as_str() != "never" {
-            self.error("E0203", arg.span, "unknown inline option")
+            const msg = "unknown inline option `{arg.name}`; expected `never`"
+            self.error("E0203", arg.span, msg.as_str())
             return None
         }
         s = join(s, self.tok_span())
@@ -229,7 +236,7 @@ impl Parser {
             || attrs.export.is_some() || attrs.repr_c.is_some() || attrs.safety_doc_only.is_some()
             || attrs.test.is_some() || !attrs.cfg.is_empty()
         if others {
-            self.error("E0200", at, "only `@unchecked`, `@inline` and `@cold` are supported on methods")
+            self.error("E0200", at, "only `@unchecked`, `@inline` and `@cold` are supported on methods by stage0")
             return None
         }
         const declared = self.visibility()
@@ -302,7 +309,8 @@ impl Parser {
             self.error("E0203", name.span, "`not(...)` takes exactly one predicate")
             return None
         }
-        self.error("E0203", name.span, "unknown `@cfg` predicate")
+        const msg = "unknown `@cfg` predicate `{n}`; expected `target_os`, `target_arch`, `target_family`, `test`, `debug_assertions`, `all`, `any` or `not`"
+        self.error("E0203", name.span, msg.as_str())
         None
     }
 

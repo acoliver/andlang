@@ -1,0 +1,32 @@
+// Rendering diagnostics as stage0's `--error-format=short` does
+// (stage0/src/diag.rs `render_with_locations`, source.rs `line_col`):
+// `path:line:column: error[CODE]: message`, the column counted in
+// characters from 1.
+
+/// The 1-based line and character column of byte `offset` in `text`.
+pub fn line_col(text: str, offset: usize) -> (u32, u32) {
+    const end = if offset < text.len() { offset } else { text.len() }
+    var line: u32 = 1
+    var start: usize = 0
+    for k in 0..end {
+        if text.byte_at(k) == 10 {
+            line += 1
+            start = k + 1
+        }
+    }
+    var col: u32 = 1
+    for k in start..end {
+        // Count the bytes that start a character.
+        if (text.byte_at(k) & 192) != 128 {
+            col += 1
+        }
+    }
+    (line, col)
+}
+
+/// One diagnostic in the short format; a `W` code is a warning.
+pub fn short(path: str, text: str, code: str, start: usize, message: str) -> String {
+    const (line, col) = line_col(text, start)
+    const sev = if code.starts_with("W") { "warning" } else { "error" }
+    "{path}:{line}:{col}: {sev}[{code}]: {message}\n"
+}

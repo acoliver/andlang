@@ -11,6 +11,7 @@
 
 import self.globals.{Globals, Sources, new_globals}
 import self.loader.{sources}
+import self.diag.{short}
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
 fn check_types(src: Sources) -> Globals {
@@ -45,7 +46,8 @@ fn program_sources(file: str) -> Result[Sources, i32] {
     match sources(file) {
         Ok(s) => Ok(s),
         Err(msg) => {
-            eprintln(msg)
+            // Rendered diagnostics end with a newline already.
+            if msg.as_str().ends_with("\n") { eprint(msg) } else { eprintln(msg) }
             Err(if msg.as_str().starts_with("not yet ported") { 3 } else { 1 })
         },
     }
@@ -62,7 +64,7 @@ pub fn types_command(file: str) -> i32 {
         print(g.dump_types(src))
         return 0
     }
-    report(g)
+    report(g, src)
 }
 
 /// Runs `andlang decls FILE`; returns the exit status.
@@ -73,14 +75,14 @@ pub fn decls_command(file: str) -> i32 {
     }
     var g = check_types(src)
     if g.has_errors() {
-        return report(g)
+        return report(g, src)
     }
     const main = check_decls(mut g, src)
     if main is Some(m) && !g.has_errors() {
         print(g.dump_decls(src, m))
         return 0
     }
-    report(g)
+    report(g, src)
 }
 
 /// Runs `andlang ir FILE` for the functions whose bodies are ported: it
@@ -92,13 +94,15 @@ pub fn ir_command(file: str) -> i32 {
         Ok(s) => s,
         Err(status) => return status,
     }
+    // As in stage0, only an unsupported declaration (E0200) stops the
+    // checker early; other errors are reported once every body is checked.
     var g = check_types(src)
-    if g.has_errors() {
-        return report(g)
+    if g.has_code("E0200") || g.has_code("X0001") {
+        return report(g, src)
     }
     const main = check_decls(mut g, src)
-    if main is None || g.has_errors() {
-        return report(g)
+    if g.has_code("X0001") {
+        return report(g, src)
     }
     var next_struct: usize = 0
     var i: usize = 0
@@ -112,24 +116,41 @@ pub fn ir_command(file: str) -> i32 {
             eprintln("not yet ported: {what} (in function {i})")
             return 3
         }
-        if g.has_errors() {
-            return report(g)
+        if g.has_code("X0001") {
+            return report(g, src)
         }
-        print(g.dump_fn_ir(src, i))
+        if !g.has_errors() {
+            print(g.dump_fn_ir(src, i))
+        }
         i += 1
+    }
+    if main is None || g.has_errors() {
+        return report(g, src)
     }
     eprintln("not yet ported: the whole program")
     3
 }
 
-/// Prints the checker's errors; status 3 if one is a missing port.
-fn report(g: Globals) -> i32 {
-    var status = 1
+/// Prints the diagnostics as stage0's short format does (the syntax
+/// warnings, then the checker's), status 1; or, if one marks a missing
+/// port, only that, status 3.
+fn report(g: Globals, src: Sources) -> i32 {
     for p in g.problems {
-        eprintln("error[{p.code}] {p.file} {p.span.start}:{p.span.end} {p.message}")
         if p.code.as_str() == "X0001" {
-            status = 3
+            eprintln("not yet ported: {p.message}")
+            return 3
+        }
+        if p.file >= src.users && p.file < src.std_first {
+            eprintln("not yet ported: errors in the impls generated for `@derive`")
+            return 3
         }
     }
-    status
+    var out = src.warnings.clone()
+    for p in g.problems {
+        const f = p.file as usize
+        const shown = if f < src.paths.len() { src.paths[f].as_str() } else { "std" }
+        out.push_str(short(shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.message.as_str()).as_str())
+    }
+    eprint(out)
+    1
 }

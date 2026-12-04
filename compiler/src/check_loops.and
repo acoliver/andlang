@@ -59,7 +59,9 @@ impl Globals {
         const t = self.resolve(bt)
         if !(t is .Unit) && !(t is .Never) && !(t is .Error) && !self.unify(bt, Ty.Unit) {
             const msg = "a loop body must have type `()`, but this one has type `{self.show_ty(src, bt)}`"
-            self.error("E0401", self.body.file, body.span, msg)
+            // At the value the body ends with, if any.
+            const at = if self.body.blocks.get(b).tail is Some(t) { self.body.exprs.get(t).span } else { body.span }
+            self.error("E0401", self.body.file, at, msg)
         }
         b
     }

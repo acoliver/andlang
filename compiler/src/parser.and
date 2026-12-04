@@ -194,7 +194,7 @@ pub fn describe(t: Token) -> String {
         .Int(..) => "number".to_string(),
         .Float(..) => "number".to_string(),
         .Char(_) => "character literal".to_string(),
-        .Byte(_) => "byte literal".to_string(),
+        .Byte(_) => "character literal".to_string(),
         .Str(..) => "string literal".to_string(),
         .Punct(p) => "`{p}`",
         .Underscore => "`_`".to_string(),
@@ -346,8 +346,7 @@ impl Parser {
             Some(o) => o,
             None => at,
         }
-        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end })
-        const _ = message
+        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end, message: message.to_string() })
     }
 
     /// E0200 at the current token: `what` is not yet supported.
@@ -400,7 +399,8 @@ impl Parser {
             return Some(())
         }
         const s = self.tok_span()
-        self.error("E0203", s, "expected the end of the statement")
+        const found = describe(self.tok())
+        self.error("E0203", s, "expected the end of the statement, found {found}".as_str())
         None
     }
 
@@ -566,7 +566,7 @@ impl Parser {
         }
         for d in ldiags {
             const s = if exact { span(d.start + at.start, d.end + at.start) } else { at }
-            self.diags.push(Diag { code: d.code.clone(), start: s.start, end: s.end })
+            self.diags.push(Diag { code: d.code.clone(), start: s.start, end: s.end, message: d.message.clone() })
         }
         const saved_toks = drain(mut self.toks)
         const saved_pos = self.pos
@@ -584,7 +584,8 @@ impl Parser {
         const trailing = !self.at_eof()
         if result.is_some() && trailing {
             const s = self.tok_span()
-            self.error("E0203", s, "unexpected token in interpolation")
+            const found = describe(self.tok())
+            self.error("E0203", s, "unexpected {found} in interpolation".as_str())
         }
         self.toks = saved_toks
         self.pos = saved_pos

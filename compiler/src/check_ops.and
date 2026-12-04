@@ -449,6 +449,7 @@ impl Globals {
     }
 
     fn print_call(mut self, src: Sources, b: Builtin, name: str, args: [Arg], span: Span) -> Id[Expr] {
+        self.require_pure(span, "output (`{name}`)".as_str())
         if args.len() != 1 || args[0].label is Some(_) || !(args[0].mode is .Borrow) {
             self.unported("errors in a print call")
             return self.error_expr(span)

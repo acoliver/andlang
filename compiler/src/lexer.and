@@ -202,7 +202,7 @@ impl Lexer {
     }
 
     pkg fn err(mut self, code: str, start: usize, end: usize) {
-        self.diags.push(Diag { code: code.to_string(), start, end })
+        self.diags.push(Diag { code: code.to_string(), start, end, message: String.new() })
     }
 
     fn push(mut self, take kind: TokenKind, start: usize, nl: bool) {
