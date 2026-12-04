@@ -76,7 +76,7 @@ impl Globals {
     }
 
     /// `base[lo..hi]`: a `str` of a string, a slice of an array or slice.
-    fn slice_of(mut self, src: Sources, b: Id[Expr], lo: Id[AstExpr]?, hi: Id[AstExpr]?, inclusive: bool, span: Span) -> Id[Expr] {
+    pub fn slice_of(mut self, src: Sources, b: Id[Expr], lo: Id[AstExpr]?, hi: Id[AstExpr]?, inclusive: bool, span: Span) -> Id[Expr] {
         const ty = match self.resolve(self.ty_of(b)) {
             .Error => return self.error_expr(span),
             .Str | .String => Ty.Str,

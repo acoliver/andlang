@@ -38,22 +38,12 @@ impl Globals {
     }
 
     pub fn binary_expr(mut self, src: Sources, op: BinOp, op_span: Span, lhs: Id[AstExpr], rhs: Id[AstExpr], span: Span) -> Id[Expr] {
-        const l = self.expr(src, lhs)
+        const l = self.deref_value(self.expr(src, lhs))
         const lt = self.ty_of(l)
-        if self.resolve(lt) is .Ref(_) {
-            self.unported("operands that are borrows")
-        }
-        const r = self.expr_hint(src, rhs, Some(lt))
-        const rt = self.resolve(self.ty_of(r))
-        if rt is .Ref(_) {
-            self.unported("operands that are borrows")
-        }
-        match self.resolve(lt) {
-            .Struct(_) | .Enum(_) | .Param(_) | .Tuple(_) | .Array(_) | .Slice(_) if is_comparison(op) => {
-                self.unported("comparisons through `PartialEq` and `PartialOrd`")
-                return self.error_expr(span)
-            },
-            _ => {},
+        const r = self.deref_value(self.expr_hint(src, rhs, Some(lt)))
+        if self.user_comparison(src, op, l, r, op_span) is Some(call) {
+            self.body.exprs.get_mut(call).span = span
+            return call
         }
         const ty = self.binary_types(src, op, lt, self.ty_of(r), op_span)
         self.add_expr(ExprKind.Binary(op, l, r), ty, span)

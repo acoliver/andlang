@@ -1,0 +1,145 @@
+// Comparisons of structs, enums, type parameters, tuples, arrays and
+// slices through `PartialEq` and `PartialOrd` (stage0/src/check/bounds.rs
+// `user_comparison`, `may_compare`; paths.rs `may_implement`). E0401,
+// E0405 and E0702 for them are not ported.
+
+import self.ast.{BinOp, Span}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, CallArg}
+import self.globals.{Globals, Sources, Bound}
+
+/// The largest tuple the library's comparison impls cover.
+const MAX_TUPLE: usize = 12
+
+impl Globals {
+    /// `l op r` as a call of the trait method, if `l`'s type is compared
+    /// through a trait (None: a built-in operator).
+    pub fn user_comparison(mut self, src: Sources, op: BinOp, l: Id[Expr], r: Id[Expr], span: Span) -> Id[Expr]? {
+        const lt = self.resolve(self.ty_of(l))
+        if !(lt is .Struct(_) || lt is .Enum(_) || lt is .Param(_) || lt is .Tuple(_) || lt is .Array(_) || lt is .Slice(_)) {
+            return None
+        }
+        const (role, m) = match op {
+            .Eq => ("partial_eq", "eq"),
+            .Ne => ("partial_eq", "ne"),
+            .Lt => ("partial_ord", "lt"),
+            .Le => ("partial_ord", "le"),
+            .Gt => ("partial_ord", "gt"),
+            .Ge => ("partial_ord", "ge"),
+            _ => return None,
+        }
+        const tid = match self.lang.get(role.to_string()) {
+            Some(.Trait(t)) => t,
+            _ => return None,
+        }
+        if !self.may_compare(src, lt, Bound { trait_id: tid, args: List.new() }) {
+            self.unported("E0405 and E0702 for a comparison")
+            return Some(self.error_expr(span))
+        }
+        if !self.unify(self.ty_of(l), self.ty_of(r)) {
+            self.unported("E0401 for a comparison")
+            return Some(self.error_expr(span))
+        }
+        var (a, b) = (l, r)
+        if lt is .Array(_) {
+            a = self.slice_of(src, l, None, None, false, span)
+            b = self.slice_of(src, r, None, None, false, span)
+        }
+        var f = 0
+        for x in self.traits[tid as usize].methods {
+            if x.0.as_str() == m {
+                f = x.1
+            }
+        }
+        var tys = List[Ty].new()
+        tys.push(self.resolve(self.ty_of(a)))
+        var args = List[CallArg].new()
+        args.push(CallArg.Borrow(a))
+        args.push(CallArg.Borrow(b))
+        const k = self.body.call_tys.len() as! u32
+        self.body.call_tys.push(tys)
+        Some(self.add_expr(ExprKind.GenericCall(f, k, args), Ty.Bool, span))
+    }
+
+    fn may_compare(mut self, src: Sources, t: Ty, b: Bound) -> bool {
+        match self.resolve(t) {
+            .Tuple(id) => {
+                const n = self.tables.tuples[id as usize].len()
+                if n > MAX_TUPLE {
+                    return false
+                }
+                for k in 0..n {
+                    if !self.may_compare(src, self.tables.tuples[id as usize][k], b.clone()) {
+                        return false
+                    }
+                }
+                true
+            },
+            .Array(a) => self.may_compare(src, self.tables.arrays[a as usize].0, b),
+            .Slice(s) => self.may_compare(src, self.tables.slices[s as usize], b),
+            other => self.may_implement(src, other, b),
+        }
+    }
+
+    /// Whether `t` may implement `b`: certainly, once its type is known;
+    /// while it has unknown parts, if an impl of the trait exists for its
+    /// constructor.
+    pub fn may_implement(mut self, src: Sources, t: Ty, b: Bound) -> bool {
+        const r = self.resolve(t)
+        if !self.has_infer(r) {
+            const fin = self.final_ty(src, r)
+            return self.implements(src, fin, b)
+        }
+        match r {
+            .Struct(_) | .Enum(_) => {
+                if r is .Enum(e) && self.enums[e as usize].generic is Some((g, _)) && !(g is .User(_)) {
+                    return true
+                }
+                const ctor = self.nominal_parts(r).0
+                for i in 0..self.impls.len() {
+                    if self.impls[i].bound is Some(x) && x.trait_id == b.trait_id && self.nominal_parts(self.impls[i].self_ty).0 == ctor {
+                        return true
+                    }
+                }
+                false
+            },
+            _ => true,
+        }
+    }
+
+    /// Whether `t` mentions an inference variable that is not resolved.
+    pub fn has_infer(self, t: Ty) -> bool {
+        match self.resolve(t) {
+            .Infer(_) => true,
+            .Tuple(id) => {
+                for e in self.tables.tuples[id as usize] {
+                    if self.has_infer(e) {
+                        return true
+                    }
+                }
+                false
+            },
+            .Array(a) => self.has_infer(self.tables.arrays[a as usize].0),
+            .Slice(s) => self.has_infer(self.tables.slices[s as usize]),
+            .Boxed(x) => self.has_infer(self.tables.boxes[x as usize]),
+            .Ref(x) | .Ptr(x) => self.has_infer(self.tables.refs[x as usize].0),
+            .Fn(f) => {
+                for p in self.tables.fn_types[f as usize].params {
+                    if self.has_infer(p.ty) {
+                        return true
+                    }
+                }
+                self.has_infer(self.tables.fn_types[f as usize].ret)
+            },
+            .Struct(_) | .Enum(_) => {
+                for a in self.type_args(self.resolve(t)) {
+                    if self.has_infer(a) {
+                        return true
+                    }
+                }
+                false
+            },
+            _ => false,
+        }
+    }
+}
