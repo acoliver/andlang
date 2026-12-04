@@ -17,7 +17,7 @@ extern "C" {
 }
 
 /// A float literal of type `f32`, rounded once from its decimal text.
-fn parse_f32(text: str) -> f64 {
+pub fn parse_f32(text: str) -> f64 {
     const c = CString.new(text).unwrap()
     unsafe { strtof(c.as_ptr(), std.ptr.null[BytePtr]()) as f64 }
 }
@@ -160,6 +160,11 @@ impl Globals {
         ref w = self.body.exprs.get(e)
         if w.kind is .Format(_) || w.kind is .Panic(_) || w.kind is .Print(_, _) {
             self.zonk_fmt_parts(src, e)
+        }
+        ref s = self.body.exprs.get(e)
+        if s.kind is .SizeOf(t0, align) {
+            const ft = self.final_ty(src, t0)
+            self.body.exprs.get_mut(e).kind = ExprKind.SizeOf(ft, align)
         }
         ref z = self.body.exprs.get(e)
         if z.kind is .Match(_, _, _) || z.kind is .Is(_, _, _) {

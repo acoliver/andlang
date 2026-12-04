@@ -9,7 +9,8 @@ import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, Builtin, builtin_named, 
 import self.globals.{Globals, Sources, Entry}
 import self.body.{Class, LoopCtx}
 import self.const_expr.{cexpr}
-import self.const_ops.{parse_int}
+import self.const_ops.{parse_int, parse_float}
+import self.finish_body.{parse_f32}
 import self.value.{wide}
 import self.token.{clone_opt}
 
@@ -326,9 +327,14 @@ impl Globals {
     }
 
     fn float_literal(mut self, take text: String, suffix: String?, span: Span) -> Id[Expr] {
-        if suffix is Some(_) {
-            self.unported("suffixed float literals")
-            return self.error_expr(span)
+        if suffix is Some(s) {
+            const f32 = s.as_str() == "f32"
+            const v = if f32 { parse_f32(text.as_str()) } else { parse_float(text.as_str()) }
+            if !v.is_finite() {
+                self.unported("E0105 for a float literal")
+                return self.error_expr(span)
+            }
+            return self.add_expr(ExprKind.Float(v), Ty.Float(if f32 { FloatTy.F32 } else { FloatTy.F64 }), span)
         }
         const ty = self.fresh(Class.Float)
         self.add_expr(ExprKind.FloatLit(text), ty, span)

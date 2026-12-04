@@ -222,6 +222,8 @@ pub enum ExprKind {
     Field(Id[Expr], u32),
     Deref(Id[Expr]),
     PtrCast(Id[Expr]),
+    /// `std.mem.size_of[T]()` (false) or `align_of` (true).
+    SizeOf(Ty, bool),
     /// `std.process.exit(code)`.
     Exit(Id[Expr]),
     /// A closure: its parameters, body, captured outer locals (`true`:

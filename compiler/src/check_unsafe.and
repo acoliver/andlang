@@ -7,10 +7,11 @@
 // `copy_nonoverlapping`, `std.mem.free` and `realloc`.
 
 import self.ast.{Expr as AstExpr, Block as AstBlock, Arg, Span, ParamMode}
-import self.types.{Ty, IntTy, int_from_name}
+import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, CallArg, Place, Proj}
 import self.globals.{Globals, Sources}
 import self.const_expr.{cexpr}
+import self.check_type_exprs.{is_type_expr}
 
 impl Globals {
     /// An operation only allowed in `unsafe` code; E0901 outside it is not
@@ -122,11 +123,8 @@ impl Globals {
             return None
         }
         const (m, f) = (path[1].as_str(), path[2].as_str())
-        if m == "mem" && (f == "size_of" || f == "align_of") {
-            self.unported("`std.mem.{f}`")
-            return Some(self.error_expr(span))
-        }
-        if !(m == "ptr" && f == "null") && !(m == "mem" && f == "alloc") {
+        const sizes = m == "mem" && (f == "size_of" || f == "align_of")
+        if !(m == "ptr" && f == "null") && !(m == "mem" && f == "alloc") && !sizes {
             return None
         }
         const want = if f == "alloc" { 1 } else { 0 }
@@ -137,6 +135,9 @@ impl Globals {
         const t = match self.simple_type_arg(src, targ) {
             Some(t) => t,
             None => return Some(self.error_expr(span)),
+        }
+        if sizes {
+            return Some(self.add_expr(ExprKind.SizeOf(t, f == "align_of"), Ty.Int(IntTy.Usize), span))
         }
         const ptr = self.tables.pointer(t, true)
         if f == "null" {
@@ -151,31 +152,17 @@ impl Globals {
         Some(self.add_expr(ExprKind.Intrinsic("MemAlloc", out), ptr, span))
     }
 
-    /// A type argument written as an expression: a type parameter or a
-    /// primitive name (other forms are not ported).
+    /// A type argument written as an expression, read as a type and
+    /// resolved (stage0's `expr_to_type`, then `resolve_type`). E0401 for
+    /// an expression that is not a type is not ported.
     fn simple_type_arg(mut self, src: Sources, e: Id[AstExpr]) -> Ty? {
-        const x = cexpr(src, self.body.file, e)
-        const name = match x.kind {
-            .Name(n) => n.name.clone(),
-            _ => {
-                self.unported("this type argument")
-                return None
-            },
+        if !is_type_expr(src, self.body.file, e) {
+            self.unported("E0401 for a type argument")
+            return None
         }
-        if self.env_lookup(name.as_str()) is Some(t) {
-            return Some(t)
-        }
-        if int_from_name(name.as_str()) is Some(it) {
-            return Some(Ty.Int(it))
-        }
-        match name.as_str() {
-            "bool" => Some(Ty.Bool),
-            "char" => Some(Ty.Char),
-            _ => {
-                self.unported("this type argument")
-                None
-            },
-        }
+        const st = self.body.self_ty
+        const t = self.expr_type(src, self.body.file, e, st)
+        if t is .Error { None } else { Some(t) }
     }
 }
 
