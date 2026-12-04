@@ -57,8 +57,16 @@ impl Globals {
         if self.ptr_path_call(src, m, f, args, span) is Some(e) {
             return Some(e)
         }
+        // `std.mem.take_out`, written in the library (stage0's
+        // `other_std_path`); E0305 for any other name is not ported.
+        if m == "mem" && f == "take_out" {
+            if self.lang.get("std.mem.take_out".to_string()) is Some(.Fn(t)) {
+                return Some(self.call_known(src, t, [][..], None, span, args, span))
+            }
+            return None
+        }
         if m == "mem" || m == "ptr" {
-            self.unported("this `std.{m}` function")
+            self.unported("E0305 for this `std.{m}` function")
             return Some(self.error_expr(span))
         }
         None
