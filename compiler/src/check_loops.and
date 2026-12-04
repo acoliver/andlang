@@ -35,7 +35,7 @@ impl Globals {
         self.add_expr(ExprKind.While(id, c, b), Ty.Unit, span)
     }
 
-    fn enter_loop(mut self, label: Ident?, is_loop: bool) -> u32 {
+    pub fn enter_loop(mut self, label: Ident?, is_loop: bool) -> u32 {
         const id = self.body.n_loops
         self.body.n_loops += 1
         var repeated = false
@@ -53,7 +53,7 @@ impl Globals {
     }
 
     /// Loop bodies have type `()`.
-    fn loop_body(mut self, src: Sources, body: AstBlock) -> Id[Block] {
+    pub fn loop_body(mut self, src: Sources, body: AstBlock) -> Id[Block] {
         const b = self.block(src, body)
         const bt = self.block_ty(b)
         const t = self.resolve(bt)

@@ -441,7 +441,7 @@ impl Globals {
         }
     }
 
-    fn is_range(self, src: Sources, e: Id[AstExpr]) -> bool {
+    pub fn is_range(self, src: Sources, e: Id[AstExpr]) -> bool {
         const r = cexpr(src, self.body.file, e)
         r.kind is .Range(_, _, _)
     }

@@ -101,6 +101,18 @@ pub enum CallArg {
     MutView(Id[Expr], Place, Span),
 }
 
+/// What a `for` loop iterates over without the iteration protocol.
+pub enum IterSrc {
+    /// The elements of an array or slice place (`mut`; the source span,
+    /// None for a held temporary).
+    Elems(Place, bool, Span?),
+    Chars(Id[Expr]),
+    Bytes(Id[Expr]),
+    CharIndices(Id[Expr]),
+    Lines(Id[Expr]),
+    Split(Id[Expr], Id[Expr]),
+}
+
 pub enum FmtPart {
     Text(String),
     Value(Id[Expr]),
@@ -157,6 +169,9 @@ pub enum ExprKind {
     Match(Id[Expr], List[Arm], bool),
     Is(Id[Expr], Pat, bool),
     Return(Id[Expr]?),
+    For(u32, u32, Id[Expr], Id[Expr], bool, Id[Block]),
+    /// id, index local, element local, source, body.
+    ForEach(u32, u32?, u32, IterSrc, Id[Block]),
     Loop(u32, Id[Block]),
     While(u32, Id[Expr], Id[Block]),
     Break(u32, Id[Expr]?),

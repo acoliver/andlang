@@ -5,7 +5,7 @@ import self.ast.{UnOp}
 import self.types.{Ty}
 import self.token.{quoted}
 import self.globals.{Globals, Sources}
-import self.ir.{Block, Stmt, Expr, ExprKind, Place, Proj, Pat, Arm, CallArg, FmtPart, LocalKind}
+import self.ir.{IterSrc, Block, Stmt, Expr, ExprKind, Place, Proj, Pat, Arm, CallArg, FmtPart, LocalKind}
 import self.decls_dump.{mode}
 import self.body.{Body}
 
@@ -198,6 +198,7 @@ impl Globals {
                 d.depth -= 1
             },
             .Loop(_, _) | .While(_, _, _) | .Break(_, _) => self.dump_loop(src, f, id, at, mut d),
+            .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) => self.dump_for(src, f, id, at, mut d),
             .Return(v) => {
                 d.line("return {at}".as_str())
                 d.depth += 1
@@ -253,6 +254,54 @@ impl Globals {
                 d.depth -= 1
             },
             _ => {},
+        }
+    }
+
+    fn dump_for(self, src: Sources, f: Body, id: Id[Expr], at: str, mut d: Dump) {
+        const e = f.exprs.get(id)
+        match e.kind {
+            .For(lid, v, s, end, inclusive, b) => {
+                const incl = if inclusive { " inclusive" } else { "" }
+                d.line("for {lid} var={v}{incl} {at}".as_str())
+                d.depth += 1
+                self.dump_expr(src, f, s, mut d)
+                self.dump_expr(src, f, end, mut d)
+                self.dump_block(src, f, b, mut d)
+                d.depth -= 1
+            },
+            .ForEach(lid, index, v, it, b) => {
+                const ix = if index is Some(i) { "{i}" } else { "-".to_string() }
+                d.line("foreach {lid} index={ix} var={v} {at}".as_str())
+                d.depth += 1
+                self.dump_iter_src(src, f, it, mut d)
+                self.dump_block(src, f, b, mut d)
+                d.depth -= 1
+            },
+            _ => {},
+        }
+    }
+
+    fn dump_iter_src(self, src: Sources, f: Body, it: IterSrc, mut d: Dump) {
+        match it {
+            .Elems(p, m, span) => {
+                const at = if span is Some(s) { "{s.start}:{s.end}" } else { "-".to_string() }
+                const mm = if m { " mut" } else { "" }
+                d.line("elems{mm} @{at}".as_str())
+                d.depth += 1
+                self.dump_place(src, f, p, mut d)
+                d.depth -= 1
+            },
+            .Chars(x) => self.labeled(src, f, "chars", x, mut d),
+            .Bytes(x) => self.labeled(src, f, "bytes", x, mut d),
+            .CharIndices(x) => self.labeled(src, f, "char_indices", x, mut d),
+            .Lines(x) => self.labeled(src, f, "lines", x, mut d),
+            .Split(x, sep) => {
+                d.line("split")
+                d.depth += 1
+                self.dump_expr(src, f, x, mut d)
+                self.dump_expr(src, f, sep, mut d)
+                d.depth -= 1
+            },
         }
     }
 

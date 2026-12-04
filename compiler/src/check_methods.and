@@ -4,7 +4,7 @@
 
 import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
 import self.types.{Ty, IntTy}
-import self.ir.{Expr, ExprKind, CallArg, LocalKind, local_place}
+import self.ir.{Expr, ExprKind, CallArg, LocalKind, Place, local_place}
 import self.globals.{Globals, Sources}
 import self.const_expr.{cexpr}
 
@@ -51,24 +51,24 @@ pub fn kind_mutable(k: LocalKind) -> bool {
 impl Globals {
     /// `base.name(args)` where `base` is not a type or module path.
     pub fn method_call(mut self, src: Sources, base: Id[AstExpr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        if !self.is_place_expr(src, base) {
+            return self.value_method_call(src, base, name, args, span)
+        }
         const b = cexpr(src, self.body.file, base)
-        const local = match b.kind {
-            .Name(n) => self.lookup_local(n.name.as_str()),
-            _ => None,
+        const (p, t) = match self.assign_place(src, base) {
+            Some(r) => r,
+            None => return self.error_expr(span),
         }
-        const l = match local {
-            Some(l) => l,
-            None => return self.value_method_call(src, base, name, args, span),
-        }
-        const rt = self.resolve(self.body.locals[l as usize].ty)
+        const rt = self.resolve(t)
         const m = name.name.as_str()
         if rt is .String && string_sig(m) is Some(sig) {
-            return self.intrinsic_method(src, l, b.span, sig, args, span)
+            return self.intrinsic_method(src, base, p, b.span, sig, args, span)
         }
         if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
-            const ty = self.body.locals[l as usize].ty
-            const v = self.add_expr(ExprKind.Local(l), ty, b.span)
-            return self.str_call(src, v, m, args, span)
+            return match self.place_expr(p, b.span) {
+                Some(v) => self.str_call(src, v, m, args, span),
+                None => self.error_expr(span),
+            }
         }
         self.unported("this method")
         self.error_expr(span)
@@ -76,10 +76,6 @@ impl Globals {
 
     /// A method of a value that is not a place (`f().len()`).
     fn value_method_call(mut self, src: Sources, base: Id[AstExpr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
-        if self.is_place_expr(src, base) {
-            self.unported("method calls on a field or element")
-            return self.error_expr(span)
-        }
         const v = self.expr(src, base)
         const rt = self.resolve(self.ty_of(v))
         const m = name.name.as_str()
@@ -91,12 +87,13 @@ impl Globals {
     }
 
     /// Whether `e` names a place (stage0's `is_place_expr`).
-    fn is_place_expr(self, src: Sources, e: Id[AstExpr]) -> bool {
+    pub fn is_place_expr(self, src: Sources, e: Id[AstExpr]) -> bool {
         const x = cexpr(src, self.body.file, e)
         match x.kind {
             .Paren(y) => self.is_place_expr(src, y),
             .Name(n) => self.lookup_local(n.name.as_str()) is Some(_) || self.lookup(n.name.as_str()) is Some(.Static(_)),
-            .Field(y, _) | .TupleField(y, _, _) | .Index(y, _) => self.is_place_expr(src, y),
+            .Field(y, _) | .TupleField(y, _, _) => self.is_place_expr(src, y),
+            .Index(y, i) => !self.is_range(src, i) && self.is_place_expr(src, y),
             .Unary(.Deref, y) => self.is_place_expr(src, y),
             _ => false,
         }
@@ -146,17 +143,26 @@ impl Globals {
 
     /// A built-in method on local `l` (named at `rspan`): the receiver is
     /// the first argument, `mut` if the method modifies it.
-    fn intrinsic_method(mut self, src: Sources, l: u32, rspan: Span, m: MethodSig, args: [Arg], span: Span) -> Id[Expr] {
+    /// A built-in method on place `p` (named by `base`, at `rspan`): the
+    /// receiver is the first argument, `mut` if the method modifies it (the
+    /// place is then checked again for mutability, as stage0 does).
+    fn intrinsic_method(mut self, src: Sources, base: Id[AstExpr], p: Place, rspan: Span, m: MethodSig, args: [Arg], span: Span) -> Id[Expr] {
         var out = List[CallArg].new()
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(_) => return self.error_expr(span),
+        }
         if m.mutates {
-            if !kind_mutable(self.body.locals[l as usize].kind) {
-                self.unported("E0503 for a method that modifies its receiver")
-                return self.error_expr(span)
+            const (mp, _) = match self.local_place(src, base) {
+                Some(r) => r,
+                None => return self.error_expr(span),
             }
-            out.push(CallArg.Mut(local_place(l), rspan))
+            out.push(CallArg.Mut(mp, rspan))
         } else {
-            const ty = self.body.locals[l as usize].ty
-            out.push(CallArg.Borrow(self.add_expr(ExprKind.Local(l), ty, rspan)))
+            match self.place_expr(p, rspan) {
+                Some(v) => out.push(CallArg.Borrow(v)),
+                None => return self.error_expr(span),
+            }
         }
         if args.len() != m.params.len() {
             self.unported("E0402 for a built-in method")
@@ -180,6 +186,40 @@ impl Globals {
             out.push(CallArg.Borrow(cv))
         }
         self.add_expr(ExprKind.Intrinsic(m.name, out), m.ret, span)
+    }
+
+    /// The expression reading place `p` (every node at `span`).
+    pub fn place_expr(mut self, p: Place, span: Span) -> Id[Expr]? {
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(_) => {
+                self.unported("reading a static")
+                return None
+            },
+        }
+        var t = self.body.locals[l as usize].ty
+        var e = self.add_expr(ExprKind.Local(l), t, span)
+        for pr in p.path {
+            match pr {
+                .Field(i) => {
+                    t = match self.resolve(t) {
+                        .Struct(s) => self.structs[s as usize].fields[i as usize].ty,
+                        .Tuple(id) => self.tables.tuples[id as usize][i as usize],
+                        _ => Ty.Error,
+                    }
+                    e = self.add_expr(ExprKind.Field(e, i), t, span)
+                },
+                .Index(idx, _) => {
+                    t = if self.elem_of(t) is Some(et) { et } else { Ty.Error }
+                    e = self.add_expr(ExprKind.Index(e, idx), t, span)
+                },
+                .Deref => {
+                    self.unported("reading through a borrow")
+                    return None
+                },
+            }
+        }
+        Some(e)
     }
 
     /// Whether expression `e` reads local `l` (conservatively: any

@@ -4,7 +4,7 @@
 
 import self.ast.{Span, Block as AstBlock}
 import self.types.{Ty, FloatTy}
-import self.ir.{Expr, ExprKind, Block, Stmt, CallArg, FmtPart, LocalKind, Local}
+import self.ir.{IterSrc, Expr, ExprKind, Block, Stmt, CallArg, FmtPart, LocalKind, Local}
 import self.globals.{Globals, Sources, fn_decl}
 import self.body.{new_body}
 import self.value.{round_f32}
@@ -197,11 +197,7 @@ fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) 
             }
         },
         .Return(Some(v)) | .Break(_, Some(v)) => kids.push(v),
-        .Loop(_, b) => blocks.push(b),
-        .While(_, c, b) => {
-            kids.push(c)
-            blocks.push(b)
-        },
+        .Loop(_, _) | .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) | .While(_, _, _) => loop_children(k, mut kids, mut blocks),
         .Unary(_, x) | .Field(x, _) | .Repeat(x, _) => kids.push(x),
         .Slice(b, lo, hi, _) => {
             kids.push(b)
@@ -238,5 +234,42 @@ fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) 
 fn push_some(e: Id[Expr]?, mut kids: List[Id[Expr]]) {
     if e is Some(x) {
         kids.push(x)
+    }
+}
+
+fn iter_kids(it: IterSrc, mut kids: List[Id[Expr]]) {
+    match it {
+        .Elems(p, _, _) => {
+            for pr in p.path {
+                if pr is .Index(i, _) {
+                    kids.push(i)
+                }
+            }
+        },
+        .Chars(x) | .Bytes(x) | .CharIndices(x) | .Lines(x) => kids.push(x),
+        .Split(x, sep) => {
+            kids.push(x)
+            kids.push(sep)
+        },
+    }
+}
+
+fn loop_children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) {
+    match k {
+        .Loop(_, b) => blocks.push(b),
+        .For(_, _, s, e, _, b) => {
+            kids.push(s)
+            kids.push(e)
+            blocks.push(b)
+        },
+        .ForEach(_, _, _, it, b) => {
+            iter_kids(it, mut kids)
+            blocks.push(b)
+        },
+        .While(_, c, b) => {
+            kids.push(c)
+            blocks.push(b)
+        },
+        _ => {},
     }
 }

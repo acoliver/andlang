@@ -1,0 +1,233 @@
+// `for` loops over ranges, arrays, slices and string pieces
+// (stage0/src/check/for_loop.rs `for_loop`, `range_for`, `loop_var`,
+// `iter_source`, `string_source`). The iteration protocol, `take` and
+// destructuring loop variables are not ported yet.
+
+import self.ast.{Expr as AstExpr, Pat as AstPat, Block as AstBlock, Ident, Span, ParamMode}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, local_place}
+import self.globals.{Globals, Sources}
+import self.body.{Class}
+import self.const_expr.{cexpr}
+
+/// The source of a `for` loop over built-in elements: the source, the
+/// element type, whether the variable borrows the element, and a hidden
+/// local holding a temporary iterable.
+struct Source {
+    src: IterSrc
+    elem: Ty
+    is_ref: bool
+    held: (u32, Id[Expr])?
+}
+
+/// Whether a `for` source is a string's pieces.
+enum StrSource {
+    NotPieces,
+    Failed,
+    Pieces(Source),
+}
+
+impl Globals {
+    pub fn for_loop(mut self, src: Sources, label: Ident?, pat: Id[AstPat], mode: ParamMode, iter: Id[AstExpr], body: AstBlock, span: Span) -> Id[Expr] {
+        const it = cexpr(src, self.body.file, iter)
+        if it.kind is .Range(Some(s), Some(e), inclusive) {
+            if mode is .Mut {
+                self.unported("E0504 for a range")
+                return self.error_expr(span)
+            }
+            return self.range_for(src, label, pat, s, e, inclusive, body, span)
+        }
+        var enumerate = false
+        var source = iter
+        if it.kind is .Call(callee, args) && args.is_empty() {
+            const c = cexpr(src, self.body.file, callee)
+            if c.kind is .Field(base, name) && name.name.as_str() == "enumerate" {
+                enumerate = true
+                source = base
+            }
+        }
+        var s = match self.iter_source(src, source, mode) {
+            Some(x) => x,
+            None => return self.error_expr(span),
+        }
+        if enumerate && s.src is .CharIndices(_) {
+            self.unported("`char_indices().enumerate()`")
+            return self.error_expr(span)
+        }
+        const indexed = enumerate || s.src is .CharIndices(_)
+        self.foreach(src, label, pat, mode, take s, indexed, body, span)
+    }
+
+    fn foreach(mut self, src: Sources, label: Ident?, pat: Id[AstPat], mode: ParamMode, take s: Source, indexed: bool, body: AstBlock, span: Span) -> Id[Expr] {
+        const id = self.enter_loop(label, false)
+        self.push_scope()
+        var index: u32? = None
+        var elem_pat = pat
+        if indexed {
+            match src.files[self.body.file as usize].pats.get(pat) {
+                .Tuple(ps, _) if ps.len() == 2 => {
+                    index = self.loop_var(src, ps[0], Ty.Int(IntTy.Usize), LocalKind.Const)
+                    elem_pat = ps[1]
+                    if index is None {
+                        return self.error_expr(span)
+                    }
+                },
+                _ => {
+                    self.unported("E0401 for an indexed loop pattern")
+                    return self.error_expr(span)
+                },
+            }
+        }
+        const kind = if s.is_ref { LocalKind.Ref(mode is .Mut) } else { LocalKind.Const }
+        const var_id = match self.loop_var(src, elem_pat, s.elem, kind) {
+            Some(v) => v,
+            None => return self.error_expr(span),
+        }
+        const b = self.loop_body(src, body)
+        self.pop_scope()
+        const _ = self.body.loops.pop()
+        const held = s.held
+        const e = self.add_expr(ExprKind.ForEach(id, index, var_id, s.src, b), Ty.Unit, span)
+        match held {
+            Some((h, v)) => {
+                var stmts = List[Stmt].new()
+                stmts.push(Stmt.Let(h, Some(v)))
+                const blk = self.add_block(Block { stmts, tail: Some(e), ty: Ty.Unit })
+                self.add_expr(ExprKind.Block(blk), Ty.Unit, span)
+            },
+            None => e,
+        }
+    }
+
+    fn range_for(mut self, src: Sources, label: Ident?, pat: Id[AstPat], start: Id[AstExpr], end: Id[AstExpr], inclusive: bool, body: AstBlock, span: Span) -> Id[Expr] {
+        const s = self.expr(src, start)
+        const e = self.expr(src, end)
+        if !self.unify(self.ty_of(s), self.ty_of(e)) || !self.require(self.ty_of(s), Class.Int) {
+            self.unported("E0401 for range bounds")
+            return self.error_expr(span)
+        }
+        const ty = self.ty_of(s)
+        const id = self.enter_loop(label, false)
+        self.push_scope()
+        const v = match self.loop_var(src, pat, ty, LocalKind.Const) {
+            Some(v) => v,
+            None => return self.error_expr(span),
+        }
+        const b = self.loop_body(src, body)
+        self.pop_scope()
+        const _ = self.body.loops.pop()
+        self.add_expr(ExprKind.For(id, v, s, e, inclusive, b), Ty.Unit, span)
+    }
+
+    /// A loop variable: a name, or `_` (declared out of scope).
+    fn loop_var(mut self, src: Sources, p: Id[AstPat], ty: Ty, kind: LocalKind) -> u32? {
+        match src.files[self.body.file as usize].pats.get(p) {
+            .Bind(name, false, None, _) if self.prelude_variant(name.name.as_str()) is None && !(self.lookup(name.name.as_str()) is Some(.Const(_))) => {
+                Some(self.declare_local(name.name.as_str(), name.span, ty, kind))
+            },
+            .Wild(span) => Some(self.declare_hidden("_", span, ty, kind)),
+            _ => {
+                self.unported("destructuring loop variables")
+                None
+            },
+        }
+    }
+
+    /// A local that is not in scope (a loop's `_` or a held iterable).
+    fn declare_hidden(mut self, name: str, decl: Span, ty: Ty, kind: LocalKind) -> u32 {
+        const id = self.declare_local(name, decl, ty, kind)
+        const top = self.body.scopes.len() - 1
+        const _ = self.body.scopes[top].pop()
+        id
+    }
+
+    fn iter_source(mut self, src: Sources, e: Id[AstExpr], mode: ParamMode) -> Source? {
+        if mode is .Take {
+            self.unported("`for ... in take`")
+            return None
+        }
+        match self.string_source(src, e, mode) {
+            .Pieces(s) => return Some(s),
+            .Failed => return None,
+            .NotPieces => {},
+        }
+        const x = cexpr(src, self.body.file, e)
+        if self.is_place_expr(src, e) {
+            const r = if mode is .Mut { self.local_place(src, e) } else { self.assign_place(src, e) }
+            const (p, t) = r?
+            if self.resolve(t) is .Ref(_) || self.resolve(t) is .Boxed(_) {
+                self.unported("iterating through a borrow or box")
+                return None
+            }
+            const et = self.iter_elem(t)?
+            return Some(Source { src: IterSrc.Elems(p, mode is .Mut, Some(x.span)), elem: et, is_ref: true, held: None })
+        }
+        if mode is .Mut {
+            self.unported("E0503 and mutable views in `for`")
+            return None
+        }
+        const v = self.expr(src, e)
+        const et = self.iter_elem(self.ty_of(v))?
+        const h = self.declare_hidden("(iterable)", x.span, self.ty_of(v), LocalKind.Const)
+        Some(Source { src: IterSrc.Elems(local_place(h), false, None), elem: et, is_ref: true, held: Some((h, v)) })
+    }
+
+    /// The element type of an array or slice; other iterables are not
+    /// ported (recorded).
+    fn iter_elem(mut self, t: Ty) -> Ty? {
+        match self.resolve(t) {
+            .Array(_) | .Slice(_) => self.elem_of(t),
+            _ => {
+                self.unported("`for` over this type")
+                None
+            },
+        }
+    }
+
+    /// `s.chars()`, `bytes()`, `char_indices()`, `lines()`, `split(sep)`
+    /// of a string.
+    fn string_source(mut self, src: Sources, e: Id[AstExpr], mode: ParamMode) -> StrSource {
+        const x = cexpr(src, self.body.file, e)
+        const (callee, nargs, first) = match x.kind {
+            .Call(c, a) => (c, a.len(), if a.is_empty() { e } else { a[0].value }),
+            _ => return .NotPieces,
+        }
+        const c = cexpr(src, self.body.file, callee)
+        const (base, name) = match c.kind {
+            .Field(b, n) => (b, n.name.clone()),
+            _ => return .NotPieces,
+        }
+        const which = name.as_str()
+        if !(which == "chars" || which == "bytes" || which == "char_indices" || which == "split" || which == "lines") {
+            return .NotPieces
+        }
+        const recv = self.expr(src, base)
+        const rt = self.resolve(self.ty_of(recv))
+        if !(rt is .Str) && !(rt is .String) {
+            self.unported("string pieces of this type")
+            return .Failed
+        }
+        const want = if which == "split" { 1 } else { 0 }
+        if mode is .Mut || nargs != want {
+            self.unported("E0504 and E0402 for string pieces")
+            return .Failed
+        }
+        const s = if rt is .String { self.as_str(recv) } else { recv }
+        const (it, elem) = match which {
+            "chars" => (IterSrc.Chars(s), Ty.Char),
+            "bytes" => (IterSrc.Bytes(s), Ty.Int(IntTy.U8)),
+            "char_indices" => (IterSrc.CharIndices(s), Ty.Char),
+            "lines" => (IterSrc.Lines(s), Ty.Str),
+            _ => {
+                const sep = self.expr(src, first)
+                const before = self.problems.len()
+                const cs = self.coerce_expr(src, sep, Ty.Str, cexpr(src, self.body.file, first).span)
+                if self.problems.len() != before {
+                    return .Failed
+                }
+                (IterSrc.Split(s, cs), Ty.Str)
+            },
+        }
+        StrSource.Pieces(Source { src: it, elem, is_ref: false, held: None })
+    }
+}
