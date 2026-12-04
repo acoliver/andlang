@@ -120,9 +120,17 @@ impl Globals {
             .Str(s) => self.add_expr(ExprKind.Str(s.clone()), ty, span),
             .Unit => self.add_expr(ExprKind.Unit, ty, span),
             .Agg(vals) => self.aggregate_value(ty, vals[..], span),
-            .Variant(_, _) => {
-                self.unported("enum constants")
-                self.error_expr(span)
+            .Variant(v, vals) => {
+                const eid = match ty {
+                    .Enum(e) => e,
+                    _ => return self.error_expr(span),
+                }
+                var fields = List[(u32, Id[Expr])].new()
+                for (i, x) in vals.enumerate() {
+                    const ft = self.enums[eid as usize].variants[v as usize].fields[i].ty
+                    fields.push((i as! u32, self.value_expr(ft, x.clone(), span)))
+                }
+                self.add_expr(ExprKind.Variant(eid, v, fields), ty, span)
             },
         }
     }

@@ -325,17 +325,43 @@ impl Globals {
         self.add_expr(ExprKind.FloatLit(text), ty, span)
     }
 
-    /// A name: a local (other values are not yet ported).
+    /// A name: a local, a prelude variant, a constant (its value) or a
+    /// static (stage0's `name`). Struct names and functions as values, and
+    /// the E0401 and E0305 cases, are not ported.
     pub fn name_expr(mut self, src: Sources, id: Ident, span: Span) -> Id[Expr] {
         if self.lookup_local(id.name.as_str()) is Some(l) {
             const ty = self.body.locals[l as usize].ty
             return self.add_expr(ExprKind.Local(l), ty, span)
         }
-        if id.name.as_str() != "Self" && self.prelude_variant(id.name.as_str()) is Some(_) {
+        if id.name.as_str() == "Self" && self.body.self_ty is Some(.Struct(_)) {
+            self.unported("`Self` as a value")
+            return self.error_expr(span)
+        }
+        if self.prelude_variant(id.name.as_str()) is Some(_) {
             return self.prelude_ctor(src, id, None, None, id.span)
         }
-        self.unported("names other than locals")
-        self.error_expr(span)
+        match self.lookup(id.name.as_str()) {
+            Some(.Const(i)) => match self.eval_const(src, i as usize) {
+                Some((ty, v)) => self.value_expr(ty, v, span),
+                None => self.error_expr(span),
+            },
+            Some(.Static(i)) => match self.eval_static(src, i as usize) {
+                Some((ty, _)) => self.add_expr(ExprKind.Static(i), ty, span),
+                None => self.error_expr(span),
+            },
+            Some(.Fn(_)) => {
+                self.unported("functions as values")
+                self.error_expr(span)
+            },
+            Some(.Struct(_)) => {
+                self.unported("struct names as values")
+                self.error_expr(span)
+            },
+            _ => {
+                self.unported("E0401 and E0305 for a name")
+                self.error_expr(span)
+            },
+        }
     }
 
     /// Whether a jump to the loop at `loop_index` (None: out of the
