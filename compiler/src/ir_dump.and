@@ -277,8 +277,8 @@ impl Globals {
                 d.line("call {callee} {at}".as_str())
                 self.dump_args(src, f, args[..], mut d)
             },
-            .GenericCall(callee, tys, args) => {
-                d.line("gcall {callee} [{self.dump_tys(src, tys[..])}] {at}".as_str())
+            .GenericCall(callee, k, args) => {
+                d.line("gcall {callee} [{self.dump_tys(src, f.call_tys[k as usize][..])}] {at}".as_str())
                 self.dump_args(src, f, args[..], mut d)
             },
             .StrCall(name, es) => self.dump_exprs(src, f, "strcall {name} {at}".as_str(), es[..], mut d),

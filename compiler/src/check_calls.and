@@ -1,0 +1,312 @@
+// Library path calls and calls of generic functions
+// (stage0/src/check/builtins.rs `std_path_call`, unsafe_.rs
+// `std_unsafe_path`, paths.rs `type_path`, `assoc_call`, bounds.rs
+// `trait_method`, `fresh_args`, `sig_for`, `check_call_bounds`, args.rs
+// `user_call_known`). Ported: `std.panic.with_error`, `std.mem.replace`,
+// `swap` and `forget`, `T.f()` for a trait method of a type parameter,
+// and generic calls that stay generic (in templates).
+
+import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
+import self.types.{Ty, int_from_name}
+import self.ir.{Expr, ExprKind, CallArg, FmtPart}
+import self.globals.{Globals, Sources, Bound, copy_tys}
+import self.body.{Class}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// `a.b.c` as names, when its root is not a local or an item.
+    pub fn unbound_path(self, src: Sources, e: Id[AstExpr]) -> List[String]? {
+        const x = cexpr(src, self.body.file, e)
+        match x.kind {
+            .Name(n) => {
+                if self.lookup_local(n.name.as_str()) is Some(_) || self.lookup(n.name.as_str()) is Some(_) {
+                    return None
+                }
+                var out = List[String].new()
+                out.push(n.name.clone())
+                Some(out)
+            },
+            .Field(b, m) => {
+                var out = self.unbound_path(src, b)?
+                out.push(m.name.clone())
+                Some(out)
+            },
+            _ => None,
+        }
+    }
+
+    /// `std.panic.with_error` and the `std.mem` functions; None if `path`
+    /// is not one of them.
+    pub fn std_path_call(mut self, src: Sources, path: [String], args: [Arg], span: Span) -> Id[Expr]? {
+        if path.len() != 3 || path[0].as_str() != "std" {
+            return None
+        }
+        const (m, f) = (path[1].as_str(), path[2].as_str())
+        if m == "panic" && f == "with_error" && self.is_std(self.body.file) {
+            return Some(self.panic_with_error(src, args, span))
+        }
+        if m == "mem" && (f == "replace" || f == "swap" || f == "forget") {
+            return Some(self.mem_call(src, f, args, span))
+        }
+        if m == "mem" || m == "ptr" {
+            self.unported("this `std.{m}` function")
+            return Some(self.error_expr(span))
+        }
+        None
+    }
+
+    fn panic_with_error(mut self, src: Sources, args: [Arg], span: Span) -> Id[Expr] {
+        if args.len() != 2 {
+            self.unported("E0402 for `std.panic.with_error`")
+            return self.error_expr(span)
+        }
+        var parts = self.format_parts(src, args[0].value)
+        const error = self.expr(src, args[1].value)
+        match take parts {
+            Some(ps) => {
+                var all = ps
+                if self.debuggable(self.ty_of(error)) {
+                    all.push(FmtPart.Text(": ".to_string()))
+                    all.push(FmtPart.Debug(error))
+                }
+                self.add_expr(ExprKind.Panic(all), Ty.Never, span)
+            },
+            None => self.error_expr(span),
+        }
+    }
+
+    fn debuggable(self, t: Ty) -> bool {
+        match self.resolve(t) {
+            .Int(_) | .Float(_) | .Bool | .Str | .Char | .String => true,
+            _ => self.class_of(t) is Some(.Int) || self.class_of(t) is Some(.Float) || self.class_of(t) is Some(.Num),
+        }
+    }
+
+    /// `std.mem.replace(mut p, v)`, `swap(mut a, mut b)`, `forget(v)`.
+    fn mem_call(mut self, src: Sources, f: str, args: [Arg], span: Span) -> Id[Expr] {
+        const n = if f == "forget" { 1 } else { 2 }
+        if args.len() != n {
+            self.unported("E0402 for a `std.mem` function")
+            return self.error_expr(span)
+        }
+        var out = List[CallArg].new()
+        var tys = List[Ty].new()
+        for k in 0..n {
+            const wants_mut = k == 0 && f != "forget" || f == "swap"
+            if (args[k].mode is .Mut) != wants_mut {
+                self.unported("E0504 for a `std.mem` function")
+                return self.error_expr(span)
+            }
+            const x = cexpr(src, self.body.file, args[k].value)
+            if wants_mut {
+                const (p, t) = match self.local_place(src, args[k].value) {
+                    Some(r) => r,
+                    None => return self.error_expr(span),
+                }
+                out.push(CallArg.Mut(p, x.span))
+                tys.push(t)
+            } else {
+                const hint = if f == "replace" { Some(tys[0]) } else { None }
+                const v = self.expr_hint(src, args[k].value, hint)
+                const before = self.problems.len()
+                const cv = if hint is Some(h) { self.coerce_expr(src, v, h, x.span) } else { v }
+                if self.problems.len() != before {
+                    return self.error_expr(span)
+                }
+                out.push(CallArg.Take(cv))
+                tys.push(self.ty_of(cv))
+            }
+        }
+        if f == "swap" && !self.unify(tys[0], tys[1]) {
+            self.unported("E0401 for `std.mem.swap`")
+            return self.error_expr(span)
+        }
+        const (name, ret) = match f {
+            "replace" => ("MemReplace", tys[0]),
+            "swap" => ("MemSwap", Ty.Unit),
+            _ => ("MemForget", Ty.Unit),
+        }
+        if !self.mut_args_exclusive(out[..]) {
+            return self.error_expr(span)
+        }
+        self.add_expr(ExprKind.Intrinsic(name, out), ret, span)
+    }
+
+    /// The type a path names in `T.f(args)`: a type parameter (other type
+    /// paths are not ported yet).
+    pub fn type_path(self, src: Sources, base: Id[AstExpr]) -> Ty? {
+        const x = cexpr(src, self.body.file, base)
+        match x.kind {
+            .Name(n) if self.lookup_local(n.name.as_str()) is None => {
+                if n.name.as_str() == "Self" {
+                    return None
+                }
+                match self.env_lookup(n.name.as_str()) {
+                    Some(t) if t is .Param(_) => Some(t),
+                    _ => None,
+                }
+            },
+            _ => None,
+        }
+    }
+
+    /// `T.name(args)` for a type parameter `T`: a method of a trait its
+    /// bounds give.
+    pub fn assoc_call(mut self, src: Sources, t: Ty, name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        var found = List[(u32, Bound)].new()
+        if self.resolve(t) is .Param(p) {
+            var cands = List[Bound].new()
+            for k in 0..self.params[p as usize].bounds.len() {
+                const b = self.params[p as usize].bounds[k].clone()
+                self.bound_closure(b, mut cands)
+            }
+            for b in cands {
+                for m in self.traits[b.trait_id as usize].methods {
+                    if m.0 == name.name {
+                        found.push((m.1, b.clone()))
+                    }
+                }
+            }
+        }
+        if found.len() != 1 {
+            self.unported("E0403 and E0720 for an associated function")
+            return self.error_expr(span)
+        }
+        const (f, b) = (found[0].0, found[0].1.clone())
+        var known = List[(u32, Ty)].new()
+        known.push((self.traits[b.trait_id as usize].self_param, t))
+        for k in 0..self.traits[b.trait_id as usize].params.len() {
+            known.push((self.traits[b.trait_id as usize].params[k], b.args[k]))
+        }
+        self.generic_call(src, f, known[..], args, span)
+    }
+
+    /// A call of generic function `f` with fresh type arguments (those in
+    /// `known` given): its signature with them substituted.
+    pub fn generic_call(mut self, src: Sources, f: u32, known: [(u32, Ty)], args: [Arg], span: Span) -> Id[Expr] {
+        var tys = List[Ty].new()
+        var map = List[(u32, Ty)].new()
+        for k in 0..self.fns[f as usize].generics.len() {
+            const p = self.fns[f as usize].generics[k]
+            var t: Ty? = None
+            for kn in known {
+                if kn.0 == p {
+                    t = Some(kn.1)
+                }
+            }
+            const a = if t is Some(x) { x } else { self.fresh(Class.Any) }
+            tys.push(a)
+            map.push((p, a))
+            if self.has_assoc_bounds(p) {
+                self.unported("associated types in a generic call's bounds")
+                return self.error_expr(span)
+            }
+        }
+        const n = self.sigs[f as usize].params.len()
+        if args.len() != n {
+            self.unported("E0402 for a call")
+            return self.error_expr(span)
+        }
+        const std_callee = self.is_std(self.fns[f as usize].decl.file)
+        var out = List[CallArg].new()
+        for k in 0..n {
+            const pmode = self.sigs[f as usize].params[k].mode
+            const pty = self.subst(src, self.sigs[f as usize].params[k].ty, map[..])
+            if args[k].label is Some(l) && l.name != self.sigs[f as usize].params[k].name {
+                self.unported("E0430 for an argument label")
+                return self.error_expr(span)
+            }
+            match self.call_arg(src, args[k], pmode, pty, std_callee) {
+                Some(a) => out.push(a),
+                None => return self.error_expr(span),
+            }
+        }
+        if !self.mut_args_exclusive(out[..]) {
+            return self.error_expr(span)
+        }
+        const ret = self.subst(src, self.sigs[f as usize].ret, map[..])
+        const k = self.body.call_tys.len() as! u32
+        self.body.call_tys.push(tys)
+        self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)
+    }
+
+    /// Whether a bound of parameter `p` names associated types (whose
+    /// unification, `unify_assoc_args`, is not ported).
+    fn has_assoc_bounds(self, p: u32) -> bool {
+        for b in self.params[p as usize].bounds {
+            if self.traits[b.trait_id as usize].declared != b.args.len() {
+                return true
+            }
+        }
+        false
+    }
+
+    /// After inference: the bounds of a generic call's final arguments.
+    /// A call whose arguments still mention type parameters stays generic;
+    /// making instances is not ported yet.
+    pub fn finish_generic_call(mut self, src: Sources, e: Id[Expr]) {
+        var (f, slot) = (0, 0)
+        ref x = self.body.exprs.get(e)
+        if x.kind is .GenericCall(g, k, _) {
+            f = g
+            slot = k as usize
+        }
+        const tys = copy_tys(self.body.call_tys[slot][..])
+        var fin = List[Ty].new()
+        for t in tys {
+            fin.push(self.final_ty(src, t))
+        }
+        var map = List[(u32, Ty)].new()
+        for k in 0..fin.len() {
+            map.push((self.fns[f as usize].generics[k], fin[k]))
+        }
+        for k in 0..fin.len() {
+            const p = self.fns[f as usize].generics[k]
+            for j in 0..self.params[p as usize].bounds.len() {
+                const b0 = self.params[p as usize].bounds[j].clone()
+                var args = List[Ty].new()
+                for a in b0.args {
+                    args.push(self.subst(src, a, map[..]))
+                }
+                if !self.param_implements(fin[k], Bound { trait_id: b0.trait_id, args }) {
+                    return
+                }
+            }
+        }
+        var concrete = true
+        for t in fin {
+            concrete = concrete && !self.has_params(t)
+        }
+        if concrete {
+            self.unported("instances of generic functions")
+            return
+        }
+        self.body.call_tys[slot] = fin
+    }
+
+    /// Whether `t` implements `b`, for a type parameter (from its bounds);
+    /// other types are not ported (recorded).
+    fn param_implements(mut self, t: Ty, b: Bound) -> bool {
+        match t {
+            .Error | .Never => true,
+            .Param(p) => {
+                var all = List[Bound].new()
+                for k in 0..self.params[p as usize].bounds.len() {
+                    const pb = self.params[p as usize].bounds[k].clone()
+                    self.bound_closure(pb, mut all)
+                }
+                for x in all {
+                    if x == b {
+                        return true
+                    }
+                }
+                self.unported("E0703 for a bound")
+                false
+            },
+            _ => {
+                self.unported("bounds of generic calls on concrete types")
+                false
+            },
+        }
+    }
+}

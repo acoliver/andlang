@@ -198,7 +198,7 @@ impl Globals {
                 found
             },
             .Binary(_, a, b) | .Index(a, b) => self.mentions_local(a, l) || self.mentions_local(b, l),
-            .Intrinsic(_, args) | .Call(_, args) => {
+            .Intrinsic(_, args) | .Call(_, args) | .GenericCall(_, _, args) => {
                 var found = false
                 for a in args {
                     match a {

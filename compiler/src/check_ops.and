@@ -244,6 +244,14 @@ impl Globals {
         const name = match c.kind {
             .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),
             .Field(base, m) => {
+                if self.unbound_path(src, callee) is Some(path) {
+                    if self.std_path_call(src, path[..], args, span) is Some(e) {
+                        return e
+                    }
+                }
+                if self.type_path(src, base) is Some(t) {
+                    return self.assoc_call(src, t, m.clone(), args, span)
+                }
                 const b = cexpr(src, self.body.file, base)
                 if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is None {
                     return self.path_call(src, n.name.as_str(), m.name.as_str(), args, span)
@@ -333,7 +341,7 @@ impl Globals {
 
     /// The parts of a formatted message: an interpolated literal, or a
     /// `str` value.
-    fn format_parts(mut self, src: Sources, arg: Id[AstExpr]) -> List[FmtPart]? {
+    pub fn format_parts(mut self, src: Sources, arg: Id[AstExpr]) -> List[FmtPart]? {
         const x = cexpr(src, self.body.file, arg)
         match x.kind {
             .Str(pieces) => self.interp_parts(src, pieces[..]),
@@ -365,9 +373,12 @@ impl Globals {
 
     /// A call of a non-generic function with borrowed and `take` arguments.
     fn user_call(mut self, src: Sources, i: u32, name: str, args: [Arg], span: Span) -> Id[Expr] {
-        if !self.fns[i as usize].generics.is_empty() || self.fns[i as usize].trait_id is Some(_) {
-            self.unported("generic calls")
+        if self.fns[i as usize].trait_id is Some(_) {
+            self.unported("calling a trait method by name")
             return self.error_expr(span)
+        }
+        if !self.fns[i as usize].generics.is_empty() {
+            return self.generic_call(src, i, [][..], args, span)
         }
         const n = self.sigs[i as usize].params.len()
         if args.len() != n {
@@ -395,7 +406,7 @@ impl Globals {
     }
 
     /// One argument for a parameter of mode `pmode` and type `pty`.
-    fn call_arg(mut self, src: Sources, a: Arg, pmode: ParamMode, pty: Ty, std_callee: bool) -> CallArg? {
+    pub fn call_arg(mut self, src: Sources, a: Arg, pmode: ParamMode, pty: Ty, std_callee: bool) -> CallArg? {
         const x = cexpr(src, self.body.file, a.value)
         match (pmode, a.mode) {
             (.Mut, .Mut) => {
@@ -437,7 +448,7 @@ impl Globals {
 
     /// E0601 (not yet ported, so conservatively): a local passed as `mut`
     /// and also used by another argument of the same call.
-    fn mut_args_exclusive(mut self, out: [CallArg]) -> bool {
+    pub fn mut_args_exclusive(mut self, out: [CallArg]) -> bool {
         for k in 0..out.len() {
             const root = match out[k] {
                 .Mut(p, _) => match p.root {

@@ -47,6 +47,8 @@ pub struct Body {
     pub blocks: Arena[Block]
     /// Names bound by `is` tests whose scope has ended (for E0310).
     pub cond_names: List[String]
+    /// The type arguments of each generic call.
+    pub call_tys: List[List[Ty]]
     /// Inside a `defer` block: the loop stack depth at its start (jumps to
     /// outer loops and `return` are E0460).
     pub defer_barrier: usize?
@@ -70,6 +72,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         pats: Arena.new(),
         blocks: Arena.new(),
         cond_names: List.new(),
+        call_tys: List.new(),
         defer_barrier: None,
         root: None,
         unported: None,

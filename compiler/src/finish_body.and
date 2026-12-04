@@ -142,6 +142,10 @@ impl Globals {
         for b in blocks {
             self.zonk_block(src, b)
         }
+        ref y = self.body.exprs.get(e)
+        if y.kind is .GenericCall(_, _, _) {
+            self.finish_generic_call(src, e)
+        }
         self.zonk_literal(e)
     }
 
@@ -213,7 +217,7 @@ fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) 
             kids.push(l)
             kids.push(r)
         },
-        .Call(_, args) | .Intrinsic(_, args) => arg_kids(args[..], mut kids),
+        .Call(_, args) | .Intrinsic(_, args) | .GenericCall(_, _, args) => arg_kids(args[..], mut kids),
         .Print(_, parts) | .Format(parts) | .Panic(parts) => {
             for p in parts {
                 match p {
