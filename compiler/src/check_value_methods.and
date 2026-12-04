@@ -5,7 +5,10 @@
 // stage0 (the `Option` instances it makes), since later ids depend on
 // them.
 
+import self.ast.{Arg, Ident, Span}
 import self.types.{Ty, IntTy, FloatTy}
+import self.ir.{Expr, ExprKind}
+import self.const_expr.{cexpr}
 import self.globals.{Globals, Sources, Generic}
 import self.body.{Class}
 import self.value.{signed}
@@ -170,5 +173,64 @@ fn float_sig(m: str, rt: Ty) -> MethodSig? {
         "powf" => Some(MethodSig { name: "Powf", mutates: false, params: one_(rt), ret: rt }),
         "to_string" => Some(MethodSig { name: "FloatToString", mutates: false, params: none_(), ret: Ty.String }),
         _ => None,
+    }
+}
+
+/// The built-in float methods stage0 provides (`FloatFn`): the IR name
+/// and the number of arguments.
+struct FloatFn {
+    name: ref(static) str
+    arity: usize
+}
+
+fn float_fn(m: str) -> FloatFn? {
+    match m {
+        "sqrt" => Some(FloatFn { name: "Sqrt", arity: 0 }),
+        "abs" => Some(FloatFn { name: "Abs", arity: 0 }),
+        "floor" => Some(FloatFn { name: "Floor", arity: 0 }),
+        "ceil" => Some(FloatFn { name: "Ceil", arity: 0 }),
+        "round" => Some(FloatFn { name: "Round", arity: 0 }),
+        "trunc" => Some(FloatFn { name: "Trunc", arity: 0 }),
+        "min" => Some(FloatFn { name: "Min", arity: 1 }),
+        "max" => Some(FloatFn { name: "Max", arity: 1 }),
+        "is_nan" => Some(FloatFn { name: "IsNan", arity: 0 }),
+        "is_finite" => Some(FloatFn { name: "IsFinite", arity: 0 }),
+        _ => None,
+    }
+}
+
+impl Globals {
+    /// A float method that is not a library or trait method (stage0's
+    /// `float_call`). E0403, E0404, E0402 and E0430 are not ported.
+    pub fn float_call(mut self, src: Sources, recv: Id[Expr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        const f = match float_fn(name.name.as_str()) {
+            Some(f) => f,
+            None => {
+                self.unported("E0403 for a float method")
+                return self.error_expr(span)
+            },
+        }
+        const rt = self.ty_of(recv)
+        if !(self.resolve(rt) is .Float(_)) {
+            self.unported("E0404 for a float method of a literal")
+            return self.error_expr(span)
+        }
+        if args.len() != f.arity {
+            self.unported("E0402 for a float method")
+            return self.error_expr(span)
+        }
+        var vals = List[Id[Expr]].new()
+        vals.push(recv)
+        for a in args {
+            if a.label is Some(_) {
+                self.unported("E0430 for a float method")
+                return self.error_expr(span)
+            }
+            const v = self.expr(src, a.value)
+            const _ = self.coerce(src, self.ty_of(v), rt, cexpr(src, self.body.file, a.value).span)
+            vals.push(v)
+        }
+        const ty = if f.name == "IsNan" || f.name == "IsFinite" { Ty.Bool } else { rt }
+        self.add_expr(ExprKind.FloatCall(f.name, vals), ty, span)
     }
 }

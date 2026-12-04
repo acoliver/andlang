@@ -25,19 +25,8 @@ impl Globals {
                     self.method_with(src, f, known[..], base, take r0, rspan, args, span)
                 },
                 None => {
-                    if m == "expect" && self.outcome_of(r) is Some(_) {
-                        var r1 = recv
-                        const v = match take r1 {
-                            .Place(p, _) => match self.place_expr(p, rspan) {
-                                Some(v) => v,
-                                None => return self.error_expr(span),
-                            },
-                            .Value(v) => v,
-                        }
-                        return self.expect_call(src, v, args, span)
-                    }
-                    self.unported("E0403 and built-in methods of this type")
-                    self.error_expr(span)
+                    var r1 = recv
+                    self.builtin_receiver_call(src, take r1, r, name, rspan, args, span)
                 },
             }
         }
@@ -74,6 +63,26 @@ impl Globals {
             .Str => is_str_methods(m),
             _ => false,
         }
+    }
+
+    /// Methods the compiler provides for floats and for `Option` and
+    /// `Result` (stage0's `builtin_receiver_call`).
+    fn builtin_receiver_call(mut self, src: Sources, take recv: Recv, r: Ty, name: Ident, rspan: Span, args: [Arg], span: Span) -> Id[Expr] {
+        const is_float = r is .Float(_) || self.class_of(r) is Some(.Float)
+        const is_expect = name.name.as_str() == "expect" && self.outcome_of(r) is Some(_)
+        if !is_float && !is_expect {
+            self.unported("E0403 and built-in methods of this type")
+            return self.error_expr(span)
+        }
+        var r1 = recv
+        const v = match take r1 {
+            .Place(p, _) => match self.place_expr(p, rspan) {
+                Some(v) => v,
+                None => return self.error_expr(span),
+            },
+            .Value(v) => v,
+        }
+        if is_float { self.float_call(src, v, name, args, span) } else { self.expect_call(src, v, args, span) }
     }
 
     pub fn has_self(self, f: u32) -> bool {

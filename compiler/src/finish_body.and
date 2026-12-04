@@ -229,7 +229,7 @@ pub fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block
                 kids.push(x)
             }
         },
-        .Tuple(es) | .Array(es) | .StrCall(_, es) => {
+        .Tuple(es) | .Array(es) | .StrCall(_, es) | .FloatCall(_, es) => {
             for x in es {
                 kids.push(x)
             }

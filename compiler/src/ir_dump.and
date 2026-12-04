@@ -347,6 +347,7 @@ impl Globals {
                 self.dump_args(src, f, args[..], mut d)
             },
             .StrCall(name, es) => self.dump_exprs(src, f, "strcall {name} {at}".as_str(), es[..], mut d),
+            .FloatCall(name, es) => self.dump_exprs(src, f, "floatcall {name} {at}".as_str(), es[..], mut d),
             .Intrinsic(name, args) => {
                 d.line("intrinsic {name} {at}".as_str())
                 self.dump_args(src, f, args[..], mut d)
