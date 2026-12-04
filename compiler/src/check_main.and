@@ -17,6 +17,7 @@ import self.diag.{short}
 fn check_types(src: Sources) -> Globals {
     var g = new_globals(src)
     g.collect_modules(src)
+    g.check_exposure(src)
     for p in g.problems {
         if p.code.as_str() == "E0200" {
             return g

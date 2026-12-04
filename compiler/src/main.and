@@ -69,6 +69,7 @@ import self.check_mutability
 import self.check_rules
 import self.exhaust
 import self.check_arms
+import self.exposure
 import self.check_borrow
 import self.check_unsafe
 import self.check_is

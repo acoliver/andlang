@@ -1,0 +1,208 @@
+// A visible item's signature must not mention less-visible types (E0302,
+// [items.vis]): a `pub` function returning a private struct could not be
+// used outside its module (stage0/src/resolve/exposure.rs). Names resolve
+// in the module's view: its declarations and imports, then the prelude's
+// exports, which are all `pub`.
+
+import self.ast.{Visibility, TypeExpr, GenericParam, FnDecl, Ident, ImplDecl, Span}
+import self.globals.{Globals, Sources, Entry, DeclRef, item_of}
+
+fn rank(v: Visibility) -> u8 {
+    match v {
+        .Private => 0,
+        .Pkg => 1,
+        .Pub => 2,
+    }
+}
+
+fn narrower(a: Visibility, b: Visibility) -> Visibility { if rank(a) <= rank(b) { a } else { b } }
+
+fn describe(v: Visibility) -> str {
+    match v {
+        .Private => "private",
+        .Pkg => "`pkg`",
+        .Pub => "`pub`",
+    }
+}
+
+impl Globals {
+    /// E0302 for each signature in the user's modules that mentions a
+    /// type less visible than its item.
+    pub fn check_exposure(mut self, src: Sources) {
+        for f in 0..src.users {
+            self.set_view(f as usize)
+            var gens = List[String].new()
+            for i in 0..src.files[f as usize].items.len() {
+                self.expose_item(src, DeclRef { file: f, item: i as! u32 }, mut gens)
+            }
+        }
+        self.set_view(0)
+    }
+
+    fn expose_item(mut self, src: Sources, d: DeclRef, mut gens: List[String]) {
+        ref item = item_of(src, d)
+        const vis = item.vis
+        const f = d.file
+        match item.kind {
+            .Fn(fd) => self.expose_fn(src, f, fd, vis, mut gens),
+            .Const(c) => if c.ty is Some(t) {
+                self.expose_ty(src, f, t, vis, "constant", c.name, gens[..])
+            },
+            .Static(s) => self.expose_ty(src, f, s.ty, vis, "static", s.name, gens[..]),
+            .Struct(s) => {
+                const depth = push_generics(mut gens, s.generics[..])
+                match s.kind {
+                    .Named(fields) => for fl in fields {
+                        self.expose_ty(src, f, fl.ty, narrower(vis, fl.vis), "field", fl.name, gens[..])
+                    },
+                    .Tuple(tys) => for t in tys {
+                        self.expose_ty(src, f, t, vis, "struct", s.name, gens[..])
+                    },
+                    .Unit => {},
+                }
+                gens.truncate(depth)
+            },
+            .Enum(e) => {
+                const depth = push_generics(mut gens, e.generics[..])
+                for v in e.variants {
+                    if v.fields is Some(fs) {
+                        for fl in fs {
+                            self.expose_ty(src, f, fl.ty, vis, "variant", v.name, gens[..])
+                        }
+                    }
+                }
+                gens.truncate(depth)
+            },
+            .Trait(t) => {
+                const depth = push_generics(mut gens, t.generics[..])
+                for fd in t.fns {
+                    self.expose_fn(src, f, fd, vis, mut gens)
+                }
+                gens.truncate(depth)
+            },
+            .Impl(i) => self.expose_impl(src, f, i, mut gens),
+            .Alias(a) => {
+                const depth = push_generics(mut gens, a.generics[..])
+                self.expose_ty(src, f, a.ty, vis, "type alias", a.name, gens[..])
+                gens.truncate(depth)
+            },
+        }
+    }
+
+    /// Methods of an inherent impl are as visible as both the method and
+    /// its type; a trait impl's methods follow the trait, checked there.
+    fn expose_impl(mut self, src: Sources, f: u32, i: ImplDecl, mut gens: List[String]) {
+        if i.trait_ref is Some(_) {
+            return
+        }
+        const depth = push_generics(mut gens, i.generics[..])
+        const self_vis = match src.files[f as usize].types.get(i.self_ty) {
+            .Path(path, _) | .Generic(path, _, _) => self.name_visibility(src, path[..], gens[..]),
+            _ => None,
+        }
+        gens.truncate(depth)
+        const sv = match self_vis {
+            Some(v) => v,
+            None => return,
+        }
+        const outer = push_generics(mut gens, i.generics[..])
+        for fd in i.fns {
+            self.expose_fn(src, f, fd, narrower(sv, fd.vis), mut gens)
+        }
+        gens.truncate(outer)
+    }
+
+    fn expose_fn(mut self, src: Sources, f: u32, fd: FnDecl, vis: Visibility, mut gens: List[String]) {
+        const depth = push_generics(mut gens, fd.generics[..])
+        for g in fd.generics {
+            for b in g.bounds {
+                self.expose_ty(src, f, b, vis, "function", fd.name, gens[..])
+            }
+        }
+        for p in fd.params {
+            self.expose_ty(src, f, p.ty, vis, "function", fd.name, gens[..])
+        }
+        if fd.ret is Some(r) {
+            self.expose_ty(src, f, r, vis, "function", fd.name, gens[..])
+        }
+        gens.truncate(depth)
+    }
+
+    /// E0302 for each type in `t` less visible than `vis`, the visibility
+    /// of the item (`kind` named `owner`) that mentions it.
+    fn expose_ty(mut self, src: Sources, f: u32, t: Id[TypeExpr], vis: Visibility, kind: str, owner: Ident, gens: [String]) {
+        if vis is .Private {
+            return
+        }
+        var inner = List[Id[TypeExpr]].new()
+        match src.files[f as usize].types.get(t) {
+            .Path(path, span) => self.expose_name(src, f, path[..], span, vis, kind, owner, gens),
+            .Generic(path, args, span) => {
+                self.expose_name(src, f, path[..], span, vis, kind, owner, gens)
+                for a in args {
+                    inner.push(a)
+                }
+            },
+            .Tuple(ts, _) => for x in ts {
+                inner.push(x)
+            },
+            .Fn(ps, ret, _, _) => {
+                for p in ps {
+                    inner.push(p.ty)
+                }
+                if ret is Some(r) {
+                    inner.push(r)
+                }
+            },
+            .Optional(x, _) | .Array(x, _, _) | .Slice(x, _) | .Ref(_, x, _) | .StaticRef(x, _) | .Ptr(_, x, _) | .Assoc(_, x, _) => inner.push(x),
+            .Unit(_) => {},
+        }
+        for x in inner {
+            self.expose_ty(src, f, x, vis, kind, owner, gens)
+        }
+    }
+
+    fn expose_name(mut self, src: Sources, f: u32, path: [Ident], span: Span, vis: Visibility, kind: str, owner: Ident, gens: [String]) {
+        const declared = match self.name_visibility(src, path, gens) {
+            Some(v) => v,
+            None => return,
+        }
+        if rank(declared) >= rank(vis) {
+            return
+        }
+        const msg = "{describe(declared)} type `{path[0].name}` is part of the {describe(vis)} {kind} `{owner.name}`"
+        self.error("E0302", f, span, msg)
+    }
+
+    /// The visibility of the item a one-name path declares, if any.
+    fn name_visibility(self, src: Sources, path: [Ident], gens: [String]) -> Visibility? {
+        if path.len() != 1 {
+            return None
+        }
+        for g in gens {
+            if g == path[0].name {
+                return None
+            }
+        }
+        const d = match self.lookup(path[0].name.as_str()) {
+            Some(.Fn(i)) => self.fns[i as usize].decl,
+            Some(.Const(i)) => self.consts[i as usize],
+            Some(.Struct(i)) => self.structs[i as usize].decl,
+            Some(.Static(i)) => self.statics[i as usize],
+            Some(.Enum(i)) => self.enums[i as usize].decl?,
+            Some(.Trait(i)) => self.traits[i as usize].decl,
+            Some(.Alias(i)) => self.aliases[i as usize].decl,
+            Some(.Module(_)) | None => return None,
+        }
+        Some(item_of(src, d).vis)
+    }
+}
+
+/// Brings `gs`'s names into scope; returns the depth to truncate back to.
+fn push_generics(mut gens: List[String], gs: [GenericParam]) -> usize {
+    const depth = gens.len()
+    for g in gs {
+        gens.push(g.name.name.clone())
+    }
+    depth
+}

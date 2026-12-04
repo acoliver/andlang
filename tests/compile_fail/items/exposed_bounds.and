@@ -1,0 +1,13 @@
+// spec: items.vis
+// since: v0.09
+// expect-error: E0302 at 10:19
+// no-other-diagnostics
+// Bounds are part of a signature; a generic parameter is never less
+// visible, even when it shares a private type's name.
+struct Hidden { x: i32 }
+trait Secret { fn reveal(self) -> i32 }
+
+pub fn bounded[T: Secret](t: T) -> i32 { t.reveal() }
+pub fn shadow[Hidden](h: Hidden) -> Hidden { h }
+
+fn main() {}
