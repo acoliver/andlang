@@ -81,6 +81,8 @@ pub struct Body {
     /// lets holding the `mut ref` results it goes through (stage0's
     /// `assign_lets`).
     pub assign_lets: List[Stmt]?
+    /// In an invariant: the struct whose fields it names bare.
+    pub invariant_of: u32?
 }
 
 pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
@@ -108,6 +110,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         ret_loop: None,
         contract: None,
         assign_lets: None,
+        invariant_of: None,
     }
 }
 

@@ -185,8 +185,13 @@ impl Globals {
                 const level = if safety { "Safety" } else { "All" }
                 d.line("contractson {level} {at}".as_str())
             },
-            .ContractFail(post, text, func) => {
-                const side = if post { "Postcondition" } else { "Precondition" }
+            .ContractFail(s, text, func) => {
+                const side = match s {
+                    .Precondition => "Precondition",
+                    .Postcondition => "Postcondition",
+                    .InvariantOnEntry => "InvariantOnEntry",
+                    .InvariantOnExit => "InvariantOnExit",
+                }
                 d.line("contractfail {side} {quoted(text.as_str())} {quoted(func.as_str())} {at}".as_str())
             },
             _ => self.dump_compound(src, f, id, at.as_str(), mut d),

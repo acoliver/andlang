@@ -7,6 +7,7 @@ import self.types.{Ty, FloatTy}
 import self.ir.{IterSrc, Place, Expr, ExprKind, Block, Stmt, CallArg, FmtPart, LocalKind, Local}
 import self.globals.{Globals, Sources, fn_decl}
 import self.body.{new_body}
+import self.check_invariants.{InvariantPlan}
 import self.value.{round_f32}
 import self.const_ops.{parse_float}
 
@@ -42,15 +43,15 @@ impl Globals {
         // A template is checked once, its parameters standing for
         // themselves ([gen.decl]); an instance with its types.
         const mark = self.push_fn_env(i)
-        if self.has_invariants(owner) || self.fns[i].invariant_of is Some(_) {
-            self.unported("invariants")
-        } else if self.inherits_contracts(src, i) {
+        self.body.invariant_of = self.fns[i].invariant_of
+        if self.inherits_contracts(src, i) {
             self.unported("contracts inherited from a trait")
         }
+        const plan = self.invariant_plan(src, i)
         const body = match f.body {
             Some(b) if self.body.unported is None => {
-                if !f.contracts.is_empty() {
-                    Some(self.contract_body(src, f, b, ret))
+                if !f.contracts.is_empty() || !plan.checks.is_empty() {
+                    Some(self.contract_body(src, f, b, ret, plan))
                 } else {
                     self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
                     self.body.unchecked_depth = if f.unchecked { 1 } else { 0 }
@@ -66,10 +67,6 @@ impl Globals {
             return false
         }
         self.finish_fn(src, body)
-    }
-
-    fn has_invariants(self, owner: Ty?) -> bool {
-        if owner is Some(.Struct(s)) { !self.structs[s as usize].invariants.is_empty() } else { false }
     }
 
     pub fn fn_body(mut self, src: Sources, b: AstBlock, ret: Ty, name: str) -> Id[Block] {

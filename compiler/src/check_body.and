@@ -353,6 +353,9 @@ impl Globals {
     /// static (stage0's `name`). Struct names and functions as values, and
     /// the E0401 and E0305 cases, are not ported.
     pub fn name_expr(mut self, src: Sources, id: Ident, span: Span) -> Id[Expr] {
+        if self.invariant_field(src, id.clone()) is Some(e) {
+            return e
+        }
         if self.lookup_local(id.name.as_str()) is Some(l) {
             const ty = self.body.locals[l as usize].ty
             return self.add_expr(ExprKind.Local(l), ty, span)

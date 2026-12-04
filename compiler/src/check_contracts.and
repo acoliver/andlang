@@ -7,8 +7,9 @@
 
 import self.ast.{Block as AstBlock, Contract, ContractKind, FnDecl, Span, UnOp, Arg}
 import self.types.{Ty}
-import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind}
+import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, ContractSide}
 import self.body.{ContractCtx}
+import self.check_invariants.{InvariantPlan}
 import self.value.{wide}
 import self.globals.{Globals, Sources, fn_decl}
 import self.const_expr.{cexpr}
@@ -16,8 +17,9 @@ import self.const_expr.{cexpr}
 impl Globals {
     /// The body of a function with contract clauses: the precondition
     /// checks, then the body.
-    pub fn contract_body(mut self, src: Sources, f: FnDecl, body: AstBlock, ret: Ty) -> Id[Block] {
+    pub fn contract_body(mut self, src: Sources, f: FnDecl, body: AstBlock, ret: Ty, plan: InvariantPlan) -> Id[Block] {
         const name = self.contract_fn_name(src, f)
+        const receiver = self.lookup_local("self")
         var stmts = List[Stmt].new()
         var has_ensures = false
         for c in f.contracts {
@@ -36,10 +38,13 @@ impl Globals {
                 self.body.contract = None
             }
         }
+        if plan.entry && receiver is Some(s) {
+            self.invariant_checks(src, plan, s, true, name.as_str(), mut stmts)
+        }
         self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
         self.body.unchecked_depth = if f.unchecked { 1 } else { 0 }
-        if has_ensures {
-            return self.ensures_body(src, f, body, ret, name.as_str(), take stmts)
+        if has_ensures || plan.exits() {
+            return self.ensures_body(src, f, body, ret, name.as_str(), take stmts, plan, receiver)
         }
         const b = self.fn_body(src, body, ret, f.name.name.as_str())
         self.body.unchecked_depth = 0
@@ -52,7 +57,7 @@ impl Globals {
     /// `return` breaks out of, its value is bound to `result`, and then
     /// the `ensures` clauses are checked, after the `old` values taken
     /// on entry (stage0's `contract_body`).
-    fn ensures_body(mut self, src: Sources, f: FnDecl, body: AstBlock, ret: Ty, name: str, take pre: List[Stmt]) -> Id[Block] {
+    fn ensures_body(mut self, src: Sources, f: FnDecl, body: AstBlock, ret: Ty, name: str, take pre: List[Stmt], plan: InvariantPlan, receiver: u32?) -> Id[Block] {
         const exit = self.body.n_loops
         self.body.n_loops += 1
         const saved = self.body.ret_loop
@@ -86,6 +91,12 @@ impl Globals {
         stmts.push(Stmt.Let(result, Some(once)))
         for s in take checks {
             stmts.push(s)
+        }
+        if plan.exit_self && receiver is Some(r) {
+            self.invariant_checks(src, plan, r, false, name, mut stmts)
+        }
+        if plan.exit_result {
+            self.invariant_checks(src, plan, result, false, name, mut stmts)
         }
         const tail = self.add_expr(ExprKind.Local(result), ret, body.span)
         self.add_block(Block { stmts, tail: Some(tail), ty: ret })
@@ -152,7 +163,7 @@ impl Globals {
         const v = self.expr_hint(src, c.expr, Some(Ty.Bool))
         const cond = self.coerce_expr(src, v, Ty.Bool, cspan)
         const text = self.source_text(src, cspan)
-        const fail = self.add_expr(ExprKind.ContractFail(c.kind is .Ensures, text, function.to_string()), Ty.Never, c.span)
+        const fail = self.add_expr(ExprKind.ContractFail(if c.kind is .Ensures { ContractSide.Postcondition } else { ContractSide.Precondition }, text, function.to_string()), Ty.Never, c.span)
         const not = self.add_expr(ExprKind.Unary(UnOp.Not, cond), Ty.Bool, c.span)
         const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
         const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, c.span)

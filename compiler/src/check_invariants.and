@@ -1,0 +1,95 @@
+// Struct invariants (stage0/src/check/invariants.rs `invariant_plan`,
+// `invariant_field`, `invariant_checks`). Each `invariant` clause is a
+// hidden `pure` method of the struct whose body may name the struct's
+// fields directly. A `pub` or `pkg` method checks the invariants of
+// `self` on entry, of `mut self` on exit, and of its result when it
+// returns the struct. E1106 for another name in an invariant is not
+// ported.
+
+import self.ast.{Ident, Span, UnOp, FnDecl, Stmt as AstStmt}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Block, Stmt, CallArg, ContractSide}
+import self.globals.{Globals, Sources, fn_decl}
+import self.const_expr.{cexpr}
+
+/// The invariant checks a method needs.
+pub struct InvariantPlan {
+    /// The struct's invariant methods (indices in `fns`).
+    pub checks: List[u32]
+    pub entry: bool
+    pub exit_self: bool
+    pub exit_result: bool
+}
+
+impl InvariantPlan {
+    pub fn exits(self) -> bool { self.exit_self || self.exit_result }
+}
+
+impl Globals {
+    /// The invariant checks of function `i`: a `pub` or `pkg` method of a
+    /// struct with invariants that is not `pure`.
+    pub fn invariant_plan(self, src: Sources, i: usize) -> InvariantPlan {
+        var plan = InvariantPlan { checks: List.new(), entry: false, exit_self: false, exit_result: false }
+        const sid = match self.fns[i].owner {
+            Some(.Struct(s)) => s,
+            _ => return plan,
+        }
+        ref f = fn_decl(src, self.fns[i].decl, self.fns[i].member)
+        if self.structs[sid as usize].invariants.is_empty() || f.pure_ || f.vis is .Private {
+            return plan
+        }
+        for c in self.structs[sid as usize].invariants {
+            plan.checks.push(c)
+        }
+        plan.entry = f.self_param is Some(_)
+        plan.exit_self = f.self_param is Some(p) && p.mode is .Mut
+        plan.exit_result = self.sigs[i].ret == Ty.Struct(sid)
+        plan
+    }
+
+    /// In an invariant, a bare field name is that field of `self`; an
+    /// inner binding of the same name shadows it.
+    pub fn invariant_field(mut self, src: Sources, id: Ident) -> Id[Expr]? {
+        const sid = self.body.invariant_of?
+        if self.lookup_local(id.name.as_str()) is Some(_) {
+            return None
+        }
+        const i = self.field_position(sid, id.name.as_str())?
+        const s = self.lookup_local("self")?
+        const v = self.add_expr(ExprKind.Local(s), self.body.locals[s as usize].ty, id.span)
+        const b = self.auto_deref(v)
+        if !self.field_accessible(src, sid, i) {
+            return Some(self.error_expr(id.span))
+        }
+        Some(self.add_expr(ExprKind.Field(b, i as! u32), self.structs[sid as usize].fields[i].ty, id.span))
+    }
+
+    /// `if <on> { if !inv(subject) { <fail> } }` for each invariant.
+    pub fn invariant_checks(mut self, src: Sources, plan: InvariantPlan, subject: u32, entry: bool, function: str, mut out: List[Stmt]) {
+        for inv in plan.checks {
+            ref clause = fn_decl(src, self.fns[inv as usize].decl, self.fns[inv as usize].member)
+            const span = clause.sig_span
+            const e = match clause.body {
+                Some(b) if !b.stmts.is_empty() => match b.stmts[0] {
+                    .Expr(e, _) => e,
+                    _ => continue,
+                },
+                _ => continue,
+            }
+            const file = self.fns[inv as usize].decl.file
+            const es = cexpr(src, file, e).span
+            const text = src.texts[file as usize].as_str()[es.start as usize..es.end as usize].to_string()
+            var args = List[CallArg].new()
+            args.push(CallArg.Borrow(self.add_expr(ExprKind.Local(subject), self.body.locals[subject as usize].ty, span)))
+            const call = self.add_expr(ExprKind.Call(inv, args), Ty.Bool, span)
+            const side = if entry { ContractSide.InvariantOnEntry } else { ContractSide.InvariantOnExit }
+            const fail = self.add_expr(ExprKind.ContractFail(side, text, function.to_string()), Ty.Never, span)
+            const not = self.add_expr(ExprKind.Unary(UnOp.Not, call), Ty.Bool, span)
+            const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
+            const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, span)
+            const on = self.add_expr(ExprKind.ContractsOn(false), Ty.Bool, span)
+            const block = self.add_block(Block { stmts: List.new(), tail: Some(test), ty: Ty.Unit })
+            out.push(Stmt.Expr(self.add_expr(ExprKind.If(on, block, None), Ty.Unit, span)))
+        }
+    }
+}

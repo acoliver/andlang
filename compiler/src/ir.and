@@ -172,6 +172,9 @@ pub enum Stmt {
     Expr(Id[Expr]),
 }
 
+/// Which kind of contract check failed, and so whose bug it is.
+pub copy enum ContractSide { Precondition, Postcondition, InvariantOnEntry, InvariantOnExit }
+
 pub enum ExprKind {
     Int(Wide),
     Float(f64),
@@ -238,7 +241,7 @@ pub enum ExprKind {
     ContractsOn(bool),
     /// A failed contract clause: a postcondition (`true`) or a
     /// precondition, its text, and the function.
-    ContractFail(bool, String, String),
+    ContractFail(ContractSide, String, String),
     /// `take x`: moves out of a `var`, leaving it unusable until assigned.
     Take(Place),
     /// A numeric conversion: `as!` (wrapping) or lossless `as`.
