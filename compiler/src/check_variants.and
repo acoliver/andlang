@@ -63,26 +63,67 @@ impl Globals {
         }
         var out = List[(u32, Id[Expr])].new()
         var ok = true
+        var labeled = false
+        for a in xs {
+            labeled = labeled || a.label is Some(_)
+        }
         for k in 0..n {
-            if xs[k].label is Some(_) {
-                self.unported("labeled variant fields")
-                return self.error_expr(span)
+            const idx = match self.variant_arg_index(eid, v, xs[k], k, labeled, out[..]) {
+                Some(i) => i,
+                None => return self.error_expr(span),
             }
             if xs[k].mode is .Mut {
                 self.unported("E0504 for a variant field")
                 return self.error_expr(span)
             }
-            const fty = self.enums[eid as usize].variants[v as usize].fields[k].ty
+            const fty = self.enums[eid as usize].variants[v as usize].fields[idx].ty
             const val = self.expr_hint(src, xs[k].value, Some(fty))
             const before = self.problems.len()
             const cv = self.coerce_expr(src, val, fty, cexpr(src, self.body.file, xs[k].value).span)
             ok = ok && self.problems.len() == before
-            out.push((k as! u32, cv))
+            out.push((idx as! u32, cv))
         }
         if !ok {
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Variant(eid, v, out), Ty.Enum(eid), span)
+    }
+
+    /// The field argument `a` (the `k`th) gives: its position, or the
+    /// field its label names (stage0's `variant_arg_index`). E0430 and
+    /// E0412 are not ported.
+    fn variant_arg_index(mut self, eid: u32, v: u32, a: Arg, k: usize, labeled: bool, done: [(u32, Id[Expr])]) -> usize? {
+        var idx = k
+        match a.label {
+            None => {
+                if labeled {
+                    self.unported("E0430 for an unlabeled variant field")
+                    return None
+                }
+            },
+            Some(l) => {
+                var found: usize? = None
+                for (i, f) in self.enums[eid as usize].variants[v as usize].fields.enumerate() {
+                    if found is None && f.name is Some(n) && n.as_str() == l.name.as_str() {
+                        found = Some(i)
+                    }
+                }
+                idx = match found {
+                    Some(i) => i,
+                    None => {
+                        self.unported("E0430 for an unknown variant field")
+                        return None
+                    },
+                }
+            },
+        }
+        for d in done {
+            if d.0 as usize == idx {
+                self.unported("E0412 for a variant field given twice")
+                return None
+            }
+        }
+        Some(idx)
     }
 
     /// A variant's enum is the final instance of its type, which must be
