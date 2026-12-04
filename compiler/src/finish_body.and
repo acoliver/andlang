@@ -130,47 +130,7 @@ impl Globals {
         var kids = List[Id[Expr]].new()
         var blocks = List[Id[Block]].new()
         ref x = self.body.exprs.get(e)
-        match x.kind {
-            .If(c, then, else_) => {
-                kids.push(c)
-                blocks.push(then)
-                if else_ is Some(x) {
-                    blocks.push(x)
-                }
-            },
-            .Block(b) => blocks.push(b),
-            .Return(Some(v)) | .Break(_, Some(v)) => kids.push(v),
-            .Loop(_, b) => blocks.push(b),
-            .While(_, c, b) => {
-                kids.push(c)
-                blocks.push(b)
-            },
-            .Unary(_, x) | .Field(x, _) => kids.push(x),
-            .Struct(_, fs) | .Variant(_, _, fs) => {
-                for (_, x) in fs {
-                    kids.push(x)
-                }
-            },
-            .Tuple(es) | .Array(es) | .StrCall(_, es) => {
-                for x in es {
-                    kids.push(x)
-                }
-            },
-            .Binary(_, l, r) | .Index(l, r) => {
-                kids.push(l)
-                kids.push(r)
-            },
-            .Call(_, args) | .Intrinsic(_, args) => arg_kids(args[..], mut kids),
-            .Print(_, parts) | .Format(parts) | .Panic(parts) => {
-                for p in parts {
-                    match p {
-                        .Value(x) | .Debug(x) | .User(x, _, _) => kids.push(x),
-                        _ => {},
-                    }
-                }
-            },
-            _ => {},
-        }
+        children(x.kind, mut kids, mut blocks)
         for k in kids {
             self.zonk(k)
         }
@@ -204,5 +164,59 @@ fn arg_kids(args: [CallArg], mut kids: List[Id[Expr]]) {
                 }
             },
         }
+    }
+}
+
+/// The sub-expressions and blocks of an expression, in evaluation order.
+fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) {
+    match k {
+        .If(c, then, else_) => {
+            kids.push(c)
+            blocks.push(then)
+            if else_ is Some(x) {
+                blocks.push(x)
+            }
+        },
+        .Block(b) => blocks.push(b),
+        .Match(s, arms, _) => {
+            kids.push(s)
+            for a in arms {
+                if a.guard is Some(g) {
+                    kids.push(g)
+                }
+                kids.push(a.body)
+            }
+        },
+        .Return(Some(v)) | .Break(_, Some(v)) => kids.push(v),
+        .Loop(_, b) => blocks.push(b),
+        .While(_, c, b) => {
+            kids.push(c)
+            blocks.push(b)
+        },
+        .Unary(_, x) | .Field(x, _) => kids.push(x),
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for (_, x) in fs {
+                kids.push(x)
+            }
+        },
+        .Tuple(es) | .Array(es) | .StrCall(_, es) => {
+            for x in es {
+                kids.push(x)
+            }
+        },
+        .Binary(_, l, r) | .Index(l, r) => {
+            kids.push(l)
+            kids.push(r)
+        },
+        .Call(_, args) | .Intrinsic(_, args) => arg_kids(args[..], mut kids),
+        .Print(_, parts) | .Format(parts) | .Panic(parts) => {
+            for p in parts {
+                match p {
+                    .Value(x) | .Debug(x) | .User(x, _, _) => kids.push(x),
+                    _ => {},
+                }
+            }
+        },
+        _ => {},
     }
 }

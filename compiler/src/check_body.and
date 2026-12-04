@@ -203,7 +203,8 @@ impl Globals {
                 self.add_expr(ExprKind.Block(block), ty, e.span)
             },
             .Array(elems) => self.array_lit(src, elems[..], hint, e.span),
-            .InferredVariant(_) | .Match(_, _) | .Tuple(_) | .Closure(_, _, _) | .Repeat(_, _) | .Unsafe(_) | .Unchecked(_) => {
+            .Match(s, arms) => self.match_expr(src, s, arms[..], hint, e.span),
+            .InferredVariant(_) | .Tuple(_) | .Closure(_, _, _) | .Repeat(_, _) | .Unsafe(_) | .Unchecked(_) => {
                 self.unported("expression form {expr_form(e.kind)} with an expected type")
                 self.error_expr(e.span)
             },
@@ -241,6 +242,7 @@ impl Globals {
             .Return(v) => self.return_expr(src, v, span),
             .Array(elems) => self.array_lit(src, elems[..], None, span),
             .Index(b, i) => self.index_expr(src, b, i, span),
+            .Match(s, arms) => self.match_expr(src, s, arms[..], None, span),
             .StructLit(path, fields, base) => self.struct_lit(src, path[..], fields[..], base, span),
             .Field(b, name) => self.field_expr(src, b, name.clone(), span),
             .Loop(label, body) => self.loop_expr(src, clone_label(label), body, span),

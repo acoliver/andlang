@@ -1,0 +1,297 @@
+// `match` and patterns (stage0/src/check/matching.rs `match_expr`, and
+// pat.rs). Ported: wildcards, bindings, literals, ranges, tuples,
+// alternatives, and struct and variant patterns of non-generic types.
+// Pattern errors, constants and `Option`/`Result` patterns, and matching
+// through borrows are not ported yet. Exhaustiveness is not checked here:
+// a program stage0 rejects is not compared.
+
+import self.ast.{Expr as AstExpr, Pat as AstPat, FieldPat, MatchArm, Ident, Span, StructKind}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind}
+import self.globals.{Globals, Sources, Entry, struct_decl}
+import self.body.{Class}
+import self.value.{Wide, small, int_max}
+import self.const_expr.{cexpr}
+
+/// A name a pattern binds: its local and type.
+pub struct Bind {
+    pub name: String
+    pub id: u32
+    pub ty: Ty
+}
+
+fn copy_binds(bs: [Bind]) -> List[Bind] {
+    var out = List[Bind].new()
+    for x in bs {
+        out.push(Bind { name: x.name.clone(), id: x.id, ty: x.ty })
+    }
+    out
+}
+
+impl Globals {
+    pub fn match_expr(mut self, src: Sources, scrut: Id[AstExpr], arms: [MatchArm], hint: Ty?, span: Span) -> Id[Expr] {
+        const s = self.expr(src, scrut)
+        const st = self.ty_of(s)
+        if self.resolve(st) is .Ref(_) {
+            self.unported("matching through a borrow")
+            return self.error_expr(span)
+        }
+        var out = List[Arm].new()
+        var ty: Ty? = None
+        for arm in arms {
+            self.push_scope()
+            var b = List[Bind].new()
+            var pat = self.pat(src, arm.pat, st, LocalKind.Const, mut b, [][..], false)
+            const guard = match arm.guard {
+                Some(g) => Some(self.condition(src, g)),
+                None => None,
+            }
+            const want = if ty is Some(t) { Some(t) } else { hint }
+            const body = self.expr_hint(src, arm.body, want)
+            self.pop_scope()
+            const bt = self.ty_of(body)
+            if !(self.resolve(bt) is .Never) {
+                if ty is Some(t) && !self.unify(bt, t) {
+                    self.unported("E0401 for `match` arms of different types")
+                }
+                if ty is None {
+                    ty = Some(bt)
+                }
+            }
+            match take pat {
+                Some(p) => out.push(Arm { pat: p, guard, body }),
+                None => return self.error_expr(span),
+            }
+        }
+        const t = if ty is Some(t) { t } else { Ty.Never }
+        self.add_expr(ExprKind.Match(s, out, false), t, span)
+    }
+
+    /// Pattern `p` against a value of type `t`, declaring its bindings in
+    /// the current scope. In an alternative after the first (`in_or`), a
+    /// name is the same local as in `first`. None if not ported.
+    pub fn pat(mut self, src: Sources, p: Id[AstPat], t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+        const x = src.files[self.body.file as usize].pats.get(p)
+        if self.resolve(t) is .Ref(_) {
+            self.unported("patterns on borrows")
+            return None
+        }
+        match x {
+            .Wild(_) => Some(Pat.Wild),
+            .Unit(_) => {
+                if !self.unify(t, Ty.Unit) {
+                    self.unported("E0401 for a pattern")
+                    return None
+                }
+                Some(Pat.Wild)
+            },
+            .Bind(name, is_var, sub, _) => self.bind_pat(src, name.clone(), is_var, sub, t, kind, mut b, first, in_or),
+            .Lit(e) => self.lit_pat(src, e, t),
+            .Range(lo, hi, inclusive, _) => self.range_pat(src, lo, hi, inclusive, t),
+            .Tuple(ps, _) => self.tuple_pat(src, ps[..], t, kind, mut b, first, in_or),
+            .Or(alts, _) => self.or_pat(src, alts[..], t, kind, mut b, first, in_or),
+            .Struct(path, fields, rest, _) => self.struct_pat(src, path[..], fields[..], rest, t, kind, mut b, first, in_or),
+            .Variant(path, dot, name, fields, rest, _) => {
+                if fields is Some(fs) {
+                    self.variant_pat(src, path[..], dot, name.clone(), fs[..], true, rest, t, kind, mut b, first, in_or)
+                } else {
+                    self.variant_pat(src, path[..], dot, name.clone(), [][..], false, rest, t, kind, mut b, first, in_or)
+                }
+            },
+        }
+    }
+
+    fn bind_pat(mut self, src: Sources, name: Ident, is_var: bool, sub: Id[AstPat]?, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+        const n = name.name.as_str()
+        if !is_var && sub is None {
+            if n == "None" || n == "Some" || n == "Ok" || n == "Err" || self.lookup(n) is Some(.Const(_)) {
+                self.unported("constants and `Option`/`Result` in patterns")
+                return None
+            }
+            if self.lookup(n) is Some(.Struct(sid)) && self.is_unit_struct(src, sid) {
+                if !self.unify(t, Ty.Struct(sid)) {
+                    self.unported("E0401 for a pattern")
+                    return None
+                }
+                return Some(Pat.Struct(sid, List.new()))
+            }
+        }
+        const s = match sub {
+            Some(sp) => {
+                const inner = self.pat(src, sp, t, kind, mut b, first, in_or)?
+                Some(self.body.pats.add(inner))
+            },
+            None => None,
+        }
+        const k = if is_var { LocalKind.Var } else { kind }
+        const id = self.bind_name(name, t, k, mut b, first, in_or)?
+        Some(Pat.Bind(id, s))
+    }
+
+    fn is_unit_struct(self, src: Sources, sid: u32) -> bool {
+        ref d = struct_decl(src, self.structs[sid as usize].decl)
+        d.kind is .Unit
+    }
+
+    fn bind_name(mut self, name: Ident, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> u32? {
+        if in_or {
+            for f in first {
+                if f.name == name.name {
+                    if !self.unify(f.ty, t) {
+                        self.unported("E0810 for an alternative")
+                        return None
+                    }
+                    b.push(Bind { name: name.name.clone(), id: f.id, ty: t })
+                    return Some(f.id)
+                }
+            }
+            self.unported("E0810 for an alternative")
+            return None
+        }
+        for x in b {
+            if x.name == name.name {
+                self.unported("E0301 for a name bound twice")
+                return None
+            }
+        }
+        const id = self.declare_local(name.name.as_str(), name.span, t, kind)
+        self.body.locals[id as usize].pattern = true
+        b.push(Bind { name: name.name.clone(), id, ty: t })
+        Some(id)
+    }
+
+    fn lit_pat(mut self, src: Sources, e: Id[AstExpr], t: Ty) -> Pat? {
+        const v = self.expr(src, e)
+        const vt = self.ty_of(v)
+        if vt is .Error {
+            return Some(Pat.Wild)
+        }
+        ref ve = self.body.exprs.get(v)
+        const kind = match ve.kind {
+            .Int(w) => Some(Pat.Int(w)),
+            .Bool(x) => Some(Pat.Bool(x)),
+            .Str(s) => Some(Pat.Str(s.clone())),
+            .Char(c) => Some(Pat.Int(small(c as i64))),
+            _ => None,
+        }
+        if kind is None || !self.unify(vt, t) {
+            self.unported("E0401 and E0811 for a literal pattern")
+            return None
+        }
+        if kind is Some(.Int(w)) && !self.pat_fits(w, t) {
+            return None
+        }
+        kind
+    }
+
+    /// E0105 (not ported) unless `w` fits the matched integer type.
+    fn pat_fits(mut self, w: Wide, t: Ty) -> bool {
+        if self.resolve(t) is .Int(it) && !w.fits(it) {
+            self.unported("E0105 for a pattern")
+            return false
+        }
+        true
+    }
+
+    /// One end of a range pattern: an integer or char literal.
+    fn range_end(mut self, src: Sources, e: Id[AstExpr], t: Ty) -> Wide? {
+        const v = self.expr(src, e)
+        ref ve = self.body.exprs.get(v)
+        const w = match ve.kind {
+            .Int(w) => w,
+            .Char(c) => small(c as i64),
+            _ => {
+                self.unported("E0401 and E0811 for a range pattern")
+                return None
+            },
+        }
+        if !self.unify(self.ty_of(v), t) {
+            self.unported("E0401 for a range pattern")
+            return None
+        }
+        if !self.pat_fits(w, t) {
+            return None
+        }
+        Some(w)
+    }
+
+    fn range_pat(mut self, src: Sources, lo: Id[AstExpr], hi: Id[AstExpr]?, inclusive: bool, t: Ty) -> Pat? {
+        const lo_v = self.range_end(src, lo, t)?
+        const hi_end = match hi {
+            Some(h) => Some(self.range_end(src, h, t)?),
+            None => None,
+        }
+        const max = match self.resolve(t) {
+            .Int(it) => int_max(it),
+            .Char => small(0x10FFFF),
+            .Error => return Some(Pat.Wild),
+            _ => {
+                const _ = self.unify(t, Ty.Int(IntTy.I64))
+                int_max(IntTy.I64)
+            },
+        }
+        const hi_v = match hi_end {
+            Some(h) if inclusive => h,
+            Some(h) => h.sub(small(1))?,
+            None => max,
+        }
+        if lo_v.cmp(hi_v) > 0 {
+            self.unported("E0812 for an empty range")
+            return None
+        }
+        Some(Pat.Range(lo_v, hi_v))
+    }
+
+    fn tuple_pat(mut self, src: Sources, ps: [Id[AstPat]], t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+        var tys = List[Ty].new()
+        match self.resolve(t) {
+            .Tuple(id) => {
+                for k in 0..self.tables.tuples[id as usize].len() {
+                    tys.push(self.tables.tuples[id as usize][k])
+                }
+            },
+            .Infer(_) if self.class_of(t) is Some(.Any) => {
+                for _ in ps {
+                    tys.push(self.fresh(Class.Any))
+                }
+                const tt = self.tables.tuple(tys[..])
+                const _ = self.unify(t, tt)
+            },
+            _ => {
+                self.unported("E0401 for a tuple pattern")
+                return None
+            },
+        }
+        if tys.len() != ps.len() {
+            self.unported("E0401 for a tuple pattern")
+            return None
+        }
+        var out = List[Pat].new()
+        for k in 0..ps.len() {
+            out.push(self.pat(src, ps[k], tys[k], kind, mut b, first, in_or)?)
+        }
+        Some(Pat.Tuple(out))
+    }
+
+    fn or_pat(mut self, src: Sources, alts: [Id[AstPat]], t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+        const start = b.len()
+        var out = List[Pat].new()
+        out.push(self.pat(src, alts[0], t, kind, mut b, first, in_or)?)
+        const names = copy_binds(b[start..])
+        for k in 1..alts.len() {
+            var bs = List[Bind].new()
+            out.push(self.pat(src, alts[k], t, kind, mut bs, names[..], true)?)
+            for n in names {
+                var found = false
+                for x in bs {
+                    found = found || x.name == n.name
+                }
+                if !found {
+                    self.unported("E0810 for an alternative")
+                    return None
+                }
+            }
+        }
+        Some(Pat.Or(out))
+    }
+}

@@ -1,0 +1,185 @@
+// Struct, variant and tuple-struct patterns (stage0/src/check/pat.rs
+// `struct_pat`, `variant_pat`, `tuple_struct_pat`, `field_pats`), for
+// non-generic types.
+
+import self.ast.{Pat as AstPat, FieldPat, Ident, StructKind}
+import self.types.{Ty}
+import self.ir.{Pat, LocalKind}
+import self.globals.{Globals, Sources, Entry, struct_decl}
+import self.check_match.{Bind}
+
+impl Globals {
+    /// The non-generic struct a pattern names (`Self` or a struct name).
+    fn pat_struct(self, path: [Ident]) -> u32? {
+        if path.len() != 1 {
+            return None
+        }
+        const sid = if path[0].name.as_str() == "Self" {
+            if self.body.self_ty is Some(.Struct(s)) { Some(s) } else { None }
+        } else if self.lookup(path[0].name.as_str()) is Some(.Struct(s)) {
+            Some(s)
+        } else {
+            None
+        }
+        match sid {
+            Some(s) if self.structs[s as usize].params.is_empty() => Some(s),
+            _ => None,
+        }
+    }
+
+    fn struct_kind_is(self, src: Sources, sid: u32, named: bool) -> bool {
+        ref d = struct_decl(src, self.structs[sid as usize].decl)
+        if named { d.kind is .Named(_) } else { d.kind is .Tuple(_) }
+    }
+
+    /// The declared fields of struct `sid`: names (if `named`) and types.
+    fn pat_fields(self, sid: u32, named: bool) -> List[(String?, Ty)] {
+        var out = List[(String?, Ty)].new()
+        for f in self.structs[sid as usize].fields {
+            out.push((if named { Some(f.name.clone()) } else { None }, f.ty))
+        }
+        out
+    }
+
+    pub fn struct_pat(mut self, src: Sources, path: [Ident], fields: [FieldPat], rest: bool, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+        const sid = match self.pat_struct(path) {
+            Some(s) if self.struct_kind_is(src, s, true) => s,
+            _ => {
+                self.unported("patterns of generic, aliased or unknown structs")
+                return None
+            },
+        }
+        if !self.unify(t, Ty.Struct(sid)) {
+            self.unported("E0401 for a struct pattern")
+            return None
+        }
+        const decl = self.pat_fields(sid, true)
+        const fs = self.check_field_pats(src, decl[..], fields, rest, kind, mut b, first, in_or)?
+        Some(Pat.Struct(sid, fs))
+    }
+
+    /// The non-generic enum of a variant pattern.
+    fn pat_enum(self, path: [Ident], dot: bool, t: Ty) -> u32? {
+        const e = if dot {
+            if self.resolve(t) is .Enum(e) { Some(e) } else { None }
+        } else if path.len() != 1 {
+            None
+        } else if path[0].name.as_str() == "Self" {
+            if self.body.self_ty is Some(.Enum(e)) { Some(e) } else { None }
+        } else if self.lookup(path[0].name.as_str()) is Some(.Enum(e)) {
+            Some(e)
+        } else {
+            None
+        }
+        match e {
+            Some(x) if self.enums[x as usize].params.is_empty() && self.enums[x as usize].generic is None => Some(x),
+            _ => None,
+        }
+    }
+
+    pub fn variant_pat(mut self, src: Sources, path: [Ident], dot: bool, name: Ident, fields: [FieldPat], has_fields: bool, rest: bool, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+        if !dot && path.is_empty() {
+            return self.tuple_struct_pat(src, name, fields, rest, t, kind, mut b, first, in_or)
+        }
+        const eid = match self.pat_enum(path, dot, t) {
+            Some(e) => e,
+            None => {
+                self.unported("variant patterns of generic or unknown enums")
+                return None
+            },
+        }
+        var v: u32? = None
+        for (i, vi) in self.enums[eid as usize].variants.enumerate() {
+            if vi.name == name.name {
+                v = Some(i as! u32)
+            }
+        }
+        const vi = match v {
+            Some(i) => i,
+            None => {
+                self.unported("E0403 for a variant pattern")
+                return None
+            },
+        }
+        if !self.unify(t, Ty.Enum(eid)) {
+            self.unported("E0401 for a variant pattern")
+            return None
+        }
+        var decl = List[(String?, Ty)].new()
+        for f in self.enums[eid as usize].variants[vi as usize].fields {
+            decl.push((clone_name(f.name), f.ty))
+        }
+        if has_fields == decl.is_empty() {
+            self.unported("E0813 and E0402 for a variant pattern")
+            return None
+        }
+        const fs = self.check_field_pats(src, decl[..], fields, rest, kind, mut b, first, in_or)?
+        Some(Pat.Variant(eid, vi, fs))
+    }
+
+    fn tuple_struct_pat(mut self, src: Sources, name: Ident, fields: [FieldPat], rest: bool, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+        var path = List[Ident].new()
+        path.push(name.clone())
+        const sid = match self.pat_struct(path[..]) {
+            Some(s) if self.struct_kind_is(src, s, false) => s,
+            _ => {
+                self.unported("`Option`/`Result` patterns and tuple structs of this kind")
+                return None
+            },
+        }
+        if !self.unify(t, Ty.Struct(sid)) {
+            self.unported("E0401 for a tuple-struct pattern")
+            return None
+        }
+        const decl = self.pat_fields(sid, false)
+        const fs = self.check_field_pats(src, decl[..], fields, rest, kind, mut b, first, in_or)?
+        Some(Pat.Struct(sid, fs))
+    }
+
+    /// The field patterns against the declared fields; every field must be
+    /// matched unless the pattern ends with `..`.
+    fn check_field_pats(mut self, src: Sources, decl: [(String?, Ty)], fields: [FieldPat], rest: bool, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> List[(u32, Pat)]? {
+        var out = List[(u32, Pat)].new()
+        var seen = List[bool].new()
+        for _ in decl {
+            seen.push(false)
+        }
+        var positional = 0
+        for fp in fields {
+            const idx = match fp.name {
+                Some(n) => field_named(decl, n.name.as_str()),
+                None => {
+                    positional += 1
+                    if positional <= decl.len() { Some(positional - 1) } else { None }
+                },
+            }
+            const i = match idx {
+                Some(i) if !seen[i] => i,
+                _ => {
+                    self.unported("E0403, E0402 and E0412 for a field pattern")
+                    return None
+                },
+            }
+            seen[i] = true
+            out.push((i as! u32, self.pat(src, fp.pat, decl[i].1, kind, mut b, first, in_or)?))
+        }
+        if !rest && out.len() != decl.len() {
+            self.unported("E0813 for unmatched fields")
+            return None
+        }
+        Some(out)
+    }
+}
+
+fn field_named(decl: [(String?, Ty)], name: str) -> usize? {
+    for k in 0..decl.len() {
+        if decl[k].0 is Some(n) && n.as_str() == name {
+            return Some(k)
+        }
+    }
+    None
+}
+
+fn clone_name(n: String?) -> String? {
+    if n is Some(x) { Some(x.clone()) } else { None }
+}
