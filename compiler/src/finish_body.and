@@ -90,7 +90,6 @@ impl Globals {
     }
 
     fn zonk_block(mut self, src: Sources, b: Id[Block]) {
-        var other = false
         // Statements in order: an expression, or a deferred block.
         var items = List[(Id[Expr]?, Id[Block]?)].new()
         ref block = self.body.blocks.get(b)
@@ -106,12 +105,15 @@ impl Globals {
                     }
                 },
                 .Defer(d) => items.push((None, Some(d))),
-                .LetRef(_, _) => { other = true },
+                .LetRef(_, p) => {
+                    for pr in p.path {
+                        if pr is .Index(i, _) {
+                            items.push((Some(i), None))
+                        }
+                    }
+                },
                 _ => {},
             }
-        }
-        if other {
-            self.unported("`ref` statements")
         }
         if self.body.blocks.get(b).tail is Some(t) {
             items.push((Some(t), None))

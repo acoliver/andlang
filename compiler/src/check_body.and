@@ -61,7 +61,7 @@ impl Globals {
             },
             .Bind(mutable, pat, ty, init, else_, span) => self.bind_stmt(src, mutable, pat, ty, init, else_ is Some(_), span, mut out),
             .Assign(place, op, op_span, value) => self.assign(src, place, op, op_span, value, mut out),
-            .Ref(_, _, _, _) => self.unported("`ref` bindings"),
+            .Ref(mutable, name, init, _) => self.ref_stmt(src, mutable, name, init, mut out),
             .Defer(b, _) => {
                 const saved = self.body.defer_barrier
                 self.body.defer_barrier = Some(self.body.loops.len())

@@ -3,9 +3,10 @@
 // `borrow_for`, `deref_value`; stmt.rs `place_is_mutable`; ir/walk.rs
 // `place_of`). Raw-pointer conversions are not ported yet.
 
-import self.ast.{Span}
+import self.ast.{Span, Ident, Expr as AstExpr}
+import self.const_expr.{cexpr}
 import self.types.{Ty}
-import self.ir.{Expr, ExprKind, Place, Proj, Root, LocalKind}
+import self.ir.{Expr, ExprKind, Place, Proj, Root, LocalKind, Stmt}
 import self.globals.{Globals, Sources}
 
 impl Globals {
@@ -160,6 +161,44 @@ impl Globals {
             None => {
                 self.unported("E0614 for a borrow of a temporary")
                 e
+            },
+        }
+    }
+
+    /// `ref x = place` / `mut ref x = place`; a temporary is bound as a
+    /// `const` (or, for `mut ref`, a `var`).
+    pub fn ref_stmt(mut self, src: Sources, mutable: bool, name: Ident, init: Id[AstExpr], mut out: List[Stmt]) {
+        if self.is_place_expr(src, init) {
+            var place = if mutable { self.local_place(src, init) } else { self.assign_place(src, init) }
+            match take place {
+                Some((p, ty)) => {
+                    const id = self.declare_local(name.name.as_str(), name.span, ty, LocalKind.Ref(mutable))
+                    out.push(Stmt.LetRef(id, p))
+                },
+                None => self.unported("E0604 and errors in a `ref` binding"),
+            }
+            return
+        }
+        const x = cexpr(src, self.body.file, init)
+        if mutable && x.kind is .Index(_, _) {
+            self.unported("mutable views")
+            return
+        }
+        const v = self.expr(src, init)
+        var place = self.place_of(v)
+        match take place {
+            Some(p) => {
+                if mutable {
+                    self.unported("`mut ref` to a place reached through a value")
+                    return
+                }
+                const id = self.declare_local(name.name.as_str(), name.span, self.ty_of(v), LocalKind.Ref(false))
+                out.push(Stmt.LetRef(id, p))
+            },
+            None => {
+                const kind = if mutable { LocalKind.Var } else { LocalKind.Const }
+                const id = self.declare_local(name.name.as_str(), name.span, self.ty_of(v), kind)
+                out.push(Stmt.Let(id, Some(v)))
             },
         }
     }
