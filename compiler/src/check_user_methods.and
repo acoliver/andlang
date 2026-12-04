@@ -25,6 +25,17 @@ impl Globals {
                     self.method_with(src, f, known[..], base, take r0, rspan, args, span)
                 },
                 None => {
+                    if m == "expect" && self.outcome_of(r) is Some(_) {
+                        var r1 = recv
+                        const v = match take r1 {
+                            .Place(p, _) => match self.place_expr(p, rspan) {
+                                Some(v) => v,
+                                None => return self.error_expr(span),
+                            },
+                            .Value(v) => v,
+                        }
+                        return self.expect_call(src, v, args, span)
+                    }
                     self.unported("E0403 and built-in methods of this type")
                     self.error_expr(span)
                 },

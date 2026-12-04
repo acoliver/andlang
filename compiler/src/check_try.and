@@ -11,7 +11,7 @@ import self.globals.{Globals, Sources, Generic}
 impl Globals {
     /// The `Option`/`Result` instance `t` is: its id, whether it is an
     /// `Option`, and its arguments.
-    fn outcome_of(self, t: Ty) -> (u32, bool, List[Ty])? {
+    pub fn outcome_of(self, t: Ty) -> (u32, bool, List[Ty])? {
         const e = match self.resolve(t) {
             .Enum(e) => e,
             _ => return None,
@@ -30,7 +30,7 @@ impl Globals {
 
     /// The pattern `Variant(x)` binding a payload of type `ty` to a hidden
     /// local.
-    fn payload_pat(mut self, eid: u32, v: u32, ty: Ty, span: Span) -> (Pat, u32) {
+    pub fn payload_pat(mut self, eid: u32, v: u32, ty: Ty, span: Span) -> (Pat, u32) {
         const id = self.declare_local("(payload)", span, ty, LocalKind.Const)
         self.body.locals[id as usize].pattern = true
         var fields = List[(u32, Pat)].new()

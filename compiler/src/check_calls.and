@@ -81,7 +81,7 @@ impl Globals {
         }
     }
 
-    fn debuggable(self, t: Ty) -> bool {
+    pub fn debuggable(self, t: Ty) -> bool {
         match self.resolve(t) {
             .Int(_) | .Float(_) | .Bool | .Str | .Char | .String => true,
             _ => self.class_of(t) is Some(.Int) || self.class_of(t) is Some(.Float) || self.class_of(t) is Some(.Num),

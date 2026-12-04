@@ -1,0 +1,118 @@
+// `expect` on `Option` and `Result` (stage0/src/check/option.rs
+// `prelude_method`, `expect_string`, `expect_interpolated`,
+// `expect_message`): with a plain message, a call of the library's
+// `expect`; with an interpolated one, a match that panics with the
+// message, whose values are evaluated first. E0403 for other methods and
+// E0402 are not ported.
+
+import self.ast.{Expr as AstExpr, Arg, Span}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Pat, Arm, Block, Stmt, LocalKind, CallArg, FmtPart}
+import self.globals.{Globals, Sources}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// `recv.expect(message)` where `recv` is an `Option` or `Result`.
+    pub fn expect_call(mut self, src: Sources, recv: Id[Expr], args: [Arg], span: Span) -> Id[Expr] {
+        var o = self.outcome_of(self.ty_of(recv))
+        const (eid, is_opt, targs) = match take o {
+            Some(x) => x,
+            None => return self.error_expr(span),
+        }
+        if args.len() != 1 {
+            self.unported("E0402 for `expect`")
+            return self.error_expr(span)
+        }
+        const message = args[0].value
+        var interpolated = false
+        ref mx = cexpr(src, self.body.file, message)
+        if mx.kind is .Str(pieces) {
+            for p in pieces {
+                interpolated = interpolated || p is .Interp(_, _)
+            }
+        }
+        if interpolated {
+            return self.expect_interpolated(src, recv, message, eid, is_opt, targs[..], span)
+        }
+        const role = if is_opt { "option.expect" } else { "result.expect" }
+        const target = match self.lang.get(role.to_string()) {
+            Some(.Fn(f)) => f,
+            _ => return self.error_expr(span),
+        }
+        const m = self.expr(src, message)
+        const before = self.problems.len()
+        const msg = self.coerce_expr(src, m, Ty.Str, cexpr(src, self.body.file, message).span)
+        if self.problems.len() != before {
+            return self.error_expr(span)
+        }
+        var out = List[CallArg].new()
+        out.push(CallArg.Take(recv))
+        out.push(CallArg.Borrow(msg))
+        var tys = List[Ty].new()
+        for t in targs {
+            tys.push(t)
+        }
+        const k = self.body.call_tys.len() as! u32
+        self.body.call_tys.push(tys)
+        self.add_expr(ExprKind.GenericCall(target, k, out), targs[0], span)
+    }
+
+    /// The interpolated message's values are evaluated before the
+    /// receiver is examined, like any argument; the message is only
+    /// built if the panic happens.
+    fn expect_interpolated(mut self, src: Sources, recv: Id[Expr], message: Id[AstExpr], eid: u32, is_opt: bool, targs: [Ty], span: Span) -> Id[Expr] {
+        const (some_v, none_v) = if is_opt { (1, 0) } else { (0, 1) }
+        const val_ty = targs[0]
+        var stmts = List[Stmt].new()
+        const r = self.declare_local("(receiver)", span, self.ty_of(recv), LocalKind.Const)
+        stmts.push(Stmt.Let(r, Some(recv)))
+        const scrut = self.add_expr(ExprKind.Local(r), self.ty_of(recv), span)
+        const (ok_pat, ok_id) = self.payload_pat(eid, some_v, val_ty, span)
+        const ok_arm = Arm { pat: ok_pat, guard: None, body: self.add_expr(ExprKind.Local(ok_id), val_ty, span) }
+        var mp = self.expect_message(src, message, mut stmts)
+        var msg = match take mp {
+            Some(m) => m,
+            None => return self.error_expr(span),
+        }
+        var bad_pat = Pat.Wild
+        if !is_opt && self.debuggable(targs[1]) {
+            const (p, e) = self.payload_pat(eid, none_v, targs[1], span)
+            msg.push(FmtPart.Text(": ".to_string()))
+            msg.push(FmtPart.Debug(self.add_expr(ExprKind.Local(e), targs[1], span)))
+            bad_pat = p
+        } else {
+            var fields = List[(u32, Pat)].new()
+            if !is_opt {
+                fields.push((0, Pat.Wild))
+            }
+            bad_pat = Pat.Variant(eid, none_v, fields)
+        }
+        const bad_arm = Arm { pat: bad_pat, guard: None, body: self.add_expr(ExprKind.Panic(msg), Ty.Never, span) }
+        var arms = List[Arm].new()
+        arms.push(ok_arm)
+        arms.push(bad_arm)
+        const m = self.add_expr(ExprKind.Match(scrut, arms, true), val_ty, span)
+        const blk = self.add_block(Block { stmts, tail: Some(m), ty: val_ty })
+        self.add_expr(ExprKind.Block(blk), val_ty, span)
+    }
+
+    /// The message's parts, each value held in a hidden local first.
+    fn expect_message(mut self, src: Sources, arg: Id[AstExpr], mut stmts: List[Stmt]) -> List[FmtPart]? {
+        var parts = self.format_parts(src, arg)?
+        var msg = List[FmtPart].new()
+        for p in take parts {
+            var q = p
+            match take q {
+                .Value(v) => {
+                    const vspan = self.body.exprs.get(v).span
+                    const vty = self.ty_of(v)
+                    const l = self.declare_local("(message)", vspan, vty, LocalKind.Const)
+                    stmts.push(Stmt.Let(l, Some(v)))
+                    msg.push(FmtPart.Value(self.add_expr(ExprKind.Local(l), vty, vspan)))
+                },
+                other => msg.push(other),
+            }
+        }
+        Some(msg)
+    }
+}
