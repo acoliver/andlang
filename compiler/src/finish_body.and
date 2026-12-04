@@ -30,12 +30,6 @@ impl Globals {
         const d = info.decl
         const owner = info.owner
         const f = fn_decl(src, d, info.member)
-        // A template is checked once, its parameters standing for
-        // themselves ([gen.decl]).
-        var generics = List[u32].new()
-        for p in info.generics {
-            generics.push(p)
-        }
         const _ = self.view_for(d.file)
         const ret = self.sigs[i].ret
         self.body = new_body(d.file, ret, owner)
@@ -45,7 +39,9 @@ impl Globals {
             const (span, ty, mode) = (self.sigs[i].params[k].span, self.sigs[i].params[k].ty, self.sigs[i].params[k].mode)
             const _ = self.declare_local(name.as_str(), span, ty, LocalKind.Param(mode))
         }
-        const mark = self.push_env(generics[..])
+        // A template is checked once, its parameters standing for
+        // themselves ([gen.decl]); an instance with its types.
+        const mark = self.push_fn_env(i)
         if !f.contracts.is_empty() || self.has_preconditions(src, i) || self.has_invariants(owner) {
             self.unported("contracts")
         } else if f.unchecked {

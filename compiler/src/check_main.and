@@ -168,7 +168,13 @@ pub fn ir_command(file: str) -> i32 {
     if main is None || g.has_errors() {
         return report(g)
     }
-    for i in 0..g.fns.len() {
+    var next_struct: usize = 0
+    var i: usize = 0
+    while true {
+        g.instance_drops(src, mut next_struct)
+        if i >= g.fns.len() {
+            break
+        }
         if !g.is_stub(src, i) && !g.check_fn(src, i) {
             const what = if g.body.unported is Some(w) { w.clone() } else { "errors".to_string() }
             eprintln("not yet ported: {what} (in function {i})")
@@ -178,6 +184,7 @@ pub fn ir_command(file: str) -> i32 {
             return report(g)
         }
         print(g.dump_fn_ir(src, i))
+        i += 1
     }
     eprintln("not yet ported: the whole program")
     3

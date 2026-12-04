@@ -21,7 +21,7 @@ impl Globals {
     /// (the rest are inferred), with the receiver `recv` (named at
     /// `rspan`) as the first argument of a method.
     pub fn call_known(mut self, src: Sources, f: u32, known: [(u32, Ty)], take recv: Recv?, rspan: Span, args: [Arg], span: Span) -> Id[Expr] {
-        const generic = !self.fns[f as usize].generics.is_empty()
+        const generic = !self.fns[f as usize].generics.is_empty() && self.fns[f as usize].inst is None
         var tys = List[Ty].new()
         var map = List[(u32, Ty)].new()
         for k in 0..self.fns[f as usize].generics.len() {

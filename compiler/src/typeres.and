@@ -243,9 +243,9 @@ impl Globals {
         Ty.Error
     }
 
-    /// The associated type `name` of `t`: from a parameter's bounds. (The
-    /// impls that give it for other types are registered after the type
-    /// tables are built.)
+    /// The associated type `name` of `t`: from a parameter's bounds, or
+    /// from the impls that apply to `t` (none are registered yet while the
+    /// type tables are built).
     fn assoc_type(mut self, src: Sources, file: u32, t: Ty, name: str, span: Span) -> Ty {
         var found = List[Ty].new()
         match t {
@@ -265,7 +265,7 @@ impl Globals {
                 }
             },
             .Error => return Ty.Error,
-            _ => {},
+            _ => self.impl_assoc_types(src, t, name, mut found),
         }
         if found.len() == 1 {
             return found[0]
@@ -279,6 +279,32 @@ impl Globals {
             self.error("E0720", file, span, msg)
         }
         Ty.Error
+    }
+
+    /// The associated types `name` that impls applying to `t` give.
+    fn impl_assoc_types(mut self, src: Sources, t: Ty, name: str, mut found: List[Ty]) {
+        for i in 0..self.impls.len() {
+            const b = match self.impls[i].bound {
+                Some(x) => x.clone(),
+                None => continue,
+            }
+            const tr = b.trait_id as usize
+            var at: Ty? = None
+            for k in 0..self.traits[tr].assoc.len() {
+                if self.traits[tr].assoc[k].0.as_str() == name && at is None {
+                    at = Some(b.args[self.traits[tr].declared + k])
+                }
+            }
+            const a = match at {
+                Some(a) => a,
+                None => continue,
+            }
+            const params = copy_ids(self.impls[i].params[..])
+            var binds = List[(u32, Ty)].new()
+            if self.match_ty(self.impls[i].self_ty, t, params[..], mut binds) {
+                push_dedup(mut found, self.subst(src, a, binds[..]))
+            }
+        }
     }
 
     /// `b` and the bounds its supertraits imply.

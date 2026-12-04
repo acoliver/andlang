@@ -410,8 +410,13 @@ impl Globals {
             self.error("E0301", d.file, tspan, "`Drop` is implemented more than once for `{tname}`")
             return
         }
+        const generic = !params.is_empty()
+        const tparams = copy_ids(params[..])
         self.fns.push(fn_info(d, Some(0), Some(self_ty), params))
         const idx = (self.fns.len() - 1) as! u32
+        if generic && owner is .Struct(s) {
+            self.generic_drops.push((s, idx, self_ty, tparams))
+        }
         match owner {
             .Struct(s) => {
                 self.structs[s as usize].drop_fn = Some(idx)

@@ -145,10 +145,13 @@ pub struct FnInfo {
     pub implements: u32?
     /// The hidden method of an `invariant` clause of this struct.
     pub invariant_of: u32?
+    /// For an instance of a generic function: the template and the types
+    /// of its generic parameters.
+    pub inst: (u32, List[Ty])?
 }
 
 pub fn fn_info(d: DeclRef, member: u32?, owner: Ty?, take generics: List[u32]) -> FnInfo {
-    FnInfo { decl: d, member, owner, generics, trait_id: None, implements: None, invariant_of: None }
+    FnInfo { decl: d, member, owner, generics, trait_id: None, implements: None, invariant_of: None, inst: None }
 }
 
 pub struct SigParam {
@@ -274,6 +277,12 @@ pub struct Globals {
     pub enum_ids: Map[(u64, List[Ty]), u32]
     pub list_tpl: u32?
     pub fns: List[FnInfo]
+    /// The instances of generic functions made so far: template, types,
+    /// instance.
+    pub fn_instances: List[(u32, List[Ty], u32)]
+    /// The generic structs with a `Drop` impl: struct, its `drop`, the
+    /// impl's `Self` type and parameters.
+    pub generic_drops: List[(u32, u32, Ty, List[u32])]
     pub consts: List[DeclRef]
     pub structs: List[StructInfo]
     pub statics: List[DeclRef]
@@ -315,6 +324,8 @@ pub fn new_globals(src: Sources) -> Globals {
         enum_ids: Map.new(),
         list_tpl: None,
         fns: List.new(),
+        fn_instances: List.new(),
+        generic_drops: List.new(),
         consts: List.new(),
         structs: List.new(),
         statics: List.new(),
@@ -445,6 +456,22 @@ impl Globals {
         for p in ps {
             const name = self.params[p as usize].name.clone()
             self.env.push((name, Ty.Param(p)))
+        }
+        mark
+    }
+
+    /// The parameters of function `i` in scope: standing for themselves in
+    /// a template, for its types in an instance.
+    pub fn push_fn_env(mut self, i: usize) -> usize {
+        const mark = self.env.len()
+        for k in 0..self.fns[i].generics.len() {
+            const p = self.fns[i].generics[k]
+            const t = match self.fns[i].inst {
+                Some(x) => x.1[k],
+                None => Ty.Param(p),
+            }
+            const name = self.params[p as usize].name.clone()
+            self.env.push((name, t))
         }
         mark
     }

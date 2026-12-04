@@ -5,7 +5,7 @@
 // ported yet.
 
 import self.types.{Ty}
-import self.globals.{Globals, Sources, Bound, Generic, fn_decl}
+import self.globals.{Globals, Sources, Bound, Generic, FnInfo, fn_decl, copy_ids}
 
 impl Globals {
     /// The `@lang` role of trait `tid`, if it is a standard trait.
@@ -257,8 +257,35 @@ impl Globals {
         if self.fns[idx as usize].generics.is_empty() {
             return Some(idx)
         }
-        self.unported("instances of generic functions")
-        None
+        Some(self.new_instance(src, idx, tys))
+    }
+
+    /// Instance `tys` of generic function `idx`: an existing one, or a new
+    /// function appended to be checked in turn, with its own signature.
+    fn new_instance(mut self, src: Sources, idx: u32, tys: [Ty]) -> u32 {
+        for k in 0..self.fn_instances.len() {
+            if self.fn_instances[k].0 == idx && self.fn_instances[k].1[..] == tys {
+                return self.fn_instances[k].2
+            }
+        }
+        var map = List[(u32, Ty)].new()
+        for k in 0..tys.len() {
+            map.push((self.fns[idx as usize].generics[k], tys[k]))
+        }
+        const owner = match self.fns[idx as usize].owner {
+            Some(o) => Some(self.subst(src, o, map[..])),
+            None => None,
+        }
+        ref t = self.fns[idx as usize]
+        var info = FnInfo { decl: t.decl, member: t.member, owner, generics: copy_ids(t.generics[..]), trait_id: None, implements: t.implements, invariant_of: t.invariant_of, inst: Some((idx, copy_tys(tys))) }
+        self.fns.push(info)
+        const i = (self.fns.len() - 1) as! u32
+        self.fn_instances.push((idx, copy_tys(tys), i))
+        const prev = self.view_for(self.fns[i as usize].decl.file)
+        const sig = self.compute_sig(src, i as usize)
+        self.set_view(prev)
+        self.sigs.push(sig)
+        i
     }
 }
 
@@ -359,4 +386,52 @@ fn copy_tys(xs: [Ty]) -> List[Ty] {
         out.push(x)
     }
     out
+}
+
+impl Globals {
+    /// The `drop` of each new concrete instance of a generic struct with a
+    /// `Drop` impl is instantiated (stage0's `instance_drops`), before each
+    /// function is checked.
+    pub fn instance_drops(mut self, src: Sources, mut next: usize) {
+        while next < self.structs.len() {
+            const s = next
+            next += 1
+            const tpl = match self.structs[s].generic {
+                Some(x) => x.0,
+                None => continue,
+            }
+            const t = Ty.Struct(s as! u32)
+            if !self.concrete(t) || self.has_params(t) {
+                continue
+            }
+            var found: (u32, Ty, List[u32])? = None
+            for d in self.generic_drops {
+                if d.0 == tpl && found is None {
+                    found = Some((d.1, d.2, copy_ids(d.3[..])))
+                }
+            }
+            var fd = found
+            const (f, self_ty, params) = match take fd {
+                Some(x) => x,
+                None => continue,
+            }
+            var binds = List[(u32, Ty)].new()
+            if !self.match_ty(self_ty, t, params[..], mut binds) {
+                continue
+            }
+            var tys = List[Ty].new()
+            for p in params {
+                var bt = Ty.Error
+                for x in binds {
+                    if x.0 == p {
+                        bt = x.1
+                        break
+                    }
+                }
+                tys.push(bt)
+            }
+            const d = self.instantiate(src, f, tys[..])
+            self.structs[s].drop_fn = d
+        }
+    }
 }

@@ -18,11 +18,10 @@ impl Globals {
         }
     }
 
-    fn compute_sig(mut self, src: Sources, i: usize) -> Sig {
+    pub fn compute_sig(mut self, src: Sources, i: usize) -> Sig {
         const d = self.fns[i].decl
         const f = fn_decl(src, d, self.fns[i].member)
-        const generics = copy_ids(self.fns[i].generics[..])
-        const mark = self.push_env(generics[..])
+        const mark = self.push_fn_env(i)
         const owner = self.fns[i].owner
         var params = List[SigParam].new()
         if f.self_param is Some(sp) && owner is Some(t) {
@@ -77,6 +76,8 @@ impl Globals {
         const f = fn_decl(src, self.fns[i].decl, self.fns[i].member)
         if f.extern_c {
             "extern"
+        } else if self.fns[i].inst is Some(_) {
+            "instance"
         } else if self.fns[i].generics.is_empty() {
             "normal"
         } else {
@@ -90,10 +91,11 @@ impl Globals {
         if f.extern_c {
             return "@{f.name.name}"
         }
-        match self.fns[i].owner {
+        const name = match self.fns[i].owner {
             Some(o) => "{self.ty_name(src, self.nominal_template(o))}.{f.name.name}",
             None => f.name.name.clone(),
         }
+        if self.fns[i].inst is Some(_) { "{name}.g{i}" } else { name }
     }
 
     /// Whether the function checks preconditions: its own `requires`
@@ -123,7 +125,11 @@ impl Globals {
     /// `Option.expect` and `Result.expect` borrow their message first.
     pub fn borrows_first(self, i: usize) -> bool {
         for role in ["option.expect", "result.expect"] {
-            if self.lang.get(role.to_string()) is Some(.Fn(f)) && f as usize == i {
+            const template = match self.fns[i].inst {
+                Some(x) => x.0 as usize,
+                None => i,
+            }
+            if self.lang.get(role.to_string()) is Some(.Fn(f)) && f as usize == template {
                 return true
             }
         }
