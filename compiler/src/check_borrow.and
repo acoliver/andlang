@@ -103,14 +103,46 @@ impl Globals {
                 const span = self.body.exprs.get(v).span
                 self.add_expr(ExprKind.AddrOf(p, mutable), h, span)
             },
-            _ => {
-                ref x = self.body.exprs.get(v)
-                if x.kind is .Deref(_) {
-                    self.unported("borrows through raw pointers")
-                }
-                v
-            },
+            _ => if self.coerce_pointer(v, h) is Some(c) { c } else { v },
         }
+    }
+
+    /// Coercions of pointer values (stage0's `coerce_pointer`): a `*mut T`
+    /// where a `*T` is expected, and the value a raw pointer points to
+    /// where a borrow of it is expected. Some: the converted value.
+    pub fn coerce_pointer(mut self, e: Id[Expr], t: Ty) -> Id[Expr]? {
+        const (at, et) = (self.resolve(self.ty_of(e)), self.resolve(t))
+        if at is .Ptr(ra) && self.tables.refs[ra as usize].1 && et is .Ptr(rb) {
+            if self.tables.refs[rb as usize].1 || !self.unify(self.tables.refs[ra as usize].0, self.tables.refs[rb as usize].0) {
+                return None
+            }
+            const sp = self.body.exprs.get(e).span
+            return Some(self.add_expr(ExprKind.PtrCast(e), t, sp))
+        }
+        const r = match et {
+            .Ref(r) => r,
+            _ => return None,
+        }
+        var inner: Id[Expr]? = None
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Deref(y) {
+            inner = Some(y)
+        }
+        const y = inner?
+        const pr = match self.resolve(self.ty_of(y)) {
+            .Ptr(pr) => pr,
+            _ => return None,
+        }
+        const (pointee, pm) = self.tables.refs[pr as usize]
+        const (want, mutable) = self.tables.refs[r as usize]
+        if !self.unify(pointee, want) {
+            return None
+        }
+        if mutable && !pm {
+            self.unported("E0604 for a borrow through a `*T`")
+        }
+        const sp = self.body.exprs.get(y).span
+        Some(self.add_expr(ExprKind.PtrCast(y), t, sp))
     }
 
     /// `e` where `expected` is wanted, with the conversions between
@@ -120,16 +152,12 @@ impl Globals {
         if at is .String && et is .Str {
             return self.as_str(e)
         }
-        // A `*mut T` where a `*T` is expected (stage0's `coerce_pointer`).
-        if at is .Ptr(ra) && et is .Ptr(rb) && self.tables.refs[ra as usize].1 && !self.tables.refs[rb as usize].1 {
-            if self.unify(self.tables.refs[ra as usize].0, self.tables.refs[rb as usize].0) {
-                const sp = self.body.exprs.get(e).span
-                return self.add_expr(ExprKind.PtrCast(e), t, sp)
-            }
+        if self.coerce_pointer(e, t) is Some(c) {
+            return c
         }
         ref x = self.body.exprs.get(e)
         if x.kind is .Deref(_) && et is .Ref(_) {
-            self.unported("borrows through raw pointers")
+            self.unported("borrows through a dereferenced borrow")
             return e
         }
         if et is .Ref(r) && !(at is .Ref(_) || at is .Never || at is .Error) {
