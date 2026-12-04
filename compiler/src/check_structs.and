@@ -11,7 +11,7 @@ import self.const_expr.{cexpr}
 
 impl Globals {
     /// The non-generic struct with named fields a literal names.
-    fn literal_struct(mut self, path: [Ident]) -> u32? {
+    fn literal_struct(mut self, src: Sources, path: [Ident]) -> u32? {
         const sid = if path.len() != 1 {
             None
         } else if path[0].name.as_str() == "Self" {
@@ -22,7 +22,11 @@ impl Globals {
             None
         }
         match sid {
-            Some(s) if self.structs[s as usize].params.is_empty() => Some(s),
+            // A generic struct named bare: an instance with new variables.
+            Some(s) => match self.fresh_nominal(src, Ty.Struct(s)) {
+                .Struct(x) => Some(x),
+                _ => Some(s),
+            },
             _ => {
                 self.unported("struct literals of generic, aliased or unknown structs")
                 None
@@ -31,7 +35,7 @@ impl Globals {
     }
 
     pub fn struct_lit(mut self, src: Sources, path: [Ident], fields: [FieldInit], base: Id[AstExpr]?, span: Span) -> Id[Expr] {
-        const sid = match self.literal_struct(path) {
+        const sid = match self.literal_struct(src, path) {
             Some(s) => s,
             None => return self.error_expr(span),
         }
