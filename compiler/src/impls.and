@@ -266,7 +266,18 @@ impl Globals {
             methods.push((f.name.name.clone(), idx as! u32))
         }
         self.missing_methods(src, d, tid, methods[..], tname.as_str(), self_ty)
-        self.impls.push(ImplInfo { params, bound: Some(b), self_ty, methods })
+        var assoc_spans = List[Span].new()
+        for a in self.traits[tid].assoc {
+            var span = tspan
+            for given in imp.assoc {
+                if given.name.name == a.0 {
+                    span = src.files[d.file as usize].types.get(given.ty).span()
+                    break
+                }
+            }
+            assoc_spans.push(span)
+        }
+        self.impls.push(ImplInfo { params, bound: Some(b), self_ty, methods, file: d.file, assoc_spans })
     }
 
     fn trait_method(self, tid: usize, name: str) -> u32? {

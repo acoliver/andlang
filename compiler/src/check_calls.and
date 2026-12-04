@@ -183,7 +183,7 @@ impl Globals {
         for t in tys {
             fin.push(self.final_ty(src, t))
         }
-        if !self.check_call_bounds(src, f, fin[..]) {
+        if !self.check_call_bounds(src, f, fin[..], self.body.exprs.get(e).span) {
             return
         }
         var instantiable = true

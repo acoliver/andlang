@@ -1,0 +1,20 @@
+// spec: trait.decl
+// since: v0.09
+// expect-error: E0200 at 9:16
+// expect-error: E0703 at 16:17
+// no-other-diagnostics
+// An unsupported bound (E0200) on an associated type does not stop the
+// checker: the impl's associated type is still checked against it.
+trait Source {
+    type Iter: Iterator
+    fn open(self) -> Self.Iter
+}
+
+struct Plain { n: i32 }
+
+impl Source for Plain {
+    type Iter = i32
+    fn open(self) -> i32 { self.n }
+}
+
+fn main() {}

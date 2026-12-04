@@ -9,19 +9,20 @@
 // Programs that need them exit with status 3 and a `not yet ported`
 // message, so a comparison can tell them apart from real differences.
 
-import self.globals.{Globals, Sources, new_globals}
+import self.globals.{Globals, Sources, Problem, new_globals, fn_decl}
+import self.ast.{Span}
 import self.loader.{sources}
 import self.diag.{short}
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
+/// An unsupported declaration (E0200) among the modules stops it there.
 fn check_types(src: Sources) -> Globals {
     var g = new_globals(src)
     g.collect_modules(src)
     g.check_exposure(src)
-    for p in g.problems {
-        if p.code.as_str() == "E0200" {
-            return g
-        }
+    if g.has_code("E0200") {
+        g.stopped = true
+        return g
     }
     g.list_tpl = g.lang_struct("list")
     g.register_traits(src)
@@ -37,6 +38,8 @@ fn check_types(src: Sources) -> Globals {
 fn check_decls(mut g: Globals, src: Sources) -> u32? {
     g.register_impls(src)
     g.register_invariants(src)
+    g.check_assoc_bounds(src)
+    g.check_derives(src)
     g.compute_sigs(src)
     const main = g.find_main(src)
     g.eval_items(src)
@@ -96,10 +99,11 @@ pub fn ir_command(file: str) -> i32 {
         Ok(s) => s,
         Err(status) => return status,
     }
-    // As in stage0, only an unsupported declaration (E0200) stops the
-    // checker early; other errors are reported once every body is checked.
+    // As in stage0, only an unsupported declaration (E0200) among the
+    // modules stops the checker early; other errors are reported once
+    // every body is checked.
     var g = check_types(src)
-    if g.has_code("E0200") || g.has_code("X0001") {
+    if g.stopped || g.has_code("X0001") {
         return report(g, src)
     }
     const main = check_decls(mut g, src)
@@ -113,7 +117,7 @@ pub fn ir_command(file: str) -> i32 {
         if i >= g.fns.len() {
             break
         }
-        if !g.is_stub(src, i) && !g.check_fn(src, i) {
+        if !g.is_stub(src, i) && !g.check_fn(src, i) && !explained_fn(g, src, i) {
             const what = if g.body.unported is Some(w) { w.clone() } else { "errors".to_string() }
             eprintln("not yet ported: {what} (in function {i})")
             return 3
@@ -137,22 +141,75 @@ pub fn ir_command(file: str) -> i32 {
 /// warnings, then the checker's), status 1; or, if one marks a missing
 /// port, only that, status 3.
 fn report(g: Globals, src: Sources) -> i32 {
-    for p in g.problems {
+    const problems = remap_derived(g, src)
+    for p in problems {
         if p.code.as_str() == "X0001" {
             eprintln("not yet ported: {p.message}")
             return 3
         }
-        if p.file >= src.users && p.file < src.std_first {
-            eprintln("not yet ported: errors in the impls generated for `@derive`")
-            return 3
-        }
     }
     var out = src.warnings.clone()
-    for p in g.problems {
+    for p in problems {
         const f = p.file as usize
         const shown = if f < src.paths.len() { src.paths[f].as_str() } else { "std" }
         out.push_str(short(shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.message.as_str()).as_str())
     }
     eprint(out)
     1
+}
+
+/// The problems as stage0's driver reports them (`remap_derived`): one in
+/// a derived impl is shown at its `@derive` attribute, as "in the derived
+/// `T` impl: ...", or dropped if an E0715 there explains it already.
+fn remap_derived(g: Globals, src: Sources) -> List[Problem] {
+    var out = List[Problem].new()
+    for p in g.problems {
+        match derived_at(g, src, p.file, p.span) {
+            Some(k) => {
+                if !explained(g, src, k) {
+                    ref d = src.derived[k]
+                    const message = "in {d.context}: {p.message}"
+                    out.push(Problem { code: p.code.clone(), file: 0, span: d.attr, message })
+                }
+            },
+            None => out.push(Problem { code: p.code.clone(), file: p.file, span: p.span, message: p.message.clone() }),
+        }
+    }
+    out
+}
+
+/// The derived impl `span` of `file` lies in, if any.
+fn derived_at(g: Globals, src: Sources, file: u32, span: Span) -> usize? {
+    if file < src.users || file >= src.std_first {
+        return None
+    }
+    for (k, d) in src.derived.enumerate() {
+        if d.start <= span.start && span.start < d.end {
+            return Some(k)
+        }
+    }
+    None
+}
+
+/// Whether function `i` is in a derived impl whose errors an E0715
+/// explains: stage0 reports nothing from it, so a form there not yet
+/// ported does not matter.
+fn explained_fn(g: Globals, src: Sources, i: usize) -> bool {
+    const d = g.fns[i].decl
+    ref f = fn_decl(src, d, g.fns[i].member)
+    match derived_at(g, src, d.file, f.name.span) {
+        Some(k) => explained(g, src, k),
+        None => false,
+    }
+}
+
+/// Whether an E0715 at derived impl `k`'s attribute explains its errors.
+fn explained(g: Globals, src: Sources, k: usize) -> bool {
+    const attr = src.derived[k].attr
+    for p in g.problems {
+        if p.code.as_str() == "E0715" && p.file == 0 && p.span.start == attr.start && p.span.end == attr.end {
+            return true
+        }
+    }
+    false
 }

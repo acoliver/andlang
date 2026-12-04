@@ -249,8 +249,11 @@ impl Globals {
         }
     }
 
+    /// The parts of an interpolated string; every value is checked even
+    /// after one fails.
     fn interp_parts(mut self, src: Sources, pieces: [StrPiece]) -> List[FmtPart]? {
         var parts = List[FmtPart].new()
+        var ok = true
         for p in pieces {
             match p {
                 .Text(t) => parts.push(FmtPart.Text(t.clone())),
@@ -260,11 +263,14 @@ impl Globals {
                         Some(y) => Some(y.as_str()),
                         None => None,
                     }
-                    parts.push(self.fmt_part(src, v, sp, cexpr(src, self.body.file, x).span)?)
+                    match self.fmt_part(src, v, sp, cexpr(src, self.body.file, x).span) {
+                        Some(part) => parts.push(part),
+                        None => { ok = false },
+                    }
                 },
             }
         }
-        Some(parts)
+        if ok { Some(parts) } else { None }
     }
 
     // ----------------------------------------------------------------- calls

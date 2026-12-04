@@ -1,6 +1,7 @@
 // Interpolated values and format specifications (stage0/src/check/data.rs
-// `fmt_part`, `parse_spec`; bounds.rs `user_fmt`, `zonk_fmt_parts`).
-// E0203, E0702 and E0703 for them are not ported.
+// `fmt_part`, `parse_spec`; bounds.rs `user_fmt`, `zonk_fmt_parts`):
+// E0702 and E0703 for values that cannot be formatted so, E0203 for an
+// invalid specification.
 
 import self.ast.{Span}
 import self.types.{Ty}
@@ -111,6 +112,19 @@ pub fn spec_text(s: FmtSpec) -> String {
     out
 }
 
+/// The trait a specification's kind formats with, for messages.
+fn spec_trait(kind: char) -> str {
+    match kind {
+        ' ' => "Display",
+        '?' => "Debug",
+        'x' => "LowerHex",
+        'X' => "UpperHex",
+        'o' => "Octal",
+        'b' => "Binary",
+        _ => "LowerExp",
+    }
+}
+
 impl Globals {
     /// An interpolated value `v` with specification `spec` (None: `{v}`).
     pub fn fmt_part(mut self, src: Sources, v0: Id[Expr], spec: str?, span: Span) -> FmtPart? {
@@ -136,7 +150,9 @@ impl Globals {
             Some(x) => x,
             None => {
                 if !display {
-                    self.unported("E0702 and E0703 for formatting")
+                    const msg = "`{self.show_ty(src, self.ty_of(v))}` does not implement `Display`, so it cannot be formatted with `{{}}`"
+                    const code = if t is .Param(_) { "E0702" } else { "E0703" }
+                    self.error(code, self.body.file, span, msg)
                     return None
                 }
                 return Some(FmtPart.Value(v))
@@ -145,17 +161,19 @@ impl Globals {
         const sp = match parse_spec(text) {
             Some(x) => x,
             None => {
-                self.unported("E0203 for a format specification")
+                self.error("E0203", self.body.file, span, "invalid format specification `{text}`")
                 return None
             },
         }
+        const tr = spec_trait(sp.kind)
         const allowed = match sp.kind {
             ' ' | '?' => display,
             'x' | 'X' | 'o' | 'b' => int || any,
             _ => int || float || any,
         }
         if !allowed {
-            self.unported("E0703 for a format specification")
+            const msg = "`{self.show_ty(src, self.ty_of(v))}` does not implement `{tr}`, so it cannot be formatted with `{{:{text}}}`"
+            self.error("E0703", self.body.file, span, msg)
             return None
         }
         const plain = sp.fill == ' ' && sp.align is None && !sp.plus && !sp.alt && !sp.zero && sp.width is None && sp.precision is None

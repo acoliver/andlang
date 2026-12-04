@@ -1,0 +1,29 @@
+// spec: trait.derive, gen.decl
+// since: v0.09
+// expect-error: E0715 at 14:9
+// expect-error: E0715 at 20:9
+// expect-error: E0715 at 17:9
+// expect-error: E0703 at 28:15
+// expect-error: E0703 at 28:23
+// expect-error: E0703 at 27:15
+// no-other-diagnostics
+// Bounds a call or a derive does not meet, and values that cannot be
+// formatted.
+struct Opaque { n: i32 }
+
+@derive(Copy)
+struct Marked { n: i32 }
+
+@derive(Default)
+enum Shape { Circle(f64), Empty }
+
+@derive(Clone)
+struct Holder { inner: Opaque }
+
+fn count[I: Iterator](it: I) -> i32 { 0 }
+
+fn main() {
+    const o = Opaque { n: 1 }
+    const n = count(5)
+    println("{o} and {o:x}")
+}

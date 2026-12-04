@@ -5,7 +5,16 @@
 // written there. The text must be byte-identical to stage0's: the checker's
 // dumps show positions in it.
 
-import self.ast.{Ast, ItemKind, GenericParam, Ident}
+import self.ast.{Ast, ItemKind, GenericParam, Ident, Span}
+
+/// Generated code: its range in the generated text, the `@derive`
+/// attribute it is reported at, and what it is, for messages.
+pub struct Derived {
+    pub start: usize
+    pub end: usize
+    pub attr: Span
+    pub context: String
+}
 
 const COMMA: str = ", "
 const PLUS: str = " + "
@@ -29,10 +38,11 @@ struct Shape {
     variants: List[(String, List[String?])]
 }
 
-/// The impls of all derives in `ast`, parsed from `text`. Unknown trait
-/// names are left to the checker.
-pub fn generate(ast: Ast, text: str) -> String {
+/// The impls of all derives in `ast`, parsed from `text`, and where each
+/// is. Unknown trait names are left to the checker.
+pub fn generate(ast: Ast, text: str) -> (String, List[Derived]) {
     var out = String.new()
+    var derived = List[Derived].new()
     for item in ast.items {
         match item.kind {
             .Struct(s) => {
@@ -53,7 +63,7 @@ pub fn generate(ast: Ast, text: str) -> String {
                     .Unit => 2,
                 }
                 const shape = Shape { is_enum: false, kind, fields, variants: List.new() }
-                derive_all(mut out, ast, text, s.name.name.as_str(), s.generics[..], s.derives[..], shape)
+                derive_all(mut out, mut derived, ast, text, s.name.name.as_str(), s.generics[..], s.derives[..], shape)
             },
             .Enum(e) => {
                 var variants = List[(String, List[String?])].new()
@@ -67,15 +77,15 @@ pub fn generate(ast: Ast, text: str) -> String {
                     variants.push((v.name.name.clone(), fields))
                 }
                 const shape = Shape { is_enum: true, kind: 0, fields: List.new(), variants }
-                derive_all(mut out, ast, text, e.name.name.as_str(), e.generics[..], e.derives[..], shape)
+                derive_all(mut out, mut derived, ast, text, e.name.name.as_str(), e.generics[..], e.derives[..], shape)
             },
             _ => {},
         }
     }
-    out
+    (out, derived)
 }
 
-fn derive_all(mut out: String, ast: Ast, text: str, name: str, generics: [GenericParam], derives: [Ident], shape: Shape) {
+fn derive_all(mut out: String, mut derived: List[Derived], ast: Ast, text: str, name: str, generics: [GenericParam], derives: [Ident], shape: Shape) {
     for d in derives {
         const tr = d.name.as_str()
         if !DERIVABLE.contains(tr) {
@@ -91,7 +101,9 @@ fn derive_all(mut out: String, ast: Ast, text: str, name: str, generics: [Generi
             "Debug" => debug(name, shape),
             _ => hash(shape),
         }
+        const start = out.len()
         out.push_str("{impl_header(ast, text, tr, name, generics)} {{\n{body}}}\n")
+        derived.push(Derived { start, end: out.len(), attr: d.span, context: "the derived `{tr}` impl" })
     }
 }
 

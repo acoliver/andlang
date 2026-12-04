@@ -1,0 +1,187 @@
+// Rules on trait impls and derives that need resolved types (stage0/src/
+// check/impls.rs `check_assoc_bounds`; paths.rs `check_derives`,
+// `derive_fields`, `check_derived_fields`): an impl's associated types
+// meet the bounds the trait declares (E0703), and every field of a type
+// with `@derive` implements the derived trait (E0715).
+
+import self.ast.{Ident}
+import self.types.{Ty}
+import self.globals.{Globals, Sources, Bound, Entry, struct_decl, enum_decl}
+
+/// The lang role of each trait a derive list can name.
+fn derive_role(name: str) -> str? {
+    match name {
+        "PartialEq" => Some("partial_eq"),
+        "Eq" => Some("eq"),
+        "PartialOrd" => Some("partial_ord"),
+        "Ord" => Some("ord"),
+        "Clone" => Some("clone"),
+        "Default" => Some("default"),
+        "Debug" => Some("debug"),
+        "Hash" => Some("hash"),
+        _ => None,
+    }
+}
+
+impl Globals {
+    /// A bound as written: `Trait`, `Trait[A]`, `Iterator[Item = T]`
+    /// (open associated types are left out).
+    pub fn trait_name(self, src: Sources, b: Bound) -> String {
+        ref tr = self.traits[b.trait_id as usize]
+        const name = self.trait_decl_name(src, b.trait_id)
+        var args = List[String].new()
+        for k in 0..tr.declared {
+            args.push(self.ty_name(src, b.args[k]))
+        }
+        for k in 0..tr.assoc.len() {
+            const t = b.args[tr.declared + k]
+            if !(t is .Param(h) && self.hidden.contains(h)) {
+                args.push("{tr.assoc[k].0} = {self.ty_name(src, t)}")
+            }
+        }
+        if args.is_empty() {
+            return name
+        }
+        var out = "{name}["
+        for (i, a) in args.enumerate() {
+            if i > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(a.as_str())
+        }
+        out.push(']')
+        out
+    }
+
+    /// E0703 for each associated type of an impl that does not meet a
+    /// bound the trait declares on it.
+    pub fn check_assoc_bounds(mut self, src: Sources) {
+        for i in 0..self.impls.len() {
+            if self.impls[i].bound is Some(b) {
+                self.impl_assoc_bounds(src, i, b.clone())
+            }
+        }
+    }
+
+    fn impl_assoc_bounds(mut self, src: Sources, i: usize, b: Bound) {
+        const tid = b.trait_id as usize
+        const declared = self.traits[tid].declared
+        var map = List[(u32, Ty)].new()
+        map.push((self.traits[tid].self_param, self.impls[i].self_ty))
+        for k in 0..self.traits[tid].params.len() {
+            if k < b.args.len() {
+                map.push((self.traits[tid].params[k], b.args[k]))
+            }
+        }
+        for k in 0..self.traits[tid].assoc.len() {
+            const an = self.traits[tid].assoc[k].0.clone()
+            const ap = self.traits[tid].assoc[k].1
+            const t = b.args[declared + k]
+            for pb in self.params[ap as usize].bounds.clone() {
+                var args = List[Ty].new()
+                for a in pb.args {
+                    args.push(self.subst(src, a, map[..]))
+                }
+                const want = Bound { trait_id: pb.trait_id, args }
+                if self.implements(src, t, want.clone()) {
+                    continue
+                }
+                const msg = "the associated type `{an}` is `{self.ty_name(src, t)}`, which does not implement `{self.trait_name(src, want)}`"
+                self.error("E0703", self.impls[i].file, self.impls[i].assoc_spans[k], msg)
+            }
+        }
+    }
+
+    /// The rules of `@derive` that need resolved types ([trait.derive]):
+    /// the trait must be derivable and every field must implement it.
+    pub fn check_derives(mut self, src: Sources) {
+        var work = List[(Ty, u32)].new()
+        for (i, s) in self.structs.enumerate() {
+            if s.generic is None && !struct_decl(src, s.decl).derives.is_empty() {
+                work.push((Ty.Struct(i as! u32), s.decl.file))
+            }
+        }
+        for (i, e) in self.enums.enumerate() {
+            if e.generic is None && e.decl is Some(d) && !enum_decl(src, d).derives.is_empty() {
+                work.push((Ty.Enum(i as! u32), d.file))
+            }
+        }
+        for w in work {
+            const (t, file) = w
+            for d in self.derive_list(src, t) {
+                self.check_derive(src, t, file, d)
+            }
+        }
+    }
+
+    fn derive_list(self, src: Sources, t: Ty) -> List[Ident] {
+        var out = List[Ident].new()
+        match t {
+            .Struct(s) => {
+                ref decl = struct_decl(src, self.structs[s as usize].decl)
+                for d in decl.derives {
+                    out.push(d.clone())
+                }
+            },
+            .Enum(e) => {
+                ref decl = enum_decl(src, self.enums[e as usize].decl.unwrap())
+                for d in decl.derives {
+                    out.push(d.clone())
+                }
+            },
+            _ => {},
+        }
+        out
+    }
+
+    /// One derived trait `d` of `t`, declared in `file`.
+    fn check_derive(mut self, src: Sources, t: Ty, file: u32, d: Ident) {
+        const tname = self.ty_name(src, t)
+        const role = match derive_role(d.name.as_str()) {
+            Some(r) => r,
+            None => {
+                self.error("E0715", file, d.span, "`{d.name}` cannot be derived")
+                return
+            },
+        }
+        const tid = match self.lang.get(role.to_string()) {
+            Some(.Trait(x)) => x,
+            _ => return,
+        }
+        if t is .Enum(e) && role == "default" && self.enums[e as usize].variants.len() > 0 && !self.enums[e as usize].variants[0].fields.is_empty() {
+            const msg = "cannot derive `Default` for `{tname}`: its first variant `{self.enums[e as usize].variants[0].name}` has a payload"
+            self.error("E0715", file, d.span, msg)
+            return
+        }
+        for f in self.derive_fields(t) {
+            const ft = f.1
+            const what = f.0.clone()
+            if ft is .Error || self.has_params(ft) {
+                continue
+            }
+            if !self.implements(src, ft, Bound { trait_id: tid, args: List.new() }) {
+                const msg = "cannot derive `{d.name}` for `{tname}`: {what} has type `{self.ty_name(src, ft)}`, which does not implement `{d.name}`"
+                self.error("E0715", file, d.span, msg)
+                return
+            }
+        }
+    }
+
+    /// The fields a derived impl uses, described for messages.
+    fn derive_fields(self, t: Ty) -> List[(String, Ty)] {
+        var out = List[(String, Ty)].new()
+        match t {
+            .Struct(s) => for f in self.structs[s as usize].fields {
+                out.push(("the field `{f.name}`", f.ty))
+            },
+            .Enum(e) => for v in self.enums[e as usize].variants {
+                for (i, f) in v.fields.enumerate() {
+                    const fname = if f.name is Some(n) { n.clone() } else { "{i}" }
+                    out.push(("the field `{fname}` of `{v.name}`", f.ty))
+                }
+            },
+            _ => {},
+        }
+        out
+    }
+}

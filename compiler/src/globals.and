@@ -8,6 +8,7 @@
 
 import self.consteval.{ConstState}
 import self.body.{Body, new_body}
+import self.derive.{Derived}
 import self.ast.{
     Ast, Ident, Item as AstItem, ItemKind, StructDecl, EnumDecl, TraitDecl, AliasDecl, FnDecl, ImplDecl, GenericParam,
     Span, ParamMode,
@@ -23,6 +24,8 @@ pub copy struct DeclRef {
 
 /// The parsed files of a program: the user's, then the standard library's.
 pub struct Sources {
+    /// The impls generated for `@derive` (in file `users`, if any).
+    pub derived: List[Derived]
     pub files: List[Ast]
     /// How many of `files` are the user's.
     pub users: u32
@@ -193,6 +196,10 @@ pub struct ImplInfo {
     pub bound: Bound?
     pub self_ty: Ty
     pub methods: List[(String, u32)]
+    /// The file of the impl block, and where it gives each of the trait's
+    /// associated types (the self type if it does not).
+    pub file: u32
+    pub assoc_spans: List[Span]
 }
 
 pub struct FieldInfo {
@@ -314,6 +321,8 @@ pub struct Globals {
     pub enums: List[EnumInfo]
     pub tables: TypeTables
     pub problems: List[Problem]
+    /// Checking stopped after collecting the modules (E0200 there).
+    pub stopped: bool
     pub impls: List[ImplInfo]
     pub slice_methods: Map[String, u32]
     /// Parallel to `fns`.
@@ -357,6 +366,7 @@ pub fn new_globals(src: Sources) -> Globals {
         enums: List.new(),
         tables: new_tables(),
         problems: List.new(),
+        stopped: false,
         impls: List.new(),
         slice_methods: Map.new(),
         sigs: List.new(),

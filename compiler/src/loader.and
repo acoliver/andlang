@@ -15,7 +15,7 @@ import self.ast.{Ast, ImportDecl}
 import self.lexer.{lex}
 import self.parser.{parse}
 import self.cfg.{host}
-import self.derive.{generate}
+import self.derive.{generate, Derived}
 import self.globals.{Sources}
 import self.packages.{Package, packages}
 import self.diag.{short}
@@ -92,7 +92,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     const (user, text, warnings) = load(file, shown.as_str())?
     // The derived impls are generated from the entry file as stage0's
     // driver does, before the library is loaded.
-    const derived = generate(user, text.as_str())
+    const (derived, generated) = generate(user, text.as_str())
     var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), warnings }
     m.paths.push(shown)
     m.labels.push("u0:{module}")
@@ -124,7 +124,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         aliases.push(a)
     }
     const package = pkgs[0].name.clone()
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths: m.paths, warnings: m.warnings })
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths: m.paths, warnings: m.warnings, derived: generated })
 }
 
 /// The user's modules, in view order: each one's tree, text, label and

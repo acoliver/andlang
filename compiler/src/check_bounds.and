@@ -4,6 +4,7 @@
 // `instantiate`). Making a new instance of a generic function is not
 // ported yet.
 
+import self.ast.{Span}
 import self.types.{Ty}
 import self.globals.{Globals, Sources, Bound, Generic, FnInfo, fn_decl, copy_ids}
 
@@ -177,8 +178,8 @@ impl Globals {
 
 impl Globals {
     /// The bounds of generic function `f`'s parameters hold for `tys`
-    /// (E0703 otherwise, not ported).
-    pub fn check_call_bounds(mut self, src: Sources, f: u32, tys: [Ty]) -> bool {
+    /// (E0703 at `span` otherwise, for the first that does not).
+    pub fn check_call_bounds(mut self, src: Sources, f: u32, tys: [Ty], span: Span) -> bool {
         var map = List[(u32, Ty)].new()
         for k in 0..tys.len() {
             map.push((self.fns[f as usize].generics[k], tys[k]))
@@ -192,20 +193,31 @@ impl Globals {
                     args.push(self.subst(src, a, map[..]))
                 }
                 const declared = self.traits[b0.trait_id as usize].declared
-                if declared < args.len() {
-                    if self.assoc_args_fit(src, tys[k], Bound { trait_id: b0.trait_id, args: copy_tys(args[..]) }, declared) {
-                        continue
-                    }
-                    self.unported("E0703 for a bound with associated types")
-                    return false
+                if declared < args.len() && self.assoc_args_fit(src, tys[k], Bound { trait_id: b0.trait_id, args: copy_tys(args[..]) }, declared) {
+                    continue
                 }
-                if !self.implements(src, tys[k], Bound { trait_id: b0.trait_id, args }) {
-                    self.unported("E0703 for a bound")
+                const b = Bound { trait_id: b0.trait_id, args }
+                if !self.implements(src, tys[k], b.clone()) {
+                    self.unmet_call_bound(src, f, p, tys[k], b, span)
                     return false
                 }
             }
         }
         true
+    }
+
+    /// E0703: `t`, given for parameter `p` of `f`, does not implement `b`.
+    /// A library function behind a `std` path is named by the path.
+    fn unmet_call_bound(mut self, src: Sources, f: u32, p: u32, t: Ty, b: Bound, span: Span) {
+        const d = self.fns[f as usize].decl
+        const member = self.fns[f as usize].member
+        ref decl = fn_decl(src, d, member)
+        var fname = decl.name.name.clone()
+        if self.lang.get("std.mem.take_out".to_string()) is Some(.Fn(x)) && x == f {
+            fname = "std.mem.take_out".to_string()
+        }
+        const msg = "the type `{self.ty_name(src, t)}` does not implement `{self.trait_name(src, b)}`, which `{fname}` requires of `{self.params[p as usize].name}`"
+        self.error("E0703", self.body.file, span, msg)
     }
 
     /// The function a generic call of `idx` with `tys` calls: a trait
