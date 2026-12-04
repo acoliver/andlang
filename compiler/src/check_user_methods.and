@@ -81,10 +81,23 @@ impl Globals {
             return self.call_known(src, f, known, Some(take rv), rspan, args, span)
         }
         match take rv {
-            .Place(_, t) => {
+            .Place(p0, t) => {
+                // A slice method that modifies the elements needs a
+                // mutable view: a `mut` slice parameter.
                 if self.resolve(t) is .Slice(_) {
-                    self.unported("`mut self` methods of slices")
-                    return self.error_expr(span)
+                    const l = match p0.root {
+                        .Local(l) => l,
+                        .Static(_) => return self.error_expr(span),
+                    }
+                    if !p0.path.is_empty() || !(self.body.locals[l as usize].kind is .Param(.Mut)) {
+                        self.unported("E0503 and mutable views for a slice method")
+                        return self.error_expr(span)
+                    }
+                    self.capture(l, true)
+                    return self.call_known(src, f, known, Some(Recv.Place(p0, t)), rspan, args, span)
+                }
+                if p0.root is .Local(h) && self.body.locals[h as usize].hidden {
+                    return self.call_known(src, f, known, Some(Recv.Place(p0, t)), rspan, args, span)
                 }
                 var (p, pt) = match self.local_place(src, base) {
                     Some(x) => x,
