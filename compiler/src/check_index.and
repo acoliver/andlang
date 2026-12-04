@@ -60,6 +60,10 @@ impl Globals {
             self.unported("indexing through a borrow or box")
             return self.error_expr(span)
         }
+        const ix = cexpr(src, self.body.file, index)
+        if ix.kind is .Range(lo, hi, inclusive) {
+            return self.slice_of(src, b, lo, hi, inclusive, span)
+        }
         const i = match self.index_value(src, index) {
             Some(i) => i,
             None => return self.error_expr(span),
@@ -68,6 +72,36 @@ impl Globals {
             Some(et) => self.add_expr(ExprKind.Index(b, i), et, span),
             None => self.error_expr(span),
         }
+    }
+
+    /// `base[lo..hi]`: a `str` of a string, a slice of an array or slice.
+    fn slice_of(mut self, src: Sources, b: Id[Expr], lo: Id[AstExpr]?, hi: Id[AstExpr]?, inclusive: bool, span: Span) -> Id[Expr] {
+        const ty = match self.resolve(self.ty_of(b)) {
+            .Error => return self.error_expr(span),
+            .Str | .String => Ty.Str,
+            .Array(a) => {
+                const e = self.tables.arrays[a as usize].0
+                self.tables.slice(e)
+            },
+            .Slice(s) => Ty.Slice(s),
+            _ => {
+                self.unported("E0405 for slicing")
+                return self.error_expr(span)
+            },
+        }
+        const l = self.slice_bound(src, lo)
+        const h = self.slice_bound(src, hi)
+        self.add_expr(ExprKind.Slice(b, l, h, inclusive), ty, span)
+    }
+
+    fn slice_bound(mut self, src: Sources, e: Id[AstExpr]?) -> Id[Expr]? {
+        const x = e?
+        const usize = Ty.Int(IntTy.Usize)
+        const v = self.expr_hint(src, x, Some(usize))
+        if !self.coerce(src, self.ty_of(v), usize, cexpr(src, self.body.file, x).span) {
+            self.unported("E0401 for a slice bound")
+        }
+        Some(v)
     }
 
     /// Whether `e` names a function item (`f[T]` is a generic function).

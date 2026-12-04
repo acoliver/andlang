@@ -166,6 +166,8 @@ pub enum ExprKind {
     Tuple(List[Id[Expr]]),
     Array(List[Id[Expr]]),
     Repeat(Id[Expr], u64),
+    /// `base[lo..hi]`, `..=` if inclusive.
+    Slice(Id[Expr], Id[Expr]?, Id[Expr]?, bool),
     Field(Id[Expr], u32),
     Index(Id[Expr], Id[Expr]),
     Struct(u32, List[(u32, Id[Expr])]),

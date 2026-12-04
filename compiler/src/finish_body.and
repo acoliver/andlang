@@ -203,6 +203,11 @@ fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) 
             blocks.push(b)
         },
         .Unary(_, x) | .Field(x, _) | .Repeat(x, _) => kids.push(x),
+        .Slice(b, lo, hi, _) => {
+            kids.push(b)
+            push_some(lo, mut kids)
+            push_some(hi, mut kids)
+        },
         .Struct(_, fs) | .Variant(_, _, fs) => {
             for (_, x) in fs {
                 kids.push(x)
@@ -227,5 +232,11 @@ fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) 
             }
         },
         _ => {},
+    }
+}
+
+fn push_some(e: Id[Expr]?, mut kids: List[Id[Expr]]) {
+    if e is Some(x) {
+        kids.push(x)
     }
 }

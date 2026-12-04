@@ -190,6 +190,11 @@ impl Globals {
             .Local(k) => k == l,
             .Int(_) | .Float(_) | .FloatLit(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit | .Static(_) => false,
             .Unary(_, y) | .Field(y, _) | .Repeat(y, _) => self.mentions_local(y, l),
+            .Slice(b, lo, hi, _) => {
+                const in_lo = if lo is Some(y) { self.mentions_local(y, l) } else { false }
+                const in_hi = if hi is Some(y) { self.mentions_local(y, l) } else { false }
+                self.mentions_local(b, l) || in_lo || in_hi
+            },
             .Tuple(es) | .Array(es) => {
                 var found = false
                 for y in es {
