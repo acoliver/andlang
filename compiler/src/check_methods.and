@@ -11,11 +11,11 @@ import self.check_user_calls.{Recv}
 
 /// A built-in method: its intrinsic, how it takes the receiver, its other
 /// parameters (borrowed) and its result.
-struct MethodSig {
-    name: ref(static) str
-    mutates: bool
-    params: List[Ty]
-    ret: Ty
+pub struct MethodSig {
+    pub name: ref(static) str
+    pub mutates: bool
+    pub params: List[Ty]
+    pub ret: Ty
 }
 
 /// One parameter, or none.
@@ -68,7 +68,7 @@ impl Globals {
         const rt = self.resolve(t)
         const m = name.name.as_str()
         self.str_method_instances(src, rt, m)
-        if rt is .Ptr(_) && self.ptr_sig(m, rt) is Some(sig) {
+        if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt) is Some(sig) {
             return self.intrinsic_method(src, base, p, b.span, sig, args, span)
         }
         if (rt is .String || rt is .Str) && m == "as_ptr" {
@@ -114,7 +114,11 @@ impl Globals {
             out0.push(CallArg.Borrow(v))
             return self.finish_intrinsic(src, self.as_ptr_sig(), None, take out0, args, span)
         }
-        if rt is .Ptr(_) && self.ptr_sig(m, rt) is Some(sig) {
+        if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt) is Some(sig) {
+            if sig.mutates {
+                self.unported("E0503 for a temporary receiver")
+                return self.error_expr(span)
+            }
             var out = List[CallArg].new()
             out.push(CallArg.Borrow(v))
             return self.finish_intrinsic(src, sig, None, take out, args, span)
@@ -212,9 +216,15 @@ impl Globals {
             .Static(_) => return self.error_expr(span),
         }
         if m.mutates {
-            const (mp, _) = match self.local_place(src, base) {
+            var (mp, mt) = match self.local_place(src, base) {
                 Some(r) => r,
                 None => return self.error_expr(span),
+            }
+            const vt = self.deref_place(mut mp, mt)
+            // Modifying the elements of a slice view needs a mutable view.
+            if self.resolve(vt) is .Slice(_) && !(mp.path.is_empty() && self.body.locals[l as usize].kind is .Param(.Mut)) {
+                self.unported("E0503 for a slice view")
+                return self.error_expr(span)
             }
             out.push(CallArg.Mut(mp, rspan))
         } else {
@@ -251,6 +261,9 @@ impl Globals {
             }
             all.push(CallArg.Borrow(cv))
         }
+        if !self.slice_elem_ok(src, m) {
+            return self.error_expr(span)
+        }
         self.add_expr(ExprKind.Intrinsic(m.name, all), m.ret, span)
     }
 
@@ -261,7 +274,7 @@ impl Globals {
     }
 
     /// The methods of raw pointers (stage0's `ptr_sig`).
-    fn ptr_sig(mut self, m: str, rt: Ty) -> MethodSig? {
+    pub fn ptr_sig(mut self, m: str, rt: Ty) -> MethodSig? {
         var params = List[Ty].new()
         const name = match m {
             "is_null" => return Some(MethodSig { name: "PtrIsNull", mutates: false, params, ret: Ty.Bool }),

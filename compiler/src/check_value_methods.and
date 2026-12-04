@@ -1,0 +1,174 @@
+// The built-in methods of characters, numbers, arrays and slices, and
+// `Formatter.write_str` (stage0/src/check/builtins.rs `value_sig`,
+// `char_sig`, `int_sig`, `literal_sig`, `float_sig`, `slice_sig`,
+// `slice_elem_ok`). Looking a method up has the same side effects as in
+// stage0 (the `Option` instances it makes), since later ids depend on
+// them.
+
+import self.types.{Ty, IntTy, FloatTy}
+import self.globals.{Globals, Sources, Generic}
+import self.body.{Class}
+import self.value.{signed}
+import self.check_methods.{MethodSig}
+
+fn none_() -> List[Ty] { List.new() }
+
+fn one_(t: Ty) -> List[Ty] {
+    var out = List[Ty].new()
+    out.push(t)
+    out
+}
+
+fn two_(a: Ty, b: Ty) -> List[Ty] {
+    var out = one_(a)
+    out.push(b)
+    out
+}
+
+impl Globals {
+    /// The built-in method `m` of a value of type `rt` (resolved), or None.
+    pub fn value_sig(mut self, src: Sources, m: str, rt: Ty) -> MethodSig? {
+        match rt {
+            .Ptr(_) => self.ptr_sig(m, rt),
+            .Formatter if m == "write_str" => {
+                const fe = if self.lang_struct("fmt_error") is Some(s) { Ty.Struct(s) } else { Ty.Error }
+                const r = self.instance(src, Generic.Result, two_(Ty.Unit, fe))
+                Some(MethodSig { name: "FormatterWriteStr", mutates: true, params: one_(Ty.Str), ret: r })
+            },
+            .Char => self.char_sig(src, m),
+            .Int(_) => self.int_sig(src, m, rt),
+            .Infer(_) => self.literal_sig(src, m, rt),
+            .Float(_) => float_sig(m, rt),
+            .Array(_) | .Slice(_) => self.slice_sig(m, rt),
+            _ => None,
+        }
+    }
+
+    fn char_sig(mut self, src: Sources, m: str) -> MethodSig? {
+        const b = Ty.Bool
+        match m {
+            "is_alphabetic" => Some(MethodSig { name: "IsAlphabetic", mutates: false, params: none_(), ret: b }),
+            "is_numeric" => Some(MethodSig { name: "IsNumeric", mutates: false, params: none_(), ret: b }),
+            "is_alphanumeric" => Some(MethodSig { name: "IsAlphanumeric", mutates: false, params: none_(), ret: b }),
+            "is_whitespace" => Some(MethodSig { name: "IsWhitespace", mutates: false, params: none_(), ret: b }),
+            "is_ascii" => Some(MethodSig { name: "IsAscii", mutates: false, params: none_(), ret: b }),
+            "is_ascii_digit" => Some(MethodSig { name: "IsAsciiDigit", mutates: false, params: none_(), ret: b }),
+            "is_ascii_alphabetic" => Some(MethodSig { name: "IsAsciiAlphabetic", mutates: false, params: none_(), ret: b }),
+            "to_digit" => {
+                const u = Ty.Int(IntTy.U32)
+                const opt = self.instance(src, Generic.Option, one_(u))
+                Some(MethodSig { name: "ToDigit", mutates: false, params: one_(u), ret: opt })
+            },
+            "to_ascii_lowercase" => Some(MethodSig { name: "ToAsciiLowercase", mutates: false, params: none_(), ret: Ty.Char }),
+            "to_ascii_uppercase" => Some(MethodSig { name: "ToAsciiUppercase", mutates: false, params: none_(), ret: Ty.Char }),
+            "len_utf8" => Some(MethodSig { name: "LenUtf8", mutates: false, params: none_(), ret: Ty.Int(IntTy.Usize) }),
+            _ => None,
+        }
+    }
+
+    /// The methods of an integer type (the `Option` of the type is made
+    /// first, whatever the method).
+    fn int_sig(mut self, src: Sources, m: str, rt: Ty) -> MethodSig? {
+        const it = match rt {
+            .Int(x) => x,
+            _ => return None,
+        }
+        const opt = self.instance(src, Generic.Option, one_(rt))
+        const u = Ty.Int(IntTy.U32)
+        match m {
+            "abs" if signed(it) => Some(MethodSig { name: "IntAbs", mutates: false, params: none_(), ret: rt }),
+            "pow" => Some(MethodSig { name: "IntPow", mutates: false, params: one_(u), ret: rt }),
+            "min" => Some(MethodSig { name: "IntMin", mutates: false, params: one_(rt), ret: rt }),
+            "max" => Some(MethodSig { name: "IntMax", mutates: false, params: one_(rt), ret: rt }),
+            "wrapping_add" => Some(MethodSig { name: "WrappingAdd", mutates: false, params: one_(rt), ret: rt }),
+            "wrapping_sub" => Some(MethodSig { name: "WrappingSub", mutates: false, params: one_(rt), ret: rt }),
+            "wrapping_mul" => Some(MethodSig { name: "WrappingMul", mutates: false, params: one_(rt), ret: rt }),
+            "wrapping_neg" => Some(MethodSig { name: "WrappingNeg", mutates: false, params: none_(), ret: rt }),
+            "wrapping_shl" => Some(MethodSig { name: "WrappingShl", mutates: false, params: one_(u), ret: rt }),
+            "wrapping_shr" => Some(MethodSig { name: "WrappingShr", mutates: false, params: one_(u), ret: rt }),
+            "checked_add" => Some(MethodSig { name: "CheckedAdd", mutates: false, params: one_(rt), ret: opt }),
+            "checked_sub" => Some(MethodSig { name: "CheckedSub", mutates: false, params: one_(rt), ret: opt }),
+            "checked_mul" => Some(MethodSig { name: "CheckedMul", mutates: false, params: one_(rt), ret: opt }),
+            "checked_div" => Some(MethodSig { name: "CheckedDiv", mutates: false, params: one_(rt), ret: opt }),
+            "checked_rem" => Some(MethodSig { name: "CheckedRem", mutates: false, params: one_(rt), ret: opt }),
+            "checked_neg" => Some(MethodSig { name: "CheckedNeg", mutates: false, params: none_(), ret: opt }),
+            "checked_shl" => Some(MethodSig { name: "CheckedShl", mutates: false, params: one_(u), ret: opt }),
+            "saturating_add" => Some(MethodSig { name: "SaturatingAdd", mutates: false, params: one_(rt), ret: rt }),
+            "saturating_sub" => Some(MethodSig { name: "SaturatingSub", mutates: false, params: one_(rt), ret: rt }),
+            "saturating_mul" => Some(MethodSig { name: "SaturatingMul", mutates: false, params: one_(rt), ret: rt }),
+            "count_ones" => Some(MethodSig { name: "CountOnes", mutates: false, params: none_(), ret: u }),
+            "leading_zeros" => Some(MethodSig { name: "LeadingZeros", mutates: false, params: none_(), ret: u }),
+            "trailing_zeros" => Some(MethodSig { name: "TrailingZeros", mutates: false, params: none_(), ret: u }),
+            "to_string" => Some(MethodSig { name: "IntToString", mutates: false, params: none_(), ret: Ty.String }),
+            _ => None,
+        }
+    }
+
+    /// Methods on an unsuffixed literal: its type becomes `i64` or `f64`.
+    fn literal_sig(mut self, src: Sources, m: str, rt: Ty) -> MethodSig? {
+        const class = self.class_of(rt)
+        if class is Some(.Int) {
+            const named = m == "abs" || m == "pow" || m == "min" || m == "max" || m == "count_ones" || m == "leading_zeros" || m == "trailing_zeros" || m == "to_string"
+            if !named && !m.starts_with("wrapping_") && !m.starts_with("checked_") && !m.starts_with("saturating_") {
+                return None
+            }
+            const i = Ty.Int(IntTy.I64)
+            const _ = self.unify(rt, i)
+            return self.int_sig(src, m, i)
+        }
+        if class is Some(.Float) && (m == "powi" || m == "powf" || m == "to_string") {
+            const f = Ty.Float(FloatTy.F64)
+            const _ = self.unify(rt, f)
+            return float_sig(m, f)
+        }
+        None
+    }
+
+    fn slice_sig(mut self, m: str, rt: Ty) -> MethodSig? {
+        const et = match rt {
+            .Array(a) => self.tables.arrays[a as usize].0,
+            .Slice(s) => self.tables.slices[s as usize],
+            _ => return None,
+        }
+        const usize = Ty.Int(IntTy.Usize)
+        match m {
+            "len" => Some(MethodSig { name: "SliceLen", mutates: false, params: none_(), ret: usize }),
+            "is_empty" => Some(MethodSig { name: "SliceIsEmpty", mutates: false, params: none_(), ret: Ty.Bool }),
+            "contains" => Some(MethodSig { name: "SliceContains", mutates: false, params: one_(et), ret: Ty.Bool }),
+            "swap" => Some(MethodSig { name: "SliceSwap", mutates: true, params: two_(usize, usize), ret: Ty.Unit }),
+            "reverse" => Some(MethodSig { name: "SliceReverse", mutates: true, params: none_(), ret: Ty.Unit }),
+            "fill" => Some(MethodSig { name: "SliceFill", mutates: true, params: one_(et), ret: Ty.Unit }),
+            "as_ptr" => Some(MethodSig { name: "AsPtr", mutates: false, params: none_(), ret: self.tables.pointer(et, false) }),
+            "as_mut_ptr" => Some(MethodSig { name: "AsPtr", mutates: true, params: none_(), ret: self.tables.pointer(et, true) }),
+            _ => None,
+        }
+    }
+
+    /// `fill` needs a copy element type (E0501) and `contains` one with
+    /// `==` (E0405); neither error is ported.
+    pub fn slice_elem_ok(mut self, src: Sources, m: MethodSig) -> bool {
+        const fill = m.name == "SliceFill"
+        if !fill && m.name != "SliceContains" {
+            return true
+        }
+        const et = self.resolve(m.params[0])
+        if fill && !self.is_copy(src, et) {
+            self.unported("E0501 for `fill`")
+            return false
+        }
+        if !fill && !(et is .Int(_) || et is .Float(_) || et is .Bool || et is .Char || et is .Str || et is .Infer(_) || et is .Error) {
+            self.unported("E0405 for `contains`")
+            return false
+        }
+        true
+    }
+}
+
+fn float_sig(m: str, rt: Ty) -> MethodSig? {
+    match m {
+        "powi" => Some(MethodSig { name: "Powi", mutates: false, params: one_(Ty.Int(IntTy.I32)), ret: rt }),
+        "powf" => Some(MethodSig { name: "Powf", mutates: false, params: one_(rt), ret: rt }),
+        "to_string" => Some(MethodSig { name: "FloatToString", mutates: false, params: none_(), ret: Ty.String }),
+        _ => None,
+    }
+}

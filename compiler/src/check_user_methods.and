@@ -58,16 +58,9 @@ impl Globals {
     /// not ported yet (its `std_method`, before user and trait methods).
     pub fn builtin_method_unported(self, rt: Ty, m: str) -> bool {
         match rt {
-            .Int(_) => is_int_methods(m),
-            .Infer(_) => is_int_methods(m) || m.starts_with("wrapping_") || m.starts_with("checked_") || m.starts_with("saturating_") || m == "powi" || m == "powf",
-            .Float(_) => m == "powi" || m == "powf" || m == "to_string",
-            .Char => is_char_methods(m),
-            .Array(_) | .Slice(_) => is_slice_methods(m),
-            .Formatter => m == "write_str",
             .Boxed(_) => m == "get" || m == "get_mut",
             .String => m == "pop" || is_str_methods(m),
             .Str => is_str_methods(m),
-            .Ptr(_) => true,
             _ => false,
         }
     }
@@ -284,27 +277,6 @@ fn contains_id(xs: [u32], x: u32) -> bool {
 fn same_mode(a: ParamMode, b: ParamMode) -> bool {
     match (a, b) {
         (.Borrow, .Borrow) | (.Mut, .Mut) | (.Take, .Take) => true,
-        _ => false,
-    }
-}
-
-fn is_int_methods(m: str) -> bool {
-    match m {
-        "abs" | "pow" | "min" | "max" | "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "wrapping_neg" | "wrapping_shl" | "wrapping_shr" | "checked_add" | "checked_sub" | "checked_mul" | "checked_div" | "checked_rem" | "checked_neg" | "checked_shl" | "saturating_add" | "saturating_sub" | "saturating_mul" | "count_ones" | "leading_zeros" | "trailing_zeros" | "to_string" => true,
-        _ => false,
-    }
-}
-
-fn is_char_methods(m: str) -> bool {
-    match m {
-        "is_alphabetic" | "is_numeric" | "is_alphanumeric" | "is_whitespace" | "is_ascii" | "is_ascii_digit" | "is_ascii_alphabetic" | "to_digit" | "to_ascii_lowercase" | "to_ascii_uppercase" | "len_utf8" => true,
-        _ => false,
-    }
-}
-
-fn is_slice_methods(m: str) -> bool {
-    match m {
-        "len" | "is_empty" | "contains" | "swap" | "reverse" | "fill" | "as_ptr" | "as_mut_ptr" => true,
         _ => false,
     }
 }
