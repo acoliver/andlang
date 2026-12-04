@@ -550,6 +550,12 @@ section of the rule it enforces; a unit test checks that every code in
 1,367 fixtures without the C compiler, in parallel, and requires under 10
 seconds: 1.3 s on a 12-core M2 Max.
 
+The LLM criterion is open. The repair pilot runs end to end on a local
+model ([`../evals/results/repair-pilot-llama31-8b.md`](../evals/results/repair-pilot-llama31-8b.md)),
+but that is a tooling smoke test: the baseline needs the MultiPL-E
+translator, the Rust arm, and runs of two frontier models and one
+open-weight model, none of which exist yet.
+
 Diagnostics carry secondary spans (`related` in JSON, `note:` lines) for
 moves, unassigned locals, duplicate items and borrow conflicts, and the one
 fix the core spec defines (E0108, `let`), which `andlang check --fix`
