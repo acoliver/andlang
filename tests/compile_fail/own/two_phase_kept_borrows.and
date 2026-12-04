@@ -1,0 +1,29 @@
+// spec: own.excl, own.ref.return
+// since: v0.09
+// expect-error: E0601 at 26:5
+// expect-error: E0601 at 28:5
+// no-other-diagnostics
+// Two-phase borrows: a scoped result passed with a `mut self` receiver
+// keeps only the borrows it can carry. A method's result borrows from its
+// receiver alone, and a consumed argument passes along what it holds.
+scoped struct View { s: str }
+
+struct Buf { items: List[String] }
+
+impl Buf {
+    fn first(self, other: str) -> str { const _ = other; self.items[0].as_str() }
+    fn add(mut self, v: str) { self.items.push(v.to_string()) }
+    fn add_view(mut self, v: View) { self.items.push(v.s.to_string()) }
+}
+
+fn wrap(take v: View) -> View { v }
+
+fn main() {
+    var b = Buf { items: List.new() }
+    b.items.push("x".to_string())
+    var c = Buf { items: List.new() }
+    c.items.push("y".to_string())
+    b.add(b.first("z"))
+    b.add(c.first(b.items[0].as_str()))
+    b.add_view(wrap(View { s: b.items[0].as_str() }))
+}

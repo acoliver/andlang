@@ -302,11 +302,11 @@ impl Globals {
             _ => return self.direct_view_overlaps(src, v, place),
         }
         if other {
+            // A result that is not scoped holds no borrow.
             if !self.is_scoped_in(src, t) {
                 return self.direct_view_overlaps(src, v, place)
             }
-            self.unported("two-phase borrows kept by a call or branch")
-            return true
+            return self.kept_borrow_overlaps(src, v, place)
         }
         var a = addr
         match take a {
@@ -319,6 +319,113 @@ impl Globals {
             }
         }
         false
+    }
+
+    /// A scoped call result or branch value: what it may borrow (stage0's
+    /// `call_result_overlaps` and `branch_borrow_overlaps`).
+    fn kept_borrow_overlaps(mut self, src: Sources, v: Id[Expr], place: Place) -> bool {
+        var args = List[ArgRef].new()
+        var values = List[Id[Expr]].new()
+        var loop_id: u32? = None
+        var first_only = false
+        ref x = self.body.exprs.get(v)
+        match x.kind {
+            .Call(target, a) | .GenericCall(target, _, a) => {
+                first_only = self.has_self(target) || self.is_expect_fn(target)
+                arg_refs(a[..], mut args)
+            },
+            .CallValue(_, a) => arg_refs(a[..], mut args),
+            .Block(b) => block_tail(self.body.blocks.get(b).tail, mut values),
+            .If(_, then, else_) => {
+                block_tail(self.body.blocks.get(then).tail, mut values)
+                if else_ is Some(e) {
+                    block_tail(self.body.blocks.get(e).tail, mut values)
+                }
+            },
+            .Match(_, arms, _) => {
+                for a in arms {
+                    values.push(a.body)
+                }
+            },
+            .Loop(id, _) => { loop_id = Some(id) },
+            _ => {},
+        }
+        if loop_id is Some(id) {
+            self.break_values(v, id, mut values)
+        }
+        if first_only && args.len() > 1 {
+            args.truncate(1)
+        }
+        for a in args {
+            const hit = match a {
+                .Value(e, false) => {
+                    var p = self.place_of(e)
+                    match take p {
+                        Some(p) => self.places_overlap(p, place),
+                        None => self.borrow_overlaps(src, e, place),
+                    }
+                },
+                // A consumed argument can pass along borrows it holds.
+                .Value(e, true) => self.borrow_overlaps(src, e, place),
+                .Place(p) => self.places_overlap(p, place),
+            }
+            if hit {
+                return true
+            }
+        }
+        for e in values {
+            if self.borrow_overlaps(src, e, place) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Whether `f` is `Option.expect` or `Result.expect`, whose result
+    /// borrows from the payload only.
+    fn is_expect_fn(self, f: u32) -> bool {
+        (self.lang.get("option.expect") is Some(.Fn(x)) && x == f) || (self.lang.get("result.expect") is Some(.Fn(y)) && y == f)
+    }
+
+    /// The values of the `break`s that leave loop `id`, within `e`.
+    fn break_values(self, e: Id[Expr], id: u32, mut out: List[Id[Expr]]) {
+        var kids = List[Id[Expr]].new()
+        var blocks = List[Id[Block]].new()
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Break(target, Some(value)) && target == id {
+            out.push(value)
+        }
+        children(x.kind, mut kids, mut blocks)
+        for b in blocks {
+            self.block_exprs(b, mut kids)
+        }
+        for k in kids {
+            self.break_values(k, id, mut out)
+        }
+    }
+
+    /// The expressions directly in block `b`, defers included.
+    fn block_exprs(self, b: Id[Block], mut out: List[Id[Expr]]) {
+        var defers = List[Id[Block]].new()
+        ref block = self.body.blocks.get(b)
+        for s in block.stmts {
+            match s {
+                .Let(_, Some(e)) | .Expr(e) => out.push(e),
+                .Let(_, None) => {},
+                .LetRef(_, p) => index_exprs(p, mut out),
+                .Assign(p, e) | .CompoundAssign(p, _, e, _) => {
+                    out.push(e)
+                    index_exprs(p, mut out)
+                },
+                .Defer(d) => defers.push(d),
+            }
+        }
+        if block.tail is Some(t) {
+            out.push(t)
+        }
+        for d in defers {
+            self.block_exprs(d, mut out)
+        }
     }
 
     /// A view (a slice or `as_str`) borrows its base; any other value only
@@ -383,4 +490,28 @@ fn strip_lone_deref(take s: String) -> String {
         k += 1
     }
     if k + 1 == s.len() { s.as_str()[1..s.len() - 1].to_string() } else { s }
+}
+
+/// A call argument as the borrow analysis reads it.
+enum ArgRef {
+    /// A borrowed (false) or consumed (true) value.
+    Value(Id[Expr], bool),
+    /// A `mut` place.
+    Place(Place),
+}
+
+fn arg_refs(args: [CallArg], mut out: List[ArgRef]) {
+    for a in args {
+        match a {
+            .Borrow(e) => out.push(ArgRef.Value(e, false)),
+            .Take(e) => out.push(ArgRef.Value(e, true)),
+            .Mut(p, _) | .MutView(_, p, _) => out.push(ArgRef.Place(copy_place(p))),
+        }
+    }
+}
+
+fn block_tail(tail: Id[Expr]?, mut out: List[Id[Expr]]) {
+    if tail is Some(t) {
+        out.push(t)
+    }
 }
