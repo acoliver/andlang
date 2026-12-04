@@ -244,11 +244,12 @@ impl Globals {
         }
     }
 
-    /// E0306 for a method of another module that is not `pub` is not
-    /// ported: false (recorded) if `f` might be inaccessible.
+    /// Whether method `f` is accessible from the current module (stage0's
+    /// `check_method_access`); E0306 is not ported (false, recorded).
     pub fn method_accessible(mut self, src: Sources, f: u32) -> bool {
         const d = self.fns[f as usize].decl
-        if self.file_view(d.file) == self.view || fn_decl(src, d, self.fns[f as usize].member).vis is .Pub {
+        const vis = fn_decl(src, d, self.fns[f as usize].member).vis
+        if !self.denied(src, self.file_view(d.file), vis) {
             return true
         }
         self.unported("E0306 for a method")

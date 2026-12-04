@@ -8,6 +8,7 @@ import self.globals.{Globals, Sources, Entry, Generic}
 import self.body.{Class, Var}
 import self.const_expr.{cexpr}
 import self.check_assert.{is_assert}
+import self.modules.{Qualified}
 
 fn is_comparison(op: BinOp) -> bool { op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge }
 
@@ -239,6 +240,14 @@ impl Globals {
             if self.std_path_call(src, path[..], args, span) is Some(e) {
                 return e
             }
+        }
+        match self.qualified_function(src, base, m.name.as_str()) {
+            .Fn(f) => return self.user_call(src, f, m.name.as_str(), args, span),
+            .Other => {
+                self.unported("E0305, E0306 or E0200 for a qualified function")
+                return self.error_expr(span)
+            },
+            .NotModule => {},
         }
         // The built-in paths (`String.from`, `char.from_u32`) come
         // before associated functions, as in stage0's `std_path_call`.

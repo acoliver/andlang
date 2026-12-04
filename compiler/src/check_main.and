@@ -56,19 +56,27 @@ fn std_dir() -> String {
     if env.get("ANDLANG_STD_DIR") is Some(d) { d } else { "stage0/std".to_string() }
 }
 
-/// The sources of a single-file program: the file, then the library.
+/// The sources of a single-file program: the file, the standard modules
+/// it imports (by name), then the library.
 fn sources(file: str) -> Result[Sources, String] {
     const (user, text) = load(file)?
-    if !user.imports.is_empty() {
-        return Err("not yet ported: imports".to_string())
-    }
     // The derived impls are generated from the entry file as stage0's
     // driver does, before the library is loaded.
     const derived = generate(user, text.as_str())
+    const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
     var files = List[Ast].new()
     var texts = List[String].new()
+    var labels = List[String].new()
+    labels.push("u0:{stem}")
+    var ids = List[u32].new()
+    ids.push(0)
+    const has_imports = !user.imports.is_empty()
     files.push(user)
     texts.push(text.clone())
+    if has_imports {
+        load_std_modules(mut files, mut texts, mut labels, mut ids)?
+    }
+    const users = files.len() as! u32
     if !derived.is_empty() {
         files.push(parse_text("derived impls", derived.as_str())?)
         texts.push(derived.clone())
@@ -80,8 +88,81 @@ fn sources(file: str) -> Result[Sources, String] {
         files.push(ast)
         texts.push(t)
     }
-    const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
-    Ok(Sources { files, users: 1, std_first, package: stem.clone(), module: stem, texts })
+    Ok(Sources { files, users, std_first, package: stem.clone(), module: stem, texts, labels, source_ids: ids })
+}
+
+/// The standard modules bundled with the compiler (stage0's
+/// `package/bundled.rs`).
+fn is_bundled(name: str) -> bool {
+    match name {
+        "env" | "fs" | "io" | "path" | "process" => true,
+        _ => false,
+    }
+}
+
+/// The standard modules a file imports (stage0's `load_import`).
+fn import_names(ast: Ast) -> Result[List[String], String] {
+    var out = List[String].new()
+    for d in ast.imports {
+        if d.same_package {
+            return Err("not yet ported: imports of the package's own modules".to_string())
+        }
+        if d.path[0].name.as_str() != "std" {
+            return Err("not yet ported: imports of other packages".to_string())
+        }
+        var name = String.new()
+        for k in 1..d.path.len() {
+            if k > 1 {
+                name.push('.')
+            }
+            name.push_str(d.path[k].name.as_str())
+        }
+        if !is_bundled(name.as_str()) {
+            return Err("not yet ported: E0200 for a standard module that is not bundled".to_string())
+        }
+        out.push(name)
+    }
+    Ok(out)
+}
+
+/// The standard modules the loaded files import, and those they import,
+/// appended in name order (stage0 orders modules after the entry by
+/// package, then name). Imports of other packages, or of the entry's own
+/// package, are not ported.
+fn load_std_modules(mut files: List[Ast], mut texts: List[String], mut labels: List[String], mut ids: List[u32]) -> Result[(), String] {
+    var names = List[String].new()
+    var k: usize = 0
+    var loaded = List[(String, Ast, String, u32)].new()
+    while true {
+        const found = if k == 0 { import_names(files[0])? } else { import_names(loaded[k - 1].1)? }
+        for name in found {
+            if !names.contains(name.clone()) {
+                names.push(name.clone())
+                const (ast, t) = load(path.join(std_dir().as_str(), "{name}.and").as_str())?
+                const id = loaded.len() as! u32 + 1
+                loaded.push((name.clone(), ast, t, id))
+            }
+        }
+        k += 1
+        if k > loaded.len() {
+            break
+        }
+    }
+    // Name order.
+    while !loaded.is_empty() {
+        var best: usize = 0
+        for i in 1..loaded.len() {
+            if loaded[i].0.as_str() < loaded[best].0.as_str() {
+                best = i
+            }
+        }
+        const (name, ast, t, id) = loaded.remove(best)
+        files.push(ast)
+        texts.push(t)
+        labels.push("std:{name}")
+        ids.push(id)
+    }
+    Ok(())
 }
 
 /// The checker's passes up to the resolved type tables, in stage0's order.

@@ -35,6 +35,18 @@ pub struct Sources {
     pub module: String
     /// The text of each of `files`.
     pub texts: List[String]
+    /// The label of each user view's module, as the dumps print it
+    /// (`u0:main`, `std:io`).
+    pub labels: List[String]
+    /// The source number of each user view's file, as stage0 numbers
+    /// them (in the order the modules were found); the other files follow
+    /// in order.
+    pub source_ids: List[u32]
+}
+
+/// The source number stage0 gives file `f`.
+pub fn source_id(src: Sources, f: u32) -> u32 {
+    if (f as usize) < src.source_ids.len() { src.source_ids[f as usize] } else { f }
 }
 
 pub fn item_of(src: Sources, d: DeclRef) -> ref AstItem {

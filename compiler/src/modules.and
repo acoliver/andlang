@@ -1,0 +1,182 @@
+// Imports between the modules of a compilation (stage0/src/resolve.rs and
+// check/modules.rs): a module import binds a module name, a selective
+// import binds the declarations it names. Only the standard modules
+// bundled with the compiler are loaded so far; the resolver's errors
+// (E0303, E0305, E0306) and the importable kinds (E0200) are not ported.
+
+import self.ast.{Item as AstItem, Expr as AstExpr, Span, Visibility}
+import self.globals.{Globals, Sources, Entry, declared_name}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// Binds every user module's imports, once all their declarations are
+    /// collected (stage0's `bind_imports`).
+    pub fn bind_imports(mut self, src: Sources) {
+        for v in 0..src.users {
+            self.set_view(v as usize)
+            for d in src.files[v as usize].imports {
+                const target = match self.module_view(src, d.path[d.path.len() - 1].name.as_str(), d.path.len()) {
+                    Some(t) => t,
+                    None => {
+                        self.error("X0001", v, d.span, "this import".to_string())
+                        return
+                    },
+                }
+                match d.kind {
+                    .Module(alias) => {
+                        const local = if alias is Some(a) { a.name.clone() } else { d.path[d.path.len() - 1].name.clone() }
+                        self.bind_import_name(v, d.span, local, Entry.Module(target as! u32))
+                    },
+                    .Selective(items) => {
+                        for it in items {
+                            const local = if it.alias is Some(a) { a.name.clone() } else { it.name.name.clone() }
+                            match self.member(src, v, target, it.name.name.as_str(), it.span) {
+                                Some(e) => self.bind_import_name(v, it.span, local, e),
+                                None => return,
+                            }
+                        }
+                    },
+                }
+            }
+        }
+        self.set_view(0)
+    }
+
+    /// The view of the loaded module `std.name` (the loader names them by
+    /// their label).
+    fn module_view(self, src: Sources, name: str, segments: usize) -> usize? {
+        if segments != 2 {
+            return None
+        }
+        const label = "std:{name}"
+        for v in 0..src.labels.len() {
+            if src.labels[v].as_str() == label.as_str() {
+                return Some(v)
+            }
+        }
+        None
+    }
+
+    /// An imported name in the current view; E0303 for one already bound
+    /// is not ported.
+    fn bind_import_name(mut self, file: u32, span: Span, take local: String, e: Entry) {
+        if self.lookup(local.as_str()) is Some(_) {
+            self.error("X0001", file, span, "E0303 for a conflicting import".to_string())
+            return
+        }
+        self.declare(local, e)
+    }
+
+    /// The declaration `name` of module `target`, imported into module
+    /// `from`: an Andlang function, constant, struct, enum or alias that
+    /// the importing module may see (stage0's `member` and `importable`).
+    fn member(mut self, src: Sources, from: u32, target: usize, name: str, span: Span) -> Entry? {
+        var found: bool = false
+        var ok: bool = false
+        for item in src.files[target].items {
+            if !found && declared_name(item) is Some((n, _)) && n.as_str() == name {
+                found = true
+                const denied = match item.vis {
+                    .Private => target != from as usize,
+                    .Pkg => !same_package(src, from, target),
+                    .Pub => false,
+                }
+                ok = importable(item) && !denied
+            }
+        }
+        if !found || !ok {
+            self.error("X0001", from, span, "E0305, E0306 or E0200 for an imported name".to_string())
+            return None
+        }
+        const prev = self.view
+        self.set_view(target)
+        const e = self.lookup(name)
+        self.set_view(prev)
+        e
+    }
+}
+
+impl Globals {
+    /// Whether a declaration of view `owner` with visibility `vis` is
+    /// hidden from the current view (stage0's `denial` and
+    /// `visibility_denial`): a private one outside its module, a `pkg`
+    /// one outside its package.
+    pub fn denied(self, src: Sources, owner: usize, vis: Visibility) -> bool {
+        if owner == self.view {
+            return false
+        }
+        match vis {
+            .Private => true,
+            .Pkg => self.view_is_std(src, owner) != self.view_is_std(src, self.view),
+            .Pub => false,
+        }
+    }
+
+    fn view_is_std(self, src: Sources, v: usize) -> bool {
+        v == self.std_view || src.labels[v].as_str().starts_with("std:")
+    }
+}
+
+/// Whether two user views belong to one package (the standard modules
+/// to `std`, the entry to the user's).
+fn same_package(src: Sources, a: u32, b: usize) -> bool {
+    src.labels[a as usize].as_str().starts_with("std:") == src.labels[b].as_str().starts_with("std:")
+}
+
+fn importable(item: AstItem) -> bool {
+    match item.kind {
+        .Fn(f) => !f.extern_c,
+        .Struct(_) | .Enum(_) | .Const(_) | .Alias(_) => true,
+        _ => false,
+    }
+}
+
+/// What `m.f` names when `m` may be a module (stage0's
+/// `qualified_function`).
+pub enum Qualified {
+    /// `m` is not an unshadowed module name.
+    NotModule,
+    Fn(u32),
+    /// A member that is not an accessible Andlang function (E0305,
+    /// E0306, E0200): not ported.
+    Other,
+}
+
+impl Globals {
+    pub fn qualified_function(mut self, src: Sources, base: Id[AstExpr], name: str) -> Qualified {
+        ref b = cexpr(src, self.body.file, base)
+        const n = match b.kind {
+            .Name(id) => id.name.clone(),
+            _ => return Qualified.NotModule,
+        }
+        if self.lookup_local(n.as_str()) is Some(_) || self.env_lookup(n.as_str()) is Some(_) {
+            return Qualified.NotModule
+        }
+        const target = match self.lookup(n.as_str()) {
+            Some(.Module(t)) => t as usize,
+            _ => return Qualified.NotModule,
+        }
+        const from = self.view as! u32
+        for item in src.files[target].items {
+            if declared_name(item) is Some((x, _)) && x.as_str() == name {
+                const denied = match item.vis {
+                    .Private => target != from as usize,
+                    .Pkg => !same_package(src, from, target),
+                    .Pub => false,
+                }
+                if denied || !(item.kind is .Fn(_)) || !importable(item) {
+                    return Qualified.Other
+                }
+                const prev = self.view
+                self.set_view(target)
+                const e = self.lookup(name)
+                self.set_view(prev)
+                return match e {
+                    Some(.Fn(f)) => Qualified.Fn(f),
+                    _ => Qualified.Other,
+                }
+            }
+        }
+        Qualified.Other
+    }
+}

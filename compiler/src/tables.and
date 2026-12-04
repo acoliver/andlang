@@ -46,7 +46,7 @@ impl Globals {
 
     /// `u0:main` for a user module, `std:std` for the library.
     pub fn module_label(self, src: Sources, file: u32) -> String {
-        if self.is_std(file) { "std:std".to_string() } else { "u{self.file_view(file)}:{src.module}" }
+        if self.is_std(file) { "std:std".to_string() } else { src.labels[self.file_view(file)].clone() }
     }
 
     pub fn dump_types(self, src: Sources) -> String {

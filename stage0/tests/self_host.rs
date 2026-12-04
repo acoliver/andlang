@@ -218,7 +218,7 @@ fn types_match_stage0() {
 
 /// The declarations (`andlang decls`: the type tables after impls and
 /// signatures, then every function as declared) are identical to stage0's.
-/// Not yet ported: imports.
+/// Not yet ported: imports other than of the bundled standard modules.
 #[test]
 fn decls_match_stage0() {
     compare_phase("decls", stage0::ir::Depth::Declarations, 1);
@@ -274,7 +274,7 @@ fn compare_bodies(path: &Path) -> Option<Result<usize, String>> {
 /// ported (the floor is raised with it).
 #[test]
 fn ir_functions_match_stage0() {
-    const AT_LEAST: usize = 443796;
+    const AT_LEAST: usize = 444992;
     let _ = compiler();
     let programs = programs();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());

@@ -22,6 +22,9 @@ impl Globals {
         for f in src.users..src.std_first {
             self.collect_file(src, f)
         }
+        // Every module's declarations are collected before imports bind
+        // them, so modules may import each other.
+        self.bind_imports(src)
         self.set_view(self.std_view)
         for f in src.std_first..(src.files.len() as! u32) {
             self.collect_file(src, f)

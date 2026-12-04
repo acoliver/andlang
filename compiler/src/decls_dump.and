@@ -4,7 +4,7 @@
 
 import self.ast.{ParamMode, InlineHint}
 import self.types.{Ty}
-import self.globals.{Globals, Sources, DeclRef, fn_decl, item_of}
+import self.globals.{Globals, Sources, DeclRef, fn_decl, item_of, source_id}
 import self.value.{show_value}
 
 impl Globals {
@@ -51,7 +51,7 @@ impl Globals {
         ref info = self.fns[i]
         const f = fn_decl(src, info.decl, info.member)
         const module = self.module_label(src, info.decl.file)
-        "  fn {i} {f.name.name} template {module} src={info.decl.file} params=[] ret=() loops=0 export=- inline=-\n    block : ()\n"
+        "  fn {i} {f.name.name} template {module} src={source_id(src, info.decl.file)} params=[] ret=() loops=0 export=- inline=-\n    block : ()\n"
     }
 
     fn dump_fn(self, src: Sources, i: usize, mut out: String) {
@@ -74,7 +74,7 @@ impl Globals {
         ref info = self.fns[i]
         const f = fn_decl(src, info.decl, info.member)
         const module = self.module_label(src, info.decl.file)
-        const file = info.decl.file
+        const file = source_id(src, info.decl.file)
         ref sig = self.sigs[i]
         var params = String.new()
         for k in 0..sig.params.len() {
