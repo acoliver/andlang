@@ -7,7 +7,7 @@
 
 import self.ast.{Expr as AstExpr, Pat as AstPat, FieldPat, MatchArm, Ident, Span, StructKind}
 import self.types.{Ty, IntTy}
-import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind}
+import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind, Stmt}
 import self.globals.{Globals, Sources, Entry, struct_decl}
 import self.body.{Class}
 import self.value.{Wide, small, int_max}
@@ -30,12 +30,10 @@ fn copy_binds(bs: [Bind]) -> List[Bind] {
 
 impl Globals {
     pub fn match_expr(mut self, src: Sources, scrut: Id[AstExpr], arms: [MatchArm], hint: Ty?, span: Span) -> Id[Expr] {
-        const s = self.expr(src, scrut)
+        const s0 = self.expr(src, scrut)
+        var held: Stmt? = None
+        const s = self.match_through_ref(s0, cexpr(src, self.body.file, scrut).span, mut held)
         const st = self.ty_of(s)
-        if self.resolve(st) is .Ref(_) {
-            self.unported("matching through a borrow")
-            return self.error_expr(span)
-        }
         var out = List[Arm].new()
         var ty: Ty? = None
         for arm in arms {
@@ -64,7 +62,8 @@ impl Globals {
             }
         }
         const t = if ty is Some(t) { t } else { Ty.Never }
-        self.add_expr(ExprKind.Match(s, out, false), t, span)
+        const m = self.add_expr(ExprKind.Match(s, out, false), t, span)
+        self.after_held(take held, m)
     }
 
     /// Pattern `p` against a value of type `t`, declaring its bindings in

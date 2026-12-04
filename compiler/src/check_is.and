@@ -38,9 +38,18 @@ impl Globals {
 
     /// `expr is pattern`.
     pub fn is_expr(mut self, src: Sources, e: Id[AstExpr], p: Id[AstPat], in_cond: bool, span: Span) -> Id[Expr] {
-        const v = self.expr(src, e)
+        const v0 = self.expr(src, e)
+        // In a condition the bindings outlive the `is`, so a borrowed
+        // temporary cannot be held in a block around it.
+        const espan = cexpr(src, self.body.file, e).span
+        var held: Stmt? = None
+        const v = if in_cond && !self.is_local_expr(v0) {
+            v0
+        } else {
+            self.match_through_ref(v0, espan, mut held)
+        }
         if self.resolve(self.ty_of(v)) is .Ref(_) {
-            self.unported("`is` on a borrow")
+            self.unported("`is` on a borrowed temporary in a condition")
             return self.error_expr(span)
         }
         if !in_cond {
@@ -52,8 +61,54 @@ impl Globals {
             self.pop_cond_scope()
         }
         match take pat {
-            Some(pt) => self.add_expr(ExprKind.Is(v, pt, false), Ty.Bool, span),
+            Some(pt) => {
+                const is_ = self.add_expr(ExprKind.Is(v, pt, false), Ty.Bool, span)
+                self.after_held(take held, is_)
+            },
             None => self.error_expr(span),
+        }
+    }
+
+    /// A borrowed scrutinee is matched as the value it borrows; a borrow
+    /// that is not in a local is held in a hidden one first, into `held`
+    /// (stage0's `match_through_ref`).
+    pub fn match_through_ref(mut self, v0: Id[Expr], span: Span, mut held: Stmt?) -> Id[Expr] {
+        if !(self.resolve(self.ty_of(v0)) is .Ref(_)) {
+            return v0
+        }
+        var v = v0
+        if !self.is_local_expr(v0) {
+            const ty = self.ty_of(v0)
+            const vspan = self.body.exprs.get(v0).span
+            const tmp = self.declare_hidden("(recv)", span, ty, LocalKind.Const)
+            self.body.locals[tmp as usize].hidden = true
+            held = Some(Stmt.Let(tmp, Some(v0)))
+            v = self.add_expr(ExprKind.Local(tmp), ty, vspan)
+        }
+        while self.resolve(self.ty_of(v)) is .Ref(_) {
+            v = self.deref_value(v)
+        }
+        v
+    }
+
+    fn is_local_expr(self, e: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(e)
+        x.kind is .Local(_)
+    }
+
+    /// `{ const (recv) = held; e }`, or `e` (stage0's `after_held`).
+    pub fn after_held(mut self, take held: Stmt?, e: Id[Expr]) -> Id[Expr] {
+        var h = held
+        match take h {
+            Some(stmt) => {
+                const ty = self.ty_of(e)
+                const span = self.body.exprs.get(e).span
+                var stmts = List[Stmt].new()
+                stmts.push(stmt)
+                const blk = self.add_block(Block { stmts, tail: Some(e), ty })
+                self.add_expr(ExprKind.Block(blk), ty, span)
+            },
+            None => e,
         }
     }
 
