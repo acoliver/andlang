@@ -1,0 +1,161 @@
+// The packages of a program (stage0/src/package/deps.rs and the
+// numbering in package/graph.rs): the root package's manifest and those
+// of its local path dependencies, found depth-first in manifest order;
+// each package is numbered by reverse postorder, the root first. Only
+// `[package] name` and `alias = { path = "dir" }` dependencies are read;
+// other manifest entries, dependency cycles and the manifest errors are
+// not ported.
+
+import std.fs
+import std.path
+
+/// A package: its directory, its name and its direct dependencies (alias
+/// and package number).
+pub struct Package {
+    pub dir: String
+    pub name: String
+    pub deps: List[(String, u32)]
+}
+
+/// A manifest: the package's name and its dependencies (alias and
+/// directory, relative to the package).
+struct Manifest {
+    name: String
+    deps: List[(String, String)]
+}
+
+/// The text between the first pair of double quotes in `s`.
+fn quoted_value(s: str) -> str? {
+    const q = "\""
+    const a = s.find(q)?
+    const rest = s[a + 1..s.len()]
+    const b = rest.find(q)?
+    Some(rest[0..b])
+}
+
+/// `alias = { path = "dir" }`.
+fn dependency(l: str) -> (String, String)? {
+    const eq = l.find("=")?
+    const alias = l[0..eq].trim()
+    const rest = l[eq + 1..l.len()].trim()
+    if !rest.starts_with("{{") || !rest.ends_with("}}") {
+        return None
+    }
+    const inner = rest[1..rest.len() - 1].trim()
+    if !inner.starts_with("path") {
+        return None
+    }
+    const dir = quoted_value(inner)?
+    Some((alias.to_string(), dir.to_string()))
+}
+
+fn manifest(dir: str) -> Result[Manifest, String] {
+    const file = path.join(dir, "andlang.toml")
+    const text = match fs.read_to_string(file.as_str()) {
+        Ok(t) => t,
+        Err(e) => return Err("error[E0003]: {file}: {e}"),
+    }
+    var section = String.new()
+    var m = Manifest { name: String.new(), deps: List.new() }
+    for line in text.as_str().lines() {
+        const l = line.trim()
+        if l.is_empty() || l.starts_with("#") {
+            continue
+        }
+        if l.starts_with("[") {
+            section = l.to_string()
+        } else if section.as_str() == "[package]" {
+            if l.starts_with("name") && quoted_value(l) is Some(n) {
+                m.name = n.to_string()
+            }
+        } else if section.as_str() == "[dependencies]" && dependency(l) is Some(d) {
+            m.deps.push(d)
+        } else {
+            return Err("not yet ported: this manifest entry: {l}")
+        }
+    }
+    if m.name.is_empty() {
+        return Err("{file}: no package name")
+    }
+    Ok(m)
+}
+
+/// `dir/rel` with `.` and `name/..` components removed, so that each
+/// package has one name.
+fn normalize(dir: str, rel: str) -> String {
+    var parts = List[String].new()
+    const joined = path.join(dir, rel)
+    for c in joined.as_str().split("/") {
+        if c == "." || (c.is_empty() && !parts.is_empty()) {
+            continue
+        }
+        if c == ".." && !parts.is_empty() && parts[parts.len() - 1].as_str() != ".." {
+            const _ = parts.pop()
+            continue
+        }
+        parts.push(c.to_string())
+    }
+    parts.join("/")
+}
+
+/// A package being visited: its directory, manifest, and the next
+/// dependency to follow.
+struct Frame {
+    dir: String
+    m: Manifest
+    next: usize
+}
+
+/// The packages reachable from the root package in `root`, numbered by
+/// reverse depth-first postorder (stage0's `DependencyGraph::load` and
+/// `PackageScope`).
+pub fn packages(root: str) -> Result[List[Package], String] {
+    var order = List[(String, Manifest)].new()
+    var stack = List[Frame].new()
+    stack.push(Frame { dir: normalize(root, "."), m: manifest(root)?, next: 0 })
+    while !stack.is_empty() {
+        const top = stack.len() - 1
+        if stack[top].next == stack[top].m.deps.len() {
+            const f = stack.pop().unwrap()
+            order.push((f.dir, f.m))
+            continue
+        }
+        const target = normalize(stack[top].dir.as_str(), stack[top].m.deps[stack[top].next].1.as_str())
+        stack[top].next += 1
+        var done = false
+        for o in order {
+            done = done || o.0 == target
+        }
+        if done {
+            continue
+        }
+        for f in stack {
+            if f.dir == target {
+                return Err("not yet ported: dependency cycles".to_string())
+            }
+        }
+        stack.push(Frame { dir: target.clone(), m: manifest(target.as_str())?, next: 0 })
+    }
+    numbered(take order)
+}
+
+/// The packages of `order` (postorder), the last first, with their
+/// dependencies' numbers.
+fn numbered(take order: List[(String, Manifest)]) -> Result[List[Package], String] {
+    const n = order.len()
+    var out = List[Package].new()
+    for k in 0..n {
+        ref e = order[n - 1 - k]
+        var deps = List[(String, u32)].new()
+        for d in e.1.deps {
+            const target = normalize(e.0.as_str(), d.1.as_str())
+            for j in 0..n {
+                if order[j].0 == target {
+                    deps.push((d.0.clone(), (n - 1 - j) as! u32))
+                }
+            }
+        }
+        out.push(Package { dir: e.0.clone(), name: e.1.name.clone(), deps })
+    }
+    Ok(out)
+}

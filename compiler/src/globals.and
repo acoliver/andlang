@@ -42,6 +42,8 @@ pub struct Sources {
     /// them (in the order the modules were found); the other files follow
     /// in order.
     pub source_ids: List[u32]
+    /// Each user package's dependency aliases and their package numbers.
+    pub aliases: List[List[(String, u32)]]
 }
 
 /// The source number stage0 gives file `f`.

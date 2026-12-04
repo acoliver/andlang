@@ -62,6 +62,7 @@ import self.check_type_exprs
 import self.check_assert
 import self.modules
 import self.loader
+import self.packages
 import self.check_borrow
 import self.check_unsafe
 import self.check_is

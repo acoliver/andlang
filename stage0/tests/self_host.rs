@@ -225,18 +225,19 @@ fn compare_phase(phase: &str, depth: stage0::ir::Depth, max_not_ported: usize) {
 
 /// The self-hosted checker's type tables (`andlang types`: collected
 /// declarations, generic parameters and bounds, resolved fields and
-/// variants, and the instances they need) are identical to stage0's.
+/// variants, and the instances they need) are identical to stage0's, for
+/// every program.
 #[test]
 fn types_match_stage0() {
-    compare_phase("types", stage0::ir::Depth::Types, 1);
+    compare_phase("types", stage0::ir::Depth::Types, 0);
 }
 
 /// The declarations (`andlang decls`: the type tables after impls and
-/// signatures, then every function as declared) are identical to stage0's.
-/// Not yet ported: dependencies on other packages.
+/// signatures, then every function as declared) are identical to stage0's,
+/// for every program.
 #[test]
 fn decls_match_stage0() {
-    compare_phase("decls", stage0::ir::Depth::Declarations, 1);
+    compare_phase("decls", stage0::ir::Depth::Declarations, 0);
 }
 
 /// The functions of a program's IR dump, each with its locals and body.
@@ -285,7 +286,7 @@ fn compare_bodies(path: &Path) -> Option<Result<usize, String>> {
 /// ported (the floor is raised with it).
 #[test]
 fn ir_functions_match_stage0() {
-    const AT_LEAST: usize = 460299;
+    const AT_LEAST: usize = 460677;
     let _ = compiler();
     let programs = programs();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());

@@ -7,7 +7,7 @@
 import self.ast.{Item as AstItem, Expr as AstExpr, ImportDecl, Span, Visibility}
 import self.globals.{Globals, Sources, Entry, declared_name, struct_decl}
 import self.const_expr.{cexpr}
-import self.loader.{import_label}
+import self.loader.{import_label, label_package}
 
 impl Globals {
     /// Binds every user module's imports, once all their declarations are
@@ -16,7 +16,7 @@ impl Globals {
         for v in 0..src.users {
             self.set_view(v as usize)
             for d in src.files[v as usize].imports {
-                const target = match module_view(src, d) {
+                const target = match module_view(src, v as usize, d) {
                     Some(t) => t,
                     None => {
                         self.error("X0001", v, d.span, "this import".to_string())
@@ -93,7 +93,7 @@ impl Globals {
         }
         match vis {
             .Private => true,
-            .Pkg => self.view_is_std(src, owner) != self.view_is_std(src, self.view),
+            .Pkg => self.package_of(src, owner) != self.package_of(src, self.view),
             .Pub => false,
         }
     }
@@ -113,14 +113,19 @@ impl Globals {
         !denied
     }
 
+    /// The package of view `v`: None for the library's.
+    fn package_of(self, src: Sources, v: usize) -> u32? {
+        if self.view_is_std(src, v) { None } else { package_key(src, v) }
+    }
+
     fn view_is_std(self, src: Sources, v: usize) -> bool {
         v == self.std_view || src.labels[v].as_str().starts_with("std:")
     }
 }
 
 /// The view of the module an import names, if it was loaded.
-fn module_view(src: Sources, d: ImportDecl) -> usize? {
-    const label = match import_label(d, true) {
+fn module_view(src: Sources, from: usize, d: ImportDecl) -> usize? {
+    const label = match import_label(d, true, label_package(src.labels[from].as_str()), src.aliases[..]) {
         Ok(l) => l,
         Err(_) => return None,
     }
@@ -135,7 +140,15 @@ fn module_view(src: Sources, d: ImportDecl) -> usize? {
 /// Whether two user views belong to one package (the standard modules
 /// to `std`, the entry to the user's).
 fn same_package(src: Sources, a: u32, b: usize) -> bool {
-    src.labels[a as usize].as_str().starts_with("std:") == src.labels[b].as_str().starts_with("std:")
+    package_key(src, a as usize) == package_key(src, b)
+}
+
+/// The package of user view `v`'s module: `std`, or a user package number.
+fn package_key(src: Sources, v: usize) -> u32? {
+    if v >= src.labels.len() || src.labels[v].as_str().starts_with("std:") {
+        return None
+    }
+    Some(label_package(src.labels[v].as_str()))
 }
 
 fn importable(item: AstItem) -> bool {

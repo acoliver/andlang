@@ -5,8 +5,8 @@
 // standard modules, each by name); then the impls generated for `@derive`
 // and the bundled library.
 //
-// Not yet ported: dependencies on other packages, and the loader's and
-// manifest's errors.
+// The packages a program depends on are found by packages.and. Not yet
+// ported: the loader's and manifest's errors.
 
 import std.env
 import std.fs
@@ -17,6 +17,7 @@ import self.parser.{parse}
 import self.cfg.{host}
 import self.derive.{generate}
 import self.globals.{Sources}
+import self.packages.{Package, packages}
 
 /// The standard library sources, in the order stage0 bundles them.
 const STD_FILES: [str; 8] = [
@@ -54,52 +55,22 @@ fn std_dir() -> String {
     if env.get("ANDLANG_STD_DIR") is Some(d) { d } else { "stage0/std".to_string() }
 }
 
-/// The package's name, from `andlang.toml` in `dir` (its `[package]`
-/// section's `name`). A manifest with dependencies is not ported.
-fn package_name(dir: str) -> Result[String, String] {
-    const file = path.join(dir, "andlang.toml")
-    const text = match fs.read_to_string(file.as_str()) {
-        Ok(t) => t,
-        Err(e) => return Err("error[E0003]: {file}: {e}"),
-    }
-    var section = String.new()
-    var name: String? = None
-    for line in text.as_str().lines() {
-        const l = line.trim()
-        if l.starts_with("[") {
-            section = l.to_string()
-        } else if !l.is_empty() && !l.starts_with("#") && section.as_str() != "[package]" {
-            return Err("not yet ported: dependencies on other packages".to_string())
-        } else if section.as_str() == "[package]" && l.starts_with("name") {
-            const quote = "\""
-            if l.find(quote) is Some(a) {
-                const rest = l[a + 1..l.len()]
-                if rest.find(quote) is Some(b) {
-                    name = Some(rest[0..b].to_string())
-                }
-            }
-        }
-    }
-    match take name {
-        Some(n) => Ok(n),
-        None => Err("{file}: no package name".to_string()),
-    }
-}
-
 /// The sources of a program: a standalone `.and` file, or a package
 /// directory.
 pub fn sources(file: str) -> Result[Sources, String] {
     if file.ends_with(".and") {
         const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
-        return sources_from(file, None, stem.clone(), stem)
+        var pkgs = List[Package].new()
+        pkgs.push(Package { dir: ".".to_string(), name: stem.clone(), deps: List.new() })
+        return sources_from(file, None, pkgs, stem)
     }
-    const name = package_name(file)?
+    const pkgs = packages(file)?
     const src_dir = path.join(file, "src")
     const entry = path.join(src_dir.as_str(), "main.and")
-    sources_from(entry.as_str(), Some(src_dir), name, "main".to_string())
+    sources_from(entry.as_str(), Some(src_dir), pkgs, "main".to_string())
 }
 
-fn sources_from(file: str, src_dir: String?, take package: String, take module: String) -> Result[Sources, String] {
+fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String) -> Result[Sources, String] {
     const (user, text) = load(file)?
     // The derived impls are generated from the entry file as stage0's
     // driver does, before the library is loaded.
@@ -109,7 +80,7 @@ fn sources_from(file: str, src_dir: String?, take package: String, take module: 
     m.ids.push(0)
     m.files.push(user)
     m.texts.push(text.clone())
-    load_modules(mut m, src_dir)?
+    load_modules(mut m, src_dir, pkgs[..])?
     var files = m.files
     var texts = m.texts
     const users = files.len() as! u32
@@ -124,7 +95,16 @@ fn sources_from(file: str, src_dir: String?, take package: String, take module: 
         files.push(ast)
         texts.push(t)
     }
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids })
+    var aliases = List[List[(String, u32)]].new()
+    for p in pkgs {
+        var a = List[(String, u32)].new()
+        for d in p.deps {
+            a.push((d.0.clone(), d.1))
+        }
+        aliases.push(a)
+    }
+    const package = pkgs[0].name.clone()
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases })
 }
 
 /// The user's modules, in view order: each one's tree, text, label and
@@ -145,10 +125,12 @@ fn is_bundled(name: str) -> bool {
     }
 }
 
-/// The label of the module an import names: `u0:name` for one of the
-/// package's own modules, `std:name` for a standard module (stage0's
-/// `load_import`). Imports of other packages are not ported.
-pub fn import_label(d: ImportDecl, package: bool) -> Result[String, String] {
+/// The label of the module an import in package `from` names: `uN:name`
+/// for a module of the package itself or of the dependency its first
+/// segment names (`lib` if it names only the package), `std:name` for a
+/// standard module (stage0's `load_import`). E0305 for an unknown alias
+/// and E0203 are not ported.
+pub fn import_label(d: ImportDecl, package: bool, from: u32, aliases: [List[(String, u32)]]) -> Result[String, String] {
     var name = String.new()
     for k in 1..d.path.len() {
         if k > 1 {
@@ -160,10 +142,21 @@ pub fn import_label(d: ImportDecl, package: bool) -> Result[String, String] {
         if !package {
             return Err("not yet ported: E0200 for a module import in a standalone file".to_string())
         }
-        return Ok("u0:{name}")
+        return Ok("u{from}:{name}")
     }
     if d.path[0].name.as_str() != "std" {
-        return Err("not yet ported: imports of other packages".to_string())
+        if !package || from as usize >= aliases.len() {
+            return Err("not yet ported: E0200 and E0305 for a package import".to_string())
+        }
+        if name.is_empty() {
+            name = "lib".to_string()
+        }
+        for a in aliases[from as usize] {
+            if a.0.as_str() == d.path[0].name.as_str() {
+                return Ok("u{a.1}:{name}")
+            }
+        }
+        return Err("not yet ported: E0305 for an unknown dependency alias".to_string())
     }
     if !is_bundled(name.as_str()) {
         return Err("not yet ported: E0200 for a standard module that is not bundled".to_string())
@@ -174,7 +167,15 @@ pub fn import_label(d: ImportDecl, package: bool) -> Result[String, String] {
 /// The modules the loaded files import, and those they import, found
 /// breadth-first (which numbers their sources), then appended in module
 /// order.
-fn load_modules(mut m: Modules, src_dir: String?) -> Result[(), String] {
+fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(), String] {
+    var aliases = List[List[(String, u32)]].new()
+    for p in pkgs {
+        var a = List[(String, u32)].new()
+        for d in p.deps {
+            a.push((d.0.clone(), d.1))
+        }
+        aliases.push(a)
+    }
     var seen = List[String].new()
     seen.push(m.labels[0].clone())
     var loaded = List[(String, Ast, String, u32)].new()
@@ -184,16 +185,17 @@ fn load_modules(mut m: Modules, src_dir: String?) -> Result[(), String] {
         const n = if k == 0 { m.files[0].imports.len() } else { loaded[k - 1].1.imports.len() }
         for i in 0..n {
             const label = if k == 0 {
-                import_label(m.files[0].imports[i], src_dir is Some(_))?
+                import_label(m.files[0].imports[i], src_dir is Some(_), 0, aliases[..])?
             } else {
-                import_label(loaded[k - 1].1.imports[i], src_dir is Some(_))?
+                const from = label_package(loaded[k - 1].0.as_str())
+                import_label(loaded[k - 1].1.imports[i], src_dir is Some(_), from, aliases[..])?
             }
             found.push(label)
         }
         for label in found {
             if !seen.contains(label.clone()) {
                 seen.push(label.clone())
-                const (ast, t) = load(module_path(label.as_str(), src_dir).as_str())?
+                const (ast, t) = load(module_path(label.as_str(), src_dir, pkgs).as_str())?
                 const id = loaded.len() as! u32 + 1
                 loaded.push((label.clone(), ast, t, id))
             }
@@ -220,20 +222,41 @@ fn load_modules(mut m: Modules, src_dir: String?) -> Result[(), String] {
 }
 
 /// The file of the module labelled `label`.
-fn module_path(label: str, src_dir: String?) -> String {
+fn module_path(label: str, src_dir: String?, pkgs: [Package]) -> String {
     if label.starts_with("std:") {
         const name = label[4..label.len()]
         return path.join(std_dir().as_str(), "{name}.and")
     }
+    const colon = if label.find(":") is Some(c) { c } else { 0 }
     var rel = String.new()
-    for c in label[3..label.len()].chars() {
+    for c in label[colon + 1..label.len()].chars() {
         if c == '.' { rel.push('/') } else { rel.push(c) }
     }
     rel.push_str(".and")
+    const p = label_package(label)
+    if p > 0 {
+        const dir = path.join(pkgs[p as usize].dir.as_str(), "src")
+        return path.join(dir.as_str(), rel.as_str())
+    }
     match src_dir {
         Some(d) => path.join(d.as_str(), rel.as_str()),
         None => rel,
     }
+}
+
+/// The package number of a user module's label (`u1:lib` is in 1).
+pub fn label_package(label: str) -> u32 {
+    if !label.starts_with("u") {
+        return 0
+    }
+    var n: u32 = 0
+    for b in label[1..label.len()].bytes() {
+        if b < 48 || b > 57 {
+            break
+        }
+        n = n * 10 + (b - 48) as u32
+    }
+    n
 }
 
 /// Whether module `a` comes before `b`: the user's package before the
@@ -243,5 +266,11 @@ fn module_before(a: str, b: str) -> bool {
     if sa != sb {
         return sb
     }
-    a < b
+    const (pa, pb) = (label_package(a), label_package(b))
+    if pa != pb {
+        return pa < pb
+    }
+    const ca = if a.find(":") is Some(c) { c } else { 0 }
+    const cb = if b.find(":") is Some(c) { c } else { 0 }
+    a[ca + 1..a.len()] < b[cb + 1..b.len()]
 }
