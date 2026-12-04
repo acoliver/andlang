@@ -373,6 +373,8 @@ fn fn_definition(
         lifted,
         top: String::new(),
         ret_borrows: holds_ref(p, f.ret),
+        alias_binds: false,
+        aliases: HashMap::new(),
     };
     // An unused parameter (`self` of a method that ignores it) is not
     // a C warning.

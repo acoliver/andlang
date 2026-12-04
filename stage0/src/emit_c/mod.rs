@@ -506,6 +506,17 @@ struct FnEmitter<'a> {
     /// The function's (or closure's) result may borrow its parameters, so
     /// borrowed parameters are pointers.
     ret_borrows: bool,
+    /// While emitting a pattern whose bindings borrow ([pat.bind]): a
+    /// match or `is` on a place that does not move it, or beneath a
+    /// dereference.
+    alias_binds: bool,
+    /// Bindings that borrow a matched part, held as a pointer to it
+    /// (declared in `top`, since the part's lvalue may name temporaries of
+    /// a C block that ends before the binding's uses). The binding is the
+    /// part itself, so its address is the part's, valid as long as the
+    /// matched place is, not that of a copy that ends with the function
+    /// ([own.ref.return]).
+    aliases: HashMap<LocalId, String>,
 }
 
 /// C functions lifted out of the program's functions ([abi.closure]).
@@ -603,6 +614,9 @@ impl<'a> FnEmitter<'a> {
         if let Some(&k) = self.captures.get(&id) {
             let ct = c_type(self.prog, self.func.locals[id].ty).unwrap();
             return format!("(*({} *)envp[{}])", ct, k);
+        }
+        if let Some(ptr) = self.aliases.get(&id) {
+            return format!("(*{})", ptr);
         }
         if self.is_ptr_local(id) {
             format!("(*{})", self.local_name(id))

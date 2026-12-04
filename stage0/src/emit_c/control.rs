@@ -18,7 +18,9 @@ impl<'a> FnEmitter<'a> {
         self.line(&format!("bool {} = false;", t));
         self.line("{");
         self.indent += 1;
+        let outer = std::mem::replace(&mut self.alias_binds, place.is_some() && !moves);
         let may_fail = self.pat_code(pat, val, ty, &fail);
+        self.alias_binds = outer;
         self.line(&format!("{} = true;", t));
         self.bound(binds);
         if let (Some(p), true) = (place, moves) {

@@ -1,0 +1,52 @@
+// spec: own.ref.return, pat.bind
+// since: v0.09
+// stdout: abc 3\nxyz 7\nxyz\n
+// A binding of a match on a borrowed place borrows the matched part
+// ([pat.bind]), so a function may return it as a borrow of its parameter
+// ([own.ref.return]). The returned reference is the part itself, valid
+// after the call while the parameter's owner is: here it is used after
+// other calls have reused the stack.
+struct Name { text: String }
+
+enum Kind { Named(Name), Count(i32) }
+
+struct Entry { kind: Kind }
+
+fn name_of(entries: List[Entry], i: usize) -> ref Name {
+    match entries[i].kind {
+        .Named(n) => n,
+        .Count(_) => panic("not named"),
+    }
+}
+
+/// Through a reference: bindings beneath a dereference borrow too.
+fn inner(k: ref Kind) -> ref Name {
+    match k {
+        .Named(n) => n,
+        .Count(_) => panic("not named"),
+    }
+}
+
+fn noise(n: i32) -> i32 {
+    var a = [n; 64]
+    for i in 0..64 {
+        a[i] = a[i] * 7 + i as! i32
+    }
+    a[63]
+}
+
+fn main() {
+    var entries = List[Entry].new()
+    entries.push(Entry { kind: Kind.Named(Name { text: "abc".to_string() }) })
+    entries.push(Entry { kind: Kind.Named(Name { text: "xyz".to_string() }) })
+    const first = name_of(entries, 0)
+    const n = noise(1)
+    println("{first.text} {first.text.len()}")
+    const second = name_of(entries, 1)
+    const m = noise(2) - n
+    println("{second.text} {m}")
+    const k = Kind.Named(Name { text: "xyz".to_string() })
+    const got = inner(k)
+    const _ = noise(3)
+    println("{got.text}")
+}

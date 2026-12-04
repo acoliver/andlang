@@ -214,6 +214,8 @@ impl<'a> FnEmitter<'a> {
                 Ty::Fn(f) => holds_ref(prog, prog.fn_types[f as usize].ret),
                 _ => false,
             },
+            alias_binds: false,
+            aliases: HashMap::new(),
         };
         child.closure_prelude(params, body, locals);
         let depth = child.push_scope();

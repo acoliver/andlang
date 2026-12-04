@@ -24,10 +24,7 @@ impl<'a> FnEmitter<'a> {
                     Some(sub) => self.pat_code(sub, val, ty, fail),
                     None => false,
                 };
-                if c_type(self.prog, ty).is_some() {
-                    let name = self.local_name(*id);
-                    self.line(&format!("{} = {};", name, val));
-                }
+                self.bind_local(*id, val, ty);
                 f
             }
             Pat::Int(i) => {
@@ -63,10 +60,32 @@ impl<'a> FnEmitter<'a> {
                     Ty::Ref(r) => self.prog.refs[r as usize].0,
                     other => unreachable!("deref pattern on {:?}", other),
                 };
-                self.pat_code(sp, &format!("(*{})", val), inner, fail)
+                let outer = std::mem::replace(&mut self.alias_binds, true);
+                let f = self.pat_code(sp, &format!("(*{})", val), inner, fail);
+                self.alias_binds = outer;
+                f
             }
             Pat::Or(alts) => self.or_pat_code(alts, val, ty, fail),
         }
+    }
+
+    /// Assigns the binding `id` the matched part `val` of type `ty`. A
+    /// binding that borrows ([pat.bind]) holds a pointer to the part; a
+    /// copy-type binding, or one that owns its part, holds the value.
+    fn bind_local(&mut self, id: LocalId, val: &str, ty: Ty) {
+        let Some(ct) = c_type(self.prog, ty) else { return };
+        let borrows =
+            self.alias_binds && self.func.locals[id].kind == LocalKind::Const && !self.prog.is_copy(ty);
+        if !borrows {
+            let name = self.local_name(id);
+            self.line(&format!("{} = {};", name, val));
+            return;
+        }
+        let ptr = format!("a{}", id);
+        if self.aliases.insert(id, ptr.clone()).is_none() {
+            let _ = writeln!(self.top, "    {} *{} = NULL;", ct, ptr);
+        }
+        self.line(&format!("{} = &{};", ptr, val));
     }
 
     /// `if (!(cond)) goto fail;`; returns true (a jump was emitted).
@@ -216,7 +235,9 @@ impl<'a> FnEmitter<'a> {
             self.line("{");
             self.indent += 1;
             let depth = self.push_scope();
+            let outer = std::mem::replace(&mut self.alias_binds, !owned);
             let mut may_fail = self.pat_code(&arm.pat, &val, st, &fail);
+            self.alias_binds = outer;
             let guard = self.guard_code(arm.guard.as_ref(), &fail);
             may_fail |= guard == Some(true);
             if guard.is_some() {
