@@ -1,0 +1,136 @@
+// The type tables as `andlang types` prints them (stage0/src/ir/dump.rs
+// and check/program.rs `struct_defs`/`enum_defs`): one line per struct and
+// enum, then its fields or variants, indented two spaces per level.
+
+import self.ast.{StructKind}
+import self.types.{Ty}
+import self.globals.{Globals, Sources, Generic, struct_decl}
+import self.fields.{mut_word}
+
+impl Globals {
+    /// A type written out structurally: a generic parameter is `$N`; a
+    /// struct or enum by its table name.
+    pub fn dump_ty(self, src: Sources, t: Ty) -> String {
+        match t {
+            .Param(i) => "${i}",
+            .Infer(i) => "?{i}",
+            .Error => "{{error}}".to_string(),
+            .Tuple(id) => {
+                var out = String.new()
+                for (i, e) in self.tables.tuples[id as usize].enumerate() {
+                    if i > 0 {
+                        out.push_str(", ")
+                    }
+                    out.push_str(self.dump_ty(src, e).as_str())
+                }
+                "({out})"
+            },
+            .Array(a) => {
+                const (e, n) = self.tables.arrays[a as usize]
+                "[{self.dump_ty(src, e)}; {n}]"
+            },
+            .Slice(s) => "[{self.dump_ty(src, self.tables.slices[s as usize])}]",
+            .Boxed(b) => "Box[{self.dump_ty(src, self.tables.boxes[b as usize])}]",
+            .Fn(f) => self.fn_ty_name(src, f, true),
+            .Ref(r) => {
+                const (x, m) = self.tables.refs[r as usize]
+                "{mut_word(m)}ref {self.dump_ty(src, x)}"
+            },
+            .Ptr(r) => {
+                const (x, m) = self.tables.refs[r as usize]
+                "*{mut_word(m)}{self.dump_ty(src, x)}"
+            },
+            _ => self.ty_name(src, t),
+        }
+    }
+
+    /// `u0:main` for a user module, `std:std` for the library.
+    fn module_label(self, src: Sources, file: u32) -> String {
+        if self.is_std(file) { "std:std".to_string() } else { "u{file}:{src.module}" }
+    }
+
+    pub fn dump_types(self, src: Sources) -> String {
+        var out = "program {src.package} {src.module} main=0 link=-\n"
+        for i in 0..self.structs.len() {
+            self.dump_struct(src, i, mut out)
+        }
+        for i in 0..self.enums.len() {
+            self.dump_enum(src, i, mut out)
+        }
+        out
+    }
+
+    fn dump_struct(self, src: Sources, i: usize, mut out: String) {
+        const t = Ty.Struct(i as! u32)
+        ref info = self.structs[i]
+        const decl = struct_decl(src, info.decl)
+        const template = !info.params.is_empty() || !self.concrete(t) || self.has_params(t)
+        const seq = self.list_tpl is Some(l) && self.nominal_template(t) == Ty.Struct(l)
+        var flags = String.new()
+        flag(mut flags, template, "template")
+        flag(mut flags, info.generic is Some(_), "instance")
+        flag(mut flags, self.is_copy(src, t), "copy")
+        flag(mut flags, self.is_scoped_in(src, t), "scoped")
+        flag(mut flags, decl.kind is .Tuple(_), "tuple")
+        flag(mut flags, seq, "seq")
+        const module = self.module_label(src, info.decl.file)
+        out.push_str("  struct {i} {self.ty_name(src, t)} {module} drop=-{flags}\n")
+        for f in info.fields {
+            const sr = if f.static_ref { " static_ref" } else { "" }
+            out.push_str("    field {f.name} {self.dump_ty(src, f.ty)}{sr}\n")
+        }
+    }
+
+    fn dump_enum(self, src: Sources, i: usize, mut out: String) {
+        const t = Ty.Enum(i as! u32)
+        ref info = self.enums[i]
+        const concrete = self.concrete(t)
+        var flags = String.new()
+        flag(mut flags, !info.params.is_empty() || !concrete || self.has_params(t), "template")
+        flag(mut flags, concrete && self.is_copy(src, t), "copy")
+        flag(mut flags, concrete && self.is_scoped_in(src, t), "scoped")
+        const module = if info.decl is Some(d) { self.module_label(src, d.file) } else { "std:std".to_string() }
+        const generic = self.generic_label(src, i)
+        const tag = info.tag_ty.name()
+        out.push_str("  enum {i} {self.ty_name(src, t)} {module} tag={tag} drop=- generic={generic}{flags}\n")
+        for v in info.variants {
+            out.push_str("    variant {v.name} {v.tag}\n")
+            for (k, f) in v.fields.enumerate() {
+                const name = if f.name is Some(n) { n.clone() } else { "{k}" }
+                const sr = if f.static_ref { " static_ref" } else { "" }
+                out.push_str("      field {name} {self.dump_ty(src, f.ty)}{sr}\n")
+            }
+        }
+    }
+
+    /// `Option[..]`, `Result[..]`, `enumN[..]`, or `-`.
+    fn generic_label(self, src: Sources, i: usize) -> String {
+        match self.enums[i].generic {
+            Some((g, args)) => self.generic_text(src, g, args[..]),
+            None => "-".to_string(),
+        }
+    }
+
+    fn generic_text(self, src: Sources, g: Generic, args: [Ty]) -> String {
+        const base = match g {
+            .Option => "Option".to_string(),
+            .Result => "Result".to_string(),
+            .User(t) => "enum{t}",
+        }
+        var out = String.new()
+        for (k, a) in args.enumerate() {
+            if k > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(self.dump_ty(src, a).as_str())
+        }
+        "{base}[{out}]"
+    }
+}
+
+fn flag(mut flags: String, on: bool, name: str) {
+    if on {
+        flags.push_str(" ")
+        flags.push_str(name)
+    }
+}

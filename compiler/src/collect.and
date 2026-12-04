@@ -1,0 +1,457 @@
+// Collecting declarations and resolving trait bounds (stage0/src/check/
+// modules.rs, program.rs, impls.rs and gen.rs). The order matters: generic
+// parameters are numbered as they are created, and the dumps show them.
+
+import self.ast.{Ast, GenericParam, TypeExpr, Span, Ident}
+import self.types.{Ty}
+import self.globals.{
+    Globals, Sources, DeclRef, Entry, FnInfo, StructInfo, EnumInfo, AliasInfo, TraitInfo, ParamInfo, Bound,
+    item_of, trait_decl, fn_decl, struct_decl, enum_decl, declared_name, visible, copy_ids, copy_tys,
+}
+import self.types.{IntTy}
+
+impl Globals {
+    /// Every declaration of the user's files, then the library's, each in
+    /// its view; then the library's public names in every user view.
+    pub fn collect_modules(mut self, src: Sources) {
+        for f in 0..src.users {
+            self.set_view(f as usize)
+            self.collect_file(src, f)
+        }
+        self.set_view(self.std_view)
+        for f in src.users..(src.files.len() as! u32) {
+            self.collect_file(src, f)
+        }
+        var exports = List[(String, Entry)].new()
+        for (name, e) in self.prelude_exports {
+            exports.push((name.clone(), e))
+        }
+        for v in 0..self.std_view {
+            self.set_view(v)
+            for i in 0..exports.len() {
+                const e = exports[i].1
+                if !(self.lookup(exports[i].0.as_str()) is Some(_)) {
+                    self.declare(exports[i].0.clone(), e)
+                }
+            }
+        }
+        self.set_view(0)
+    }
+
+    fn collect_file(mut self, src: Sources, f: u32) {
+        for i in 0..src.files[f as usize].items.len() {
+            self.collect_item(src, DeclRef { file: f, item: i as! u32 })
+        }
+    }
+
+    fn collect_item(mut self, src: Sources, d: DeclRef) {
+        const item = item_of(src, d)
+        if !(declared_name(item) is Some(_)) {
+            return
+        }
+        const (name, span) = declared_name(item).unwrap()
+        if self.lookup(name.as_str()) is Some(_) && !self.is_std(d.file) {
+            self.error("E0301", d.file, span, "the name `{name}` is defined more than once".to_string())
+            return
+        }
+        const entry = self.item_entry(src, d)
+        self.register_lang(src, d, entry)
+        self.declare(name.clone(), entry)
+        if self.is_std(d.file) && visible(item) {
+            const _ = self.prelude_exports.insert(name.clone(), entry)
+        }
+    }
+
+    /// The table entry for a declaration.
+    fn item_entry(mut self, src: Sources, d: DeclRef) -> Entry {
+        const item = item_of(src, d)
+        match item.kind {
+            .Fn(f) => {
+                if f.self_param is Some(sp) {
+                    const msg = "a `self` parameter is only allowed in a method".to_string()
+                    self.error("E0203", d.file, sp.span, msg)
+                }
+                const generics = self.new_params(d.file, f.generics[..])
+                self.fns.push(FnInfo { decl: d, member: None, owner: None, generics, trait_id: None })
+                Entry.Fn((self.fns.len() - 1) as! u32)
+            },
+            .Const(_) => {
+                self.consts.push(d)
+                Entry.Const((self.consts.len() - 1) as! u32)
+            },
+            .Struct(s) => {
+                const params = self.new_params(d.file, s.generics[..])
+                self.structs.push(StructInfo { decl: d, fields: List.new(), params, generic: None, state: 0 })
+                Entry.Struct((self.structs.len() - 1) as! u32)
+            },
+            .Static(_) => {
+                self.statics.push(d)
+                Entry.Static((self.statics.len() - 1) as! u32)
+            },
+            .Enum(e) => self.enum_item(d, e.generics[..], e.name.name.clone(), e.is_copy, e.tag_ty is Some(_)),
+            .Trait(_) => self.trait_item(src, d),
+            .Alias(_) => {
+                self.aliases.push(AliasInfo { decl: d, state: 0 })
+                Entry.Alias((self.aliases.len() - 1) as! u32)
+            },
+            .Impl(_) => panic("an impl block declares no name"),
+        }
+    }
+
+    fn enum_item(mut self, d: DeclRef, gs: [GenericParam], take name: String, is_copy: bool, explicit: bool) -> Entry {
+        const params = self.new_params(d.file, gs)
+        self.enums.push(EnumInfo {
+            params,
+            resolved: false,
+            decl: Some(d),
+            name,
+            is_copy,
+            generic: None,
+            tag_ty: IntTy.U8,
+            explicit_tag: explicit,
+            variants: List.new(),
+        })
+        Entry.Enum((self.enums.len() - 1) as! u32)
+    }
+
+    /// A trait: `Self`, its declared parameters, and one parameter per
+    /// associated type ([trait.decl]).
+    fn trait_item(mut self, src: Sources, d: DeclRef) -> Entry {
+        const t = trait_decl(src, d)
+        self.params.push(ParamInfo { name: "Self".to_string(), bounds: List.new() })
+        const self_param = (self.params.len() - 1) as! u32
+        var params = self.new_params(d.file, t.generics[..])
+        const declared = params.len()
+        var assoc = List[(String, u32)].new()
+        for a in t.assoc {
+            if has_name(assoc[..], a.name.name.as_str()) {
+                const msg = "the associated type `{a.name.name}` is declared more than once"
+                self.error("E0301", d.file, a.name.span, msg)
+                continue
+            }
+            self.params.push(ParamInfo { name: "Self.{a.name.name}", bounds: List.new() })
+            const p = (self.params.len() - 1) as! u32
+            assoc.push((a.name.name.clone(), p))
+            params.push(p)
+        }
+        self.traits.push(TraitInfo {
+            decl: d,
+            self_param,
+            params,
+            declared,
+            assoc,
+            supers: List.new(),
+            methods: List.new(),
+        })
+        Entry.Trait((self.traits.len() - 1) as! u32)
+    }
+
+    /// Trait bounds of `Self`, supertraits, and the trait methods as
+    /// functions generic over `Self`.
+    pub fn register_traits(mut self, src: Sources) {
+        for tid in 0..self.traits.len() {
+            const d = self.traits[tid].decl
+            const _ = self.view_for(d.file)
+            const self_param = self.traits[tid].self_param
+            const tparams = copy_ids(self.traits[tid].params[..])
+            var args = List[Ty].new()
+            for p in tparams {
+                args.push(Ty.Param(p))
+            }
+            var self_bounds = List[Bound].new()
+            self_bounds.push(Bound { trait_id: tid as! u32, args })
+            self.params[self_param as usize].bounds = self_bounds
+            var scope = List[u32].new()
+            scope.push(self_param)
+            scope.extend(copy_ids(tparams[..]))
+            self.trait_bounds(src, tid, scope[..], tparams[..])
+            self.trait_methods(src, tid, scope[..])
+        }
+    }
+
+    fn trait_bounds(mut self, src: Sources, tid: usize, scope: [u32], tparams: [u32]) {
+        const d = self.traits[tid].decl
+        const decl = trait_decl(src, d)
+        const mark = self.push_env(scope)
+        const declared = self.traits[tid].declared
+        self.resolve_bounds(src, d.file, tparams[0..declared], decl.generics[..])
+        for k in 0..decl.assoc.len() {
+            if k >= self.traits[tid].assoc.len() {
+                continue
+            }
+            const ap = self.traits[tid].assoc[k].1
+            var bs = List[Bound].new()
+            for b in decl.assoc[k].bounds {
+                if self.resolve_bound(src, d.file, b) is Some(bound) {
+                    bs.push(bound)
+                }
+            }
+            self.params[ap as usize].bounds = bs
+        }
+        var supers = List[Bound].new()
+        for s in decl.supers {
+            if self.resolve_bound(src, d.file, s) is Some(bound) {
+                supers.push(bound)
+            }
+        }
+        self.traits[tid].supers = supers
+        self.pop_env(mark)
+    }
+
+    fn trait_methods(mut self, src: Sources, tid: usize, scope: [u32]) {
+        const d = self.traits[tid].decl
+        const decl = trait_decl(src, d)
+        for m in 0..decl.fns.len() {
+            ref f = decl.fns[m]
+            if has_name(self.traits[tid].methods[..], f.name.name.as_str()) {
+                const msg = "the trait `{decl.name.name}` declares `{f.name.name}` more than once"
+                self.error("E0301", d.file, f.name.span, msg)
+                continue
+            }
+            const own = self.new_params(d.file, f.generics[..])
+            var generics = copy_ids(scope)
+            generics.extend(own)
+            const owner = Some(Ty.Param(self.traits[tid].self_param))
+            const info = FnInfo { decl: d, member: Some(m as! u32), owner, generics, trait_id: Some(tid as! u32) }
+            self.fns.push(info)
+            const idx = (self.fns.len() - 1) as! u32
+            self.traits[tid].methods.push((f.name.name.clone(), idx))
+        }
+    }
+
+    /// The bounds of the generic parameters of functions, structs and enums.
+    pub fn resolve_item_bounds(mut self, src: Sources) {
+        for i in 0..self.fns.len() {
+            const _ = self.view_for(self.fns[i].decl.file)
+            self.resolve_fn_bounds(src, i)
+        }
+        for s in 0..self.structs.len() {
+            const d = self.structs[s].decl
+            const params = copy_ids(self.structs[s].params[..])
+            const _ = self.view_for(d.file)
+            const mark = self.push_env(params[..])
+            self.resolve_bounds(src, d.file, params[..], struct_decl(src, d).generics[..])
+            self.pop_env(mark)
+        }
+        for e in 0..self.enums.len() {
+            if self.enums[e].decl is Some(d) {
+                const params = copy_ids(self.enums[e].params[..])
+                const _ = self.view_for(d.file)
+                const mark = self.push_env(params[..])
+                self.resolve_bounds(src, d.file, params[..], enum_decl(src, d).generics[..])
+                self.pop_env(mark)
+            }
+        }
+        self.set_view(0)
+    }
+
+    /// The bounds of a function's own generic parameters (the last ones);
+    /// open associated types become hidden parameters of the function.
+    fn resolve_fn_bounds(mut self, src: Sources, i: usize) {
+        const d = self.fns[i].decl
+        const decl = fn_decl(src, d, self.fns[i].member)
+        const generics = copy_ids(self.fns[i].generics[..])
+        const own_start = generics.len() - decl.generics.len()
+        const mark = self.push_env(generics[..])
+        self.hidden_ok = true
+        const first = self.hidden.len()
+        self.resolve_bounds(src, d.file, generics[own_start..generics.len()], decl.generics[..])
+        self.hidden_ok = false
+        for k in first..self.hidden.len() {
+            const h = self.hidden[k]
+            self.fns[i].generics.push(h)
+        }
+        for b in decl.outer_bounds {
+            const msg = "`{b.name.name}` is not a generic parameter of this item"
+            self.error("E0305", d.file, b.name.span, msg)
+        }
+        self.pop_env(mark)
+    }
+
+    /// Resolves the bounds of parameters created by `new_params` for `gs`.
+    pub fn resolve_bounds(mut self, src: Sources, file: u32, params: [u32], gs: [GenericParam]) {
+        const n = if params.len() < gs.len() { params.len() } else { gs.len() }
+        for k in 0..n {
+            var bounds = List[Bound].new()
+            for b in gs[k].bounds {
+                const first = self.hidden.len()
+                if self.resolve_bound(src, file, b) is Some(bound) {
+                    bounds.push(bound)
+                }
+                // Name the parameters of open associated types `T.Item`.
+                for j in first..self.hidden.len() {
+                    const h = self.hidden[j] as usize
+                    const assoc = last_segment(self.params[h].name.as_str())
+                    self.params[h].name = "{gs[k].name.name}.{assoc}"
+                }
+            }
+            self.params[params[k] as usize].bounds = bounds
+        }
+    }
+
+    /// `Ord`, `PartialEq[T]`, `Iterator[Item = T]`: a trait reference.
+    pub fn resolve_bound(mut self, src: Sources, file: u32, t: Id[TypeExpr]) -> Bound? {
+        const (name, args, span) = match src.files[file as usize].types.get(t) {
+            .Path(p, s) => (joined(p[..]), List[Id[TypeExpr]].new(), s),
+            .Generic(p, a, s) => (joined(p[..]), copy_type_ids(a[..]), s),
+            other => {
+                self.error("E0401", file, other.span(), "expected a trait".to_string())
+                return None
+            },
+        }
+        const tid = match self.lookup(name.as_str()) {
+            Some(.Trait(t)) => t,
+            Some(_) => {
+                self.error("E0401", file, span, "`{name}` is not a trait".to_string())
+                return None
+            },
+            None => {
+                self.error("E0305", file, span, "unknown trait `{name}`".to_string())
+                return None
+            },
+        }
+        self.bound_args(src, file, tid, name.as_str(), args[..], span)
+    }
+
+    fn bound_args(mut self, src: Sources, file: u32, tid: u32, name: str, args: [Id[TypeExpr]], span: Span) -> Bound? {
+        var positional = List[Id[TypeExpr]].new()
+        var named = List[Id[TypeExpr]].new()
+        for a in args {
+            if src.files[file as usize].types.get(a) is .Assoc(_, _, _) { named.push(a) } else { positional.push(a) }
+        }
+        const want = self.traits[tid as usize].declared
+        if positional.len() != want {
+            const msg = "the trait `{name}` takes {want} type argument(s) but {positional.len()} were given"
+            self.error("E0402", file, span, msg)
+            return None
+        }
+        var out = List[Ty].new()
+        for a in positional {
+            out.push(self.resolve_type(src, file, a, None))
+        }
+        const given = self.given_assoc(src, file, tid, name, named[..])?
+        const (assoc_tys, map) = self.assoc_args(file, tid, name, given[..], span)
+        out.extend(assoc_tys)
+        self.open_assoc_bounds(src, tid, out[..], given[..], map[..])
+        Some(Bound { trait_id: tid, args: out })
+    }
+
+    /// An open associated type has the bounds the trait declares for it.
+    fn open_assoc_bounds(mut self, src: Sources, tid: u32, out: [Ty], given: [Ty?], map: [(u32, Ty)]) {
+        const want = self.traits[tid as usize].declared
+        for k in 0..self.traits[tid as usize].assoc.len() {
+            const ap = self.traits[tid as usize].assoc[k].1
+            if !(out[want + k] is .Param(_)) || given[k] is Some(_) {
+                continue
+            }
+            const h = if out[want + k] is .Param(x) { x } else { 0 }
+            if !self.hidden.contains(h) {
+                continue
+            }
+            var bs = List[Bound].new()
+            for i in 0..self.params[ap as usize].bounds.len() {
+                const b = self.params[ap as usize].bounds[i].clone()
+                var args = List[Ty].new()
+                for x in b.args {
+                    args.push(self.subst(src, x, map))
+                }
+                bs.push(Bound { trait_id: b.trait_id, args })
+            }
+            self.params[h as usize].bounds = bs
+        }
+    }
+
+    /// The associated types a bound fixes (`Item = T`), in the trait's order.
+    fn given_assoc(mut self, src: Sources, file: u32, tid: u32, name: str, named: [Id[TypeExpr]]) -> List[Ty?]? {
+        var given = List[Ty?].new()
+        for _ in 0..self.traits[tid as usize].assoc.len() {
+            given.push(None)
+        }
+        for a in named {
+            const (n, t, s) = match src.files[file as usize].types.get(a) {
+                .Assoc(n, t, s) => (n.name.clone(), t, s),
+                _ => panic("not an associated type argument"),
+            }
+            match assoc_index(self.traits[tid as usize].assoc[..], n.as_str()) {
+                Some(k) => {
+                    const ty = self.resolve_type(src, file, t, None)
+                    given[k] = Some(ty)
+                },
+                None => {
+                    self.error("E0305", file, s, "the trait `{name}` has no associated type `{n}`".to_string())
+                    return None
+                },
+            }
+        }
+        Some(given)
+    }
+
+    /// The bound's associated-type arguments: the given ones, or a new
+    /// hidden parameter for an open one where that is allowed; and the map
+    /// from the trait's associated-type parameters to them.
+    fn assoc_args(mut self, file: u32, tid: u32, name: str, given: [Ty?], span: Span) -> (List[Ty], List[(u32, Ty)]) {
+        var tys = List[Ty].new()
+        var map = List[(u32, Ty)].new()
+        for k in 0..self.traits[tid as usize].assoc.len() {
+            const an = self.traits[tid as usize].assoc[k].0.clone()
+            const ap = self.traits[tid as usize].assoc[k].1
+            const t = if given[k] is Some(t) {
+                t
+            } else if self.hidden_ok {
+                self.params.push(ParamInfo { name: "{name}.{an}", bounds: List.new() })
+                const h = (self.params.len() - 1) as! u32
+                self.hidden.push(h)
+                Ty.Param(h)
+            } else {
+                const msg = "stage0 needs the associated type `{an}` of `{name}` given here: `{name}[{an} = T]`"
+                self.error("E0200", file, span, msg)
+                Ty.Error
+            }
+            map.push((ap, t))
+            tys.push(t)
+        }
+        (tys, map)
+    }
+}
+
+fn has_name(xs: [(String, u32)], name: str) -> bool { assoc_index(xs, name) is Some(_) }
+
+fn assoc_index(xs: [(String, u32)], name: str) -> usize? {
+    for i in 0..xs.len() {
+        if xs[i].0.as_str() == name {
+            return Some(i)
+        }
+    }
+    None
+}
+
+/// The part of `a.b.c` after the last dot.
+fn last_segment(s: str) -> String {
+    var start: usize = 0
+    for i in 0..s.len() {
+        if s.byte_at(i) == b'.' {
+            start = i + 1
+        }
+    }
+    s[start..s.len()].to_string()
+}
+
+/// `a.b.c` from its segments.
+pub fn joined(path: [Ident]) -> String {
+    var out = String.new()
+    for (i, id) in path.enumerate() {
+        if i > 0 {
+            out.push_str(".")
+        }
+        out.push_str(id.name.as_str())
+    }
+    out
+}
+
+pub fn copy_type_ids(xs: [Id[TypeExpr]]) -> List[Id[TypeExpr]] {
+    var out = List[Id[TypeExpr]].with_capacity(xs.len())
+    for x in xs {
+        out.push(x)
+    }
+    out
+}

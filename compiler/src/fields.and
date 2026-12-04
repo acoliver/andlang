@@ -1,0 +1,303 @@
+// Resolving the fields of structs and the variants of enums (stage0/src/
+// check/impls.rs `resolve_struct`, globals.rs `resolve_enum`), and the
+// names of types as messages and the dumps write them.
+
+import self.ast.{StructKind, TypeExpr, Span}
+import self.types.{Ty, IntTy, FnTy}
+import self.globals.{
+    Globals, Sources, FieldInfo, VariantInfo, VFieldInfo, struct_decl, enum_decl, copy_ids,
+}
+import self.ast.{ParamMode}
+
+impl Globals {
+    /// Field and variant types of every declaration. Instances made along
+    /// the way get theirs by substitution.
+    pub fn resolve_types(mut self, src: Sources) {
+        for sid in 0..self.structs.len() {
+            self.resolve_struct(src, sid)
+        }
+        for eid in 0..self.enums.len() {
+            if self.enums[eid].decl is Some(_) {
+                self.resolve_enum(src, eid)
+            }
+        }
+    }
+
+    /// The field types of a struct template or plain struct (once).
+    pub fn resolve_struct(mut self, src: Sources, sid: usize) {
+        if self.structs[sid].state != 0 || self.structs[sid].generic is Some(_) {
+            return
+        }
+        const d = self.structs[sid].decl
+        const prev = self.view_for(d.file)
+        self.structs[sid].state = 1
+        const params = copy_ids(self.structs[sid].params[..])
+        const mark = self.push_env(params[..])
+        const fields = self.struct_fields(src, sid)
+        self.pop_env(mark)
+        const decl = struct_decl(src, d)
+        for k in 0..params.len() {
+            if k < decl.generics.len() && !self.field_uses(fields[..], params[k]) {
+                ref g = decl.generics[k].name
+                const msg = "the generic parameter `{g.name}` is not used by `{decl.name.name}`"
+                self.error("E0701", d.file, g.span, msg)
+            }
+        }
+        self.structs[sid].fields = fields
+        self.structs[sid].state = 2
+        self.set_view(prev)
+    }
+
+    fn field_uses(self, fields: [FieldInfo], p: u32) -> bool {
+        for f in fields {
+            if self.param_in(f.ty, Some(p)) {
+                return true
+            }
+        }
+        false
+    }
+
+    fn struct_fields(mut self, src: Sources, sid: usize) -> List[FieldInfo] {
+        const d = self.structs[sid].decl
+        const self_ty = Some(Ty.Struct(sid as! u32))
+        var fields = List[FieldInfo].new()
+        const decl = struct_decl(src, d)
+        match decl.kind {
+            .Named(fs) => {
+                for f in fs {
+                    if has_field(fields[..], f.name.name.as_str()) {
+                        const msg = "the field `{f.name.name}` is declared more than once"
+                        self.error("E0412", d.file, f.name.span, msg)
+                        continue
+                    }
+                    const (ty, static_ref) = self.field_type(src, d.file, f.ty, self_ty)
+                    fields.push(FieldInfo { name: f.name.name.clone(), ty, static_ref })
+                }
+            },
+            .Tuple(ts) => {
+                for (i, t) in ts.enumerate() {
+                    const (ty, static_ref) = self.field_type(src, d.file, t, self_ty)
+                    fields.push(FieldInfo { name: "{i}", ty, static_ref })
+                }
+            },
+            .Unit => {},
+        }
+        fields
+    }
+
+    /// The type of a field or payload field, and whether it is declared
+    /// `ref(static) str`.
+    fn field_type(mut self, src: Sources, file: u32, t: Id[TypeExpr], self_ty: Ty?) -> (Ty, bool) {
+        if src.files[file as usize].types.get(t) is .StaticRef(inner, span) {
+            const ty = self.resolve_type(src, file, inner, self_ty)
+            if !(ty is .Str) && !(ty is .Error) {
+                const msg = "only `ref(static) str` is supported as a static borrow by stage0".to_string()
+                self.error("E0200", file, span, msg)
+                return (Ty.Error, false)
+            }
+            return (ty, true)
+        }
+        (self.resolve_type(src, file, t, self_ty), false)
+    }
+
+    /// The tag type and variant fields of user enum `eid` (once).
+    pub fn resolve_enum(mut self, src: Sources, eid: usize) {
+        if self.enums[eid].resolved {
+            return
+        }
+        const d = self.enums[eid].decl.unwrap()
+        const prev = self.view_for(d.file)
+        self.enums[eid].resolved = true
+        const params = copy_ids(self.enums[eid].params[..])
+        const mark = self.push_env(params[..])
+        self.enum_tag_type(src, eid)
+        const variants = self.enum_variants(src, eid)
+        self.enums[eid].variants = variants
+        self.pop_env(mark)
+        const decl = enum_decl(src, d)
+        for k in 0..params.len() {
+            if k < decl.generics.len() && !self.variants_use(eid, params[k]) {
+                ref g = decl.generics[k].name
+                const msg = "the generic parameter `{g.name}` is not used by `{decl.name.name}`"
+                self.error("E0701", d.file, g.span, msg)
+            }
+        }
+        self.set_view(prev)
+    }
+
+    fn variants_use(self, eid: usize, p: u32) -> bool {
+        for v in self.enums[eid].variants {
+            for f in v.fields {
+                if self.param_in(f.ty, Some(p)) {
+                    return true
+                }
+            }
+        }
+        false
+    }
+
+    fn enum_tag_type(mut self, src: Sources, eid: usize) {
+        const d = self.enums[eid].decl.unwrap()
+        const decl = enum_decl(src, d)
+        if decl.tag_ty is Some(t) {
+            match self.resolve_type(src, d.file, t, None) {
+                .Int(it) => {
+                    self.enums[eid].tag_ty = it
+                },
+                .Error => {},
+                other => {
+                    const msg = "the tag type of an enum must be an integer type, not `{self.ty_name(src, other)}`"
+                    const span = src.files[d.file as usize].types.get(t).span()
+                    self.error("E0401", d.file, span, msg)
+                },
+            }
+            return
+        }
+        const n = decl.variants.len()
+        self.enums[eid].tag_ty = if n <= 256 { IntTy.U8 } else if n <= 65536 { IntTy.U16 } else { IntTy.U32 }
+    }
+
+    fn enum_variants(mut self, src: Sources, eid: usize) -> List[VariantInfo] {
+        const d = self.enums[eid].decl.unwrap()
+        const self_ty = Some(Ty.Enum(eid as! u32))
+        var variants = List[VariantInfo].new()
+        const decl = enum_decl(src, d)
+        for v in decl.variants {
+            if has_variant(variants[..], v.name.name.as_str()) {
+                self.error("E0301", d.file, v.name.span, "the variant `{v.name.name}` is defined more than once")
+                continue
+            }
+            var fields = List[VFieldInfo].new()
+            if v.fields is Some(fs) {
+                for f in fs {
+                    if f.name is Some(n) && has_vfield(fields[..], n.name.as_str()) {
+                        self.error("E0412", d.file, n.span, "the field `{n.name}` is declared more than once")
+                        continue
+                    }
+                    const (ty, static_ref) = self.field_type(src, d.file, f.ty, self_ty)
+                    const name = if f.name is Some(n) { Some(n.name.clone()) } else { None }
+                    fields.push(VFieldInfo { name, ty, static_ref })
+                }
+            }
+            variants.push(VariantInfo { name: v.name.name.clone(), fields, tag: 0 })
+        }
+        variants
+    }
+
+    /// A type's name as messages write it (`List[T]`, `mut ref str`).
+    pub fn ty_name(self, src: Sources, t: Ty) -> String {
+        match t {
+            .Param(p) => self.params[p as usize].name.clone(),
+            .Struct(s) => {
+                const decl = struct_decl(src, self.structs[s as usize].decl)
+                const name = decl.name.name.clone()
+                if self.structs[s as usize].generic is Some((_, args)) {
+                    "{name}[{self.names(src, args[..])}]"
+                } else {
+                    name
+                }
+            },
+            .Enum(e) => {
+                if self.enums[e as usize].generic is Some((g, args)) {
+                    "{self.generic_name(g)}[{self.names(src, args[..])}]"
+                } else {
+                    self.enums[e as usize].name.clone()
+                }
+            },
+            .Tuple(id) => "({self.names(src, self.tables.tuples[id as usize][..])})",
+            .Array(a) => {
+                const (e, n) = self.tables.arrays[a as usize]
+                "[{self.ty_name(src, e)}; {n}]"
+            },
+            .Slice(s) => "[{self.ty_name(src, self.tables.slices[s as usize])}]",
+            .Boxed(b) => "Box[{self.ty_name(src, self.tables.boxes[b as usize])}]",
+            .Fn(f) => self.fn_ty_name(src, f, false),
+            .Ref(r) => {
+                const (x, m) = self.tables.refs[r as usize]
+                "{mut_word(m)}ref {self.ty_name(src, x)}"
+            },
+            .Ptr(r) => {
+                const (x, m) = self.tables.refs[r as usize]
+                "*{mut_word(m)}{self.ty_name(src, x)}"
+            },
+            _ => t.name().to_string(),
+        }
+    }
+
+    fn names(self, src: Sources, ts: [Ty]) -> String {
+        var out = String.new()
+        for (i, t) in ts.enumerate() {
+            if i > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(self.ty_name(src, t).as_str())
+        }
+        out
+    }
+
+    /// `fn(A, mut B) -> R`; with `structural`, as the IR dump writes types.
+    pub fn fn_ty_name(self, src: Sources, f: u32, structural: bool) -> String {
+        ref ft = self.tables.fn_types[f as usize]
+        var out = String.new()
+        if ft.c_abi {
+            out.push_str("extern \"C\" ")
+        }
+        out.push_str("fn(")
+        for (i, p) in ft.params.enumerate() {
+            if i > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(mode_prefix(p.mode))
+            out.push_str(self.show(src, p.ty, structural).as_str())
+        }
+        out.push_str(")")
+        if !(ft.ret is .Unit) {
+            out.push_str(" -> ")
+            out.push_str(self.show(src, ft.ret, structural).as_str())
+        }
+        out
+    }
+
+    /// A type as named (`ty_name`) or written structurally (`dump_ty`).
+    pub fn show(self, src: Sources, t: Ty, structural: bool) -> String {
+        if structural { self.dump_ty(src, t) } else { self.ty_name(src, t) }
+    }
+}
+
+/// `mut ` for an exclusive borrow or pointer.
+pub fn mut_word(m: bool) -> str { if m { "mut " } else { "" } }
+
+fn mode_prefix(m: ParamMode) -> str {
+    match m {
+        .Borrow => "",
+        .Mut => "mut ",
+        .Take => "take ",
+    }
+}
+
+fn has_field(fields: [FieldInfo], name: str) -> bool {
+    for f in fields {
+        if f.name.as_str() == name {
+            return true
+        }
+    }
+    false
+}
+
+fn has_vfield(fields: [VFieldInfo], name: str) -> bool {
+    for f in fields {
+        if f.name is Some(n) && n.as_str() == name {
+            return true
+        }
+    }
+    false
+}
+
+fn has_variant(vs: [VariantInfo], name: str) -> bool {
+    for v in vs {
+        if v.name.as_str() == name {
+            return true
+        }
+    }
+    false
+}

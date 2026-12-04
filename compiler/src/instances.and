@@ -1,0 +1,447 @@
+// Instances of generic types and questions about types (stage0/src/check/
+// gen.rs, globals.rs and impls.rs): substitution, names, copy and scoped,
+// and the resolution of struct fields and enum variants.
+
+import self.ast.{StructKind, TypeExpr, Span}
+import self.types.{Ty, IntTy, FnTy, FnParam}
+import self.globals.{
+    Globals, Sources, StructInfo, EnumInfo, VariantInfo, VFieldInfo, FieldInfo, Generic, generic_key,
+    struct_decl, enum_decl, copy_tys, copy_ids, clone_variants,
+}
+
+fn param_tys(ps: [u32]) -> List[Ty] {
+    var out = List[Ty].with_capacity(ps.len())
+    for p in ps {
+        out.push(Ty.Param(p))
+    }
+    out
+}
+
+/// The type `p` stands for in `map`, if any.
+fn mapped(map: [(u32, Ty)], p: u32) -> Ty? {
+    for (q, t) in map {
+        if q == p {
+            return Some(t)
+        }
+    }
+    None
+}
+
+fn zip_params(ps: [u32], args: [Ty]) -> List[(u32, Ty)] {
+    var map = List[(u32, Ty)].new()
+    const n = if ps.len() < args.len() { ps.len() } else { args.len() }
+    for i in 0..n {
+        map.push((ps[i], args[i]))
+    }
+    map
+}
+
+impl Globals {
+    /// The `Option`/`Result` instance with these type arguments.
+    pub fn instance(mut self, src: Sources, g: Generic, take args: List[Ty]) -> Ty {
+        if g is .User(tpl) {
+            return self.enum_instance(src, tpl, args)
+        }
+        const key = (generic_key(g), copy_tys(args[..]))
+        if self.enum_ids.get(key) is Some(id) {
+            return Ty.Enum(id)
+        }
+        // The variants are the library declaration's, in its order.
+        const names = self.builtin_variant_names(src, g)
+        var variants = List[VariantInfo].new()
+        if g is .Option {
+            variants.push(variant(names[0].clone(), 0, List[Ty].new()))
+            variants.push(variant(names[1].clone(), 1, copy_tys(args[0..1])))
+        } else {
+            variants.push(variant(names[0].clone(), 0, copy_tys(args[0..1])))
+            variants.push(variant(names[1].clone(), 1, copy_tys(args[1..2])))
+        }
+        const id = self.enums.len() as! u32
+        const name = self.generic_name(g)
+        self.enums.push(EnumInfo {
+            params: List.new(),
+            resolved: true,
+            decl: None,
+            name,
+            is_copy: false,
+            generic: Some((g, args)),
+            tag_ty: IntTy.U8,
+            explicit_tag: false,
+            variants,
+        })
+        const _ = self.enum_ids.insert(key, id)
+        Ty.Enum(id)
+    }
+
+    fn builtin_variant_names(self, src: Sources, g: Generic) -> List[String] {
+        var names = List[String].new()
+        const tpl = if g is .Option { self.lang_enum("option") } else { self.lang_enum("result") }
+        if tpl is Some(t) && self.enums[t as usize].decl is Some(d) {
+            const decl = enum_decl(src, d)
+            for v in decl.variants {
+                names.push(v.name.name.clone())
+            }
+        }
+        while names.len() < 2 {
+            names.push(String.new())
+        }
+        names
+    }
+
+    /// The instance of user generic enum `tpl` with these arguments.
+    pub fn enum_instance(mut self, src: Sources, tpl: u32, take args: List[Ty]) -> Ty {
+        if self.builtin_role(tpl) is Some(g) {
+            return self.instance(src, g, args)
+        }
+        if param_tys(self.enums[tpl as usize].params[..]) == args {
+            return Ty.Enum(tpl)
+        }
+        const key = (generic_key(Generic.User(tpl)), copy_tys(args[..]))
+        if self.enum_ids.get(key) is Some(id) {
+            return Ty.Enum(id)
+        }
+        if !self.enums[tpl as usize].resolved {
+            self.resolve_enum(src, tpl as usize)
+        }
+        const map = zip_params(self.enums[tpl as usize].params[..], args[..])
+        const id = self.enums.len() as! u32
+        ref t = self.enums[tpl as usize]
+        const info = EnumInfo {
+            params: List.new(),
+            resolved: true,
+            decl: t.decl,
+            name: t.name.clone(),
+            is_copy: t.is_copy,
+            generic: Some((Generic.User(tpl), args)),
+            tag_ty: t.tag_ty,
+            explicit_tag: t.explicit_tag,
+            variants: List.new(),
+        }
+        const template_variants = clone_variants(t.variants[..])
+        const _ = self.enum_ids.insert(key, id)
+        self.enums.push(info)
+        var variants = List[VariantInfo].new()
+        for v in template_variants {
+            var fields = List[VFieldInfo].new()
+            for f in v.fields {
+                fields.push(VFieldInfo { name: clone_name(f.name), ty: self.subst(src, f.ty, map[..]), static_ref: f.static_ref })
+            }
+            variants.push(VariantInfo { name: v.name.clone(), fields, tag: v.tag })
+        }
+        self.enums[id as usize].variants = variants
+        Ty.Enum(id)
+    }
+
+    /// The instance of generic struct `tpl` with these arguments.
+    pub fn struct_instance(mut self, src: Sources, tpl: u32, take args: List[Ty]) -> Ty {
+        if param_tys(self.structs[tpl as usize].params[..]) == args {
+            return Ty.Struct(tpl)
+        }
+        const key = (tpl, copy_tys(args[..]))
+        if self.struct_ids.get(key) is Some(id) {
+            return Ty.Struct(id)
+        }
+        self.resolve_struct(src, tpl as usize)
+        const id = self.structs.len() as! u32
+        const decl = self.structs[tpl as usize].decl
+        const map = zip_params(self.structs[tpl as usize].params[..], args[..])
+        self.structs.push(StructInfo { decl, fields: List.new(), params: List.new(), generic: Some((tpl, args)), state: 2 })
+        const _ = self.struct_ids.insert(key, id)
+        var fields = List[FieldInfo].new()
+        for i in 0..self.structs[tpl as usize].fields.len() {
+            const name = self.structs[tpl as usize].fields[i].name.clone()
+            const ty = self.structs[tpl as usize].fields[i].ty
+            const static_ref = self.structs[tpl as usize].fields[i].static_ref
+            fields.push(FieldInfo { name, ty: self.subst(src, ty, map[..]), static_ref })
+        }
+        self.structs[id as usize].fields = fields
+        Ty.Struct(id)
+    }
+
+    /// The type with parameters replaced as `map` says.
+    pub fn subst(mut self, src: Sources, t: Ty, map: [(u32, Ty)]) -> Ty {
+        if map.is_empty() {
+            return t
+        }
+        match t {
+            .Param(p) => if mapped(map, p) is Some(r) { r } else { t },
+            .Tuple(id) => {
+                const elems = copy_tys(self.tables.tuples[id as usize][..])
+                var out = List[Ty].new()
+                for e in elems {
+                    out.push(self.subst(src, e, map))
+                }
+                self.tables.tuple(out[..])
+            },
+            .Array(a) => {
+                const (e, n) = self.tables.arrays[a as usize]
+                const r = self.subst(src, e, map)
+                self.tables.array(r, n)
+            },
+            .Slice(s) => {
+                const r = self.subst(src, self.tables.slices[s as usize], map)
+                self.tables.slice(r)
+            },
+            .Boxed(b) => {
+                const r = self.subst(src, self.tables.boxes[b as usize], map)
+                self.tables.boxed(r)
+            },
+            .Ref(r) => {
+                const (x, m) = self.tables.refs[r as usize]
+                const y = self.subst(src, x, map)
+                self.tables.reference(y, m)
+            },
+            .Ptr(r) => {
+                const (x, m) = self.tables.refs[r as usize]
+                const y = self.subst(src, x, map)
+                self.tables.pointer(y, m)
+            },
+            .Fn(f) => self.subst_fn(src, f, map),
+            .Enum(_) | .Struct(_) => self.subst_nominal(src, t, map),
+            _ => t,
+        }
+    }
+
+    fn subst_fn(mut self, src: Sources, f: u32, map: [(u32, Ty)]) -> Ty {
+        const ft = self.tables.fn_types[f as usize].clone()
+        var params = List[FnParam].new()
+        for p in ft.params {
+            params.push(FnParam { mode: p.mode, ty: self.subst(src, p.ty, map) })
+        }
+        const ret = self.subst(src, ft.ret, map)
+        self.tables.function(FnTy { params, ret, c_abi: ft.c_abi })
+    }
+
+    fn subst_nominal(mut self, src: Sources, t: Ty, map: [(u32, Ty)]) -> Ty {
+        if t is .Enum(e) && self.enums[e as usize].generic is Some((g, args)) && !(g is .User(_)) {
+            const old = copy_tys(args[..])
+            var out = List[Ty].new()
+            for a in old {
+                out.push(self.subst(src, a, map))
+            }
+            return self.instance(src, g, out)
+        }
+        if self.nominal_args(t) is Some((tpl, args)) {
+            var out = List[Ty].new()
+            for a in args {
+                out.push(self.subst(src, a, map))
+            }
+            return match tpl {
+                .Struct(s) => self.struct_instance(src, s, out),
+                .Enum(e) => self.enum_instance(src, e, out),
+                _ => t,
+            }
+        }
+        t
+    }
+
+    /// The template and arguments of a generic nominal type: an instance's,
+    /// or a template's own parameters.
+    pub fn nominal_args(self, t: Ty) -> (Ty, List[Ty])? {
+        match t {
+            .Struct(s) => {
+                ref info = self.structs[s as usize]
+                if info.generic is Some((tpl, args)) {
+                    Some((Ty.Struct(tpl), copy_tys(args[..])))
+                } else if !info.params.is_empty() {
+                    Some((t, param_tys(info.params[..])))
+                } else {
+                    None
+                }
+            },
+            .Enum(e) => {
+                ref info = self.enums[e as usize]
+                if info.generic is Some((.User(tpl), args)) {
+                    Some((Ty.Enum(tpl), copy_tys(args[..])))
+                } else if info.generic is None && !info.params.is_empty() {
+                    Some((t, param_tys(info.params[..])))
+                } else {
+                    None
+                }
+            },
+            _ => None,
+        }
+    }
+
+    /// A type's arguments (an `Option`/`Result` instance's too).
+    pub fn type_args(self, t: Ty) -> List[Ty] {
+        if t is .Enum(e) && self.enums[e as usize].generic is Some((g, args)) && !(g is .User(_)) {
+            return copy_tys(args[..])
+        }
+        if self.nominal_args(t) is Some((_, args)) { args } else { List.new() }
+    }
+
+    /// Whether `t` mentions generic parameter `p` (any, with None).
+    pub fn param_in(self, t: Ty, p: u32?) -> bool {
+        match t {
+            .Param(q) => p is None || p == Some(q),
+            .Tuple(id) => {
+                for e in self.tables.tuples[id as usize] {
+                    if self.param_in(e, p) {
+                        return true
+                    }
+                }
+                false
+            },
+            .Array(a) => self.param_in(self.tables.arrays[a as usize].0, p),
+            .Slice(s) => self.param_in(self.tables.slices[s as usize], p),
+            .Boxed(b) => self.param_in(self.tables.boxes[b as usize], p),
+            .Ref(r) | .Ptr(r) => self.param_in(self.tables.refs[r as usize].0, p),
+            .Fn(f) => {
+                ref ft = self.tables.fn_types[f as usize]
+                for x in ft.params {
+                    if self.param_in(x.ty, p) {
+                        return true
+                    }
+                }
+                self.param_in(ft.ret, p)
+            },
+            .Enum(_) | .Struct(_) => {
+                for a in self.type_args(t) {
+                    if self.param_in(a, p) {
+                        return true
+                    }
+                }
+                false
+            },
+            _ => false,
+        }
+    }
+
+    pub fn has_params(self, t: Ty) -> bool { self.param_in(t, None) }
+
+    /// Whether a type contains no inference variables or errors.
+    pub fn concrete(self, t: Ty) -> bool {
+        match t {
+            .Infer(_) | .Error => false,
+            .Tuple(id) => self.all_concrete(self.tables.tuples[id as usize][..]),
+            .Array(a) => self.concrete(self.tables.arrays[a as usize].0),
+            .Slice(s) => self.concrete(self.tables.slices[s as usize]),
+            .Boxed(b) => self.concrete(self.tables.boxes[b as usize]),
+            .Ref(r) | .Ptr(r) => self.concrete(self.tables.refs[r as usize].0),
+            .Fn(f) => {
+                ref ft = self.tables.fn_types[f as usize]
+                for x in ft.params {
+                    if !self.concrete(x.ty) {
+                        return false
+                    }
+                }
+                self.concrete(ft.ret)
+            },
+            .Enum(e) => if self.enums[e as usize].generic is Some((_, args)) { self.all_concrete(args[..]) } else { true },
+            .Struct(s) => if self.structs[s as usize].generic is Some((_, args)) { self.all_concrete(args[..]) } else { true },
+            _ => true,
+        }
+    }
+
+    fn all_concrete(self, ts: [Ty]) -> bool {
+        for t in ts {
+            if !self.concrete(t) {
+                return false
+            }
+        }
+        true
+    }
+
+    /// Copy types ([own.copy]); `params_copy` counts parameters as copy.
+    pub fn is_copy_with(self, src: Sources, t: Ty, params_copy: bool) -> bool {
+        match t {
+            .Struct(s) => {
+                ref info = self.structs[s as usize]
+                if !struct_decl(src, info.decl).is_copy {
+                    return false
+                }
+                for f in info.fields {
+                    if !self.is_copy_with(src, f.ty, params_copy) {
+                        return false
+                    }
+                }
+                true
+            },
+            .Enum(e) => match self.enums[e as usize].generic {
+                Some((.User(tpl), args)) => self.enums[tpl as usize].is_copy && self.all_copy(src, args[..], params_copy),
+                Some((_, args)) => self.all_copy(src, args[..], params_copy),
+                None => self.enums[e as usize].is_copy,
+            },
+            .Tuple(id) => self.all_copy(src, self.tables.tuples[id as usize][..], params_copy),
+            .Array(a) => self.is_copy_with(src, self.tables.arrays[a as usize].0, params_copy),
+            .Param(_) => params_copy,
+            .Ref(r) => !self.tables.refs[r as usize].1,
+            .String | .Boxed(_) => false,
+            _ => true,
+        }
+    }
+
+    fn all_copy(self, src: Sources, ts: [Ty], params_copy: bool) -> bool {
+        for t in ts {
+            if !self.is_copy_with(src, t, params_copy) {
+                return false
+            }
+        }
+        true
+    }
+
+    pub fn is_copy(self, src: Sources, t: Ty) -> bool { self.is_copy_with(src, t, false) }
+
+    /// Whether values of `t` hold borrows ([own.scoped.types]).
+    pub fn is_scoped_in(self, src: Sources, t: Ty) -> bool {
+        match t {
+            .Str | .Slice(_) | .Fn(_) | .Ref(_) => true,
+            .Struct(s) => {
+                ref info = self.structs[s as usize]
+                if struct_decl(src, info.decl).scoped {
+                    return true
+                }
+                if info.generic is Some((_, args)) { self.any_scoped(src, args[..]) } else { false }
+            },
+            .Enum(e) => {
+                ref info = self.enums[e as usize]
+                if info.decl is Some(d) && enum_decl(src, d).scoped {
+                    return true
+                }
+                if info.generic is Some((_, args)) { self.any_scoped(src, args[..]) } else { false }
+            },
+            .Tuple(id) => self.any_scoped(src, self.tables.tuples[id as usize][..]),
+            .Array(a) => self.is_scoped_in(src, self.tables.arrays[a as usize].0),
+            _ => false,
+        }
+    }
+
+    fn any_scoped(self, src: Sources, ts: [Ty]) -> bool {
+        for t in ts {
+            if self.is_scoped_in(src, t) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// The template of a struct or enum instance, or the type itself.
+    pub fn nominal_template(self, t: Ty) -> Ty {
+        match t {
+            .Struct(s) => if self.structs[s as usize].generic is Some((tpl, _)) { Ty.Struct(tpl) } else { t },
+            .Enum(e) => match self.enums[e as usize].generic {
+                Some((.User(tpl), _)) => Ty.Enum(tpl),
+                Some((.Option, _)) => if self.lang_enum("option") is Some(x) { Ty.Enum(x) } else { t },
+                Some((.Result, _)) => if self.lang_enum("result") is Some(x) { Ty.Enum(x) } else { t },
+                None => t,
+            },
+            _ => t,
+        }
+    }
+}
+
+fn variant(take name: String, tag: i64, tys: List[Ty]) -> VariantInfo {
+    var fields = List[VFieldInfo].new()
+    for t in tys {
+        fields.push(VFieldInfo { name: None, ty: t, static_ref: false })
+    }
+    VariantInfo { name, fields, tag }
+}
+
+fn clone_name(n: String?) -> String? {
+    match n {
+        Some(s) => Some(s.clone()),
+        None => None,
+    }
+}

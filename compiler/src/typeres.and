@@ -1,0 +1,382 @@
+// The types that type expressions name ([types.overview]), as
+// stage0/src/check/globals.rs `resolve_type` and aliases.rs.
+
+import self.ast.{TypeExpr, ArrayLen, Ident, Span, FnTypeParam}
+import self.types.{Ty, FloatTy, FnTy, FnParam, int_from_name}
+import self.globals.{Globals, Sources, Entry, Generic, Bound, alias_decl, copy_tys, copy_ids}
+import self.collect.{joined, copy_type_ids}
+
+/// The primitive and built-in types, by name.
+fn builtin_type(name: str) -> Ty? {
+    if int_from_name(name) is Some(t) {
+        return Some(Ty.Int(t))
+    }
+    if name == "f32" { return Some(Ty.Float(FloatTy.F32)) }
+    if name == "f64" { return Some(Ty.Float(FloatTy.F64)) }
+    if name == "bool" { return Some(Ty.Bool) }
+    if name == "str" { return Some(Ty.Str) }
+    if name == "Never" { return Some(Ty.Never) }
+    if name == "String" { return Some(Ty.String) }
+    if name == "Formatter" { return Some(Ty.Formatter) }
+    if name == "char" { return Some(Ty.Char) }
+    None
+}
+
+fn plural(n: usize) -> str { if n == 1 { "" } else { "s" } }
+
+impl Globals {
+    /// The type a type expression of `file` names.
+    pub fn resolve_type(mut self, src: Sources, file: u32, t: Id[TypeExpr], self_ty: Ty?) -> Ty {
+        match src.files[file as usize].types.get(t) {
+            .Unit(_) => Ty.Unit,
+            .Array(elem, len, span) => self.array_type(src, file, elem, len, span, self_ty),
+            .Slice(elem, _) => {
+                const e = self.resolve_type(src, file, elem, self_ty)
+                if e is .Error { Ty.Error } else { self.tables.slice(e) }
+            },
+            .Ref(mutable, inner, _) => {
+                const r = self.resolve_type(src, file, inner, self_ty)
+                if r is .Error { Ty.Error } else { self.tables.reference(r, mutable) }
+            },
+            .Ptr(mutable, inner, _) => {
+                const r = self.resolve_type(src, file, inner, self_ty)
+                if r is .Error { Ty.Error } else { self.tables.pointer(r, mutable) }
+            },
+            .Fn(params, ret, c_abi, _) => self.fn_type(src, file, params[..], ret, c_abi, self_ty),
+            .Assoc(_, _, span) => {
+                const msg = "`Name = T` is only allowed in the arguments of a trait bound".to_string()
+                self.error("E0401", file, span, msg)
+                Ty.Error
+            },
+            .StaticRef(_, span) => {
+                const msg = "`ref(static) str` is only supported as the type of a struct or variant field by stage0"
+                self.error("E0200", file, span, msg.to_string())
+                Ty.Error
+            },
+            .Optional(inner, _) => {
+                const r = self.resolve_type(src, file, inner, self_ty)
+                var args = List[Ty].new()
+                args.push(r)
+                self.instance(src, Generic.Option, args)
+            },
+            .Generic(path, args, span) => self.generic_type(src, file, path[..], copy_type_ids(args[..]), span, self_ty),
+            .Tuple(elems, _) => {
+                var tys = List[Ty].new()
+                for e in elems {
+                    tys.push(self.resolve_type(src, file, e, self_ty))
+                }
+                self.tables.tuple(tys[..])
+            },
+            .Path(path, span) => self.path_type(src, file, path[..], span, self_ty),
+        }
+    }
+
+    fn fn_type(mut self, src: Sources, file: u32, params: [FnTypeParam], ret: Id[TypeExpr]?, c_abi: bool, self_ty: Ty?) -> Ty {
+        var ps = List[FnParam].new()
+        for p in params {
+            ps.push(FnParam { mode: p.mode, ty: self.resolve_type(src, file, p.ty, self_ty) })
+        }
+        const r = if ret is Some(rt) { self.resolve_type(src, file, rt, self_ty) } else { Ty.Unit }
+        self.tables.function(FnTy { params: ps, ret: r, c_abi })
+    }
+
+    /// `[T; n]`.
+    fn array_type(mut self, src: Sources, file: u32, elem: Id[TypeExpr], len: ArrayLen, span: Span, self_ty: Ty?) -> Ty {
+        const e = self.resolve_type(src, file, elem, self_ty)
+        const n = match len {
+            .Lit(n) => n,
+            .Name(id) => {
+                // Constant lengths need constant evaluation, not yet ported.
+                self.error("X0001", file, id.span, "array lengths given by constants".to_string())
+                return Ty.Error
+            },
+            .Other => return Ty.Error,
+        }
+        if n > 4294967295 {
+            self.error("E0105", file, span, "the array length is too large".to_string())
+            return Ty.Error
+        }
+        if e is .Error { Ty.Error } else { self.tables.array(e, n) }
+    }
+
+    /// `Name[T, ...]`: `Box`, an alias, or an instance of a generic struct
+    /// or enum.
+    fn generic_type(mut self, src: Sources, file: u32, path: [Ident], args: List[Id[TypeExpr]], span: Span, self_ty: Ty?) -> Ty {
+        var tys = List[Ty].new()
+        for a in args {
+            tys.push(self.resolve_type(src, file, a, self_ty))
+        }
+        const has_error = tys.contains(Ty.Error)
+        if path.len() == 1 && path[0].name.as_str() == "Box" {
+            return self.box_type(src, file, tys[..], span)
+        }
+        if path.len() != 1 {
+            const msg = "the generic type `{joined(path)}` is not yet supported by stage0"
+            self.error("E0200", file, span, msg)
+            return Ty.Error
+        }
+        const n = path[0].name.as_str()
+        match self.lookup(n) {
+            Some(.Alias(i)) => if has_error { Ty.Error } else { self.alias_type(src, i, tys[..], file, span) },
+            Some(.Struct(s)) if !self.structs[s as usize].params.is_empty() => {
+                if !self.check_arg_count(file, n, self.structs[s as usize].params.len(), tys.len(), span) || has_error {
+                    return Ty.Error
+                }
+                self.struct_instance(src, s, tys)
+            },
+            Some(.Enum(e)) if !self.enums[e as usize].params.is_empty() => {
+                if !self.check_arg_count(file, n, self.enums[e as usize].params.len(), tys.len(), span) || has_error {
+                    return Ty.Error
+                }
+                self.enum_instance(src, e, tys)
+            },
+            Some(_) => self.not_generic(file, n, span),
+            None if self.env_lookup(n) is Some(_) || builtin_type(n) is Some(_) => self.not_generic(file, n, span),
+            None => {
+                self.error("E0305", file, span, "unknown type `{n}`".to_string())
+                Ty.Error
+            },
+        }
+    }
+
+    fn not_generic(mut self, file: u32, n: str, span: Span) -> Ty {
+        self.error("E0401", file, span, "`{n}` is not generic".to_string())
+        Ty.Error
+    }
+
+    fn check_arg_count(mut self, file: u32, n: str, want: usize, got: usize, span: Span) -> bool {
+        if want == got {
+            return true
+        }
+        const was = if got == 1 { "was" } else { "were" }
+        const msg = "`{n}` takes {want} type argument{plural(want)} but {got} {was} given"
+        self.error("E0402", file, span, msg)
+        false
+    }
+
+    /// `Box[T]`, for one owned (non-scoped) `T`.
+    fn box_type(mut self, src: Sources, file: u32, tys: [Ty], span: Span) -> Ty {
+        if tys.len() != 1 {
+            self.error("E0402", file, span, "`Box` takes 1 type argument".to_string())
+            return Ty.Error
+        }
+        if tys[0] is .Error {
+            return Ty.Error
+        }
+        if self.is_scoped_in(src, tys[0]) {
+            const msg = "`Box` cannot hold `{self.ty_name(src, tys[0])}`, which borrows"
+            self.error("E0611", file, span, msg)
+            return Ty.Error
+        }
+        self.tables.boxed(tys[0])
+    }
+
+    /// A named type: a parameter, a primitive, an item, or `T.Item`.
+    fn path_type(mut self, src: Sources, file: u32, path: [Ident], span: Span, self_ty: Ty?) -> Ty {
+        if path.len() == 1 {
+            const name = path[0].name.as_str()
+            if self.env_lookup(name) is Some(t) {
+                return t
+            }
+            if self.builtin_type_name(file, name, self_ty, span) is Some(t) {
+                return t
+            }
+            if self.item_type(src, file, name, span) is Some(t) {
+                return t
+            }
+        }
+        if path.len() == 2 {
+            const base = if path[0].name.as_str() == "Self" {
+                if self_ty is Some(_) { self_ty } else { self.env_lookup("Self") }
+            } else {
+                self.env_lookup(path[0].name.as_str())
+            }
+            if base is Some(b) {
+                return self.assoc_type(src, file, b, path[1].name.as_str(), span)
+            }
+        }
+        self.error("E0305", file, span, "unknown type `{joined(path)}`".to_string())
+        Ty.Error
+    }
+
+    /// The primitive and built-in types, and `Self`.
+    fn builtin_type_name(mut self, file: u32, name: str, self_ty: Ty?, span: Span) -> Ty? {
+        if name == "Self" {
+            if self_ty is Some(_) {
+                return self_ty
+            }
+            self.error("E0305", file, span, "unknown type `Self`".to_string())
+            return Some(Ty.Error)
+        }
+        if name == "i128" || name == "u128" {
+            self.error("E0200", file, span, "128-bit integers are not yet supported by stage0".to_string())
+            return Some(Ty.Error)
+        }
+        if name == "Box" {
+            self.error("E0402", file, span, "`Box` needs a type argument: `Box[T]`".to_string())
+            return Some(Ty.Error)
+        }
+        builtin_type(name)
+    }
+
+    /// A struct, enum, alias or (wrongly) trait named as a type.
+    fn item_type(mut self, src: Sources, file: u32, name: str, span: Span) -> Ty? {
+        match self.lookup(name) {
+            Some(.Struct(s)) if !self.structs[s as usize].params.is_empty() => {
+                Some(self.needs_args(file, name, self.structs[s as usize].params.len(), span))
+            },
+            Some(.Enum(e)) if !self.enums[e as usize].params.is_empty() => {
+                Some(self.needs_args(file, name, self.enums[e as usize].params.len(), span))
+            },
+            Some(.Struct(s)) => Some(Ty.Struct(s)),
+            Some(.Enum(e)) => Some(Ty.Enum(e)),
+            Some(.Alias(i)) => Some(self.alias_type(src, i, List[Ty].new()[..], file, span)),
+            Some(.Trait(_)) => {
+                self.error("E0401", file, span, "`{name}` is a trait, not a type".to_string())
+                Some(Ty.Error)
+            },
+            _ => None,
+        }
+    }
+
+    fn needs_args(mut self, file: u32, name: str, n: usize, span: Span) -> Ty {
+        self.error("E0402", file, span, "`{name}` needs {n} type argument{plural(n)}".to_string())
+        Ty.Error
+    }
+
+    /// The associated type `name` of `t`: from a parameter's bounds. (The
+    /// impls that give it for other types are registered after the type
+    /// tables are built.)
+    fn assoc_type(mut self, src: Sources, file: u32, t: Ty, name: str, span: Span) -> Ty {
+        var found = List[Ty].new()
+        match t {
+            .Param(p) => {
+                var all = List[Bound].new()
+                for i in 0..self.params[p as usize].bounds.len() {
+                    const b = self.params[p as usize].bounds[i].clone()
+                    self.bound_closure(b, mut all)
+                }
+                for b in all {
+                    const tr = b.trait_id as usize
+                    for k in 0..self.traits[tr].assoc.len() {
+                        if self.traits[tr].assoc[k].0.as_str() == name {
+                            push_dedup(mut found, b.args[self.traits[tr].declared + k])
+                        }
+                    }
+                }
+            },
+            .Error => return Ty.Error,
+            _ => {},
+        }
+        if found.len() == 1 {
+            return found[0]
+        }
+        if found.is_empty() {
+            const msg = "`{self.ty_name(src, t)}` has no associated type `{name}`"
+            self.error("E0305", file, span, msg)
+        } else {
+            const tn = self.ty_name(src, t)
+            const msg = "the associated type `{tn}.{name}` is ambiguous: several traits of `{tn}` define `{name}`"
+            self.error("E0720", file, span, msg)
+        }
+        Ty.Error
+    }
+
+    /// `b` and the bounds its supertraits imply.
+    pub fn bound_closure(self, b: Bound, mut out: List[Bound]) {
+        for x in out {
+            if x == b {
+                return
+            }
+        }
+        out.push(b.clone())
+        const tr = b.trait_id as usize
+        for i in 0..self.traits[tr].supers.len() {
+            self.bound_closure(self.traits[tr].supers[i], mut out)
+        }
+    }
+
+    /// The type alias `i` with `args` for its parameters. Its target
+    /// resolves where the alias is declared, seeing only its own
+    /// parameters; a cycle is E0411.
+    pub fn alias_type(mut self, src: Sources, i: u32, args: [Ty], file: u32, span: Span) -> Ty {
+        const d = self.aliases[i as usize].decl
+        const decl = alias_decl(src, d)
+        const n = decl.generics.len()
+        if args.len() != n {
+            self.alias_arg_error(decl.name.name.as_str(), n, args.len(), file, span)
+            return Ty.Error
+        }
+        if self.aliases[i as usize].state == 2 {
+            return Ty.Error
+        }
+        if self.aliases[i as usize].state == 1 {
+            self.aliases[i as usize].state = 2
+            const msg = "the type alias `{decl.name.name}` refers to itself"
+            self.error("E0411", d.file, decl.name.span, msg)
+            return Ty.Error
+        }
+        self.aliases[i as usize].state = 1
+        var env = List[(String, Ty)].new()
+        for k in 0..n {
+            env.push((decl.generics[k].name.name.clone(), args[k]))
+        }
+        const outer = self.take_env()
+        self.env = env
+        const prev = self.view_for(d.file)
+        const t = self.resolve_type(src, d.file, decl.ty, None)
+        self.set_view(prev)
+        self.env = outer
+        if self.aliases[i as usize].state == 1 {
+            self.aliases[i as usize].state = 0
+        }
+        t
+    }
+
+    /// The parameters in scope, leaving none.
+    fn take_env(mut self) -> List[(String, Ty)] {
+        var out = List[(String, Ty)].new()
+        while self.env.pop() is Some(e) {
+            out.push(e)
+        }
+        out.reverse()
+        out
+    }
+
+    fn alias_arg_error(mut self, name: str, n: usize, got: usize, file: u32, span: Span) {
+        if n == 0 {
+            self.error("E0401", file, span, "`{name}` is not generic".to_string())
+        } else if got == 0 {
+            self.error("E0402", file, span, "`{name}` needs {n} type argument{plural(n)}".to_string())
+        } else {
+            const msg = "`{name}` takes {n} type argument{plural(n)} but {got} were given"
+            self.error("E0402", file, span, msg)
+        }
+    }
+
+    /// Resolves every alias once, so that an unused alias's errors are
+    /// reported too; a generic alias with its own parameters.
+    pub fn check_aliases(mut self, src: Sources) {
+        for i in 0..self.aliases.len() {
+            const d = self.aliases[i].decl
+            const decl = alias_decl(src, d)
+            const prev = self.view_for(d.file)
+            const params = self.new_params(d.file, decl.generics[..])
+            self.set_view(prev)
+            var args = List[Ty].new()
+            for p in params {
+                args.push(Ty.Param(p))
+            }
+            const _ = self.alias_type(src, i as! u32, args[..], d.file, decl.name.span)
+        }
+    }
+}
+
+/// Appends `t` unless it equals the last element (as `Vec::dedup` keeps
+/// distinct neighbours).
+fn push_dedup(mut xs: List[Ty], t: Ty) {
+    if xs.len() > 0 && xs[xs.len() - 1] == t {
+        return
+    }
+    xs.push(t)
+}

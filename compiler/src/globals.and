@@ -1,0 +1,452 @@
+// The checker's program-wide state (stage0/src/check/mod.rs, gen.rs and
+// lang.rs): the declarations of every file by kind, the generic
+// parameters, the name views, and the interned types.
+//
+// The syntax trees stay in `Sources` and are passed alongside: the checker
+// refers to a declaration by its file and item index (`DeclRef`), never by
+// holding the tree.
+
+import self.ast.{
+    Ast, Ident, Item as AstItem, ItemKind, StructDecl, EnumDecl, TraitDecl, AliasDecl, FnDecl, GenericParam, Span,
+    Visibility,
+}
+import self.types.{Ty, IntTy, TypeTables, new_tables}
+
+/// A declaration: its file and its index among the file's items.
+pub copy struct DeclRef {
+    pub file: u32
+    pub item: u32
+}
+
+/// The parsed files of a program: the user's, then the standard library's.
+pub struct Sources {
+    pub files: List[Ast]
+    /// How many of `files` are the user's.
+    pub users: u32
+    pub package: String
+    /// The entry module's name (the file's stem).
+    pub module: String
+}
+
+pub fn item_of(src: Sources, d: DeclRef) -> ref AstItem {
+    src.files[d.file as usize].items[d.item as usize]
+}
+
+pub fn struct_decl(src: Sources, d: DeclRef) -> ref StructDecl {
+    match src.files[d.file as usize].items[d.item as usize].kind {
+        .Struct(s) => s,
+        _ => panic("not a struct declaration"),
+    }
+}
+
+pub fn enum_decl(src: Sources, d: DeclRef) -> ref EnumDecl {
+    match src.files[d.file as usize].items[d.item as usize].kind {
+        .Enum(e) => e,
+        _ => panic("not an enum declaration"),
+    }
+}
+
+pub fn trait_decl(src: Sources, d: DeclRef) -> ref TraitDecl {
+    match src.files[d.file as usize].items[d.item as usize].kind {
+        .Trait(t) => t,
+        _ => panic("not a trait declaration"),
+    }
+}
+
+pub fn alias_decl(src: Sources, d: DeclRef) -> ref AliasDecl {
+    match src.files[d.file as usize].items[d.item as usize].kind {
+        .Alias(a) => a,
+        _ => panic("not a type alias declaration"),
+    }
+}
+
+/// A function: a top-level one, or method `member` of a trait.
+pub fn fn_decl(src: Sources, d: DeclRef, member: u32?) -> ref FnDecl {
+    match src.files[d.file as usize].items[d.item as usize].kind {
+        .Fn(f) => f,
+        .Trait(t) => {
+            const m = member.unwrap()
+            t.fns[m as usize]
+        },
+        _ => panic("not a function declaration"),
+    }
+}
+
+/// What a name refers to.
+pub copy enum Entry {
+    Module(u32),
+    Fn(u32),
+    Const(u32),
+    Struct(u32),
+    Static(u32),
+    Enum(u32),
+    Trait(u32),
+    Alias(u32),
+}
+
+/// `Trait` or `Trait[A, B]` as a bound: the trait's declared parameters,
+/// then one argument per associated type.
+pub struct Bound {
+    pub trait_id: u32
+    pub args: List[Ty]
+}
+
+impl Clone for Bound {
+    fn clone(self) -> Bound { Bound { trait_id: self.trait_id, args: copy_tys(self.args[..]) } }
+}
+
+impl PartialEq for Bound {
+    fn eq(self, other: Bound) -> bool { self.trait_id == other.trait_id && self.args == other.args }
+}
+
+pub struct ParamInfo {
+    pub name: String
+    pub bounds: List[Bound]
+}
+
+pub struct TraitInfo {
+    pub decl: DeclRef
+    /// `Self`, a parameter bounded by the trait itself.
+    pub self_param: u32
+    /// The declared parameters, then one per associated type.
+    pub params: List[u32]
+    pub declared: usize
+    /// The associated types and their parameters.
+    pub assoc: List[(String, u32)]
+    pub supers: List[Bound]
+    /// Methods in declaration order: name and index in `fns`.
+    pub methods: List[(String, u32)]
+}
+
+pub struct FnInfo {
+    pub decl: DeclRef
+    /// The method's index in its trait, for a trait method.
+    pub member: u32?
+    /// The type of an impl block (`Self` for a trait method).
+    pub owner: Ty?
+    /// The generic parameters in scope: the trait's, then the function's.
+    pub generics: List[u32]
+    pub trait_id: u32?
+}
+
+pub struct FieldInfo {
+    pub name: String
+    pub ty: Ty
+    /// Declared `ref(static) str`.
+    pub static_ref: bool
+}
+
+pub struct StructInfo {
+    pub decl: DeclRef
+    pub fields: List[FieldInfo]
+    pub params: List[u32]
+    /// An instance: its template and arguments.
+    pub generic: (u32, List[Ty])?
+    /// Field resolution: 0 pending, 1 running, 2 done.
+    pub state: u8
+}
+
+/// What an enum is an instance of.
+pub copy enum Generic {
+    Option,
+    Result,
+    User(u32),
+}
+
+/// A key that tells instances of different templates apart.
+pub fn generic_key(g: Generic) -> u64 {
+    match g {
+        .Option => 1 << 32,
+        .Result => (1 << 32) + 1,
+        .User(t) => t as u64,
+    }
+}
+
+pub struct VFieldInfo {
+    pub name: String?
+    pub ty: Ty
+    pub static_ref: bool
+}
+
+pub struct VariantInfo {
+    pub name: String
+    pub fields: List[VFieldInfo]
+    pub tag: i64
+}
+
+/// A user enum, or an instance of `Option`/`Result` (no declaration).
+pub struct EnumInfo {
+    pub params: List[u32]
+    pub resolved: bool
+    pub decl: DeclRef?
+    pub name: String
+    pub is_copy: bool
+    pub generic: (Generic, List[Ty])?
+    pub tag_ty: IntTy
+    pub explicit_tag: bool
+    pub variants: List[VariantInfo]
+}
+
+/// A type alias and its resolution state: 0 idle, 1 resolving, 2 cyclic.
+pub struct AliasInfo {
+    pub decl: DeclRef
+    pub state: u8
+}
+
+/// A diagnostic of the checker: code, file, span and message.
+pub struct Problem {
+    pub code: String
+    pub file: u32
+    pub span: Span
+    pub message: String
+}
+
+pub struct Globals {
+    pub params: List[ParamInfo]
+    /// The generic parameters in scope, with what they stand for.
+    pub env: List[(String, Ty)]
+    pub traits: List[TraitInfo]
+    /// Whether bounds may leave associated types open (a function's own).
+    pub hidden_ok: bool
+    pub hidden: List[u32]
+    /// The library items marked `@lang`, by role name.
+    pub lang: Map[String, Entry]
+    /// The names each module sees; the standard library shares one view.
+    pub views: List[Map[String, Entry]]
+    pub view: usize
+    pub std_view: usize
+    pub prelude_exports: Map[String, Entry]
+    pub struct_ids: Map[(u32, List[Ty]), u32]
+    pub enum_ids: Map[(u64, List[Ty]), u32]
+    pub list_tpl: u32?
+    pub fns: List[FnInfo]
+    pub consts: List[DeclRef]
+    pub structs: List[StructInfo]
+    pub statics: List[DeclRef]
+    pub aliases: List[AliasInfo]
+    pub enums: List[EnumInfo]
+    pub tables: TypeTables
+    pub problems: List[Problem]
+}
+
+pub fn new_globals(src: Sources) -> Globals {
+    var views = List[Map[String, Entry]].new()
+    for _ in 0..src.users + 1 {
+        views.push(Map.new())
+    }
+    Globals {
+        params: List.new(),
+        env: List.new(),
+        traits: List.new(),
+        hidden_ok: false,
+        hidden: List.new(),
+        lang: Map.new(),
+        views,
+        view: 0,
+        std_view: src.users as usize,
+        prelude_exports: Map.new(),
+        struct_ids: Map.new(),
+        enum_ids: Map.new(),
+        list_tpl: None,
+        fns: List.new(),
+        consts: List.new(),
+        structs: List.new(),
+        statics: List.new(),
+        aliases: List.new(),
+        enums: List.new(),
+        tables: new_tables(),
+        problems: List.new(),
+    }
+}
+
+pub fn copy_tys(ts: [Ty]) -> List[Ty] {
+    var out = List[Ty].with_capacity(ts.len())
+    for t in ts {
+        out.push(t)
+    }
+    out
+}
+
+pub fn clone_variants(vs: [VariantInfo]) -> List[VariantInfo] {
+    var out = List[VariantInfo].new()
+    for v in vs {
+        var fields = List[VFieldInfo].new()
+        for f in v.fields {
+            const name = if f.name is Some(n) { Some(n.clone()) } else { None }
+            fields.push(VFieldInfo { name, ty: f.ty, static_ref: f.static_ref })
+        }
+        out.push(VariantInfo { name: v.name.clone(), fields, tag: v.tag })
+    }
+    out
+}
+
+pub fn copy_ids(xs: [u32]) -> List[u32] {
+    var out = List[u32].with_capacity(xs.len())
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+/// The roles a library item can have (`@lang("name")`).
+const LANG_NAMES: [str; 25] = [
+    "partial_eq", "eq", "partial_ord", "ord", "clone", "default", "display", "debug", "hash", "drop",
+    "iterator", "iterable", "iterable_mut", "into_iterator", "index", "index_mut", "option", "result",
+    "list", "fmt_error", "cstr", "cstr_literal", "std.mem.take_out", "option.expect", "result.expect",
+]
+
+fn is_lang_name(name: str) -> bool {
+    for n in LANG_NAMES {
+        if n == name {
+            return true
+        }
+    }
+    false
+}
+
+impl Globals {
+    pub fn error(mut self, code: str, file: u32, span: Span, take message: String) {
+        self.problems.push(Problem { code: code.to_string(), file, span, message })
+    }
+
+    pub fn has_errors(self) -> bool { !self.problems.is_empty() }
+
+    /// The view of a file's declarations.
+    pub fn file_view(self, file: u32) -> usize {
+        if (file as usize) < self.std_view { file as usize } else { self.std_view }
+    }
+
+    pub fn is_std(self, file: u32) -> bool { file as usize >= self.std_view }
+
+    pub fn set_view(mut self, view: usize) { self.view = view }
+
+    /// Enters the view of `file`; returns the previous view.
+    pub fn view_for(mut self, file: u32) -> usize {
+        const prev = self.view
+        self.view = self.file_view(file)
+        prev
+    }
+
+    pub fn lookup(self, name: str) -> Entry? {
+        if self.views[self.view].get(name.to_string()) is Some(e) { Some(e) } else { None }
+    }
+
+    pub fn declare(mut self, take name: String, e: Entry) {
+        const v = self.view
+        const _ = self.views[v].insert(name, e)
+    }
+
+    /// Creates the parameters of a generic item (bounds come later).
+    pub fn new_params(mut self, file: u32, gs: [GenericParam]) -> List[u32] {
+        var out = List[u32].new()
+        for g in gs {
+            if self.duplicate_param(out[..], g.name.name.as_str()) {
+                const msg = "the generic parameter `{g.name.name}` is declared more than once"
+                self.error("E0301", file, g.name.span, msg)
+                continue
+            }
+            self.params.push(ParamInfo { name: g.name.name.clone(), bounds: List.new() })
+            out.push((self.params.len() - 1) as! u32)
+        }
+        out
+    }
+
+    fn duplicate_param(self, ps: [u32], name: str) -> bool {
+        for p in ps {
+            if self.params[p as usize].name.as_str() == name {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Brings parameters into scope, standing for themselves.
+    pub fn push_env(mut self, ps: [u32]) -> usize {
+        const mark = self.env.len()
+        for p in ps {
+            const name = self.params[p as usize].name.clone()
+            self.env.push((name, Ty.Param(p)))
+        }
+        mark
+    }
+
+    pub fn pop_env(mut self, mark: usize) { self.env.truncate(mark) }
+
+    pub fn env_lookup(self, name: str) -> Ty? {
+        var i = self.env.len()
+        while i > 0 {
+            i -= 1
+            if self.env[i].0.as_str() == name {
+                return Some(self.env[i].1)
+            }
+        }
+        None
+    }
+
+    /// Records an item's `@lang` role (E0920 outside the library, for an
+    /// unknown role, or for a role given twice).
+    pub fn register_lang(mut self, src: Sources, d: DeclRef, entry: Entry) {
+        const item = item_of(src, d)
+        if item.lang is Some(attr) {
+            self.register_role(d, attr, entry)
+        }
+    }
+
+    fn register_role(mut self, d: DeclRef, attr: Ident, entry: Entry) {
+        if !self.is_std(d.file) {
+            self.error("E0920", d.file, attr.span, "`@lang` is reserved for the standard library".to_string())
+        } else if !is_lang_name(attr.name.as_str()) {
+            self.error("E0920", d.file, attr.span, "unknown lang item `{attr.name}`".to_string())
+        } else if self.lang.contains_key(attr.name.clone()) {
+            const msg = "the lang item `{attr.name}` is defined more than once"
+            self.error("E0920", d.file, attr.span, msg)
+        } else {
+            const _ = self.lang.insert(attr.name.clone(), entry)
+        }
+    }
+
+    pub fn lang_struct(self, role: str) -> u32? {
+        if self.lang.get(role.to_string()) is Some(.Struct(s)) { Some(s) } else { None }
+    }
+
+    pub fn lang_enum(self, role: str) -> u32? {
+        if self.lang.get(role.to_string()) is Some(.Enum(e)) { Some(e) } else { None }
+    }
+
+    /// The role an enum template has as `Option` or `Result`.
+    pub fn builtin_role(self, tpl: u32) -> Generic? {
+        if self.lang_enum("option") == Some(tpl) {
+            Some(Generic.Option)
+        } else if self.lang_enum("result") == Some(tpl) {
+            Some(Generic.Result)
+        } else {
+            None
+        }
+    }
+
+    /// The name `Option`/`Result` (or a user template) is declared with.
+    pub fn generic_name(self, g: Generic) -> String {
+        const e = match g {
+            .User(t) => Some(t),
+            .Option => self.lang_enum("option"),
+            .Result => self.lang_enum("result"),
+        }
+        if e is Some(i) { self.enums[i as usize].name.clone() } else { String.new() }
+    }
+}
+
+pub fn visible(item: AstItem) -> bool { !(item.vis is .Private) }
+
+/// The name an item declares (none for an impl block).
+pub fn declared_name(item: AstItem) -> (String, Span)? {
+    match item.kind {
+        .Fn(f) => Some((f.name.name.clone(), f.name.span)),
+        .Const(c) => Some((c.name.name.clone(), c.name.span)),
+        .Struct(s) => Some((s.name.name.clone(), s.name.span)),
+        .Static(s) => Some((s.name.name.clone(), s.name.span)),
+        .Enum(e) => Some((e.name.name.clone(), e.name.span)),
+        .Trait(t) => Some((t.name.name.clone(), t.name.span)),
+        .Alias(a) => Some((a.name.name.clone(), a.name.span)),
+        .Impl(_) => None,
+    }
+}

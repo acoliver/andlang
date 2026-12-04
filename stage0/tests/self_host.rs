@@ -110,3 +110,96 @@ fn parser_matches_stage0() {
         stage0::parser::dump(&file, &diags)
     });
 }
+
+/// The programs among the fixtures: standalone `.and` files under
+/// tests/run, tests/maturity and tests/compile_fail (not the files of a
+/// package, which are modules of a program, not programs).
+fn programs() -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        if dir.join("andlang.toml").is_file() {
+            return;
+        }
+        let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+        entries.sort();
+        for p in entries {
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|e| e == "and") {
+                out.push(p);
+            }
+        }
+    }
+    let root = repo_root();
+    let mut out = Vec::new();
+    for dir in ["tests/run", "tests/maturity", "tests/compile_fail"] {
+        walk(&root.join(dir), &mut out);
+    }
+    out
+}
+
+/// What the self-hosted `types` did with one program.
+enum Outcome {
+    Same,
+    NotPorted,
+    Differs(String),
+}
+
+fn compare_types(path: &Path) -> Option<Outcome> {
+    use stage0::driver::{self, CompileMode};
+    let file = driver::load(&path.to_string_lossy()).ok()?;
+    let mode = CompileMode::Ir(stage0::ir::Depth::Types);
+    let config = stage0::cfg::Config::host(true);
+    let want = driver::compile_with_mode(&file, mode, config, &mut driver::Timings::new(false)).output?;
+    let rel = path.strip_prefix(repo_root()).unwrap();
+    let out = Command::new(compiler()).arg("types").arg(rel).current_dir(repo_root()).output().unwrap();
+    if out.status.code() == Some(3) {
+        return Some(Outcome::NotPorted);
+    }
+    let got = String::from_utf8_lossy(&out.stdout);
+    if got == want {
+        return Some(Outcome::Same);
+    }
+    let at = got.lines().zip(want.lines()).position(|(a, b)| a != b).unwrap_or(0);
+    let line = |s: &str| s.lines().nth(at).unwrap_or("<end>").to_string();
+    let detail = format!(
+        "{}: line {at}\n  stage0:   {}\n  compiler: {}\n  {}",
+        rel.display(),
+        line(&want),
+        line(&got),
+        String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("")
+    );
+    Some(Outcome::Differs(detail))
+}
+
+/// The self-hosted checker's type tables (`andlang types`: collected
+/// declarations, generic parameters and bounds, resolved fields and
+/// variants, and the instances they need) are identical to stage0's for
+/// every program stage0 gets that far with.
+#[test]
+fn types_match_stage0() {
+    let _ = compiler();
+    let programs = programs();
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(p) = programs.get(i) else { break };
+                if let Some(o) = compare_types(p) {
+                    results.lock().unwrap().push(o);
+                }
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    let same = results.iter().filter(|o| matches!(o, Outcome::Same)).count();
+    let not_ported = results.iter().filter(|o| matches!(o, Outcome::NotPorted)).count();
+    let differ: Vec<&String> =
+        results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
+    eprintln!("types: {same} identical, {not_ported} not yet ported, {} different", differ.len());
+    assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
+    assert!(same > 1000, "only {same} programs compared");
+    assert!(not_ported * 100 < results.len(), "{not_ported} of {} programs not yet ported", results.len());
+}
