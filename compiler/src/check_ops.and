@@ -340,18 +340,90 @@ impl Globals {
             return self.error_expr(span)
         }
         var out = List[CallArg].new()
+        const std_callee = self.is_std(self.fns[i as usize].decl.file)
         for k in 0..n {
             const (pmode, pty) = (self.sigs[i as usize].params[k].mode, self.sigs[i as usize].params[k].ty)
-            if args[k].label is Some(_) || pmode is .Mut || args[k].mode is .Mut {
-                self.unported("labeled and `mut` arguments")
+            if args[k].label is Some(l) && l.name != self.sigs[i as usize].params[k].name {
+                self.unported("E0430 for an argument label")
                 return self.error_expr(span)
             }
-            const v = self.expr_hint(src, args[k].value, Some(pty))
-            const cv = self.coerce_expr(src, v, pty, cexpr(src, self.body.file, args[k].value).span)
-            out.push(if pmode is .Take { CallArg.Take(cv) } else { CallArg.Borrow(cv) })
+            match self.call_arg(src, args[k], pmode, pty, std_callee) {
+                Some(a) => out.push(a),
+                None => return self.error_expr(span),
+            }
+        }
+        if !self.mut_args_exclusive(out[..]) {
+            return self.error_expr(span)
         }
         const ret = self.sigs[i as usize].ret
         self.add_expr(ExprKind.Call(i, out), ret, span)
+    }
+
+    /// One argument for a parameter of mode `pmode` and type `pty`.
+    fn call_arg(mut self, src: Sources, a: Arg, pmode: ParamMode, pty: Ty, std_callee: bool) -> CallArg? {
+        const x = cexpr(src, self.body.file, a.value)
+        match (pmode, a.mode) {
+            (.Mut, .Mut) => {
+                if x.kind is .Index(_, r) && self.is_range(src, r) {
+                    self.unported("mutable slice views")
+                    return None
+                }
+                const (p, lt) = self.local_place(src, a.value)?
+                if !self.unify(lt, pty) {
+                    self.unported("E0401 for a `mut` argument")
+                    return None
+                }
+                Some(CallArg.Mut(p, x.span))
+            },
+            (.Mut, _) | (_, .Mut) => {
+                self.unported("E0504 for a `mut` marker")
+                None
+            },
+            _ => {
+                const v = self.expr_hint(src, a.value, Some(pty))
+                if std_callee && pmode is .Borrow && self.resolve(pty) is .String && self.resolve(self.ty_of(v)) is .Str {
+                    self.unported("`str` arguments for `String` parameters of the library")
+                    return None
+                }
+                const before = self.problems.len()
+                const cv = self.coerce_expr(src, v, pty, x.span)
+                if self.problems.len() != before {
+                    return None
+                }
+                Some(if pmode is .Take { CallArg.Take(cv) } else { CallArg.Borrow(cv) })
+            },
+        }
+    }
+
+    fn is_range(self, src: Sources, e: Id[AstExpr]) -> bool {
+        const r = cexpr(src, self.body.file, e)
+        r.kind is .Range(_, _, _)
+    }
+
+    /// E0601 (not yet ported, so conservatively): a local passed as `mut`
+    /// and also used by another argument of the same call.
+    fn mut_args_exclusive(mut self, out: [CallArg]) -> bool {
+        for k in 0..out.len() {
+            const root = match out[k] {
+                .Mut(p, _) => match p.root {
+                    .Local(l) => l,
+                    .Static(_) => continue,
+                },
+                _ => continue,
+            }
+            for j in 0..out.len() {
+                const conflict = j != k && match out[j] {
+                    .Mut(q, _) => q.root is .Local(root),
+                    .Borrow(v) | .Take(v) => self.mentions_local(v, root),
+                    .MutView(_, _, _) => true,
+                }
+                if conflict {
+                    self.unported("E0601 for a `mut` argument used by another argument")
+                    return false
+                }
+            }
+        }
+        true
     }
 }
 

@@ -85,24 +85,39 @@ impl Globals {
     }
 
     fn zonk_block(mut self, b: Id[Block]) {
-        var ids = List[Id[Expr]].new()
         var other = false
+        // Statements in order: an expression, or a deferred block.
+        var items = List[(Id[Expr]?, Id[Block]?)].new()
         ref block = self.body.blocks.get(b)
         for s in block.stmts {
             match s {
-                .Let(_, Some(e)) | .Assign(_, e) | .CompoundAssign(_, _, e, _) | .Expr(e) => ids.push(e),
-                .Defer(_) | .LetRef(_, _) => { other = true },
+                .Let(_, Some(e)) | .Expr(e) => items.push((Some(e), None)),
+                .Assign(p, e) | .CompoundAssign(p, _, e, _) => {
+                    items.push((Some(e), None))
+                    for pr in p.path {
+                        if pr is .Index(i, _) {
+                            items.push((Some(i), None))
+                        }
+                    }
+                },
+                .Defer(d) => items.push((None, Some(d))),
+                .LetRef(_, _) => { other = true },
                 _ => {},
             }
         }
         if other {
-            self.unported("`defer` and `ref` statements")
+            self.unported("`ref` statements")
         }
         if self.body.blocks.get(b).tail is Some(t) {
-            ids.push(t)
+            items.push((Some(t), None))
         }
-        for e in ids {
-            self.zonk(e)
+        for (e, d) in items {
+            if e is Some(x) {
+                self.zonk(x)
+            }
+            if d is Some(x) {
+                self.zonk_block(x)
+            }
         }
         const t = self.final_ty(self.body.blocks.get(b).ty)
         self.body.blocks.get_mut(b).ty = t
@@ -131,18 +146,16 @@ impl Globals {
                 blocks.push(b)
             },
             .Unary(_, x) => kids.push(x),
-            .Binary(_, l, r) => {
+            .Tuple(es) | .Array(es) => {
+                for x in es {
+                    kids.push(x)
+                }
+            },
+            .Binary(_, l, r) | .Index(l, r) => {
                 kids.push(l)
                 kids.push(r)
             },
-            .Call(_, args) | .Intrinsic(_, args) => {
-                for a in args {
-                    match a {
-                        .Borrow(x) | .Take(x) => kids.push(x),
-                        _ => {},
-                    }
-                }
-            },
+            .Call(_, args) | .Intrinsic(_, args) => arg_kids(args[..], mut kids),
             .Print(_, parts) | .Format(parts) | .Panic(parts) => {
                 for p in parts {
                     match p {
@@ -168,6 +181,23 @@ impl Globals {
         if x.kind is .FloatLit(text) {
             const v = if x.ty is .Float(.F32) { parse_f32(text.as_str()) } else { parse_float(text.as_str()) }
             self.body.exprs.get_mut(e).kind = ExprKind.Float(v)
+        }
+    }
+}
+
+/// The expressions of call arguments, in evaluation order: values, and
+/// the indices of `mut` places.
+fn arg_kids(args: [CallArg], mut kids: List[Id[Expr]]) {
+    for a in args {
+        match a {
+            .Borrow(x) | .Take(x) | .MutView(x, _, _) => kids.push(x),
+            .Mut(p, _) => {
+                for pr in p.path {
+                    if pr is .Index(i, _) {
+                        kids.push(i)
+                    }
+                }
+            },
         }
     }
 }

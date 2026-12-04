@@ -1,0 +1,115 @@
+// Indexing arrays and slices, as a value and as a place
+// (stage0/src/check/index.rs `index_expr`, stmt.rs `element_place`).
+// Library types with `index` methods (`List`, `Map`) and slicing with a
+// range are not ported yet.
+
+import self.ast.{Expr as AstExpr, Span}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, ExprKind, Place, Proj, local_place}
+import self.globals.{Globals, Sources}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// The element type for indexing a value of type `t`, or None after
+    /// recording why not (an unported form or error).
+    fn index_elem(mut self, t: Ty) -> Ty? {
+        match self.resolve(t) {
+            .Array(_) | .Slice(_) => self.elem_of(t),
+            .Error => None,
+            .Struct(_) => {
+                self.unported("indexing a library type")
+                None
+            },
+            .Ref(_) | .Boxed(_) => {
+                self.unported("indexing through a borrow or box")
+                None
+            },
+            _ => {
+                self.unported("E0405 and E0410 for indexing")
+                None
+            },
+        }
+    }
+
+    /// The index of `base[index]`: a `usize`. None if not an index.
+    fn index_value(mut self, src: Sources, index: Id[AstExpr]) -> Id[Expr]? {
+        const x = cexpr(src, self.body.file, index)
+        if x.kind is .Range(_, _, _) {
+            self.unported("slicing with a range")
+            return None
+        }
+        const usize = Ty.Int(IntTy.Usize)
+        const i = self.expr_hint(src, index, Some(usize))
+        if !self.coerce(src, self.ty_of(i), usize, x.span) {
+            return None
+        }
+        Some(i)
+    }
+
+    pub fn index_expr(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], span: Span) -> Id[Expr] {
+        if self.is_fn_name(src, base) {
+            self.unported("generic functions as values")
+            return self.error_expr(span)
+        }
+        const b = self.expr(src, base)
+        if self.resolve(self.ty_of(b)) is .Struct(_) {
+            self.unported("indexing a library type")
+            return self.error_expr(span)
+        }
+        if self.resolve(self.ty_of(b)) is .Ref(_) || self.resolve(self.ty_of(b)) is .Boxed(_) {
+            self.unported("indexing through a borrow or box")
+            return self.error_expr(span)
+        }
+        const i = match self.index_value(src, index) {
+            Some(i) => i,
+            None => return self.error_expr(span),
+        }
+        match self.index_elem(self.ty_of(b)) {
+            Some(et) => self.add_expr(ExprKind.Index(b, i), et, span),
+            None => self.error_expr(span),
+        }
+    }
+
+    /// Whether `e` names a function item (`f[T]` is a generic function).
+    fn is_fn_name(self, src: Sources, e: Id[AstExpr]) -> bool {
+        const x = cexpr(src, self.body.file, e)
+        match x.kind {
+            .Name(n) => self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is Some(.Fn(_)),
+            _ => false,
+        }
+    }
+
+    /// A place that can be assigned: a local, or an element of an array
+    /// held in one (a slice element needs a `mut` view, not ported).
+    pub fn assign_place(mut self, src: Sources, e: Id[AstExpr]) -> (Place, Ty)? {
+        const x = cexpr(src, self.body.file, e)
+        match x.kind {
+            .Paren(y) => self.assign_place(src, y),
+            .Name(id) => {
+                const l = match self.lookup_local(id.name.as_str()) {
+                    Some(l) => l,
+                    None => {
+                        self.unported("assigning to a static or an unknown name")
+                        return None
+                    },
+                }
+                Some((local_place(l), self.body.locals[l as usize].ty))
+            },
+            .Index(base, index) => {
+                var (p, t) = self.assign_place(src, base)?
+                if !(self.resolve(t) is .Array(_)) {
+                    self.unported("assigning to an element of this type")
+                    return None
+                }
+                const i = self.index_value(src, index)?
+                const et = self.index_elem(t)?
+                p.path.push(Proj.Index(i, x.span))
+                Some((p, et))
+            },
+            _ => {
+                self.unported("this assignment target")
+                None
+            },
+        }
+    }
+}

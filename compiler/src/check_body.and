@@ -62,7 +62,13 @@ impl Globals {
             .Bind(mutable, pat, ty, init, else_, span) => self.bind_stmt(src, mutable, pat, ty, init, else_ is Some(_), span, mut out),
             .Assign(place, op, op_span, value) => self.assign(src, place, op, op_span, value, mut out),
             .Ref(_, _, _, _) => self.unported("`ref` bindings"),
-            .Defer(_, _) => self.unported("`defer`"),
+            .Defer(b, _) => {
+                const saved = self.body.defer_barrier
+                self.body.defer_barrier = Some(self.body.loops.len())
+                const block = self.block(src, b)
+                self.body.defer_barrier = saved
+                out.push(Stmt.Defer(block))
+            },
         }
     }
 
@@ -129,21 +135,21 @@ impl Globals {
     }
 
     /// A local named as an assignment target (other places are not ported).
-    fn local_place(mut self, src: Sources, e: Id[AstExpr]) -> (Place, Ty)? {
-        const x = cexpr(src, self.body.file, e)
-        if x.kind is .Name(id) && self.lookup_local(id.name.as_str()) is Some(l) {
-            if !kind_mutable(self.body.locals[l as usize].kind) {
-                self.unported("E0503 for assigning to an immutable binding")
-                return None
-            }
-            if self.resolve(self.body.locals[l as usize].ty) is .Ref(_) {
-                self.unported("assigning through a `mut ref`")
-                return None
-            }
-            return Some((local_place(l), self.body.locals[l as usize].ty))
+    pub fn local_place(mut self, src: Sources, e: Id[AstExpr]) -> (Place, Ty)? {
+        const (p, t) = self.assign_place(src, e)?
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(_) => return None,
         }
-        self.unported("this assignment target")
-        None
+        if !kind_mutable(self.body.locals[l as usize].kind) {
+            self.unported("E0503 for assigning to an immutable binding")
+            return None
+        }
+        if p.path.is_empty() && self.resolve(t) is .Ref(_) {
+            self.unported("assigning through a `mut ref`")
+            return None
+        }
+        Some((p, t))
     }
 
     /// `e` where type `t` is wanted (stage0's `coerce_expr` without the
@@ -196,8 +202,13 @@ impl Globals {
                 const ty = self.block_ty(block)
                 self.add_expr(ExprKind.Block(block), ty, e.span)
             },
-            .InferredVariant(_) | .Match(_, _) | .Tuple(_) | .Array(_) | .Closure(_, _, _) | .Repeat(_, _) | .Unsafe(_) | .Unchecked(_) => {
-                self.unported("this expression with an expected type")
+            .Array(elems) => self.array_lit(src, elems[..], hint, e.span),
+            .InferredVariant(_) | .Match(_, _) | .Tuple(_) | .Closure(_, _, _) | .Repeat(_, _) | .Unsafe(_) | .Unchecked(_) => {
+                self.unported("expression form {expr_form(e.kind)} with an expected type")
+                self.error_expr(e.span)
+            },
+            .Name(id) if is_prelude_variant(id.name.as_str()) => {
+                self.unported("`None`, `Some`, `Ok` and `Err`")
                 self.error_expr(e.span)
             },
             // The expected type only guides generic and variant calls,
@@ -228,6 +239,8 @@ impl Globals {
                 self.add_expr(ExprKind.Block(block), ty, span)
             },
             .Return(v) => self.return_expr(src, v, span),
+            .Array(elems) => self.array_lit(src, elems[..], None, span),
+            .Index(b, i) => self.index_expr(src, b, i, span),
             .Loop(label, body) => self.loop_expr(src, clone_label(label), body, span),
             .While(label, c, body) => self.while_expr(src, clone_label(label), c, body, span),
             .Break(label, v) => self.break_expr(src, clone_label(label), v, span),
@@ -238,6 +251,34 @@ impl Globals {
                 self.error_expr(span)
             },
         }
+    }
+
+    /// The element type of an array or slice type (a `List` is not ported).
+    pub fn elem_of(mut self, t: Ty) -> Ty? {
+        match self.resolve(t) {
+            .Array(a) => Some(self.tables.arrays[a as usize].0),
+            .Slice(s) => Some(self.tables.slices[s as usize]),
+            .Struct(_) => {
+                self.unported("`List` element types")
+                None
+            },
+            _ => None,
+        }
+    }
+
+    fn array_lit(mut self, src: Sources, elems: [Id[AstExpr]], hint: Ty?, span: Span) -> Id[Expr] {
+        const known = match hint {
+            Some(h) => self.elem_of(h),
+            None => None,
+        }
+        const et = if known is Some(t) { t } else { self.fresh(Class.Any) }
+        var vals = List[Id[Expr]].new()
+        for x in elems {
+            const v = self.expr_hint(src, x, Some(et))
+            vals.push(self.coerce_expr(src, v, et, cexpr(src, self.body.file, x).span))
+        }
+        const ty = self.tables.array(et, vals.len() as u64)
+        self.add_expr(ExprKind.Array(vals), ty, span)
     }
 
     pub fn int_literal(mut self, digits: str, suffix: String?, negative: bool, span: Span) -> Id[Expr] {
@@ -279,7 +320,24 @@ impl Globals {
         self.error_expr(span)
     }
 
+    /// Whether a jump to the loop at `loop_index` (None: out of the
+    /// function) leaves a `defer` block (E0460, not yet ported).
+    pub fn jump_out_of_defer(mut self, loop_index: usize?) -> bool {
+        const barrier = match self.body.defer_barrier {
+            Some(b) => b,
+            None => return false,
+        }
+        if loop_index is Some(i) && i >= barrier {
+            return false
+        }
+        self.unported("E0460 for a jump out of `defer`")
+        true
+    }
+
     fn return_expr(mut self, src: Sources, v: Id[AstExpr]?, span: Span) -> Id[Expr] {
+        if self.jump_out_of_defer(None) {
+            return self.error_expr(span)
+        }
         const ret = self.body.ret
         const value = match v {
             Some(x) => {
@@ -311,3 +369,5 @@ fn expr_form(k: A) -> str {
         .Unsafe(_) => "unsafe", .Unchecked(_) => "unchecked", .CStr(_) => "cstr", _ => "other",
     }
 }
+
+fn is_prelude_variant(n: str) -> bool { n == "None" || n == "Some" || n == "Ok" || n == "Err" }

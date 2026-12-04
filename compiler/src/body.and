@@ -47,6 +47,9 @@ pub struct Body {
     pub blocks: Arena[Block]
     /// Names bound by `is` tests whose scope has ended (for E0310).
     pub cond_names: List[String]
+    /// Inside a `defer` block: the loop stack depth at its start (jumps to
+    /// outer loops and `return` are E0460).
+    pub defer_barrier: usize?
     /// The function's body block, once checked (none for a foreign function).
     pub root: Id[Block]?
     /// The first form met that the self-hosted checker does not handle yet.
@@ -67,6 +70,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         pats: Arena.new(),
         blocks: Arena.new(),
         cond_names: List.new(),
+        defer_barrier: None,
         root: None,
         unported: None,
     }

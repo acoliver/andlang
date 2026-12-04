@@ -46,6 +46,7 @@ import self.check_ops
 import self.finish_body
 import self.check_loops
 import self.check_methods
+import self.check_index
 import self.check_main.{types_command, decls_command, ir_command}
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir FILE"

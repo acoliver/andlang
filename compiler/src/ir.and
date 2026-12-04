@@ -160,7 +160,9 @@ pub enum ExprKind {
     Unary(UnOp, Id[Expr]),
     Binary(BinOp, Id[Expr], Id[Expr]),
     Tuple(List[Id[Expr]]),
+    Array(List[Id[Expr]]),
     Field(Id[Expr], u32),
+    Index(Id[Expr], Id[Expr]),
     Struct(u32, List[(u32, Id[Expr])]),
     Variant(u32, u32, List[(u32, Id[Expr])]),
 }

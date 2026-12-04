@@ -117,13 +117,13 @@ impl Globals {
 
     /// Whether expression `e` reads local `l` (conservatively: any
     /// expression not yet walked here counts as a use).
-    fn mentions_local(self, e: Id[Expr], l: u32) -> bool {
+    pub fn mentions_local(self, e: Id[Expr], l: u32) -> bool {
         ref x = self.body.exprs.get(e)
         match x.kind {
             .Local(k) => k == l,
             .Int(_) | .Float(_) | .FloatLit(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit | .Static(_) => false,
             .Unary(_, y) => self.mentions_local(y, l),
-            .Binary(_, a, b) => self.mentions_local(a, l) || self.mentions_local(b, l),
+            .Binary(_, a, b) | .Index(a, b) => self.mentions_local(a, l) || self.mentions_local(b, l),
             .Intrinsic(_, args) | .Call(_, args) => {
                 var found = false
                 for a in args {

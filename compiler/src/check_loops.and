@@ -67,12 +67,18 @@ impl Globals {
     /// The loop a `break` or `continue` leaves, by index into `body.loops`.
     fn jump_target(mut self, label: Ident?, span: Span, kw: str) -> usize? {
         if self.body.loops.is_empty() {
+            if self.jump_out_of_defer(None) {
+                return None
+            }
             self.error("E0442", self.body.file, span, "`{kw}` outside of a loop")
             return None
         }
         const l = match label {
             Some(l) => l.clone(),
-            None => return Some(self.body.loops.len() - 1),
+            None => {
+                const i = self.body.loops.len() - 1
+                return if self.jump_out_of_defer(Some(i)) { None } else { Some(i) }
+            },
         }
         if self.lookup_local(l.name.as_str()) is Some(_) {
             self.unported("E0311 for a label that is also a variable")
@@ -82,7 +88,7 @@ impl Globals {
         while i > 0 {
             i -= 1
             if self.body.loops[i].label is Some(n) && n == l.name {
-                return Some(i)
+                return if self.jump_out_of_defer(Some(i)) { None } else { Some(i) }
             }
         }
         None
