@@ -1,0 +1,222 @@
+// Calls of user functions and methods, with or without a receiver
+// (stage0/src/check/args.rs `user_call_known`; call.rs `method_with`,
+// `receiver_binds`, `user_method`; paths.rs `type_path`, `assoc_call`;
+// bounds.rs `trait_method`, `fresh_args`, `sig_for`; gen.rs `match_ty`).
+
+import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
+import self.types.{Ty, int_from_name}
+import self.ir.{Expr, ExprKind, CallArg, Place}
+import self.globals.{Globals, Sources, Bound, Entry, fn_decl}
+import self.body.{Class}
+import self.const_expr.{cexpr}
+
+/// The receiver of a method call: a place, or a value.
+pub enum Recv {
+    Place(Place, Ty),
+    Value(Id[Expr]),
+}
+
+impl Globals {
+    /// A call of function `f` whose generic arguments `known` are given
+    /// (the rest are inferred), with the receiver `recv` (named at
+    /// `rspan`) as the first argument of a method.
+    pub fn call_known(mut self, src: Sources, f: u32, known: [(u32, Ty)], take recv: Recv?, rspan: Span, args: [Arg], span: Span) -> Id[Expr] {
+        const generic = !self.fns[f as usize].generics.is_empty()
+        var tys = List[Ty].new()
+        var map = List[(u32, Ty)].new()
+        for k in 0..self.fns[f as usize].generics.len() {
+            const p = self.fns[f as usize].generics[k]
+            var t: Ty? = None
+            for kn in known {
+                if kn.0 == p && t is None {
+                    t = Some(kn.1)
+                }
+            }
+            const a = if t is Some(x) { x } else { self.fresh(Class.Any) }
+            tys.push(a)
+            map.push((p, a))
+            if self.has_assoc_bounds(p) {
+                self.unported("associated types in a generic call's bounds")
+                return self.error_expr(span)
+            }
+        }
+        var out = List[CallArg].new()
+        const first = if recv is Some(_) { 1 } else { 0 }
+        var r = recv
+        match take r {
+            Some(rv) => {
+                const pmode = self.sigs[f as usize].params[0].mode
+                var rv1 = rv
+                match self.receiver_arg(pmode, take rv1, rspan) {
+                    Some(a) => out.push(a),
+                    None => return self.error_expr(span),
+                }
+            },
+            None => {},
+        }
+        if !self.explicit_args(src, f, first, map[..], args, mut out) {
+            return self.error_expr(span)
+        }
+        const ret = self.subst(src, self.sigs[f as usize].ret, map[..])
+        if generic {
+            const k = self.body.call_tys.len() as! u32
+            self.body.call_tys.push(tys)
+            return self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)
+        }
+        self.add_expr(ExprKind.Call(f, out), ret, span)
+    }
+
+    /// The receiver as the first argument, by the mode of `self`.
+    fn receiver_arg(mut self, pmode: ParamMode, take r: Recv, rspan: Span) -> CallArg? {
+        var rr = r
+        match take rr {
+            .Place(p, _) if pmode is .Mut => Some(CallArg.Mut(p, rspan)),
+            .Place(p, _) => {
+                const v = self.place_expr(p, rspan)?
+                Some(if pmode is .Take { CallArg.Take(v) } else { CallArg.Borrow(v) })
+            },
+            .Value(v) if pmode is .Mut => {
+                self.unported("E0503 for a temporary `mut self` receiver")
+                None
+            },
+            .Value(v) => Some(if pmode is .Take { CallArg.Take(v) } else { CallArg.Borrow(v) }),
+        }
+    }
+
+    /// The arguments for parameters `first..` of `f` (types substituted
+    /// by `map`), after the receiver in `out`. False if not ported.
+    fn explicit_args(mut self, src: Sources, f: u32, first: usize, map: [(u32, Ty)], args: [Arg], mut out: List[CallArg]) -> bool {
+        const n = self.sigs[f as usize].params.len() - first
+        if args.len() != n {
+            self.unported("E0402 for a call")
+            return false
+        }
+        const std_callee = self.is_std(self.fns[f as usize].decl.file)
+        for k in 0..n {
+            const pmode = self.sigs[f as usize].params[first + k].mode
+            const pty = self.subst(src, self.sigs[f as usize].params[first + k].ty, map)
+            if args[k].label is Some(l) && l.name != self.sigs[f as usize].params[first + k].name {
+                self.unported("E0430 for an argument label")
+                return false
+            }
+            match self.call_arg(src, args[k], pmode, pty, std_callee) {
+                Some(a) => out.push(a),
+                None => return false,
+            }
+        }
+        self.mut_args_exclusive(out[..])
+    }
+
+    /// The type a path names in `T.f(args)`: `Self`, a type parameter, an
+    /// integer type or a struct.
+    pub fn type_path(mut self, src: Sources, base: Id[AstExpr]) -> Ty? {
+        const x = cexpr(src, self.body.file, base)
+        const name = match x.kind {
+            .Name(n) if self.lookup_local(n.name.as_str()) is None => n.name.clone(),
+            _ => return None,
+        }
+        if name.as_str() == "Self" {
+            return self.body.self_ty
+        }
+        if self.env_lookup(name.as_str()) is Some(t) {
+            return Some(t)
+        }
+        if int_from_name(name.as_str()) is Some(it) {
+            return Some(Ty.Int(it))
+        }
+        match name.as_str() {
+            "f32" | "f64" | "bool" | "char" | "str" => {
+                self.unported("associated functions of primitive types")
+                return None
+            },
+            _ => {},
+        }
+        match self.lookup(name.as_str()) {
+            Some(.Struct(s)) => Some(self.fresh_nominal(src, Ty.Struct(s))),
+            _ => None,
+        }
+    }
+
+    /// A generic struct named without arguments: an instance with fresh
+    /// arguments, except inside the struct's own items.
+    fn fresh_nominal(mut self, src: Sources, t: Ty) -> Ty {
+        const s = match t {
+            .Struct(s) if self.structs[s as usize].generic is None => s,
+            _ => return t,
+        }
+        const n = self.structs[s as usize].params.len()
+        if n == 0 {
+            return t
+        }
+        for k in 0..self.env.len() {
+            if self.env[k].1 is .Param(p) {
+                for q in self.structs[s as usize].params {
+                    if q == p {
+                        return t
+                    }
+                }
+            }
+        }
+        var args = List[Ty].new()
+        for _ in 0..n {
+            args.push(self.fresh(Class.Any))
+        }
+        self.struct_instance(src, s, args)
+    }
+
+    /// `T.name(args)`: an inherent associated function or method of the
+    /// type, else a method of a trait it implements.
+    pub fn assoc_call(mut self, src: Sources, t: Ty, name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        const tr = self.resolve(t)
+        const tpl = self.nominal_template(tr)
+        if self.method_named(tpl, name.name.as_str()) is Some(f) {
+            if !self.method_accessible(src, f) {
+                return self.error_expr(span)
+            }
+            var binds = List[(u32, Ty)].new()
+            if self.fns[f as usize].owner is Some(owner) {
+                const gens = copy_ids(self.fns[f as usize].generics[..])
+                const _ = self.match_ty(owner, tr, gens[..], mut binds)
+            }
+            return self.call_known(src, f, binds[..], None, span, args, span)
+        }
+        var tm = self.trait_method_for(src, tr, name.name.as_str())
+        match take tm {
+            Some((f, known)) => self.call_known(src, f, known[..], None, span, args, span),
+            None => {
+                self.unported("E0403 for an associated function")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    /// The inherent method or associated function `name` of a template.
+    pub fn method_named(self, tpl: Ty, name: str) -> u32? {
+        const key = name.to_string()
+        match tpl {
+            .Struct(s) => if self.structs[s as usize].methods.get(key) is Some(f) { Some(f) } else { None },
+            .Enum(e) => if self.enums[e as usize].methods.get(key) is Some(f) { Some(f) } else { None },
+            .Slice(_) => if self.slice_methods.get(key) is Some(f) { Some(f) } else { None },
+            _ => None,
+        }
+    }
+
+    /// E0306 for a method of another module that is not `pub` is not
+    /// ported: false (recorded) if `f` might be inaccessible.
+    pub fn method_accessible(mut self, src: Sources, f: u32) -> bool {
+        const d = self.fns[f as usize].decl
+        if self.file_view(d.file) == self.view || fn_decl(src, d, self.fns[f as usize].member).vis is .Pub {
+            return true
+        }
+        self.unported("E0306 for a method")
+        false
+    }
+}
+
+fn copy_ids(xs: [u32]) -> List[u32] {
+    var out = List[u32].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
+}

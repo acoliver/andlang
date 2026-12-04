@@ -135,107 +135,15 @@ impl Globals {
         self.add_expr(ExprKind.Intrinsic(name, out), ret, span)
     }
 
-    /// The type a path names in `T.f(args)`: a type parameter (other type
-    /// paths are not ported yet).
-    pub fn type_path(self, src: Sources, base: Id[AstExpr]) -> Ty? {
-        const x = cexpr(src, self.body.file, base)
-        match x.kind {
-            .Name(n) if self.lookup_local(n.name.as_str()) is None => {
-                if n.name.as_str() == "Self" {
-                    return None
-                }
-                match self.env_lookup(n.name.as_str()) {
-                    Some(t) if t is .Param(_) => Some(t),
-                    _ => None,
-                }
-            },
-            _ => None,
-        }
-    }
-
-    /// `T.name(args)` for a type parameter `T`: a method of a trait its
-    /// bounds give.
-    pub fn assoc_call(mut self, src: Sources, t: Ty, name: Ident, args: [Arg], span: Span) -> Id[Expr] {
-        var found = List[(u32, Bound)].new()
-        if self.resolve(t) is .Param(p) {
-            var cands = List[Bound].new()
-            for k in 0..self.params[p as usize].bounds.len() {
-                const b = self.params[p as usize].bounds[k].clone()
-                self.bound_closure(b, mut cands)
-            }
-            for b in cands {
-                for m in self.traits[b.trait_id as usize].methods {
-                    if m.0 == name.name {
-                        found.push((m.1, b.clone()))
-                    }
-                }
-            }
-        }
-        if found.len() != 1 {
-            self.unported("E0403 and E0720 for an associated function")
-            return self.error_expr(span)
-        }
-        const (f, b) = (found[0].0, found[0].1.clone())
-        var known = List[(u32, Ty)].new()
-        known.push((self.traits[b.trait_id as usize].self_param, t))
-        for k in 0..self.traits[b.trait_id as usize].params.len() {
-            known.push((self.traits[b.trait_id as usize].params[k], b.args[k]))
-        }
-        self.generic_call(src, f, known[..], args, span)
-    }
-
     /// A call of generic function `f` with fresh type arguments (those in
-    /// `known` given): its signature with them substituted.
+    /// `known` given).
     pub fn generic_call(mut self, src: Sources, f: u32, known: [(u32, Ty)], args: [Arg], span: Span) -> Id[Expr] {
-        var tys = List[Ty].new()
-        var map = List[(u32, Ty)].new()
-        for k in 0..self.fns[f as usize].generics.len() {
-            const p = self.fns[f as usize].generics[k]
-            var t: Ty? = None
-            for kn in known {
-                if kn.0 == p {
-                    t = Some(kn.1)
-                }
-            }
-            const a = if t is Some(x) { x } else { self.fresh(Class.Any) }
-            tys.push(a)
-            map.push((p, a))
-            if self.has_assoc_bounds(p) {
-                self.unported("associated types in a generic call's bounds")
-                return self.error_expr(span)
-            }
-        }
-        const n = self.sigs[f as usize].params.len()
-        if args.len() != n {
-            self.unported("E0402 for a call")
-            return self.error_expr(span)
-        }
-        const std_callee = self.is_std(self.fns[f as usize].decl.file)
-        var out = List[CallArg].new()
-        for k in 0..n {
-            const pmode = self.sigs[f as usize].params[k].mode
-            const pty = self.subst(src, self.sigs[f as usize].params[k].ty, map[..])
-            if args[k].label is Some(l) && l.name != self.sigs[f as usize].params[k].name {
-                self.unported("E0430 for an argument label")
-                return self.error_expr(span)
-            }
-            match self.call_arg(src, args[k], pmode, pty, std_callee) {
-                Some(a) => out.push(a),
-                None => return self.error_expr(span),
-            }
-        }
-        if !self.mut_args_exclusive(out[..]) {
-            return self.error_expr(span)
-        }
-        const ret = self.subst(src, self.sigs[f as usize].ret, map[..])
-        const k = self.body.call_tys.len() as! u32
-        self.body.call_tys.push(tys)
-        self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)
+        self.call_known(src, f, known, None, span, args, span)
     }
 
     /// Whether a bound of parameter `p` names associated types (whose
     /// unification, `unify_assoc_args`, is not ported).
-    fn has_assoc_bounds(self, p: u32) -> bool {
+    pub fn has_assoc_bounds(self, p: u32) -> bool {
         for b in self.params[p as usize].bounds {
             if self.traits[b.trait_id as usize].declared != b.args.len() {
                 return true

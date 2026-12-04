@@ -57,6 +57,8 @@ import self.check_for
 import self.check_borrow
 import self.check_unsafe
 import self.check_is
+import self.check_user_calls
+import self.check_user_methods
 import self.check_main.{types_command, decls_command, ir_command}
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir FILE"

@@ -7,6 +7,7 @@ import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, CallArg, LocalKind, Place, Proj, local_place}
 import self.globals.{Globals, Sources}
 import self.const_expr.{cexpr}
+import self.check_user_calls.{Recv}
 
 /// A built-in method: its intrinsic, how it takes the receiver, its other
 /// parameters (borrowed) and its result.
@@ -69,6 +70,9 @@ impl Globals {
         if rt is .Ptr(_) && self.ptr_sig(m, rt) is Some(sig) {
             return self.intrinsic_method(src, base, p, b.span, sig, args, span)
         }
+        if (rt is .String || rt is .Str) && m == "as_ptr" {
+            return self.intrinsic_method(src, base, p, b.span, self.as_ptr_sig(), args, span)
+        }
         if rt is .String && string_sig(m) is Some(sig) {
             return self.intrinsic_method(src, base, p, b.span, sig, args, span)
         }
@@ -78,25 +82,41 @@ impl Globals {
                 None => self.error_expr(span),
             }
         }
-        self.unported("this method")
-        self.error_expr(span)
+        // Methods of the boxed value.
+        const bt = self.deref_place(mut p, t)
+        self.user_method_call(src, base, name, Recv.Place(p, bt), bt, b.span, args, span)
     }
 
     /// A method of a value that is not a place (`f().len()`).
     fn value_method_call(mut self, src: Sources, base: Id[AstExpr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
-        const v = self.expr(src, base)
+        var v = self.expr(src, base)
+        // Methods of a borrowed value act on what it borrows.
+        if self.resolve(self.ty_of(v)) is .Ref(r) && self.tables.refs[r as usize].1 {
+            self.unported("methods of a `mut ref` value")
+            return self.error_expr(span)
+        }
+        while self.resolve(self.ty_of(v)) is .Ref(_) {
+            v = self.deref_value(v)
+        }
         const rt = self.resolve(self.ty_of(v))
         const m = name.name.as_str()
         if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
             return self.str_call(src, v, m, args, span)
+        }
+        if (rt is .String || rt is .Str) && m == "as_ptr" {
+            var out0 = List[CallArg].new()
+            out0.push(CallArg.Borrow(v))
+            return self.finish_intrinsic(src, self.as_ptr_sig(), None, take out0, args, span)
         }
         if rt is .Ptr(_) && self.ptr_sig(m, rt) is Some(sig) {
             var out = List[CallArg].new()
             out.push(CallArg.Borrow(v))
             return self.finish_intrinsic(src, sig, None, take out, args, span)
         }
-        self.unported("method calls on a value")
-        self.error_expr(span)
+        const bv = self.auto_deref(v)
+        const bt = self.ty_of(bv)
+        const rspan = cexpr(src, self.body.file, base).span
+        self.user_method_call(src, base, name, Recv.Value(bv), bt, rspan, args, span)
     }
 
     /// Whether `e` names a place (stage0's `is_place_expr`).
@@ -206,6 +226,12 @@ impl Globals {
             all.push(CallArg.Borrow(cv))
         }
         self.add_expr(ExprKind.Intrinsic(m.name, all), m.ret, span)
+    }
+
+    /// `s.as_ptr()` of a `str` or `String`: a `*u8`.
+    fn as_ptr_sig(mut self) -> MethodSig {
+        const ret = self.tables.pointer(Ty.Int(IntTy.U8), false)
+        MethodSig { name: "AsPtr", mutates: false, params: List.new(), ret }
     }
 
     /// The methods of raw pointers (stage0's `ptr_sig`).

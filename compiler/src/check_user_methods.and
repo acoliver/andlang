@@ -1,0 +1,271 @@
+// Methods of user types and trait methods (stage0/src/check/call.rs
+// `method_call_inner` after the built-in methods, `method_with`,
+// `receiver_binds`, `user_method`; bounds.rs `trait_method`; gen.rs
+// `match_ty`).
+
+import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
+import self.types.{Ty}
+import self.ir.{Expr, Place, Proj}
+import self.globals.{Globals, Sources, Bound}
+import self.check_user_calls.{Recv}
+
+impl Globals {
+    /// A method of a user type or a trait method, on receiver `recv` of
+    /// type `rt` (boxes already looked through).
+    pub fn user_method_call(mut self, src: Sources, base: Id[AstExpr], name: Ident, take recv: Recv, rt: Ty, rspan: Span, args: [Arg], span: Span) -> Id[Expr] {
+        const r = self.resolve(rt)
+        const m = name.name.as_str()
+        if !(r is .Struct(_) || r is .Enum(_) || r is .Param(_)) {
+            self.unported("this method")
+            return self.error_expr(span)
+        }
+        const tpl = self.nominal_template(r)
+        const own = self.method_named(tpl, m)
+        if own is None {
+            var tm = self.trait_method_for(src, r, m)
+            return match take tm {
+                Some((f, known)) => {
+                    var r0 = recv
+                    self.method_with(src, f, known[..], base, take r0, rspan, args, span)
+                },
+                None => {
+                    self.unported("E0403 and built-in methods of this type")
+                    self.error_expr(span)
+                },
+            }
+        }
+        const f = own.unwrap()
+        if !self.has_self(f) {
+            self.unported("E0403 for an associated function called as a method")
+            return self.error_expr(span)
+        }
+        if !self.method_accessible(src, f) {
+            return self.error_expr(span)
+        }
+        var binds = List[(u32, Ty)].new()
+        if self.fns[f as usize].owner is Some(owner) {
+            var gens = List[u32].new()
+            for g in self.fns[f as usize].generics {
+                gens.push(g)
+            }
+            const _ = self.match_ty(owner, r, gens[..], mut binds)
+        }
+        var r1 = recv
+        self.method_with(src, f, binds[..], base, take r1, rspan, args, span)
+    }
+
+    pub fn has_self(self, f: u32) -> bool {
+        !self.sigs[f as usize].params.is_empty() && self.sigs[f as usize].params[0].name.as_str() == "self"
+    }
+
+    /// Calls method `f` on the receiver; a `mut self` receiver must be a
+    /// mutable place.
+    fn method_with(mut self, src: Sources, f: u32, known: [(u32, Ty)], base: Id[AstExpr], take recv: Recv, rspan: Span, args: [Arg], span: Span) -> Id[Expr] {
+        if !self.has_self(f) {
+            self.unported("E0403 for an associated function called as a method")
+            return self.error_expr(span)
+        }
+        var rv = recv
+        if !(self.sigs[f as usize].params[0].mode is .Mut) {
+            return self.call_known(src, f, known, Some(take rv), rspan, args, span)
+        }
+        match take rv {
+            .Place(_, t) => {
+                if self.resolve(t) is .Slice(_) {
+                    self.unported("`mut self` methods of slices")
+                    return self.error_expr(span)
+                }
+                var (p, pt) = match self.local_place(src, base) {
+                    Some(x) => x,
+                    None => return self.error_expr(span),
+                }
+                const _ = self.deref_place(mut p, pt)
+                self.call_known(src, f, known, Some(Recv.Place(p, t)), rspan, args, span)
+            },
+            .Value(_) => {
+                self.unported("E0503 for a temporary `mut self` receiver")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    /// A trait method for a receiver of type `rt`: from the bounds of a
+    /// type parameter, or from an impl that applies to the type. The
+    /// method and the known generic arguments (`Self`, the trait's
+    /// parameters). An ambiguity (E0720) is not ported.
+    pub fn trait_method_for(mut self, src: Sources, rt0: Ty, name: str) -> (u32, List[(u32, Ty)])? {
+        const rt = self.resolve(rt0)
+        var cands = List[Bound].new()
+        match rt {
+            .Param(p) => {
+                for k in 0..self.params[p as usize].bounds.len() {
+                    const b = self.params[p as usize].bounds[k].clone()
+                    self.bound_closure(b, mut cands)
+                }
+            },
+            .Infer(_) | .Error => return None,
+            _ => self.impl_bounds(src, rt, mut cands),
+        }
+        var found = List[(u32, Bound)].new()
+        for b in cands {
+            for m in self.traits[b.trait_id as usize].methods {
+                if m.0.as_str() == name {
+                    found.push((m.1, b.clone()))
+                }
+            }
+        }
+        if found.len() > 1 {
+            self.unported("E0720 for an ambiguous method")
+            return None
+        }
+        if found.is_empty() {
+            return None
+        }
+        const (f, b) = (found[0].0, found[0].1.clone())
+        const t = b.trait_id as usize
+        var known = List[(u32, Ty)].new()
+        known.push((self.traits[t].self_param, rt))
+        for k in 0..self.traits[t].params.len() {
+            if k < b.args.len() {
+                known.push((self.traits[t].params[k], b.args[k]))
+            }
+        }
+        Some((f, known))
+    }
+
+    /// The bounds the impls applying to `rt` give, with their supertraits.
+    fn impl_bounds(mut self, src: Sources, rt: Ty, mut cands: List[Bound]) {
+        for i in 0..self.impls.len() {
+            const b = match self.impls[i].bound {
+                Some(b) => b.clone(),
+                None => continue,
+            }
+            var params = List[u32].new()
+            for p in self.impls[i].params {
+                params.push(p)
+            }
+            var binds = List[(u32, Ty)].new()
+            if !self.match_ty(self.impls[i].self_ty, rt, params[..], mut binds) {
+                continue
+            }
+            var args = List[Ty].new()
+            for a in b.args {
+                args.push(self.subst(src, a, binds[..]))
+            }
+            var all = List[Bound].new()
+            self.bound_closure(Bound { trait_id: b.trait_id, args }, mut all)
+            for x in all {
+                var seen = false
+                for c in cands {
+                    seen = seen || c == x
+                }
+                if !seen {
+                    cands.push(x.clone())
+                }
+            }
+        }
+    }
+}
+
+impl Globals {
+    /// Matches `pat` (which may mention `params`) against `t`, binding
+    /// the parameters (stage0's `match_ty`).
+    pub fn match_ty(self, pat: Ty, t: Ty, params: [u32], mut out: List[(u32, Ty)]) -> bool {
+        if pat is .Param(p) && contains_id(params, p) {
+            for b in out {
+                if b.0 == p {
+                    return b.1 == t
+                }
+            }
+            out.push((p, t))
+            return true
+        }
+        if pat == t {
+            // The parameters in an identical type match themselves.
+            for p in params {
+                var bound = false
+                for b in out {
+                    bound = bound || b.0 == p
+                }
+                if self.param_in(t, Some(p)) && !bound {
+                    out.push((p, Ty.Param(p)))
+                }
+            }
+            return true
+        }
+        match (pat, t) {
+            (.Tuple(a), .Tuple(b)) => {
+                const n = self.tables.tuples[a as usize].len()
+                if n != self.tables.tuples[b as usize].len() {
+                    return false
+                }
+                for k in 0..n {
+                    if !self.match_ty(self.tables.tuples[a as usize][k], self.tables.tuples[b as usize][k], params, mut out) {
+                        return false
+                    }
+                }
+                true
+            },
+            (.Array(a), .Array(b)) => {
+                const (x, n) = self.tables.arrays[a as usize]
+                const (y, m) = self.tables.arrays[b as usize]
+                n == m && self.match_ty(x, y, params, mut out)
+            },
+            (.Slice(a), .Slice(b)) => self.match_ty(self.tables.slices[a as usize], self.tables.slices[b as usize], params, mut out),
+            (.Boxed(a), .Boxed(b)) => self.match_ty(self.tables.boxes[a as usize], self.tables.boxes[b as usize], params, mut out),
+            (.Ref(a), .Ref(b)) | (.Ptr(a), .Ptr(b)) => {
+                const (x, m) = self.tables.refs[a as usize]
+                const (y, n) = self.tables.refs[b as usize]
+                m == n && self.match_ty(x, y, params, mut out)
+            },
+            (.Fn(a), .Fn(b)) => self.match_fn(a, b, params, mut out),
+            (.Enum(_), .Enum(_)) | (.Struct(_), .Struct(_)) => self.match_nominal(pat, t, params, mut out),
+            _ => false,
+        }
+    }
+
+    fn match_fn(self, a: u32, b: u32, params: [u32], mut out: List[(u32, Ty)]) -> bool {
+        const n = self.tables.fn_types[a as usize].params.len()
+        if n != self.tables.fn_types[b as usize].params.len() {
+            return false
+        }
+        for k in 0..n {
+            const x = self.tables.fn_types[a as usize].params[k]
+            const y = self.tables.fn_types[b as usize].params[k]
+            if !same_mode(x.mode, y.mode) || !self.match_ty(x.ty, y.ty, params, mut out) {
+                return false
+            }
+        }
+        self.match_ty(self.tables.fn_types[a as usize].ret, self.tables.fn_types[b as usize].ret, params, mut out)
+    }
+
+    fn match_nominal(self, pat: Ty, t: Ty, params: [u32], mut out: List[(u32, Ty)]) -> bool {
+        const (c, xs) = self.nominal_parts(pat)
+        const (d, ys) = self.nominal_parts(t)
+        if c != d || xs.is_empty() {
+            return false
+        }
+        for k in 0..xs.len() {
+            if k < ys.len() && !self.match_ty(xs[k], ys[k], params, mut out) {
+                return false
+            }
+        }
+        true
+    }
+}
+
+fn contains_id(xs: [u32], x: u32) -> bool {
+    for y in xs {
+        if y == x {
+            return true
+        }
+    }
+    false
+}
+
+fn same_mode(a: ParamMode, b: ParamMode) -> bool {
+    match (a, b) {
+        (.Borrow, .Borrow) | (.Mut, .Mut) | (.Take, .Take) => true,
+        _ => false,
+    }
+}

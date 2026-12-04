@@ -375,32 +375,7 @@ impl Globals {
             self.unported("calling a trait method by name")
             return self.error_expr(span)
         }
-        if !self.fns[i as usize].generics.is_empty() {
-            return self.generic_call(src, i, [][..], args, span)
-        }
-        const n = self.sigs[i as usize].params.len()
-        if args.len() != n {
-            self.unported("E0402 for a call")
-            return self.error_expr(span)
-        }
-        var out = List[CallArg].new()
-        const std_callee = self.is_std(self.fns[i as usize].decl.file)
-        for k in 0..n {
-            const (pmode, pty) = (self.sigs[i as usize].params[k].mode, self.sigs[i as usize].params[k].ty)
-            if args[k].label is Some(l) && l.name != self.sigs[i as usize].params[k].name {
-                self.unported("E0430 for an argument label")
-                return self.error_expr(span)
-            }
-            match self.call_arg(src, args[k], pmode, pty, std_callee) {
-                Some(a) => out.push(a),
-                None => return self.error_expr(span),
-            }
-        }
-        if !self.mut_args_exclusive(out[..]) {
-            return self.error_expr(span)
-        }
-        const ret = self.sigs[i as usize].ret
-        self.add_expr(ExprKind.Call(i, out), ret, span)
+        self.call_known(src, i, [][..], None, span, args, span)
     }
 
     /// One argument for a parameter of mode `pmode` and type `pty`.
