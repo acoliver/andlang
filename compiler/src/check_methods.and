@@ -4,7 +4,7 @@
 
 import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
 import self.types.{Ty, IntTy}
-import self.ir.{Expr, ExprKind, CallArg, LocalKind, Place, Proj, local_place}
+import self.ir.{Expr, ExprKind, CallArg, LocalKind, Place, Proj, local_place, copy_place}
 import self.globals.{Globals, Sources, Generic}
 import self.const_expr.{cexpr}
 import self.check_user_calls.{Recv}
@@ -255,16 +255,36 @@ impl Globals {
             if self.problems.len() != before {
                 return self.error_expr(span)
             }
-            if l is Some(x) && self.mentions_local(cv, x) {
-                self.unported("E0601 for a receiver used by an argument")
-                return self.error_expr(span)
-            }
             all.push(CallArg.Borrow(cv))
+        }
+        if !self.receiver_unused_by_args(all[..]) {
+            self.unported("E0601 for a receiver used by an argument")
+            return self.error_expr(span)
         }
         if !self.slice_elem_ok(src, m) {
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Intrinsic(m.name, all), m.ret, span)
+    }
+
+    /// A receiver passed `mut` is not also used by the other arguments.
+    fn receiver_unused_by_args(mut self, out: [CallArg]) -> bool {
+        if out.is_empty() {
+            return true
+        }
+        const place = match out[0] {
+            .Mut(p, _) => copy_place(p),
+            _ => return true,
+        }
+        for k in 1..out.len() {
+            match out[k] {
+                .Borrow(v) | .Take(v) => if self.mentions(v, copy_place(place)) {
+                    return false
+                },
+                _ => {},
+            }
+        }
+        true
     }
 
     /// `s.as_ptr()` of a `str` or `String`: a `*u8`.
@@ -322,52 +342,6 @@ impl Globals {
             }
         }
         Some(e)
-    }
-
-    /// Whether expression `e` reads local `l` (conservatively: any
-    /// expression not yet walked here counts as a use).
-    pub fn mentions_local(self, e: Id[Expr], l: u32) -> bool {
-        ref x = self.body.exprs.get(e)
-        match x.kind {
-            .Local(k) => k == l,
-            .Int(_) | .Float(_) | .FloatLit(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit | .Static(_) => false,
-            .Unary(_, y) | .Field(y, _) | .Repeat(y, _) | .Deref(y) | .PtrCast(y) => self.mentions_local(y, l),
-            .Slice(b, lo, hi, _) => {
-                const in_lo = if lo is Some(y) { self.mentions_local(y, l) } else { false }
-                const in_hi = if hi is Some(y) { self.mentions_local(y, l) } else { false }
-                self.mentions_local(b, l) || in_lo || in_hi
-            },
-            .Tuple(es) | .Array(es) => {
-                var found = false
-                for y in es {
-                    found = found || self.mentions_local(y, l)
-                }
-                found
-            },
-            .Struct(_, fs) => {
-                var found = false
-                for (_, y) in fs {
-                    found = found || self.mentions_local(y, l)
-                }
-                found
-            },
-            .Binary(_, a, b) | .Index(a, b) => self.mentions_local(a, l) || self.mentions_local(b, l),
-            .Intrinsic(_, args) | .Call(_, args) | .GenericCall(_, _, args) | .CallValue(_, args) => {
-                var found = false
-                for a in args {
-                    match a {
-                        .Borrow(y) | .Take(y) => {
-                            found = found || self.mentions_local(y, l)
-                        },
-                        _ => {
-                            found = true
-                        },
-                    }
-                }
-                found
-            },
-            _ => true,
-        }
     }
 }
 

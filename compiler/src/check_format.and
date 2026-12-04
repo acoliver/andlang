@@ -1,0 +1,254 @@
+// Interpolated values and format specifications (stage0/src/check/data.rs
+// `fmt_part`, `parse_spec`; bounds.rs `user_fmt`, `zonk_fmt_parts`).
+// E0203, E0702 and E0703 for them are not ported.
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, FmtPart, FmtSpec}
+import self.globals.{Globals, Sources, Bound}
+import self.body.{Class}
+
+fn is_align(b: u8) -> bool { b == 60 || b == 62 || b == 94 }
+
+fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+/// The digits at `i` as a number (None without any, or on overflow).
+fn spec_digits(s: str, start: usize) -> u32? {
+    var i = start
+    var v: u64 = 0
+    while i < s.len() && is_digit(s.byte_at(i)) {
+        v = v * 10 + (s.byte_at(i) - 48) as u64
+        if v > 4294967295 {
+            return None
+        }
+        i += 1
+    }
+    if i == start { None } else { Some(v as! u32) }
+}
+
+fn ch(b: u8) -> char { char.from_u32(b as u32).unwrap() }
+
+/// `[[fill]align][sign][#][0][width][.precision][type]`; None if `s` is
+/// not one (or has characters other than ASCII, not ported).
+pub fn parse_spec(s: str) -> FmtSpec? {
+    var spec = FmtSpec { fill: ' ', align: None, plus: false, alt: false, zero: false, width: None, precision: None, kind: ' ' }
+    const n = s.len()
+    for k in 0..n {
+        if s.byte_at(k) >= 128 {
+            return None
+        }
+    }
+    var i: usize = 0
+    if n >= 2 && is_align(s.byte_at(1)) {
+        spec.fill = ch(s.byte_at(0))
+        spec.align = Some(ch(s.byte_at(1)))
+        i = 2
+    } else if n >= 1 && is_align(s.byte_at(0)) {
+        spec.align = Some(ch(s.byte_at(0)))
+        i = 1
+    }
+    if i < n && (s.byte_at(i) == 43 || s.byte_at(i) == 45) {
+        spec.plus = s.byte_at(i) == 43
+        i += 1
+    }
+    if i < n && s.byte_at(i) == 35 {
+        spec.alt = true
+        i += 1
+    }
+    if i < n && s.byte_at(i) == 48 {
+        spec.zero = true
+        i += 1
+    }
+    var j = i
+    while j < n && is_digit(s.byte_at(j)) {
+        j += 1
+    }
+    if j > i {
+        // A width too large for `u32` is dropped, as in stage0.
+        spec.width = spec_digits(s, i)
+        i = j
+    }
+    if i < n && s.byte_at(i) == 46 {
+        i += 1
+        spec.precision = Some(spec_digits(s, i)?)
+        while i < n && is_digit(s.byte_at(i)) {
+            i += 1
+        }
+    }
+    if i < n && "?xXobe".contains(s[i..i + 1]) {
+        spec.kind = ch(s.byte_at(i))
+        i += 1
+    }
+    if i == n { Some(spec) } else { None }
+}
+
+/// The text of a specification in the IR dump.
+pub fn spec_text(s: FmtSpec) -> String {
+    var out = String.new()
+    if s.align is Some(a) {
+        out.push(s.fill)
+        out.push(a)
+    }
+    if s.plus {
+        out.push('+')
+    }
+    if s.alt {
+        out.push('#')
+    }
+    if s.zero {
+        out.push('0')
+    }
+    if s.width is Some(w) {
+        out.push_str(w.to_string().as_str())
+    }
+    if s.precision is Some(p) {
+        out.push('.')
+        out.push_str(p.to_string().as_str())
+    }
+    if s.kind != ' ' {
+        out.push(s.kind)
+    }
+    out
+}
+
+impl Globals {
+    /// An interpolated value `v` with specification `spec` (None: `{v}`).
+    pub fn fmt_part(mut self, src: Sources, v0: Id[Expr], spec: str?, span: Span) -> FmtPart? {
+        var v = self.deref_value(v0)
+        if self.resolve(self.ty_of(v)) is .Array(_) && spec == Some("?") {
+            v = self.slice_of(src, v, None, None, false, span)
+        }
+        const t = self.resolve(self.ty_of(v))
+        const class = self.class_of(self.ty_of(v))
+        const int = t is .Int(_) || class is Some(.Int) || class is Some(.Num)
+        const float = t is .Float(_) || class is Some(.Float)
+        const any = t is .Never || t is .Error
+        const display = int || float || any || t is .Bool || t is .Str || t is .String || t is .Char
+        if !display && (spec is None || spec == Some("?")) {
+            const role = if spec is None { "display" } else { "debug" }
+            if self.user_fmt(src, t, role) is Some(f) {
+                var tys = List[Ty].new()
+                tys.push(t)
+                return Some(FmtPart.User(v, f, tys))
+            }
+        }
+        const text = match spec {
+            Some(x) => x,
+            None => {
+                if !display {
+                    self.unported("E0702 and E0703 for formatting")
+                    return None
+                }
+                return Some(FmtPart.Value(v))
+            },
+        }
+        const sp = match parse_spec(text) {
+            Some(x) => x,
+            None => {
+                self.unported("E0203 for a format specification")
+                return None
+            },
+        }
+        const allowed = match sp.kind {
+            ' ' | '?' => display,
+            'x' | 'X' | 'o' | 'b' => int || any,
+            _ => int || float || any,
+        }
+        if !allowed {
+            self.unported("E0703 for a format specification")
+            return None
+        }
+        const plain = sp.fill == ' ' && sp.align is None && !sp.plus && !sp.alt && !sp.zero && sp.width is None && sp.precision is None
+        if plain && sp.kind == ' ' {
+            return Some(FmtPart.Value(v))
+        }
+        if plain && sp.kind == '?' {
+            return Some(FmtPart.Debug(v))
+        }
+        Some(FmtPart.Spec(v, sp))
+    }
+
+    /// The `fmt` method of `Display` or `Debug` that formats `t`, if `t`
+    /// may implement the trait.
+    fn user_fmt(mut self, src: Sources, t: Ty, role: str) -> u32? {
+        const tid = match self.lang.get(role.to_string()) {
+            Some(.Trait(x)) => x,
+            _ => return None,
+        }
+        if self.resolve(t) is .Infer(_) {
+            return None
+        }
+        if !self.may_implement(src, t, Bound { trait_id: tid, args: List.new() }) {
+            return None
+        }
+        for x in self.traits[tid as usize].methods {
+            if x.0.as_str() == "fmt" {
+                return Some(x.1)
+            }
+        }
+        None
+    }
+
+    /// After inference: the user formatting parts of a message call the
+    /// impl's `fmt` once their types are known.
+    pub fn zonk_fmt_parts(mut self, src: Sources, e: Id[Expr]) {
+        var todo = List[(usize, u32, List[Ty])].new()
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Format(parts) | .Panic(parts) | .Print(_, parts) => {
+                for k in 0..parts.len() {
+                    if parts[k] is .User(_, f, tys) {
+                        todo.push((k, f, copy_list(tys[..])))
+                    }
+                }
+            },
+            _ => {},
+        }
+        for item in todo {
+            var fin = List[Ty].new()
+            var ok = !item.2.is_empty()
+            for t in item.2 {
+                const ft = self.final_ty(src, t)
+                ok = ok && !self.has_params(ft) && self.concrete(ft)
+                fin.push(ft)
+            }
+            var target = item.1
+            var keep = copy_list(fin[..])
+            if ok {
+                if self.instantiate(src, item.1, fin[..]) is Some(t) {
+                    target = t
+                    keep = List.new()
+                }
+            }
+            self.set_user_part(e, item.0, target, keep)
+        }
+    }
+
+    fn set_user_part(mut self, e: Id[Expr], k: usize, f: u32, take tys: List[Ty]) {
+        mut ref x = self.body.exprs.get_mut(e)
+        var old = std.mem.replace(mut x.kind, ExprKind.Unit)
+        x.kind = match take old {
+            .Format(ps) => ExprKind.Format(with_user(ps, k, f, tys)),
+            .Panic(ps) => ExprKind.Panic(with_user(ps, k, f, tys)),
+            .Print(b, ps) => ExprKind.Print(b, with_user(ps, k, f, tys)),
+            other => other,
+        }
+    }
+}
+
+/// `parts` with user part `k` calling `f` with type arguments `tys`.
+fn with_user(take parts: List[FmtPart], k: usize, f: u32, take tys: List[Ty]) -> List[FmtPart] {
+    var out = parts
+    if out[k] is .User(v, _, _) {
+        out[k] = FmtPart.User(v, f, tys)
+    }
+    out
+}
+
+fn copy_list(xs: [Ty]) -> List[Ty] {
+    var out = List[Ty].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
+}

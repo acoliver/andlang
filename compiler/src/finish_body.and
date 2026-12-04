@@ -155,6 +155,10 @@ impl Globals {
         if y.kind is .GenericCall(_, _, _) {
             self.finish_generic_call(src, e)
         }
+        ref w = self.body.exprs.get(e)
+        if w.kind is .Format(_) || w.kind is .Panic(_) || w.kind is .Print(_, _) {
+            self.zonk_fmt_parts(src, e)
+        }
         ref z = self.body.exprs.get(e)
         if z.kind is .Match(_, _, _) || z.kind is .Is(_, _, _) {
             self.finish_pats(src, e)
@@ -240,7 +244,7 @@ pub fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block
         .Print(_, parts) | .Format(parts) | .Panic(parts) => {
             for p in parts {
                 match p {
-                    .Value(x) | .Debug(x) | .User(x, _, _) => kids.push(x),
+                    .Value(x) | .Debug(x) | .User(x, _, _) | .Spec(x, _) => kids.push(x),
                     _ => {},
                 }
             }

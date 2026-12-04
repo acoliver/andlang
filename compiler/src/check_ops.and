@@ -191,31 +191,15 @@ impl Globals {
                 .Text(t) => parts.push(FmtPart.Text(t.clone())),
                 .Interp(x, spec) => {
                     const v = self.expr(src, x)
-                    if spec is Some(_) {
-                        self.unported("format specifications")
-                        return None
+                    const sp = match spec {
+                        Some(y) => Some(y.as_str()),
+                        None => None,
                     }
-                    parts.push(self.display_part(src, v, cexpr(src, self.body.file, x).span)?)
+                    parts.push(self.fmt_part(src, v, sp, cexpr(src, self.body.file, x).span)?)
                 },
             }
         }
         Some(parts)
-    }
-
-    /// A value formatted with `Display`: numbers, `bool`, `char` and strings.
-    fn display_part(mut self, src: Sources, v: Id[Expr], span: Span) -> FmtPart? {
-        const t = self.resolve(self.ty_of(v))
-        const class = self.class_of(t)
-        const display = match t {
-            .Int(_) | .Float(_) | .Bool | .Str | .String | .Char | .Never | .Error => true,
-            .Infer(_) => !(class is Some(.Any)),
-            _ => false,
-        }
-        if !display {
-            self.unported("formatting with a `Display` implementation")
-            return None
-        }
-        Some(FmtPart.Value(v))
     }
 
     // ----------------------------------------------------------------- calls

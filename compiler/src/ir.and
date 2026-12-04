@@ -137,6 +137,22 @@ pub enum FmtPart {
     /// A user `Display.fmt` or `Debug.fmt`: the function, and in a template
     /// the type arguments of the trait method.
     User(Id[Expr], u32, List[Ty]),
+    /// Formatted with a format specification.
+    Spec(Id[Expr], FmtSpec),
+}
+
+/// `[[fill]align][sign][#][0][width][.precision][type]`.
+pub copy struct FmtSpec {
+    pub fill: char
+    /// `<`, `>`, `^`, or None for the type's default.
+    pub align: char?
+    pub plus: bool
+    pub alt: bool
+    pub zero: bool
+    pub width: u32?
+    pub precision: u32?
+    /// `' '` (Display), `?`, `x`, `X`, `o`, `b` or `e`.
+    pub kind: char
 }
 
 pub struct Block {

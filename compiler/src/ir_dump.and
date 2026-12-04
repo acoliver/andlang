@@ -5,6 +5,7 @@ import self.ast.{UnOp}
 import self.types.{Ty}
 import self.token.{quoted}
 import self.globals.{Globals, Sources}
+import self.check_format.{spec_text}
 import self.ir.{IterSrc, Block, Stmt, Expr, ExprKind, Place, Proj, Pat, Arm, CallArg, FmtPart, LocalKind}
 import self.decls_dump.{mode}
 import self.body.{Body}
@@ -405,6 +406,10 @@ impl Globals {
                 .Text(t) => d.line("text {quoted(t.as_str())}".as_str()),
                 .Value(x) => self.labeled(src, f, "value", x, mut d),
                 .Debug(x) => self.labeled(src, f, "debug", x, mut d),
+                .Spec(x, sp) => {
+                    const head = "spec {quoted(spec_text(sp).as_str())}"
+                    self.labeled(src, f, head.as_str(), x, mut d)
+                },
                 .User(x, func, tys) => {
                     const head = "user {func} [{self.dump_tys(src, tys[..])}]"
                     self.labeled(src, f, head.as_str(), x, mut d)
