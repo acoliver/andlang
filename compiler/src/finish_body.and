@@ -216,7 +216,7 @@ pub fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block
         .Return(Some(v)) | .Break(_, Some(v)) => kids.push(v),
         .Loop(_, _) | .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) | .While(_, _, _) => loop_children(k, mut kids, mut blocks),
         .Unary(_, x) | .Field(x, _) | .Repeat(x, _) | .Deref(x) | .PtrCast(x) | .Is(x, _, _) | .Convert(_, x) | .Tag(x, _) => kids.push(x),
-        .AddrOf(p, _) => place_kids(p, mut kids),
+        .AddrOf(p, _) | .Take(p) => place_kids(p, mut kids),
         .Slice(b, lo, hi, _) => {
             kids.push(b)
             push_some(lo, mut kids)

@@ -206,3 +206,24 @@ impl Globals {
         self.add_expr(ExprKind.PtrCast(v), tt, span)
     }
 }
+
+impl Globals {
+    /// `take x` of a `var` place (stage0's `take`); E0503 and E0530 are
+    /// not ported.
+    pub fn take_expr(mut self, src: Sources, inner: Id[AstExpr], span: Span) -> Id[Expr] {
+        var r = self.assign_place(src, inner)
+        const (p, ty) = match take r {
+            Some(x) => x,
+            None => return self.error_expr(span),
+        }
+        const ok = match p.root {
+            .Local(l) => self.body.locals[l as usize].kind is .Var,
+            .Static(_) => false,
+        }
+        if !ok {
+            self.unported("E0503 and E0530 for `take`")
+            return self.error_expr(span)
+        }
+        self.add_expr(ExprKind.Take(p), ty, span)
+    }
+}

@@ -219,6 +219,8 @@ pub enum ExprKind {
     Field(Id[Expr], u32),
     Deref(Id[Expr]),
     PtrCast(Id[Expr]),
+    /// `take x`: moves out of a `var`, leaving it unusable until assigned.
+    Take(Place),
     /// A numeric conversion: `as!` (wrapping) or lossless `as`.
     Convert(bool, Id[Expr]),
     /// The tag of a C-like enum value, with the tags of its variants.

@@ -446,6 +446,12 @@ impl Globals {
                 self.labeled(src, f, "convert {c} {at}".as_str(), x, mut d)
             },
             .Tag(x, tags) => self.labeled(src, f, "tag [{tag_list(tags[..])}] {at}".as_str(), x, mut d),
+            .Take(p) => {
+                d.line("take {at}".as_str())
+                d.depth += 1
+                self.dump_place(src, f, p, mut d)
+                d.depth -= 1
+            },
             .AddrOf(p, m) => {
                 const mm = if m { " mut" } else { "" }
                 d.line("addrof{mm} {at}".as_str())

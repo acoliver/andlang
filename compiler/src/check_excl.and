@@ -122,7 +122,7 @@ impl Globals {
         var blocks = List[Id[Block]].new()
         ref x = self.body.exprs.get(e)
         match x.kind {
-            .AddrOf(p, _) => places.push(copy_place(p)),
+            .AddrOf(p, _) | .Take(p) => places.push(copy_place(p)),
             .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => {
                 for a in args {
                     match a {
