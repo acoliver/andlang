@@ -59,6 +59,8 @@ pub struct Body {
     pub call_tys: List[List[Ty]]
     /// Inside an `unsafe` function or block.
     pub unsafe_depth: u32
+    /// Inside an `@unchecked` function or block: integer arithmetic wraps.
+    pub unchecked_depth: u32
     /// Inside a `defer` block: the loop stack depth at its start (jumps to
     /// outer loops and `return` are E0460).
     pub defer_barrier: usize?
@@ -93,6 +95,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         cond_names: List.new(),
         call_tys: List.new(),
         unsafe_depth: 0,
+        unchecked_depth: 0,
         defer_barrier: None,
         root: None,
         unported: None,

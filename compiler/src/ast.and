@@ -34,19 +34,36 @@ pub copy enum ContractKind { Requires, RequiresSafety, Ensures }
 
 pub copy enum CastKind { Lossless, Checked, Wrapping }
 
-pub copy enum UnOp { Neg, Not, BitNot, Deref }
+/// `WrappingNeg` is only produced by the checker, for `-` in `@unchecked`
+/// code ([attr.unchecked]).
+pub copy enum UnOp { Neg, Not, BitNot, Deref, WrappingNeg }
 
+/// The `Wrapping` operators are only produced by the checker, for the
+/// operators of `@unchecked` code ([attr.unchecked]).
 pub copy enum BinOp {
     Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Eq, Ne, Lt, Gt, Le, Ge, And, Or,
+    WrappingAdd, WrappingSub, WrappingMul, WrappingShl, WrappingShr,
 }
 
 impl BinOp {
     pub fn symbol(self) -> str {
         match self {
-            .Add => "+", .Sub => "-", .Mul => "*", .Div => "/", .Rem => "%", .Shl => "<<",
-            .Shr => ">>", .BitAnd => "&", .BitOr => "|", .BitXor => "^", .Eq => "==",
-            .Ne => "!=", .Lt => "<", .Gt => ">", .Le => "<=", .Ge => ">=", .And => "&&",
-            .Or => "||",
+            .Add | .WrappingAdd => "+", .Sub | .WrappingSub => "-", .Mul | .WrappingMul => "*",
+            .Div => "/", .Rem => "%", .Shl | .WrappingShl => "<<", .Shr | .WrappingShr => ">>",
+            .BitAnd => "&", .BitOr => "|", .BitXor => "^", .Eq => "==", .Ne => "!=", .Lt => "<",
+            .Gt => ">", .Le => "<=", .Ge => ">=", .And => "&&", .Or => "||",
+        }
+    }
+
+    /// The operator as it behaves in `@unchecked` code.
+    pub fn unchecked(self) -> BinOp {
+        match self {
+            .Add => .WrappingAdd,
+            .Sub => .WrappingSub,
+            .Mul => .WrappingMul,
+            .Shl => .WrappingShl,
+            .Shr => .WrappingShr,
+            other => other,
         }
     }
 }

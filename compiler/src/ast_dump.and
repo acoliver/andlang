@@ -710,6 +710,7 @@ fn compound_expr(mut o: Out, ast: Ast, k: ExprKind, s: str) {
                 .Not => "!",
                 .BitNot => "~",
                 .Deref => "*",
+                .WrappingNeg => "wrapping-",
             }
             one(mut o, ast, "unary {s} {sym}".as_str(), x)
         },

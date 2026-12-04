@@ -41,6 +41,7 @@ fn unop_name(op: UnOp) -> str {
         .Not => "Not",
         .BitNot => "BitNot",
         .Deref => "Deref",
+        .WrappingNeg => "WrappingNeg",
     }
 }
 

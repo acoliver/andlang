@@ -46,8 +46,6 @@ impl Globals {
             self.unported("invariants")
         } else if self.inherits_contracts(src, i) {
             self.unported("contracts inherited from a trait")
-        } else if f.unchecked {
-            self.unported("`@unchecked`")
         }
         const body = match f.body {
             Some(b) if self.body.unported is None => {
@@ -55,7 +53,10 @@ impl Globals {
                     Some(self.contract_body(src, f, b, ret))
                 } else {
                     self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
-                    Some(self.fn_body(src, b, ret, f.name.name.as_str()))
+                    self.body.unchecked_depth = if f.unchecked { 1 } else { 0 }
+                    const fb = self.fn_body(src, b, ret, f.name.name.as_str())
+                    self.body.unchecked_depth = 0
+                    Some(fb)
                 }
             },
             _ => None,

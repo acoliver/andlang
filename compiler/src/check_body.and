@@ -141,7 +141,8 @@ impl Globals {
                 const dv = self.deref_value(v)
                 const pspan = cexpr(src, self.body.file, place).span
                 const _ = self.binary_types(src, o, pty, self.ty_of(dv), op_span)
-                out.push(Stmt.CompoundAssign(p, o, dv, Span { start: pspan.start, end: vspan.end }))
+                const ao = self.arith_op(o)
+                out.push(Stmt.CompoundAssign(p, ao, dv, Span { start: pspan.start, end: vspan.end }))
             },
         }
     }
@@ -217,10 +218,7 @@ impl Globals {
             .InferredVariant(name) => self.inferred_variant(src, name, None, hint, e.span),
             .Call(c, args) if self.inferred_callee(src, c) is Some(name) => self.inferred_variant(src, name, Some(args[..]), hint, e.span),
             .Closure(ps, r, b) => self.closure(src, ps[..], r, b, hint, e.span),
-            .Unchecked(_) => {
-                self.unported("expression form {expr_form(e.kind)} with an expected type")
-                self.error_expr(e.span)
-            },
+            .Unchecked(b) => self.unchecked_block(src, b, hint, e.span),
             .Name(id) if self.prelude_variant(id.name.as_str()) is Some(_) => self.prelude_ctor(src, id, None, hint, e.span),
             .Call(c, args) if self.prelude_callee(src, c) is Some(id) => self.prelude_ctor(src, id, Some(args[..]), hint, e.span),
             // The expected type only guides the library's path calls
@@ -261,6 +259,7 @@ impl Globals {
             .Match(s, arms) => self.match_expr(src, s, arms[..], None, span),
             .Tuple(elems) => self.tuple_lit(src, elems[..], None, span),
             .Unsafe(b) => self.unsafe_block(src, b, None, span),
+            .Unchecked(b) => self.unchecked_block(src, b, None, span),
             .InferredVariant(name) => self.inferred_variant(src, name, None, None, span),
             .For(label, pat, mode, iter, body) => self.for_loop(src, clone_label(label), pat, mode, iter, body, span),
             .Repeat(v, c) => self.repeat_lit(src, v, c, None, span),

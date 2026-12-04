@@ -6,7 +6,7 @@
 // `std.mem.alloc[T](n)`, `std.ptr.read`, `write`, `copy_overlapping`,
 // `copy_nonoverlapping`, `std.mem.free` and `realloc`.
 
-import self.ast.{Expr as AstExpr, Block as AstBlock, Arg, Span, ParamMode}
+import self.ast.{Expr as AstExpr, Block as AstBlock, Arg, Span, ParamMode, BinOp}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, CallArg, Place, Proj}
 import self.globals.{Globals, Sources}
@@ -28,6 +28,22 @@ impl Globals {
         self.body.unsafe_depth -= 1
         const ty = self.block_ty(block)
         self.add_expr(ExprKind.Block(block), ty, span)
+    }
+
+    /// `@unchecked { ... }`: its integer `+ - * << >>` and negation wrap
+    /// (stage0's `unchecked_block`, [attr.unchecked]).
+    pub fn unchecked_block(mut self, src: Sources, b: AstBlock, hint: Ty?, span: Span) -> Id[Expr] {
+        self.body.unchecked_depth += 1
+        const block = self.block_hint(src, b, hint)
+        self.body.unchecked_depth -= 1
+        const ty = self.block_ty(block)
+        self.add_expr(ExprKind.Block(block), ty, span)
+    }
+
+    /// An operator as written, or its wrapping form in `@unchecked` code
+    /// (stage0's `arith_op`).
+    pub fn arith_op(self, op: BinOp) -> BinOp {
+        if self.body.unchecked_depth > 0 { op.unchecked() } else { op }
     }
 
     /// The pointee and mutability of a raw pointer type.

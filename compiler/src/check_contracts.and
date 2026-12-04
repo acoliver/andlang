@@ -37,10 +37,12 @@ impl Globals {
             }
         }
         self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
+        self.body.unchecked_depth = if f.unchecked { 1 } else { 0 }
         if has_ensures {
             return self.ensures_body(src, f, body, ret, name.as_str(), take stmts)
         }
         const b = self.fn_body(src, body, ret, f.name.name.as_str())
+        self.body.unchecked_depth = 0
         const ty = self.body.blocks.get(b).ty
         const tail = self.add_expr(ExprKind.Block(b), ty, body.span)
         self.add_block(Block { stmts, tail: Some(tail), ty })
@@ -58,6 +60,7 @@ impl Globals {
         const b = self.fn_body(src, body, ret, f.name.name.as_str())
         self.body.ret_loop = saved
         self.body.unsafe_depth = 0
+        self.body.unchecked_depth = 0
         const value = self.add_expr(ExprKind.Block(b), ret, body.span)
         const brk = self.add_expr(ExprKind.Break(exit, Some(value)), Ty.Never, body.span)
         const once_b = self.add_block(Block { stmts: List.new(), tail: Some(brk), ty: Ty.Never })

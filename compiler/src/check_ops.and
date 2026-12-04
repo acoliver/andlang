@@ -36,7 +36,8 @@ impl Globals {
             self.unported("E0405 for a unary operator")
             return self.error_expr(span)
         }
-        self.add_expr(ExprKind.Unary(op, v), vt, span)
+        const wop = if op is .Neg && self.body.unchecked_depth > 0 { UnOp.WrappingNeg } else { op }
+        self.add_expr(ExprKind.Unary(wop, v), vt, span)
     }
 
     pub fn binary_expr(mut self, src: Sources, op: BinOp, op_span: Span, lhs: Id[AstExpr], rhs: Id[AstExpr], span: Span) -> Id[Expr] {
@@ -48,7 +49,8 @@ impl Globals {
             return call
         }
         const ty = self.binary_types(src, op, lt, self.ty_of(r), op_span)
-        self.add_expr(ExprKind.Binary(op, l, r), ty, span)
+        const aop = self.arith_op(op)
+        self.add_expr(ExprKind.Binary(aop, l, r), ty, span)
     }
 
     /// `x is P && ...`: a chain whose bindings scope over the rest.
