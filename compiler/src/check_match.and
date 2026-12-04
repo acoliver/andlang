@@ -72,9 +72,12 @@ impl Globals {
     /// name is the same local as in `first`. None if not ported.
     pub fn pat(mut self, src: Sources, p: Id[AstPat], t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
         const x = src.files[self.body.file as usize].pats.get(p)
-        if self.resolve(t) is .Ref(_) {
-            self.unported("patterns on borrows")
-            return None
+        // A pattern that tests the value matches, on a borrow, what the
+        // borrow points to (stage0's `pat_inner`).
+        if self.resolve(t) is .Ref(r) && self.tests_value(src, p) {
+            const inner = self.tables.refs[r as usize].0
+            const sub = self.pat(src, p, inner, kind, mut b, first, in_or)?
+            return Some(Pat.Deref(self.body.pats.add(sub)))
         }
         match x {
             .Wild(_) => Some(Pat.Wild),
@@ -98,6 +101,22 @@ impl Globals {
                     self.variant_pat(src, path[..], dot, name.clone(), [][..], false, rest, t, kind, mut b, first, in_or)
                 }
             },
+        }
+    }
+
+    /// Whether `p` looks at the matched value (a literal, range, variant,
+    /// struct or tuple); a binding, `_` and `|` take a borrow itself.
+    fn tests_value(mut self, src: Sources, p: Id[AstPat]) -> bool {
+        match src.files[self.body.file as usize].pats.get(p) {
+            .Wild(_) | .Or(_, _) => false,
+            .Bind(name, is_var, sub, _) => {
+                if is_var || sub is Some(_) {
+                    return false
+                }
+                const n = name.name.as_str()
+                self.prelude_variant(n) is Some(_) || self.lookup(n) is Some(.Const(_)) || self.lookup(n) is Some(.Struct(_))
+            },
+            _ => true,
         }
     }
 
