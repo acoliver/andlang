@@ -1,0 +1,19 @@
+// spec: expr.call
+// since: v0.09
+// expect-error: E0402 at 13:5
+// expect-error: E0402 at 14:5
+// expect-error: E0430 at 15:13
+// expect-error: E0504 at 16:18
+// expect-error: E0402 at 17:5
+// expect-error: E0504 at 18:26
+// no-other-diagnostics
+// The printing built-ins and `std.process.exit` take one plain argument.
+fn main() {
+    var code = 1
+    println()
+    print("a", "b")
+    println(text: "a")
+    eprintln(mut code)
+    std.process.exit()
+    std.process.exit(mut code)
+}

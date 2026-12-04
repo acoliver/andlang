@@ -388,28 +388,19 @@ impl Globals {
         if is_assert(n) {
             return self.assert_call(src, n, args, span)
         }
+        if !self.plain_args(src, args) {
+            return self.error_expr(span)
+        }
         match builtin_named(name.as_str()) {
             Some(b) if !(item is Some(.Const(_))) && !(item is Some(.Static(_))) => self.print_call(src, b, name.as_str(), args, span),
-            _ => self.not_callable(src, Ident { name, span: c.span }, item, args, span),
+            _ => self.not_callable(src, Ident { name, span: c.span }, item, span),
         }
     }
 
     /// A name that is not a function (stage0's `builtin_call` after the
-    /// built-ins): E0430 or E0504 for the first labeled or marked
-    /// argument, then E0401 for a constant or static, or E0305.
-    fn not_callable(mut self, src: Sources, id: Ident, item: Entry?, args: [Arg], span: Span) -> Id[Expr] {
+    /// built-ins): E0401 for a constant or static, else E0305.
+    fn not_callable(mut self, src: Sources, id: Ident, item: Entry?, span: Span) -> Id[Expr] {
         const file = self.body.file
-        for a in args {
-            if a.label is Some(l) {
-                self.error("E0430", file, l.span, "argument label `{l.name}` does not match a parameter")
-                return self.error_expr(span)
-            }
-            if !(a.mode is .Borrow) {
-                const aspan = cexpr(src, file, a.value).span
-                self.error("E0504", file, aspan, "unexpected `mut` marker on an argument".to_string())
-                return self.error_expr(span)
-            }
-        }
         match item {
             Some(.Const(_)) | Some(.Static(_)) => self.error("E0401", file, id.span, "`{id.name}` is a value, not a function"),
             _ => self.unknown_name(src, id),
@@ -493,10 +484,29 @@ impl Globals {
         }
     }
 
+    /// The built-ins take plain positional arguments (stage0's
+    /// `builtin_call`): E0430 or E0504 for the first labeled or marked one.
+    pub fn plain_args(mut self, src: Sources, args: [Arg]) -> bool {
+        const file = self.body.file
+        for a in args {
+            if a.label is Some(l) {
+                self.error("E0430", file, l.span, "argument label `{l.name}` does not match a parameter")
+                return false
+            }
+            if !(a.mode is .Borrow) {
+                const aspan = cexpr(src, file, a.value).span
+                self.error("E0504", file, aspan, "unexpected `mut` marker on an argument".to_string())
+                return false
+            }
+        }
+        true
+    }
+
+    /// `print(...)` and the other printing built-ins: one format string.
     fn print_call(mut self, src: Sources, b: Builtin, name: str, args: [Arg], span: Span) -> Id[Expr] {
         self.require_pure(span, "output (`{name}`)".as_str())
-        if args.len() != 1 || args[0].label is Some(_) || !(args[0].mode is .Borrow) {
-            self.unported("errors in a print call")
+        if args.len() != 1 {
+            self.error("E0402", self.body.file, span, "`{name}` takes 1 argument but {args.len()} were given")
             return self.error_expr(span)
         }
         var parts = self.format_parts(src, args[0].value)

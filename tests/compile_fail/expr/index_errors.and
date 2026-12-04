@@ -1,0 +1,25 @@
+// spec: expr.index
+// since: v0.09
+// expect-error: E0410 at 17:15
+// expect-error: E0405 at 18:15
+// expect-error: E0401 at 19:18
+// expect-error: E0401 at 20:8
+// expect-error: E0410 at 22:5
+// expect-error: E0405 at 24:5
+// no-other-diagnostics
+// Indexing needs a type with elements and a `usize` index; strings are
+// not indexed by integers. Assigned places are checked the same way.
+fn main() {
+    const s = "abc"
+    const n = 5
+    var xs = [1, 2, 3]
+    const k: i32 = 1
+    const a = s[0]
+    const b = n[0]
+    const c = xs[k]
+    xs[k] = 4
+    var t = String.from("x")
+    t[0] = 1
+    var m = 2
+    m[1] = 3
+}

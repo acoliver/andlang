@@ -10,41 +10,45 @@ import self.globals.{Globals, Sources}
 import self.const_expr.{cexpr}
 
 impl Globals {
-    /// The element type for indexing a value of type `t`, or None after
-    /// recording why not (an unported form or error).
-    fn index_elem(mut self, t: Ty) -> Ty? {
-        match self.resolve(t) {
-            .Array(_) | .Slice(_) => self.elem_of(t),
-            .Error => None,
-            .Struct(_) if self.list_elem(self.resolve(t)) is Some(e) => Some(e),
-            .Struct(_) => {
-                self.unported("E0405 for indexing")
-                None
-            },
-            .Ref(_) | .Boxed(_) => {
-                self.unported("indexing through a borrow or box")
-                None
-            },
-            _ => {
-                self.unported("E0405 and E0410 for indexing")
-                None
-            },
-        }
-    }
-
-    /// The index of `base[index]`: a `usize`. None if not an index.
-    fn index_value(mut self, src: Sources, index: Id[AstExpr]) -> Id[Expr]? {
-        const x = cexpr(src, self.body.file, index)
+    /// `[index]` of a value of type `t` (stage0's `index_expr` and
+    /// `element_place` after the base): the index, then E0410 for a
+    /// string, E0405 for a type without elements, E0401 for an index that
+    /// is not a `usize`. The index and element type; None if an error was
+    /// reported.
+    fn element(mut self, src: Sources, t: Ty, index: Id[AstExpr], span: Span) -> (Id[Expr], Ty)? {
+        const file = self.body.file
+        const x = cexpr(src, file, index)
         if x.kind is .Range(_, _, _) {
             self.unported("slicing with a range")
             return None
         }
         const usize = Ty.Int(IntTy.Usize)
         const i = self.expr_hint(src, index, Some(usize))
-        if !self.coerce(src, self.ty_of(i), usize, x.span) {
+        const rt = self.resolve(t)
+        if rt is .Ref(_) || rt is .Boxed(_) {
+            self.unported("indexing through a borrow or box")
             return None
         }
-        Some(i)
+        if rt is .Str || rt is .String {
+            const msg = "a `{self.show_ty(src, rt)}` cannot be indexed by an integer"
+            self.error("E0410", file, span, msg)
+            return None
+        }
+        if rt is .Error {
+            return None
+        }
+        const et = match self.elem_of(rt) {
+            Some(e) => e,
+            None => {
+                const msg = "the type `{self.show_ty(src, rt)}` cannot be indexed"
+                self.error("E0405", file, span, msg)
+                return None
+            },
+        }
+        if !self.coerce_as(src, self.ty_of(i), usize, x.span, "indices have type") {
+            return None
+        }
+        Some((i, et))
     }
 
     pub fn index_expr(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], span: Span) -> Id[Expr] {
@@ -65,12 +69,8 @@ impl Globals {
         if ix.kind is .Range(lo, hi, inclusive) {
             return self.slice_of(src, b, lo, hi, inclusive, span)
         }
-        const i = match self.index_value(src, index) {
-            Some(i) => i,
-            None => return self.error_expr(span),
-        }
-        match self.index_elem(self.ty_of(b)) {
-            Some(et) => self.add_expr(ExprKind.Index(b, i), et, span),
+        match self.element(src, self.ty_of(b), index, span) {
+            Some((i, et)) => self.add_expr(ExprKind.Index(b, i), et, span),
             None => self.error_expr(span),
         }
     }
@@ -177,13 +177,7 @@ impl Globals {
         }
         var (p, t0) = self.assign_place(src, base)?
         const t = self.deref_place(mut p, t0)
-        const rt = self.resolve(t)
-        if !(rt is .Array(_) || rt is .Slice(_) || self.list_elem(rt) is Some(_)) {
-            self.unported("assigning to an element of this type")
-            return None
-        }
-        const i = self.index_value(src, index)?
-        const et = self.index_elem(t)?
+        const (i, et) = self.element(src, t, index, span)?
         p.path.push(Proj.Index(i, span))
         Some((p, et))
     }

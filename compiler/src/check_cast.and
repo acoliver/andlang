@@ -1,6 +1,6 @@
 // `as` and `as!` (stage0/src/check/ops.rs `cast`, `literal_cast`,
-// `enum_cast`; unsafe_.rs `pointer_cast`; ir/ty.rs `converts_losslessly_to`).
-// `as?` (E0200), E0401 and E0420 are not ported.
+// `enum_cast`, `lossy_cast`; unsafe_.rs `pointer_cast`; ir/ty.rs
+// `converts_losslessly_to`).
 
 import self.ast.{Expr as AstExpr, TypeExpr, CastKind, Span}
 import self.types.{Ty, IntTy, FloatTy}
@@ -54,7 +54,7 @@ impl Globals {
             v = self.deref_value(v)
         }
         if kind is .Checked {
-            self.unported("`as?`")
+            self.error("E0200", self.body.file, span, "`as?` is not yet supported by stage0 (it needs optional types)".to_string())
             return self.error_expr(span)
         }
         const wrapping = kind is .Wrapping
@@ -63,7 +63,7 @@ impl Globals {
         }
         const s = self.resolve(self.ty_of(v))
         if s is .Enum(eid) && tt is .Int(t) {
-            return self.enum_cast(v, eid, t, wrapping, span)
+            return self.enum_cast(src, v, eid, t, wrapping, span)
         }
         if s is .Error || tt is .Error {
             return self.error_expr(span)
@@ -75,15 +75,19 @@ impl Globals {
             self.body.exprs.get_mut(v).ty = tt
             return v
         }
+        const file = self.body.file
         const lossless = match self.lossless_cast(s, tt) {
             Some(x) => x,
             None => {
-                self.unported("E0401 for a cast")
+                const what = if s is .Int(_) && tt is .Char { "char".to_string() } else { self.show_ty(src, tt) }
+                const msg = "cannot convert `{self.show_ty(src, self.ty_of(v))}` to `{what}` with `as`"
+                self.error("E0401", file, span, msg)
                 return self.error_expr(span)
             },
         }
         if !wrapping && !lossless {
-            self.unported("E0420 for a cast")
+            const msg = "`{self.show_ty(src, self.ty_of(v))}` cannot be converted to `{tt.name()}` without possible loss"
+            self.error("E0420", file, span, msg)
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Convert(wrapping, v), tt, span)
@@ -145,7 +149,7 @@ impl Globals {
     }
 
     /// A C-like enum converted to an integer through its tag.
-    fn enum_cast(mut self, v: Id[Expr], eid: u32, t: IntTy, wrapping: bool, span: Span) -> Id[Expr] {
+    fn enum_cast(mut self, src: Sources, v: Id[Expr], eid: u32, t: IntTy, wrapping: bool, span: Span) -> Id[Expr] {
         var c_like = self.enums[eid as usize].explicit_tag
         var tags = List[i64].new()
         for x in self.enums[eid as usize].variants {
@@ -153,7 +157,8 @@ impl Globals {
             tags.push(x.tag)
         }
         if !c_like {
-            self.unported("E0401 for converting an enum")
+            const msg = "cannot convert `{self.show_ty(src, Ty.Enum(eid))}` to `{t.name()}` with `as`"
+            self.error("E0401", self.body.file, span, msg)
             return self.error_expr(span)
         }
         const tag_ty = self.enums[eid as usize].tag_ty
@@ -162,7 +167,8 @@ impl Globals {
             return tag
         }
         if !wrapping && !int_lossless(tag_ty, t) {
-            self.unported("E0420 for converting an enum")
+            const msg = "the tags of `{self.show_ty(src, Ty.Enum(eid))}` are `{tag_ty.name()}`, which cannot be converted to `{t.name()}` without possible loss"
+            self.error("E0420", self.body.file, span, msg)
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Convert(wrapping, tag), Ty.Int(t), span)

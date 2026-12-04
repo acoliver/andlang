@@ -1,0 +1,31 @@
+// spec: types.conv
+// since: v0.09
+// expect-error: E0420 at 22:15
+// expect-error: E0420 at 23:15
+// expect-error: E0420 at 24:15
+// expect-error: E0401 at 25:15
+// expect-error: E0401 at 26:15
+// expect-error: E0420 at 27:15
+// expect-error: E0401 at 28:15
+// expect-error: E0200 at 29:15
+// expect-error: E0401 at 30:15
+// no-other-diagnostics
+// `as` converts only between scalar types, and only without loss; enums
+// convert through their tags.
+enum Shade: u16 { Light = 1, Dark = 300 }
+enum Shape { Dot, Line(i32) }
+
+fn main() {
+    const n: i64 = 70000
+    const x: f64 = 2.5
+    const c: u32 = 65
+    const a = n as i32
+    const b = x as f32
+    const d = x as i64
+    const e = c as char
+    const f = true as f64
+    const g = Shade.Dark as u8
+    const h = Shape.Dot as i32
+    const i = n as? i32
+    const s = "a" as i32
+}

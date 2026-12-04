@@ -46,6 +46,9 @@ impl Globals {
             return Some(self.panic_with_error(src, args, span))
         }
         if m == "process" && f == "exit" {
+            if !self.plain_args(src, args) {
+                return Some(self.error_expr(span))
+            }
             return Some(self.exit_call(src, args, span))
         }
         if m == "mem" && (f == "replace" || f == "swap" || f == "forget") {
@@ -206,11 +209,10 @@ impl Globals {
 }
 
 impl Globals {
-    /// `std.process.exit(code)` (stage0's `exit_call`). E0402 is not
-    /// ported.
+    /// `std.process.exit(code)` (stage0's `exit_call`).
     fn exit_call(mut self, src: Sources, args: [Arg], span: Span) -> Id[Expr] {
         if args.len() != 1 {
-            self.unported("E0402 for `std.process.exit`")
+            self.error("E0402", self.body.file, span, "`std.process.exit` takes 1 argument but {args.len()} were given")
             return self.error_expr(span)
         }
         self.require_pure(span, "`std.process.exit`")
