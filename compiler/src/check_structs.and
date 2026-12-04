@@ -4,7 +4,7 @@
 
 import self.ast.{Expr as AstExpr, Ident, FieldInit, StructKind, Span}
 import self.types.{Ty}
-import self.ir.{Expr, ExprKind}
+import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind}
 import self.globals.{Globals, Sources, Entry, struct_decl}
 import self.value.{Value}
 import self.const_expr.{cexpr}
@@ -39,8 +39,8 @@ impl Globals {
             Some(s) => s,
             None => return self.error_expr(span),
         }
-        if !self.has_named_fields(src, sid) || base is Some(_) {
-            self.unported("tuple-struct literals and `..base`")
+        if !self.has_named_fields(src, sid) {
+            self.unported("E0403 for a tuple-struct literal")
             return self.error_expr(span)
         }
         var out = List[(u32, Id[Expr])].new()
@@ -63,10 +63,88 @@ impl Globals {
             }
             out.push((i as! u32, value))
         }
+        var stmts = List[Stmt].new()
+        if base is Some(bx) && !self.base_fields(src, sid, bx, mut out, mut stmts) {
+            return self.error_expr(span)
+        }
         if !self.default_fields(src, sid, mut out, span) {
             return self.error_expr(span)
         }
-        self.add_expr(ExprKind.Struct(sid, out), Ty.Struct(sid), span)
+        const ty = Ty.Struct(sid)
+        const lit = self.add_expr(ExprKind.Struct(sid, out), ty, span)
+        if stmts.is_empty() {
+            return lit
+        }
+        const blk = self.add_block(Block { stmts, tail: Some(lit), ty })
+        self.add_expr(ExprKind.Block(blk), ty, span)
+    }
+
+    /// `..base`: the fields not given are read from the base, a place;
+    /// a temporary base is held in a hidden local, after the explicit
+    /// fields (stage0's `hold_base` and `remaining_fields`). E0401 for the
+    /// base's type is not ported.
+    fn base_fields(mut self, src: Sources, sid: u32, bx: Id[AstExpr], mut out: List[(u32, Id[Expr])], mut stmts: List[Stmt]) -> bool {
+        const v = self.expr(src, bx)
+        const bspan = cexpr(src, self.body.file, bx).span
+        if !self.coerce(src, self.ty_of(v), Ty.Struct(sid), bspan) {
+            self.unported("E0401 for the base of a struct literal")
+            return false
+        }
+        const b = if self.place_of(v) is Some(_) { v } else { self.hold_base(v, mut out, mut stmts) }
+        for i in 0..self.structs[sid as usize].fields.len() {
+            if given(out[..], i) {
+                continue
+            }
+            const fty = self.structs[sid as usize].fields[i].ty
+            const dup = match self.clone_place_expr(b) {
+                Some(c) => c,
+                None => {
+                    self.unported("`..base` through an index or a borrow")
+                    return false
+                },
+            }
+            const bs = self.body.exprs.get(b).span
+            out.push((i as! u32, self.add_expr(ExprKind.Field(dup, i as! u32), fty, bs)))
+        }
+        true
+    }
+
+    /// The explicit fields, then the temporary base, into hidden locals.
+    fn hold_base(mut self, b: Id[Expr], mut out: List[(u32, Id[Expr])], mut stmts: List[Stmt]) -> Id[Expr] {
+        var named = List[(u32, Id[Expr])].new()
+        for k in 0..out.len() {
+            const (i, v) = (out[k].0, out[k].1)
+            const vty = self.ty_of(v)
+            const vspan = self.body.exprs.get(v).span
+            const tmp = self.declare_local("(field)", vspan, vty, LocalKind.Const)
+            stmts.push(Stmt.Let(tmp, Some(v)))
+            named.push((i, self.add_expr(ExprKind.Local(tmp), vty, vspan)))
+        }
+        out.clear()
+        for x in named {
+            out.push(x)
+        }
+        const bty = self.ty_of(b)
+        const bspan = self.body.exprs.get(b).span
+        const tmp = self.declare_local("(base)", bspan, bty, LocalKind.Const)
+        stmts.push(Stmt.Let(tmp, Some(b)))
+        self.add_expr(ExprKind.Local(tmp), bty, bspan)
+    }
+
+    /// A copy of place expression `e` (a local, a static, or their fields).
+    fn clone_place_expr(mut self, e: Id[Expr]) -> Id[Expr]? {
+        const ty = self.ty_of(e)
+        const span = self.body.exprs.get(e).span
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Local(l) => Some(self.add_expr(ExprKind.Local(l), ty, span)),
+            .Static(s) => Some(self.add_expr(ExprKind.Static(s), ty, span)),
+            .Field(b, i) => {
+                const c = self.clone_place_expr(b)?
+                Some(self.add_expr(ExprKind.Field(c, i), ty, span))
+            },
+            _ => None,
+        }
     }
 
     /// The index of a named field of struct `sid`.
