@@ -1,0 +1,41 @@
+// spec: expr.method
+// since: v0.09
+// expect-error: E0403 at 30:17
+// expect-error: E0403 at 31:17
+// expect-error: E0305 at 31:23
+// expect-error: E0403 at 32:23
+// expect-error: E0403 at 34:17
+// expect-error: E0403 at 36:17
+// expect-error: E0403 at 38:7
+// expect-error: E0403 at 40:7
+// no-other-diagnostics
+// A method call that finds no method: of a struct (even one with a field
+// of that name), of an enum, of `Option`, and of a built-in type, whose
+// arguments are still checked; and `drop`, which only the compiler calls.
+struct Point { x: i32, norm: i32 }
+enum Mode { On, Off }
+struct Res { n: i32 }
+enum Slot { Empty, Full(String) }
+
+impl Drop for Res {
+    fn drop(mut self) {}
+}
+
+impl Drop for Slot {
+    fn drop(mut self) {}
+}
+
+fn main() {
+    const p = Point { x: 1, norm: 2 }
+    const a = p.norm()
+    const b = p.scale(missing)
+    const c = Mode.On.flip()
+    const d: i32? = Some(1)
+    const e = d.map(2)
+    const n = 5
+    const f = n.frobnicate(1)
+    var r = Res { n: 1 }
+    r.drop()
+    var s = Slot.Empty
+    s.drop()
+}

@@ -1,0 +1,84 @@
+// A method call that finds no method (stage0/src/check/call.rs
+// `user_method`, `enum_method`, `struct_method` and `no_method`;
+// option.rs `prelude_method_ok`): E0403, or E0200 where stage0 knows a
+// built-in implementation it cannot call.
+
+import self.ast.{Arg, Ident}
+import self.types.{Ty}
+import self.globals.{Globals, Sources, struct_decl}
+
+/// The standard traits whose built-in implementations stage0 knows, in
+/// its order (`no_method`).
+const BUILTIN_TRAITS: [str; 7] = ["partial_eq", "partial_ord", "ord", "clone", "debug", "display", "hash"]
+
+impl Globals {
+    /// `rt.name(args)` with no method of that name, after the trait and
+    /// built-in methods: the error stage0 reports, then the arguments
+    /// are checked.
+    pub fn missing_method(mut self, src: Sources, rt: Ty, name: Ident, args: [Arg]) {
+        const file = self.body.file
+        const m = name.name.as_str()
+        match self.nominal_template(self.resolve(rt)) {
+            .Error => {},
+            .Enum(eid) => {
+                const tname = self.show_ty(src, rt)
+                if m == "drop" && self.enums[eid as usize].drop_fn is Some(_) {
+                    self.error("E0403", file, name.span, "`drop` of `{tname}` cannot be called directly")
+                } else {
+                    self.error("E0403", file, name.span, "`{tname}` has no method `{m}`")
+                }
+            },
+            .Struct(sid) => {
+                const tname = self.struct_name(src, sid)
+                const is_field = self.field_position(sid, m) is Some(_)
+                if m == "drop" && !is_field && self.structs[sid as usize].drop_fn is Some(_) {
+                    self.error("E0403", file, name.span, "`drop` of `{tname}` cannot be called directly")
+                } else {
+                    self.error("E0403", file, name.span, "`{tname}` has no method `{m}`")
+                }
+            },
+            .Slice(_) if self.slice_methods.get(m.to_string()) is Some(_) => {
+                self.unported("slice methods called on a value")
+            },
+            other => self.no_method(src, other, name),
+        }
+        self.skip_args(src, Some(args))
+    }
+
+    /// E0200 if `t` has a built-in implementation of a standard trait
+    /// with this method, which stage0 cannot call; else E0403.
+    fn no_method(mut self, src: Sources, t: Ty, name: Ident) {
+        const file = self.body.file
+        const shown = self.show_ty(src, t)
+        for role in BUILTIN_TRAITS {
+            const tid = match self.lang.get(role.to_string()) {
+                Some(.Trait(x)) => x,
+                _ => continue,
+            }
+            var has = false
+            for mm in self.traits[tid as usize].methods {
+                has = has || mm.0.as_str() == name.name.as_str()
+            }
+            if has && self.builtin_impl(src, t, role) == Some(true) {
+                const tr = self.trait_decl_name(src, tid)
+                self.error("E0200", file, name.span, "stage0 cannot call `{tr}.{name.name}` for `{shown}`: the type has no implementation it can call")
+                return
+            }
+        }
+        self.error("E0403", file, name.span, "the type `{shown}` has no method `{name.name}`")
+    }
+
+    /// A method of `Option` or `Result` other than the built-in ones
+    /// (stage0's `prelude_method_ok`): E0403 after checking the
+    /// arguments.
+    pub fn missing_prelude_method(mut self, src: Sources, rt: Ty, name: Ident, args: [Arg]) {
+        self.skip_args(src, Some(args))
+        const msg = "`{self.show_ty(src, rt)}` has no method `{name.name}`"
+        self.error("E0403", self.body.file, name.span, msg)
+    }
+
+    fn struct_name(self, src: Sources, sid: u32) -> String {
+        ref d = struct_decl(src, self.structs[sid as usize].decl)
+        d.name.name.clone()
+    }
+}

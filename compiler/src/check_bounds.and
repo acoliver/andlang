@@ -56,7 +56,7 @@ impl Globals {
 
     /// Built-in implementations of the standard traits for the types that
     /// have no `impl` blocks. None for user types.
-    fn builtin_impl(mut self, src: Sources, t: Ty, tr: str) -> bool? {
+    pub fn builtin_impl(mut self, src: Sources, t: Ty, tr: str) -> bool? {
         const cmp = tr == "partial_eq" || tr == "eq" || tr == "partial_ord" || tr == "ord"
         const elementwise = cmp || tr == "clone" || tr == "debug" || tr == "hash"
         var elems = List[Ty].new()

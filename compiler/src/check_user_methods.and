@@ -69,9 +69,16 @@ impl Globals {
     /// `Result` (stage0's `builtin_receiver_call`).
     fn builtin_receiver_call(mut self, src: Sources, take recv: Recv, r: Ty, name: Ident, rspan: Span, args: [Arg], span: Span) -> Id[Expr] {
         const is_float = r is .Float(_) || self.class_of(r) is Some(.Float)
-        const is_expect = name.name.as_str() == "expect" && self.outcome_of(r) is Some(_)
+        const prelude = self.outcome_of(r) is Some(_)
+        const is_expect = name.name.as_str() == "expect" && prelude
         if !is_float && !is_expect {
-            self.unported("E0403 and built-in methods of this type")
+            if self.resolve(r) is .Str {
+                self.unported("methods of `str` called here")
+            } else if prelude {
+                self.missing_prelude_method(src, r, name, args)
+            } else {
+                self.missing_method(src, r, name, args)
+            }
             return self.error_expr(span)
         }
         var r1 = recv

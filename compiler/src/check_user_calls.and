@@ -65,7 +65,7 @@ impl Globals {
             },
             None => {},
         }
-        if !self.explicit_args(src, f, first, map[..], args, mut out) {
+        if !self.explicit_args(src, f, first, map[..], args, span, mut out) {
             return self.error_expr(span)
         }
         const ret = self.subst(src, self.sigs[f as usize].ret, map[..])
@@ -96,28 +96,48 @@ impl Globals {
     }
 
     /// The arguments for parameters `first..` of `f` (types substituted
-    /// by `map`), after the receiver in `out`. False if not ported.
-    fn explicit_args(mut self, src: Sources, f: u32, first: usize, map: [(u32, Ty)], args: [Arg], mut out: List[CallArg]) -> bool {
+    /// by `map`), after the receiver in `out` (stage0's `call_args`):
+    /// every argument is checked even after one has an error. False if
+    /// an error was reported.
+    fn explicit_args(mut self, src: Sources, f: u32, first: usize, map: [(u32, Ty)], args: [Arg], span: Span, mut out: List[CallArg]) -> bool {
         const n = self.sigs[f as usize].params.len() - first
-        if args.len() != n {
-            self.unported("E0402 for a call")
+        if !self.arity_ok(src, f, n, args, span) {
             return false
         }
         const std_callee = self.is_std(self.fns[f as usize].decl.file)
+        var ok = true
         for k in 0..n {
             const pmode = self.sigs[f as usize].params[first + k].mode
             const pty = self.subst(src, self.sigs[f as usize].params[first + k].ty, map)
             if args[k].label is Some(l) && l.name != self.sigs[f as usize].params[first + k].name {
-                self.unported("E0430 for an argument label")
-                return false
+                const msg = "argument label `{l.name}` does not match the parameter `{self.sigs[f as usize].params[first + k].name}`"
+                self.error("E0430", self.body.file, l.span, msg)
+                ok = false
             }
             match self.call_arg(src, args[k], pmode, pty, std_callee) {
                 Some(a) => out.push(a),
-                None => return false,
+                None => { ok = false },
             }
         }
         const two_phase = first == 1 && self.sigs[f as usize].params[0].mode is .Mut
-        self.mut_args_exclusive(src, out[..], two_phase) && self.closure_args_exclusive(out[..])
+        ok && self.mut_args_exclusive(src, out[..], two_phase) && self.closure_args_exclusive(out[..])
+    }
+
+    /// E0402 unless `f` is given its `n` arguments (stage0's `arity_ok`);
+    /// the arguments are checked either way.
+    fn arity_ok(mut self, src: Sources, f: u32, n: usize, args: [Arg], span: Span) -> bool {
+        if args.len() == n {
+            return true
+        }
+        for a in args {
+            const _ = self.expr(src, a.value)
+        }
+        ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
+        const s = if n == 1 { "" } else { "s" }
+        const w = if args.len() == 1 { "was" } else { "were" }
+        const msg = "`{d.name.name}` takes {n} argument{s} but {args.len()} {w} given"
+        self.error("E0402", self.body.file, span, msg)
+        false
     }
 
     /// The type a path names in `T.f(args)`: `Self`, a type parameter, an

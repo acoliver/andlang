@@ -151,7 +151,7 @@ fn report(g: Globals, src: Sources) -> i32 {
     var out = src.warnings.clone()
     for p in problems {
         const f = p.file as usize
-        const shown = if f < src.paths.len() { src.paths[f].as_str() } else { "std" }
+        const shown = src.paths[f].as_str()
         out.push_str(short(shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.message.as_str()).as_str())
     }
     eprint(out)

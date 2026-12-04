@@ -1,0 +1,25 @@
+// spec: expr.call
+// since: v0.09
+// expect-error: E0402 at 19:15
+// expect-error: E0402 at 20:15
+// expect-error: E0402 at 21:15
+// expect-error: E0430 at 22:19
+// expect-error: E0430 at 22:25
+// expect-error: E0401 at 23:19
+// expect-error: E0401 at 23:24
+// expect-error: E0305 at 24:19
+// expect-error: E0402 at 24:15
+// no-other-diagnostics
+// A call needs one argument per parameter, labels naming the parameters
+// in order; every argument is checked, even after one has an error.
+fn one(a: i32) -> i32 { a }
+fn two(a: i32, b: i32) -> i32 { a + b }
+
+fn main() {
+    const x = one()
+    const y = one(1, 2)
+    const z = two(1)
+    const w = two(b: 1, a: 2)
+    const v = two("a", "b")
+    const u = one(nowhere, 3)
+}

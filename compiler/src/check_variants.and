@@ -175,7 +175,7 @@ impl Globals {
         }
     }
 
-    fn skip_args(mut self, src: Sources, args: [Arg]?) {
+    pub fn skip_args(mut self, src: Sources, args: [Arg]?) {
         if args is Some(xs) {
             for a in xs {
                 const _ = self.expr(src, a.value)
