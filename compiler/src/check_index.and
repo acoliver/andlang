@@ -161,7 +161,7 @@ impl Globals {
             .Index(base, index) => {
                 var (p, t0) = self.assign_place(src, base)?
                 const t = self.deref_place(mut p, t0)
-                if !(self.resolve(t) is .Array(_)) {
+                if !(self.resolve(t) is .Array(_) || self.resolve(t) is .Slice(_)) {
                     self.unported("assigning to an element of this type")
                     return None
                 }

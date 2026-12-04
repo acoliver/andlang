@@ -12,7 +12,6 @@ import self.const_expr.{cexpr}
 import self.const_ops.{parse_int}
 import self.value.{wide}
 import self.token.{clone_opt}
-import self.check_methods.{kind_mutable}
 
 fn stmt_ty_never(g: Globals, s: Stmt) -> bool {
     const t = match s {
@@ -145,13 +144,9 @@ impl Globals {
             self.unported("assigning through a `mut ref`")
             return None
         }
-        // Behind a borrow, the borrow decides (stage0's `path_mutability`).
-        var through = false
-        for pr in p.path {
-            through = through || pr is .Deref
-        }
-        const ok = if through { self.place_is_mutable(p) } else { kind_mutable(self.body.locals[l as usize].kind) }
-        if !ok {
+        // Behind a borrow the borrow decides, and an element of a slice
+        // view its binding (stage0's `path_mutability`).
+        if !self.place_is_mutable(p) {
             self.unported("E0503 for an immutable place")
             return None
         }
