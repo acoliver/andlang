@@ -269,7 +269,7 @@ impl Globals {
 /// `mut ` for an exclusive borrow or pointer.
 pub fn mut_word(m: bool) -> str { if m { "mut " } else { "" } }
 
-fn mode_prefix(m: ParamMode) -> str {
+pub fn mode_prefix(m: ParamMode) -> str {
     match m {
         .Borrow => "",
         .Mut => "mut ",

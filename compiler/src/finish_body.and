@@ -8,7 +8,7 @@ import self.ir.{IterSrc, Place, Expr, ExprKind, Block, Stmt, CallArg, FmtPart, L
 import self.globals.{Globals, Sources, fn_decl}
 import self.body.{new_body}
 import self.check_invariants.{InvariantPlan}
-import self.value.{round_f32}
+import self.value.{round_f32, int_min}
 import self.const_ops.{parse_float}
 
 type BytePtr = *u8
@@ -119,6 +119,12 @@ impl Globals {
         for k in 0..self.body.locals.len() {
             const t = self.final_ty(src, self.body.locals[k].ty)
             self.body.locals[k].ty = t
+            // (Stage0 skips a type already reported uninferred for a
+            // variant; that E0404 is not ported, so none has been.)
+            if !self.concrete(t) && !self.contains_error(t) {
+                const msg = "the type of `{self.body.locals[k].name}` cannot be inferred"
+                self.error("E0404", self.body.file, self.body.locals[k].decl, msg)
+            }
         }
         self.body.root = body
         self.body.unported is None
@@ -203,12 +209,71 @@ impl Globals {
         self.zonk_literal(e)
     }
 
-    /// A float literal gets its value for its final type.
+    /// Literals must fit their final type, and `-` needs a signed one
+    /// (stage0's `zonk_literal`, `unsigned_neg`); a float literal gets its
+    /// value for its final type.
     fn zonk_literal(mut self, e: Id[Expr]) {
         const x = self.body.exprs.get(e)
-        if x.kind is .FloatLit(text) {
-            const v = if x.ty is .Float(.F32) { parse_f32(text.as_str()) } else { parse_float(text.as_str()) }
-            self.body.exprs.get_mut(e).kind = ExprKind.Float(v)
+        const (span, file) = (x.span, self.body.file)
+        match x.kind {
+            .Int(w) => if x.ty is .Int(t) {
+                if w.neg && !int_min(t).neg {
+                    self.error("E0405", file, span, "the operator `-` is not defined for the unsigned type `{t.name()}`")
+                } else if !w.fits(t) {
+                    self.error("E0105", file, span, "the literal `{w.to_string()}` does not fit in `{t.name()}`")
+                }
+            },
+            .Unary(.Neg, _) | .Unary(.WrappingNeg, _) => if x.ty is .Int(t) && !int_min(t).neg {
+                self.error("E0405", file, span, "the operator `-` is not defined for the unsigned type `{t.name()}`")
+            },
+            .FloatLit(text) => {
+                const f32 = x.ty is .Float(.F32)
+                var v = if f32 { parse_f32(text.as_str()) } else { parse_float(text.as_str()) }
+                if !v.is_finite() {
+                    const name = if f32 { "f32" } else { "f64" }
+                    self.error("E0105", file, span, "the literal does not fit in `{name}`")
+                    v = 0.0
+                }
+                self.body.exprs.get_mut(e).kind = ExprKind.Float(v)
+            },
+            _ => {},
+        }
+    }
+
+    /// Whether `t` has `Error` in it (stage0's `contains_error`).
+    fn contains_error(self, t: Ty) -> bool {
+        match self.resolve(t) {
+            .Error => true,
+            .Tuple(id) => {
+                for x in self.tables.tuples[id as usize] {
+                    if self.contains_error(x) {
+                        return true
+                    }
+                }
+                false
+            },
+            .Array(a) => self.contains_error(self.tables.arrays[a as usize].0),
+            .Slice(s) => self.contains_error(self.tables.slices[s as usize]),
+            .Boxed(b) => self.contains_error(self.tables.boxes[b as usize]),
+            .Ref(r) | .Ptr(r) => self.contains_error(self.tables.refs[r as usize].0),
+            .Fn(f) => {
+                ref ft = self.tables.fn_types[f as usize]
+                for p in ft.params {
+                    if self.contains_error(p.ty) {
+                        return true
+                    }
+                }
+                self.contains_error(ft.ret)
+            },
+            .Enum(en) => if self.enums[en as usize].generic is Some((_, args)) {
+                for x in args {
+                    if self.contains_error(x) {
+                        return true
+                    }
+                }
+                false
+            } else { false },
+            _ => false,
         }
     }
 }

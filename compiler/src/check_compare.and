@@ -1,7 +1,7 @@
 // Comparisons of structs, enums, type parameters, tuples, arrays and
 // slices through `PartialEq` and `PartialOrd` (stage0/src/check/bounds.rs
-// `user_comparison`, `may_compare`; paths.rs `may_implement`). E0401,
-// E0405 and E0702 for them are not ported.
+// `user_comparison`, `may_compare`, `not_comparable`; paths.rs
+// `may_implement`).
 
 import self.ast.{BinOp, Span}
 import self.types.{Ty}
@@ -33,11 +33,13 @@ impl Globals {
             _ => return None,
         }
         if !self.may_compare(src, lt, Bound { trait_id: tid, args: List.new() }) {
-            self.unported("E0405 and E0702 for a comparison")
+            self.not_comparable(src, op, lt, tid, span)
             return Some(self.error_expr(span))
         }
         if !self.unify(self.ty_of(l), self.ty_of(r)) {
-            self.unported("E0401 for a comparison")
+            const msg = "mismatched types: `{self.show_ty(src, self.ty_of(l))}` compared with `{self.show_ty(src, self.ty_of(r))}`"
+            const file = self.body.file
+            self.error("E0401", file, self.body.exprs.get(r).span, msg)
             return Some(self.error_expr(span))
         }
         var (a, b) = (l, r)
@@ -59,6 +61,30 @@ impl Globals {
         const k = self.body.call_tys.len() as! u32
         self.body.call_tys.push(tys)
         Some(self.add_expr(ExprKind.GenericCall(f, k, args), Ty.Bool, span))
+    }
+
+    /// E0702 for a type parameter without the bound, E0200 for a tuple
+    /// longer than the library covers, E0405 otherwise.
+    fn not_comparable(mut self, src: Sources, op: BinOp, t: Ty, tid: u32, span: Span) {
+        const tr = self.trait_decl_name(src, tid)
+        const msg = "the operator `{op.symbol()}` needs `{self.show_ty(src, t)}` to implement `{tr}`"
+        const file = self.body.file
+        if t is .Param(_) {
+            self.error("E0702", file, span, msg)
+            return
+        }
+        if t is .Tuple(id) && self.tables.tuples[id as usize].len() > MAX_TUPLE {
+            var all = true
+            for k in 0..self.tables.tuples[id as usize].len() {
+                all = all && self.may_compare(src, self.tables.tuples[id as usize][k], Bound { trait_id: tid, args: List.new() })
+            }
+            if all {
+                const n = self.tables.tuples[id as usize].len()
+                self.error("E0200", file, span, "comparing tuples of {n} elements is not yet supported by stage0, which compares up to {MAX_TUPLE}")
+                return
+            }
+        }
+        self.error("E0405", file, span, msg)
     }
 
     fn may_compare(mut self, src: Sources, t: Ty, b: Bound) -> bool {

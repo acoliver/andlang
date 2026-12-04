@@ -9,6 +9,7 @@ import self.ir.{Expr, ExprKind, Pat, Block, Local, LocalKind, Stmt}
 import self.globals.{Globals, Sources}
 import self.check_user_methods.{same_mode}
 import self.check_purity.{Purity}
+import self.fields.{mode_prefix}
 
 /// What an inference variable may still become.
 pub copy enum Class {
@@ -283,8 +284,59 @@ impl Globals {
                 .Num => "number".to_string(),
                 .Any => "_".to_string(),
             },
+            .Tuple(id) => {
+                var out = String.from("(")
+                for (i, e) in self.tables.tuples[id as usize].enumerate() {
+                    if i > 0 {
+                        out.push_str(", ")
+                    }
+                    out.push_str(self.show_ty(src, e).as_str())
+                }
+                out.push_str(")")
+                out
+            },
+            .Array(a) => {
+                const (e, n) = self.tables.arrays[a as usize]
+                "[{self.show_ty(src, e)}; {n}]"
+            },
+            .Slice(sl) => "[{self.show_ty(src, self.tables.slices[sl as usize])}]",
+            .Boxed(b) => "Box[{self.show_ty(src, self.tables.boxes[b as usize])}]",
+            .Fn(f) => self.show_fn_ty(src, f),
+            .Ref(r) => {
+                const (e, m) = self.tables.refs[r as usize]
+                const pre = if m { "mut " } else { "" }
+                "{pre}ref {self.show_ty(src, e)}"
+            },
+            .Ptr(r) => {
+                const (e, m) = self.tables.refs[r as usize]
+                const pre = if m { "mut " } else { "" }
+                "*{pre}{self.show_ty(src, e)}"
+            },
             r => self.ty_name(src, r),
         }
+    }
+
+    /// A function type in messages, its parts shown with `show_ty`.
+    fn show_fn_ty(self, src: Sources, f: u32) -> String {
+        ref ft = self.tables.fn_types[f as usize]
+        var out = String.new()
+        if ft.c_abi {
+            out.push_str("extern \"C\" ")
+        }
+        out.push_str("fn(")
+        for (i, p) in ft.params.enumerate() {
+            if i > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(mode_prefix(p.mode))
+            out.push_str(self.show_ty(src, p.ty).as_str())
+        }
+        out.push_str(")")
+        if !(ft.ret is .Unit) {
+            out.push_str(" -> ")
+            out.push_str(self.show_ty(src, ft.ret).as_str())
+        }
+        out
     }
 
     // ---------------------------------------------------------------- scopes
