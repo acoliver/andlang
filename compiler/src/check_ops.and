@@ -308,9 +308,15 @@ impl Globals {
     /// `base.m(args)`: a standard path, a built-in path function, an
     /// associated function or a method.
     fn field_call(mut self, src: Sources, callee: Id[AstExpr], base: Id[AstExpr], m: Ident, args: [Arg], hint: Ty?, span: Span) -> Id[Expr] {
+        var std_path = false
         if self.unbound_path(src, callee) is Some(path) {
             if self.std_path_call(src, path[..], args, span) is Some(e) {
                 return e
+            }
+            std_path = path[0].as_str() == "std"
+            if std_path && path.len() > 1 && (path[1].as_str() == "ptr" || path[1].as_str() == "mem") {
+                self.unported("E0305 for an unknown `std.ptr` or `std.mem` function")
+                return self.error_expr(span)
             }
         }
         match self.qualified_function(src, base, m.name.as_str()) {
@@ -320,6 +326,14 @@ impl Globals {
                 return self.error_expr(span)
             },
             .NotModule => {},
+        }
+        // Any other standard path (stage0's `builtin_call`).
+        if std_path {
+            if self.plain_args(src, args) {
+                const cspan = cexpr(src, self.body.file, callee).span
+                self.error("E0200", self.body.file, cspan, "this standard library function is not yet supported by stage0".to_string())
+            }
+            return self.error_expr(span)
         }
         // The built-in paths (`String.from`, `char.from_u32`) come
         // before associated functions, as in stage0's `std_path_call`.
@@ -365,8 +379,11 @@ impl Globals {
         const name = match c.kind {
             .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),
             .Field(base, m) => return self.field_call(src, callee, base, m.clone(), args, hint, span),
+            // Any other callee (stage0's `builtin_call` without a path).
             _ => {
-                self.unported("this callee")
+                if self.plain_args(src, args) {
+                    self.error("E0200", self.body.file, c.span, "calling this kind of expression is not yet supported by stage0".to_string())
+                }
                 return self.error_expr(span)
             },
         }

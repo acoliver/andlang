@@ -127,8 +127,8 @@ impl Globals {
     }
 
     /// A variant's enum is the final instance of its type, which must be
-    /// known (E0404 otherwise, not ported).
-    pub fn zonk_variant(mut self, e: Id[Expr]) {
+    /// known (E0404 otherwise).
+    pub fn zonk_variant(mut self, src: Sources, e: Id[Expr]) {
         const t = self.ty_of(e)
         var kind: ExprKind? = None
         ref x = self.body.exprs.get(e)
@@ -145,8 +145,10 @@ impl Globals {
             },
             None => {},
         }
-        if !(t is .Error) && !self.concrete(t) {
-            self.unported("E0404 for a variant")
+        if !self.concrete(t) && !self.contains_error(t) {
+            self.body.uninferred.push(t)
+            const msg = "the type of this `{self.show_ty(src, t)}` cannot be inferred"
+            self.error("E0404", self.body.file, self.body.exprs.get(e).span, msg)
         }
     }
 }

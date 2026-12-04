@@ -119,9 +119,12 @@ impl Globals {
         for k in 0..self.body.locals.len() {
             const t = self.final_ty(src, self.body.locals[k].ty)
             self.body.locals[k].ty = t
-            // (Stage0 skips a type already reported uninferred for a
-            // variant; that E0404 is not ported, so none has been.)
-            if !self.concrete(t) && !self.contains_error(t) {
+            var reported = false
+            for j in 0..self.body.uninferred.len() {
+                const u = self.body.uninferred[j]
+                reported = reported || self.final_ty(src, u) == t
+            }
+            if !self.concrete(t) && !self.contains_error(t) && !reported {
                 const msg = "the type of `{self.body.locals[k].name}` cannot be inferred"
                 self.error("E0404", self.body.file, self.body.locals[k].decl, msg)
             }
@@ -177,7 +180,7 @@ impl Globals {
         self.body.exprs.get_mut(e).ty = t
         ref v = self.body.exprs.get(e)
         if v.kind is .Variant(_, _, _) {
-            self.zonk_variant(e)
+            self.zonk_variant(src, e)
         }
         var kids = List[Id[Expr]].new()
         var blocks = List[Id[Block]].new()
@@ -241,7 +244,7 @@ impl Globals {
     }
 
     /// Whether `t` has `Error` in it (stage0's `contains_error`).
-    fn contains_error(self, t: Ty) -> bool {
+    pub fn contains_error(self, t: Ty) -> bool {
         match self.resolve(t) {
             .Error => true,
             .Tuple(id) => {

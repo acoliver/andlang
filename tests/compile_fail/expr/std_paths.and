@@ -1,0 +1,18 @@
+// spec: expr.call
+// since: v0.09
+// expect-error: E0200 at 13:15
+// expect-error: E0504 at 14:22
+// expect-error: E0430 at 15:18
+// expect-error: E0200 at 16:5
+// expect-error: E0200 at 17:15
+// no-other-diagnostics
+// Standard library paths stage0 does not provide: as values, as called
+// functions (whose arguments are checked first), and two-part paths.
+fn main() {
+    var n = 1
+    const a = std.math.pi
+    std.io.flush(mut n)
+    std.io.write(text: "a")
+    std.sleep(1)
+    const b = 0..n
+}

@@ -309,6 +309,10 @@ impl Globals {
             },
             .NotModule => {},
         }
+        if self.unbound_path(src, base) is Some(p) && p[0].as_str() == "std" {
+            self.error("E0200", self.body.file, span, "this standard library item is not yet supported by stage0".to_string())
+            return self.error_expr(span)
+        }
         if self.enum_name(src, base) is Some(e0) {
             const e = match self.fresh_nominal(src, Ty.Enum(e0)) {
                 .Enum(x) => x,

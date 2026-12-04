@@ -267,6 +267,10 @@ impl Globals {
             .Cast(k, inner, t) => self.cast_expr(src, k, inner, t, span),
             .Take(inner) => self.take_expr(src, inner, span),
             .Closure(ps, r, b) => self.closure(src, ps[..], r, b, None, span),
+            .Range(_, _, _) => {
+                self.error("E0200", self.body.file, span, "ranges are only supported in `for` and in slicing in stage0".to_string())
+                self.error_expr(span)
+            },
             _ => {
                 self.unported("expression form {expr_form(e.kind)}")
                 self.error_expr(span)
