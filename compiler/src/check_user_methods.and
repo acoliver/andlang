@@ -6,7 +6,7 @@
 import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
 import self.types.{Ty}
 import self.ir.{Expr, Place, Proj}
-import self.globals.{Globals, Sources, Bound}
+import self.globals.{Globals, Sources, Bound, fn_decl}
 import self.check_user_calls.{Recv}
 
 impl Globals {
@@ -126,9 +126,14 @@ impl Globals {
                 if p0.root is .Local(h) && self.body.locals[h as usize].hidden {
                     return self.call_known(src, f, known, Some(Recv.Place(p0, t)), rspan, args, span)
                 }
-                var (p, pt) = match self.local_place(src, base) {
+                ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
+                const verb = if d.name.name.as_str() == "index_mut" { "modify an element of".to_string() } else { "call `{d.name.name}` (which takes `mut self`) on" }
+                var (p, pt) = match self.mutable_place(src, base, verb.as_str(), "E0503") {
                     Some(x) => x,
-                    None => return self.error_expr(span),
+                    None => {
+                        self.skip_args(src, Some(args))
+                        return self.error_expr(span)
+                    },
                 }
                 const _ = self.deref_place(mut p, pt)
                 self.call_known(src, f, known, Some(Recv.Place(p, t)), rspan, args, span)

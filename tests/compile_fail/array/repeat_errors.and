@@ -1,0 +1,39 @@
+// spec: types.array, expr.method
+// since: v0.09
+// expect-error: E0501 at 28:16
+// expect-error: E1004 at 29:19
+// expect-error: E0401 at 30:19
+// expect-error: E0105 at 31:19
+// expect-error: E0401 at 32:26
+// expect-error: E0401 at 32:25
+// expect-error: E0503 at 34:5
+// expect-error: E0503 at 36:5
+// expect-error: E0401 at 37:19
+// expect-error: E0503 at 38:5
+// no-other-diagnostics
+// `[value; length]` copies a value of a copy type a constant number of
+// times; a receiver a method modifies must be a mutable place.
+struct Counter { n: i32 }
+
+impl Counter {
+    fn bump(mut self) {
+        self.n += 1
+    }
+}
+
+fn main() {
+    const k: usize = 3
+    var m = 2
+    const s = String.from("x")
+    const a = [s; 2]
+    const b = [0; m]
+    const c = [0; true]
+    const d = [0; 99999999999]
+    const e: [i32; 2] = [true; 2]
+    const xs = List[i32].new()
+    xs.push(1)
+    const ctr = Counter { n: 0 }
+    ctr.bump()
+    const t = [1, true]
+    s.push_str("y")
+}

@@ -88,25 +88,34 @@ impl Globals {
             None => None,
         }
         const v = self.expr_hint(src, value, elem_hint)
-        if elem_hint is Some(t) && !self.coerce(src, self.ty_of(v), t, cexpr(src, self.body.file, value).span) {
-            return self.error_expr(span)
+        const file = self.body.file
+        const vspan = cexpr(src, file, value).span
+        if elem_hint is Some(t) {
+            const _ = self.coerce(src, self.ty_of(v), t, vspan)
         }
         const usize = Ty.Int(IntTy.Usize)
         const c = self.expr_hint(src, count, Some(usize))
-        if !self.coerce(src, self.ty_of(c), usize, cexpr(src, self.body.file, count).span) {
+        const cspan = cexpr(src, file, count).span
+        if !self.coerce_as(src, self.ty_of(c), usize, cspan, "the length of an array has type") {
             return self.error_expr(span)
         }
         ref ce = self.body.exprs.get(c)
         const n = match ce.kind {
             .Int(w) if !w.neg && w.mag <= 4294967295 => w.mag,
+            .Int(_) => {
+                self.error("E0105", file, cspan, "the array length is too large".to_string())
+                return self.error_expr(span)
+            },
+            _ if self.resolve(self.ty_of(c)) is .Error => return self.error_expr(span),
             _ => {
-                self.unported("E0105 and E1004 for an array length")
+                self.error("E1004", file, cspan, "the length in `[value; length]` must be a constant".to_string())
                 return self.error_expr(span)
             },
         }
         const vt = self.resolve(self.ty_of(v))
         if !(vt is .Infer(_)) && !(vt is .Error) && !self.is_copy(src, vt) {
-            self.unported("E0501 for `[value; length]`")
+            const msg = "`[value; length]` copies the value, but `{self.show_ty(src, vt)}` is not a copy type"
+            self.error("E0501", file, vspan, msg)
             return self.error_expr(span)
         }
         const ty = self.tables.array(self.ty_of(v), n)

@@ -154,12 +154,6 @@ impl Globals {
         }
     }
 
-    /// A mutable place for a receiver whose error message is not ported
-    /// (reported as not ported).
-    pub fn local_place(mut self, src: Sources, e: Id[AstExpr]) -> (Place, Ty)? {
-        self.mutable_place(src, e, "modify (this verb is not ported)", "X0001")
-    }
-
     /// A `str` view of a `String` value.
     pub fn as_str(mut self, e: Id[Expr]) -> Id[Expr] {
         var args = List[CallArg].new()
@@ -297,7 +291,7 @@ impl Globals {
         var vals = List[Id[Expr]].new()
         for x in elems {
             const v = self.expr_hint(src, x, Some(et))
-            vals.push(self.coerce_expr(src, v, et, cexpr(src, self.body.file, x).span))
+            vals.push(self.coerce_expr_as(src, v, et, cexpr(src, self.body.file, x).span, "the array's elements have type"))
         }
         const ty = self.tables.array(et, vals.len() as u64)
         self.add_expr(ExprKind.Array(vals), ty, span)

@@ -149,6 +149,11 @@ impl Globals {
     /// `e` where `expected` is wanted, with the conversions between
     /// borrows and values (stage0's `coerce_expr`).
     pub fn coerce_expr(mut self, src: Sources, e: Id[Expr], t: Ty, span: Span) -> Id[Expr] {
+        self.coerce_expr_as(src, e, t, span, "expected")
+    }
+
+    /// `coerce_expr` with the wording of the mismatch: `{what} `T``.
+    pub fn coerce_expr_as(mut self, src: Sources, e: Id[Expr], t: Ty, span: Span, what: str) -> Id[Expr] {
         const (at, et) = (self.resolve(self.ty_of(e)), self.resolve(t))
         if at is .String && et is .Str {
             return self.as_str(e)
@@ -173,7 +178,7 @@ impl Globals {
                 return self.deref_value(e)
             }
         }
-        const _ = self.coerce(src, self.ty_of(e), t, span)
+        const _ = self.coerce_as(src, self.ty_of(e), t, span, what)
         e
     }
 

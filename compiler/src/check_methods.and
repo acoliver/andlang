@@ -79,13 +79,13 @@ impl Globals {
         const m = name.name.as_str()
         self.str_method_instances(src, rt, m)
         if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt) is Some(sig) {
-            return self.intrinsic_method(src, base, p, rspan, sig, args, span)
+            return self.intrinsic_method(src, base, p, rspan, m, sig, args, span)
         }
         if (rt is .String || rt is .Str) && m == "as_ptr" {
-            return self.intrinsic_method(src, base, p, rspan, self.as_ptr_sig(), args, span)
+            return self.intrinsic_method(src, base, p, rspan, m, self.as_ptr_sig(), args, span)
         }
         if rt is .String && string_sig(m) is Some(sig) {
-            return self.intrinsic_method(src, base, p, rspan, sig, args, span)
+            return self.intrinsic_method(src, base, p, rspan, m, sig, args, span)
         }
         if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
             return match self.place_expr(p, rspan) {
@@ -100,7 +100,7 @@ impl Globals {
             }
         }
         if rt is .String && m == "pop" {
-            return self.intrinsic_method(src, base, p, rspan, self.pop_sig(src), args, span)
+            return self.intrinsic_method(src, base, p, rspan, m, self.pop_sig(src), args, span)
         }
         if rt is .Boxed(_) && (m == "get" || m == "get_mut") {
             return self.box_get(p, rt, m == "get_mut", args, span)
@@ -252,7 +252,7 @@ impl Globals {
     /// A built-in method on place `p` (named by `base`, at `rspan`): the
     /// receiver is the first argument, `mut` if the method modifies it (the
     /// place is then checked again for mutability, as stage0 does).
-    fn intrinsic_method(mut self, src: Sources, base: Id[AstExpr], p: Place, rspan: Span, m: MethodSig, args: [Arg], span: Span) -> Id[Expr] {
+    fn intrinsic_method(mut self, src: Sources, base: Id[AstExpr], p: Place, rspan: Span, mname: str, m: MethodSig, args: [Arg], span: Span) -> Id[Expr] {
         var out = List[CallArg].new()
         const l = match p.root {
             .Local(l) => l,
@@ -267,11 +267,15 @@ impl Globals {
             var r = if self.view_local(src, base) is Some(v) {
                 Some((local_place(v), self.body.locals[v as usize].ty))
             } else {
-                self.local_place(src, base)
+                const verb = "call `{mname}` (which modifies its receiver) on"
+                self.mutable_place(src, base, verb.as_str(), "E0503")
             }
             var (mp, mt) = match take r {
                 Some(x) => x,
-                None => return self.error_expr(span),
+                None => {
+                    self.skip_args(src, Some(args))
+                    return self.error_expr(span)
+                },
             }
             const vt = self.deref_place(mut mp, mt)
             // Modifying the elements of a slice view needs a mutable view.
