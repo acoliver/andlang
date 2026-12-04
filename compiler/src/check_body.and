@@ -199,7 +199,9 @@ impl Globals {
             .Tuple(elems) => self.tuple_lit(src, elems[..], hint, e.span),
             .Repeat(v, c) => self.repeat_lit(src, v, c, hint, e.span),
             .Unsafe(b) => self.unsafe_block(src, b, hint, e.span),
-            .InferredVariant(_) | .Closure(_, _, _) | .Unchecked(_) => {
+            .InferredVariant(name) => self.inferred_variant(src, name, None, hint, e.span),
+            .Call(c, args) if self.inferred_callee(src, c) is Some(name) => self.inferred_variant(src, name, Some(args[..]), hint, e.span),
+            .Closure(_, _, _) | .Unchecked(_) => {
                 self.unported("expression form {expr_form(e.kind)} with an expected type")
                 self.error_expr(e.span)
             },
@@ -240,6 +242,7 @@ impl Globals {
             .Match(s, arms) => self.match_expr(src, s, arms[..], None, span),
             .Tuple(elems) => self.tuple_lit(src, elems[..], None, span),
             .Unsafe(b) => self.unsafe_block(src, b, None, span),
+            .InferredVariant(name) => self.inferred_variant(src, name, None, None, span),
             .For(label, pat, mode, iter, body) => self.for_loop(src, clone_label(label), pat, mode, iter, body, span),
             .Repeat(v, c) => self.repeat_lit(src, v, c, None, span),
             .TupleField(b, i, _) => self.tuple_field_expr(src, b, i, span),

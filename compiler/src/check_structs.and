@@ -160,6 +160,13 @@ impl Globals {
     /// are not ported).
     pub fn field_expr(mut self, src: Sources, base: Id[AstExpr], name: Ident, span: Span) -> Id[Expr] {
         const b0 = cexpr(src, self.body.file, base)
+        if self.enum_name(src, base) is Some(e0) {
+            const e = match self.fresh_nominal(src, Ty.Enum(e0)) {
+                .Enum(x) => x,
+                _ => e0,
+            }
+            return self.enum_path_expr(src, e, name, None, span)
+        }
         if b0.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None {
             self.unported("paths as values")
             return self.error_expr(span)

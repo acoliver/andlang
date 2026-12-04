@@ -25,6 +25,15 @@ impl Globals {
         self.variant_expr(src, eid, v, args, span)
     }
 
+    /// The name of `.Variant` called as a function.
+    pub fn inferred_callee(self, src: Sources, c: Id[AstExpr]) -> Ident? {
+        const x = cexpr(src, self.body.file, c)
+        match x.kind {
+            .InferredVariant(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
     /// The name of a prelude variant called as a function.
     pub fn prelude_callee(self, src: Sources, c: Id[AstExpr]) -> Ident? {
         const x = cexpr(src, self.body.file, c)
@@ -98,5 +107,83 @@ impl Globals {
         if !(t is .Error) && !self.concrete(t) {
             self.unported("E0404 for a variant")
         }
+    }
+}
+
+impl Globals {
+    /// `.Variant` and `.Variant(args)`: the enum is the expected type.
+    pub fn inferred_variant(mut self, src: Sources, name: Ident, args: [Arg]?, hint: Ty?, span: Span) -> Id[Expr] {
+        const h = if hint is Some(t) { Some(self.resolve(t)) } else { None }
+        const eid = match h {
+            Some(.Enum(e)) => e,
+            Some(.Error) => {
+                self.skip_args(src, args)
+                return self.error_expr(span)
+            },
+            _ => {
+                self.unported("E0404 for an inferred variant")
+                return self.error_expr(span)
+            },
+        }
+        match self.variant_number(eid, name.name.as_str()) {
+            Some(v) => self.variant_expr(src, eid, v, args, span),
+            None => {
+                self.unported("E0403 for a variant")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    fn skip_args(mut self, src: Sources, args: [Arg]?) {
+        if args is Some(xs) {
+            for a in xs {
+                const _ = self.expr(src, a.value)
+            }
+        }
+    }
+
+    pub fn variant_number(self, eid: u32, name: str) -> u32? {
+        for (k, v) in self.enums[eid as usize].variants.enumerate() {
+            if v.name.as_str() == name {
+                return Some(k as! u32)
+            }
+        }
+        None
+    }
+
+    /// The enum a path base names: an enum item, or `Self` in its impl.
+    pub fn enum_name(self, src: Sources, base: Id[AstExpr]) -> u32? {
+        const x = cexpr(src, self.body.file, base)
+        const n = match x.kind {
+            .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),
+            _ => return None,
+        }
+        if n.as_str() == "Self" && self.body.self_ty is Some(.Enum(e)) {
+            return Some(e)
+        }
+        match self.lookup(n.as_str()) {
+            Some(.Enum(e)) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// `Type.name` and `Type.name(args)` where `Type` is an enum: a
+    /// variant, or an associated function (`from_tag` is not ported).
+    pub fn enum_path_expr(mut self, src: Sources, eid: u32, name: Ident, args: [Arg]?, span: Span) -> Id[Expr] {
+        if self.variant_number(eid, name.name.as_str()) is Some(v) {
+            return self.variant_expr(src, eid, v, args, span)
+        }
+        const tpl = self.nominal_template(Ty.Enum(eid))
+        const method = self.method_named(tpl, name.name.as_str())
+        var has_trait_fn = false
+        if method is None {
+            var tm = self.trait_method_for(src, Ty.Enum(eid), name.name.as_str())
+            has_trait_fn = tm is Some(_)
+        }
+        if args is Some(xs) && (method is Some(_) || has_trait_fn) {
+            return self.assoc_call(src, Ty.Enum(eid), name, xs, span)
+        }
+        self.unported("this enum path")
+        self.error_expr(span)
     }
 }

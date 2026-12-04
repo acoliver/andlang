@@ -230,12 +230,32 @@ impl Globals {
 
     // ----------------------------------------------------------------- calls
 
-    pub fn call(mut self, src: Sources, callee: Id[AstExpr], args: [Arg], span: Span) -> Id[Expr] {
+    /// The calls stage0 recognizes before any other (`special_call`):
+    /// library generic paths, prelude and enum constructors.
+    fn special_call(mut self, src: Sources, callee: Id[AstExpr], args: [Arg], span: Span) -> Id[Expr]? {
         if self.std_generic_call(src, callee, args, span) is Some(e) {
-            return e
+            return Some(e)
         }
         if self.prelude_callee(src, callee) is Some(id) {
-            return self.prelude_ctor(src, id, Some(args), None, span)
+            return Some(self.prelude_ctor(src, id, Some(args), None, span))
+        }
+        const c = cexpr(src, self.body.file, callee)
+        if c.kind is .InferredVariant(name) {
+            return Some(self.inferred_variant(src, name, Some(args), None, span))
+        }
+        if c.kind is .Field(base, m) && self.enum_name(src, base) is Some(e0) {
+            const e = match self.fresh_nominal(src, Ty.Enum(e0)) {
+                .Enum(x) => x,
+                _ => e0,
+            }
+            return Some(self.enum_path_expr(src, e, m.clone(), Some(args), span))
+        }
+        None
+    }
+
+    pub fn call(mut self, src: Sources, callee: Id[AstExpr], args: [Arg], span: Span) -> Id[Expr] {
+        if self.special_call(src, callee, args, span) is Some(e) {
+            return e
         }
         const c = cexpr(src, self.body.file, callee)
         if c.kind is .Name(id) && self.lookup_local(id.name.as_str()) is Some(_) {

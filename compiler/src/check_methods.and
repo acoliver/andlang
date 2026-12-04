@@ -83,6 +83,10 @@ impl Globals {
                 None => self.error_expr(span),
             }
         }
+        if self.builtin_method_unported(rt, m) {
+            self.unported("this built-in method")
+            return self.error_expr(span)
+        }
         // Methods of the boxed value.
         const bt = self.deref_place(mut p, t)
         self.user_method_call(src, base, name, Recv.Place(p, bt), bt, b.span, args, span)
@@ -114,6 +118,10 @@ impl Globals {
             var out = List[CallArg].new()
             out.push(CallArg.Borrow(v))
             return self.finish_intrinsic(src, sig, None, take out, args, span)
+        }
+        if self.builtin_method_unported(rt, m) {
+            self.unported("this built-in method")
+            return self.error_expr(span)
         }
         const bv = self.auto_deref(v)
         const bt = self.ty_of(bv)

@@ -140,18 +140,27 @@ impl Globals {
 
     /// A generic struct named without arguments: an instance with fresh
     /// arguments, except inside the struct's own items.
-    fn fresh_nominal(mut self, src: Sources, t: Ty) -> Ty {
-        const s = match t {
-            .Struct(s) if self.structs[s as usize].generic is None => s,
+    pub fn fresh_nominal(mut self, src: Sources, t: Ty) -> Ty {
+        var params = List[u32].new()
+        match t {
+            .Struct(s) if self.structs[s as usize].generic is None => {
+                for p in self.structs[s as usize].params {
+                    params.push(p)
+                }
+            },
+            .Enum(e) if self.enums[e as usize].generic is None => {
+                for p in self.enums[e as usize].params {
+                    params.push(p)
+                }
+            },
             _ => return t,
         }
-        const n = self.structs[s as usize].params.len()
-        if n == 0 {
+        if params.is_empty() {
             return t
         }
         for k in 0..self.env.len() {
             if self.env[k].1 is .Param(p) {
-                for q in self.structs[s as usize].params {
+                for q in params {
                     if q == p {
                         return t
                     }
@@ -159,10 +168,14 @@ impl Globals {
             }
         }
         var args = List[Ty].new()
-        for _ in 0..n {
+        for _ in 0..params.len() {
             args.push(self.fresh(Class.Any))
         }
-        self.struct_instance(src, s, args)
+        match t {
+            .Struct(s) => self.struct_instance(src, s, args),
+            .Enum(e) => self.enum_instance(src, e, args),
+            _ => t,
+        }
     }
 
     /// `T.name(args)`: an inherent associated function or method of the

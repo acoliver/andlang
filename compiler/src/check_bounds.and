@@ -1,0 +1,259 @@
+// Trait bounds and instances of generic calls (stage0/src/check/gen.rs
+// `implements`, `builtin_impl`, `find_impl`, `find_impl_declared`,
+// `params_satisfied`; bounds.rs `check_call_bounds`; impls.rs
+// `instantiate`). Making a new instance of a generic function is not
+// ported yet.
+
+import self.types.{Ty}
+import self.globals.{Globals, Sources, Bound, Generic, fn_decl}
+
+impl Globals {
+    /// The `@lang` role of trait `tid`, if it is a standard trait.
+    fn trait_role(self, tid: u32) -> String? {
+        for r in ["partial_eq", "eq", "partial_ord", "ord", "clone", "default", "display", "debug", "hash"] {
+            if self.lang.get(r.to_string()) is Some(.Trait(t)) && t == tid {
+                return Some(r.to_string())
+            }
+        }
+        None
+    }
+
+    fn lang_trait_id(self, role: str) -> u32? {
+        if self.lang.get(role.to_string()) is Some(.Trait(t)) { Some(t) } else { None }
+    }
+
+    /// Whether `t` implements `b`.
+    pub fn implements(mut self, src: Sources, t: Ty, b: Bound) -> bool {
+        match t {
+            .Error | .Never => return true,
+            .Param(p) => {
+                var all = List[Bound].new()
+                for k in 0..self.params[p as usize].bounds.len() {
+                    const pb = self.params[p as usize].bounds[k].clone()
+                    self.bound_closure(pb, mut all)
+                }
+                for x in all {
+                    if x == b {
+                        return true
+                    }
+                }
+                return false
+            },
+            _ => {},
+        }
+        var role = self.trait_role(b.trait_id)
+        match take role {
+            Some(r) => {
+                if self.builtin_impl(src, t, r.as_str()) is Some(x) {
+                    return x
+                }
+            },
+            None => {},
+        }
+        self.find_impl(src, t, b) is Some(_)
+    }
+
+    /// Built-in implementations of the standard traits for the types that
+    /// have no `impl` blocks. None for user types.
+    fn builtin_impl(mut self, src: Sources, t: Ty, tr: str) -> bool? {
+        const cmp = tr == "partial_eq" || tr == "eq" || tr == "partial_ord" || tr == "ord"
+        const elementwise = cmp || tr == "clone" || tr == "debug" || tr == "hash"
+        var elems = List[Ty].new()
+        match t {
+            .Int(_) | .Bool | .Char | .Str | .String => {
+                const fmt = tr == "clone" || tr == "display" || tr == "debug" || tr == "hash"
+                return Some(cmp || fmt || (tr == "default" && !(t is .Str)))
+            },
+            .Float(_) => return Some(tr == "partial_eq" || tr == "partial_ord" || tr == "clone" || tr == "display" || tr == "debug" || tr == "default"),
+            .Unit => return Some(cmp || tr == "clone" || tr == "debug" || tr == "default" || tr == "hash"),
+            .Tuple(_) if elementwise => return None,
+            .Slice(_) if cmp || tr == "debug" || tr == "hash" => return None,
+            .Tuple(id) => {
+                for e in self.tables.tuples[id as usize] {
+                    elems.push(e)
+                }
+            },
+            .Array(a) => elems.push(self.tables.arrays[a as usize].0),
+            .Slice(s) => elems.push(self.tables.slices[s as usize]),
+            .Boxed(_) => return Some(false),
+            .Enum(e) => match self.enums[e as usize].generic {
+                Some(_) if cmp => return None,
+                Some((.Option, args)) | Some((.Result, args)) => {
+                    if tr == "default" {
+                        return Some(self.enums[e as usize].generic is Some((.Option, _)))
+                    }
+                    for a in args {
+                        elems.push(a)
+                    }
+                },
+                _ => return None,
+            },
+            _ => return None,
+        }
+        if !elementwise {
+            return Some(false)
+        }
+        const tid = self.lang_trait_id(tr)?
+        for x in elems {
+            if !self.implements(src, x, Bound { trait_id: tid, args: List.new() }) {
+                return Some(false)
+            }
+        }
+        Some(true)
+    }
+
+    /// The impl of `b` for `t`, with the bindings of its parameters.
+    fn find_impl(mut self, src: Sources, t: Ty, b: Bound) -> (u32, List[(u32, Ty)])? {
+        const (i, binds) = self.find_impl_declared(src, t, b)?
+        const ib = match self.impls[i as usize].bound {
+            Some(x) => x.clone(),
+            None => return None,
+        }
+        if ib.args.len() != b.args.len() {
+            return None
+        }
+        for k in 0..ib.args.len() {
+            if self.subst(src, ib.args[k], binds[..]) != b.args[k] {
+                return None
+            }
+        }
+        Some((i, binds))
+    }
+
+    /// The impl of `b`'s trait for `t` with `b`'s declared arguments.
+    pub fn find_impl_declared(mut self, src: Sources, t: Ty, b: Bound) -> (u32, List[(u32, Ty)])? {
+        const declared = self.traits[b.trait_id as usize].declared
+        for i in 0..self.impls.len() {
+            const ib = match self.impls[i].bound {
+                Some(x) if x.trait_id == b.trait_id => x.clone(),
+                _ => continue,
+            }
+            var params = List[u32].new()
+            for p in self.impls[i].params {
+                params.push(p)
+            }
+            var binds = List[(u32, Ty)].new()
+            if !self.match_ty(self.impls[i].self_ty, t, params[..], mut binds) {
+                continue
+            }
+            var same = true
+            for k in 0..declared {
+                same = same && self.subst(src, ib.args[k], binds[..]) == b.args[k]
+            }
+            if same && self.params_satisfied(src, params[..], binds[..]) {
+                return Some((i as! u32, binds))
+            }
+        }
+        None
+    }
+
+    /// Whether the types bound to `params` satisfy the parameters' bounds
+    /// (every bound is checked, as stage0 does).
+    fn params_satisfied(mut self, src: Sources, params: [u32], binds: [(u32, Ty)]) -> bool {
+        var ok = true
+        for p in params {
+            var pt: Ty? = None
+            for x in binds {
+                if x.0 == p && pt is None {
+                    pt = Some(x.1)
+                }
+            }
+            const t = match pt {
+                Some(t) => t,
+                None => continue,
+            }
+            for k in 0..self.params[p as usize].bounds.len() {
+                const pb = self.params[p as usize].bounds[k].clone()
+                var args = List[Ty].new()
+                for a in pb.args {
+                    args.push(self.subst(src, a, binds))
+                }
+                ok = self.implements(src, t, Bound { trait_id: pb.trait_id, args }) && ok
+            }
+        }
+        ok
+    }
+}
+
+impl Globals {
+    /// The bounds of generic function `f`'s parameters hold for `tys`
+    /// (E0703 otherwise, not ported).
+    pub fn check_call_bounds(mut self, src: Sources, f: u32, tys: [Ty]) -> bool {
+        var map = List[(u32, Ty)].new()
+        for k in 0..tys.len() {
+            map.push((self.fns[f as usize].generics[k], tys[k]))
+        }
+        for k in 0..tys.len() {
+            const p = self.fns[f as usize].generics[k]
+            for j in 0..self.params[p as usize].bounds.len() {
+                const b0 = self.params[p as usize].bounds[j].clone()
+                var args = List[Ty].new()
+                for a in b0.args {
+                    args.push(self.subst(src, a, map[..]))
+                }
+                if self.traits[b0.trait_id as usize].declared < args.len() {
+                    self.unported("associated types in a generic call's bounds")
+                    return false
+                }
+                if !self.implements(src, tys[k], Bound { trait_id: b0.trait_id, args }) {
+                    self.unported("E0703 for a bound")
+                    return false
+                }
+            }
+        }
+        true
+    }
+
+    /// The function a generic call of `idx` with `tys` calls: a trait
+    /// method's impl method, the function itself, or an instance (making
+    /// a new instance is not ported: None).
+    pub fn instantiate(mut self, src: Sources, idx: u32, tys: [Ty]) -> u32? {
+        if self.fns[idx as usize].trait_id is Some(tid) {
+            const np = self.traits[tid as usize].params.len()
+            var bargs = List[Ty].new()
+            for k in 1..1 + np {
+                bargs.push(tys[k])
+            }
+            ref fd = fn_decl(src, self.fns[idx as usize].decl, self.fns[idx as usize].member)
+            const name = fd.name.name.clone()
+            const no_body = fd.body is None
+            var found = self.find_impl_declared(src, tys[0], Bound { trait_id: tid, args: bargs })
+            match take found {
+                Some((imp, binds)) => {
+                    var m: u32? = None
+                    for x in self.impls[imp as usize].methods {
+                        if x.0 == name && m is None {
+                            m = Some(x.1)
+                        }
+                    }
+                    if m is Some(mi) {
+                        var mtys = List[Ty].new()
+                        for p in self.impls[imp as usize].params {
+                            var bt = Ty.Error
+                            for b in binds {
+                                if b.0 == p {
+                                    bt = b.1
+                                }
+                            }
+                            mtys.push(bt)
+                        }
+                        for k in 1 + np..tys.len() {
+                            mtys.push(tys[k])
+                        }
+                        return self.instantiate(src, mi, mtys[..])
+                    }
+                },
+                None => {},
+            }
+            if no_body {
+                self.unported("E0200 for a trait method with nothing to call")
+                return None
+            }
+        }
+        if self.fns[idx as usize].generics.is_empty() {
+            return Some(idx)
+        }
+        self.unported("instances of generic functions")
+        None
+    }
+}

@@ -167,57 +167,24 @@ impl Globals {
         for t in tys {
             fin.push(self.final_ty(src, t))
         }
-        var map = List[(u32, Ty)].new()
-        for k in 0..fin.len() {
-            map.push((self.fns[f as usize].generics[k], fin[k]))
+        if !self.check_call_bounds(src, f, fin[..]) {
+            return
         }
-        for k in 0..fin.len() {
-            const p = self.fns[f as usize].generics[k]
-            for j in 0..self.params[p as usize].bounds.len() {
-                const b0 = self.params[p as usize].bounds[j].clone()
-                var args = List[Ty].new()
-                for a in b0.args {
-                    args.push(self.subst(src, a, map[..]))
-                }
-                if !self.param_implements(fin[k], Bound { trait_id: b0.trait_id, args }) {
-                    return
+        var instantiable = true
+        for t in fin {
+            instantiable = instantiable && !self.has_params(t) && self.concrete(t)
+        }
+        if instantiable {
+            if self.instantiate(src, f, fin[..]) is Some(target) {
+                mut ref x = self.body.exprs.get_mut(e)
+                var old = std.mem.replace(mut x.kind, ExprKind.Unit)
+                match take old {
+                    .GenericCall(_, _, args) => { x.kind = ExprKind.Call(target, args) },
+                    other => { x.kind = other },
                 }
             }
-        }
-        var concrete = true
-        for t in fin {
-            concrete = concrete && !self.has_params(t)
-        }
-        if concrete {
-            self.unported("instances of generic functions")
             return
         }
         self.body.call_tys[slot] = fin
-    }
-
-    /// Whether `t` implements `b`, for a type parameter (from its bounds);
-    /// other types are not ported (recorded).
-    fn param_implements(mut self, t: Ty, b: Bound) -> bool {
-        match t {
-            .Error | .Never => true,
-            .Param(p) => {
-                var all = List[Bound].new()
-                for k in 0..self.params[p as usize].bounds.len() {
-                    const pb = self.params[p as usize].bounds[k].clone()
-                    self.bound_closure(pb, mut all)
-                }
-                for x in all {
-                    if x == b {
-                        return true
-                    }
-                }
-                self.unported("E0703 for a bound")
-                false
-            },
-            _ => {
-                self.unported("bounds of generic calls on concrete types")
-                false
-            },
-        }
     }
 }
