@@ -430,10 +430,15 @@ impl Globals {
                 None
             },
             _ => {
-                const v = self.expr_hint(src, a.value, Some(pty))
-                if std_callee && pmode is .Borrow && self.resolve(pty) is .String && self.resolve(self.ty_of(v)) is .Str {
-                    self.unported("`str` arguments for `String` parameters of the library")
-                    return None
+                const v0 = self.expr_hint(src, a.value, Some(pty))
+                // A `str` is looked up as a `String` with the same contents
+                // by a library function (map keys; stage0's `value_arg`).
+                const v = if std_callee && pmode is .Borrow && self.resolve(pty) is .String && self.resolve(self.ty_of(v0)) is .Str {
+                    var sargs = List[CallArg].new()
+                    sargs.push(CallArg.Borrow(v0))
+                    self.add_expr(ExprKind.Intrinsic("StringFrom", sargs), Ty.String, self.body.exprs.get(v0).span)
+                } else {
+                    v0
                 }
                 const before = self.problems.len()
                 const cv = self.coerce_expr(src, v, pty, x.span)

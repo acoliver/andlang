@@ -129,6 +129,16 @@ impl Globals {
             out0.push(CallArg.Borrow(v))
             return self.finish_intrinsic(src, self.as_ptr_sig(), None, take out0, args, span)
         }
+        if rt is .String && (string_sig(m) is Some(_) || m == "pop") {
+            const sig = if m == "pop" { self.pop_sig(src) } else { string_sig(m).unwrap() }
+            if sig.mutates {
+                self.unported("E0503 for a temporary receiver")
+                return self.error_expr(span)
+            }
+            var out1 = List[CallArg].new()
+            out1.push(CallArg.Borrow(v))
+            return self.finish_intrinsic(src, sig, None, take out1, args, span)
+        }
         if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt) is Some(sig) {
             if sig.mutates {
                 self.unported("E0503 for a temporary receiver")
