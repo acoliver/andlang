@@ -22,6 +22,7 @@ Usage:
   andlang parse <file.and>                  print the syntax tree and syntax errors
   andlang ir <file.and>                     print the typed IR the checker produces
   andlang decls <file.and>                  print the IR of the declarations only (no bodies)
+  andlang types <file.and>                  print the checked struct and enum tables
   andlang explain <CODE>                    explain a diagnostic code, such as E0401
 
 A package directory containing andlang.toml and src/main.and may replace <file.and>.
@@ -104,7 +105,7 @@ fn parse_args() -> Result<Options, String> {
     let command = command.ok_or("no command given")?;
     if !matches!(
         command.as_str(),
-        "run" | "build" | "check" | "emit-c" | "test" | "lex" | "parse" | "ir" | "decls"
+        "run" | "build" | "check" | "emit-c" | "test" | "lex" | "parse" | "ir" | "decls" | "types"
     ) {
         return Err(format!("unknown command `{}`", command));
     }
@@ -179,8 +180,9 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
     let mode = match opts.command.as_str() {
         "check" if opts.syntax_only => CompileMode::SyntaxOnly,
         "check" => CompileMode::Check,
-        "ir" => CompileMode::Ir,
-        "decls" => CompileMode::Declarations,
+        "types" => CompileMode::Ir(stage0::ir::Depth::Types),
+        "decls" => CompileMode::Ir(stage0::ir::Depth::Declarations),
+        "ir" => CompileMode::Ir(stage0::ir::Depth::Bodies),
         _ => CompileMode::EmitC,
     };
     if Path::new(&opts.file).is_dir() {
@@ -294,7 +296,7 @@ fn finish(
     if opts.command == "check" {
         return ExitCode::SUCCESS;
     }
-    if opts.command == "ir" || opts.command == "decls" {
+    if matches!(opts.command.as_str(), "types" | "decls" | "ir") {
         print!("{}", output.expect("no errors implies the IR"));
         return ExitCode::SUCCESS;
     }

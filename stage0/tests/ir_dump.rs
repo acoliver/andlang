@@ -3,12 +3,18 @@
 
 use stage0::cfg::Config;
 use stage0::driver::{self, CompileMode, Timings};
+use stage0::ir::Depth;
 use stage0::source::SourceFile;
 use std::path::{Path, PathBuf};
 
 fn ir(path: &str, text: &str) -> driver::Compiled {
     let file = SourceFile::new(path, text.to_string());
-    driver::compile_with_mode(&file, CompileMode::Ir, Config::host(true), &mut Timings::new(false))
+    driver::compile_with_mode(
+        &file,
+        CompileMode::Ir(Depth::Bodies),
+        Config::host(true),
+        &mut Timings::new(false),
+    )
 }
 
 /// The functions of the dump declared in the entry module (`u0`).
@@ -135,8 +141,9 @@ fn compile(path: &Path, mode: CompileMode) -> Option<String> {
 
 /// Dumps a fixture fully and declarations only, and compares the two.
 fn check_fixture(path: &Path) {
-    let full = compile(path, CompileMode::Ir).unwrap_or_else(|| panic!("{}: no IR", path.display()));
-    let decls = compile(path, CompileMode::Declarations).expect("declarations check");
+    let full =
+        compile(path, CompileMode::Ir(Depth::Bodies)).unwrap_or_else(|| panic!("{}: no IR", path.display()));
+    let decls = compile(path, CompileMode::Ir(Depth::Declarations)).expect("declarations check");
     for (f, d) in sections(&full).iter().zip(&sections(&decls)) {
         assert!(f.starts_with(d), "{}: the declarations are not a prefix", path.display());
     }

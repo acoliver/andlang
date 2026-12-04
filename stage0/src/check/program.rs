@@ -11,16 +11,6 @@ pub(crate) struct ModuleInput<'a> {
     pub bindings: Option<&'a crate::resolve::ModuleBindings<'a>>,
 }
 
-/// How far checking goes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Depth {
-    /// Declarations: types, statics and function signatures. Functions
-    /// have no bodies, and no instances are made for them.
-    Declarations,
-    /// Everything: every function body, and the generic instances they use.
-    Bodies,
-}
-
 /// Checks an executable's modules: collect declarations, attach import aliases
 /// to those declarations, then check signatures and bodies in their own views.
 pub(crate) fn check(
@@ -29,7 +19,7 @@ pub(crate) fn check(
     prelude: &[(SourceId, ast::File)],
     sources: &SourceMap,
     names: [&str; 2],
-    depth: Depth,
+    depth: ir::Depth,
 ) -> (Option<ir::Program>, Diagnostics) {
     let [package, file_name] = names;
     let mut g = Globals::new(sources, modules, derived.map(|(id, _)| id), prelude);
@@ -56,6 +46,11 @@ pub(crate) fn check(
     }
     g.check_scoped_fields();
     g.check_repr_c();
+    if depth == ir::Depth::Types {
+        let program =
+            (!g.diags.has_errors()).then(|| g.types_program([package, &modules[0].id.name, file_name]));
+        return (program, std::mem::take(&mut g.diags));
+    }
     // Impl blocks, then every signature: calls may refer to functions
     // declared later.
     for file in modules.iter().map(|module| module.file).chain(derived.map(|(_, file)| file)) {
@@ -74,8 +69,9 @@ pub(crate) fn check(
     let main = g.find_main();
     g.eval_items();
     let fns = match depth {
-        Depth::Declarations => (0..g.fns.len()).map(|i| g.declaration(i)).collect(),
-        Depth::Bodies => g.check_bodies(),
+        ir::Depth::Types => unreachable!("returned above"),
+        ir::Depth::Declarations => (0..g.fns.len()).map(|i| g.declaration(i)).collect(),
+        ir::Depth::Bodies => g.check_bodies(),
     };
     g.set_view(0);
     // Without `main` there is an error (E0001).
@@ -684,6 +680,28 @@ impl<'a> Globals<'a> {
             fn_types: self.fn_types,
             refs: self.refs,
             link_libraries: link_libraries.into_iter().collect(),
+        }
+    }
+
+    /// The program at `ir::Depth::Types`: the type tables alone.
+    fn types_program(&self, names: [&str; 3]) -> ir::Program {
+        let [package, module, file_name] = names;
+        ir::Program {
+            package: package.to_string(),
+            module: module.to_string(),
+            file_name: file_name.to_string(),
+            fns: Vec::new(),
+            main: 0,
+            structs: self.struct_defs(),
+            tuples: self.tuples.clone(),
+            enums: self.enum_defs(),
+            statics: Vec::new(),
+            arrays: self.arrays.clone(),
+            slices: self.slices.clone(),
+            boxes: self.boxes.clone(),
+            fn_types: self.fn_types.clone(),
+            refs: self.refs.clone(),
+            link_libraries: Vec::new(),
         }
     }
 

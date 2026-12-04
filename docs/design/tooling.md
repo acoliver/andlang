@@ -15,7 +15,8 @@ they are designed as carefully as the language.
 | `andlang lex FILE` | Print the tokens and lexical errors, one per line (for comparing lexers) | v0.09 |
 | `andlang parse FILE` | Print the syntax tree (one node per line, with byte spans) and syntax errors (for comparing parsers) | v0.1 |
 | `andlang ir FILE` | Print the typed IR the checker produces, before ownership analysis (for comparing checkers) | v0.1 |
-| `andlang decls FILE` | Print the IR of the declarations only: type tables and function signatures, without bodies (the first slice of the checker comparison) | v0.1 |
+| `andlang types FILE` | Print the struct and enum tables as the checker resolves them, before impls and signatures (the first slice of the checker comparison) | v0.1 |
+| `andlang decls FILE` | Print the IR of the declarations only: type tables and function signatures, without bodies (the second slice of the checker comparison) | v0.1 |
 | `andlang fmt` | Canonical formatter, no options | after v0.1 |
 | `andlang doc` | Generate docs from `///` comments | after v0.1 |
 | `andlang explain E0412` | Long-form explanation of an error code | v0.09 |

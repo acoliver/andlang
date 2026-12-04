@@ -1,0 +1,25 @@
+// spec: std.prelude, std.determinism
+// since: v0.09
+// stdout: true true false\ntrue false\n
+// `List[T]` implements `Hash` when `T` does, consistently with its `Eq`:
+// equal lists hash equally, so lists (alone or inside a tuple) work as
+// `Map` keys, and lists that nest differently are different keys.
+fn list(xs: [i32]) -> List[i32] {
+    var out = List[i32].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+fn main() {
+    var m = Map[List[i32], str].new()
+    m.insert(list([1, 2][..]), "a")
+    m.insert(list(List[i32].new()[..]), "empty")
+    println("{m.get(list([1, 2][..])) is Some(_)} {m.get(list(List[i32].new()[..])) is Some(_)} {m.get(list([2, 1][..])) is Some(_)}")
+    var nested = Map[(List[i32], List[i32]), i32].new()
+    nested.insert((list([1][..]), list([2, 3][..])), 1)
+    const same = nested.get((list([1][..]), list([2, 3][..]))) is Some(_)
+    const split = nested.get((list([1, 2][..]), list([3][..]))) is Some(_)
+    println("{same} {split}")
+}

@@ -316,6 +316,13 @@ impl[T: PartialEq] PartialEq for List[T] {
 
 impl[T: Eq] Eq for List[T] {}
 
+/// As the slice of its elements, so that equal lists hash equally.
+impl[T: Hash] Hash for List[T] {
+    fn hash(self, mut h: Hasher) {
+        self[..].hash(mut h)
+    }
+}
+
 impl[T: Debug] Debug for List[T] {
     fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
         f.write_str("[")?
