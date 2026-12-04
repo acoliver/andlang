@@ -1,13 +1,15 @@
 // Contracts (stage0/src/check/contracts.rs `contract_body`,
-// `contract_check`, `when_contracts_on`, `contract_fn_name`,
-// `source_text`). Ported: `requires` and `requires(safety)` clauses of a
-// function's own, checked on entry when contracts are on. Postconditions
-// (`ensures`, `old`, `result`), invariants and contracts inherited from a
-// trait are not ported yet, nor E1103.
+// `contract_check`, `when_contracts_on`, `contract_fn_name`, `old_call`,
+// `source_text`). Ported: a function's own `requires`,
+// `requires(safety)` and `ensures` clauses, with `result` and `old`.
+// Invariants and contracts inherited from a trait are not ported yet,
+// nor E1103.
 
-import self.ast.{Block as AstBlock, Contract, ContractKind, FnDecl, Span, UnOp}
+import self.ast.{Block as AstBlock, Contract, ContractKind, FnDecl, Span, UnOp, Arg}
 import self.types.{Ty}
-import self.ir.{Expr, ExprKind, Block, Stmt}
+import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind}
+import self.body.{ContractCtx}
+import self.value.{wide}
 import self.globals.{Globals, Sources, fn_decl}
 import self.const_expr.{cexpr}
 
@@ -17,24 +19,128 @@ impl Globals {
     pub fn contract_body(mut self, src: Sources, f: FnDecl, body: AstBlock, ret: Ty) -> Id[Block] {
         const name = self.contract_fn_name(src, f)
         var stmts = List[Stmt].new()
+        var has_ensures = false
         for c in f.contracts {
             match c.kind {
                 .Ensures => {
-                    self.unported("postconditions")
-                    return self.add_block(Block { stmts, tail: None, ty: Ty.Unit })
+                    has_ensures = true
                 },
                 .RequiresSafety if !f.unsafe_ => self.unported("E1103 for `requires(safety)`"),
                 _ => {},
             }
         }
         for c in f.contracts {
-            stmts.push(self.contract_check(src, c, name.as_str()))
+            if !(c.kind is .Ensures) {
+                self.body.contract = Some(ContractCtx { result: None, olds: List.new() })
+                stmts.push(self.contract_check(src, c, name.as_str()))
+                self.body.contract = None
+            }
         }
         self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
+        if has_ensures {
+            return self.ensures_body(src, f, body, ret, name.as_str(), take stmts)
+        }
         const b = self.fn_body(src, body, ret, f.name.name.as_str())
         const ty = self.body.blocks.get(b).ty
         const tail = self.add_expr(ExprKind.Block(b), ty, body.span)
         self.add_block(Block { stmts, tail: Some(tail), ty })
+    }
+
+    /// A body with postconditions: it runs in a one-pass loop that every
+    /// `return` breaks out of, its value is bound to `result`, and then
+    /// the `ensures` clauses are checked, after the `old` values taken
+    /// on entry (stage0's `contract_body`).
+    fn ensures_body(mut self, src: Sources, f: FnDecl, body: AstBlock, ret: Ty, name: str, take pre: List[Stmt]) -> Id[Block] {
+        const exit = self.body.n_loops
+        self.body.n_loops += 1
+        const saved = self.body.ret_loop
+        self.body.ret_loop = Some(exit)
+        const b = self.fn_body(src, body, ret, f.name.name.as_str())
+        self.body.ret_loop = saved
+        self.body.unsafe_depth = 0
+        const value = self.add_expr(ExprKind.Block(b), ret, body.span)
+        const brk = self.add_expr(ExprKind.Break(exit, Some(value)), Ty.Never, body.span)
+        const once_b = self.add_block(Block { stmts: List.new(), tail: Some(brk), ty: Ty.Never })
+        const once = self.add_expr(ExprKind.Loop(exit, once_b), ret, body.span)
+        self.push_scope()
+        const result = self.declare_local("result", f.sig_span, ret, LocalKind.Const)
+        self.body.contract = Some(ContractCtx { result: Some(result), olds: List.new() })
+        var checks = List[Stmt].new()
+        for c in f.contracts {
+            if c.kind is .Ensures {
+                checks.push(self.contract_check(src, c, name))
+            }
+        }
+        var ctx = std.mem.replace(mut self.body.contract, None)
+        self.pop_scope()
+        var stmts = pre
+        if ctx is Some(_) {
+            var olds = ctx.unwrap().olds
+            for s in take olds {
+                stmts.push(s)
+            }
+        }
+        stmts.push(Stmt.Let(result, Some(once)))
+        for s in take checks {
+            stmts.push(s)
+        }
+        const tail = self.add_expr(ExprKind.Local(result), ret, body.span)
+        self.add_block(Block { stmts, tail: Some(tail), ty: ret })
+    }
+
+    /// `old(e)` in an `ensures` clause: `e` evaluated on entry when
+    /// contracts are checked, a zero otherwise (stage0's `old_call`).
+    /// E1105, E0402 and E0200 (an `old` that is not a number or `bool`)
+    /// are not ported.
+    pub fn old_call(mut self, src: Sources, args: [Arg], span: Span) -> Id[Expr] {
+        var result: u32? = None
+        if self.body.contract is Some(c) {
+            result = c.result
+        }
+        const r = match result {
+            Some(r) => r,
+            None => {
+                self.unported("E1105 for `old` outside `ensures`")
+                return self.error_expr(span)
+            },
+        }
+        if args.len() != 1 {
+            self.unported("E0402 for `old`")
+            return self.error_expr(span)
+        }
+        // The value is taken before the function runs: it cannot see
+        // `result`.
+        const saved = std.mem.replace(mut self.body.locals[r as usize].name, "(result)".to_string())
+        const e = self.expr(src, args[0].value)
+        self.body.locals[r as usize].name = saved
+        const ty = self.resolve(self.ty_of(e))
+        const zero = match ty {
+            .Int(_) => ExprKind.Int(wide(false, 0)),
+            .Float(_) => ExprKind.Float(0.0),
+            .Bool => ExprKind.Bool(false),
+            .Error => return self.error_expr(span),
+            _ => {
+                self.unported("E0200 for `old` of this type")
+                return self.error_expr(span)
+            },
+        }
+        const z = self.add_expr(zero, ty, span)
+        const on = self.add_expr(ExprKind.ContractsOn(false), Ty.Bool, span)
+        const then = self.add_block(Block { stmts: List.new(), tail: Some(e), ty })
+        const else_ = self.add_block(Block { stmts: List.new(), tail: Some(z), ty })
+        const value = self.add_expr(ExprKind.If(on, then, Some(else_)), ty, span)
+        const id = self.declare_local("(old)", span, ty, LocalKind.Const)
+        self.body.locals[id as usize].hidden = true
+        var ctx = std.mem.replace(mut self.body.contract, None)
+        match take ctx {
+            Some(c) => {
+                var c1 = c
+                c1.olds.push(Stmt.Let(id, Some(value)))
+                self.body.contract = Some(c1)
+            },
+            None => {},
+        }
+        self.add_expr(ExprKind.Local(id), ty, span)
     }
 
     /// `if <on> { if !(clause) { <fail> } }` for one clause.
@@ -43,7 +149,7 @@ impl Globals {
         const v = self.expr_hint(src, c.expr, Some(Ty.Bool))
         const cond = self.coerce_expr(src, v, Ty.Bool, cspan)
         const text = self.source_text(src, cspan)
-        const fail = self.add_expr(ExprKind.ContractFail(false, text, function.to_string()), Ty.Never, c.span)
+        const fail = self.add_expr(ExprKind.ContractFail(c.kind is .Ensures, text, function.to_string()), Ty.Never, c.span)
         const not = self.add_expr(ExprKind.Unary(UnOp.Not, cond), Ty.Bool, c.span)
         const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
         const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, c.span)

@@ -77,7 +77,7 @@ impl Globals {
         arms.push(Arm { pat: ok_pat, guard: None, body: ok_body })
         if is_opt {
             const none = self.add_expr(ExprKind.Variant(reid, 0, List.new()), Ty.Enum(reid), span)
-            const ret = self.add_expr(ExprKind.Return(Some(none)), Ty.Never, span)
+            const ret = self.leave_fn(Some(none), span)
             arms.push(Arm { pat: Pat.Variant(eid, bad_v, List.new()), guard: None, body: ret })
         } else {
             const (bad_pat, err_id) = self.payload_pat(eid, bad_v, args[1], span)
@@ -85,7 +85,7 @@ impl Globals {
             var fields = List[(u32, Id[Expr])].new()
             fields.push((0, e))
             const err = self.add_expr(ExprKind.Variant(reid, 1, fields), Ty.Enum(reid), span)
-            const ret = self.add_expr(ExprKind.Return(Some(err)), Ty.Never, span)
+            const ret = self.leave_fn(Some(err), span)
             arms.push(Arm { pat: bad_pat, guard: None, body: ret })
         }
         self.add_expr(ExprKind.Match(v, arms, true), args[0], span)

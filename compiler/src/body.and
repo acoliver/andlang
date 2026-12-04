@@ -5,7 +5,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty, IntTy, FloatTy}
-import self.ir.{Expr, ExprKind, Pat, Block, Local, LocalKind}
+import self.ir.{Expr, ExprKind, Pat, Block, Local, LocalKind, Stmt}
 import self.globals.{Globals, Sources}
 import self.check_user_methods.{same_mode}
 
@@ -16,6 +16,13 @@ pub copy enum Class {
     Num,
     Int,
     Float,
+}
+
+/// A contract clause being checked: the `result` local in an `ensures`
+/// clause, and the `old` values to take on entry.
+pub struct ContractCtx {
+    pub result: u32?
+    pub olds: List[Stmt]
 }
 
 pub copy struct Var {
@@ -64,6 +71,10 @@ pub struct Body {
     pub closures: List[(u32, List[(u32, bool)])]
     /// The locals bound to mutable slice views (`mut ref v = xs[a..b]`).
     pub mut_views: List[u32]
+    /// In a body with postconditions, the one-pass loop `return` leaves.
+    pub ret_loop: u32?
+    /// The contract clause being checked, if any.
+    pub contract: ContractCtx?
 }
 
 pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
@@ -87,6 +98,8 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         unported: None,
         closures: List.new(),
         mut_views: List.new(),
+        ret_loop: None,
+        contract: None,
     }
 }
 
@@ -328,5 +341,17 @@ impl Globals {
     /// or a `mut ref` view binding.
     pub fn is_mut_view(self, l: u32) -> bool {
         self.body.locals[l as usize].kind is .Param(.Mut) || self.body.mut_views.contains(l)
+    }
+}
+
+impl Globals {
+    /// `return value`: leaves the function, or, in a body with
+    /// postconditions, the loop around the body (stage0's `leave_fn`).
+    pub fn leave_fn(mut self, value: Id[Expr]?, span: Span) -> Id[Expr] {
+        const kind = match self.body.ret_loop {
+            Some(exit) => ExprKind.Break(exit, value),
+            None => ExprKind.Return(value),
+        }
+        self.add_expr(kind, Ty.Never, span)
     }
 }

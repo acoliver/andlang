@@ -217,6 +217,10 @@ impl Globals {
         if c.kind is .InferredVariant(name) {
             return Some(self.inferred_variant(src, name, Some(args), None, span))
         }
+        // `old` is a keyword in `ensures`; elsewhere only an unbound `old`.
+        if c.kind is .Name(id) && id.name.as_str() == "old" && (self.body.contract is Some(_) || (self.lookup_local("old") is None && self.lookup("old") is None)) {
+            return Some(self.old_call(src, args, span))
+        }
         if c.kind is .Field(base, m) && self.enum_name(src, base) is Some(e0) {
             const e = match self.fresh_nominal(src, Ty.Enum(e0)) {
                 .Enum(x) => x,

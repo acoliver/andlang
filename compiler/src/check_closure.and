@@ -25,6 +25,9 @@ impl Globals {
         const saved_loops = std.mem.replace(mut self.body.loops, List.new())
         const saved_barrier = self.body.defer_barrier
         self.body.defer_barrier = None
+        // `return` in a closure leaves the closure.
+        const saved_exit = self.body.ret_loop
+        self.body.ret_loop = None
         self.body.scopes.push(List.new())
         var ids = List[u32].new()
         var pts = List[FnParam].new()
@@ -40,6 +43,7 @@ impl Globals {
         self.body.ret = saved_ret
         self.body.loops = saved_loops
         self.body.defer_barrier = saved_barrier
+        self.body.ret_loop = saved_exit
         const _ = self.body.scopes.pop()
         var top = self.body.closures.pop().unwrap()
         const end = self.body.locals.len() as! u32

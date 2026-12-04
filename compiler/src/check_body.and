@@ -404,7 +404,7 @@ impl Globals {
                 None
             },
         }
-        self.add_expr(ExprKind.Return(value), Ty.Never, span)
+        self.leave_fn(value, span)
     }
 }
 
