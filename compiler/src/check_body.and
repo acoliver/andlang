@@ -214,6 +214,9 @@ impl Globals {
             },
             .Name(id) if self.prelude_variant(id.name.as_str()) is Some(_) => self.prelude_ctor(src, id, None, hint, e.span),
             .Call(c, args) if self.prelude_callee(src, c) is Some(id) => self.prelude_ctor(src, id, Some(args[..]), hint, e.span),
+            // The expected type only guides the library's path calls
+            // (`Box.new`) among the forms `call` handles.
+            .Call(c, args) => self.call(src, c, args[..], hint, e.span),
             // The expected type only guides generic and variant calls,
             // which `call` does not handle yet.
             _ => self.expr(src, x),
@@ -259,7 +262,7 @@ impl Globals {
             .While(label, c, body) => self.while_expr(src, clone_label(label), c, body, span),
             .Break(label, v) => self.break_expr(src, clone_label(label), v, span),
             .Continue(label) => self.continue_expr(clone_label(label), span),
-            .Call(callee, args) => self.call(src, callee, args[..], span),
+            .Call(callee, args) => self.call(src, callee, args[..], None, span),
             .Try(inner) => self.try_expr(src, inner, span),
             .Cast(k, inner, t) => self.cast_expr(src, k, inner, t, span),
             .Take(inner) => self.take_expr(src, inner, span),
