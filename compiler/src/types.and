@@ -1,0 +1,365 @@
+// Checked types (stage0/src/ir/ty.rs) and their interning tables
+// (stage0/src/check/globals.rs). A compound type is an index into a table
+// that holds each distinct type once, so two types are equal exactly when
+// their `Ty` values are.
+
+import self.ast.{ParamMode}
+
+pub copy enum IntTy {
+    I8,
+    I16,
+    I32,
+    I64,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+}
+
+/// The integer types in declaration order (as `IntTy::ALL`).
+pub fn int_types() -> [IntTy; 10] {
+    [IntTy.I8, IntTy.I16, IntTy.I32, IntTy.I64, IntTy.Isize, IntTy.U8, IntTy.U16, IntTy.U32, IntTy.U64, IntTy.Usize]
+}
+
+impl IntTy {
+    pub fn name(self) -> str {
+        match self {
+            .I8 => "i8",
+            .I16 => "i16",
+            .I32 => "i32",
+            .I64 => "i64",
+            .Isize => "isize",
+            .U8 => "u8",
+            .U16 => "u16",
+            .U32 => "u32",
+            .U64 => "u64",
+            .Usize => "usize",
+        }
+    }
+
+    /// Its position in `int_types()`.
+    pub fn index(self) -> u64 {
+        match self {
+            .I8 => 0,
+            .I16 => 1,
+            .I32 => 2,
+            .I64 => 3,
+            .Isize => 4,
+            .U8 => 5,
+            .U16 => 6,
+            .U32 => 7,
+            .U64 => 8,
+            .Usize => 9,
+        }
+    }
+}
+
+pub fn int_from_name(s: str) -> IntTy? {
+    for t in int_types() {
+        if t.name() == s {
+            return Some(t)
+        }
+    }
+    None
+}
+
+pub copy enum FloatTy {
+    F32,
+    F64,
+}
+
+impl FloatTy {
+    pub fn name(self) -> str {
+        match self {
+            .F32 => "f32",
+            .F64 => "f64",
+        }
+    }
+}
+
+pub copy enum Ty {
+    Int(IntTy),
+    Float(FloatTy),
+    Bool,
+    Str,
+    Unit,
+    Never,
+    /// Index into the struct table.
+    Struct(u32),
+    /// Index into the tuple table.
+    Tuple(u32),
+    /// Index into the enum table.
+    Enum(u32),
+    Char,
+    String,
+    /// `std.fmt.Formatter`, always borrowed.
+    Formatter,
+    /// Index into the array table.
+    Array(u32),
+    /// Index into the slice table.
+    Slice(u32),
+    /// Index into the box table.
+    Boxed(u32),
+    /// Index into the function type table.
+    Fn(u32),
+    /// `ref T` / `mut ref T`: index into the pointer table.
+    Ref(u32),
+    /// `*T` / `*mut T`: also an index into the pointer table.
+    Ptr(u32),
+    /// A generic parameter.
+    Param(u32),
+    /// An inference variable, while a function is checked.
+    Infer(u32),
+    /// The type of an expression that already produced an error.
+    Error,
+}
+
+impl Ty {
+    /// The variant and its payload as two numbers: equal types have equal
+    /// codes, and unequal types unequal ones.
+    pub fn code(self) -> (u64, u64) {
+        match self {
+            .Int(t) => (0, t.index()),
+            .Float(t) => (1, if t is .F32 { 0 } else { 1 }),
+            .Bool => (2, 0),
+            .Str => (3, 0),
+            .Unit => (4, 0),
+            .Never => (5, 0),
+            .Struct(i) => (6, i as u64),
+            .Tuple(i) => (7, i as u64),
+            .Enum(i) => (8, i as u64),
+            .Char => (9, 0),
+            .String => (10, 0),
+            .Formatter => (11, 0),
+            .Array(i) => (12, i as u64),
+            .Slice(i) => (13, i as u64),
+            .Boxed(i) => (14, i as u64),
+            .Fn(i) => (15, i as u64),
+            .Ref(i) => (16, i as u64),
+            .Ptr(i) => (17, i as u64),
+            .Param(i) => (18, i as u64),
+            .Infer(i) => (19, i as u64),
+            .Error => (20, 0),
+        }
+    }
+
+    /// The name of a type that has one without the tables (`Ty::name`).
+    pub fn name(self) -> str {
+        match self {
+            .Int(t) => t.name(),
+            .Float(t) => t.name(),
+            .Bool => "bool",
+            .Str => "str",
+            .Char => "char",
+            .String => "String",
+            .Formatter => "Formatter",
+            .Array(_) => "array",
+            .Slice(_) => "slice",
+            .Boxed(_) => "Box",
+            .Fn(_) => "fn",
+            .Ref(_) => "ref",
+            .Ptr(_) => "*",
+            .Unit => "()",
+            .Never => "Never",
+            .Struct(_) => "struct",
+            .Tuple(_) => "tuple",
+            .Enum(_) => "enum",
+            .Infer(_) => "_",
+            .Param(_) => "type parameter",
+            .Error => "{{error}}",
+        }
+    }
+}
+
+impl PartialEq for Ty {
+    fn eq(self, other: Ty) -> bool {
+        const (a, x) = self.code()
+        const (b, y) = other.code()
+        a == b && x == y
+    }
+}
+
+impl Eq for Ty {}
+
+impl Hash for Ty {
+    fn hash(self, mut h: Hasher) {
+        const (tag, payload) = self.code()
+        h.write_u64(tag)
+        h.write_u64(payload)
+    }
+}
+
+fn mode_code(m: ParamMode) -> u64 {
+    match m {
+        .Borrow => 0,
+        .Mut => 1,
+        .Take => 2,
+    }
+}
+
+/// A parameter of a function type: its mode and type.
+pub copy struct FnParam {
+    pub mode: ParamMode
+    pub ty: Ty
+}
+
+/// A function type: parameter modes and types, and the result.
+pub struct FnTy {
+    pub params: List[FnParam]
+    pub ret: Ty
+    /// An `extern "C" fn` pointer.
+    pub c_abi: bool
+}
+
+impl PartialEq for FnTy {
+    fn eq(self, other: FnTy) -> bool {
+        if self.ret != other.ret || self.c_abi != other.c_abi || self.params.len() != other.params.len() {
+            return false
+        }
+        for i in 0..self.params.len() {
+            const (p, q) = (self.params[i], other.params[i])
+            if p.ty != q.ty || mode_code(p.mode) != mode_code(q.mode) {
+                return false
+            }
+        }
+        true
+    }
+}
+
+impl Eq for FnTy {}
+
+impl Hash for FnTy {
+    fn hash(self, mut h: Hasher) {
+        h.write_u64(self.params.len() as u64)
+        for p in self.params {
+            h.write_u64(mode_code(p.mode))
+            p.ty.hash(mut h)
+        }
+        self.ret.hash(mut h)
+        h.write_u64(if self.c_abi { 1 } else { 0 })
+    }
+}
+
+impl Clone for FnTy {
+    fn clone(self) -> FnTy {
+        var params = List[FnParam].new()
+        for p in self.params {
+            params.push(p)
+        }
+        FnTy { params, ret: self.ret, c_abi: self.c_abi }
+    }
+}
+
+/// The interning tables of the compound types other than structs and
+/// enums (which have declarations, and are kept by the checker).
+pub struct TypeTables {
+    pub tuples: List[List[Ty]]
+    tuple_ids: Map[List[Ty], u32]
+    /// Element type and length.
+    pub arrays: List[(Ty, u64)]
+    array_ids: Map[(Ty, u64), u32]
+    pub slices: List[Ty]
+    slice_ids: Map[Ty, u32]
+    pub boxes: List[Ty]
+    box_ids: Map[Ty, u32]
+    pub fn_types: List[FnTy]
+    fn_type_ids: Map[FnTy, u32]
+    /// The pointed-to type, and whether the pointer is exclusive (`mut`).
+    pub refs: List[(Ty, bool)]
+    ref_ids: Map[(Ty, bool), u32]
+}
+
+pub fn new_tables() -> TypeTables {
+    TypeTables {
+        tuples: List.new(),
+        tuple_ids: Map.new(),
+        arrays: List.new(),
+        array_ids: Map.new(),
+        slices: List.new(),
+        slice_ids: Map.new(),
+        boxes: List.new(),
+        box_ids: Map.new(),
+        fn_types: List.new(),
+        fn_type_ids: Map.new(),
+        refs: List.new(),
+        ref_ids: Map.new(),
+    }
+}
+
+fn copy_tys(ts: [Ty]) -> List[Ty] {
+    var out = List[Ty].with_capacity(ts.len())
+    for t in ts {
+        out.push(t)
+    }
+    out
+}
+
+impl TypeTables {
+    pub fn tuple(mut self, elems: [Ty]) -> Ty {
+        const key = copy_tys(elems)
+        if self.tuple_ids.get(key) is Some(id) {
+            return Ty.Tuple(id)
+        }
+        const id = self.tuples.len() as! u32
+        self.tuples.push(copy_tys(elems))
+        self.tuple_ids.insert(key, id)
+        Ty.Tuple(id)
+    }
+
+    pub fn array(mut self, elem: Ty, n: u64) -> Ty {
+        if self.array_ids.get((elem, n)) is Some(id) {
+            return Ty.Array(id)
+        }
+        const id = self.arrays.len() as! u32
+        self.arrays.push((elem, n))
+        self.array_ids.insert((elem, n), id)
+        Ty.Array(id)
+    }
+
+    pub fn slice(mut self, elem: Ty) -> Ty {
+        if self.slice_ids.get(elem) is Some(id) {
+            return Ty.Slice(id)
+        }
+        const id = self.slices.len() as! u32
+        self.slices.push(elem)
+        self.slice_ids.insert(elem, id)
+        Ty.Slice(id)
+    }
+
+    pub fn boxed(mut self, inner: Ty) -> Ty {
+        if self.box_ids.get(inner) is Some(id) {
+            return Ty.Boxed(id)
+        }
+        const id = self.boxes.len() as! u32
+        self.boxes.push(inner)
+        self.box_ids.insert(inner, id)
+        Ty.Boxed(id)
+    }
+
+    pub fn function(mut self, take f: FnTy) -> Ty {
+        if self.fn_type_ids.get(f) is Some(id) {
+            return Ty.Fn(id)
+        }
+        const id = self.fn_types.len() as! u32
+        self.fn_types.push(f.clone())
+        self.fn_type_ids.insert(f, id)
+        Ty.Fn(id)
+    }
+
+    /// The pointer table index of `t` borrowed or pointed to.
+    pub fn pointer_id(mut self, t: Ty, mutable: bool) -> u32 {
+        if self.ref_ids.get((t, mutable)) is Some(id) {
+            return id
+        }
+        const id = self.refs.len() as! u32
+        self.refs.push((t, mutable))
+        self.ref_ids.insert((t, mutable), id)
+        id
+    }
+
+    pub fn reference(mut self, t: Ty, mutable: bool) -> Ty { Ty.Ref(self.pointer_id(t, mutable)) }
+
+    pub fn pointer(mut self, t: Ty, mutable: bool) -> Ty { Ty.Ptr(self.pointer_id(t, mutable)) }
+}
