@@ -145,6 +145,8 @@ pub enum ExprKind {
     /// parameters; only in templates.
     GenericCall(u32, List[Ty], List[CallArg]),
     Print(Builtin, List[FmtPart]),
+    /// `len`, `is_empty` or `byte_at` of a `str` (stage0's `StrFn`, by name).
+    StrCall(ref(static) str, List[Id[Expr]]),
     /// A built-in function or method (stage0's `Intrinsic`, by its name).
     Intrinsic(ref(static) str, List[CallArg]),
     Format(List[FmtPart]),

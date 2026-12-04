@@ -58,23 +58,90 @@ impl Globals {
         }
         const l = match local {
             Some(l) => l,
-            None => {
-                self.unported("method calls on a receiver other than a local")
-                return self.error_expr(span)
-            },
+            None => return self.value_method_call(src, base, name, args, span),
         }
         const rt = self.resolve(self.body.locals[l as usize].ty)
-        const s = match rt {
-            .String => string_sig(name.name.as_str()),
-            _ => None,
+        const m = name.name.as_str()
+        if rt is .String && string_sig(m) is Some(sig) {
+            return self.intrinsic_method(src, l, b.span, sig, args, span)
         }
-        match s {
-            Some(m) => self.intrinsic_method(src, l, b.span, m, args, span),
-            None => {
-                self.unported("this method")
-                self.error_expr(span)
-            },
+        if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
+            const ty = self.body.locals[l as usize].ty
+            const v = self.add_expr(ExprKind.Local(l), ty, b.span)
+            return self.str_call(src, v, m, args, span)
         }
+        self.unported("this method")
+        self.error_expr(span)
+    }
+
+    /// A method of a value that is not a place (`f().len()`).
+    fn value_method_call(mut self, src: Sources, base: Id[AstExpr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        if self.is_place_expr(src, base) {
+            self.unported("method calls on a field or element")
+            return self.error_expr(span)
+        }
+        const v = self.expr(src, base)
+        const rt = self.resolve(self.ty_of(v))
+        const m = name.name.as_str()
+        if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
+            return self.str_call(src, v, m, args, span)
+        }
+        self.unported("method calls on a value")
+        self.error_expr(span)
+    }
+
+    /// Whether `e` names a place (stage0's `is_place_expr`).
+    fn is_place_expr(self, src: Sources, e: Id[AstExpr]) -> bool {
+        const x = cexpr(src, self.body.file, e)
+        match x.kind {
+            .Paren(y) => self.is_place_expr(src, y),
+            .Name(n) => self.lookup_local(n.name.as_str()) is Some(_) || self.lookup(n.name.as_str()) is Some(.Static(_)),
+            .Field(y, _) | .TupleField(y, _, _) | .Index(y, _) => self.is_place_expr(src, y),
+            .Unary(.Deref, y) => self.is_place_expr(src, y),
+            _ => false,
+        }
+    }
+
+    /// Whether a trait impl might give `rt` a method `m` (an impl for the
+    /// type or a blanket impl), which stage0 would prefer.
+    fn trait_may_provide(self, rt: Ty, m: str) -> bool {
+        for imp in self.impls {
+            const applies = imp.self_ty == rt || imp.self_ty is .Param(_)
+            if applies && imp.bound is Some(b) {
+                for t in self.traits[b.trait_id as usize].methods {
+                    if t.0.as_str() == m {
+                        return true
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// `s.len()`, `s.is_empty()`, `s.byte_at(i)` on a `str` (a `String`
+    /// receiver is viewed as one).
+    fn str_call(mut self, src: Sources, recv: Id[Expr], m: str, args: [Arg], span: Span) -> Id[Expr] {
+        const v = if self.resolve(self.ty_of(recv)) is .String { self.as_str(recv) } else { recv }
+        const (f, arity, ty) = match m {
+            "len" => ("Len", 0, Ty.Int(IntTy.Usize)),
+            "is_empty" => ("IsEmpty", 0, Ty.Bool),
+            _ => ("ByteAt", 1, Ty.Int(IntTy.U8)),
+        }
+        if args.len() != arity {
+            self.unported("E0402 for a `str` method")
+            return self.error_expr(span)
+        }
+        var xs = List[Id[Expr]].new()
+        xs.push(v)
+        for a in args {
+            const usize = Ty.Int(IntTy.Usize)
+            const x = self.expr_hint(src, a.value, Some(usize))
+            if !self.coerce(src, self.ty_of(x), usize, cexpr(src, self.body.file, a.value).span) {
+                return self.error_expr(span)
+            }
+            xs.push(x)
+        }
+        self.add_expr(ExprKind.StrCall(f, xs), ty, span)
     }
 
     /// A built-in method on local `l` (named at `rspan`): the receiver is
@@ -122,7 +189,14 @@ impl Globals {
         match x.kind {
             .Local(k) => k == l,
             .Int(_) | .Float(_) | .FloatLit(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit | .Static(_) => false,
-            .Unary(_, y) => self.mentions_local(y, l),
+            .Unary(_, y) | .Field(y, _) => self.mentions_local(y, l),
+            .Struct(_, fs) => {
+                var found = false
+                for (_, y) in fs {
+                    found = found || self.mentions_local(y, l)
+                }
+                found
+            },
             .Binary(_, a, b) | .Index(a, b) => self.mentions_local(a, l) || self.mentions_local(b, l),
             .Intrinsic(_, args) | .Call(_, args) => {
                 var found = false
@@ -142,3 +216,5 @@ impl Globals {
         }
     }
 }
+
+fn is_str_fn(m: str) -> bool { m == "len" || m == "is_empty" || m == "byte_at" }

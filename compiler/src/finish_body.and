@@ -145,8 +145,13 @@ impl Globals {
                 kids.push(c)
                 blocks.push(b)
             },
-            .Unary(_, x) => kids.push(x),
-            .Tuple(es) | .Array(es) => {
+            .Unary(_, x) | .Field(x, _) => kids.push(x),
+            .Struct(_, fs) | .Variant(_, _, fs) => {
+                for (_, x) in fs {
+                    kids.push(x)
+                }
+            },
+            .Tuple(es) | .Array(es) | .StrCall(_, es) => {
                 for x in es {
                     kids.push(x)
                 }

@@ -1,0 +1,197 @@
+// Struct literals and field access (stage0/src/check/ops.rs `struct_lit`,
+// `field_index`; expr.rs `field_expr`, `value_expr`). Generic structs,
+// `..base` and access through borrows and boxes are not ported yet.
+
+import self.ast.{Expr as AstExpr, Ident, FieldInit, StructKind, Span}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind}
+import self.globals.{Globals, Sources, Entry, struct_decl}
+import self.value.{Value}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// The non-generic struct with named fields a literal names.
+    fn literal_struct(mut self, path: [Ident]) -> u32? {
+        const sid = if path.len() != 1 {
+            None
+        } else if path[0].name.as_str() == "Self" {
+            if self.body.self_ty is Some(.Struct(s)) { Some(s) } else { None }
+        } else if self.lookup(path[0].name.as_str()) is Some(.Struct(s)) {
+            Some(s)
+        } else {
+            None
+        }
+        match sid {
+            Some(s) if self.structs[s as usize].params.is_empty() => Some(s),
+            _ => {
+                self.unported("struct literals of generic, aliased or unknown structs")
+                None
+            },
+        }
+    }
+
+    pub fn struct_lit(mut self, src: Sources, path: [Ident], fields: [FieldInit], base: Id[AstExpr]?, span: Span) -> Id[Expr] {
+        const sid = match self.literal_struct(path) {
+            Some(s) => s,
+            None => return self.error_expr(span),
+        }
+        if !self.has_named_fields(src, sid) || base is Some(_) {
+            self.unported("tuple-struct literals and `..base`")
+            return self.error_expr(span)
+        }
+        var out = List[(u32, Id[Expr])].new()
+        for f in fields {
+            const i = match self.field_position(sid, f.name.name.as_str()) {
+                Some(i) => i,
+                None => {
+                    self.unported("E0403 and E0412 in a struct literal")
+                    return self.error_expr(span)
+                },
+            }
+            const fty = self.structs[sid as usize].fields[i].ty
+            const (value, vspan) = match f.value {
+                Some(v) => (self.expr_hint(src, v, Some(fty)), cexpr(src, self.body.file, v).span),
+                None => (self.name_expr(f.name.clone(), f.name.span), f.name.span),
+            }
+            if given(out[..], i) || !self.coerce(src, self.ty_of(value), fty, vspan) {
+                self.unported("E0412 and E0401 in a struct literal")
+                return self.error_expr(span)
+            }
+            out.push((i as! u32, value))
+        }
+        if !self.default_fields(src, sid, mut out, span) {
+            return self.error_expr(span)
+        }
+        self.add_expr(ExprKind.Struct(sid, out), Ty.Struct(sid), span)
+    }
+
+    /// The index of a named field of struct `sid`.
+    pub fn field_index_of(self, src: Sources, sid: u32, name: str) -> usize? {
+        if !self.has_named_fields(src, sid) {
+            return None
+        }
+        self.field_position(sid, name)
+    }
+
+    fn has_named_fields(self, src: Sources, sid: u32) -> bool {
+        ref d = struct_decl(src, self.structs[sid as usize].decl)
+        d.kind is .Named(_)
+    }
+
+    fn field_position(self, sid: u32, name: str) -> usize? {
+        for (i, f) in self.structs[sid as usize].fields.enumerate() {
+            if f.name.as_str() == name {
+                return Some(i)
+            }
+        }
+        None
+    }
+
+    /// The fields a literal leaves out: their declared defaults.
+    fn default_fields(mut self, src: Sources, sid: u32, mut out: List[(u32, Id[Expr])], span: Span) -> bool {
+        for i in 0..self.structs[sid as usize].fields.len() {
+            if given(out[..], i) {
+                continue
+            }
+            match self.field_default(src, sid, i) {
+                Some((t, v)) => {
+                    const d = self.value_expr(t, v, span)
+                    out.push((i as! u32, d))
+                },
+                None => {
+                    self.unported("E0511 for a missing field")
+                    return false
+                },
+            }
+        }
+        true
+    }
+
+    /// The IR of a compile-time value of type `ty`.
+    pub fn value_expr(mut self, ty: Ty, v: Value, span: Span) -> Id[Expr] {
+        match v {
+            .Int(w) => self.add_expr(ExprKind.Int(w), ty, span),
+            .Float(f) => self.add_expr(ExprKind.Float(f), ty, span),
+            .Bool(b) => self.add_expr(ExprKind.Bool(b), ty, span),
+            .Str(s) => self.add_expr(ExprKind.Str(s.clone()), ty, span),
+            .Unit => self.add_expr(ExprKind.Unit, ty, span),
+            .Agg(vals) => self.aggregate_value(ty, vals[..], span),
+            .Variant(_, _) => {
+                self.unported("enum constants")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    fn aggregate_value(mut self, ty: Ty, vals: [Value], span: Span) -> Id[Expr] {
+        match ty {
+            .Struct(sid) => {
+                var fields = List[(u32, Id[Expr])].new()
+                for (i, v) in vals.enumerate() {
+                    const ft = self.structs[sid as usize].fields[i].ty
+                    fields.push((i as! u32, self.value_expr(ft, v.clone(), span)))
+                }
+                self.add_expr(ExprKind.Struct(sid, fields), ty, span)
+            },
+            .Tuple(id) => {
+                var es = List[Id[Expr]].new()
+                for (i, v) in vals.enumerate() {
+                    const et = self.tables.tuples[id as usize][i]
+                    es.push(self.value_expr(et, v.clone(), span))
+                }
+                self.add_expr(ExprKind.Tuple(es), ty, span)
+            },
+            .Array(a) => {
+                const et = self.tables.arrays[a as usize].0
+                var es = List[Id[Expr]].new()
+                for v in vals {
+                    es.push(self.value_expr(et, v.clone(), span))
+                }
+                self.add_expr(ExprKind.Array(es), ty, span)
+            },
+            _ => {
+                self.unported("this constant")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    /// `base.name` for a field of a local value (paths, borrows and boxes
+    /// are not ported).
+    pub fn field_expr(mut self, src: Sources, base: Id[AstExpr], name: Ident, span: Span) -> Id[Expr] {
+        const b0 = cexpr(src, self.body.file, base)
+        if b0.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None {
+            self.unported("paths as values")
+            return self.error_expr(span)
+        }
+        const b = self.expr(src, base)
+        const sid = match self.resolve(self.ty_of(b)) {
+            .Struct(s) => s,
+            _ => {
+                self.unported("fields of this type")
+                return self.error_expr(span)
+            },
+        }
+        const named = self.has_named_fields(src, sid)
+        match self.field_position(sid, name.name.as_str()) {
+            Some(i) if named => {
+                const ty = self.structs[sid as usize].fields[i].ty
+                self.add_expr(ExprKind.Field(b, i as! u32), ty, span)
+            },
+            _ => {
+                self.unported("E0403 for a field")
+                self.error_expr(span)
+            },
+        }
+    }
+}
+
+/// Whether field `i` is among the fields `out` gives.
+fn given(out: [(u32, Id[Expr])], i: usize) -> bool {
+    for k in 0..out.len() {
+        if out[k].0 as usize == i {
+            return true
+        }
+    }
+    false
+}

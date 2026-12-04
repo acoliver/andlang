@@ -241,6 +241,8 @@ impl Globals {
             .Return(v) => self.return_expr(src, v, span),
             .Array(elems) => self.array_lit(src, elems[..], None, span),
             .Index(b, i) => self.index_expr(src, b, i, span),
+            .StructLit(path, fields, base) => self.struct_lit(src, path[..], fields[..], base, span),
+            .Field(b, name) => self.field_expr(src, b, name.clone(), span),
             .Loop(label, body) => self.loop_expr(src, clone_label(label), body, span),
             .While(label, c, body) => self.while_expr(src, clone_label(label), c, body, span),
             .Break(label, v) => self.break_expr(src, clone_label(label), v, span),
@@ -311,7 +313,7 @@ impl Globals {
     }
 
     /// A name: a local (other values are not yet ported).
-    fn name_expr(mut self, id: Ident, span: Span) -> Id[Expr] {
+    pub fn name_expr(mut self, id: Ident, span: Span) -> Id[Expr] {
         if self.lookup_local(id.name.as_str()) is Some(l) {
             const ty = self.body.locals[l as usize].ty
             return self.add_expr(ExprKind.Local(l), ty, span)
