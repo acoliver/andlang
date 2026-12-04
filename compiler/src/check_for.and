@@ -9,6 +9,8 @@ import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, local_place}
 import self.globals.{Globals, Sources}
 import self.body.{Class}
 import self.const_expr.{cexpr}
+import self.check_user_calls.{Recv}
+import self.ast_dump.{pat_span}
 
 /// The source of a `for` loop over built-in elements: the source, the
 /// element type, whether the variable borrows the element, and a hidden
@@ -18,6 +20,13 @@ struct Source {
     elem: Ty
     is_ref: bool
     held: (u32, Id[Expr])?
+}
+
+/// A `for` source: built-in elements, or a value iterated through the
+/// iteration protocol.
+enum ForSource {
+    Builtin(Source),
+    Proto(Recv),
 }
 
 /// Whether a `for` source is a string's pieces.
@@ -46,8 +55,10 @@ impl Globals {
                 source = base
             }
         }
-        var s = match self.iter_source(src, source, mode) {
-            Some(x) => x,
+        var fs = self.iter_source(src, source, mode)
+        var s = match take fs {
+            Some(.Builtin(x)) => x,
+            Some(.Proto(recv)) => return self.protocol_for(src, label, pat, mode, recv, source, enumerate, body, span),
             None => return self.error_expr(span),
         }
         if enumerate && s.src is .CharIndices(_) {
@@ -63,10 +74,11 @@ impl Globals {
         self.push_scope()
         var index: u32? = None
         var elem_pat = pat
+        var prelude = List[Stmt].new()
         if indexed {
             match src.files[self.body.file as usize].pats.get(pat) {
                 .Tuple(ps, _) if ps.len() == 2 => {
-                    index = self.loop_var(src, ps[0], Ty.Int(IntTy.Usize), LocalKind.Const)
+                    index = self.loop_var(src, ps[0], Ty.Int(IntTy.Usize), LocalKind.Const, mut prelude)
                     elem_pat = ps[1]
                     if index is None {
                         return self.error_expr(span)
@@ -79,11 +91,12 @@ impl Globals {
             }
         }
         const kind = if s.is_ref { LocalKind.Ref(mode is .Mut) } else { LocalKind.Const }
-        const var_id = match self.loop_var(src, elem_pat, s.elem, kind) {
+        const var_id = match self.loop_var(src, elem_pat, s.elem, kind, mut prelude) {
             Some(v) => v,
             None => return self.error_expr(span),
         }
         const b = self.loop_body(src, body)
+        self.prepend(b, take prelude)
         self.pop_scope()
         const _ = self.body.loops.pop()
         const held = s.held
@@ -109,45 +122,67 @@ impl Globals {
         const ty = self.ty_of(s)
         const id = self.enter_loop(label, false)
         self.push_scope()
-        const v = match self.loop_var(src, pat, ty, LocalKind.Const) {
+        var prelude = List[Stmt].new()
+        const v = match self.loop_var(src, pat, ty, LocalKind.Const, mut prelude) {
             Some(v) => v,
             None => return self.error_expr(span),
         }
         const b = self.loop_body(src, body)
+        self.prepend(b, take prelude)
         self.pop_scope()
         const _ = self.body.loops.pop()
         self.add_expr(ExprKind.For(id, v, s, e, inclusive, b), Ty.Unit, span)
     }
 
     /// A loop variable: a name, or `_` (declared out of scope).
-    fn loop_var(mut self, src: Sources, p: Id[AstPat], ty: Ty, kind: LocalKind) -> u32? {
+    /// Puts `prelude` before the statements of block `b`.
+    pub fn prepend(mut self, b: Id[Block], take prelude: List[Stmt]) {
+        if prelude.is_empty() {
+            return
+        }
+        var stmts = prelude
+        mut ref blk = self.body.blocks.get_mut(b)
+        var rest = std.mem.replace(mut blk.stmts, List.new())
+        for s in take rest {
+            stmts.push(s)
+        }
+        blk.stmts = stmts
+    }
+
+    /// A loop variable bound by a pattern: a name binds directly; any
+    /// other pattern binds a hidden variable, destructured at the start of
+    /// the body (`prelude`).
+    pub fn loop_var(mut self, src: Sources, p: Id[AstPat], ty: Ty, kind: LocalKind, mut prelude: List[Stmt]) -> u32? {
         match src.files[self.body.file as usize].pats.get(p) {
             .Bind(name, false, None, _) if self.prelude_variant(name.name.as_str()) is None && !(self.lookup(name.name.as_str()) is Some(.Const(_))) => {
                 Some(self.declare_local(name.name.as_str(), name.span, ty, kind))
             },
             .Wild(span) => Some(self.declare_hidden("_", span, ty, kind)),
-            _ => {
-                self.unported("destructuring loop variables")
-                None
+            x => {
+                const ps = pat_span(src.files[self.body.file as usize], x)
+                const id = self.declare_hidden("(item)", ps, ty, kind)
+                const init = self.add_expr(ExprKind.Local(id), ty, ps)
+                self.pattern_binding(src, p, init, LocalKind.Const, None, mut prelude)
+                if self.body.unported is Some(_) { None } else { Some(id) }
             },
         }
     }
 
     /// A local that is not in scope (a loop's `_` or a held iterable).
-    fn declare_hidden(mut self, name: str, decl: Span, ty: Ty, kind: LocalKind) -> u32 {
+    pub fn declare_hidden(mut self, name: str, decl: Span, ty: Ty, kind: LocalKind) -> u32 {
         const id = self.declare_local(name, decl, ty, kind)
         const top = self.body.scopes.len() - 1
         const _ = self.body.scopes[top].pop()
         id
     }
 
-    fn iter_source(mut self, src: Sources, e: Id[AstExpr], mode: ParamMode) -> Source? {
+    fn iter_source(mut self, src: Sources, e: Id[AstExpr], mode: ParamMode) -> ForSource? {
         if mode is .Take {
             self.unported("`for ... in take`")
             return None
         }
         match self.string_source(src, e, mode) {
-            .Pieces(s) => return Some(s),
+            .Pieces(s) => return Some(.Builtin(s)),
             .Failed => return None,
             .NotPieces => {},
         }
@@ -156,30 +191,40 @@ impl Globals {
             const r = if mode is .Mut { self.local_place(src, e) } else { self.assign_place(src, e) }
             var (p, t0) = r?
             const t = self.deref_place(mut p, t0)
-            const et = self.iter_elem(t)?
-            return Some(Source { src: IterSrc.Elems(p, mode is .Mut, Some(x.span)), elem: et, is_ref: true, held: None })
+            const et = match self.elem_of(t) {
+                Some(et) => et,
+                None => {
+                    const rt = self.resolve(t)
+                    if rt is .Str || rt is .String || rt is .Error {
+                        self.unported("E0401 for iterating a string")
+                        return None
+                    }
+                    return Some(.Proto(Recv.Place(p, t)))
+                },
+            }
+            return Some(.Builtin(Source { src: IterSrc.Elems(p, mode is .Mut, Some(x.span)), elem: et, is_ref: true, held: None }))
         }
         if mode is .Mut {
             self.unported("E0503 and mutable views in `for`")
             return None
         }
         const v = self.expr(src, e)
-        const et = self.iter_elem(self.ty_of(v))?
-        const h = self.declare_hidden("(iterable)", x.span, self.ty_of(v), LocalKind.Const)
-        Some(Source { src: IterSrc.Elems(local_place(h), false, None), elem: et, is_ref: true, held: Some((h, v)) })
-    }
-
-    /// The element type of an array or slice; other iterables are not
-    /// ported (recorded).
-    fn iter_elem(mut self, t: Ty) -> Ty? {
-        match self.resolve(t) {
-            .Array(_) | .Slice(_) => self.elem_of(t),
-            .Struct(_) if self.list_elem(self.resolve(t)) is Some(e) => Some(e),
-            _ => {
-                self.unported("`for` over this type")
-                None
+        const t = self.resolve(self.ty_of(v))
+        if t is .Error {
+            return None
+        }
+        const et = match self.elem_of(t) {
+            Some(et) => et,
+            None => {
+                if t is .Str || t is .String {
+                    self.unported("E0401 for iterating a string")
+                    return None
+                }
+                return Some(.Proto(Recv.Value(v)))
             },
         }
+        const h = self.declare_hidden("(iterable)", x.span, self.ty_of(v), LocalKind.Const)
+        Some(.Builtin(Source { src: IterSrc.Elems(local_place(h), false, None), elem: et, is_ref: true, held: Some((h, v)) }))
     }
 
     /// `s.chars()`, `bytes()`, `char_indices()`, `lines()`, `split(sep)`

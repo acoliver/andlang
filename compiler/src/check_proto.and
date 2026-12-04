@@ -1,0 +1,165 @@
+// `for` loops through the iteration protocol (stage0/src/check/
+// for_loop.rs `protocol_for`, `protocol_iter`, `protocol_next`,
+// `protocol_loop`, `std_trait_method`):
+//
+//     { var it = coll.iter(); loop { match it.next() { Some(x) => body, _ => break } } }
+//
+// An iterator is iterated directly; `mut` uses `iter_mut`. E0401 and
+// E0703 for a type that cannot be iterated are not ported.
+
+import self.ast.{Expr as AstExpr, Pat as AstPat, Block as AstBlock, Ident, Span, ParamMode, BinOp}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, Pat, Arm, local_place}
+import self.globals.{Globals, Sources, Generic}
+import self.check_user_calls.{Recv}
+import self.const_expr.{cexpr}
+import self.value.{wide}
+
+impl Globals {
+    /// Method `name` of `t` if it is the method of the library trait with
+    /// role `role`.
+    fn std_trait_method(mut self, src: Sources, t: Ty, name: str, role: str) -> (u32, List[(u32, Ty)])? {
+        const tid = match self.lang.get(role.to_string()) {
+            Some(.Trait(id)) => id,
+            _ => return None,
+        }
+        const (f, known) = self.trait_method_for(src, t, name)?
+        if self.fns[f as usize].trait_id is Some(x) && x == tid { Some((f, known)) } else { None }
+    }
+
+    pub fn protocol_for(mut self, src: Sources, label: Ident?, pat: Id[AstPat], mode: ParamMode, take recv: Recv, source: Id[AstExpr], enumerate: bool, body: AstBlock, span: Span) -> Id[Expr] {
+        const sspan = cexpr(src, self.body.file, source).span
+        var r = recv
+        const rt = match r {
+            .Place(_, t) => self.resolve(t),
+            .Value(v) => self.resolve(self.ty_of(v)),
+        }
+        const init = match self.protocol_iter(src, take r, rt, mode, sspan) {
+            Some(i) => i,
+            None => return self.error_expr(span),
+        }
+        const it_ty = self.resolve(self.ty_of(init))
+        if it_ty is .Error {
+            return self.error_expr(span)
+        }
+        const usize_ty = Ty.Int(IntTy.Usize)
+        const it = self.declare_hidden("(iter)", sspan, self.ty_of(init), LocalKind.Var)
+        var outer = List[Stmt].new()
+        outer.push(Stmt.Let(it, Some(init)))
+        var count: u32? = None
+        if enumerate {
+            const c = self.declare_hidden("(count)", sspan, usize_ty, LocalKind.Var)
+            outer.push(Stmt.Let(c, Some(self.add_expr(ExprKind.Int(wide(false, 0)), usize_ty, span))))
+            count = Some(c)
+        }
+        const next = match self.std_trait_method(src, it_ty, "next", "iterator") {
+            Some((nf, nknown)) => self.call_known(src, nf, nknown[..], Some(Recv.Place(local_place(it), it_ty)), sspan, [][..], sspan),
+            None => {
+                self.unported("E0703 for a `for` iterator")
+                return self.error_expr(span)
+            },
+        }
+        const (eid, item) = match self.resolve(self.ty_of(next)) {
+            .Enum(e) if self.enums[e as usize].generic is Some((.Option, args)) => (e, args[0]),
+            _ => return self.error_expr(span),
+        }
+        self.protocol_body(src, label, pat, enumerate, count, eid, item, next, outer, body, span)
+    }
+
+    /// The loop itself, after the iterator and its `next` call.
+    fn protocol_body(mut self, src: Sources, label: Ident?, pat: Id[AstPat], enumerate: bool, count: u32?, eid: u32, item: Ty, next: Id[Expr], take outer: List[Stmt], body: AstBlock, span: Span) -> Id[Expr] {
+        const usize_ty = Ty.Int(IntTy.Usize)
+        const id = self.enter_loop(label, false)
+        self.push_scope()
+        var elem_pat = pat
+        var stmts = List[Stmt].new()
+        var prelude = List[Stmt].new()
+        if enumerate {
+            const (ip, ep) = match src.files[self.body.file as usize].pats.get(pat) {
+                .Tuple(ps, _) if ps.len() == 2 => (ps[0], ps[1]),
+                _ => {
+                    self.unported("E0401 for an indexed loop pattern")
+                    return self.error_expr(span)
+                },
+            }
+            elem_pat = ep
+            if count is Some(c) {
+                const index = match self.loop_var(src, ip, usize_ty, LocalKind.Const, mut prelude) {
+                    Some(v) => v,
+                    None => return self.error_expr(span),
+                }
+                stmts.push(Stmt.Let(index, Some(self.add_expr(ExprKind.Local(c), usize_ty, span))))
+                const one = self.add_expr(ExprKind.Int(wide(false, 1)), usize_ty, span)
+                stmts.push(Stmt.CompoundAssign(local_place(c), BinOp.Add, one, span))
+                for s in take prelude {
+                    stmts.push(s)
+                }
+                prelude = List.new()
+            }
+        }
+        const var_id = match self.loop_var(src, elem_pat, item, LocalKind.Const, mut prelude) {
+            Some(v) => v,
+            None => return self.error_expr(span),
+        }
+        // Bound by the `Some(x)` pattern, so declared up front.
+        self.body.locals[var_id as usize].pattern = true
+        for s in take prelude {
+            stmts.push(s)
+        }
+        const b = self.loop_body(src, body)
+        self.pop_scope()
+        const _ = self.body.loops.pop()
+        mut ref blk_b = self.body.blocks.get_mut(b)
+        var inner = std.mem.replace(mut blk_b.stmts, List.new())
+        for s in take inner {
+            stmts.push(s)
+        }
+        const tail = self.body.blocks.get(b).tail
+        const body_ty = self.body.blocks.get(b).ty
+        const arm_body = self.add_block(Block { stmts, tail, ty: body_ty })
+        const some = match self.variant_number(eid, "Some") {
+            Some(v) => v,
+            None => 1,
+        }
+        const lp = self.protocol_loop(id, eid, some, var_id, arm_body, body_ty, next, span)
+        const blk = self.add_block(Block { stmts: outer, tail: Some(lp), ty: Ty.Unit })
+        self.add_expr(ExprKind.Block(blk), Ty.Unit, span)
+    }
+
+    /// The loop's iterator: `iter()` or `iter_mut()` by `mode`, or the
+    /// iterator itself.
+    fn protocol_iter(mut self, src: Sources, take recv: Recv, rt: Ty, mode: ParamMode, span: Span) -> Id[Expr]? {
+        const (method, role) = match mode {
+            .Borrow => ("iter", "iterable"),
+            .Mut => ("iter_mut", "iterable_mut"),
+            .Take => ("into_iter", "into_iterator"),
+        }
+        const is_iterator = !(mode is .Mut) && self.std_trait_method(src, rt, "next", "iterator") is Some(_)
+        var r = recv
+        if self.std_trait_method(src, rt, method, role) is Some((f, known)) {
+            return Some(self.call_known(src, f, known[..], Some(take r), span, [][..], span))
+        }
+        if !is_iterator {
+            self.unported("E0401 for a type `for` cannot iterate")
+            return None
+        }
+        match take r {
+            .Place(p, _) => self.place_expr(p, span),
+            .Value(v) => Some(v),
+        }
+    }
+
+    /// `loop { match next { Some(var) => body, _ => break } }`.
+    fn protocol_loop(mut self, id: u32, eid: u32, some: u32, var_id: u32, arm_body: Id[Block], body_ty: Ty, next: Id[Expr], span: Span) -> Id[Expr] {
+        var arms = List[Arm].new()
+        var fields = List[(u32, Pat)].new()
+        fields.push((0, Pat.Bind(var_id, None)))
+        const body = self.add_expr(ExprKind.Block(arm_body), body_ty, span)
+        arms.push(Arm { pat: Pat.Variant(eid, some, fields), guard: None, body })
+        const brk = self.add_expr(ExprKind.Break(id, None), Ty.Never, span)
+        arms.push(Arm { pat: Pat.Wild, guard: None, body: brk })
+        const m = self.add_expr(ExprKind.Match(next, arms, false), Ty.Unit, span)
+        const lp = self.add_block(Block { stmts: List.new(), tail: Some(m), ty: Ty.Unit })
+        self.add_expr(ExprKind.Loop(id, lp), Ty.Unit, span)
+    }
+}

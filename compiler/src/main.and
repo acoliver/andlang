@@ -54,6 +54,7 @@ import self.check_generic
 import self.check_calls
 import self.check_tuples
 import self.check_for
+import self.check_proto
 import self.check_borrow
 import self.check_unsafe
 import self.check_is

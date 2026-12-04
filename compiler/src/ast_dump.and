@@ -424,7 +424,7 @@ fn ty_list(mut o: Out, ast: Ast, head: str, ts: [Id[TypeExpr]]) {
     o.close()
 }
 
-fn pat_span(ast: Ast, p: Pat) -> Span {
+pub fn pat_span(ast: Ast, p: Pat) -> Span {
     match p {
         .Lit(e) => ast.exprs.get(e).span,
         .Wild(s) => s,
