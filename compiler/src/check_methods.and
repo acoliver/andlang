@@ -66,6 +66,9 @@ impl Globals {
         }
         const rt = self.resolve(t)
         const m = name.name.as_str()
+        if rt is .Ptr(_) && self.ptr_sig(m, rt) is Some(sig) {
+            return self.intrinsic_method(src, base, p, b.span, sig, args, span)
+        }
         if rt is .String && string_sig(m) is Some(sig) {
             return self.intrinsic_method(src, base, p, b.span, sig, args, span)
         }
@@ -86,6 +89,11 @@ impl Globals {
         const m = name.name.as_str()
         if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
             return self.str_call(src, v, m, args, span)
+        }
+        if rt is .Ptr(_) && self.ptr_sig(m, rt) is Some(sig) {
+            var out = List[CallArg].new()
+            out.push(CallArg.Borrow(v))
+            return self.finish_intrinsic(src, sig, None, take out, args, span)
         }
         self.unported("method calls on a value")
         self.error_expr(span)
@@ -169,6 +177,13 @@ impl Globals {
                 None => return self.error_expr(span),
             }
         }
+        self.finish_intrinsic(src, m, if m.mutates { Some(l) } else { None }, take out, args, span)
+    }
+
+    /// The other arguments of a built-in method, after the receiver in
+    /// `out`; `l` is the local a modified receiver belongs to.
+    fn finish_intrinsic(mut self, src: Sources, m: MethodSig, l: u32?, take out: List[CallArg], args: [Arg], span: Span) -> Id[Expr] {
+        var all = out
         if args.len() != m.params.len() {
             self.unported("E0402 for a built-in method")
             return self.error_expr(span)
@@ -184,13 +199,27 @@ impl Globals {
             if self.problems.len() != before {
                 return self.error_expr(span)
             }
-            if m.mutates && self.mentions_local(cv, l) {
+            if l is Some(x) && self.mentions_local(cv, x) {
                 self.unported("E0601 for a receiver used by an argument")
                 return self.error_expr(span)
             }
-            out.push(CallArg.Borrow(cv))
+            all.push(CallArg.Borrow(cv))
         }
-        self.add_expr(ExprKind.Intrinsic(m.name, out), m.ret, span)
+        self.add_expr(ExprKind.Intrinsic(m.name, all), m.ret, span)
+    }
+
+    /// The methods of raw pointers (stage0's `ptr_sig`).
+    fn ptr_sig(mut self, m: str, rt: Ty) -> MethodSig? {
+        var params = List[Ty].new()
+        const name = match m {
+            "is_null" => return Some(MethodSig { name: "PtrIsNull", mutates: false, params, ret: Ty.Bool }),
+            "add" => "PtrAdd",
+            "offset" => "PtrOffset",
+            _ => return None,
+        }
+        self.require_unsafe("pointer arithmetic")
+        params.push(Ty.Int(if m == "add" { IntTy.Usize } else { IntTy.Isize }))
+        Some(MethodSig { name, mutates: false, params, ret: rt })
     }
 
     /// The expression reading place `p` (every node at `span`).
@@ -237,7 +266,7 @@ impl Globals {
         match x.kind {
             .Local(k) => k == l,
             .Int(_) | .Float(_) | .FloatLit(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit | .Static(_) => false,
-            .Unary(_, y) | .Field(y, _) | .Repeat(y, _) | .Deref(y) => self.mentions_local(y, l),
+            .Unary(_, y) | .Field(y, _) | .Repeat(y, _) | .Deref(y) | .PtrCast(y) => self.mentions_local(y, l),
             .Slice(b, lo, hi, _) => {
                 const in_lo = if lo is Some(y) { self.mentions_local(y, l) } else { false }
                 const in_hi = if hi is Some(y) { self.mentions_local(y, l) } else { false }
@@ -258,7 +287,7 @@ impl Globals {
                 found
             },
             .Binary(_, a, b) | .Index(a, b) => self.mentions_local(a, l) || self.mentions_local(b, l),
-            .Intrinsic(_, args) | .Call(_, args) | .GenericCall(_, _, args) => {
+            .Intrinsic(_, args) | .Call(_, args) | .GenericCall(_, _, args) | .CallValue(_, args) => {
                 var found = false
                 for a in args {
                     match a {

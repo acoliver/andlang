@@ -43,7 +43,7 @@ impl Globals {
             var b = List[Bind].new()
             var pat = self.pat(src, arm.pat, st, LocalKind.Const, mut b, [][..], false)
             const guard = match arm.guard {
-                Some(g) => Some(self.condition(src, g)),
+                Some(g) => Some(self.cond(src, g)),
                 None => None,
             }
             const want = if ty is Some(t) { Some(t) } else { hint }

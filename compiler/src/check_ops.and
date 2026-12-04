@@ -18,8 +18,7 @@ impl Globals {
             return self.int_literal(d.as_str(), clone_suffix(s), true, span)
         }
         if op is .Deref {
-            self.unported("`*`")
-            return self.error_expr(span)
+            return self.deref_expr(src, operand, span)
         }
         const v = self.expr(src, operand)
         const vt = self.ty_of(v)
@@ -39,10 +38,6 @@ impl Globals {
     }
 
     pub fn binary_expr(mut self, src: Sources, op: BinOp, op_span: Span, lhs: Id[AstExpr], rhs: Id[AstExpr], span: Span) -> Id[Expr] {
-        if op is .And && self.is_chain(src, lhs) {
-            self.unported("`is` chains")
-            return self.error_expr(span)
-        }
         const l = self.expr(src, lhs)
         const lt = self.ty_of(l)
         if self.resolve(lt) is .Ref(_) {
@@ -65,7 +60,7 @@ impl Globals {
     }
 
     /// `x is P && ...`: a chain whose bindings scope over the rest.
-    fn is_chain(self, src: Sources, e: Id[AstExpr]) -> bool {
+    pub fn is_chain(self, src: Sources, e: Id[AstExpr]) -> bool {
         const x = cexpr(src, self.body.file, e)
         match x.kind {
             .Is(_, _) => true,
@@ -129,10 +124,6 @@ impl Globals {
 
     /// A condition: `bool` (E0440). `is` tests in conditions are not ported.
     pub fn condition(mut self, src: Sources, c: Id[AstExpr]) -> Id[Expr] {
-        if self.is_chain(src, c) {
-            self.unported("`is` in conditions")
-            return self.error_expr(cexpr(src, self.body.file, c).span)
-        }
         const v = self.expr(src, c)
         const t = self.ty_of(v)
         const r = self.resolve(t)
@@ -145,7 +136,7 @@ impl Globals {
 
     pub fn if_expr(mut self, src: Sources, cond: Id[AstExpr], then: AstBlock, else_: Id[AstExpr]?, hint: Ty?, span: Span) -> Id[Expr] {
         self.push_scope()
-        const c = self.condition(src, cond)
+        const c = self.cond(src, cond)
         const then_b = self.block_hint(src, then, hint)
         self.pop_scope()
         const then_ty = self.block_ty(then_b)
@@ -240,7 +231,14 @@ impl Globals {
     // ----------------------------------------------------------------- calls
 
     pub fn call(mut self, src: Sources, callee: Id[AstExpr], args: [Arg], span: Span) -> Id[Expr] {
+        if self.std_generic_call(src, callee, args, span) is Some(e) {
+            return e
+        }
         const c = cexpr(src, self.body.file, callee)
+        if c.kind is .Name(id) && self.lookup_local(id.name.as_str()) is Some(_) {
+            const v = self.expr(src, callee)
+            return self.call_value(src, v, args, span)
+        }
         const name = match c.kind {
             .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),
             .Field(base, m) => {

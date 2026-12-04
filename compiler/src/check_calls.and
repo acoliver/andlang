@@ -48,6 +48,9 @@ impl Globals {
         if m == "mem" && (f == "replace" || f == "swap" || f == "forget") {
             return Some(self.mem_call(src, f, args, span))
         }
+        if self.ptr_path_call(src, m, f, args, span) is Some(e) {
+            return Some(e)
+        }
         if m == "mem" || m == "ptr" {
             self.unported("this `std.{m}` function")
             return Some(self.error_expr(span))

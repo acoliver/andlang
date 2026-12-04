@@ -52,7 +52,10 @@ impl Globals {
             self.unported("`@unchecked`")
         }
         const body = match f.body {
-            Some(b) if self.body.unported is None => Some(self.fn_body(src, b, ret, f.name.name.as_str())),
+            Some(b) if self.body.unported is None => {
+                self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
+                Some(self.fn_body(src, b, ret, f.name.name.as_str()))
+            },
             _ => None,
         }
         self.pop_env(mark)
@@ -148,6 +151,10 @@ impl Globals {
         if y.kind is .GenericCall(_, _, _) {
             self.finish_generic_call(src, e)
         }
+        ref z = self.body.exprs.get(e)
+        if z.kind is .Match(_, _, _) || z.kind is .Is(_, _, _) {
+            self.finish_pats(src, e)
+        }
         self.zonk_literal(e)
     }
 
@@ -200,7 +207,7 @@ fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) 
         },
         .Return(Some(v)) | .Break(_, Some(v)) => kids.push(v),
         .Loop(_, _) | .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) | .While(_, _, _) => loop_children(k, mut kids, mut blocks),
-        .Unary(_, x) | .Field(x, _) | .Repeat(x, _) | .Deref(x) => kids.push(x),
+        .Unary(_, x) | .Field(x, _) | .Repeat(x, _) | .Deref(x) | .PtrCast(x) | .Is(x, _, _) => kids.push(x),
         .AddrOf(p, _) => place_kids(p, mut kids),
         .Slice(b, lo, hi, _) => {
             kids.push(b)
@@ -222,6 +229,10 @@ fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) 
             kids.push(r)
         },
         .Call(_, args) | .Intrinsic(_, args) | .GenericCall(_, _, args) => arg_kids(args[..], mut kids),
+        .CallValue(c, args) => {
+            kids.push(c)
+            arg_kids(args[..], mut kids)
+        },
         .Print(_, parts) | .Format(parts) | .Panic(parts) => {
             for p in parts {
                 match p {

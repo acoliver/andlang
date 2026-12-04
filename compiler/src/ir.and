@@ -185,6 +185,8 @@ pub enum ExprKind {
     Slice(Id[Expr], Id[Expr]?, Id[Expr]?, bool),
     Field(Id[Expr], u32),
     Deref(Id[Expr]),
+    PtrCast(Id[Expr]),
+    CallValue(Id[Expr], List[CallArg]),
     AddrOf(Place, bool),
     Index(Id[Expr], Id[Expr]),
     Struct(u32, List[(u32, Id[Expr])]),

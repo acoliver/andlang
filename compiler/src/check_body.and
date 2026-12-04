@@ -198,7 +198,8 @@ impl Globals {
             .Match(s, arms) => self.match_expr(src, s, arms[..], hint, e.span),
             .Tuple(elems) => self.tuple_lit(src, elems[..], hint, e.span),
             .Repeat(v, c) => self.repeat_lit(src, v, c, hint, e.span),
-            .InferredVariant(_) | .Closure(_, _, _) | .Unsafe(_) | .Unchecked(_) => {
+            .Unsafe(b) => self.unsafe_block(src, b, hint, e.span),
+            .InferredVariant(_) | .Closure(_, _, _) | .Unchecked(_) => {
                 self.unported("expression form {expr_form(e.kind)} with an expected type")
                 self.error_expr(e.span)
             },
@@ -226,7 +227,9 @@ impl Globals {
             .Paren(y) => self.expr(src, y),
             .Name(id) => self.name_expr(id, span),
             .Unary(op, y) => self.unary_expr(src, op, y, span),
+            .Binary(.And, _, l, _) if self.is_chain(src, l) => self.is_chain_expr(src, x),
             .Binary(op, op_span, l, r) => self.binary_expr(src, op, op_span, l, r, span),
+            .Is(y, p) => self.is_expr(src, y, p, false, span),
             .If(c, then, else_) => self.if_expr(src, c, then, else_, None, span),
             .Block(b) => {
                 const block = self.block(src, b)
@@ -238,6 +241,7 @@ impl Globals {
             .Index(b, i) => self.index_expr(src, b, i, span),
             .Match(s, arms) => self.match_expr(src, s, arms[..], None, span),
             .Tuple(elems) => self.tuple_lit(src, elems[..], None, span),
+            .Unsafe(b) => self.unsafe_block(src, b, None, span),
             .For(label, pat, mode, iter, body) => self.for_loop(src, clone_label(label), pat, mode, iter, body, span),
             .Repeat(v, c) => self.repeat_lit(src, v, c, None, span),
             .TupleField(b, i, _) => self.tuple_field_expr(src, b, i, span),

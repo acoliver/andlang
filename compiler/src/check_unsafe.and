@@ -1,0 +1,282 @@
+// Raw pointers, `unsafe` and calls of function values
+// (stage0/src/check/unsafe_.rs `require_unsafe`, `deref_expr`,
+// `deref_place_of`, `ptr_sig`, `std_generic_call`, `std_unsafe_path`;
+// closure.rs `call_value`). Ported: `unsafe` functions and blocks,
+// `*p`, `p.add(n)`, `p.offset(n)`, `p.is_null()`, `std.ptr.null[T]()`,
+// `std.mem.alloc[T](n)`, `std.ptr.read`, `write`, `copy_overlapping`,
+// `copy_nonoverlapping`, `std.mem.free` and `realloc`.
+
+import self.ast.{Expr as AstExpr, Block as AstBlock, Arg, Span, ParamMode}
+import self.types.{Ty, IntTy, int_from_name}
+import self.ir.{Expr, ExprKind, CallArg, Place, Proj}
+import self.globals.{Globals, Sources}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// An operation only allowed in `unsafe` code; E0901 outside it is not
+    /// ported.
+    pub fn require_unsafe(mut self, what: str) {
+        if self.body.unsafe_depth == 0 {
+            self.unported("E0901 for {what}")
+        }
+    }
+
+    pub fn unsafe_block(mut self, src: Sources, b: AstBlock, hint: Ty?, span: Span) -> Id[Expr] {
+        self.body.unsafe_depth += 1
+        const block = self.block_hint(src, b, hint)
+        self.body.unsafe_depth -= 1
+        const ty = self.block_ty(block)
+        self.add_expr(ExprKind.Block(block), ty, span)
+    }
+
+    /// The pointee and mutability of a raw pointer type.
+    pub fn ptr_parts(self, t: Ty) -> (Ty, bool)? {
+        match self.resolve(t) {
+            .Ptr(r) => Some(self.tables.refs[r as usize]),
+            _ => None,
+        }
+    }
+
+    /// `*operand` as a value.
+    pub fn deref_expr(mut self, src: Sources, operand: Id[AstExpr], span: Span) -> Id[Expr] {
+        if self.is_place_expr(src, operand) {
+            var place = self.deref_place_of(src, operand)
+            return match take place {
+                Some((p, _)) => if self.place_expr(p, span) is Some(e) { e } else { self.error_expr(span) },
+                None => self.error_expr(span),
+            }
+        }
+        const v = self.expr(src, operand)
+        match self.ptr_parts(self.ty_of(v)) {
+            Some((inner, _)) => {
+                self.require_unsafe("dereferencing a raw pointer")
+                self.add_expr(ExprKind.Deref(v), inner, span)
+            },
+            None => {
+                self.unported("`*` of a value that is not a raw pointer")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    /// `*operand` as a place.
+    pub fn deref_place_of(mut self, src: Sources, operand: Id[AstExpr]) -> (Place, Ty)? {
+        var (p, t) = self.assign_place(src, operand)?
+        match self.ptr_parts(t) {
+            Some((inner, _)) => {
+                self.require_unsafe("dereferencing a raw pointer")
+                p.path.push(Proj.Deref)
+                Some((p, inner))
+            },
+            None => {
+                self.unported("`*` of a place that is not a raw pointer")
+                None
+            },
+        }
+    }
+
+    /// A call of a local of a function type.
+    pub fn call_value(mut self, src: Sources, callee: Id[Expr], args: [Arg], span: Span) -> Id[Expr] {
+        const fid = match self.resolve(self.ty_of(callee)) {
+            .Fn(f) => f,
+            _ => {
+                self.unported("E0401 for calling a value that is not a function")
+                return self.error_expr(span)
+            },
+        }
+        const n = self.tables.fn_types[fid as usize].params.len()
+        if args.len() != n {
+            self.unported("E0402 for a function value")
+            return self.error_expr(span)
+        }
+        var out = List[CallArg].new()
+        for k in 0..n {
+            if args[k].label is Some(_) {
+                self.unported("E0430 for a function value")
+                return self.error_expr(span)
+            }
+            const p = self.tables.fn_types[fid as usize].params[k]
+            match self.call_arg(src, args[k], p.mode, p.ty, false) {
+                Some(a) => out.push(a),
+                None => return self.error_expr(span),
+            }
+        }
+        if !self.mut_args_exclusive(out[..]) {
+            return self.error_expr(span)
+        }
+        const ret = self.tables.fn_types[fid as usize].ret
+        self.add_expr(ExprKind.CallValue(callee, out), ret, span)
+    }
+
+    /// `std.ptr.null[T]()` and `std.mem.alloc[T](n)`; None if the callee is
+    /// not one of the library's generic paths.
+    pub fn std_generic_call(mut self, src: Sources, callee: Id[AstExpr], args: [Arg], span: Span) -> Id[Expr]? {
+        const c = cexpr(src, self.body.file, callee)
+        const (base, targ, ntargs) = match c.kind {
+            .Instantiate(b, ts) => (b, if ts.is_empty() { callee } else { ts[0] }, ts.len()),
+            .Index(b, i) => (b, i, 1),
+            _ => return None,
+        }
+        const path = self.unbound_path(src, base)?
+        if path.len() != 3 || path[0].as_str() != "std" {
+            return None
+        }
+        const (m, f) = (path[1].as_str(), path[2].as_str())
+        if m == "mem" && (f == "size_of" || f == "align_of") {
+            self.unported("`std.mem.{f}`")
+            return Some(self.error_expr(span))
+        }
+        if !(m == "ptr" && f == "null") && !(m == "mem" && f == "alloc") {
+            return None
+        }
+        const want = if f == "alloc" { 1 } else { 0 }
+        if ntargs != 1 || args.len() != want {
+            self.unported("E0402 for `std.{m}.{f}`")
+            return Some(self.error_expr(span))
+        }
+        const t = match self.simple_type_arg(src, targ) {
+            Some(t) => t,
+            None => return Some(self.error_expr(span)),
+        }
+        const ptr = self.tables.pointer(t, true)
+        if f == "null" {
+            return Some(self.add_expr(ExprKind.Intrinsic("PtrNull", List.new()), ptr, span))
+        }
+        self.require_unsafe("calling `std.mem.alloc`")
+        const usize = Ty.Int(IntTy.Usize)
+        const v = self.expr_hint(src, args[0].value, Some(usize))
+        const n = self.coerce_expr(src, v, usize, cexpr(src, self.body.file, args[0].value).span)
+        var out = List[CallArg].new()
+        out.push(CallArg.Borrow(n))
+        Some(self.add_expr(ExprKind.Intrinsic("MemAlloc", out), ptr, span))
+    }
+
+    /// A type argument written as an expression: a type parameter or a
+    /// primitive name (other forms are not ported).
+    fn simple_type_arg(mut self, src: Sources, e: Id[AstExpr]) -> Ty? {
+        const x = cexpr(src, self.body.file, e)
+        const name = match x.kind {
+            .Name(n) => n.name.clone(),
+            _ => {
+                self.unported("this type argument")
+                return None
+            },
+        }
+        if self.env_lookup(name.as_str()) is Some(t) {
+            return Some(t)
+        }
+        if int_from_name(name.as_str()) is Some(it) {
+            return Some(Ty.Int(it))
+        }
+        match name.as_str() {
+            "bool" => Some(Ty.Bool),
+            "char" => Some(Ty.Char),
+            _ => {
+                self.unported("this type argument")
+                None
+            },
+        }
+    }
+}
+
+/// How a `std.ptr`/`std.mem` function takes an argument.
+enum PArg {
+    Ptr,
+    Usize,
+    Take,
+}
+
+/// The intrinsic and parameters of an unsafe `std.ptr`/`std.mem` function.
+struct PtrFn {
+    name: ref(static) str
+    params: List[PArg]
+}
+
+fn ptr_fn_sig(m: str, f: str) -> PtrFn? {
+    var ps = List[PArg].new()
+    const name = match (m, f) {
+        ("ptr", "read") => "PtrRead",
+        ("ptr", "write") => "PtrWrite",
+        ("ptr", "copy_overlapping") => "PtrCopy",
+        ("ptr", "copy_nonoverlapping") => "PtrCopyNonoverlapping",
+        ("mem", "realloc") => "MemRealloc",
+        ("mem", "free") => "MemFree",
+        _ => return None,
+    }
+    ps.push(PArg.Ptr)
+    if f == "write" {
+        ps.push(PArg.Take)
+    } else if f == "realloc" {
+        ps.push(PArg.Usize)
+    } else if f.starts_with("copy") {
+        ps.push(PArg.Ptr)
+        ps.push(PArg.Usize)
+    }
+    Some(PtrFn { name, params: ps })
+}
+
+impl Globals {
+    /// The unsafe `std.ptr` and `std.mem` functions; None for other paths.
+    pub fn ptr_path_call(mut self, src: Sources, m: str, f: str, args: [Arg], span: Span) -> Id[Expr]? {
+        const sig = ptr_fn_sig(m, f)?
+        const name = sig.name
+        ref ps = sig.params
+        self.require_unsafe("calling `std.{m}.{f}`")
+        if args.len() != ps.len() {
+            self.unported("E0402 for `std.{m}.{f}`")
+            return Some(self.error_expr(span))
+        }
+        var out = List[CallArg].new()
+        var tys = List[Ty].new()
+        for k in 0..ps.len() {
+            if args[k].mode is .Mut {
+                self.unported("E0504 for `std.{m}.{f}`")
+                return Some(self.error_expr(span))
+            }
+            const hint = match ps[k] {
+                .Usize => Some(Ty.Int(IntTy.Usize)),
+                .Take => if self.ptr_parts(tys[0]) is Some((t, _)) { Some(t) } else { None },
+                .Ptr => None,
+            }
+            const v = self.expr_hint(src, args[k].value, hint)
+            if ps[k] is .Ptr && self.ptr_parts(self.ty_of(v)) is None {
+                self.unported("E0401 for a raw pointer argument")
+                return Some(self.error_expr(span))
+            }
+            const before = self.problems.len()
+            const cv = if hint is Some(h) { self.coerce_expr(src, v, h, cexpr(src, self.body.file, args[k].value).span) } else { v }
+            if self.problems.len() != before {
+                return Some(self.error_expr(span))
+            }
+            tys.push(self.ty_of(cv))
+            out.push(if ps[k] is .Take { CallArg.Take(cv) } else { CallArg.Borrow(cv) })
+        }
+        const ret = match self.ptr_ret(f, tys[..]) {
+            Some(t) => t,
+            None => return Some(self.error_expr(span)),
+        }
+        Some(self.add_expr(ExprKind.Intrinsic(name, out), ret, span))
+    }
+
+    /// The result type of a `std.ptr`/`std.mem` function given its
+    /// arguments' types; the E0401 cases are not ported.
+    fn ptr_ret(mut self, f: str, tys: [Ty]) -> Ty? {
+        const (a, am) = self.ptr_parts(tys[0])?
+        if f == "read" {
+            return Some(a)
+        }
+        if f.starts_with("copy") {
+            const (b, bm) = self.ptr_parts(tys[1])?
+            if !bm || !self.unify(a, b) {
+                self.unported("E0401 for a pointer copy")
+                return None
+            }
+            return Some(Ty.Unit)
+        }
+        if !am {
+            self.unported("E0401 for a `*T` where `*mut T` is needed")
+            return None
+        }
+        if f == "realloc" { Some(self.tables.pointer(a, true)) } else { Some(Ty.Unit) }
+    }
+}

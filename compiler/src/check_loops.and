@@ -27,7 +27,7 @@ impl Globals {
     /// `while cond { ... }` ([expr.loop]).
     pub fn while_expr(mut self, src: Sources, label: Ident?, cond: Id[AstExpr], body: AstBlock, span: Span) -> Id[Expr] {
         self.push_scope()
-        const c = self.condition(src, cond)
+        const c = self.cond(src, cond)
         const id = self.enter_loop(label, false)
         const b = self.loop_body(src, body)
         const _ = self.body.loops.pop()

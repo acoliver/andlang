@@ -1,0 +1,221 @@
+// `is` and conditions (stage0/src/check/matching.rs `is_expr`; expr.rs
+// `cond`; pat.rs `pop_cond_scope`), and the final types of patterns
+// (finish.rs `zonk_pat`).
+
+import self.ast.{Expr as AstExpr, Pat as AstPat, Span, BinOp}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind}
+import self.globals.{Globals, Sources}
+import self.check_match.{Bind}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// A condition: `is` tests bind names for the rest of the condition and
+    /// the guarded block (stage0's `cond`).
+    pub fn cond(mut self, src: Sources, c: Id[AstExpr]) -> Id[Expr] {
+        const x = cexpr(src, self.body.file, c)
+        match x.kind {
+            .Paren(y) => self.cond(src, y),
+            .Is(e, p) => self.is_expr(src, e, p, true, x.span),
+            .Binary(.And, op_span, l, r) => {
+                const lv = self.cond(src, l)
+                const rv = self.cond(src, r)
+                const ty = self.binary_types(src, BinOp.And, self.ty_of(lv), self.ty_of(rv), op_span)
+                self.add_expr(ExprKind.Binary(BinOp.And, lv, rv), ty, x.span)
+            },
+            _ => self.condition(src, c),
+        }
+    }
+
+    /// `x is P && uses(p)` outside a condition: the bindings are in scope
+    /// in the rest of the chain only.
+    pub fn is_chain_expr(mut self, src: Sources, c: Id[AstExpr]) -> Id[Expr] {
+        self.push_scope()
+        const v = self.cond(src, c)
+        self.pop_cond_scope()
+        v
+    }
+
+    /// `expr is pattern`.
+    pub fn is_expr(mut self, src: Sources, e: Id[AstExpr], p: Id[AstPat], in_cond: bool, span: Span) -> Id[Expr] {
+        const v = self.expr(src, e)
+        if self.resolve(self.ty_of(v)) is .Ref(_) {
+            self.unported("`is` on a borrow")
+            return self.error_expr(span)
+        }
+        if !in_cond {
+            self.push_scope()
+        }
+        var b = List[Bind].new()
+        var pat = self.pat(src, p, self.ty_of(v), LocalKind.Const, mut b, [][..], false)
+        if !in_cond {
+            self.pop_cond_scope()
+        }
+        match take pat {
+            Some(pt) => self.add_expr(ExprKind.Is(v, pt, false), Ty.Bool, span),
+            None => self.error_expr(span),
+        }
+    }
+
+    /// Leaves a scope whose pattern bindings are remembered by name.
+    pub fn pop_cond_scope(mut self) {
+        var scope = self.body.scopes.pop().unwrap()
+        for id in scope {
+            if self.body.locals[id as usize].pattern {
+                const n = self.body.locals[id as usize].name.clone()
+                self.body.cond_names.push(n)
+            }
+        }
+    }
+
+    /// After a `match` or `is` and its children: the patterns' types are
+    /// final (the enums of `Option` and `Result` patterns become the final
+    /// instances).
+    pub fn finish_pats(mut self, src: Sources, e: Id[Expr]) {
+        var scrut: Id[Expr]? = None
+        var pats = List[Pat].new()
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Match(s, arms, _) => {
+                scrut = Some(s)
+                for a in arms {
+                    pats.push(clone_pat(a.pat))
+                }
+            },
+            .Is(s, p, _) => {
+                scrut = Some(s)
+                pats.push(clone_pat(p))
+            },
+            _ => {},
+        }
+        const s = match scrut {
+            Some(s) => s,
+            None => return,
+        }
+        const st = self.ty_of(s)
+        var out = List[Pat].new()
+        for p in pats {
+            out.push(self.zonk_pat(src, clone_pat(p), st))
+        }
+        self.set_pats(e, take out)
+    }
+
+    fn set_pats(mut self, e: Id[Expr], take pats: List[Pat]) {
+        var kind = ExprKind.Unit
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Match(s, arms, moves) => {
+                var out = List[Arm].new()
+                for k in 0..arms.len() {
+                    out.push(Arm { pat: clone_pat(pats[k]), guard: arms[k].guard, body: arms[k].body })
+                }
+                kind = ExprKind.Match(s, out, moves)
+            },
+            .Is(s, _, moves) => {
+                kind = ExprKind.Is(s, clone_pat(pats[0]), moves)
+            },
+            _ => return,
+        }
+        self.body.exprs.get_mut(e).kind = kind
+    }
+
+    /// Pattern `p` against a value of type `t`, with final types.
+    fn zonk_pat(mut self, src: Sources, take p: Pat, t0: Ty) -> Pat {
+        const t = self.final_ty(src, t0)
+        var q = p
+        match take q {
+            .Variant(eid, v, fs) => {
+                const n = if t is .Enum(x) { x } else { eid }
+                var out = List[(u32, Pat)].new()
+                for k in 0..fs.len() {
+                    const i = fs[k].0
+                    const ft = self.enums[n as usize].variants[v as usize].fields[i as usize].ty
+                    out.push((i, self.zonk_pat(src, clone_pat(fs[k].1), ft)))
+                }
+                Pat.Variant(n, v, out)
+            },
+            .Struct(sid, fs) => {
+                var out = List[(u32, Pat)].new()
+                for k in 0..fs.len() {
+                    const i = fs[k].0
+                    const ft = self.structs[sid as usize].fields[i as usize].ty
+                    out.push((i, self.zonk_pat(src, clone_pat(fs[k].1), ft)))
+                }
+                Pat.Struct(sid, out)
+            },
+            .Tuple(ps) => self.zonk_tuple_pat(src, ps[..], t),
+            .Bind(id, Some(sub)) => {
+                self.zonk_sub_pat(src, sub, t)
+                Pat.Bind(id, Some(sub))
+            },
+            .Deref(sub) => {
+                if t is .Ref(r) {
+                    const inner = self.tables.refs[r as usize].0
+                    self.zonk_sub_pat(src, sub, inner)
+                }
+                Pat.Deref(sub)
+            },
+            .Or(ps) => {
+                var out = List[Pat].new()
+                for q in ps {
+                    out.push(self.zonk_pat(src, clone_pat(q), t))
+                }
+                Pat.Or(out)
+            },
+            other => other,
+        }
+    }
+
+    fn zonk_tuple_pat(mut self, src: Sources, ps: [Pat], t: Ty) -> Pat {
+        var out = List[Pat].new()
+        for k in 0..ps.len() {
+            if t is .Tuple(id) && k < self.tables.tuples[id as usize].len() {
+                const et = self.tables.tuples[id as usize][k]
+                out.push(self.zonk_pat(src, clone_pat(ps[k]), et))
+            } else {
+                out.push(clone_pat(ps[k]))
+            }
+        }
+        Pat.Tuple(out)
+    }
+
+    /// A pattern stored in the arena (under a binding or a `Deref`).
+    fn zonk_sub_pat(mut self, src: Sources, sub: Id[Pat], t: Ty) {
+        const q = clone_pat(self.body.pats.get(sub))
+        const z = self.zonk_pat(src, q, t)
+        self.body.pats.get_mut(sub) = z
+    }
+}
+
+/// A copy of a pattern (sub-patterns in the arena are shared).
+pub fn clone_pat(p: Pat) -> Pat {
+    match p {
+        .Wild => Pat.Wild,
+        .Bind(id, sub) => Pat.Bind(id, sub),
+        .Int(w) => Pat.Int(w),
+        .Range(a, b) => Pat.Range(a, b),
+        .Bool(b) => Pat.Bool(b),
+        .Str(s) => Pat.Str(s.clone()),
+        .Tuple(ps) => Pat.Tuple(clone_pats(ps[..])),
+        .Struct(sid, fs) => Pat.Struct(sid, clone_fields(fs[..])),
+        .Variant(eid, v, fs) => Pat.Variant(eid, v, clone_fields(fs[..])),
+        .Or(ps) => Pat.Or(clone_pats(ps[..])),
+        .Deref(sub) => Pat.Deref(sub),
+    }
+}
+
+fn clone_pats(ps: [Pat]) -> List[Pat] {
+    var out = List[Pat].new()
+    for p in ps {
+        out.push(clone_pat(p))
+    }
+    out
+}
+
+fn clone_fields(fs: [(u32, Pat)]) -> List[(u32, Pat)] {
+    var out = List[(u32, Pat)].new()
+    for k in 0..fs.len() {
+        out.push((fs[k].0, clone_pat(fs[k].1)))
+    }
+    out
+}

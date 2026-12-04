@@ -326,6 +326,13 @@ impl Globals {
                 d.line("call {callee} {at}".as_str())
                 self.dump_args(src, f, args[..], mut d)
             },
+            .CallValue(c, args) => {
+                d.line("callvalue {at}".as_str())
+                d.depth += 1
+                self.dump_expr(src, f, c, mut d)
+                d.depth -= 1
+                self.dump_args(src, f, args[..], mut d)
+            },
             .GenericCall(callee, k, args) => {
                 d.line("gcall {callee} [{self.dump_tys(src, f.call_tys[k as usize][..])}] {at}".as_str())
                 self.dump_args(src, f, args[..], mut d)
@@ -428,6 +435,7 @@ impl Globals {
             .Field(x, i) => self.labeled(src, f, "field {i} {at}".as_str(), x, mut d),
             .Unary(op, x) => self.labeled(src, f, "unary {unop_name(op)} {at}".as_str(), x, mut d),
             .Deref(x) => self.dump_exprs(src, f, "deref {at}".as_str(), [x][..], mut d),
+            .PtrCast(x) => self.dump_exprs(src, f, "ptrcast {at}".as_str(), [x][..], mut d),
             .AddrOf(p, m) => {
                 const mm = if m { " mut" } else { "" }
                 d.line("addrof{mm} {at}".as_str())

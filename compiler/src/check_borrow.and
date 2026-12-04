@@ -120,9 +120,12 @@ impl Globals {
         if at is .String && et is .Str {
             return self.as_str(e)
         }
-        if at is .Ptr(_) && et is .Ptr(_) {
-            self.unported("pointer conversions")
-            return e
+        // A `*mut T` where a `*T` is expected (stage0's `coerce_pointer`).
+        if at is .Ptr(ra) && et is .Ptr(rb) && self.tables.refs[ra as usize].1 && !self.tables.refs[rb as usize].1 {
+            if self.unify(self.tables.refs[ra as usize].0, self.tables.refs[rb as usize].0) {
+                const sp = self.body.exprs.get(e).span
+                return self.add_expr(ExprKind.PtrCast(e), t, sp)
+            }
         }
         ref x = self.body.exprs.get(e)
         if x.kind is .Deref(_) && et is .Ref(_) {
