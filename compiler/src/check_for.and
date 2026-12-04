@@ -178,8 +178,7 @@ impl Globals {
 
     fn iter_source(mut self, src: Sources, e: Id[AstExpr], mode: ParamMode) -> ForSource? {
         if mode is .Take {
-            self.unported("`for ... in take`")
-            return None
+            return self.take_source(src, e)
         }
         match self.string_source(src, e, mode) {
             .Pieces(s) => return Some(.Builtin(s)),
@@ -272,5 +271,30 @@ impl Globals {
             },
         }
         StrSource.Pieces(Source { src: it, elem, is_ref: false, held: None })
+    }
+}
+
+impl Globals {
+    /// `for x in take coll`: the collection is moved into the loop, by an
+    /// explicit `take` for a `var` (which stays usable after a new
+    /// assignment), simply moved otherwise (stage0's `take_source`).
+    /// E0200 for an array, slice or string is not ported.
+    fn take_source(mut self, src: Sources, e: Id[AstExpr]) -> ForSource? {
+        ref x = cexpr(src, self.body.file, e)
+        var is_var = false
+        if x.kind is .Name(id) && self.lookup_local(id.name.as_str()) is Some(l) {
+            is_var = self.body.locals[l as usize].kind is .Var
+        }
+        const span = x.span
+        const v = if is_var { self.take_expr(src, e, span) } else { self.expr(src, e) }
+        const rt = self.resolve(self.ty_of(v))
+        if rt is .Error {
+            return None
+        }
+        if rt is .Array(_) || rt is .Slice(_) || rt is .Str || rt is .String {
+            self.unported("E0200 for `for ... in take` over an array, slice or string")
+            return None
+        }
+        Some(ForSource.Proto(Recv.Value(v)))
     }
 }
