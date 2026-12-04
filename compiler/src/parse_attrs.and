@@ -1,0 +1,389 @@
+// Attributes ([attr]), `@cfg` predicates ([ct.cfg]) and contract clauses
+// ([contract.syntax]) before items, as in
+// stage0/src/parser/{attrs,cfg,contracts}.rs.
+
+import self.ast.{
+    Block, CfgPred, Contract, ContractKind, Expr, FnDecl, Ident, InlineHint, ParamMode, SelfParam,
+    Span, Stmt, TestKind, TypeExpr, Visibility, join,
+}
+import self.parser.{Parser}
+import self.token.{Kw, TokenKind}
+
+/// The attributes before an item, with their spans.
+pub struct Attrs {
+    pub derives: List[Ident]
+    pub derive_span: Span?
+    pub lang: Ident?
+    pub link: Ident?
+    pub export: Ident?
+    pub repr_c: Span?
+    pub safety_doc_only: Ident?
+    pub cfg: List[CfgPred]
+    pub unchecked: Span?
+    pub test: TestKind?
+    pub test_span: Span?
+    pub inline: InlineHint?
+    pub inline_span: Span?
+    pub cold: Span?
+}
+
+pub fn no_attrs() -> Attrs {
+    Attrs {
+        derives: List.new(), derive_span: None, lang: None, link: None, export: None, repr_c: None,
+        safety_doc_only: None, cfg: List.new(), unchecked: None, test: None, test_span: None,
+        inline: None, inline_span: None, cold: None,
+    }
+}
+
+/// A function declaration with every flag off.
+pub fn plain_fn(take name: Ident, sig_span: Span) -> FnDecl {
+    FnDecl {
+        vis: Visibility.Private, name, generics: List.new(), unsafe_: false, pure_: false,
+        unchecked: false, test: None, inline: None, safety_doc_only: None, extern_c: false,
+        link: None, c_abi: false, export: None, safe: false, params: List.new(), ret: None,
+        self_param: None, body: None, sig_span, outer_bounds: List.new(), contracts: List.new(),
+    }
+}
+
+/// The text of a plain one-part string literal token, if it is one.
+pub fn plain_text(k: TokenKind) -> String? {
+    match k {
+        .Str(kind, parts) if kind is .Plain && parts.len() == 1 => match parts[0] {
+            .Text(t) => Some(t.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl Parser {
+    // --------------------------------------------------------- attributes
+
+    /// The attributes before an item ([attr]).
+    pkg fn attributes(mut self) -> Attrs? {
+        var attrs = no_attrs()
+        while self.at_punct("@") {
+            const at = self.bump()
+            const name = self.ident("an attribute name")?
+            const whole = join(at, name.span)
+            match name.name.as_str() {
+                "derive" => {
+                    const close = self.derive_list(mut attrs.derives)?
+                    if attrs.derive_span.is_none() {
+                        attrs.derive_span = Some(join(at, close))
+                    }
+                },
+                "lang" => { attrs.lang = Some(self.lang_name(at)?) },
+                "repr" => { attrs.repr_c = Some(self.repr(at)?) },
+                "cfg" => { attrs.cfg.push(self.cfg_attr()?) },
+                "unchecked" => { attrs.unchecked = Some(whole) },
+                "inline" => {
+                    var s = whole
+                    attrs.inline = Some(self.inline_attr(mut s)?)
+                    attrs.inline_span = Some(s)
+                },
+                "cold" => { attrs.cold = Some(whole) },
+                "test" => {
+                    var s = whole
+                    attrs.test = Some(self.test_attr(mut s)?)
+                    attrs.test_span = Some(s)
+                },
+                "safety_doc_only" => { attrs.safety_doc_only = Some(self.lang_name(at)?) },
+                "export" => {
+                    const n = self.lang_name(at)?
+                    attrs.export = Some(self.export_name(n)?)
+                },
+                "link" => {
+                    const n = self.lang_name(at)?
+                    attrs.link = Some(self.library_name(n)?)
+                },
+                _ => {
+                    self.error("E0200", whole, "unsupported attribute")
+                    return None
+                },
+            }
+        }
+        Some(attrs)
+    }
+
+    /// `(C)` after `@repr` ([abi.layout]); the span of the attribute.
+    fn repr(mut self, at: Span) -> Span? {
+        self.expect_punct("(")?
+        const kind = self.ident("a representation such as `C`")?
+        const close = self.tok_span()
+        self.expect_punct(")")?
+        const s = join(at, close)
+        const k = kind.name.as_str()
+        if k == "C" {
+            return Some(s)
+        }
+        if k == "transparent" || k == "packed" || k == "align" {
+            self.error("E0200", s, "unsupported representation")
+            return None
+        }
+        self.error("E0203", kind.span, "unknown representation")
+        None
+    }
+
+    /// The symbol in `@export("name")`: a C identifier ([ffi.extern]).
+    fn export_name(mut self, take name: Ident) -> Ident? {
+        var valid = !name.name.is_empty()
+        var first = true
+        for c in name.name.chars() {
+            const ok = c == '_' || c.is_ascii_alphabetic() || (!first && c.is_ascii_digit())
+            if !ok {
+                valid = false
+            }
+            first = false
+        }
+        if !valid {
+            self.error("E0203", name.span, "`@export` needs a C identifier")
+            return None
+        }
+        Some(name)
+    }
+
+    /// The library in `@link("name")`: not empty, not an option and
+    /// without whitespace ([ffi.extern]).
+    fn library_name(mut self, take name: Ident) -> Ident? {
+        var bad = name.name.is_empty() || name.name.starts_with("-")
+        for c in name.name.chars() {
+            if c.is_whitespace() {
+                bad = true
+            }
+        }
+        if bad {
+            self.error("E0203", name.span, "invalid library name")
+            return None
+        }
+        Some(name)
+    }
+
+    /// The optional `(should_panic)` after `@test` ([items.test]).
+    fn test_attr(mut self, mut s: Span) -> TestKind? {
+        if !self.eat_punct("(") {
+            return Some(TestKind.Pass)
+        }
+        const arg = self.ident("`should_panic`")?
+        if arg.name.as_str() != "should_panic" {
+            self.error("E0203", arg.span, "unknown test option")
+            return None
+        }
+        s = join(s, self.tok_span())
+        self.expect_punct(")")?
+        Some(TestKind.ShouldPanic)
+    }
+
+    /// `(A, B)` after `@derive`; the span of the closing parenthesis.
+    fn derive_list(mut self, mut names: List[Ident]) -> Span? {
+        self.expect_punct("(")?
+        while !self.at_punct(")") {
+            names.push(self.ident("a trait name")?)
+            if !self.eat_punct(",") && !self.at_punct(")") {
+                return self.unexpected("`,` or `)`")
+            }
+        }
+        Some(self.bump())
+    }
+
+    /// `("name")` after `@lang`.
+    fn lang_name(mut self, at: Span) -> Ident? {
+        self.expect_punct("(")?
+        const tk = self.tok()
+        if !(tk.kind is .Str(..)) {
+            return self.unexpected("a string literal")
+        }
+        const tk = self.tok()
+        const name = match plain_text(tk.kind) {
+            Some(t) => t,
+            None => return self.unexpected("a plain string literal"),
+        }
+        self.skip()
+        const close = self.tok_span()
+        self.expect_punct(")")?
+        Some(Ident { name, span: join(at, close) })
+    }
+
+    /// The optional `(never)` after `@inline`.
+    fn inline_attr(mut self, mut s: Span) -> InlineHint? {
+        if !self.eat_punct("(") {
+            return Some(InlineHint.Inline)
+        }
+        const arg = self.ident("`never`")?
+        if arg.name.as_str() != "never" {
+            self.error("E0203", arg.span, "unknown inline option")
+            return None
+        }
+        s = join(s, self.tok_span())
+        self.expect_punct(")")?
+        Some(InlineHint.Never)
+    }
+
+    /// A method after its attributes: stage0 supports `@unchecked`,
+    /// `@inline` and `@cold` there. In a trait impl, methods have the
+    /// trait's visibility.
+    pkg fn attributed_method(mut self, vis: Visibility, in_trait: bool) -> FnDecl? {
+        const at = self.tok_span()
+        const attrs = self.attributes()?
+        const others = attrs.derive_span.is_some() || attrs.lang.is_some() || attrs.link.is_some()
+            || attrs.export.is_some() || attrs.repr_c.is_some() || attrs.safety_doc_only.is_some()
+            || attrs.test.is_some() || !attrs.cfg.is_empty()
+        if others {
+            self.error("E0200", at, "only `@unchecked`, `@inline` and `@cold` are supported on methods")
+            return None
+        }
+        const declared = self.visibility()
+        const vis = if in_trait || declared is .Private { vis } else { declared }
+        if !self.at_kw(Kw.Fn) {
+            return self.unexpected("`fn` after the method's attributes")
+        }
+        var f = self.fn_decl()?
+        f.vis = vis
+        f.unchecked = attrs.unchecked.is_some()
+        f.inline = if attrs.cold.is_some() { Some(InlineHint.Cold) } else { attrs.inline }
+        Some(f)
+    }
+
+    // ---------------------------------------------------------------- cfg
+
+    /// `(predicate)` after `@cfg`.
+    fn cfg_attr(mut self) -> CfgPred? {
+        self.expect_punct("(")?
+        const pred = self.cfg_pred()?
+        self.expect_punct(")")?
+        Some(pred)
+    }
+
+    /// `test`, `debug_assertions`, `target_os = "..."`, `target_arch =
+    /// "..."`, `target_family = "..."`, or `all(...)`, `any(...)`, `not(...)`.
+    fn cfg_pred(mut self) -> CfgPred? {
+        const name = self.ident("a `@cfg` predicate")?
+        const n = name.name.as_str()
+        if n == "test" || n == "debug_assertions" {
+            return Some(CfgPred.Flag(name))
+        }
+        if n == "target_os" || n == "target_arch" || n == "target_family" {
+            self.expect_punct("=")?
+            const tk = self.tok()
+            const value = match tk.kind {
+                .Str(kind, parts) if kind is .Plain => {
+                    if parts.is_empty() {
+                        String.new()
+                    } else if parts.len() == 1 && parts[0] is .Text(t) {
+                        t.clone()
+                    } else {
+                        return self.unexpected("a plain string literal")
+                    }
+                },
+                _ => return self.unexpected("a string literal"),
+            }
+            self.skip()
+            return Some(CfgPred.Is(name, value))
+        }
+        if n == "all" || n == "any" || n == "not" {
+            self.expect_punct("(")?
+            var preds = List[CfgPred].new()
+            while !self.at_punct(")") {
+                preds.push(self.cfg_pred()?)
+                if !self.eat_punct(",") && !self.at_punct(")") {
+                    return self.unexpected("`,` or `)`")
+                }
+            }
+            self.skip() // )
+            if n == "all" {
+                return Some(CfgPred.All(preds))
+            }
+            if n == "any" {
+                return Some(CfgPred.Any(preds))
+            }
+            if preds.len() == 1 {
+                return Some(CfgPred.Not(preds))
+            }
+            self.error("E0203", name.span, "`not(...)` takes exactly one predicate")
+            return None
+        }
+        self.error("E0203", name.span, "unknown `@cfg` predicate")
+        None
+    }
+
+    // ---------------------------------------------------------- contracts
+
+    /// `requires`, `requires(safety)` and `ensures` clauses before a body
+    /// ([contract.syntax]). A `{{` after a clause starts the body.
+    pkg fn contracts(mut self) -> List[Contract]? {
+        var out = List[Contract].new()
+        loop {
+            const t = self.tok_span()
+            var kind = if self.at_word("requires") {
+                ContractKind.Requires
+            } else if self.at_word("ensures") {
+                ContractKind.Ensures
+            } else {
+                return Some(out)
+            }
+            self.skip()
+            // `requires (a || b)` is an ordinary clause.
+            if kind is .Requires && self.at_punct("(") && self.nth_word(1, "safety") && self.nth_punct(2, ")") {
+                self.skip()
+                self.skip()
+                self.skip()
+                kind = ContractKind.RequiresSafety
+            }
+            const expr = self.expr_no_struct()?
+            out.push(Contract { kind, span: join(t, self.ast.exprs[expr].span), expr })
+        }
+    }
+
+    /// `invariant` clauses after a struct, each the body of a hidden `pure`
+    /// method of the struct ([contract.syntax]).
+    pkg fn invariants(mut self) -> List[FnDecl]? {
+        var out = List[FnDecl].new()
+        while self.at_word("invariant") {
+            const kw = self.bump()
+            const expr = self.expr_no_struct()?
+            const e_span = self.ast.exprs[expr].span
+            const s = join(kw, e_span)
+            var stmts = List[Stmt].new()
+            stmts.push(Stmt.Expr(expr, false))
+            // Unnameable in source, and distinct in C.
+            const n = out.len()
+            var f = plain_fn(Ident { name: "(invariant{n})", span: s }, s)
+            f.pure_ = true
+            var bool_path = List[Ident].new()
+            bool_path.push(Ident { name: "bool".to_string(), span: s })
+            f.ret = Some(self.ast.types.add(TypeExpr.Path(bool_path, s)))
+            f.self_param = Some(SelfParam { mode: ParamMode.Borrow, span: s })
+            f.body = Some(Block { span: e_span, stmts })
+            out.push(f)
+            self.end_of_statement()?
+        }
+        Some(out)
+    }
+
+    /// `pure fn ...` ([contract.pure]).
+    pkg fn pure_fn(mut self) -> FnDecl? {
+        self.skip() // pure
+        // `pure unsafe fn` parses, to be rejected as E1101 by the checker.
+        const unsafe_ = self.at_kw(Kw.Unsafe)
+        if unsafe_ {
+            self.skip()
+        }
+        if !self.at_kw(Kw.Fn) {
+            return self.unexpected("`fn` after `pure`")
+        }
+        var f = self.fn_decl()?
+        f.pure_ = true
+        f.unsafe_ = unsafe_
+        Some(f)
+    }
+
+    /// An expression with the struct-literal restriction set: a `{{` after
+    /// it starts a body.
+    pkg fn expr_no_struct(mut self) -> Id[Expr]? {
+        const saved = self.no_struct
+        self.no_struct = true
+        const e = self.expr_no_assign()
+        self.no_struct = saved
+        e
+    }
+}

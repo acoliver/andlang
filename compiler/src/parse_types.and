@@ -1,0 +1,535 @@
+// Types ([gram.types]) and patterns ([gram.pat]), as in
+// stage0/src/parser/{types,pat}.rs.
+
+import self.ast.{
+    ArrayLen, Expr, ExprKind, FieldPat, FnTypeParam, Ident, Pat, ParamMode, Span, TypeExpr, UnOp,
+    join,
+}
+import self.parser.{Parser, parse_u64}
+import self.token.{Kw, StrPart, TokenKind}
+
+impl Parser {
+    // -------------------------------------------------------------- types
+
+    fn ty_span(self, t: Id[TypeExpr]) -> Span { self.ast.types[t].span() }
+
+    fn add_type(mut self, take t: TypeExpr) -> Id[TypeExpr] { self.ast.types.add(t) }
+
+    pkg fn type_expr(mut self) -> Id[TypeExpr]? {
+        const base = self.base_type()?
+        if self.at_punct("?") && !self.at_nl() {
+            const q = self.bump()
+            const s = join(self.ty_span(base), q)
+            return Some(self.add_type(TypeExpr.Optional(base, s)))
+        }
+        Some(base)
+    }
+
+    /// A type without a trailing `?` ([gram.types]).
+    fn base_type(mut self) -> Id[TypeExpr]? {
+        if self.at_ident() || self.at_kw(Kw.SelfType) {
+            return self.named_type()
+        }
+        if self.at_punct("(") && self.nth_punct(1, ")") {
+            const a = self.bump()
+            const b = self.bump()
+            return Some(self.add_type(TypeExpr.Unit(join(a, b))))
+        }
+        if self.at_punct("(") {
+            return self.tuple_type()
+        }
+        if self.at_punct("[") {
+            return self.bracket_type()
+        }
+        if self.at_punct("*") {
+            return self.ptr_type()
+        }
+        if self.at_kw(Kw.Fn) {
+            return self.fn_type(false)
+        }
+        const t1 = self.nth(1)
+        if self.at_kw(Kw.Extern) && t1.kind is .Str(..) {
+            self.skip()
+            self.abi()?
+            if !self.at_kw(Kw.Fn) {
+                return self.unexpected("`fn` after `extern \"C\"`")
+            }
+            return self.fn_type(true)
+        }
+        if self.at_kw(Kw.Ref) || (self.at_kw(Kw.Mut) && self.nth_kw(1, Kw.Ref)) {
+            return self.ref_type()
+        }
+        if self.at_kw(Kw.Dyn) {
+            return self.unsupported("trait objects are")
+        }
+        self.unexpected("a type")
+    }
+
+    /// `Name`, `Self`, `a.B`, with type arguments `Name[T, Item = U]`.
+    fn named_type(mut self) -> Id[TypeExpr]? {
+        var path = List[Ident].new()
+        if self.at_kw(Kw.SelfType) {
+            path.push(Ident { name: "Self".to_string(), span: self.bump() })
+        } else {
+            path.push(self.ident("a type")?)
+        }
+        while self.at_punct(".") && self.nth_ident(1) {
+            self.skip()
+            path.push(self.ident("a type name")?)
+        }
+        const s = join(path[0].span, path[path.len() - 1].span)
+        if self.at_punct("[") && !self.at_nl() {
+            return self.type_args(take path, s)
+        }
+        Some(self.add_type(TypeExpr.Path(path, s)))
+    }
+
+    /// `[T, Item = U]` after a type name.
+    fn type_args(mut self, take path: List[Ident], s: Span) -> Id[TypeExpr]? {
+        self.skip()
+        var args = List[Id[TypeExpr]].new()
+        while !self.at_punct("]") {
+            const tk = self.tok()
+            if tk.kind is .Int(..) {
+                // `Simd[f32, 8]`: const generics are full-profile ([gen.const]).
+                return self.unsupported("const generic arguments are")
+            }
+            if self.at_ident() && self.nth_punct(1, "=") {
+                const n = self.ident("an associated type name")?
+                self.skip() // =
+                const t = self.type_expr()?
+                const ns = join(n.span, self.ty_span(t))
+                args.push(self.add_type(TypeExpr.Assoc(n, t, ns)))
+            } else {
+                args.push(self.type_expr()?)
+            }
+            if !self.eat_punct(",") && !self.at_punct("]") {
+                return self.unexpected("`,` or `]`")
+            }
+        }
+        const close = self.bump()
+        if args.is_empty() {
+            self.error("E0203", join(s, close), "expected at least one type argument")
+            return None
+        }
+        Some(self.add_type(TypeExpr.Generic(path, args, join(s, close))))
+    }
+
+    /// `(T, U)`, or a parenthesized type `(T)`.
+    fn tuple_type(mut self) -> Id[TypeExpr]? {
+        const open = self.bump()
+        var elems = List[Id[TypeExpr]].new()
+        var comma = false
+        while !self.at_punct(")") {
+            elems.push(self.type_expr()?)
+            if self.eat_punct(",") {
+                comma = true
+            } else if !self.at_punct(")") {
+                return self.unexpected("`,` or `)`")
+            }
+        }
+        const close = self.bump()
+        if elems.len() == 1 && comma {
+            return self.one_tuple(join(open, close))
+        }
+        if elems.len() == 1 {
+            // `(T)` is a parenthesized type.
+            return Some(elems[0])
+        }
+        Some(self.add_type(TypeExpr.Tuple(elems, join(open, close))))
+    }
+
+    /// `[T]` or `[T; n]`.
+    fn bracket_type(mut self) -> Id[TypeExpr]? {
+        const open = self.bump()
+        const elem = self.type_expr()?
+        if self.eat_punct(";") {
+            const len = self.array_len()?
+            const close = self.expect_punct("]")?
+            return Some(self.add_type(TypeExpr.Array(elem, len, join(open, close))))
+        }
+        const close = self.expect_punct("]")?
+        Some(self.add_type(TypeExpr.Slice(elem, join(open, close))))
+    }
+
+    /// The length of an array type: a literal or a constant name.
+    fn array_len(mut self) -> ArrayLen? {
+        const s = self.tok_span()
+        const tk = self.tok()
+        if tk.kind is .Int(digits, _) {
+            match parse_u64(digits.as_str()) {
+                Some(n) => {
+                    self.skip()
+                    return Some(ArrayLen.Lit(n))
+                },
+                None => {
+                    self.error("E0105", s, "the array length does not fit in `usize`")
+                    return None
+                },
+            }
+        }
+        if self.at_ident() && self.nth_punct(1, "]") {
+            return Some(ArrayLen.Name(self.ident("a length")?))
+        }
+        self.unsupported("array lengths other than a literal or a constant name are")
+    }
+
+    /// `*T` or `*mut T`.
+    fn ptr_type(mut self) -> Id[TypeExpr]? {
+        const star = self.bump()
+        const mutable = self.at_kw(Kw.Mut)
+        if mutable {
+            self.skip()
+        }
+        const inner = self.base_type()?
+        const s = join(star, self.ty_span(inner))
+        Some(self.add_type(TypeExpr.Ptr(mutable, inner, s)))
+    }
+
+    /// `fn(T, mut U, take V) -> R`; `c_abi` after `extern "C"`.
+    fn fn_type(mut self, c_abi: bool) -> Id[TypeExpr]? {
+        const kw = self.bump()
+        self.expect_punct("(")?
+        var params = List[FnTypeParam].new()
+        while !self.at_punct(")") {
+            const mode = self.param_mode()
+            params.push(FnTypeParam { mode, ty: self.type_expr()? })
+            if !self.eat_punct(",") && !self.at_punct(")") {
+                return self.unexpected("`,` or `)`")
+            }
+        }
+        const close = self.bump()
+        const ret = if self.eat_punct("->") { Some(self.type_expr()?) } else { None }
+        const end = match ret {
+            Some(r) => self.ty_span(r),
+            None => close,
+        }
+        Some(self.add_type(TypeExpr.Fn(params, ret, c_abi, join(kw, end))))
+    }
+
+    /// `ref T`, `mut ref T` and `ref(static) T`; `ref T?` is `(ref T)?`.
+    fn ref_type(mut self) -> Id[TypeExpr]? {
+        const start = self.tok_span()
+        const mutable = self.at_kw(Kw.Mut)
+        if mutable {
+            self.skip()
+        }
+        self.skip() // ref
+        if self.at_punct("(") {
+            if !mutable && self.nth_kw(1, Kw.Static) && self.nth_punct(2, ")") {
+                self.skip()
+                self.skip()
+                self.skip()
+                const inner = self.type_expr()?
+                const s = join(start, self.ty_span(inner))
+                return Some(self.add_type(TypeExpr.StaticRef(inner, s)))
+            }
+            return self.unsupported("explicit origins are")
+        }
+        // `ref T?` is `(ref T)?` ([gram.types]).
+        const inner = self.base_type()?
+        const s = join(start, self.ty_span(inner))
+        Some(self.add_type(TypeExpr.Ref(mutable, inner, s)))
+    }
+
+    // ----------------------------------------------------------- patterns
+
+    pkg fn pat_span(self, p: Id[Pat]) -> Span {
+        const pt = self.ast.pats.get(p)
+        match pt {
+            .Lit(e) => self.ast.exprs[e].span,
+            .Wild(s) => s,
+            .Unit(s) => s,
+            .Tuple(_, s) => s,
+            .Or(_, s) => s,
+            .Bind(_, _, _, s) => s,
+            .Range(_, _, _, s) => s,
+            .Variant(_, _, _, _, _, s) => s,
+            .Struct(_, _, _, s) => s,
+        }
+    }
+
+    fn add_pat(mut self, take p: Pat) -> Id[Pat] { self.ast.pats.add(p) }
+
+    /// [gram.pat] `pattern`: alternatives separated by `|`.
+    pkg fn pattern(mut self) -> Id[Pat]? {
+        const first = self.pattern_alt()?
+        if !self.at_punct("|") {
+            return Some(first)
+        }
+        var alts = List[Id[Pat]].new()
+        alts.push(first)
+        while self.at_punct("|") {
+            self.skip()
+            alts.push(self.pattern_alt()?)
+        }
+        const s = join(self.pat_span(alts[0]), self.pat_span(alts[alts.len() - 1]))
+        Some(self.add_pat(Pat.Or(alts, s)))
+    }
+
+    /// A literal pattern: integer, float, string or bool, optionally negated.
+    pkg fn literal_pat(mut self) -> Id[Expr]? {
+        const s = self.tok_span()
+        const t1 = self.nth(1)
+        if self.at_punct("-") && (t1.kind is .Int(..) || t1.kind is .Float(..)) {
+            self.skip()
+            const inner = self.literal_pat()?
+            const es = join(s, self.ast.exprs[inner].span)
+            return Some(self.ast.exprs.add(Expr { kind: ExprKind.Unary(UnOp.Neg, inner), span: es }))
+        }
+        const tk = self.tok()
+        const k = match tk.kind {
+            .Int(..) => 1,
+            .Float(..) => 1,
+            .Kw(k) if k == Kw.True || k == Kw.False => 1,
+            .Str(_, parts) => {
+                var interp = false
+                for p in parts {
+                    if p is .Interp(..) {
+                        interp = true
+                    }
+                }
+                if interp { 2 } else { 1 }
+            },
+            .Byte(_) => 1,
+            .Char(_) => 1,
+            _ => 0,
+        }
+        if k == 2 {
+            self.error("E0203", s, "a string pattern cannot contain interpolation")
+            return None
+        }
+        if k == 0 {
+            return self.unexpected("a literal")
+        }
+        self.primary()
+    }
+
+    pkg fn starts_literal(self) -> bool {
+        const tk = self.tok()
+        match tk.kind {
+            .Int(..) => true,
+            .Float(..) => true,
+            .Str(..) => true,
+            .Char(_) => true,
+            .Byte(_) => true,
+            .Kw(k) => k == Kw.True || k == Kw.False,
+            .Punct(p) => p.as_str() == "-" && self.nth_number(1),
+            _ => false,
+        }
+    }
+
+    /// One alternative of a pattern ([pat.forms]).
+    pkg fn pattern_alt(mut self) -> Id[Pat]? {
+        const s = self.tok_span()
+        if self.starts_literal() {
+            return self.literal_or_range_pat()
+        }
+        const tk = self.tok()
+        if tk.kind is .Underscore {
+            self.skip()
+            return Some(self.add_pat(Pat.Wild(s)))
+        }
+        if self.at_punct("(") {
+            return self.paren_pat(s)
+        }
+        if self.at_punct("[") {
+            return self.unsupported("slice patterns are")
+        }
+        if self.at_punct(".") && self.nth_ident(1) {
+            self.skip()
+            const name = self.ident("a variant name")?
+            return self.variant_pat(List.new(), true, name, s)
+        }
+        if self.at_kw(Kw.Ref) || (self.at_kw(Kw.Mut) && self.nth_kw(1, Kw.Ref)) {
+            return self.unsupported("`ref` bindings are")
+        }
+        if self.at_kw(Kw.Var) {
+            self.skip()
+            const name = self.ident("a name")?
+            return self.binding_pat(name, true, s)
+        }
+        if self.at_ident() || self.at_kw(Kw.SelfType) {
+            return self.path_pat()
+        }
+        self.unexpected("a pattern")
+    }
+
+    /// A literal, or a range `lo..hi`, `lo..=hi` or `lo..` (a `..=` range
+    /// needs an end).
+    fn literal_or_range_pat(mut self) -> Id[Pat]? {
+        const lo = self.literal_pat()?
+        if (self.at_punct("..") || self.at_punct("..=")) && !self.at_nl() {
+            const inclusive = self.at_punct("..=")
+            const op = self.bump()
+            const hi = if self.starts_literal() { Some(self.literal_pat()?) } else { None }
+            if hi.is_none() && inclusive {
+                self.error("E0203", op, "a `..=` range pattern needs an end")
+                return None
+            }
+            const s = join(self.ast.exprs[lo].span, self.prev_span())
+            return Some(self.add_pat(Pat.Range(lo, hi, inclusive, s)))
+        }
+        Some(self.add_pat(Pat.Lit(lo)))
+    }
+
+    /// `()`, `(p)` or a tuple pattern; `(p,)` is E0203.
+    fn paren_pat(mut self, start: Span) -> Id[Pat]? {
+        self.skip()
+        var elems = List[Id[Pat]].new()
+        var comma = false
+        while !self.at_punct(")") {
+            elems.push(self.pattern()?)
+            if self.eat_punct(",") {
+                comma = true
+            } else if !self.at_punct(")") {
+                return self.unexpected("`,` or `)`")
+            }
+        }
+        const close = self.bump()
+        const s = join(start, close)
+        if elems.is_empty() {
+            return Some(self.add_pat(Pat.Unit(s)))
+        }
+        if elems.len() == 1 && comma {
+            return self.one_tuple(s)
+        }
+        if elems.len() == 1 {
+            return Some(elems[0])
+        }
+        Some(self.add_pat(Pat.Tuple(elems, s)))
+    }
+
+    /// A name, `Type.Variant`, `Self.Variant`, a variant with fields
+    /// (`Some(x)`), or a struct pattern (`Point { x, y }`).
+    fn path_pat(mut self) -> Id[Pat]? {
+        const start = self.tok_span()
+        var path = List[Ident].new()
+        if self.at_kw(Kw.SelfType) {
+            path.push(Ident { name: "Self".to_string(), span: self.bump() })
+        } else {
+            path.push(self.ident("a name")?)
+        }
+        while self.at_punct(".") && self.nth_ident(1) {
+            self.skip()
+            path.push(self.ident("a name")?)
+        }
+        if self.at_punct("(") && !self.at_nl() {
+            const name = path.pop().unwrap()
+            return self.variant_pat(take path, false, name, start)
+        }
+        if self.at_punct("{{") && !self.at_nl() && !self.no_struct {
+            return self.struct_pat(take path, start)
+        }
+        if path.len() > 1 {
+            const name = path.pop().unwrap()
+            const s = join(start, name.span)
+            return Some(self.add_pat(Pat.Variant(take path, false, name, None, false, s)))
+        }
+        if path[0].name.as_str() == "Self" {
+            return self.unexpected("`.Variant` or `{{` after `Self` in a pattern")
+        }
+        const name = path.pop().unwrap()
+        self.binding_pat(name, false, start)
+    }
+
+    /// `name` or `name @ subpattern`, after `var` if `is_var`.
+    fn binding_pat(mut self, take name: Ident, is_var: bool, start: Span) -> Id[Pat]? {
+        const sub = if self.eat_punct("@") { Some(self.pattern_alt()?) } else { None }
+        const s = join(start, self.prev_span())
+        Some(self.add_pat(Pat.Bind(name, is_var, sub, s)))
+    }
+
+    /// The rest of a variant pattern after its name: an optional
+    /// parenthesized list of (possibly named) field patterns and `..`.
+    fn variant_pat(mut self, take path: List[Ident], dot: bool, take name: Ident, start: Span) -> Id[Pat]? {
+        if !self.at_punct("(") || self.at_nl() {
+            const s = join(start, name.span)
+            return Some(self.add_pat(Pat.Variant(path, dot, name, None, false, s)))
+        }
+        self.skip() // (
+        var fields = List[FieldPat].new()
+        var rest = false
+        const saved = self.no_struct
+        self.no_struct = false
+        const ok = self.variant_fields(mut fields, mut rest)
+        self.no_struct = saved
+        ok?
+        const close = self.bump()
+        Some(self.add_pat(Pat.Variant(path, dot, name, Some(fields), rest, join(start, close))))
+    }
+
+    fn variant_fields(mut self, mut fields: List[FieldPat], mut rest: bool) -> ()? {
+        while !self.at_punct(")") {
+            if self.at_punct("..") {
+                rest = self.rest_pat(")")?
+                break
+            }
+            var fname: Ident? = None
+            if self.at_ident() && self.nth_punct(1, ":") {
+                fname = Some(self.ident("a field name")?)
+                self.skip() // :
+            }
+            const pat = self.pattern()?
+            fields.push(FieldPat { name: fname, pat })
+            if !self.eat_punct(",") && !self.at_punct(")") {
+                return self.unexpected("`,` or `)`")
+            }
+        }
+        Some(())
+    }
+
+    /// `..` ending a field list, which must be followed by `close`.
+    fn rest_pat(mut self, close: str) -> bool? {
+        self.skip() // ..
+        const _ = self.eat_punct(",")
+        if !self.at_punct(close) {
+            return self.unexpected("`{close}` after `..`".as_str())
+        }
+        Some(true)
+    }
+
+    /// `Path { field, field: pattern, .. }`
+    fn struct_pat(mut self, take path: List[Ident], start: Span) -> Id[Pat]? {
+        self.skip() // {
+        var fields = List[FieldPat].new()
+        var rest = false
+        const saved = self.no_struct
+        self.no_struct = false
+        const ok = self.struct_pat_fields(mut fields, mut rest)
+        self.no_struct = saved
+        ok?
+        const close = self.bump()
+        Some(self.add_pat(Pat.Struct(path, fields, rest, join(start, close))))
+    }
+
+    fn struct_pat_fields(mut self, mut fields: List[FieldPat], mut rest: bool) -> ()? {
+        loop {
+            const t = self.tok_span()
+            if self.at_punct("}}") {
+                break
+            }
+            if self.at_punct("..") {
+                rest = self.rest_pat("}}")?
+                break
+            }
+            const is_var = self.at_kw(Kw.Var)
+            if is_var {
+                self.skip()
+            }
+            const name = self.ident("a field name")?
+            const pat = if !is_var && self.eat_punct(":") {
+                self.pattern()?
+            } else {
+                const s = join(t, name.span)
+                self.add_pat(Pat.Bind(name.clone(), is_var, None, s))
+            }
+            fields.push(FieldPat { name: Some(name), pat })
+            if self.eat_punct(",") || self.at_punct("}}") || self.at_nl() {
+                continue
+            }
+            return self.unexpected("`,` or `}}` in a struct pattern")
+        }
+        Some(())
+    }
+}

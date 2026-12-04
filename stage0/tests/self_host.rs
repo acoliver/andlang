@@ -95,3 +95,18 @@ fn lexer_matches_stage0() {
         stage0::lexer::dump(&tokens, &diags)
     });
 }
+
+#[test]
+fn parser_matches_stage0() {
+    // As `andlang parse`: a file with lexical errors is not parsed, and
+    // only its errors are printed.
+    compare("parse", |text| {
+        let (tokens, diags) = stage0::lexer::lex(text);
+        if diags.has_errors() {
+            let dump = stage0::lexer::dump(&tokens, &diags);
+            return dump.lines().filter(|l| l.starts_with("error ")).map(|l| format!("{l}\n")).collect();
+        }
+        let (file, diags) = stage0::parser::parse(tokens);
+        stage0::parser::dump(&file, &diags)
+    });
+}

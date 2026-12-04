@@ -87,6 +87,14 @@ pub struct Diag {
     pub end: usize
 }
 
+/// A copy of an optional string.
+pub fn clone_opt(s: String?) -> String? {
+    match s {
+        Some(x) => Some(x.clone()),
+        None => None,
+    }
+}
+
 /// `s` quoted for a dump: `\`, `"` and control characters escaped.
 pub fn quoted(s: str) -> String {
     var out = String.from("\"")

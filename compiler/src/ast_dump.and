@@ -1,0 +1,812 @@
+// The text form of a syntax tree and its errors, the same as
+// `andlang parse` (stage0/src/parser/dump.rs): one node per line, indented
+// two spaces per level; `S:E` is a byte span, `name@S:E` an identifier and
+// `-` an absent value.
+
+import self.ast.{
+    ArrayLen, ClosureParam, FieldInit, Ast, Block, CastKind, CfgPred, ContractKind, Expr, ExprKind, FieldDecl, FieldPat,
+    FnDecl, GenericParam, Ident, ImportDecl, ImportKind, InlineHint, Item, ItemKind, MatchArm,
+    ParamMode, Pat, Span, Stmt, StrPiece, StructDecl, EnumDecl, ImplDecl, TraitDecl, TestKind,
+    TypeExpr, UnOp, VariantDecl, Visibility,
+}
+import self.token.{Diag, quoted}
+
+fn sp(s: Span) -> String { "{s.start}:{s.end}" }
+
+fn id(i: Ident) -> String { "{i.name}@{i.span.start}:{i.span.end}" }
+
+fn opt_id(i: Ident?) -> String {
+    match i {
+        Some(x) => id(x),
+        None => "-".to_string(),
+    }
+}
+
+/// Identifiers separated by spaces, or `-` for none.
+fn path(p: [Ident]) -> String {
+    if p.is_empty() {
+        return "-".to_string()
+    }
+    var out = String.new()
+    for i in 0..p.len() {
+        if i > 0 {
+            out.push(' ')
+        }
+        out.push_str(id(p[i]).as_str())
+    }
+    out
+}
+
+fn vis(v: Visibility) -> str {
+    match v {
+        .Private => "private",
+        .Pkg => "pkg",
+        .Pub => "pub",
+    }
+}
+
+fn mode(m: ParamMode) -> str {
+    match m {
+        .Borrow => "borrow",
+        .Mut => "mut",
+        .Take => "take",
+    }
+}
+
+fn flag(on: bool, name: str) -> String {
+    if on { " {name}" } else { String.new() }
+}
+
+fn label(l: Ident?) -> String { "label={opt_id(l)}" }
+
+fn opt_text(s: String?) -> String {
+    match s {
+        Some(t) => t.clone(),
+        None => "-".to_string(),
+    }
+}
+
+/// The dump of `ast`, then one `error CODE START END` per diagnostic.
+pub fn dump(ast: Ast, diags: [Diag]) -> String {
+    var o = Out { text: String.new(), depth: 0 }
+    o.open("file")
+    for i in ast.imports {
+        import_decl(mut o, i)
+    }
+    for i in ast.items {
+        item(mut o, ast, i)
+    }
+    o.close()
+    for e in diags {
+        o.text.push_str("error {e.code} {e.start} {e.end}\n")
+    }
+    take o.text
+}
+
+/// The dump being written: its text and the current indentation.
+struct Out {
+    text: String
+    depth: usize
+}
+
+impl Out {
+    fn line(mut self, text: str) {
+        for _ in 0..self.depth {
+            self.text.push_str("  ")
+        }
+        self.text.push_str(text)
+        self.text.push('\n')
+    }
+
+    /// A node whose children follow, one level deeper.
+    fn open(mut self, text: str) {
+        self.line(text)
+        self.depth += 1
+    }
+
+    fn close(mut self) { self.depth -= 1 }
+}
+
+fn import_decl(mut o: Out, i: ImportDecl) {
+    const head = if i.same_package { "import self" } else { "import" }
+    const kind = match i.kind {
+        .Module(alias) => "module alias={opt_id(alias)}",
+        .Selective(_) => "selective".to_string(),
+    }
+    o.open("{head} {sp(i.span)} {path(i.path[..])} {kind}".as_str())
+    if i.kind is .Selective(items) {
+        for it in items {
+            o.line("name {sp(it.span)} {id(it.name)} alias={opt_id(it.alias)}".as_str())
+        }
+    }
+    o.close()
+}
+
+fn item(mut o: Out, ast: Ast, i: Item) {
+    o.open("item {vis(i.vis)} {sp(i.span)} lang={opt_id(i.lang)}".as_str())
+    for c in i.cfg {
+        cfg(mut o, ast, c)
+    }
+    match i.kind {
+        .Fn(f) => func(mut o, ast, f),
+        .Const(c) => {
+            o.open("const {id(c.name)}".as_str())
+            opt_ty(mut o, ast, "type", c.ty)
+            expr(mut o, ast, c.value)
+            o.close()
+        },
+        .Static(s) => {
+            o.open("static {id(s.name)}".as_str())
+            ty(mut o, ast, s.ty)
+            expr(mut o, ast, s.value)
+            o.close()
+        },
+        .Struct(s) => structure(mut o, ast, s),
+        .Enum(e) => enumeration(mut o, ast, e),
+        .Impl(im) => implementation(mut o, ast, im),
+        .Trait(t) => trait_decl(mut o, ast, t),
+        .Alias(a) => {
+            o.open("alias {id(a.name)}".as_str())
+            generics(mut o, ast, "generics", a.generics[..])
+            ty(mut o, ast, a.ty)
+            o.close()
+        },
+    }
+    o.close()
+}
+
+fn cfg(mut o: Out, ast: Ast, c: CfgPred) {
+    match c {
+        .Flag(n) => o.line("cfg {id(n)}".as_str()),
+        .Is(n, v) => o.line("cfg {id(n)} = {quoted(v.as_str())}".as_str()),
+        .All(ps) => cfg_list(mut o, ast, "cfg all", ps[..]),
+        .Any(ps) => cfg_list(mut o, ast, "cfg any", ps[..]),
+        .Not(ps) => cfg_list(mut o, ast, "cfg not", ps[..]),
+    }
+}
+
+fn cfg_list(mut o: Out, ast: Ast, head: str, ps: [CfgPred]) {
+    o.open(head)
+    for p in ps {
+        cfg(mut o, ast, p)
+    }
+    o.close()
+}
+
+fn generics(mut o: Out, ast: Ast, label: str, g: [GenericParam]) {
+    if g.is_empty() {
+        return
+    }
+    o.open(label)
+    for p in g {
+        o.open("param {id(p.name)}".as_str())
+        for b in p.bounds {
+            ty(mut o, ast, b)
+        }
+        o.close()
+    }
+    o.close()
+}
+
+fn derives(mut o: Out, ast: Ast, ds: [Ident]) {
+    if !ds.is_empty() {
+        o.line("derive {path(ds)}".as_str())
+    }
+}
+
+fn structure(mut o: Out, ast: Ast, s: StructDecl) {
+    const kind = match s.kind {
+        .Named(_) => "named",
+        .Tuple(_) => "tuple",
+        .Unit => "unit",
+    }
+    const f_copy = flag(s.is_copy, "copy")
+    const f_scoped = flag(s.scoped, "scoped")
+    const f_repr_c = flag(s.repr_c, "repr_c")
+    const flags = "{f_copy}{f_scoped}{f_repr_c}"
+    o.open("struct {id(s.name)} {sp(s.span)} {kind}{flags}".as_str())
+    generics(mut o, ast, "generics", s.generics[..])
+    derives(mut o, ast, s.derives[..])
+    match s.kind {
+        .Named(fields) => {
+            for f in fields {
+                field_decl(mut o, ast, f)
+            }
+        },
+        .Tuple(tys) => {
+            for t in tys {
+                ty(mut o, ast, t)
+            }
+        },
+        .Unit => {},
+    }
+    for f in s.invariants {
+        func(mut o, ast, f)
+    }
+    o.close()
+}
+
+fn field_decl(mut o: Out, ast: Ast, f: FieldDecl) {
+    o.open("field {vis(f.vis)} {id(f.name)}".as_str())
+    ty(mut o, ast, f.ty)
+    if f.default is Some(e) {
+        o.open("default")
+        expr(mut o, ast, e)
+        o.close()
+    }
+    o.close()
+}
+
+fn enumeration(mut o: Out, ast: Ast, e: EnumDecl) {
+    const f_copy = flag(e.is_copy, "copy")
+    const f_scoped = flag(e.scoped, "scoped")
+    const flags = "{f_copy}{f_scoped}"
+    o.open("enum {id(e.name)} {sp(e.span)}{flags}".as_str())
+    generics(mut o, ast, "generics", e.generics[..])
+    derives(mut o, ast, e.derives[..])
+    opt_ty(mut o, ast, "tag", e.tag_ty)
+    for v in e.variants {
+        variant(mut o, ast, v)
+    }
+    o.close()
+}
+
+fn variant(mut o: Out, ast: Ast, v: VariantDecl) {
+    const kind = if v.fields.is_some() { "fields" } else { "unit" }
+    o.open("variant {id(v.name)} {kind}".as_str())
+    if v.fields is Some(fs) {
+        for f in fs {
+            o.open("field {opt_id(f.name)}".as_str())
+            ty(mut o, ast, f.ty)
+            o.close()
+        }
+    }
+    if v.tag is Some(t) {
+        o.open("value")
+        expr(mut o, ast, t)
+        o.close()
+    }
+    o.close()
+}
+
+fn implementation(mut o: Out, ast: Ast, im: ImplDecl) {
+    o.open("impl {sp(im.span)}".as_str())
+    generics(mut o, ast, "generics", im.generics[..])
+    opt_ty(mut o, ast, "trait", im.trait_ref)
+    o.open("self")
+    ty(mut o, ast, im.self_ty)
+    o.close()
+    for a in im.assoc {
+        o.open("assoc {id(a.name)}".as_str())
+        ty(mut o, ast, a.ty)
+        o.close()
+    }
+    for f in im.fns {
+        func(mut o, ast, f)
+    }
+    o.close()
+}
+
+fn trait_decl(mut o: Out, ast: Ast, t: TraitDecl) {
+    o.open("trait {id(t.name)} {sp(t.span)}".as_str())
+    generics(mut o, ast, "generics", t.generics[..])
+    if !t.supers.is_empty() {
+        o.open("supers")
+        for s in t.supers {
+            ty(mut o, ast, s)
+        }
+        o.close()
+    }
+    for a in t.assoc {
+        o.open("assoc {id(a.name)}".as_str())
+        for b in a.bounds {
+            ty(mut o, ast, b)
+        }
+        o.close()
+    }
+    for f in t.fns {
+        func(mut o, ast, f)
+    }
+    o.close()
+}
+
+fn func(mut o: Out, ast: Ast, f: FnDecl) {
+    const test = match f.test {
+        None => "-",
+        Some(.Pass) => "pass",
+        Some(.ShouldPanic) => "should_panic",
+    }
+    const inline = match f.inline {
+        None => "-",
+        Some(.Inline) => "inline",
+        Some(.Never) => "never",
+        Some(.Cold) => "cold",
+    }
+    var flags = flag(f.unsafe_, "unsafe")
+    flags.push_str(flag(f.pure_, "pure").as_str())
+    flags.push_str(flag(f.unchecked, "unchecked").as_str())
+    flags.push_str(flag(f.extern_c, "extern_c").as_str())
+    flags.push_str(flag(f.c_abi, "c_abi").as_str())
+    flags.push_str(flag(f.safe, "safe").as_str())
+    const head = "fn {id(f.name)} vis={vis(f.vis)} sig={sp(f.sig_span)} test={test} inline={inline}"
+    const tail = "safety_doc_only={opt_id(f.safety_doc_only)} link={opt_id(f.link)} export={opt_id(f.export)}"
+    o.open("{head} {tail}{flags}".as_str())
+    generics(mut o, ast, "generics", f.generics[..])
+    if f.self_param is Some(sp_) {
+        o.line("self {mode(sp_.mode)} {sp(sp_.span)}".as_str())
+    }
+    for p in f.params {
+        o.open("param {mode(p.mode)} {id(p.name)}".as_str())
+        ty(mut o, ast, p.ty)
+        o.close()
+    }
+    opt_ty(mut o, ast, "ret", f.ret)
+    generics(mut o, ast, "outer_bounds", f.outer_bounds[..])
+    for c in f.contracts {
+        const kind = match c.kind {
+            .Requires => "requires",
+            .RequiresSafety => "requires_safety",
+            .Ensures => "ensures",
+        }
+        o.open("contract {kind} {sp(c.span)}".as_str())
+        expr(mut o, ast, c.expr)
+        o.close()
+    }
+    if f.body is Some(b) {
+        o.open("body")
+        block(mut o, ast, b)
+        o.close()
+    }
+    o.close()
+}
+
+fn opt_ty(mut o: Out, ast: Ast, label: str, t: Id[TypeExpr]?) {
+    if t is Some(x) {
+        o.open(label)
+        ty(mut o, ast, x)
+        o.close()
+    }
+}
+
+fn ty(mut o: Out, ast: Ast, t: Id[TypeExpr]) {
+    const te = ast.types.get(t)
+    const s = sp(te.span())
+    match te {
+        .Path(p, _) => o.line("tpath {s} {path(p[..])}".as_str()),
+        .Unit(_) => o.line("tunit {s}".as_str()),
+        .Tuple(v, _) => ty_list(mut o, ast, "ttuple {s}".as_str(), v[..]),
+        .Generic(p, args, _) => ty_list(mut o, ast, "tgeneric {s} {path(p[..])}".as_str(), args[..]),
+        .Optional(x, _) => ty_one(mut o, ast, "toptional {s}".as_str(), x),
+        .Array(x, len, _) => {
+            const l = match len {
+                .Lit(n) => "{n}",
+                .Name(n) => id(n),
+                .Other => "other".to_string(),
+            }
+            ty_one(mut o, ast, "tarray {s} len={l}".as_str(), x)
+        },
+        .Slice(x, _) => ty_one(mut o, ast, "tslice {s}".as_str(), x),
+        .Ref(m, x, _) => {
+            const f_mut = flag(m, "mut")
+            ty_one(mut o, ast, "tref {s}{f_mut}".as_str(), x)
+        },
+        .StaticRef(x, _) => ty_one(mut o, ast, "tstaticref {s}".as_str(), x),
+        .Ptr(m, x, _) => {
+            const f_mut = flag(m, "mut")
+            ty_one(mut o, ast, "tptr {s}{f_mut}".as_str(), x)
+        },
+        .Assoc(n, x, _) => ty_one(mut o, ast, "tassoc {s} {id(n)}".as_str(), x),
+        .Fn(params, ret, c, _) => {
+            const f_extern_c = flag(c, "extern_c")
+            o.open("tfn {s}{f_extern_c}".as_str())
+            for p in params {
+                o.open("param {mode(p.mode)}".as_str())
+                ty(mut o, ast, p.ty)
+                o.close()
+            }
+            opt_ty(mut o, ast, "ret", ret)
+            o.close()
+        },
+    }
+}
+
+fn ty_one(mut o: Out, ast: Ast, head: str, t: Id[TypeExpr]) {
+    o.open(head)
+    ty(mut o, ast, t)
+    o.close()
+}
+
+fn ty_list(mut o: Out, ast: Ast, head: str, ts: [Id[TypeExpr]]) {
+    o.open(head)
+    for t in ts {
+        ty(mut o, ast, t)
+    }
+    o.close()
+}
+
+fn pat_span(ast: Ast, p: Pat) -> Span {
+    match p {
+        .Lit(e) => ast.exprs.get(e).span,
+        .Wild(s) => s,
+        .Unit(s) => s,
+        .Tuple(_, s) => s,
+        .Or(_, s) => s,
+        .Bind(_, _, _, s) => s,
+        .Range(_, _, _, s) => s,
+        .Variant(_, _, _, _, _, s) => s,
+        .Struct(_, _, _, s) => s,
+    }
+}
+
+fn pat(mut o: Out, ast: Ast, id_: Id[Pat]) {
+    const p = ast.pats.get(id_)
+    const s = sp(pat_span(ast, p))
+    match p {
+        .Wild(_) => o.line("pwild {s}".as_str()),
+        .Unit(_) => o.line("punit {s}".as_str()),
+        .Bind(name, is_var, sub, _) => {
+            const f_var = flag(is_var, "var")
+            o.open("pbind {s} {id(name)}{f_var}".as_str())
+            if sub is Some(x) {
+                pat(mut o, ast, x)
+            }
+            o.close()
+        },
+        .Lit(e) => {
+            o.open("plit {s}".as_str())
+            expr(mut o, ast, e)
+            o.close()
+        },
+        .Range(lo, hi, inclusive, _) => {
+            const f_inclusive = flag(inclusive, "inclusive")
+            o.open("prange {s}{f_inclusive}".as_str())
+            expr(mut o, ast, lo)
+            if hi is Some(h) {
+                expr(mut o, ast, h)
+            }
+            o.close()
+        },
+        .Tuple(ps, _) => pat_list(mut o, ast, "ptuple {s}".as_str(), ps[..]),
+        .Or(ps, _) => pat_list(mut o, ast, "por {s}".as_str(), ps[..]),
+        .Variant(qual, dot, name, fields, rest, _) => {
+            const kind = if fields.is_some() { "fields" } else { "unit" }
+            const f_dot = flag(dot, "dot")
+            const f_rest = flag(rest, "rest")
+            const flags = "{f_dot}{f_rest}"
+            o.open("pvariant {s} {id(name)} qual {path(qual[..])} {kind}{flags}".as_str())
+            if fields is Some(fs) {
+                for f in fs {
+                    field_pat(mut o, ast, f)
+                }
+            }
+            o.close()
+        },
+        .Struct(p_, fields, rest, _) => {
+            const f_rest = flag(rest, "rest")
+            o.open("pstruct {s} {path(p_[..])}{f_rest}".as_str())
+            for f in fields {
+                field_pat(mut o, ast, f)
+            }
+            o.close()
+        },
+    }
+}
+
+fn pat_list(mut o: Out, ast: Ast, head: str, ps: [Id[Pat]]) {
+    o.open(head)
+    for p in ps {
+        pat(mut o, ast, p)
+    }
+    o.close()
+}
+
+fn field_pat(mut o: Out, ast: Ast, f: FieldPat) {
+    o.open("field {opt_id(f.name)}".as_str())
+    pat(mut o, ast, f.pat)
+    o.close()
+}
+
+fn block(mut o: Out, ast: Ast, b: Block) {
+    o.open("block {sp(b.span)}".as_str())
+    for st in b.stmts {
+        stmt(mut o, ast, st)
+    }
+    o.close()
+}
+
+fn stmt(mut o: Out, ast: Ast, st: Stmt) {
+    match st {
+        .Bind(mutable, p, t, init, else_, s) => {
+            const kw = if mutable { "var" } else { "const" }
+            o.open("bind {sp(s)} {kw}".as_str())
+            pat(mut o, ast, p)
+            opt_ty(mut o, ast, "type", t)
+            if init is Some(e) {
+                o.open("init")
+                expr(mut o, ast, e)
+                o.close()
+            }
+            if else_ is Some(b) {
+                o.open("else")
+                block(mut o, ast, b)
+                o.close()
+            }
+            o.close()
+        },
+        .Assign(place, op, op_span, value) => {
+            const sym = match op {
+                Some(x) => "{x.symbol()}=",
+                None => "=".to_string(),
+            }
+            o.open("assign {sym} {sp(op_span)}".as_str())
+            expr(mut o, ast, place)
+            expr(mut o, ast, value)
+            o.close()
+        },
+        .Ref(mutable, name, init, s) => {
+            const f_mut = flag(mutable, "mut")
+            o.open("ref {sp(s)} {id(name)}{f_mut}".as_str())
+            expr(mut o, ast, init)
+            o.close()
+        },
+        .Defer(body, s) => {
+            o.open("defer {sp(s)}".as_str())
+            block(mut o, ast, body)
+            o.close()
+        },
+        .Expr(e, semi) => {
+            const f_semi = flag(semi, "semi")
+            o.open("expr{f_semi}".as_str())
+            expr(mut o, ast, e)
+            o.close()
+        },
+    }
+}
+
+fn exprs(mut o: Out, ast: Ast, head: str, es: [Id[Expr]]) {
+    o.open(head)
+    for e in es {
+        expr(mut o, ast, e)
+    }
+    o.close()
+}
+
+fn expr(mut o: Out, ast: Ast, e: Id[Expr]) {
+    const x = ast.exprs.get(e)
+    const s = sp(x.span)
+    match x.kind {
+        .Int(digits, suffix) => o.line("int {s} {digits} {opt_text(suffix)}".as_str()),
+        .Float(text, suffix) => o.line("float {s} {text} {opt_text(suffix)}".as_str()),
+        .Bool(b) => o.line("bool {s} {b}".as_str()),
+        .CStr(t) => o.line("cstr {s} {quoted(t.as_str())}".as_str()),
+        .Unit => o.line("unit {s}".as_str()),
+        .Name(n) => o.line("name {s} {id(n)}".as_str()),
+        .Char(c) => {
+            const v = c as u32
+            o.line("char {s} {v:x}".as_str())
+        },
+        .InferredVariant(n) => o.line("dotvariant {s} {id(n)}".as_str()),
+        .Continue(l) => o.line("continue {s} {label(l)}".as_str()),
+        .Str(pieces) => {
+            o.open("str {s}".as_str())
+            for p in pieces {
+                match p {
+                    .Text(t) => o.line("text {quoted(t.as_str())}".as_str()),
+                    .Interp(ie, spec) => {
+                        const sq = match spec {
+                            Some(t) => quoted(t.as_str()),
+                            None => "-".to_string(),
+                        }
+                        o.open("interp {sq}".as_str())
+                        expr(mut o, ast, ie)
+                        o.close()
+                    },
+                }
+            }
+            o.close()
+        },
+        _ => control_expr(mut o, ast, x.kind, s.as_str()),
+    }
+}
+
+fn control_expr(mut o: Out, ast: Ast, k: ExprKind, s: str) {
+    match k {
+        .If(cond, then, else_) => {
+            o.open("if {s}".as_str())
+            expr(mut o, ast, cond)
+            block(mut o, ast, then)
+            if else_ is Some(x) {
+                expr(mut o, ast, x)
+            }
+            o.close()
+        },
+        .Block(b) => block_node(mut o, ast, "blockexpr {s}".as_str(), b),
+        .Unsafe(b) => block_node(mut o, ast, "unsafe {s}".as_str(), b),
+        .Unchecked(b) => block_node(mut o, ast, "unchecked {s}".as_str(), b),
+        .Loop(l, body) => block_node(mut o, ast, "loop {s} {label(l)}".as_str(), body),
+        .While(l, cond, body) => {
+            o.open("while {s} {label(l)}".as_str())
+            expr(mut o, ast, cond)
+            block(mut o, ast, body)
+            o.close()
+        },
+        .For(l, p, m, iter, body) => {
+            o.open("for {s} {label(l)} {mode(m)}".as_str())
+            pat(mut o, ast, p)
+            expr(mut o, ast, iter)
+            block(mut o, ast, body)
+            o.close()
+        },
+        .Break(l, value) => {
+            o.open("break {s} {label(l)}".as_str())
+            if value is Some(v) {
+                expr(mut o, ast, v)
+            }
+            o.close()
+        },
+        .Return(value) => {
+            o.open("return {s}".as_str())
+            if value is Some(v) {
+                expr(mut o, ast, v)
+            }
+            o.close()
+        },
+        .Match(scrutinee, arms) => {
+            o.open("match {s}".as_str())
+            expr(mut o, ast, scrutinee)
+            for a in arms {
+                arm(mut o, ast, a)
+            }
+            o.close()
+        },
+        _ => compound_expr(mut o, ast, k, s),
+    }
+}
+
+fn block_node(mut o: Out, ast: Ast, head: str, b: Block) {
+    o.open(head)
+    block(mut o, ast, b)
+    o.close()
+}
+
+fn arm(mut o: Out, ast: Ast, a: MatchArm) {
+    o.open("arm")
+    pat(mut o, ast, a.pat)
+    if a.guard is Some(g) {
+        o.open("guard")
+        expr(mut o, ast, g)
+        o.close()
+    }
+    expr(mut o, ast, a.body)
+    o.close()
+}
+
+fn one(mut o: Out, ast: Ast, head: str, e: Id[Expr]) {
+    o.open(head)
+    expr(mut o, ast, e)
+    o.close()
+}
+
+fn compound_expr(mut o: Out, ast: Ast, k: ExprKind, s: str) {
+    match k {
+        .Field(base, name) => one(mut o, ast, "field {s} {id(name)}".as_str(), base),
+        .TupleField(base, index, index_span) => one(mut o, ast, "tuplefield {s} {index} {sp(index_span)}".as_str(), base),
+        .Call(callee, args) => {
+            o.open("call {s}".as_str())
+            expr(mut o, ast, callee)
+            for a in args {
+                o.open("arg {mode(a.mode)} label={opt_id(a.label)}".as_str())
+                expr(mut o, ast, a.value)
+                o.close()
+            }
+            o.close()
+        },
+        .Paren(x) => one(mut o, ast, "paren {s}".as_str(), x),
+        .Take(x) => one(mut o, ast, "take {s}".as_str(), x),
+        .Try(x) => one(mut o, ast, "try {s}".as_str(), x),
+        .Unary(op, x) => {
+            const sym = match op {
+                .Neg => "-",
+                .Not => "!",
+                .BitNot => "~",
+                .Deref => "*",
+            }
+            one(mut o, ast, "unary {s} {sym}".as_str(), x)
+        },
+        .Binary(op, op_span, lhs, rhs) => {
+            o.open("binary {s} {op.symbol()} {sp(op_span)}".as_str())
+            expr(mut o, ast, lhs)
+            expr(mut o, ast, rhs)
+            o.close()
+        },
+        .Cast(kind, x, t) => {
+            const c = match kind {
+                .Lossless => "as",
+                .Checked => "as?",
+                .Wrapping => "as!",
+            }
+            o.open("cast {s} {c}".as_str())
+            expr(mut o, ast, x)
+            ty(mut o, ast, t)
+            o.close()
+        },
+        _ => aggregate_expr(mut o, ast, k, s),
+    }
+}
+
+fn aggregate_expr(mut o: Out, ast: Ast, k: ExprKind, s: str) {
+    match k {
+        .Range(start, end, inclusive) => {
+            const parts = "start={start.is_some()} end={end.is_some()}"
+            const f_inclusive = flag(inclusive, "inclusive")
+            o.open("range {s} {parts}{f_inclusive}".as_str())
+            if start is Some(x) {
+                expr(mut o, ast, x)
+            }
+            if end is Some(x) {
+                expr(mut o, ast, x)
+            }
+            o.close()
+        },
+        .Array(v) => exprs(mut o, ast, "array {s}".as_str(), v[..]),
+        .Tuple(v) => exprs(mut o, ast, "tuple {s}".as_str(), v[..]),
+        .Repeat(value, count) => {
+            o.open("repeat {s}".as_str())
+            expr(mut o, ast, value)
+            expr(mut o, ast, count)
+            o.close()
+        },
+        .Index(base, index) => {
+            o.open("index {s}".as_str())
+            expr(mut o, ast, base)
+            expr(mut o, ast, index)
+            o.close()
+        },
+        .Instantiate(base, args) => {
+            o.open("instantiate {s}".as_str())
+            expr(mut o, ast, base)
+            for a in args {
+                expr(mut o, ast, a)
+            }
+            o.close()
+        },
+        .StructLit(p, fields, base) => struct_lit(mut o, ast, s, p[..], fields[..], base),
+        .Is(x, p) => {
+            o.open("is {s}".as_str())
+            expr(mut o, ast, x)
+            pat(mut o, ast, p)
+            o.close()
+        },
+        .Closure(params, ret, body) => closure(mut o, ast, s, params[..], ret, body),
+        _ => {},
+    }
+}
+
+fn struct_lit(mut o: Out, ast: Ast, s: str, p: [Ident], fields: [FieldInit], base: Id[Expr]?) {
+    o.open("structlit {s} {path(p)}".as_str())
+    for f in fields {
+        o.open("field {id(f.name)}".as_str())
+        if f.value is Some(v) {
+            expr(mut o, ast, v)
+        }
+        o.close()
+    }
+    if base is Some(b) {
+        o.open("base")
+        expr(mut o, ast, b)
+        o.close()
+    }
+    o.close()
+}
+
+fn closure(mut o: Out, ast: Ast, s: str, params: [ClosureParam], ret: Id[TypeExpr]?, body: Id[Expr]) {
+    o.open("closure {s}".as_str())
+    for p in params {
+        o.open("param {mode(p.mode)} {id(p.name)}".as_str())
+        opt_ty(mut o, ast, "type", p.ty)
+        o.close()
+    }
+    opt_ty(mut o, ast, "ret", ret)
+    expr(mut o, ast, body)
+    o.close()
+}

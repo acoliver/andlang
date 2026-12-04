@@ -1,0 +1,599 @@
+// The recursive-descent parser ([gram.*]), following stage0's
+// (stage0/src/parser). Statements end at line breaks ([lex.semi]), using
+// each token's `nl` flag. Valid Andlang that stage0 does not implement is
+// E0200 ("not yet supported"), never a syntax error.
+//
+// Parse functions return `T?`: `None` means an error was reported and the
+// caller recovers by skipping. The items, expressions, patterns, types and
+// statements are parsed by the `impl Parser` blocks of the `parse_*`
+// modules.
+
+import self.ast.{Ast, BinOp, Expr, Ident, Span, join, new_ast, span}
+import self.lexer.{lex}
+import self.token.{Diag, Kw, StrKind, StrPart, Token, TokenKind}
+
+impl PartialEq for Kw {
+    fn eq(self, other: Kw) -> bool { self.text() == other.text() }
+}
+
+pub struct Parser {
+    pkg toks: List[Token]
+    pkg pos: usize
+    pkg diags: List[Diag]
+    /// In a condition position ([gram.constraints]) a `{{` after a path
+    /// starts the body, never a struct literal.
+    pkg no_struct: bool
+    /// The span of every token and diagnostic while parsing the
+    /// interpolations of a multi-line string, whose positions inside the
+    /// source are not tracked.
+    pkg span_override: Span?
+    /// Labels of the enclosing loops ("" for unlabeled loops): `break name`
+    /// takes a label only if `name` is one of them ([gram.expr]).
+    pkg labels: List[String]
+    pkg ast: Ast
+}
+
+/// The syntax tree of a token stream, and the syntax errors.
+pub fn parse(take toks: List[Token]) -> (Ast, List[Diag]) {
+    var p = Parser {
+        toks, pos: 0, diags: List.new(), no_struct: false, span_override: None, labels: List.new(),
+        ast: new_ast(),
+    }
+    p.file()
+    (take p.ast, take p.diags)
+}
+
+/// The punctuation of a token, or "".
+pub fn punct_of(t: Token) -> str {
+    match t.kind {
+        .Punct(p) => p.as_str(),
+        _ => "",
+    }
+}
+
+/// The elements of `xs`, moved out and in order; `xs` is left empty.
+pub fn drain[T](mut xs: List[T]) -> List[T] {
+    xs.reverse()
+    var out = List[T].with_capacity(xs.len())
+    while xs.pop() is Some(x) {
+        out.push(x)
+    }
+    out
+}
+
+/// Tokens that, at the start of a line, continue the previous line
+/// ([lex.semi]). Must agree with grammar/tree-sitter-andlang/src/scanner.c.
+pub fn is_continuation(t: Token) -> bool {
+    match t.kind {
+        .Punct(p) => {
+            const b = p.as_str().byte_at(0)
+            b == b'+' || b == b'%' || b == b'^' || b == b'=' || b == b'<' || b == b'>' || b == b'&'
+                || b == b'|' || b == b',' || b == b')' || b == b']' || b == b'/'
+                || p.as_str() == "-=" || p.as_str() == "->" || p.as_str() == "*=" || p.as_str() == "!="
+                || p.as_str() == "." || p.as_str() == "?."
+        },
+        .Kw(k) => k == Kw.As || k == Kw.AsQ || k == Kw.AsBang || k == Kw.Is || k == Kw.Else || k == Kw.Where,
+        .Ident(s) => {
+            const w = s.as_str()
+            w == "requires" || w == "ensures" || w == "invariant" || w == "decreases"
+        },
+        _ => false,
+    }
+}
+
+pub fn is_item_start(t: Token) -> bool {
+    match t.kind {
+        .Kw(k) => k == Kw.Fn || k == Kw.Struct || k == Kw.Enum || k == Kw.Trait || k == Kw.Impl
+            || k == Kw.Const || k == Kw.Static || k == Kw.Type || k == Kw.Extern || k == Kw.Import
+            || k == Kw.Pub || k == Kw.Pkg || k == Kw.Comptime || k == Kw.Unsafe || k == Kw.Copy,
+        .Punct(p) => p.as_str() == "@",
+        .Ident(s) => s.as_str() == "scoped" || s.as_str() == "pure",
+        .Eof => true,
+        _ => false,
+    }
+}
+
+/// A binary operator and its binding power (higher binds tighter),
+/// [gram.expr] levels 4 to 12.
+pub copy struct OpPrec {
+    pub op: BinOp
+    pub prec: u8
+}
+
+pub fn binary_op(t: Token) -> OpPrec? {
+    const p = punct_of(t)
+    const r = match p {
+        "*" => OpPrec { op: BinOp.Mul, prec: 10 },
+        "/" => OpPrec { op: BinOp.Div, prec: 10 },
+        "%" => OpPrec { op: BinOp.Rem, prec: 10 },
+        "+" => OpPrec { op: BinOp.Add, prec: 9 },
+        "-" => OpPrec { op: BinOp.Sub, prec: 9 },
+        "<<" => OpPrec { op: BinOp.Shl, prec: 8 },
+        ">>" => OpPrec { op: BinOp.Shr, prec: 8 },
+        "&" => OpPrec { op: BinOp.BitAnd, prec: 7 },
+        "^" => OpPrec { op: BinOp.BitXor, prec: 6 },
+        "|" => OpPrec { op: BinOp.BitOr, prec: 5 },
+        "==" => OpPrec { op: BinOp.Eq, prec: 4 },
+        "!=" => OpPrec { op: BinOp.Ne, prec: 4 },
+        "<" => OpPrec { op: BinOp.Lt, prec: 4 },
+        ">" => OpPrec { op: BinOp.Gt, prec: 4 },
+        "<=" => OpPrec { op: BinOp.Le, prec: 4 },
+        ">=" => OpPrec { op: BinOp.Ge, prec: 4 },
+        "&&" => OpPrec { op: BinOp.And, prec: 3 },
+        "||" => OpPrec { op: BinOp.Or, prec: 2 },
+        _ => return None,
+    }
+    Some(r)
+}
+
+/// An assignment operator: `=` (no operator) or a compound one.
+pub copy struct AssignOp {
+    pub op: BinOp?
+}
+
+pub fn assign_op(t: Token) -> AssignOp? {
+    const op = match punct_of(t) {
+        "=" => None,
+        "+=" => Some(BinOp.Add),
+        "-=" => Some(BinOp.Sub),
+        "*=" => Some(BinOp.Mul),
+        "/=" => Some(BinOp.Div),
+        "%=" => Some(BinOp.Rem),
+        "&=" => Some(BinOp.BitAnd),
+        "|=" => Some(BinOp.BitOr),
+        "^=" => Some(BinOp.BitXor),
+        "<<=" => Some(BinOp.Shl),
+        ">>=" => Some(BinOp.Shr),
+        _ => return None,
+    }
+    Some(AssignOp { op })
+}
+
+/// An integer literal's digits (with a `0x`/`0o`/`0b` prefix, no `_`) as
+/// a `u64`, if it fits.
+pub fn parse_u64(digits: str) -> u64? {
+    var radix: u64 = 10
+    var body = digits
+    if digits.starts_with("0x") {
+        radix = 16
+        body = digits[2..digits.len()]
+    } else if digits.starts_with("0o") {
+        radix = 8
+        body = digits[2..digits.len()]
+    } else if digits.starts_with("0b") {
+        radix = 2
+        body = digits[2..digits.len()]
+    }
+    if body.is_empty() {
+        return None
+    }
+    var v: u64 = 0
+    for c in body.chars() {
+        const d = if c.is_ascii_digit() {
+            c as u64 - '0' as u64
+        } else if c >= 'a' && c <= 'f' {
+            c as u64 - 'a' as u64 + 10
+        } else if c >= 'A' && c <= 'F' {
+            c as u64 - 'A' as u64 + 10
+        } else {
+            return None
+        }
+        if d >= radix || v > (0xffff_ffff_ffff_ffff - d) / radix {
+            return None
+        }
+        v = v * radix + d
+    }
+    Some(v)
+}
+
+/// How a token is described in "expected ..., found ..." messages.
+pub fn describe(t: Token) -> String {
+    match t.kind {
+        .Ident(n) => "identifier `{n}`",
+        .Kw(k) => "keyword `{k.text()}`",
+        .Int(..) => "number".to_string(),
+        .Float(..) => "number".to_string(),
+        .Char(_) => "character literal".to_string(),
+        .Byte(_) => "byte literal".to_string(),
+        .Str(..) => "string literal".to_string(),
+        .Punct(p) => "`{p}`",
+        .Underscore => "`_`".to_string(),
+        .Eof => "end of file".to_string(),
+    }
+}
+
+/// A token kind from an interpolation's own lexing, with the positions of
+/// its string parts moved into the file: by `at.start`, or to `at` if not
+/// `exact`.
+fn relocate(take kind: TokenKind, at: Span, exact: bool) -> TokenKind {
+    var k = kind
+    match take k {
+        .Str(sk, parts) => {
+            var out = List[StrPart].new()
+            for p in take parts {
+                var q = p
+                match take q {
+                    .Interp(a, b, src, spec) => {
+                        const s = if exact { span(a + at.start, b + at.start) } else { at }
+                        out.push(StrPart.Interp(s.start, s.end, src, spec))
+                    },
+                    .Text(t) => out.push(StrPart.Text(t)),
+                }
+            }
+            TokenKind.Str(sk, out)
+        },
+        other => other,
+    }
+}
+
+impl Parser {
+    pkg fn tok(self) -> ref Token { self.toks[self.pos] }
+
+    pkg fn nth(self, n: usize) -> ref Token {
+        var i = self.pos + n
+        if i >= self.toks.len() {
+            i = self.toks.len() - 1
+        }
+        self.toks[i]
+    }
+
+    pkg fn at_eof(self) -> bool {
+        const t = self.tok()
+        t.kind is .Eof
+    }
+
+    /// The span of the current token.
+    pkg fn tok_span(self) -> Span {
+        match self.span_override {
+            Some(s) => s,
+            None => span(self.tok().start, self.tok().end),
+        }
+    }
+
+    pkg fn nth_span(self, n: usize) -> Span {
+        match self.span_override {
+            Some(s) => s,
+            None => span(self.nth(n).start, self.nth(n).end),
+        }
+    }
+
+    pkg fn at_punct(self, p: str) -> bool {
+        const t = self.tok()
+        t.kind is .Punct(q) && q.as_str() == p
+    }
+
+    pkg fn nth_punct(self, n: usize, p: str) -> bool {
+        const t = self.nth(n)
+        t.kind is .Punct(q) && q.as_str() == p
+    }
+
+    pkg fn at_kw(self, k: Kw) -> bool {
+        const t = self.tok()
+        t.kind is .Kw(x) && x == k
+    }
+
+    pkg fn nth_kw(self, n: usize, k: Kw) -> bool {
+        const t = self.nth(n)
+        t.kind is .Kw(x) && x == k
+    }
+
+    /// Token `n` ahead is an integer or float literal.
+    pkg fn nth_number(self, n: usize) -> bool {
+        const t = self.nth(n)
+        t.kind is .Int(..) || t.kind is .Float(..)
+    }
+
+    pkg fn at_ident(self) -> bool {
+        const t = self.tok()
+        t.kind is .Ident(_)
+    }
+
+    pkg fn nth_ident(self, n: usize) -> bool {
+        const t = self.nth(n)
+        t.kind is .Ident(_)
+    }
+
+    /// The current token is the identifier `w`.
+    pkg fn at_word(self, w: str) -> bool {
+        const t = self.tok()
+        t.kind is .Ident(s) && s.as_str() == w
+    }
+
+    pkg fn nth_word(self, n: usize, w: str) -> bool {
+        const t = self.nth(n)
+        t.kind is .Ident(s) && s.as_str() == w
+    }
+
+    pkg fn at_nl(self) -> bool { self.tok().nl }
+
+    /// The current token starts a line and does not continue the previous one.
+    pkg fn at_line_end(self) -> bool { self.tok().nl && !is_continuation(self.tok()) }
+
+    /// Moves to the next token (never past the end of file); its span.
+    pkg fn bump(mut self) -> Span {
+        const s = self.tok_span()
+        if self.pos < self.toks.len() - 1 {
+            self.pos += 1
+        }
+        s
+    }
+
+    /// Moves past the current token.
+    pkg fn skip(mut self) {
+        const _ = self.bump()
+    }
+
+    pkg fn prev_span(self) -> Span {
+        match self.span_override {
+            Some(s) => s,
+            None => {
+                const i = if self.pos == 0 { 0 } else { self.pos - 1 }
+                span(self.toks[i].start, self.toks[i].end)
+            },
+        }
+    }
+
+    pkg fn eat_punct(mut self, p: str) -> bool {
+        if self.at_punct(p) {
+            self.skip()
+            return true
+        }
+        false
+    }
+
+    pkg fn error(mut self, code: str, at: Span, message: str) {
+        const s = match self.span_override {
+            Some(o) => o,
+            None => at,
+        }
+        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end })
+        const _ = message
+    }
+
+    /// E0200 at the current token: `what` is not yet supported.
+    pkg fn unsupported[T](mut self, what: str) -> T? {
+        const s = self.tok_span()
+        self.error("E0200", s, "{what} not yet supported by stage0".as_str())
+        None
+    }
+
+    /// E0200 at the current token, for a caller that returns no value.
+    pkg fn report_unsupported(mut self, what: str) {
+        const s = self.tok_span()
+        self.error("E0200", s, "{what} not yet supported by stage0".as_str())
+    }
+
+    /// E0203 at the current token: `expected` was expected.
+    pkg fn unexpected[T](mut self, expected: str) -> T? {
+        const s = self.tok_span()
+        const found = describe(self.tok())
+        self.error("E0203", s, "expected {expected}, found {found}".as_str())
+        None
+    }
+
+    pkg fn expect_punct(mut self, p: str) -> Span? {
+        if self.at_punct(p) {
+            return Some(self.bump())
+        }
+        self.unexpected("`{p}`".as_str())
+    }
+
+    pkg fn ident(mut self, what: str) -> Ident? {
+        const s = self.tok_span()
+        const tk = self.tok()
+        const name = match tk.kind {
+            .Ident(n) => n.clone(),
+            _ => return self.unexpected(what),
+        }
+        self.skip()
+        Some(Ident { name, span: s })
+    }
+
+    /// [lex.semi]: a statement ends at `;`, before `}}`, at end of file, or
+    /// at a line break.
+    pkg fn end_of_statement(mut self) -> ()? {
+        if self.at_punct(";") {
+            self.skip()
+            return Some(())
+        }
+        if self.at_punct("}}") || self.at_eof() || self.at_nl() {
+            return Some(())
+        }
+        const s = self.tok_span()
+        self.error("E0203", s, "expected the end of the statement")
+        None
+    }
+
+    /// [types.tuple]: tuples have two or more elements.
+    pkg fn one_tuple[T](mut self, at: Span) -> T? {
+        self.error("E0203", at, "a tuple has at least two elements")
+        None
+    }
+
+    // ------------------------------------------------------------ recovery
+
+    /// Skips to the end of the current statement: a line break (not before
+    /// a continuation token), `;`, or a `}}` closing the enclosing block.
+    /// Bracket nesting is respected.
+    pkg fn skip_statement(mut self) {
+        var depth: usize = 0
+        var first = true
+        loop {
+            if self.at_eof() {
+                return
+            }
+            if depth == 0 && !first {
+                if self.at_punct("}}") || self.at_line_end() {
+                    return
+                }
+            }
+            if depth == 0 && self.at_punct(";") {
+                self.skip()
+                return
+            }
+            if self.at_punct("(") || self.at_punct("[") || self.at_punct("{{") {
+                depth += 1
+            } else if self.at_punct(")") || self.at_punct("]") {
+                if depth > 0 {
+                    depth -= 1
+                }
+            } else if self.at_punct("}}") {
+                if depth == 0 {
+                    return
+                }
+                depth -= 1
+            }
+            first = false
+            self.skip()
+        }
+    }
+
+    /// Skips to the next item that starts at the beginning of a line.
+    pkg fn skip_item(mut self) {
+        var depth: usize = 0
+        var first = true
+        loop {
+            if self.at_eof() {
+                return
+            }
+            if depth == 0 && !first && self.at_nl() && is_item_start(self.tok()) {
+                return
+            }
+            if self.at_punct("(") || self.at_punct("[") || self.at_punct("{{") {
+                depth += 1
+            } else if self.at_punct(")") || self.at_punct("]") || self.at_punct("}}") {
+                if depth > 0 {
+                    depth -= 1
+                }
+            }
+            first = false
+            self.skip()
+        }
+    }
+
+    /// Error recovery in a `match`: skips to the `,` after the arm (or the
+    /// `}}` that closes the match), at the same nesting depth.
+    pkg fn skip_arm(mut self) {
+        var depth: usize = 0
+        loop {
+            if self.at_eof() {
+                return
+            }
+            if depth == 0 && self.at_punct("}}") {
+                return
+            }
+            if depth == 0 && self.at_punct(",") {
+                self.skip()
+                return
+            }
+            if self.at_punct("(") || self.at_punct("[") || self.at_punct("{{") {
+                depth += 1
+            } else if self.at_punct(")") || self.at_punct("]") || self.at_punct("}}") {
+                if depth > 0 {
+                    depth -= 1
+                }
+            }
+            self.skip()
+        }
+    }
+
+    /// Whether the parenthesized list whose contents start at token `start`
+    /// is followed by `=>` or `->` (a closure parameter list).
+    pkg fn parens_then_arrow(self, start: usize) -> bool {
+        var depth: usize = 1
+        var i = start
+        while i < self.toks.len() {
+            const p = punct_of(self.toks[i])
+            ref ti = self.toks[i]
+            if ti.kind is .Eof {
+                return false
+            }
+            if p == "(" {
+                depth += 1
+            } else if p == ")" {
+                depth -= 1
+                if depth == 0 {
+                    if i + 1 >= self.toks.len() {
+                        return false
+                    }
+                    const next = punct_of(self.toks[i + 1])
+                    return next == "=>" || next == "->"
+                }
+            }
+            i += 1
+        }
+        false
+    }
+
+    /// After `impl`, whether `[...]` is the self type (a slice) rather than
+    /// generic parameters ([gram.ambiguity]).
+    pkg fn impl_bracket_is_self_type(self) -> bool {
+        var depth: usize = 0
+        var i = self.pos
+        while i < self.toks.len() {
+            ref ti = self.toks[i]
+            if ti.kind is .Eof {
+                return false
+            }
+            const p = punct_of(self.toks[i])
+            if p == "[" {
+                depth += 1
+            } else if p == "]" {
+                depth -= 1
+                if depth == 0 {
+                    if i + 1 >= self.toks.len() {
+                        return false
+                    }
+                    ref next = self.toks[i + 1]
+                    return punct_of(next) == "{{" || next.kind is .Kw(k) && (k == Kw.For || k == Kw.Where)
+                }
+            }
+            i += 1
+        }
+        false
+    }
+
+    /// Parses the source `src` of an interpolation at `at` with the same
+    /// arenas: the tokens are swapped for its own. If its position is not
+    /// `exact` (multi-line strings), every span is `at`.
+    pkg fn interpolation(mut self, src: str, at: Span, exact: bool) -> Id[Expr]? {
+        const (raw, ldiags) = lex(src)
+        var toks = List[Token].new()
+        for t in take raw {
+            const s = if exact { span(t.start + at.start, t.end + at.start) } else { at }
+            const kind = relocate(t.kind, at, exact)
+            toks.push(Token { kind, start: s.start, end: s.end, nl: false })
+        }
+        for d in ldiags {
+            const s = if exact { span(d.start + at.start, d.end + at.start) } else { at }
+            self.diags.push(Diag { code: d.code.clone(), start: s.start, end: s.end })
+        }
+        const saved_toks = drain(mut self.toks)
+        const saved_pos = self.pos
+        const saved_override = self.span_override
+        const saved_labels = drain(mut self.labels)
+        self.toks = toks
+        self.pos = 0
+        self.labels = List.new()
+        if !exact {
+            self.span_override = Some(at)
+        }
+        const saved_no_struct = self.no_struct
+        self.no_struct = false
+        var result = self.expr_no_assign()
+        const trailing = !self.at_eof()
+        if result.is_some() && trailing {
+            const s = self.tok_span()
+            self.error("E0203", s, "unexpected token in interpolation")
+        }
+        self.toks = saved_toks
+        self.pos = saved_pos
+        self.span_override = saved_override
+        self.labels = saved_labels
+        self.no_struct = saved_no_struct
+        if trailing {
+            return None
+        }
+        result
+    }
+}

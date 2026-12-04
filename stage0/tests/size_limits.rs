@@ -7,8 +7,9 @@
 //! - every source file stays under `FILE_LIMIT` lines, except the files in
 //!   `OVERSIZED`, which may only shrink;
 //! - no code is exempted from the clippy limits with `#[allow(...)]`;
-//! - functions in the Andlang standard library stay under `AND_FN_LIMIT`
-//!   lines (there is no Andlang linter yet).
+//! - functions in the Andlang standard library and in the self-hosted
+//!   compiler (`compiler/`) stay under `AND_FN_LIMIT` lines (there is no
+//!   Andlang linter yet).
 //!
 //! The `OVERSIZED` ratchet fails when a file drops below its recorded
 //! size, so that the improvement is locked in by lowering it.
@@ -40,8 +41,14 @@ fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The path relative to stage0/, or `../` and the path relative to the
+/// repository for the self-hosted compiler.
 fn rel(path: &Path) -> String {
-    path.strip_prefix(root()).unwrap().to_string_lossy().replace('\\', "/")
+    let rel = match path.strip_prefix(root()) {
+        Ok(p) => p.to_path_buf(),
+        Err(_) => Path::new("..").join(path.strip_prefix(root().parent().unwrap()).unwrap()),
+    };
+    rel.to_string_lossy().replace('\\', "/")
 }
 
 fn sources() -> Vec<PathBuf> {
@@ -49,6 +56,7 @@ fn sources() -> Vec<PathBuf> {
     files(&root().join("src"), "rs", &mut out);
     files(&root().join("tests"), "rs", &mut out);
     files(&root().join("std"), "and", &mut out);
+    files(&root().parent().unwrap().join("compiler"), "and", &mut out);
     out.sort();
     out
 }
@@ -103,9 +111,31 @@ fn no_size_exemptions() {
 }
 
 /// The change in brace depth over a line, and whether it opens a brace.
+/// Braces in string and character literals and in comments do not count.
 fn braces(line: &str) -> (i32, bool) {
-    let open = line.matches('{').count() as i32;
-    (open - line.matches('}').count() as i32, open > 0)
+    let (mut delta, mut opens) = (0, false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '/' if chars.peek() == Some(&'/') => break,
+            '"' | '\'' => {
+                while let Some(d) = chars.next() {
+                    if d == '\\' {
+                        chars.next();
+                    } else if d == c {
+                        break;
+                    }
+                }
+            }
+            '{' => {
+                delta += 1;
+                opens = true;
+            }
+            '}' => delta -= 1,
+            _ => {}
+        }
+    }
+    (delta, opens)
 }
 
 /// Line counts of the `fn` items of Andlang source, by brace depth.
@@ -115,7 +145,7 @@ fn and_functions(text: &str) -> Vec<(usize, String, usize)> {
     let mut i = 0;
     while i < lines.len() {
         let t = lines[i].trim_start();
-        let t = t.strip_prefix("pub ").unwrap_or(t);
+        let t = t.strip_prefix("pub ").or_else(|| t.strip_prefix("pkg ")).unwrap_or(t);
         let t = t.strip_prefix("unsafe ").unwrap_or(t);
         if let Some(rest) = t.strip_prefix("fn ") {
             let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();

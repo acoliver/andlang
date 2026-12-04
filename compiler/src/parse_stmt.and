@@ -1,0 +1,171 @@
+// Blocks and statements, with statement termination by line breaks
+// ([gram.stmt], [lex.semi]), as in stage0/src/parser/stmt.rs.
+
+import self.ast.{Block, Ident, Stmt, join}
+import self.parser.{Parser, assign_op}
+import self.token.{Kw}
+
+impl Parser {
+    // --------------------------------------------------------- statements
+
+    pkg fn block(mut self) -> Block? {
+        const open = self.expect_punct("{{")?
+        var stmts = List[Stmt].new()
+        const saved = self.no_struct
+        self.no_struct = false
+        loop {
+            if self.at_punct("}}") {
+                break
+            }
+            if self.at_eof() {
+                self.error("E0203", open, "unclosed `{{`")
+                self.no_struct = saved
+                return None
+            }
+            if self.at_punct(";") {
+                self.skip()
+                continue
+            }
+            const start = self.pos
+            match self.statement() {
+                Some(s) => stmts.push(s),
+                None => {
+                    // Skip to the next statement, always making progress.
+                    if self.pos == start && !self.at_punct("}}") {
+                        self.skip()
+                    }
+                    self.skip_statement()
+                },
+            }
+        }
+        self.no_struct = saved
+        const close = self.bump()
+        Some(Block { stmts, span: join(open, close) })
+    }
+
+    /// Statements that are not supported or are items in disguise; None
+    /// if the statement is ordinary.
+    fn unsupported_statement(mut self) -> bool {
+        const local_item = self.at_kw(Kw.Fn) || self.at_kw(Kw.Struct) || self.at_kw(Kw.Enum)
+            || self.at_kw(Kw.Trait) || self.at_kw(Kw.Impl) || self.at_kw(Kw.Static)
+            || self.at_kw(Kw.Type) || self.at_kw(Kw.Copy) || self.at_kw(Kw.Extern)
+        const prefixed_item = (self.at_kw(Kw.Unsafe) || self.at_kw(Kw.Comptime))
+            && (self.nth_kw(1, Kw.Fn) || self.nth_kw(1, Kw.Impl) || self.nth_kw(1, Kw.Trait))
+        const n1 = self.nth(1)
+        const modifier = (self.at_word("scoped") || self.at_word("pure")) && !n1.nl
+            && n1.kind is .Kw(k)
+            && (k == Kw.Struct || k == Kw.Enum || k == Kw.Fn || k == Kw.Copy || k == Kw.Unsafe)
+        if local_item || prefixed_item || modifier {
+            self.report_unsupported("local items are")
+            return true
+        }
+        if self.at_punct("@") && !(self.nth_word(1, "unchecked") && self.nth_punct(2, "{{")) {
+            self.report_unsupported("attributes on statements are")
+            return true
+        }
+        if self.at_word("lock") && self.nth_ident(1) && !self.nth(1).nl {
+            self.report_unsupported("`lock` statements are")
+            return true
+        }
+        false
+    }
+
+    pkg fn statement(mut self) -> Stmt? {
+        if self.at_kw(Kw.Const) || self.at_kw(Kw.Var) {
+            return self.binding()
+        }
+        if self.at_kw(Kw.Ref) || (self.at_kw(Kw.Mut) && self.nth_kw(1, Kw.Ref)) {
+            return self.ref_binding()
+        }
+        if self.at_kw(Kw.Defer) {
+            return self.defer_stmt()
+        }
+        if self.unsupported_statement() {
+            return None
+        }
+        // A statement that starts with a block-like expression ends at its
+        // closing `}}` ([gram.stmt]). A label (`name:` before a loop) is
+        // only possible here ([gram.ambiguity]).
+        const labeled = self.at_ident() && self.nth_punct(1, ":") && self.loop_kw_at(2)
+        if labeled || self.at_kw(Kw.If) || self.at_kw(Kw.Loop) || self.at_kw(Kw.While)
+            || self.at_kw(Kw.For) || self.at_kw(Kw.Match) || self.at_punct("{{") {
+            const expr = self.block_like()?
+            const semi = self.eat_punct(";")
+            return Some(Stmt.Expr(expr, semi))
+        }
+        const expr = self.expr()?
+        if assign_op(self.tok()) is Some(a) {
+            const op_span = self.bump()
+            const value = self.expr_no_assign()?
+            self.end_of_statement()?
+            return Some(Stmt.Assign(expr, a.op, op_span, value))
+        }
+        const semi = self.at_punct(";")
+        self.end_of_statement()?
+        Some(Stmt.Expr(expr, semi))
+    }
+
+    /// Token `n` ahead is `loop`, `while` or `for`.
+    pkg fn loop_kw_at(self, n: usize) -> bool {
+        self.nth_kw(n, Kw.Loop) || self.nth_kw(n, Kw.While) || self.nth_kw(n, Kw.For)
+    }
+
+    fn defer_stmt(mut self) -> Stmt? {
+        const kw = self.bump()
+        const body = if self.at_punct("{{") {
+            self.block()?
+        } else {
+            const e = self.expr_no_assign()?
+            const s = self.espan(e)
+            self.end_of_statement()?
+            var stmts = List[Stmt].new()
+            stmts.push(Stmt.Expr(e, true))
+            Block { stmts, span: s }
+        }
+        const s = join(kw, body.span)
+        Some(Stmt.Defer(body, s))
+    }
+
+    /// `ref name = place` / `mut ref name = place` ([stmt.ref]).
+    fn ref_binding(mut self) -> Stmt? {
+        const start = self.tok_span()
+        const mutable = self.at_kw(Kw.Mut)
+        if mutable {
+            self.skip()
+        }
+        self.skip() // ref
+        const name = self.ident("a binding name")?
+        if self.at_punct(":") {
+            return self.unsupported("type annotations on `ref` bindings are")
+        }
+        self.expect_punct("=")?
+        const init = self.expr_no_assign()?
+        const s = join(start, self.prev_span())
+        self.end_of_statement()?
+        Some(Stmt.Ref(mutable, name, init, s))
+    }
+
+    fn binding(mut self) -> Stmt? {
+        const mutable = self.at_kw(Kw.Var)
+        const kw = self.bump()
+        if self.at_kw(Kw.Mut) {
+            const s = self.tok_span()
+            self.error("E0203", s, "`mut` is not used in bindings; `var` already declares a mutable binding")
+            return None
+        }
+        const pat = self.pattern()?
+        const ty = if self.eat_punct(":") { Some(self.type_expr()?) } else { None }
+        const init = if self.eat_punct("=") { Some(self.expr_no_assign()?) } else { None }
+        var else_: Block? = None
+        if self.at_kw(Kw.Else) {
+            self.skip()
+            if !self.at_punct("{{") {
+                return self.unexpected("`{{` after `else`")
+            }
+            else_ = Some(self.block()?)
+        }
+        const s = join(kw, self.prev_span())
+        self.end_of_statement()?
+        Some(Stmt.Bind(mutable, pat, ty, init, else_, s))
+    }
+}

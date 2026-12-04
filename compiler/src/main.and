@@ -2,15 +2,23 @@
 // porting aids that compare each ported phase with stage0's:
 //
 //   andlang lex FILE...    the token dump of `andlang lex`
+//   andlang parse FILE...  the syntax tree dump of `andlang parse`
 //
 // With more than one file, each dump is preceded by `== FILE`.
 import std.env
 import std.fs
 import std.process
 import self.lexer.{lex}
-import self.token.{dump}
+import self.token.{Diag, dump}
+import self.parser.{parse}
+import self.parse_items
+import self.parse_attrs
+import self.parse_stmt
+import self.parse_types
+import self.parse_expr
+import self.ast_dump
 
-const USAGE: str = "usage: andlang lex FILE..."
+const USAGE: str = "usage: andlang lex|parse FILE..."
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -18,7 +26,34 @@ fn source(text: str) -> str {
     if text.starts_with("\u{feff}") { text[3..text.len()] } else { text }
 }
 
-fn lex_files(paths: [String]) -> i32 {
+/// The dump of one phase for `text`, and whether it found errors. A file
+/// with lexical errors is not parsed, as in stage0.
+fn phase_dump(phase: str, text: str) -> (String, bool) {
+    const (tokens, diags) = lex(text)
+    if phase == "lex" || !diags.is_empty() {
+        const out = if phase == "lex" { dump(tokens[..], diags[..]) } else { lex_errors(diags[..]) }
+        return (out, !diags.is_empty())
+    }
+    const (ast, pdiags) = parse(tokens)
+    var errors = false
+    for d in pdiags {
+        if d.code.as_str().starts_with("E") {
+            errors = true
+        }
+    }
+    (ast_dump.dump(ast, pdiags[..]), errors)
+}
+
+/// Only the error lines of a token dump.
+fn lex_errors(diags: [Diag]) -> String {
+    var out = String.new()
+    for d in diags {
+        out.push_str("error {d.code} {d.start} {d.end}\n")
+    }
+    out
+}
+
+fn dump_files(phase: str, paths: [String]) -> i32 {
     var status = 0
     for path in paths {
         if paths.len() > 1 {
@@ -26,9 +61,9 @@ fn lex_files(paths: [String]) -> i32 {
         }
         match fs.read_to_string(path.as_str()) {
             Ok(text) => {
-                const (tokens, diags) = lex(source(text.as_str()))
-                print(dump(tokens[..], diags[..]))
-                if !diags.is_empty() {
+                const (out, errors) = phase_dump(phase, source(text.as_str()))
+                print(out)
+                if errors && status == 0 {
                     status = 1
                 }
             },
@@ -43,9 +78,9 @@ fn lex_files(paths: [String]) -> i32 {
 
 fn main() {
     const args = env.args()
-    if args.len() < 3 || args[1].as_str() != "lex" {
+    if args.len() < 3 || (args[1].as_str() != "lex" && args[1].as_str() != "parse") {
         eprintln(USAGE)
         process.exit(2)
     }
-    process.exit(lex_files(args[2..args.len()]))
+    process.exit(dump_files(args[1].as_str(), args[2..args.len()]))
 }

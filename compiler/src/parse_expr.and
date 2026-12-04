@@ -1,0 +1,899 @@
+// Statements ([gram.stmt]) and expressions by precedence climbing, with
+// interpolated strings ([gram.expr]), as in
+// stage0/src/parser/{stmt,expr}.rs.
+
+import self.ast.{
+    Arg, BinOp, Block, CastKind, ClosureParam, Expr, ExprKind, FieldInit, Ident, MatchArm,
+    ParamMode, Span, Stmt, StrPiece, TypeExpr, UnOp, join, span,
+}
+import self.parser.{Parser, assign_op, binary_op, is_continuation, punct_of}
+import self.token.{Kw, StrKind, StrPart, TokenKind, clone_opt}
+
+fn is_comparison(op: BinOp) -> bool {
+    op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge
+}
+
+fn is_bitwise(op: BinOp) -> bool {
+    op is .BitAnd || op is .BitOr || op is .BitXor || op is .Shl || op is .Shr
+}
+
+impl Parser {
+    pkg fn espan(self, e: Id[Expr]) -> Span { self.ast.exprs[e].span }
+
+    pkg fn add_expr(mut self, take kind: ExprKind, s: Span) -> Id[Expr] {
+        self.ast.exprs.add(Expr { kind, span: s })
+    }
+
+    // -------------------------------------------------------- expressions
+
+    /// An expression where an assignment operator may not follow (E0201).
+    pkg fn expr_no_assign(mut self) -> Id[Expr]? {
+        const e = self.expr()?
+        if assign_op(self.tok()).is_some() && (!self.at_nl() || is_continuation(self.tok())) {
+            const s = self.tok_span()
+            self.error("E0201", s, "assignment is a statement and cannot be used as a value")
+            return None
+        }
+        Some(e)
+    }
+
+    pkg fn expr(mut self) -> Id[Expr]? {
+        const start = self.tok_span()
+        if self.at_kw(Kw.Return) || self.at_kw(Kw.Break) || self.at_kw(Kw.Continue) {
+            return self.jump()
+        }
+        if self.at_kw(Kw.Take) && self.nth_punct(1, "(") && self.parens_then_arrow(self.pos + 2) {
+            return self.unsupported("`take` closures are")
+        }
+        if self.at_kw(Kw.Take) && self.nth_punct(2, "=>") {
+            return self.unsupported("`take` closures are")
+        }
+        if self.at_ident() && self.nth_punct(1, "=>") {
+            return self.closure()
+        }
+        if self.at_punct("(") && self.parens_then_arrow(self.pos + 1) {
+            return self.closure()
+        }
+        if self.at_punct("..") || self.at_punct("..=") {
+            const inclusive = self.at_punct("..=")
+            self.skip()
+            if self.range_end_absent() {
+                if inclusive {
+                    self.error("E0203", start, "an inclusive range needs an end: `..=end`")
+                    return None
+                }
+                return Some(self.add_expr(ExprKind.Range(None, None, inclusive), start))
+            }
+            const end = self.binary(0)?
+            const s = join(start, self.espan(end))
+            return Some(self.add_expr(ExprKind.Range(None, Some(end), inclusive), s))
+        }
+        const e = self.binary(0)?
+        if self.at_line_end() {
+            return Some(e)
+        }
+        if !self.at_punct("..") && !self.at_punct("..=") {
+            // `=>` after an expression ends it: closures are recognized
+            // before the operand ([gram.ambiguity]).
+            return Some(e)
+        }
+        const inclusive = self.at_punct("..=")
+        const op_span = self.bump()
+        if self.range_end_absent() {
+            if inclusive {
+                self.error("E0203", op_span, "an inclusive range needs an end: `start..=end`")
+                return None
+            }
+            const s = join(self.espan(e), op_span)
+            return Some(self.add_expr(ExprKind.Range(Some(e), None, inclusive), s))
+        }
+        const end = self.binary(0)?
+        if self.at_punct("..") || self.at_punct("..=") {
+            const s = self.tok_span()
+            self.error("E0202", s, "range operators cannot be chained")
+            return None
+        }
+        const s = join(self.espan(e), self.espan(end))
+        Some(self.add_expr(ExprKind.Range(Some(e), Some(end), inclusive), s))
+    }
+
+    /// After `..`: true if no end operand follows.
+    fn range_end_absent(self) -> bool {
+        if self.at_line_end() {
+            return true
+        }
+        const tk = self.tok()
+        match tk.kind {
+            .Punct(p) => {
+                const q = p.as_str()
+                q == ")" || q == "]" || q == "}}" || q == "," || q == ";" || q == "=" || q == "=>"
+                    || (q == "{{" && self.no_struct)
+            },
+            .Eof => true,
+            .Kw(k) => k == Kw.Else,
+            _ => false,
+        }
+    }
+
+    /// After `return`, `break` or a label: an operand is present only if
+    /// it starts on the same line.
+    fn value_follows(self) -> bool {
+        const t = self.tok()
+        const closer = match t.kind {
+            .Punct(p) => {
+                const q = p.as_str()
+                q == ")" || q == "]" || q == "}}" || q == "," || q == ";"
+            },
+            _ => false,
+        }
+        (!t.nl || is_continuation(t)) && !(t.kind is .Eof) && !closer && !self.at_kw(Kw.Else)
+    }
+
+    /// `return [expr]`, `break [label] [expr]`, `continue [label]`
+    /// ([gram.expr]).
+    fn jump(mut self) -> Id[Expr]? {
+        const is_return = self.at_kw(Kw.Return)
+        const is_continue = self.at_kw(Kw.Continue)
+        const kw = self.bump()
+        var label: Ident? = None
+        const tk = self.tok()
+        if !is_return && tk.kind is .Ident(name) && self.value_follows() {
+            var known = false
+            for l in self.labels {
+                if l.as_str() == name.as_str() {
+                    known = true
+                }
+            }
+            if known {
+                label = Some(self.ident("a label")?)
+            }
+        }
+        var end = join(kw, self.prev_span())
+        if is_continue {
+            return Some(self.add_expr(ExprKind.Continue(label), end))
+        }
+        var value: Id[Expr]? = None
+        if self.value_follows() {
+            const v = self.expr_no_assign()?
+            end = join(kw, self.espan(v))
+            value = Some(v)
+        }
+        if is_return {
+            return Some(self.add_expr(ExprKind.Return(value), end))
+        }
+        Some(self.add_expr(ExprKind.Break(label, value), end))
+    }
+
+    /// `if`, blocks and loops, with an optional loop label.
+    pkg fn block_like(mut self) -> Id[Expr]? {
+        var label: Ident? = None
+        if self.at_ident() && self.nth_punct(1, ":") {
+            label = Some(self.ident("a label")?)
+            self.skip() // :
+        }
+        const start = match label {
+            Some(l) => l.span,
+            None => self.tok_span(),
+        }
+        if self.at_kw(Kw.If) {
+            return self.if_expr()
+        }
+        if self.at_kw(Kw.Match) {
+            return self.match_expr()
+        }
+        if self.at_punct("{{") {
+            return self.block_expr()
+        }
+        if self.at_kw(Kw.Loop) {
+            self.skip()
+            const body = self.loop_body(label)?
+            const s = join(start, body.span)
+            return Some(self.add_expr(ExprKind.Loop(label, body), s))
+        }
+        if self.at_kw(Kw.While) {
+            self.skip()
+            if self.at_kw(Kw.Const) || self.at_kw(Kw.Var) {
+                return self.unsupported("`while const` is")
+            }
+            const cond = self.expr_no_struct()?
+            self.loop_specs()?
+            const body = self.loop_body(label)?
+            const s = join(start, body.span)
+            return Some(self.add_expr(ExprKind.While(label, cond, body), s))
+        }
+        if self.at_kw(Kw.For) {
+            self.skip()
+            const pat = self.pattern()?
+            if !self.at_kw(Kw.In) {
+                return self.unexpected("`in`")
+            }
+            self.skip()
+            const mode = self.param_mode()
+            const iter = self.expr_no_struct()?
+            self.loop_specs()?
+            const body = self.loop_body(label)?
+            const s = join(start, body.span)
+            return Some(self.add_expr(ExprKind.For(label, pat, mode, iter, body), s))
+        }
+        self.unexpected("`loop`, `while` or `for` after a label")
+    }
+
+    fn loop_specs(mut self) -> ()? {
+        if self.at_word("invariant") || self.at_word("decreases") {
+            return self.unsupported("loop contracts are")
+        }
+        Some(())
+    }
+
+    fn loop_body(mut self, label: Ident?) -> Block? {
+        if !self.at_punct("{{") {
+            return self.unexpected("`{{` to start the loop body")
+        }
+        const name = match label {
+            Some(l) => l.name.clone(),
+            None => String.new(),
+        }
+        self.labels.push(name)
+        const body = self.block()
+        const _ = self.labels.pop()
+        body
+    }
+
+    /// Precedence climbing over [gram.expr] levels 4 to 12.
+    pkg fn binary(mut self, min_prec: u8) -> Id[Expr]? {
+        var lhs = self.cast()?
+        loop {
+            if self.at_line_end() {
+                return Some(lhs)
+            }
+            // `expr is pattern` has the precedence of a comparison
+            // ([gram.expr] `cmp_expr`).
+            if self.at_kw(Kw.Is) {
+                if 4 < min_prec {
+                    return Some(lhs)
+                }
+                self.skip()
+                const pat = self.pattern()?
+                const s = join(self.espan(lhs), self.pat_span(pat))
+                lhs = self.add_expr(ExprKind.Is(lhs, pat), s)
+                continue
+            }
+            const op = match binary_op(self.tok()) {
+                Some(o) => o,
+                None => return Some(lhs),
+            }
+            if op.prec < min_prec {
+                return Some(lhs)
+            }
+            const op_span = self.tok_span()
+            const e_lhs = self.ast.exprs.get(lhs)
+            const chained = e_lhs.kind is .Binary(prev, ..) && is_comparison(prev)
+            if is_comparison(op.op) && chained {
+                self.error("E0202", op_span, "comparison operators cannot be chained")
+                return None
+            }
+            self.skip()
+            const rhs = self.binary(op.prec + 1)?
+            if is_comparison(op.op) {
+                self.warn_bitwise_operand(lhs)
+                self.warn_bitwise_operand(rhs)
+            }
+            const s = join(self.espan(lhs), self.espan(rhs))
+            lhs = self.add_expr(ExprKind.Binary(op.op, op_span, lhs, rhs), s)
+        }
+    }
+
+    /// W0201: a bitwise operation as an unparenthesized operand of a
+    /// comparison.
+    fn warn_bitwise_operand(mut self, side: Id[Expr]) {
+        const e_side = self.ast.exprs.get(side)
+        if e_side.kind is .Binary(inner, ..) && is_bitwise(inner) {
+            const s = self.espan(side)
+            self.error("W0201", s, "bitwise operator mixed with a comparison without parentheses")
+        }
+    }
+
+    fn cast(mut self) -> Id[Expr]? {
+        var e = self.unary()?
+        loop {
+            if self.at_line_end() {
+                return Some(e)
+            }
+            const kind = if self.at_kw(Kw.As) {
+                CastKind.Lossless
+            } else if self.at_kw(Kw.AsQ) {
+                CastKind.Checked
+            } else if self.at_kw(Kw.AsBang) {
+                CastKind.Wrapping
+            } else {
+                return Some(e)
+            }
+            self.skip()
+            const ty = self.type_expr()?
+            const s = join(self.espan(e), self.ast.types[ty].span())
+            e = self.add_expr(ExprKind.Cast(kind, e, ty), s)
+        }
+    }
+
+    fn unary(mut self) -> Id[Expr]? {
+        const start = self.tok_span()
+        if self.at_kw(Kw.Take) {
+            self.skip()
+            const operand = self.unary()?
+            const s = join(start, self.espan(operand))
+            return Some(self.add_expr(ExprKind.Take(operand), s))
+        }
+        const op = match punct_of(self.tok()) {
+            "-" => UnOp.Neg,
+            "!" => UnOp.Not,
+            "~" => UnOp.BitNot,
+            "*" => UnOp.Deref,
+            _ => return self.postfix(),
+        }
+        self.skip()
+        const operand = self.unary()?
+        const s = join(start, self.espan(operand))
+        Some(self.add_expr(ExprKind.Unary(op, operand), s))
+    }
+
+    /// A primary expression and its suffixes: calls, `.field`, `.0`,
+    /// `[index]`, `?` and struct literals ([gram.expr]).
+    fn postfix(mut self) -> Id[Expr]? {
+        var e = self.primary()?
+        loop {
+            const nl = self.at_nl()
+            if self.at_punct("(") && !nl {
+                const (args, close) = self.call_args()?
+                const s = join(self.espan(e), close)
+                e = self.add_expr(ExprKind.Call(e, args), s)
+            } else if self.at_punct(".") {
+                self.skip()
+                e = self.member(e)?
+            } else if self.at_punct("[") && !nl {
+                self.skip()
+                e = self.bracket_suffix(e)?
+            } else if self.at_punct("?") && !nl {
+                const q = self.bump()
+                const s = join(self.espan(e), q)
+                e = self.add_expr(ExprKind.Try(e), s)
+            } else if self.at_punct("?.") {
+                return self.unsupported("optional chaining is")
+            } else if self.at_punct("{{") && !nl && !self.no_struct && self.is_path_expr(e) {
+                e = self.struct_lit(e)?
+            } else {
+                return Some(e)
+            }
+        }
+    }
+
+    fn is_path_expr(self, e: Id[Expr]) -> bool {
+        const e_e = self.ast.exprs.get(e)
+        match e_e.kind {
+            .Name(_) => true,
+            .Field(..) => true,
+            _ => false,
+        }
+    }
+
+    /// After `e.`: a tuple field (a plain decimal number), `Self`, or a
+    /// field or method name.
+    fn member(mut self, e: Id[Expr]) -> Id[Expr]? {
+        const it = self.tok_span()
+        const tk = self.tok()
+        if tk.kind is .Int(digits, suffix) {
+            const d = digits.as_str()
+            const plain = suffix.is_none() && !d.starts_with("0x") && !d.starts_with("0o")
+                && !d.starts_with("0b") && (d == "0" || !d.starts_with("0")) && d.len() <= 9
+            if !plain {
+                self.error("E0203", it, "a tuple field is a plain decimal number such as `0` or `1`")
+                return None
+            }
+            var index: u32 = 0
+            for c in d.chars() {
+                index = index * 10 + (c as u32 - '0' as u32)
+            }
+            self.skip()
+            const s = join(self.espan(e), it)
+            return Some(self.add_expr(ExprKind.TupleField(e, index, it), s))
+        }
+        if self.at_kw(Kw.SelfType) {
+            const st = self.bump()
+            const s = join(self.espan(e), st)
+            return Some(self.add_expr(ExprKind.Field(e, Ident { name: "Self".to_string(), span: st }), s))
+        }
+        const name = self.ident("a field or method name")?
+        const s = join(self.espan(e), name.span)
+        Some(self.add_expr(ExprKind.Field(e, name), s))
+    }
+
+    /// After `e[`: an index, or explicit generic arguments such as
+    /// `Map[K, V]` ([gram.ambiguity]).
+    fn bracket_suffix(mut self, e: Id[Expr]) -> Id[Expr]? {
+        const saved = self.no_struct
+        self.no_struct = false
+        const index = self.expr_no_assign()
+        if index.is_none() {
+            self.no_struct = saved
+            return None
+        }
+        const index = index.unwrap()
+        if self.at_punct(",") {
+            var args = List[Id[Expr]].new()
+            args.push(index)
+            // A trailing comma before `]` is allowed.
+            while self.eat_punct(",") && !self.at_punct("]") {
+                match self.expr_no_assign() {
+                    Some(a) => args.push(a),
+                    None => {
+                        self.no_struct = saved
+                        return None
+                    },
+                }
+            }
+            self.no_struct = saved
+            const close = self.expect_punct("]")?
+            const s = join(self.espan(e), close)
+            return Some(self.add_expr(ExprKind.Instantiate(e, args), s))
+        }
+        self.no_struct = saved
+        const close = self.expect_punct("]")?
+        const s = join(self.espan(e), close)
+        Some(self.add_expr(ExprKind.Index(e, index), s))
+    }
+
+    /// The path of a struct literal's type: names joined by `.`.
+    fn path_of(self, e: Id[Expr], mut out: List[Ident]) -> bool {
+        const e_e = self.ast.exprs.get(e)
+        match e_e.kind {
+            .Name(i) => {
+                out.push(i.clone())
+                true
+            },
+            .Field(base, name) => {
+                const ok = self.path_of(base, mut out)
+                out.push(name.clone())
+                ok
+            },
+            _ => false,
+        }
+    }
+
+    /// `Path { field: value, shorthand, ..base }` ([gram.expr] `struct_lit`).
+    fn struct_lit(mut self, path_expr: Id[Expr]) -> Id[Expr]? {
+        const start = self.espan(path_expr)
+        var path = List[Ident].new()
+        if !self.path_of(path_expr, mut path) {
+            return self.unexpected("a struct name before `{{`")
+        }
+        self.skip() // {
+        var fields = List[FieldInit].new()
+        var base: Id[Expr]? = None
+        const saved = self.no_struct
+        self.no_struct = false
+        const ok = self.struct_lit_fields(mut fields, mut base)
+        self.no_struct = saved
+        ok?
+        const close = self.bump()
+        Some(self.add_expr(ExprKind.StructLit(path, fields, base), join(start, close)))
+    }
+
+    fn struct_lit_fields(mut self, mut fields: List[FieldInit], mut base: Id[Expr]?) -> ()? {
+        loop {
+            if self.at_punct("}}") {
+                break
+            }
+            if self.at_punct("..") {
+                self.skip() // ..
+                base = Some(self.expr_no_assign()?)
+                const _ = self.eat_punct(",")
+                if !self.at_punct("}}") {
+                    return self.unexpected("`}}` after the `..` base expression")
+                }
+                break
+            }
+            const name = self.ident("a field name")?
+            const value = if self.eat_punct(":") { Some(self.expr_no_assign()?) } else { None }
+            fields.push(FieldInit { name, value })
+            if self.eat_punct(",") || self.at_punct("}}") || self.at_nl() {
+                continue
+            }
+            return self.unexpected("`,` or `}}` in a struct literal")
+        }
+        Some(())
+    }
+
+    fn call_args(mut self) -> (List[Arg], Span)? {
+        self.skip() // (
+        var args = List[Arg].new()
+        const saved = self.no_struct
+        self.no_struct = false
+        const ok = self.call_arg_list(mut args)
+        self.no_struct = saved
+        ok?
+        const close = self.bump()
+        Some((args, close))
+    }
+
+    fn call_arg_list(mut self, mut args: List[Arg]) -> ()? {
+        loop {
+            if self.at_punct(")") {
+                break
+            }
+            var label: Ident? = None
+            if self.at_ident() && self.nth_punct(1, ":") {
+                label = Some(self.ident("a label")?)
+                self.skip() // :
+            }
+            // `take x` in an argument is the explicit-move expression
+            // ([own.move.explicit]), parsed by `unary`.
+            var mode = ParamMode.Borrow
+            if self.at_kw(Kw.Mut) {
+                self.skip()
+                mode = ParamMode.Mut
+            }
+            const value = self.expr_no_assign()?
+            args.push(Arg { label, mode, value })
+            if self.eat_punct(",") {
+                continue
+            }
+            if !self.at_punct(")") {
+                return self.unexpected("`,` or `)`")
+            }
+        }
+        Some(())
+    }
+
+    fn if_expr(mut self) -> Id[Expr]? {
+        const if_span = self.bump() // if
+        const cond = self.expr_no_struct()?
+        if !self.at_punct("{{") {
+            return self.unexpected("`{{` after the `if` condition")
+        }
+        const then = self.block()?
+        var end = then.span
+        var else_: Id[Expr]? = None
+        if self.at_kw(Kw.Else) {
+            self.skip()
+            const e = if self.at_kw(Kw.If) {
+                self.if_expr()?
+            } else if self.at_punct("{{") {
+                self.block_expr()?
+            } else {
+                return self.unexpected("`{{` or `if` after `else`")
+            }
+            end = self.espan(e)
+            else_ = Some(e)
+        }
+        Some(self.add_expr(ExprKind.If(cond, then, else_), join(if_span, end)))
+    }
+
+    /// [gram.expr] `match_expr`. Arms are separated by commas; an arm whose
+    /// body is a block needs none.
+    fn match_expr(mut self) -> Id[Expr]? {
+        const kw = self.bump() // match
+        const scrutinee = self.expr_no_struct()?
+        if !self.at_punct("{{") {
+            return self.unexpected("`{{` after the `match` value")
+        }
+        self.skip()
+        var arms = List[MatchArm].new()
+        const saved = self.no_struct
+        self.no_struct = false
+        loop {
+            if self.at_punct("}}") {
+                break
+            }
+            if self.at_eof() {
+                self.no_struct = saved
+                return self.unexpected("`}}` to close the `match`")
+            }
+            match self.match_arm() {
+                Some(arm) => arms.push(arm),
+                // Report one error per arm and continue with the next.
+                None => self.skip_arm(),
+            }
+        }
+        self.no_struct = saved
+        const close = self.bump()
+        Some(self.add_expr(ExprKind.Match(scrutinee, arms), join(kw, close)))
+    }
+
+    fn match_arm(mut self) -> MatchArm? {
+        const pat = self.pattern()?
+        // A guard ends at `=>`, so it is parsed below the level where
+        // `name =>` would start a closure.
+        var guard: Id[Expr]? = None
+        if self.at_kw(Kw.If) {
+            self.skip()
+            guard = Some(self.binary(0)?)
+        }
+        self.expect_punct("=>")?
+        if self.at_punct("{{") {
+            const b = self.block_expr()?
+            const _ = self.eat_punct(",")
+            return Some(MatchArm { pat, guard, body: b })
+        }
+        const e = self.expr()?
+        if assign_op(self.tok()).is_some() && (!self.at_nl() || is_continuation(self.tok())) {
+            const s = self.tok_span()
+            self.error("E0201", s, "assignment is a statement and cannot be used as a value")
+            return None
+        }
+        if !self.eat_punct(",") && !self.at_punct("}}") {
+            return self.unexpected("`,` or `}}` after a match arm")
+        }
+        Some(MatchArm { pat, guard, body: e })
+    }
+
+    fn block_expr(mut self) -> Id[Expr]? {
+        const b = self.block()?
+        const s = b.span
+        Some(self.add_expr(ExprKind.Block(b), s))
+    }
+
+    /// An expression without operators or postfix forms ([gram.expr]).
+    pkg fn primary(mut self) -> Id[Expr]? {
+        const s = self.tok_span()
+        const tk = self.tok()
+        if tk.kind is .Str(..) {
+            return self.str_lit()
+        }
+        if self.at_ident() && self.nth_punct(1, ":") && self.loop_kw_at(2) {
+            // A labeled loop used as a value: `const x = name: loop { ... }`.
+            return self.block_like()
+        }
+        const tk = self.tok()
+        if tk.kind is .Ident(name) {
+            const n = name.clone()
+            self.skip()
+            return Some(self.add_expr(ExprKind.Name(Ident { name: n, span: s }), s))
+        }
+        if self.at_punct("(") {
+            return self.paren_or_tuple()
+        }
+        if self.literal_kind() {
+            return self.literal()
+        }
+        if self.at_kw(Kw.If) {
+            return self.if_expr()
+        }
+        if self.at_punct("{{") {
+            return self.block_expr()
+        }
+        if self.at_kw(Kw.Match) {
+            return self.match_expr()
+        }
+        if self.at_kw(Kw.Loop) || self.at_kw(Kw.While) || self.at_kw(Kw.For) {
+            return self.block_like()
+        }
+        if self.at_kw(Kw.Return) || self.at_kw(Kw.Break) || self.at_kw(Kw.Continue) {
+            return self.jump()
+        }
+        self.keyword_primary(s)
+    }
+
+    /// The primary expressions that start with `@`, `.`, `[` or a keyword
+    /// other than a literal or control flow.
+    fn keyword_primary(mut self, s: Span) -> Id[Expr]? {
+        if self.at_punct("@") && self.nth_word(1, "unchecked") && self.nth_punct(2, "{{") {
+            self.skip()
+            self.skip()
+            const b = self.block()?
+            const bs = join(s, b.span)
+            return Some(self.add_expr(ExprKind.Unchecked(b), bs))
+        }
+        if self.at_kw(Kw.Unsafe) && self.nth_punct(1, "{{") {
+            self.skip()
+            const b = self.block()?
+            const bs = join(s, b.span)
+            return Some(self.add_expr(ExprKind.Unsafe(b), bs))
+        }
+        if self.at_kw(Kw.Unsafe) {
+            self.skip()
+            return self.unexpected("`{{` after `unsafe`")
+        }
+        if self.at_kw(Kw.Comptime) {
+            return self.unsupported("`comptime` is")
+        }
+        if self.at_kw(Kw.Asm) {
+            return self.unsupported("inline assembly is")
+        }
+        if self.at_kw(Kw.SelfValue) || self.at_kw(Kw.SelfType) {
+            const name = if self.at_kw(Kw.SelfValue) { "self" } else { "Self" }
+            self.skip()
+            return Some(self.add_expr(ExprKind.Name(Ident { name: name.to_string(), span: s }), s))
+        }
+        if self.at_kw(Kw.Mut) {
+            return self.unsupported("closures are")
+        }
+        if self.at_punct("[") {
+            return self.array_lit()
+        }
+        if self.at_punct(".") && self.nth_ident(1) {
+            self.skip()
+            const name = self.ident("a variant name")?
+            const vs = join(s, name.span)
+            return Some(self.add_expr(ExprKind.InferredVariant(name), vs))
+        }
+        self.unexpected("an expression")
+    }
+
+    fn literal_kind(self) -> bool {
+        const tk = self.tok()
+        match tk.kind {
+            .Int(..) => true,
+            .Float(..) => true,
+            .Byte(_) => true,
+            .Char(_) => true,
+            .Kw(k) => k == Kw.True || k == Kw.False,
+            _ => false,
+        }
+    }
+
+    /// A number, byte, character or boolean literal.
+    fn literal(mut self) -> Id[Expr]? {
+        const s = self.tok_span()
+        const tk = self.tok()
+        const kind = match tk.kind {
+            .Int(digits, suffix) => ExprKind.Int(digits.clone(), clone_opt(suffix)),
+            .Float(text, suffix) => ExprKind.Float(text.clone(), clone_opt(suffix)),
+            .Kw(k) => ExprKind.Bool(k == Kw.True),
+            // A byte literal is a `u8` ([lex.literal.char]).
+            .Byte(v) => ExprKind.Int("{v}", Some("u8".to_string())),
+            .Char(c) => ExprKind.Char(c),
+            _ => return self.unexpected("a literal"),
+        }
+        self.skip()
+        Some(self.add_expr(kind, s))
+    }
+
+    /// A string literal, with its interpolations parsed.
+    fn str_lit(mut self) -> Id[Expr]? {
+        const s = self.tok_span()
+        const tk = self.tok()
+        const kind = match tk.kind {
+            .Str(k, _) => k,
+            _ => return None,
+        }
+        if kind is .Bytes {
+            return self.unsupported("byte strings are")
+        }
+        // The token's parts, copied so that the parser can move on.
+        var parts = List[StrPart].new()
+        const tk = self.tok()
+        if tk.kind is .Str(_, ps) {
+            for p in ps {
+                match p {
+                    .Text(t) => parts.push(StrPart.Text(t.clone())),
+                    .Interp(a, b, src, spec) => parts.push(StrPart.Interp(a, b, src.clone(), clone_opt(spec))),
+                }
+            }
+        }
+        self.skip()
+        if kind is .C {
+            // The lexer rejects interpolation and NUL in a C string.
+            var text = String.new()
+            for p in parts {
+                if p is .Text(t) {
+                    text.push_str(t.as_str())
+                }
+            }
+            return Some(self.add_expr(ExprKind.CStr(text), s))
+        }
+        var pieces = List[StrPiece].new()
+        for p in take parts {
+            var q = p
+            match take q {
+                .Text(t) => pieces.push(StrPiece.Text(t)),
+                .Interp(a, b, src, spec) => {
+                    const exact = !(kind is .Multiline) && self.span_override.is_none()
+                    const at = if self.span_override is Some(o) { o } else { span(a, b) }
+                    const e = self.interpolation(src.as_str(), at, exact)?
+                    pieces.push(StrPiece.Interp(e, spec))
+                },
+            }
+        }
+        Some(self.add_expr(ExprKind.Str(pieces), s))
+    }
+
+    /// `()`, `(e)` or a tuple `(a, b)`.
+    fn paren_or_tuple(mut self) -> Id[Expr]? {
+        const open = self.bump()
+        if self.at_punct(")") {
+            const close = self.bump()
+            return Some(self.add_expr(ExprKind.Unit, join(open, close)))
+        }
+        const saved = self.no_struct
+        self.no_struct = false
+        const inner = self.expr_no_assign()
+        if inner.is_none() {
+            self.no_struct = saved
+            return None
+        }
+        const inner = inner.unwrap()
+        if self.at_punct(",") {
+            var elems = List[Id[Expr]].new()
+            elems.push(inner)
+            const ok = self.more_elems(mut elems, ")")
+            self.no_struct = saved
+            ok?
+            const close = self.expect_punct(")")?
+            if elems.len() == 1 {
+                return self.one_tuple(join(open, close))
+            }
+            return Some(self.add_expr(ExprKind.Tuple(elems), join(open, close)))
+        }
+        self.no_struct = saved
+        const close = self.expect_punct(")")?
+        Some(self.add_expr(ExprKind.Paren(inner), join(open, close)))
+    }
+
+    /// `, e` repeated, allowing a trailing comma before `close`.
+    fn more_elems(mut self, mut elems: List[Id[Expr]], close: str) -> ()? {
+        while self.eat_punct(",") {
+            if self.at_punct(close) {
+                break
+            }
+            elems.push(self.expr_no_assign()?)
+        }
+        Some(())
+    }
+
+    /// `[a, b]`, `[]` or `[v; n]`.
+    fn array_lit(mut self) -> Id[Expr]? {
+        const saved = self.no_struct
+        self.no_struct = false
+        const e = self.array_body()
+        self.no_struct = saved
+        e
+    }
+
+    fn array_body(mut self) -> Id[Expr]? {
+        const open = self.bump()
+        if self.at_punct("]") {
+            const close = self.bump()
+            return Some(self.add_expr(ExprKind.Array(List.new()), join(open, close)))
+        }
+        const first = self.expr_no_assign()?
+        if self.eat_punct(";") {
+            const count = self.expr_no_assign()?
+            const close = self.expect_punct("]")?
+            return Some(self.add_expr(ExprKind.Repeat(first, count), join(open, close)))
+        }
+        var elems = List[Id[Expr]].new()
+        elems.push(first)
+        self.more_elems(mut elems, "]")?
+        const close = self.expect_punct("]")?
+        Some(self.add_expr(ExprKind.Array(elems), join(open, close)))
+    }
+
+    /// A closure: `x => e` or `(a, mut b: T) -> R => e` ([expr.closure]).
+    fn closure(mut self) -> Id[Expr]? {
+        const start = self.tok_span()
+        var params = List[ClosureParam].new()
+        if self.eat_punct("(") {
+            while !self.at_punct(")") {
+                const mode = self.param_mode()
+                const name = self.ident("a closure parameter")?
+                const ty = if self.eat_punct(":") { Some(self.type_expr()?) } else { None }
+                params.push(ClosureParam { mode, name, ty })
+                if !self.eat_punct(",") && !self.at_punct(")") {
+                    return self.unexpected("`,` or `)`")
+                }
+            }
+            self.skip()
+        } else {
+            const name = self.ident("a closure parameter")?
+            params.push(ClosureParam { mode: ParamMode.Borrow, name, ty: None })
+        }
+        const ret = if self.eat_punct("->") { Some(self.type_expr()?) } else { None }
+        self.expect_punct("=>")?
+        const saved = self.no_struct
+        self.no_struct = false
+        const body = self.expr_no_assign()
+        self.no_struct = saved
+        const body = body?
+        const s = join(start, self.espan(body))
+        Some(self.add_expr(ExprKind.Closure(params, ret, body), s))
+    }
+}

@@ -1,0 +1,338 @@
+// String literals ([lex.literal.string]): plain, C, byte, raw and
+// multi-line strings with their escapes and interpolations, as in
+// stage0/src/lexer/literals.rs.
+
+import self.lexer.{Lexer, new_lexer}
+import self.token.{StrKind, StrPart, TokenKind}
+
+/// One line of a multi-line string body, without a trailing `\r`.
+fn without_cr(line: str) -> str {
+    if line.ends_with("\r") { line[0..line.len() - 1] } else { line }
+}
+
+/// The number of leading spaces and tabs.
+fn indentation(line: str) -> usize {
+    var n: usize = 0
+    while n < line.len() && (line.byte_at(n) == b' ' || line.byte_at(n) == b'\t') {
+        n += 1
+    }
+    n
+}
+
+/// The body of a multi-line string without the common indentation of its
+/// non-blank lines; a last line of only whitespace is dropped.
+fn dedent(raw: str) -> String {
+    var lines = List[String].new()
+    var start: usize = 0
+    for i in 0..raw.len() {
+        if raw.byte_at(i) == b'\n' {
+            lines.push(without_cr(raw[start..i]).to_string())
+            start = i + 1
+        }
+    }
+    lines.push(without_cr(raw[start..raw.len()]).to_string())
+    const last_blank = lines[lines.len() - 1].as_str().trim().is_empty()
+    var indent: usize = 0
+    var found = false
+    for l in lines {
+        if !l.as_str().trim().is_empty() {
+            const n = indentation(l.as_str())
+            if !found || n < indent {
+                indent = n
+                found = true
+            }
+        }
+    }
+    var count = lines.len()
+    if last_blank {
+        count -= 1
+    }
+    var out = String.new()
+    for i in 0..count {
+        if i > 0 {
+            out.push('\n')
+        }
+        const l = lines[i].as_str()
+        if l.len() >= indent {
+            out.push_str(l[indent..l.len()])
+        } else {
+            out.push_str(l.trim_start())
+        }
+    }
+    out
+}
+
+impl Lexer {
+    pkg fn byte_string(mut self, start: usize) -> TokenKind {
+        self.advance()
+        var text = String.new()
+        loop {
+            match self.peek() {
+                None => {
+                    self.err("E0107", start, self.pos)
+                    break
+                },
+                Some('\n') => {
+                    self.err("E0107", start, self.pos)
+                    break
+                },
+                Some('"') => {
+                    self.advance()
+                    break
+                },
+                Some('\\') => {
+                    self.advance()
+                    match self.byte_escape() {
+                        Some(b) => text.push(char.from_u32(b).unwrap()),
+                        None => {},
+                    }
+                },
+                Some(c) => {
+                    self.advance()
+                    if !c.is_ascii() {
+                        self.err("E0106", self.pos - c.len_utf8(), self.pos)
+                    }
+                    text.push(c)
+                },
+            }
+        }
+        text_literal(StrKind.Bytes, text)
+    }
+
+    pkg fn raw_string(mut self, start: usize) -> TokenKind {
+        self.advance()
+        var hashes: usize = 0
+        while self.peek_is('#') {
+            hashes += 1
+            self.advance()
+        }
+        self.advance()
+        const body_start = self.pos
+        var closing = String.from("\"")
+        for _ in 0..hashes {
+            closing.push('#')
+        }
+        var i = body_start
+        while i + closing.len() <= self.src.len() {
+            if self.bytes_at(i, closing.as_str()) {
+                const body = self.src[body_start..i]
+                self.pos = i + closing.len()
+                return text_literal(StrKind.Raw, body.to_string())
+            }
+            i += 1
+        }
+        self.pos = self.src.len()
+        self.err("E0107", start, start + 1 + hashes + 1)
+        TokenKind.Str(StrKind.Raw, List.new())
+    }
+
+    /// Plain and C strings: escapes, `{{`/`}}`, interpolation.
+    pkg fn quoted_string(mut self, start: usize, kind: StrKind) -> TokenKind {
+        self.advance()
+        const c_string = kind is .C
+        var parts = List[StrPart].new()
+        var text = String.new()
+        var any_part = false
+        loop {
+            match self.peek() {
+                Some(c) if c == '\n' || c == '\r' => {
+                    self.err("E0107", start, start + 1)
+                    break
+                },
+                None => {
+                    self.err("E0107", start, start + 1)
+                    break
+                },
+                Some('"') => {
+                    self.advance()
+                    break
+                },
+                Some('\\') => self.string_escape(c_string, mut text),
+                Some('{') if self.peek_at_is(1, '{') => {
+                    self.pos += 2
+                    text.push('{')
+                },
+                Some('}') if self.peek_at_is(1, '}') => {
+                    self.pos += 2
+                    text.push('}')
+                },
+                Some('{') if c_string => {
+                    self.err("E0106", self.pos, self.pos + 1)
+                    self.advance()
+                },
+                Some('{') => {
+                    if !text.is_empty() {
+                        parts.push(StrPart.Text(take text))
+                        text = String.new()
+                        any_part = true
+                    }
+                    match self.interpolation() {
+                        Some(p) => parts.push(p),
+                        None => break,
+                    }
+                    any_part = true
+                },
+                Some('}') => {
+                    self.err("E0106", self.pos, self.pos + 1)
+                    self.advance()
+                },
+                Some(c) => {
+                    self.advance()
+                    text.push(c)
+                },
+            }
+        }
+        if !text.is_empty() || !any_part {
+            parts.push(StrPart.Text(text))
+        }
+        TokenKind.Str(kind, parts)
+    }
+
+    /// An escape in a plain or C string, appended to `text`; NUL is not
+    /// allowed in a C string.
+    fn string_escape(mut self, c_string: bool, mut text: String) {
+        self.advance()
+        if self.escape(true) is Some(c) {
+            if c_string && c == '\0' {
+                self.err("E0106", self.pos - 2, self.pos)
+            }
+            text.push(c)
+        }
+    }
+
+    /// `{expr[:spec]}` at `{`, with the source range of `expr`; None
+    /// (reported) if the string ends.
+    fn interpolation(mut self) -> StrPart? {
+        const open = self.pos
+        self.advance()
+        const expr_start = self.pos
+        var depth = 0
+        var colon: usize = 0
+        var has_colon = false
+        loop {
+            match self.peek() {
+                None => {
+                    self.err("E0107", open, open + 1)
+                    return None
+                },
+                Some(c) if c == '\n' || c == '"' => {
+                    self.err("E0107", open, open + 1)
+                    return None
+                },
+                Some(c) if c == '(' || c == '[' || c == '{' => { depth += 1 },
+                Some(c) if c == ')' || c == ']' => { depth -= 1 },
+                Some('}') if depth == 0 => break,
+                Some('}') => { depth -= 1 },
+                Some(':') if depth == 0 && !has_colon => {
+                    colon = self.pos
+                    has_colon = true
+                },
+                _ => {},
+            }
+            self.advance()
+        }
+        const end = self.pos
+        self.advance()
+        const src = if has_colon { self.src[expr_start..colon] } else { self.src[expr_start..end] }
+        if src.trim().is_empty() {
+            self.err("E0106", open, self.pos)
+        }
+        const spec = if has_colon { Some(self.src[colon + 1..end].to_string()) } else { None }
+        Some(StrPart.Interp(expr_start, end, src.to_string(), spec))
+    }
+
+    /// `"""` multi-line strings ([lex.literal.string]).
+    pkg fn multiline_string(mut self, start: usize) -> TokenKind {
+        self.pos += 3
+        const after_open = self.pos
+        var line_end = self.pos
+        while line_end < self.src.len() && self.src.byte_at(line_end) != b'\n' {
+            line_end += 1
+        }
+        if line_end < self.src.len() && without_cr(self.src[self.pos..line_end]).trim().is_empty() {
+            self.pos = line_end + 1
+        } else {
+            self.err("E0203", start, after_open)
+        }
+        const body_start = self.pos
+        var close = body_start
+        var found = false
+        while close + 3 <= self.src.len() {
+            if self.bytes_at(close, "\"\"\"") {
+                found = true
+                break
+            }
+            close += 1
+        }
+        if !found {
+            self.pos = self.src.len()
+            self.err("E0107", start, after_open)
+            return TokenKind.Str(StrKind.Multiline, List.new())
+        }
+        self.pos = close + 3
+        const body = dedent(self.src[body_start..close])
+        TokenKind.Str(StrKind.Multiline, self.multiline_parts(body.as_str(), start, after_open))
+    }
+
+    /// The parts of a dedented multi-line body. Interpolations span the
+    /// whole literal, and errors its opening `"""`.
+    fn multiline_parts(mut self, body: str, start: usize, after_open: usize) -> List[StrPart] {
+        var sub = new_lexer(body)
+        var parts = List[StrPart].new()
+        var text = String.new()
+        var any_part = false
+        loop {
+            match sub.peek() {
+                None => break,
+                Some('\\') => {
+                    sub.advance()
+                    match sub.escape(true) {
+                        Some(c) => text.push(c),
+                        None => {},
+                    }
+                },
+                Some('{') if sub.peek_at_is(1, '{') => {
+                    sub.pos += 2
+                    text.push('{')
+                },
+                Some('}') if sub.peek_at_is(1, '}') => {
+                    sub.pos += 2
+                    text.push('}')
+                },
+                Some('{') => {
+                    if !text.is_empty() {
+                        parts.push(StrPart.Text(take text))
+                        text = String.new()
+                        any_part = true
+                    }
+                    match sub.interpolation() {
+                        // Interpolations span the whole literal.
+                        Some(.Interp(_, _, src, spec)) => {
+                            parts.push(StrPart.Interp(start, self.pos, src, spec))
+                            any_part = true
+                        },
+                        _ => break,
+                    }
+                },
+                Some(c) => {
+                    sub.advance()
+                    text.push(c)
+                },
+            }
+        }
+        for d in sub.diags {
+            self.err(d.code.as_str(), start, after_open)
+        }
+        if !text.is_empty() || !any_part {
+            parts.push(StrPart.Text(text))
+        }
+        parts
+    }
+}
+
+/// A string literal of one text part.
+fn text_literal(kind: StrKind, take text: String) -> TokenKind {
+    var parts = List[StrPart].new()
+    parts.push(StrPart.Text(text))
+    TokenKind.Str(kind, parts)
+}

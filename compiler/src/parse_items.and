@@ -1,0 +1,901 @@
+// Items: imports, functions, structs, enums, traits, impls, `extern`
+// blocks, attributes, `@cfg` and contracts ([gram.items]), as in
+// stage0/src/parser/{items,attrs,cfg,contracts}.rs.
+
+import self.ast.{
+    AliasDecl, AssocDecl, AssocType, Block, CfgPred, ConstDecl, Contract, ContractKind, EnumDecl,
+    Expr, ExprKind, FieldDecl, FnDecl, GenericParam, Ident, ImplDecl, ImportDecl, ImportItem,
+    ImportKind, InlineHint, Item, ItemKind, Param, ParamMode, SelfParam, Span, StaticDecl, Stmt,
+    StructDecl, StructKind, TestKind, TraitDecl, TypeExpr, VariantDecl, VariantField, Visibility,
+    join, span,
+}
+import self.parse_attrs.{Attrs, plain_fn, plain_text}
+import self.parser.{Parser, drain, is_item_start}
+import self.token.{Kw, StrKind, StrPart, TokenKind}
+
+fn clone_cfg(c: CfgPred) -> CfgPred {
+    match c {
+        .Flag(n) => CfgPred.Flag(n.clone()),
+        .Is(n, v) => CfgPred.Is(n.clone(), v.clone()),
+        .All(ps) => CfgPred.All(clone_cfgs(ps[..])),
+        .Any(ps) => CfgPred.Any(clone_cfgs(ps[..])),
+        .Not(ps) => CfgPred.Not(clone_cfgs(ps[..])),
+    }
+}
+
+fn clone_cfgs(ps: [CfgPred]) -> List[CfgPred] {
+    var out = List[CfgPred].new()
+    for p in ps {
+        out.push(clone_cfg(p))
+    }
+    out
+}
+
+impl Parser {
+    // --------------------------------------------------------------- file
+
+    pkg fn file(mut self) {
+        var seen_item = false
+        while !self.at_eof() {
+            if self.at_kw(Kw.Import) {
+                self.file_import(seen_item)
+                continue
+            }
+            seen_item = true
+            const start = self.pos
+            match self.items() {
+                Some(items) => {
+                    for it in take items {
+                        self.ast.items.push(it)
+                    }
+                },
+                None => {
+                    if self.pos == start {
+                        self.skip()
+                    }
+                    self.skip_item()
+                },
+            }
+        }
+    }
+
+    fn file_import(mut self, seen_item: bool) {
+        // import_decl always consumes the import keyword, even on error.
+        match self.import_decl() {
+            Some(imp) => {
+                if seen_item {
+                    self.error("E0203", imp.span, "imports must appear before items")
+                }
+                self.ast.imports.push(imp)
+            },
+            None => {
+                if !(self.at_nl() && is_item_start(self.tok())) {
+                    self.skip_item()
+                }
+            },
+        }
+    }
+
+    fn import_decl(mut self) -> ImportDecl? {
+        const start = self.bump()
+        const t1 = self.nth(1)
+        if self.at_word("c") && t1.kind is .Str(..) {
+            // `import c "header.h"` is full-profile ([ffi.cimport]).
+            return self.unsupported("C header imports are")
+        }
+        const same_package = self.at_kw(Kw.SelfValue)
+        const root = if same_package {
+            Ident { name: "self".to_string(), span: self.bump() }
+        } else {
+            self.ident("a package name or `self`")?
+        }
+        var path = List[Ident].new()
+        path.push(root)
+        var kind: ImportKind? = None
+        while self.eat_punct(".") {
+            if self.at_punct("{{") {
+                kind = Some(ImportKind.Selective(self.import_items()?))
+                break
+            }
+            path.push(self.ident("a module name")?)
+        }
+        const kind = match kind.take_out() {
+            Some(k) => k,
+            None => ImportKind.Module(self.import_alias()?),
+        }
+        const s = join(start, self.prev_span())
+        self.end_of_statement()?
+        Some(ImportDecl { same_package, path, kind, span: s })
+    }
+
+    /// `as name` after an import path, if present.
+    fn import_alias(mut self) -> Option[Ident?] {
+        if self.at_kw(Kw.As) {
+            self.skip()
+            return Some(Some(self.ident("an import alias")?))
+        }
+        Some(None)
+    }
+
+    fn import_items(mut self) -> List[ImportItem]? {
+        self.expect_punct("{{")?
+        var items = List[ImportItem].new()
+        while !self.at_punct("}}") {
+            const name = self.ident("an imported item name")?
+            const alias = self.import_alias()?
+            const s = match alias {
+                Some(a) => join(name.span, a.span),
+                None => name.span,
+            }
+            items.push(ImportItem { name, alias, span: s })
+            if !self.eat_punct(",") && !self.at_punct("}}") {
+                return self.unexpected("`,` or `}}` in an import list")
+            }
+        }
+        if items.is_empty() {
+            return self.unexpected("an imported item name")
+        }
+        self.skip()
+        Some(items)
+    }
+
+    // -------------------------------------------------------------- items
+
+    /// An item, or the functions of an `extern "C" { ... }` block.
+    pkg fn items(mut self) -> List[Item]? {
+        const start = self.tok_span()
+        var attrs = self.attributes()?
+        const t1 = self.nth(1)
+        if self.at_kw(Kw.Extern) && t1.kind is .Str(..) && self.nth_punct(2, "{{") {
+            if attrs.derive_span is Some(s) {
+                self.error("E0203", s, "`@derive` applies only to structs and enums")
+                return None
+            }
+            if attrs.lang is Some(l) {
+                self.error("E0203", l.span, "`@lang` does not apply to `extern` blocks")
+                return None
+            }
+            // `@cfg` on the block applies to each of its functions.
+            var fns = self.extern_block(attrs.link.take_out())?
+            for f in mut fns {
+                f.cfg = clone_cfgs(attrs.cfg[..])
+            }
+            return Some(fns)
+        }
+        if attrs.link is Some(l) {
+            self.error("E0203", l.span, "`@link` applies only to `extern` blocks")
+            return None
+        }
+        var out = List[Item].new()
+        out.push(self.item(start, take attrs)?)
+        Some(out)
+    }
+
+    /// `"C"` after `extern`: the only ABI in the core profile.
+    pkg fn abi(mut self) -> ()? {
+        const s = self.tok_span()
+        const tk = self.tok()
+        if !(tk.kind is .Str(..)) {
+            return self.unexpected("an ABI string such as `\"C\"`")
+        }
+        const tk = self.tok()
+        const abi = match plain_text(tk.kind) {
+            Some(t) => t,
+            None => String.new(),
+        }
+        self.skip()
+        if abi.as_str() == "C" {
+            return Some(())
+        }
+        if abi.as_str() == "system" {
+            self.error("E0200", s, "the `\"system\"` ABI is not yet supported by stage0")
+            return None
+        }
+        self.error("E0203", s, "unknown ABI: the core profile supports `extern \"C\"`")
+        None
+    }
+
+    /// `extern "C" { fn name(params) -> T ... }` ([ffi.extern]).
+    fn extern_block(mut self, take link: Ident?) -> List[Item]? {
+        self.skip() // extern
+        self.abi()?
+        self.skip() // {
+        var items = List[Item].new()
+        loop {
+            const start = self.tok_span()
+            var safe = false
+            if self.at_punct("}}") {
+                self.skip()
+                break
+            }
+            if self.at_punct("@") {
+                self.skip()
+                const name = self.ident("an attribute name")?
+                if name.name.as_str() != "safe" {
+                    self.error("E0200", join(start, name.span), "unsupported attribute")
+                    return None
+                }
+                safe = true
+            }
+            const vis = self.visibility()
+            if self.at_kw(Kw.Static) {
+                return self.unsupported("foreign statics are")
+            }
+            if !self.at_kw(Kw.Fn) {
+                return self.unexpected("`fn` or `}}` in an `extern` block")
+            }
+            var f = self.fn_decl()?
+            if f.body is Some(b) {
+                self.error("E0203", b.span, "a foreign function has no body; it is defined in C")
+                return None
+            }
+            f.extern_c = true
+            f.safe = safe
+            f.vis = vis
+            f.link = match link {
+                Some(l) => Some(l.clone()),
+                None => None,
+            }
+            const s = join(start, self.prev_span())
+            items.push(Item { vis, kind: ItemKind.Fn(f), span: s, lang: None, cfg: List.new() })
+        }
+        Some(items)
+    }
+
+    fn item(mut self, start: Span, take attrs: Attrs) -> Item? {
+        var a = attrs
+        var item = self.item_inner(start)?
+        item.lang = a.lang.take_out()
+        item.cfg = drain(mut a.cfg)
+        if a.test_span is Some(s) && a.test is Some(_) && item.kind is .Fn(_) {
+            // Tests are compiled only by `andlang test`.
+            item.cfg.push(CfgPred.Flag(Ident { name: "test".to_string(), span: s }))
+        }
+        var kind = take item.kind
+        item.kind = self.apply_attrs(take kind, mut a)?
+        Some(item)
+    }
+
+    /// Reports each attribute that does not apply to the item, in stage0's
+    /// order; only a misplaced `@derive` fails the item.
+    fn misplaced_attrs(mut self, kind: ItemKind, a: Attrs) -> ()? {
+        const is_fn = kind is .Fn(_)
+        const c_abi = kind is .Fn(f) && f.c_abi
+        const unsafe_ = kind is .Fn(f) && f.unsafe_
+        const is_struct = kind is .Struct(_)
+        const is_enum = kind is .Enum(_)
+        if !is_fn {
+            if a.test_span is Some(s) {
+                self.error("E0203", s, "`@test` applies only to functions")
+            }
+            if a.unchecked is Some(s) {
+                self.error("E0203", s, "`@unchecked` applies only to functions and blocks")
+            }
+            if a.inline_span is Some(s) {
+                self.error("E0203", s, "`@inline` applies only to functions")
+            }
+            if a.cold is Some(s) {
+                self.error("E0203", s, "`@cold` applies only to functions")
+            }
+        }
+        if a.repr_c is Some(s) && is_enum {
+            self.error("E0200", s, "`@repr(C)` enums are not yet supported by stage0")
+        } else if a.repr_c is Some(s) && !is_struct {
+            self.error("E0203", s, "`@repr` applies only to structs and enums")
+        }
+        if a.export is Some(e) && !c_abi {
+            self.error("E0203", e.span, "`@export` applies only to `extern \"C\"` functions")
+        }
+        if a.safety_doc_only is Some(r) && !unsafe_ {
+            self.error("E0203", r.span, "`@safety_doc_only` applies only to `unsafe fn`s")
+        }
+        if a.derive_span is Some(s) && !is_struct && !is_enum {
+            self.error("E0203", s, "`@derive` applies only to structs and enums")
+            return None
+        }
+        Some(())
+    }
+
+    /// The item with its attributes applied.
+    fn apply_attrs(mut self, take kind: ItemKind, mut a: Attrs) -> ItemKind? {
+        self.misplaced_attrs(kind, a)?
+        const c_abi = kind is .Fn(f) && f.c_abi
+        const unsafe_ = kind is .Fn(f) && f.unsafe_
+        var k = kind
+        const applied = match take k {
+            .Fn(f) => {
+                var f = f
+                f.test = a.test
+                f.unchecked = f.unchecked || a.unchecked.is_some()
+                if a.inline is Some(hint) {
+                    f.inline = Some(hint)
+                }
+                if a.cold.is_some() {
+                    f.inline = Some(InlineHint.Cold)
+                }
+                if c_abi && a.export.is_some() {
+                    f.export = a.export.take_out()
+                }
+                if unsafe_ && a.safety_doc_only.is_some() {
+                    f.safety_doc_only = a.safety_doc_only.take_out()
+                }
+                ItemKind.Fn(f)
+            },
+            .Struct(sd) => {
+                var sd = sd
+                sd.repr_c = a.repr_c.is_some()
+                sd.derives = drain(mut a.derives)
+                ItemKind.Struct(sd)
+            },
+            .Enum(e) => {
+                var e = e
+                e.derives = drain(mut a.derives)
+                ItemKind.Enum(e)
+            },
+            other => other,
+        }
+        Some(applied)
+    }
+
+    pkg fn item_inner(mut self, start: Span) -> Item? {
+        const vis = self.visibility()
+        var kind = self.item_kind()?
+        if kind is .Fn(_) {
+            kind = match take kind {
+                .Fn(f) => {
+                    var f = f
+                    f.vis = vis
+                    ItemKind.Fn(f)
+                },
+                other => other,
+            }
+        }
+        Some(Item { vis, kind, span: join(start, self.prev_span()), lang: None, cfg: List.new() })
+    }
+
+    /// `pub`, `pkg` or nothing ([items.vis]).
+    pkg fn visibility(mut self) -> Visibility {
+        if self.at_kw(Kw.Pub) {
+            self.skip()
+            return Visibility.Pub
+        }
+        if self.at_kw(Kw.Pkg) {
+            self.skip()
+            return Visibility.Pkg
+        }
+        Visibility.Private
+    }
+
+    /// The item after its visibility.
+    fn item_kind(mut self) -> ItemKind? {
+        if self.at_kw(Kw.Fn) {
+            return Some(ItemKind.Fn(self.fn_decl()?))
+        }
+        if self.at_kw(Kw.Unsafe) && self.nth_kw(1, Kw.Fn) {
+            self.skip()
+            var f = self.fn_decl()?
+            f.unsafe_ = true
+            return Some(ItemKind.Fn(f))
+        }
+        if self.at_kw(Kw.Extern) {
+            self.skip()
+            self.abi()?
+            if !self.at_kw(Kw.Fn) {
+                return self.unexpected("`fn` after `extern \"C\"`")
+            }
+            var f = self.fn_decl()?
+            if f.body.is_none() {
+                self.error("E0203", f.sig_span, "an `extern \"C\"` function needs a body")
+                return None
+            }
+            f.c_abi = true
+            return Some(ItemKind.Fn(f))
+        }
+        if self.at_kw(Kw.Comptime) || self.at_kw(Kw.Unsafe) {
+            return self.unsupported("`comptime` and `unsafe` functions and blocks are")
+        }
+        if self.at_word("pure") {
+            return Some(ItemKind.Fn(self.pure_fn()?))
+        }
+        if self.at_word("scoped") && (self.nth_kw(1, Kw.Struct) || self.nth_kw(1, Kw.Enum)) {
+            return self.type_item()
+        }
+        if self.at_kw(Kw.Copy) || self.at_kw(Kw.Struct) || self.at_kw(Kw.Enum) {
+            return self.type_item()
+        }
+        if self.at_kw(Kw.Impl) {
+            return Some(ItemKind.Impl(self.impl_decl()?))
+        }
+        if self.at_kw(Kw.Static) {
+            return Some(ItemKind.Static(self.static_decl()?))
+        }
+        if self.at_kw(Kw.Import) {
+            return self.unsupported("imports are")
+        }
+        if self.at_kw(Kw.Trait) {
+            return Some(ItemKind.Trait(self.trait_decl()?))
+        }
+        if self.at_kw(Kw.Const) {
+            return Some(ItemKind.Const(self.const_decl()?))
+        }
+        if self.at_kw(Kw.Type) {
+            return Some(ItemKind.Alias(self.alias_decl()?))
+        }
+        self.unexpected("an item (`fn`, `struct`, `import`, ...)")
+    }
+
+    /// `[copy] [scoped] struct ...` or `[copy] [scoped] enum ...`
+    /// ([items.struct], [own.scoped]).
+    fn type_item(mut self) -> ItemKind? {
+        const is_copy = self.at_kw(Kw.Copy)
+        if is_copy {
+            self.skip()
+        }
+        const scoped = self.at_word("scoped") && (self.nth_kw(1, Kw.Struct) || self.nth_kw(1, Kw.Enum))
+        if scoped {
+            self.skip()
+        }
+        if self.at_kw(Kw.Struct) {
+            return Some(ItemKind.Struct(self.struct_decl(is_copy, scoped)?))
+        }
+        if self.at_kw(Kw.Enum) {
+            return Some(ItemKind.Enum(self.enum_decl(is_copy, scoped)?))
+        }
+        self.unexpected("`struct` or `enum` after `copy`")
+    }
+
+    // ---------------------------------------------------------- functions
+
+    /// `fn name[T](params) -> R where ... { body }`, or without a body in
+    /// a trait or `extern` block ([items.fn]).
+    pkg fn fn_decl(mut self) -> FnDecl? {
+        const fn_span = self.bump()
+        const name = self.ident("a function name")?
+        var f = plain_fn(name, fn_span)
+        f.generics = self.generics()?
+        self.expect_punct("(")?
+        self.param_list(mut f)?
+        self.skip() // )
+        if self.eat_punct("->") {
+            f.ret = Some(self.type_expr()?)
+        }
+        f.sig_span = join(fn_span, self.prev_span())
+        self.where_clause_outer(mut f.generics, mut f.outer_bounds, true)?
+        f.contracts = self.contracts()?
+        if self.at_punct("{{") {
+            f.body = Some(self.block()?)
+        } else if self.at_punct(";") || self.at_nl() || self.at_punct("}}") || self.at_eof() {
+            const _ = self.eat_punct(";")
+        } else {
+            return self.unexpected("`{{` to start the function body")
+        }
+        Some(f)
+    }
+
+    /// The parameters up to the closing `)`, which is not consumed.
+    fn param_list(mut self, mut f: FnDecl) -> ()? {
+        const saved = self.no_struct
+        self.no_struct = false
+        while !self.at_punct(")") {
+            if self.param(mut f).is_none() {
+                self.no_struct = saved
+                return None
+            }
+            if !self.eat_punct(",") && !self.at_punct(")") {
+                self.no_struct = saved
+                return self.unexpected("`,` or `)`")
+            }
+        }
+        self.no_struct = saved
+        Some(())
+    }
+
+    /// `[mut | take] mode`.
+    pkg fn param_mode(mut self) -> ParamMode {
+        if self.at_kw(Kw.Mut) {
+            self.skip()
+            return ParamMode.Mut
+        }
+        if self.at_kw(Kw.Take) {
+            self.skip()
+            return ParamMode.Take
+        }
+        ParamMode.Borrow
+    }
+
+    /// One parameter: `[mut | take] name: T`, or `[mut | take] self`,
+    /// which must come first.
+    fn param(mut self, mut f: FnDecl) -> ()? {
+        if self.at_punct("@") {
+            return self.unsupported("parameter attributes are")
+        }
+        if self.at_punct("...") {
+            return self.unsupported("variadic functions are")
+        }
+        const mode = self.param_mode()
+        if self.at_kw(Kw.SelfValue) {
+            const s = self.bump()
+            if !f.params.is_empty() || f.self_param.is_some() {
+                self.error("E0203", s, "`self` must be the first parameter")
+                return None
+            }
+            if self.at_punct(":") {
+                return self.unsupported("explicit `self` types are")
+            }
+            f.self_param = Some(SelfParam { mode, span: s })
+            return Some(())
+        }
+        const name = self.ident("a parameter name")?
+        self.expect_punct(":")?
+        const ty = self.type_expr()?
+        f.params.push(Param { mode, name, ty })
+        Some(())
+    }
+
+    // ----------------------------------------------------- structs, enums
+
+    /// [gram.items] `struct_decl`, after `copy`.
+    fn struct_decl(mut self, is_copy: bool, scoped: bool) -> StructDecl? {
+        const kw = self.bump() // struct
+        const name = self.ident("a struct name")?
+        var generics = self.generics()?
+        self.where_clause(mut generics)?
+        const kind = if self.at_punct("{{") && !self.at_nl() {
+            StructKind.Named(self.struct_fields()?)
+        } else if self.at_punct("(") && !self.at_nl() {
+            self.skip()
+            var tys = List[Id[TypeExpr]].new()
+            while !self.at_punct(")") {
+                if self.at_kw(Kw.Pub) || self.at_kw(Kw.Pkg) {
+                    self.skip()
+                }
+                tys.push(self.type_expr()?)
+                if !self.eat_punct(",") && !self.at_punct(")") {
+                    return self.unexpected("`,` or `)`")
+                }
+            }
+            self.skip() // )
+            self.end_of_statement()?
+            StructKind.Tuple(tys)
+        } else {
+            self.end_of_statement()?
+            StructKind.Unit
+        }
+        const invariants = self.invariants()?
+        Some(StructDecl {
+            invariants, generics, derives: List.new(), is_copy, scoped, repr_c: false, name, kind,
+            span: join(kw, self.prev_span()),
+        })
+    }
+
+    fn struct_fields(mut self) -> List[FieldDecl]? {
+        self.skip() // {
+        var fields = List[FieldDecl].new()
+        loop {
+            if self.at_punct("}}") {
+                self.skip()
+                break
+            }
+            if self.at_punct("@") {
+                return self.unsupported("field attributes are")
+            }
+            const vis = self.visibility()
+            const fname = self.ident("a field name")?
+            self.expect_punct(":")?
+            const ty = self.type_expr()?
+            const default = if self.eat_punct("=") { Some(self.expr_no_assign()?) } else { None }
+            fields.push(FieldDecl { vis, name: fname, ty, default })
+            if self.eat_punct(",") || self.at_punct("}}") || self.at_nl() {
+                continue
+            }
+            return self.unexpected("`,`, a new line or `}}` after a field")
+        }
+        Some(fields)
+    }
+
+    /// [gram.items] `enum_decl`, after `copy`.
+    fn enum_decl(mut self, is_copy: bool, scoped: bool) -> EnumDecl? {
+        const kw = self.bump() // enum
+        const name = self.ident("an enum name")?
+        var generics = self.generics()?
+        const tag_ty = if self.eat_punct(":") { Some(self.type_expr()?) } else { None }
+        self.where_clause(mut generics)?
+        if !self.at_punct("{{") {
+            return self.unexpected("`{{` to start the enum body")
+        }
+        self.skip()
+        var variants = List[VariantDecl].new()
+        loop {
+            if self.at_punct("}}") {
+                self.skip()
+                break
+            }
+            if self.at_punct("@") {
+                return self.unsupported("variant attributes are")
+            }
+            const vname = self.ident("a variant name")?
+            const fields = if self.at_punct("(") && !self.at_nl() {
+                Some(self.variant_payload(vname.name.as_str())?)
+            } else {
+                None
+            }
+            const tag = if self.eat_punct("=") { Some(self.expr_no_assign()?) } else { None }
+            variants.push(VariantDecl { name: vname, fields, tag })
+            if self.eat_punct(",") || self.at_punct("}}") || self.at_nl() {
+                continue
+            }
+            return self.unexpected("`,`, a new line or `}}` after a variant")
+        }
+        if self.at_word("invariant") {
+            return self.unsupported("enum invariants are")
+        }
+        Some(EnumDecl {
+            generics, derives: List.new(), is_copy, scoped, name, tag_ty, variants,
+            span: join(kw, self.prev_span()),
+        })
+    }
+
+    /// `(T, name: U)` after a variant name: its payload fields.
+    fn variant_payload(mut self, vname: str) -> List[VariantField]? {
+        const open = self.bump()
+        var fs = List[VariantField].new()
+        while !self.at_punct(")") {
+            var fname: Ident? = None
+            if self.at_ident() && self.nth_punct(1, ":") {
+                fname = Some(self.ident("a field name")?)
+                self.skip() // :
+            }
+            const ty = self.type_expr()?
+            fs.push(VariantField { name: fname, ty })
+            if !self.eat_punct(",") && !self.at_punct(")") {
+                return self.unexpected("`,` or `)`")
+            }
+        }
+        const close = self.bump()
+        if fs.is_empty() {
+            self.error("E0203", join(open, close), "a variant payload needs at least one field")
+            const _ = vname
+            return None
+        }
+        Some(fs)
+    }
+
+    // ----------------------------------------------------------- generics
+
+    /// `[T, U: Ord + Clone]` after a name ([gen.decl]).
+    pkg fn generics(mut self) -> List[GenericParam]? {
+        var out = List[GenericParam].new()
+        if !self.at_punct("[") || self.at_nl() {
+            return Some(out)
+        }
+        self.skip()
+        while !self.at_punct("]") {
+            if self.at_kw(Kw.Comptime) {
+                return self.unsupported("`comptime` generic parameters are")
+            }
+            const name = self.ident("a generic parameter name")?
+            const bounds = if self.eat_punct(":") { self.bounds()? } else { List.new() }
+            out.push(GenericParam { name, bounds })
+            if !self.eat_punct(",") && !self.at_punct("]") {
+                return self.unexpected("`,` or `]`")
+            }
+        }
+        const close = self.bump()
+        if out.is_empty() {
+            self.error("E0203", close, "expected at least one generic parameter")
+            return None
+        }
+        Some(out)
+    }
+
+    /// `A + B[X] + C`.
+    pkg fn bounds(mut self) -> List[Id[TypeExpr]]? {
+        var out = List[Id[TypeExpr]].new()
+        out.push(self.type_expr()?)
+        while self.eat_punct("+") {
+            out.push(self.type_expr()?)
+        }
+        Some(out)
+    }
+
+    /// `where T: A + B, U: C`: adds the bounds to the named parameters.
+    pkg fn where_clause(mut self, mut generics: List[GenericParam]) -> ()? {
+        var unused = List[GenericParam].new()
+        self.where_clause_outer(mut generics, mut unused, false)
+    }
+
+    /// With `has_outer`, bounds on other names go to `outer`.
+    fn where_clause_outer(mut self, mut generics: List[GenericParam], mut outer: List[GenericParam], has_outer: bool) -> ()? {
+        if !self.at_kw(Kw.Where) {
+            return Some(())
+        }
+        self.skip()
+        loop {
+            const name = self.ident("a generic parameter name")?
+            self.expect_punct(":")?
+            var bounds = self.bounds()?
+            var found = false
+            for g in mut generics {
+                if !found && g.name.name.as_str() == name.name.as_str() {
+                    for b in take bounds {
+                        g.bounds.push(b)
+                    }
+                    bounds = List.new()
+                    found = true
+                }
+            }
+            if !found {
+                if !has_outer {
+                    self.error("E0305", name.span, "not a generic parameter of this item")
+                    return None
+                }
+                outer.push(GenericParam { name, bounds })
+            }
+            if !self.eat_punct(",") {
+                return Some(())
+            }
+            if self.at_punct("{{") {
+                return Some(())
+            }
+        }
+    }
+
+    // ------------------------------------------------------ impls, traits
+
+    /// [gram.items] `impl_block`: `impl[T: B] Trait[A] for Type[T] where ... { ... }`.
+    fn impl_decl(mut self) -> ImplDecl? {
+        const kw = self.bump() // impl
+        var generics = if self.at_punct("[") && !self.impl_bracket_is_self_type() {
+            self.generics()?
+        } else {
+            List.new()
+        }
+        const first = self.type_expr()?
+        var trait_ref: Id[TypeExpr]? = None
+        var self_ty = first
+        if self.at_kw(Kw.For) {
+            self.skip()
+            trait_ref = Some(first)
+            self_ty = self.type_expr()?
+        }
+        self.where_clause(mut generics)?
+        self.expect_punct("{{")?
+        var fns = List[FnDecl].new()
+        var assoc = List[AssocType].new()
+        const in_trait = trait_ref.is_some()
+        loop {
+            // In a trait impl, a visibility modifier is redundant but allowed.
+            const declared = self.visibility()
+            const vis = if in_trait { Visibility.Pub } else { declared }
+            if self.at_punct("}}") && declared is .Private {
+                self.skip()
+                break
+            }
+            self.impl_member(mut fns, mut assoc, vis, in_trait)?
+        }
+        Some(ImplDecl { generics, trait_ref, self_ty, fns, assoc, span: join(kw, self.prev_span()) })
+    }
+
+    /// One method or associated type of an impl block, after its
+    /// visibility.
+    fn impl_member(mut self, mut fns: List[FnDecl], mut assoc: List[AssocType], vis: Visibility, in_trait: bool) -> ()? {
+        if self.at_kw(Kw.Type) {
+            self.skip()
+            const name = self.ident("an associated type name")?
+            self.expect_punct("=")?
+            const ty = self.type_expr()?
+            self.end_of_statement()?
+            assoc.push(AssocType { name, ty })
+            return Some(())
+        }
+        if self.at_punct("@") {
+            // An attributed method has its own visibility rules.
+            fns.push(self.attributed_method(vis, in_trait)?)
+            return Some(())
+        }
+        var f = if self.at_kw(Kw.Fn) {
+            self.fn_decl()?
+        } else if self.at_kw(Kw.Const) {
+            return self.unsupported("associated constants are")
+        } else if self.at_kw(Kw.Unsafe) && self.nth_kw(1, Kw.Fn) {
+            self.skip()
+            var f = self.fn_decl()?
+            f.unsafe_ = true
+            f
+        } else if self.at_kw(Kw.Comptime) || self.at_kw(Kw.Unsafe) || self.at_kw(Kw.Extern) {
+            return self.unsupported("`comptime`, `unsafe` and `extern` functions are")
+        } else if self.at_word("pure") {
+            self.pure_fn()?
+        } else {
+            return self.unexpected("`fn` or `}}` in an impl block")
+        }
+        f.vis = vis
+        fns.push(f)
+        Some(())
+    }
+
+    /// [gram.items] `trait_decl` ([trait.decl]).
+    fn trait_decl(mut self) -> TraitDecl? {
+        const kw = self.bump() // trait
+        const name = self.ident("a trait name")?
+        var generics = self.generics()?
+        const supers = if self.eat_punct(":") { self.bounds()? } else { List.new() }
+        self.where_clause(mut generics)?
+        self.expect_punct("{{")?
+        var fns = List[FnDecl].new()
+        var assoc = List[AssocDecl].new()
+        loop {
+            if self.at_punct("}}") {
+                self.skip()
+                break
+            }
+            if self.at_kw(Kw.Fn) {
+                fns.push(self.fn_decl()?)
+            } else if self.at_kw(Kw.Type) {
+                self.skip()
+                const n = self.ident("an associated type name")?
+                const bounds = if self.eat_punct(":") { self.bounds()? } else { List.new() }
+                self.end_of_statement()?
+                assoc.push(AssocDecl { name: n, bounds })
+            } else if self.at_kw(Kw.Const) {
+                return self.unsupported("associated constants are")
+            } else if self.at_punct("@") {
+                return self.unsupported("attributes are")
+            } else if self.at_kw(Kw.Unsafe) || self.at_kw(Kw.Comptime) {
+                return self.unsupported("`unsafe` and `comptime` trait methods are")
+            } else {
+                return self.unexpected("`fn`, `type` or `}}` in a trait")
+            }
+        }
+        Some(TraitDecl { name, generics, supers, fns, assoc, span: join(kw, self.prev_span()) })
+    }
+
+    /// `static NAME: T = expr` ([items.static]).
+    fn static_decl(mut self) -> StaticDecl? {
+        self.skip() // static
+        if self.at_kw(Kw.Mut) {
+            return self.unsupported("`static mut` (it needs `unsafe`) is")
+        }
+        const name = self.ident("a static name")?
+        self.expect_punct(":")?
+        const ty = self.type_expr()?
+        self.expect_punct("=")?
+        const value = self.expr_no_assign()?
+        self.end_of_statement()?
+        Some(StaticDecl { name, ty, value })
+    }
+
+    /// `type Name[T] = Type` ([items.alias]).
+    fn alias_decl(mut self) -> AliasDecl? {
+        self.skip() // type
+        const name = self.ident("a type alias name")?
+        const generics = self.generics()?
+        for g in generics {
+            if !g.bounds.is_empty() {
+                self.error("E0203", g.name.span, "the parameters of a type alias cannot have bounds")
+                return None
+            }
+        }
+        self.expect_punct("=")?
+        const ty = self.type_expr()?
+        self.end_of_statement()?
+        Some(AliasDecl { name, generics, ty })
+    }
+
+    /// `const NAME: T = expr` at module level ([items.const]).
+    fn const_decl(mut self) -> ConstDecl? {
+        self.skip() // const
+        if self.at_punct("(") {
+            return self.unsupported("destructuring constants are")
+        }
+        if !self.at_ident() {
+            return self.unexpected("a constant name")
+        }
+        const name = self.ident("a constant name")?
+        const ty = if self.eat_punct(":") { Some(self.type_expr()?) } else { None }
+        self.expect_punct("=")?
+        const value = self.expr_no_assign()?
+        self.end_of_statement()?
+        Some(ConstDecl { name, ty, value })
+    }
+}
