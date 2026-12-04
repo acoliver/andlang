@@ -66,18 +66,22 @@ fn sources(file: str) -> Result[Sources, String] {
     // driver does, before the library is loaded.
     const derived = generate(user, text.as_str())
     var files = List[Ast].new()
+    var texts = List[String].new()
     files.push(user)
+    texts.push(text.clone())
     if !derived.is_empty() {
         files.push(parse_text("derived impls", derived.as_str())?)
+        texts.push(derived.clone())
     }
     const std_first = files.len() as! u32
     const dir = std_dir()
     for name in STD_FILES {
-        const (ast, _) = load(path.join(dir.as_str(), name).as_str())?
+        const (ast, t) = load(path.join(dir.as_str(), name).as_str())?
         files.push(ast)
+        texts.push(t)
     }
     const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
-    Ok(Sources { files, users: 1, std_first, package: stem.clone(), module: stem })
+    Ok(Sources { files, users: 1, std_first, package: stem.clone(), module: stem, texts })
 }
 
 /// The checker's passes up to the resolved type tables, in stage0's order.

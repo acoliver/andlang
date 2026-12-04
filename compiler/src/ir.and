@@ -222,6 +222,12 @@ pub enum ExprKind {
     /// A closure: its parameters, body, captured outer locals (`true`:
     /// mutably), and the range of locals it declares.
     Closure(List[u32], Id[Expr], List[(u32, bool)], u32, u32),
+    /// Whether contracts are checked: all of them, or (`true`) only
+    /// `requires(safety)` clauses.
+    ContractsOn(bool),
+    /// A failed contract clause: a postcondition (`true`) or a
+    /// precondition, its text, and the function.
+    ContractFail(bool, String, String),
     /// `take x`: moves out of a `var`, leaving it unusable until assigned.
     Take(Place),
     /// A numeric conversion: `as!` (wrapping) or lossless `as`.

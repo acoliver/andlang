@@ -42,15 +42,21 @@ impl Globals {
         // A template is checked once, its parameters standing for
         // themselves ([gen.decl]); an instance with its types.
         const mark = self.push_fn_env(i)
-        if !f.contracts.is_empty() || self.has_preconditions(src, i) || self.has_invariants(owner) {
-            self.unported("contracts")
+        if self.has_invariants(owner) || self.fns[i].invariant_of is Some(_) {
+            self.unported("invariants")
+        } else if self.inherits_contracts(src, i) {
+            self.unported("contracts inherited from a trait")
         } else if f.unchecked {
             self.unported("`@unchecked`")
         }
         const body = match f.body {
             Some(b) if self.body.unported is None => {
-                self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
-                Some(self.fn_body(src, b, ret, f.name.name.as_str()))
+                if !f.contracts.is_empty() {
+                    Some(self.contract_body(src, f, b, ret))
+                } else {
+                    self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
+                    Some(self.fn_body(src, b, ret, f.name.name.as_str()))
+                }
             },
             _ => None,
         }
@@ -65,7 +71,7 @@ impl Globals {
         if owner is Some(.Struct(s)) { !self.structs[s as usize].invariants.is_empty() } else { false }
     }
 
-    fn fn_body(mut self, src: Sources, b: AstBlock, ret: Ty, name: str) -> Id[Block] {
+    pub fn fn_body(mut self, src: Sources, b: AstBlock, ret: Ty, name: str) -> Id[Block] {
         const body = self.block_hint(src, b, Some(ret))
         const bt = self.block_ty(body)
         if !(self.resolve(bt) is .Never) && !self.unify(bt, ret) {

@@ -1,0 +1,75 @@
+// Contracts (stage0/src/check/contracts.rs `contract_body`,
+// `contract_check`, `when_contracts_on`, `contract_fn_name`,
+// `source_text`). Ported: `requires` and `requires(safety)` clauses of a
+// function's own, checked on entry when contracts are on. Postconditions
+// (`ensures`, `old`, `result`), invariants and contracts inherited from a
+// trait are not ported yet, nor E1103.
+
+import self.ast.{Block as AstBlock, Contract, ContractKind, FnDecl, Span, UnOp}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Block, Stmt}
+import self.globals.{Globals, Sources, fn_decl}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// The body of a function with contract clauses: the precondition
+    /// checks, then the body.
+    pub fn contract_body(mut self, src: Sources, f: FnDecl, body: AstBlock, ret: Ty) -> Id[Block] {
+        const name = self.contract_fn_name(src, f)
+        var stmts = List[Stmt].new()
+        for c in f.contracts {
+            match c.kind {
+                .Ensures => {
+                    self.unported("postconditions")
+                    return self.add_block(Block { stmts, tail: None, ty: Ty.Unit })
+                },
+                .RequiresSafety if !f.unsafe_ => self.unported("E1103 for `requires(safety)`"),
+                _ => {},
+            }
+        }
+        for c in f.contracts {
+            stmts.push(self.contract_check(src, c, name.as_str()))
+        }
+        self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
+        const b = self.fn_body(src, body, ret, f.name.name.as_str())
+        const ty = self.body.blocks.get(b).ty
+        const tail = self.add_expr(ExprKind.Block(b), ty, body.span)
+        self.add_block(Block { stmts, tail: Some(tail), ty })
+    }
+
+    /// `if <on> { if !(clause) { <fail> } }` for one clause.
+    fn contract_check(mut self, src: Sources, c: Contract, function: str) -> Stmt {
+        const cspan = cexpr(src, self.body.file, c.expr).span
+        const v = self.expr_hint(src, c.expr, Some(Ty.Bool))
+        const cond = self.coerce_expr(src, v, Ty.Bool, cspan)
+        const text = self.source_text(src, cspan)
+        const fail = self.add_expr(ExprKind.ContractFail(false, text, function.to_string()), Ty.Never, c.span)
+        const not = self.add_expr(ExprKind.Unary(UnOp.Not, cond), Ty.Bool, c.span)
+        const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
+        const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, c.span)
+        const on = self.add_expr(ExprKind.ContractsOn(c.kind is .RequiresSafety), Ty.Bool, c.span)
+        const block = self.add_block(Block { stmts: List.new(), tail: Some(test), ty: Ty.Unit })
+        Stmt.Expr(self.add_expr(ExprKind.If(on, block, None), Ty.Unit, c.span))
+    }
+
+    /// The function's name in a failure message: `Type.method` or `name`.
+    fn contract_fn_name(self, src: Sources, f: FnDecl) -> String {
+        match self.body.self_ty {
+            Some(o) => "{self.ty_name(src, self.nominal_template(o))}.{f.name.name}",
+            None => f.name.name.clone(),
+        }
+    }
+
+    /// The source text of `span` in the function's file.
+    fn source_text(self, src: Sources, span: Span) -> String {
+        src.texts[self.body.file as usize].as_str()[span.start as usize..span.end as usize].to_string()
+    }
+
+    /// Whether function `i` implements a trait method with contracts.
+    pub fn inherits_contracts(self, src: Sources, i: usize) -> bool {
+        match self.fns[i].implements {
+            Some(t) => !fn_decl(src, self.fns[t as usize].decl, self.fns[t as usize].member).contracts.is_empty(),
+            None => false,
+        }
+    }
+}

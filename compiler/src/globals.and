@@ -33,6 +33,8 @@ pub struct Sources {
     pub package: String
     /// The entry module's name (the file's stem).
     pub module: String
+    /// The text of each of `files`.
+    pub texts: List[String]
 }
 
 pub fn item_of(src: Sources, d: DeclRef) -> ref AstItem {
