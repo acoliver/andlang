@@ -7,6 +7,7 @@ import self.ir.{Expr, ExprKind, Block, FmtPart, CallArg, Builtin, builtin_named,
 import self.globals.{Globals, Sources, Entry, Generic}
 import self.body.{Class, Var}
 import self.const_expr.{cexpr}
+import self.check_assert.{is_assert}
 
 fn is_comparison(op: BinOp) -> bool { op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge }
 
@@ -277,6 +278,9 @@ impl Globals {
         const n = name.as_str()
         if n == "panic" || n == "unreachable" || n == "todo" {
             return self.panic_call(src, n, args, span)
+        }
+        if is_assert(n) {
+            return self.assert_call(src, n, args, span)
         }
         match builtin_named(name.as_str()) {
             Some(b) => self.print_call(src, b, name.as_str(), args, span),

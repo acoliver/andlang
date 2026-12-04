@@ -1,0 +1,85 @@
+// `assert`, `debug_assert`, `assert_eq` and `assert_ne`
+// (stage0/src/check/option.rs `panic_builtin`, with contracts.rs
+// `when_contracts_on`). E0402 is not ported.
+
+import self.ast.{Arg, Span, BinOp, UnOp}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, FmtPart}
+import self.globals.{Globals, Sources}
+import self.const_expr.{cexpr}
+
+pub fn is_assert(n: str) -> bool {
+    n == "assert" || n == "debug_assert" || n == "assert_eq" || n == "assert_ne"
+}
+
+impl Globals {
+    pub fn assert_call(mut self, src: Sources, name: str, args: [Arg], span: Span) -> Id[Expr] {
+        const arity = if name == "assert_eq" || name == "assert_ne" { 2 } else { 1 }
+        if args.len() != arity {
+            self.unported("E0402 for `{name}`")
+            return self.error_expr(span)
+        }
+        if arity == 2 {
+            return self.assert_cmp(src, name == "assert_eq", args, span)
+        }
+        const c = self.condition(src, args[0].value)
+        const text = self.source_text(src, cexpr(src, self.body.file, args[0].value).span)
+        const not = self.add_expr(ExprKind.Unary(UnOp.Not, c), Ty.Bool, span)
+        var parts = List[FmtPart].new()
+        parts.push(FmtPart.Text("assertion failed: `{text}`".to_string()))
+        const check = self.panic_if(not, take parts, span)
+        if name != "debug_assert" {
+            return check
+        }
+        // Checked with all contracts on: debug builds, not `--release`.
+        const on = self.add_expr(ExprKind.ContractsOn(false), Ty.Bool, span)
+        const blk = self.add_block(Block { stmts: List.new(), tail: Some(check), ty: Ty.Unit })
+        self.add_expr(ExprKind.If(on, blk, None), Ty.Unit, span)
+    }
+
+    /// `if cond { panic(parts) }`.
+    fn panic_if(mut self, cond: Id[Expr], take parts: List[FmtPart], span: Span) -> Id[Expr] {
+        const p = self.add_expr(ExprKind.Panic(parts), Ty.Never, span)
+        const blk = self.add_block(Block { stmts: List.new(), tail: Some(p), ty: Ty.Never })
+        self.add_expr(ExprKind.If(cond, blk, None), Ty.Unit, span)
+    }
+
+    /// `assert_eq(a, b)` / `assert_ne(a, b)`: both values held in hidden
+    /// locals, then compared with the built-in operator.
+    fn assert_cmp(mut self, src: Sources, eq: bool, args: [Arg], span: Span) -> Id[Expr] {
+        const a = self.expr(src, args[0].value)
+        const b = self.expr_hint(src, args[1].value, Some(self.ty_of(a)))
+        const sa_span = cexpr(src, self.body.file, args[0].value).span
+        const sb_span = cexpr(src, self.body.file, args[1].value).span
+        const op_span = Span { start: sa_span.start, end: sb_span.end }
+        const before = self.problems.len()
+        const bt0 = self.binary_types(src, BinOp.Eq, self.ty_of(a), self.ty_of(b), op_span)
+        if bt0 is .Error || self.problems.len() != before {
+            return self.error_expr(span)
+        }
+        const (at, bt) = (self.ty_of(a), self.ty_of(b))
+        const l = self.declare_local("(left)", span, at, LocalKind.Const)
+        const r = self.declare_local("(right)", span, bt, LocalKind.Const)
+        const (sa, sb) = (self.source_text(src, sa_span), self.source_text(src, sb_span))
+        var parts = List[FmtPart].new()
+        if eq {
+            parts.push(FmtPart.Text("assertion failed: `{sa} == {sb}`: left is ".to_string()))
+            parts.push(FmtPart.Debug(self.add_expr(ExprKind.Local(l), at, span)))
+            parts.push(FmtPart.Text(", right is ".to_string()))
+            parts.push(FmtPart.Debug(self.add_expr(ExprKind.Local(r), bt, span)))
+        } else {
+            parts.push(FmtPart.Text("assertion failed: `{sa} != {sb}`: both are ".to_string()))
+            parts.push(FmtPart.Debug(self.add_expr(ExprKind.Local(l), at, span)))
+        }
+        const le = self.add_expr(ExprKind.Local(l), at, span)
+        const re = self.add_expr(ExprKind.Local(r), bt, span)
+        const op = if eq { BinOp.Ne } else { BinOp.Eq }
+        const cond = self.add_expr(ExprKind.Binary(op, le, re), Ty.Bool, span)
+        const tail = self.panic_if(cond, take parts, span)
+        var stmts = List[Stmt].new()
+        stmts.push(Stmt.Let(l, Some(a)))
+        stmts.push(Stmt.Let(r, Some(b)))
+        const blk = self.add_block(Block { stmts, tail: Some(tail), ty: Ty.Unit })
+        self.add_expr(ExprKind.Block(blk), Ty.Unit, span)
+    }
+}

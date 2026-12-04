@@ -167,7 +167,7 @@ impl Globals {
     }
 
     /// The source text of `span` in the function's file.
-    fn source_text(self, src: Sources, span: Span) -> String {
+    pub fn source_text(self, src: Sources, span: Span) -> String {
         src.texts[self.body.file as usize].as_str()[span.start as usize..span.end as usize].to_string()
     }
 

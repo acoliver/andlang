@@ -58,6 +58,7 @@ import self.check_proto
 import self.check_contracts
 import self.check_expect
 import self.check_type_exprs
+import self.check_assert
 import self.check_borrow
 import self.check_unsafe
 import self.check_is
