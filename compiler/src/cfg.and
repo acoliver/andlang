@@ -1,0 +1,99 @@
+// Conditional compilation ([ct.cfg]), as stage0/src/cfg.rs: the items whose
+// `@cfg(...)` predicates do not hold are removed before names are bound.
+
+import self.ast.{Ast, CfgPred, Item}
+
+// The compiler targets the machine it runs on, as stage0 does; it learns
+// which one from its own configuration.
+@cfg(target_os = "macos")
+const HOST_OS: str = "macos"
+@cfg(target_os = "linux")
+const HOST_OS: str = "linux"
+@cfg(target_arch = "aarch64")
+const HOST_ARCH: str = "aarch64"
+@cfg(target_arch = "x86_64")
+const HOST_ARCH: str = "x86_64"
+@cfg(target_family = "unix")
+const HOST_FAMILY: str = "unix"
+@cfg(target_family = "windows")
+const HOST_FAMILY: str = "windows"
+
+/// The facts `@cfg` predicates are evaluated against.
+pub struct Config {
+    pub target_os: String
+    pub target_arch: String
+    pub target_family: String
+    /// True in debug builds (not `--release`).
+    pub debug_assertions: bool
+    /// True when compiling tests (`andlang test`).
+    pub test: bool
+}
+
+pub fn host(debug_assertions: bool) -> Config {
+    Config {
+        target_os: HOST_OS.to_string(),
+        target_arch: HOST_ARCH.to_string(),
+        target_family: HOST_FAMILY.to_string(),
+        debug_assertions,
+        test: false,
+    }
+}
+
+impl Config {
+    pub fn holds(self, p: CfgPred) -> bool {
+        match p {
+            .Flag(name) => if name.name.as_str() == "test" { self.test } else { self.debug_assertions },
+            .Is(key, value) => self.fact(key.name.as_str()) == value.as_str(),
+            .All(ps) => {
+                for q in ps {
+                    if !self.holds(q) {
+                        return false
+                    }
+                }
+                true
+            },
+            .Any(ps) => {
+                for q in ps {
+                    if self.holds(q) {
+                        return true
+                    }
+                }
+                false
+            },
+            .Not(ps) => !self.holds(ps[0]),
+        }
+    }
+
+    /// The value of a `key = "value"` fact; the parser accepts only these
+    /// keys.
+    fn fact(self, key: str) -> str {
+        if key == "target_os" {
+            self.target_os.as_str()
+        } else if key == "target_arch" {
+            self.target_arch.as_str()
+        } else {
+            self.target_family.as_str()
+        }
+    }
+
+    fn configured(self, item: Item) -> bool {
+        for p in item.cfg {
+            if !self.holds(p) {
+                return false
+            }
+        }
+        true
+    }
+
+    /// Removes the items of `ast` that are not configured in.
+    pub fn configure(self, mut ast: Ast) {
+        var kept = List[Item].with_capacity(ast.items.len())
+        ast.items.reverse()
+        while ast.items.pop() is Some(item) {
+            if self.configured(item) {
+                kept.push(item)
+            }
+        }
+        ast.items = kept
+    }
+}

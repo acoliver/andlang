@@ -18,6 +18,7 @@ import self.parse_types
 import self.parse_expr
 import self.ast_dump
 import self.types
+import self.cfg
 
 const USAGE: str = "usage: andlang lex|parse FILE..."
 
