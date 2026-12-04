@@ -83,6 +83,12 @@ impl Globals {
                 None => self.error_expr(span),
             }
         }
+        if (rt is .String || rt is .Str) && self.str_method_sig(src, m) is Some(sig) {
+            return match self.place_expr(p, b.span) {
+                Some(v) => self.str_method(src, v, rt is .String, sig, args, span),
+                None => self.error_expr(span),
+            }
+        }
         if rt is .String && m == "pop" {
             return self.intrinsic_method(src, base, p, b.span, self.pop_sig(src), args, span)
         }
@@ -114,6 +120,9 @@ impl Globals {
         self.str_method_instances(src, rt, m)
         if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
             return self.str_call(src, v, m, args, span)
+        }
+        if (rt is .String || rt is .Str) && self.str_method_sig(src, m) is Some(sig) {
+            return self.str_method(src, v, rt is .String, sig, args, span)
         }
         if (rt is .String || rt is .Str) && m == "as_ptr" {
             var out0 = List[CallArg].new()
@@ -425,5 +434,42 @@ impl Globals {
             _ => return None,
         }
         if self.body.mut_views.contains(l) { Some(l) } else { None }
+    }
+}
+
+impl Globals {
+    /// The library `str` methods built into the compiler (stage0's
+    /// `str_method_on`); `Option[usize]` and `Option[str]` were made when
+    /// the method was looked up.
+    fn str_method_sig(mut self, src: Sources, m: str) -> MethodSig? {
+        var a = List[Ty].new()
+        a.push(Ty.Int(IntTy.Usize))
+        const opt_usize = self.instance(src, Generic.Option, take a)
+        var b = List[Ty].new()
+        b.push(Ty.Str)
+        const opt_str = self.instance(src, Generic.Option, take b)
+        match m {
+            "starts_with" => Some(MethodSig { name: "StartsWith", mutates: false, params: one(Some(Ty.Str)), ret: Ty.Bool }),
+            "ends_with" => Some(MethodSig { name: "EndsWith", mutates: false, params: one(Some(Ty.Str)), ret: Ty.Bool }),
+            "contains" => Some(MethodSig { name: "Contains", mutates: false, params: one(Some(Ty.Str)), ret: Ty.Bool }),
+            "find" => Some(MethodSig { name: "Find", mutates: false, params: one(Some(Ty.Str)), ret: opt_usize }),
+            "trim" => Some(MethodSig { name: "Trim", mutates: false, params: one(None), ret: Ty.Str }),
+            "trim_start" => Some(MethodSig { name: "TrimStart", mutates: false, params: one(None), ret: Ty.Str }),
+            "trim_end" => Some(MethodSig { name: "TrimEnd", mutates: false, params: one(None), ret: Ty.Str }),
+            "strip_prefix" => Some(MethodSig { name: "StripPrefix", mutates: false, params: one(Some(Ty.Str)), ret: opt_str }),
+            "to_string" => Some(MethodSig { name: "ToString", mutates: false, params: one(None), ret: Ty.String }),
+            "to_upper" => Some(MethodSig { name: "ToUpper", mutates: false, params: one(None), ret: Ty.String }),
+            "to_lower" => Some(MethodSig { name: "ToLower", mutates: false, params: one(None), ret: Ty.String }),
+            "eq_ignore_ascii_case" => Some(MethodSig { name: "EqIgnoreAsciiCase", mutates: false, params: one(Some(Ty.Str)), ret: Ty.Bool }),
+            _ => None,
+        }
+    }
+
+    /// A `str` method on value `v`, viewed as a `str` if it is a `String`.
+    fn str_method(mut self, src: Sources, v: Id[Expr], string: bool, sig: MethodSig, args: [Arg], span: Span) -> Id[Expr] {
+        const r = if string { self.as_str(v) } else { v }
+        var out = List[CallArg].new()
+        out.push(CallArg.Borrow(r))
+        self.finish_intrinsic(src, sig, None, take out, args, span)
     }
 }

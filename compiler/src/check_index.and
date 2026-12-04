@@ -5,7 +5,7 @@
 
 import self.ast.{Expr as AstExpr, Span, Ident, Arg, ParamMode}
 import self.types.{Ty, IntTy}
-import self.ir.{Expr, ExprKind, Place, Proj, local_place}
+import self.ir.{Expr, ExprKind, Place, Proj, local_place, copy_place}
 import self.globals.{Globals, Sources}
 import self.const_expr.{cexpr}
 
@@ -160,6 +160,10 @@ impl Globals {
                 Some((p, self.structs[sid as usize].fields[i].ty))
             },
             .Index(base, index) => self.element_place(src, base, index, x.span),
+            .Call(_, _) => {
+                const v = self.expr(src, e)
+                self.mut_ref_place(v)
+            },
             _ => {
                 self.unported("this assignment target")
                 None
@@ -270,5 +274,29 @@ impl Globals {
         var args = List[Arg].new()
         args.push(Arg { label: None, mode: ParamMode.Borrow, value: index })
         Some(self.method_call(src, base, name, args[..], span))
+    }
+}
+
+impl Globals {
+    /// The place a call's `mut ref` result borrows, when the call is a
+    /// borrow of a place (`b.get_mut()`; stage0's `hold_mut_ref`). A
+    /// result held in a hidden local, and E0503, are not ported.
+    fn mut_ref_place(mut self, v: Id[Expr]) -> (Place, Ty)? {
+        const inner = match self.resolve(self.ty_of(v)) {
+            .Ref(r) if self.tables.refs[r as usize].1 => self.tables.refs[r as usize].0,
+            .Error => return None,
+            _ => {
+                self.unported("E0503 for assigning to a call")
+                return None
+            },
+        }
+        ref x = self.body.exprs.get(v)
+        match x.kind {
+            .AddrOf(p, true) => Some((copy_place(p), inner)),
+            _ => {
+                self.unported("holding a `mut ref` call result to assign through it")
+                None
+            },
+        }
     }
 }
