@@ -42,19 +42,22 @@ fn load(file: str, shown: str) -> Result[(Ast, String, String), String] {
 
 /// The tree of `body` and its syntax warnings, rendered; on a syntax
 /// error, all its syntax diagnostics rendered, as stage0 reports them
-/// (stage0's driver stops there). The lexer's messages are not ported.
+/// (stage0's driver stops there).
 pub fn parse_text(shown: str, body: str) -> Result[(Ast, String), String] {
     const (tokens, diags) = lex(body)
+    // Lexical errors can cause misleading syntax errors: stage0 reports
+    // them alone.
     if !diags.is_empty() {
-        return Err("not yet ported: the messages of lexical errors".to_string())
+        var out = String.new()
+        for d in diags {
+            out.push_str(short(shown, body, d.code.as_str(), d.start, d.message.as_str()).as_str())
+        }
+        return Err(out)
     }
     const (ast, pdiags) = parse(tokens)
     var out = String.new()
     var failed = false
     for d in pdiags {
-        if d.message.is_empty() {
-            return Err("not yet ported: the messages of lexical errors".to_string())
-        }
         failed = failed || d.code.as_str().starts_with("E")
         out.push_str(short(shown, body, d.code.as_str(), d.start, d.message.as_str()).as_str())
     }

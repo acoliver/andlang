@@ -30,3 +30,50 @@ pub fn short(path: str, text: str, code: str, start: usize, message: str) -> Str
     const sev = if code.starts_with("W") { "warning" } else { "error" }
     "{path}:{line}:{col}: {sev}[{code}]: {message}\n"
 }
+
+/// `c` escaped as Rust's `char::escape_default` writes it (stage0's
+/// messages quote characters this way).
+pub fn escape_default(c: char) -> String {
+    match c {
+        '\t' => "\\t".to_string(),
+        '\r' => "\\r".to_string(),
+        '\n' => "\\n".to_string(),
+        '\'' => "\\'".to_string(),
+        '"' => "\\\"".to_string(),
+        '\\' => "\\\\".to_string(),
+        _ if c >= ' ' && c <= '~' => {
+            var s = String.new()
+            s.push(c)
+            s
+        },
+        _ => {
+            const v = c as u32
+            "\\u\{{v:x}\}"
+        },
+    }
+}
+
+/// `s` quoted as Rust's `{:?}` writes a string: `\0`, `\t`, `\r`, `\n`,
+/// `\\` and `\"` escaped, other ASCII control characters as `\u{..}`.
+/// (Rust also escapes non-printable non-ASCII characters; stage0's
+/// messages quote only names, which have none.)
+pub fn debug_str(s: str) -> String {
+    var out = String.from("\"")
+    for c in s.chars() {
+        match c {
+            '\0' => out.push_str("\\0"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\n' => out.push_str("\\n"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ if c < ' ' || c == '\u{7f}' => {
+                const v = c as u32
+                out.push_str("\\u\{{v:x}\}")
+            },
+            _ => out.push(c),
+        }
+    }
+    out.push('"')
+    out
+}

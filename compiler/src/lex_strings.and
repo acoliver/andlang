@@ -69,11 +69,11 @@ impl Lexer {
         loop {
             match self.peek() {
                 None => {
-                    self.err("E0107", start, self.pos)
+                    self.err("E0107", start, self.pos, "unterminated byte string literal")
                     break
                 },
                 Some('\n') => {
-                    self.err("E0107", start, self.pos)
+                    self.err("E0107", start, self.pos, "unterminated byte string literal")
                     break
                 },
                 Some('"') => {
@@ -90,7 +90,7 @@ impl Lexer {
                 Some(c) => {
                     self.advance()
                     if !c.is_ascii() {
-                        self.err("E0106", self.pos - c.len_utf8(), self.pos)
+                        self.err("E0106", self.pos - c.len_utf8(), self.pos, "byte strings must be ASCII")
                     }
                     text.push(c)
                 },
@@ -122,7 +122,7 @@ impl Lexer {
             i += 1
         }
         self.pos = self.src.len()
-        self.err("E0107", start, start + 1 + hashes + 1)
+        self.err("E0107", start, start + 1 + hashes + 1, "unterminated raw string literal")
         TokenKind.Str(StrKind.Raw, List.new())
     }
 
@@ -136,11 +136,11 @@ impl Lexer {
         loop {
             match self.peek() {
                 Some(c) if c == '\n' || c == '\r' => {
-                    self.err("E0107", start, start + 1)
+                    self.err("E0107", start, start + 1, "unterminated string literal")
                     break
                 },
                 None => {
-                    self.err("E0107", start, start + 1)
+                    self.err("E0107", start, start + 1, "unterminated string literal")
                     break
                 },
                 Some('"') => {
@@ -157,7 +157,7 @@ impl Lexer {
                     text.push('}')
                 },
                 Some('{') if c_string => {
-                    self.err("E0106", self.pos, self.pos + 1)
+                    self.err("E0106", self.pos, self.pos + 1, "C strings cannot interpolate; write `\\{{` or `{{{{`")
                     self.advance()
                 },
                 Some('{') => {
@@ -173,7 +173,7 @@ impl Lexer {
                     any_part = true
                 },
                 Some('}') => {
-                    self.err("E0106", self.pos, self.pos + 1)
+                    self.err("E0106", self.pos, self.pos + 1, "unmatched `}}` in string literal; write `}}}}` or `\\}}`")
                     self.advance()
                 },
                 Some(c) => {
@@ -194,7 +194,7 @@ impl Lexer {
         self.advance()
         if self.escape(true) is Some(c) {
             if c_string && c == '\0' {
-                self.err("E0106", self.pos - 2, self.pos)
+                self.err("E0106", self.pos - 2, self.pos, "C strings may not contain NUL")
             }
             text.push(c)
         }
@@ -212,11 +212,11 @@ impl Lexer {
         loop {
             match self.peek() {
                 None => {
-                    self.err("E0107", open, open + 1)
+                    self.err("E0107", open, open + 1, "unterminated interpolation in string literal")
                     return None
                 },
                 Some(c) if c == '\n' || c == '"' => {
-                    self.err("E0107", open, open + 1)
+                    self.err("E0107", open, open + 1, "unterminated interpolation in string literal")
                     return None
                 },
                 Some(c) if c == '(' || c == '[' || c == '{' => { depth += 1 },
@@ -235,7 +235,7 @@ impl Lexer {
         self.advance()
         const src = if has_colon { self.src[expr_start..colon] } else { self.src[expr_start..end] }
         if src.trim().is_empty() {
-            self.err("E0106", open, self.pos)
+            self.err("E0106", open, self.pos, "empty interpolation `{{}}`; write `{{{{}}}}` for literal braces")
         }
         const spec = if has_colon { Some(self.src[colon + 1..end].to_string()) } else { None }
         Some(StrPart.Interp(expr_start, end, src.to_string(), spec))
@@ -252,7 +252,7 @@ impl Lexer {
         if line_end < self.src.len() && without_cr(self.src[self.pos..line_end]).trim().is_empty() {
             self.pos = line_end + 1
         } else {
-            self.err("E0203", start, after_open)
+            self.err("E0203", start, after_open, "the opening `\"\"\"` must be followed by a line break")
         }
         const body_start = self.pos
         var close = body_start
@@ -266,7 +266,7 @@ impl Lexer {
         }
         if !found {
             self.pos = self.src.len()
-            self.err("E0107", start, after_open)
+            self.err("E0107", start, after_open, "unterminated multi-line string literal")
             return TokenKind.Str(StrKind.Multiline, List.new())
         }
         self.pos = close + 3
@@ -321,7 +321,7 @@ impl Lexer {
             }
         }
         for d in sub.diags {
-            self.err(d.code.as_str(), start, after_open)
+            self.err(d.code.as_str(), start, after_open, d.message.as_str())
         }
         if !text.is_empty() || !any_part {
             parts.push(StrPart.Text(text))

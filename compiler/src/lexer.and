@@ -4,6 +4,7 @@
 
 import self.lex_strings
 import self.token.{Kw, StrKind, StrPart, Token, TokenKind, Diag, keyword}
+import self.diag.{escape_default}
 
 /// A decoded character and its length in bytes.
 copy struct Decoded {
@@ -201,8 +202,8 @@ impl Lexer {
         }
     }
 
-    pkg fn err(mut self, code: str, start: usize, end: usize) {
-        self.diags.push(Diag { code: code.to_string(), start, end, message: String.new() })
+    pkg fn err(mut self, code: str, start: usize, end: usize, message: str) {
+        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string() })
     }
 
     fn push(mut self, take kind: TokenKind, start: usize, nl: bool) {
@@ -254,7 +255,7 @@ impl Lexer {
                     self.pos += 2
                     nl = true
                 } else {
-                    self.err("E0102", self.pos, self.pos + 1)
+                    self.err("E0102", self.pos, self.pos + 1, "lone carriage return (use LF or CR LF line endings)")
                     self.pos += 1
                 }
             } else if b == b'/' && self.byte_is(self.pos + 1, b'/') {
@@ -284,7 +285,7 @@ impl Lexer {
         var nl = false
         while depth > 0 {
             if self.pos >= self.src.len() {
-                self.err("E0103", start, start + 2)
+                self.err("E0103", start, start + 2, "unterminated block comment")
                 return (nl, false)
             }
             const b = self.src.byte_at(self.pos)
@@ -343,14 +344,14 @@ impl Lexer {
                     _ => break,
                 }
             }
-            self.err("E0200", start, self.pos)
+            self.err("E0200", start, self.pos, "non-ASCII identifiers are not yet supported by stage0")
             return Some(TokenKind.Ident(self.src[start..self.pos].to_string()))
         }
         if self.punct() is Some(p) {
             return Some(TokenKind.Punct(p))
         }
         self.advance()
-        self.err("E0203", start, self.pos)
+        self.err("E0203", start, self.pos, "unexpected character `{escape_default(c)}`".as_str())
         None
     }
 
@@ -400,7 +401,7 @@ impl Lexer {
         const word = self.src[name_start..self.pos]
         if raw {
             if word.is_empty() {
-                self.err("E0203", start, self.pos)
+                self.err("E0203", start, self.pos, "expected an identifier after `r#`")
             }
             return TokenKind.Ident(word.to_string())
         }
@@ -421,7 +422,11 @@ impl Lexer {
             return TokenKind.Kw(kw)
         }
         if reserved(word) {
-            self.err(if word == "let" { "E0108" } else { "E0104" }, start, self.pos)
+            if word == "let" {
+                self.err("E0108", start, self.pos, "`let` is not an Andlang keyword")
+            } else {
+                self.err("E0104", start, self.pos, "`{word}` is reserved for future use".as_str())
+            }
         }
         TokenKind.Ident(word.to_string())
     }
@@ -434,7 +439,7 @@ impl Lexer {
             match self.peek() {
                 Some('_') => {
                     if first {
-                        self.err("E0203", self.pos, self.pos + 1)
+                        self.err("E0203", self.pos, self.pos + 1, "`_` may not start a number's digits")
                     }
                     last_underscore = true
                     first = false
@@ -450,7 +455,7 @@ impl Lexer {
             }
         }
         if last_underscore {
-            self.err("E0203", start, self.pos)
+            self.err("E0203", start, self.pos, "`_` may not end a number")
         }
         out
     }
@@ -472,7 +477,7 @@ impl Lexer {
 
     fn check_int_suffix(mut self, suffix: String?, start: usize) {
         match suffix {
-            Some(s) if !int_suffix(s.as_str()) => self.err("E0203", start, self.pos),
+            Some(s) if !int_suffix(s.as_str()) => self.err("E0203", start, self.pos, "invalid suffix `{s}` on an integer literal".as_str()),
             _ => {},
         }
     }
@@ -493,7 +498,7 @@ impl Lexer {
             self.pos += 2
             const d = self.digits(radix, start)
             if d.is_empty() {
-                self.err("E0203", start, self.pos)
+                self.err("E0203", start, self.pos, "expected digits after the radix prefix")
             }
             const prefix = if radix == 16 { "0x" } else if radix == 8 { "0o" } else { "0b" }
             const suffix = self.suffix()
@@ -521,7 +526,7 @@ impl Lexer {
         }
         if is_float {
             if suffix.is_some() {
-                self.err("E0203", start, self.pos)
+                self.err("E0203", start, self.pos, "invalid suffix on a float literal (expected `f32` or `f64`)")
             }
             return TokenKind.Float(text, None)
         }
@@ -564,11 +569,11 @@ impl Lexer {
         if c == '0' { return Some('\0') }
         if (c == '{' || c == '}') && allow_braces { return Some(c) }
         if c != 'u' {
-            self.err("E0106", start, self.pos)
+            self.err("E0106", start, self.pos, "invalid escape sequence `\\{escape_default(c)}`".as_str())
             return None
         }
         if !self.peek_is('{') {
-            self.err("E0106", start, self.pos)
+            self.err("E0106", start, self.pos, "expected `{{` after `\\u`")
             return None
         }
         self.advance()
@@ -581,14 +586,14 @@ impl Lexer {
         }
         const hex = self.src[hs..self.pos]
         if !self.peek_is('}') || hex.is_empty() || hex.len() > 6 {
-            self.err("E0106", start, self.pos)
+            self.err("E0106", start, self.pos, "invalid unicode escape (expected `\\u{{` 1 to 6 hex digits `}}`)")
             return None
         }
         self.advance()
         match char.from_u32(hex_value(hex)) {
             Some(ch) => Some(ch),
             None => {
-                self.err("E0106", start, self.pos)
+                self.err("E0106", start, self.pos, "unicode escape is not a scalar value")
                 None
             },
         }
@@ -599,11 +604,11 @@ impl Lexer {
         var value = '\0'
         match self.peek() {
             None => {
-                self.err("E0107", start, self.pos)
+                self.err("E0107", start, self.pos, "unterminated or empty character literal")
                 return TokenKind.Char('\0')
             },
             Some(c) if c == '\n' || c == '\'' => {
-                self.err("E0107", start, self.pos)
+                self.err("E0107", start, self.pos, "unterminated or empty character literal")
                 return TokenKind.Char('\0')
             },
             Some('\\') => {
@@ -616,7 +621,7 @@ impl Lexer {
             Some(_) => { value = self.bump().unwrap() },
         }
         if !self.peek_is('\'') {
-            self.err("E0107", start, self.pos)
+            self.err("E0107", start, self.pos, "unterminated character literal")
             return TokenKind.Char(value)
         }
         self.advance()
@@ -635,7 +640,7 @@ impl Lexer {
                 }
             }
             if self.pos - hs != 2 {
-                self.err("E0106", start, self.pos)
+                self.err("E0106", start, self.pos, "expected two hex digits after `\\x`")
                 return None
             }
             return Some(hex_value(self.src[hs..self.pos]))
@@ -644,7 +649,7 @@ impl Lexer {
         if c.is_ascii() {
             Some(c as u32)
         } else {
-            self.err("E0106", start, self.pos)
+            self.err("E0106", start, self.pos, "byte escapes must be ASCII")
             None
         }
     }
@@ -654,11 +659,11 @@ impl Lexer {
         var value: u32 = 0
         match self.peek() {
             None => {
-                self.err("E0107", start, self.pos)
+                self.err("E0107", start, self.pos, "unterminated or empty byte literal")
                 return TokenKind.Byte(0)
             },
             Some(c) if c == '\n' || c == '\'' => {
-                self.err("E0107", start, self.pos)
+                self.err("E0107", start, self.pos, "unterminated or empty byte literal")
                 return TokenKind.Byte(0)
             },
             Some('\\') => {
@@ -671,14 +676,14 @@ impl Lexer {
             Some(c) => {
                 self.advance()
                 if !c.is_ascii() {
-                    self.err("E0106", start, self.pos)
+                    self.err("E0106", start, self.pos, "byte literals must be ASCII")
                 }
                 // Like `c as u8`: the low byte of the scalar value.
                 value = (c as u32) & 0xff
             },
         }
         if !self.peek_is('\'') {
-            self.err("E0107", start, self.pos)
+            self.err("E0107", start, self.pos, "unterminated byte literal")
         } else {
             self.advance()
         }

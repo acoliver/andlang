@@ -7,7 +7,8 @@ import self.ast.{
     Span, Stmt, TestKind, TypeExpr, Visibility, join,
 }
 import self.parser.{Parser}
-import self.token.{Kw, TokenKind, quoted}
+import self.token.{Kw, TokenKind}
+import self.diag.{debug_str}
 
 /// The attributes before an item, with their spans.
 pub struct Attrs {
@@ -140,7 +141,7 @@ impl Parser {
             first = false
         }
         if !valid {
-            const msg = "`@export` needs a C identifier, not {quoted(name.name.as_str())}"
+            const msg = "`@export` needs a C identifier, not {debug_str(name.name.as_str())}"
             self.error("E0203", name.span, msg.as_str())
             return None
         }
@@ -157,7 +158,7 @@ impl Parser {
             }
         }
         if bad {
-            const msg = "invalid library name {quoted(name.name.as_str())}"
+            const msg = "invalid library name {debug_str(name.name.as_str())}"
             self.error("E0203", name.span, msg.as_str())
             return None
         }
