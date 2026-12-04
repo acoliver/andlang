@@ -16,8 +16,9 @@ impl Globals {
         match self.resolve(t) {
             .Array(_) | .Slice(_) => self.elem_of(t),
             .Error => None,
+            .Struct(_) if self.list_elem(self.resolve(t)) is Some(e) => Some(e),
             .Struct(_) => {
-                self.unported("indexing a library type")
+                self.unported("E0405 for indexing")
                 None
             },
             .Ref(_) | .Boxed(_) => {
@@ -63,10 +64,6 @@ impl Globals {
         const ix = cexpr(src, self.body.file, index)
         if ix.kind is .Range(lo, hi, inclusive) {
             return self.slice_of(src, b, lo, hi, inclusive, span)
-        }
-        if self.resolve(self.ty_of(b)) is .Struct(_) {
-            self.unported("indexing a library type")
-            return self.error_expr(span)
         }
         const i = match self.index_value(src, index) {
             Some(i) => i,
@@ -178,7 +175,8 @@ impl Globals {
         }
         var (p, t0) = self.assign_place(src, base)?
         const t = self.deref_place(mut p, t0)
-        if !(self.resolve(t) is .Array(_) || self.resolve(t) is .Slice(_)) {
+        const rt = self.resolve(t)
+        if !(rt is .Array(_) || rt is .Slice(_) || self.list_elem(rt) is Some(_)) {
             self.unported("assigning to an element of this type")
             return None
         }
