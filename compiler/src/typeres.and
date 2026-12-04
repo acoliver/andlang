@@ -85,10 +85,9 @@ impl Globals {
         const e = self.resolve_type(src, file, elem, self_ty)
         const n = match len {
             .Lit(n) => n,
-            .Name(id) => {
-                // Constant lengths need constant evaluation, not yet ported.
-                self.error("X0001", file, id.span, "array lengths given by constants".to_string())
-                return Ty.Error
+            .Name(id) => match self.const_array_len(src, file, id) {
+                Some(n) => n,
+                None => return Ty.Error,
             },
             .Other => return Ty.Error,
         }

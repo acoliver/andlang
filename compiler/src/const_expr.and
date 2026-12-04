@@ -1,0 +1,369 @@
+// Checking and evaluating constant expressions ([ct.const]). Stage0 checks
+// a constant's expression with its full expression checker, then evaluates
+// the IR (stage0/src/consteval.rs). For the constant subset (literals,
+// operators, `as`, other constants and statics, struct, tuple, array and
+// variant values, field access) the two steps combine: `const_ty` is the
+// type an expression has on its own, as stage0 infers it before unifying,
+// and `eval_at` checks an expression against a known type and computes its
+// value. Generic types in constants are not yet ported.
+
+import self.ast.{Expr, TypeExpr, ExprKind, Ident, Span, UnOp, BinOp, CastKind, StrPiece, Stmt}
+import self.types.{Ty, IntTy, FloatTy, int_from_name}
+import self.value.{
+    Value, Wide, wide, small, signed, bits, wrap, wrap_bits, round_f32, float_to_int, clone_values,
+}
+import self.globals.{Globals, Sources, Entry}
+import self.token.{clone_opt}
+import self.const_ops.{Stop, parse_int, parse_float, compare_values, int_op, float_op}
+
+impl Globals {
+    /// The type `e` has without an expected type; None for a literal that
+    /// takes its type from the context.
+    pub fn const_ty(mut self, src: Sources, file: u32, e: Id[Expr]) -> Ty? {
+        const x = cexpr(src, file, e)
+        match x.kind {
+            .Int(_, s) => if s is Some(n) && int_from_name(n.as_str()) is Some(t) { Some(Ty.Int(t)) } else { None },
+            .Float(_, s) => if s is Some(n) { Some(Ty.Float(if n.as_str() == "f32" { FloatTy.F32 } else { FloatTy.F64 })) } else { None },
+            .Bool(_) => Some(Ty.Bool),
+            .Str(_) => Some(Ty.Str),
+            .Char(_) => Some(Ty.Char),
+            .Unit => Some(Ty.Unit),
+            .Paren(y) | .Unary(_, y) => self.const_ty(src, file, y),
+            .Binary(op, _, l, r) => self.binary_ty(src, file, op, l, r),
+            .Cast(_, _, t) => Some(self.resolve_type(src, file, t, None)),
+            .Name(id) => self.name_ty(src, id),
+            .Field(base, name) => self.field_ty(src, file, base, name),
+            .TupleField(base, i, _) => self.tuple_field_ty(src, file, base, i),
+            .Call(callee, _) => self.variant_owner(src, file, callee),
+            .StructLit(path, _, _) => if path.len() == 1 && self.plain_struct(path[0].name.as_str()) is Some(s) { Some(Ty.Struct(s)) } else { None },
+            .Tuple(xs) => self.tuple_ty(src, file, xs[..]),
+            .Array(xs) => {
+                if xs.is_empty() {
+                    return None
+                }
+                const t = self.const_ty(src, file, xs[0])?
+                Some(self.tables.array(t, xs.len() as! u64))
+            },
+            _ => None,
+        }
+    }
+
+    fn binary_ty(mut self, src: Sources, file: u32, op: BinOp, l: Id[Expr], r: Id[Expr]) -> Ty? {
+        match op {
+            .Eq | .Ne | .Lt | .Gt | .Le | .Ge | .And | .Or => Some(Ty.Bool),
+            .Shl | .Shr => self.const_ty(src, file, l),
+            _ => if self.const_ty(src, file, l) is Some(t) { Some(t) } else { self.const_ty(src, file, r) },
+        }
+    }
+
+    fn name_ty(mut self, src: Sources, id: Ident) -> Ty? {
+        match self.lookup(id.name.as_str()) {
+            Some(.Const(i)) => if self.eval_const(src, i as usize) is Some((t, _)) { Some(t) } else { Some(Ty.Error) },
+            Some(.Static(i)) => if self.eval_static(src, i as usize) is Some((t, _)) { Some(t) } else { Some(Ty.Error) },
+            _ => None,
+        }
+    }
+
+    fn field_ty(mut self, src: Sources, file: u32, base: Id[Expr], name: Ident) -> Ty? {
+        if self.enum_path(src, file, base) is Some(e) {
+            return Some(Ty.Enum(e))
+        }
+        match self.const_ty(src, file, base)? {
+            .Struct(s) => {
+                for f in self.structs[s as usize].fields {
+                    if f.name == name.name {
+                        return Some(f.ty)
+                    }
+                }
+                None
+            },
+            _ => None,
+        }
+    }
+
+    fn tuple_field_ty(mut self, src: Sources, file: u32, base: Id[Expr], i: u32) -> Ty? {
+        match self.const_ty(src, file, base)? {
+            .Tuple(t) if (i as usize) < self.tables.tuples[t as usize].len() => Some(self.tables.tuples[t as usize][i as usize]),
+            _ => None,
+        }
+    }
+
+    fn tuple_ty(mut self, src: Sources, file: u32, xs: [Id[Expr]]) -> Ty? {
+        var ts = List[Ty].new()
+        for x in xs {
+            ts.push(self.const_ty(src, file, x)?)
+        }
+        Some(self.tables.tuple(ts[..]))
+    }
+
+    /// The enum `E` of a path `E.Variant`: a non-generic enum.
+    pub fn enum_path(self, src: Sources, file: u32, e: Id[Expr]) -> u32? {
+        const x = cexpr(src, file, e)
+        if x.kind is .Name(id) && self.lookup(id.name.as_str()) is Some(.Enum(n)) && self.enums[n as usize].params.is_empty() {
+            return Some(n)
+        }
+        None
+    }
+
+    fn variant_owner(self, src: Sources, file: u32, callee: Id[Expr]) -> Ty? {
+        const x = cexpr(src, file, callee)
+        if x.kind is .Field(base, _) && self.enum_path(src, file, base) is Some(e) {
+            return Some(Ty.Enum(e))
+        }
+        None
+    }
+
+    pub fn plain_struct(self, name: str) -> u32? {
+        if self.lookup(name) is Some(.Struct(s)) && self.structs[s as usize].params.is_empty() { Some(s) } else { None }
+    }
+
+    /// The type an operand takes when nothing else decides it: `f64` for a
+    /// float literal, otherwise `i32` ([types.infer]).
+    fn default_ty(self, src: Sources, file: u32, e: Id[Expr]) -> Ty {
+        const x = cexpr(src, file, e)
+        match x.kind {
+            .Float(_, _) => Ty.Float(FloatTy.F64),
+            .Paren(y) | .Unary(_, y) => self.default_ty(src, file, y),
+            .Binary(_, _, l, _) => self.default_ty(src, file, l),
+            _ => Ty.Int(IntTy.I32),
+        }
+    }
+
+    fn operand_ty(mut self, src: Sources, file: u32, e: Id[Expr]) -> Ty {
+        if self.const_ty(src, file, e) is Some(t) { t } else { self.default_ty(src, file, e) }
+    }
+
+    /// E0401 unless `got` is `want`.
+    pub fn expect_ty(mut self, src: Sources, file: u32, span: Span, got: Ty, want: Ty) -> Result[(), Stop] {
+        if got == want {
+            return Ok(())
+        }
+        if !(got is .Error) && !(want is .Error) {
+            const msg = "expected `{self.ty_name(src, want)}`, found `{self.ty_name(src, got)}`"
+            self.error("E0401", file, span, msg)
+        }
+        Err(Stop.Reported)
+    }
+
+    /// Checks `e` against `want` and computes its value.
+    pub fn eval_at(mut self, src: Sources, file: u32, e: Id[Expr], want: Ty) -> Result[Value, Stop] {
+        const x = cexpr(src, file, e)
+        const span = x.span
+        match x.kind {
+            .Int(d, s) => self.int_lit(src, file, span, d.as_str(), s, want, false),
+            .Float(t, s) => self.float_lit(src, file, span, t.as_str(), s, want),
+            .Bool(b) => {
+                self.expect_ty(src, file, span, Ty.Bool, want)?
+                Ok(Value.Bool(b))
+            },
+            .Str(pieces) => {
+                self.expect_ty(src, file, span, Ty.Str, want)?
+                var text = String.new()
+                for p in pieces {
+                    match p {
+                        .Text(t) => text.push_str(t.as_str()),
+                        .Interp(_, _) => return Err(Stop.NotConstant(span)),
+                    }
+                }
+                Ok(Value.Str(text))
+            },
+            .Char(c) => {
+                self.expect_ty(src, file, span, Ty.Char, want)?
+                Ok(Value.Int(wide(false, c as u64)))
+            },
+            .Unit => {
+                self.expect_ty(src, file, span, Ty.Unit, want)?
+                Ok(Value.Unit)
+            },
+            .Paren(y) => self.eval_at(src, file, y, want),
+            .Unary(op, y) => self.unary(src, file, span, op, y, want),
+            .Binary(op, op_span, l, r) => self.binary(src, file, op, op_span, l, r, want),
+            .Cast(kind, y, t) => self.cast(src, file, span, kind, y, t, want),
+            _ => self.eval_place(src, file, e, want),
+        }
+    }
+
+    /// Names, projections and aggregate values.
+    fn eval_place(mut self, src: Sources, file: u32, e: Id[Expr], want: Ty) -> Result[Value, Stop] {
+        const x = cexpr(src, file, e)
+        const span = x.span
+        match x.kind {
+            .Name(id) => self.named(src, file, id, want),
+            .Field(base, name) => self.field(src, file, span, base, name, want),
+            .TupleField(base, i, _) => {
+                const bt = self.const_ty(src, file, base)
+                const t = self.tuple_field_ty(src, file, base, i)
+                if !(bt is Some(_)) || !(t is Some(_)) {
+                    return Err(Stop.NotConstant(span))
+                }
+                self.expect_ty(src, file, span, t.unwrap(), want)?
+                const v = self.eval_at(src, file, base, bt.unwrap())?
+                Ok(part(v, i as usize))
+            },
+            .Call(callee, args) => self.variant_call(src, file, span, callee, args[..], want),
+            .InferredVariant(id) => self.unit_variant(src, file, id, want),
+            .StructLit(path, fields, base) => self.struct_value(src, file, span, path[..], fields[..], base, want),
+            .Tuple(xs) => self.tuple_value(src, file, span, xs[..], want),
+            .Array(xs) => self.array_value(src, file, span, xs[..], want),
+            .Repeat(v, count) => self.repeat_value(src, file, span, v, count, want),
+            .Block(b) => {
+                if b.stmts.len() == 1 && b.stmts[0] is .Expr(y, false) {
+                    return self.eval_at(src, file, y, want)
+                }
+                Err(Stop.NotConstant(span))
+            },
+            _ => Err(Stop.NotConstant(span)),
+        }
+    }
+
+    fn int_lit(mut self, src: Sources, file: u32, span: Span, digits: str, suffix: String?, want: Ty, neg: bool) -> Result[Value, Stop] {
+        var t = want
+        if suffix is Some(n) && int_from_name(n.as_str()) is Some(it) {
+            self.expect_ty(src, file, span, Ty.Int(it), want)?
+            t = Ty.Int(it)
+        }
+        const it = match t {
+            .Int(it) => it,
+            .Error => return Err(Stop.Reported),
+            _ => {
+                const msg = "expected `{self.ty_name(src, t)}`, found an integer literal"
+                self.error("E0401", file, span, msg)
+                return Err(Stop.Reported)
+            },
+        }
+        const mag = match parse_int(digits) {
+            Some(m) => m,
+            None => {
+                self.error("E0105", file, span, "the literal `{digits}` does not fit in `{it.name()}`")
+                return Err(Stop.Reported)
+            },
+        }
+        const w = wide(neg, mag)
+        if !w.fits(it) {
+            self.error("E0105", file, span, "the literal `{w.to_string()}` does not fit in `{it.name()}`")
+            return Err(Stop.Reported)
+        }
+        Ok(Value.Int(w))
+    }
+
+    fn float_lit(mut self, src: Sources, file: u32, span: Span, text: str, suffix: String?, want: Ty) -> Result[Value, Stop] {
+        var t = want
+        if suffix is Some(n) {
+            t = Ty.Float(if n.as_str() == "f32" { FloatTy.F32 } else { FloatTy.F64 })
+            self.expect_ty(src, file, span, t, want)?
+        }
+        match t {
+            .Float(.F32) => Ok(Value.Float(round_f32(parse_float(text)))),
+            .Float(.F64) => Ok(Value.Float(parse_float(text))),
+            .Error => Err(Stop.Reported),
+            _ => {
+                const msg = "expected `{self.ty_name(src, t)}`, found a float literal"
+                self.error("E0401", file, span, msg)
+                Err(Stop.Reported)
+            },
+        }
+    }
+
+    fn unary(mut self, src: Sources, file: u32, span: Span, op: UnOp, y: Id[Expr], want: Ty) -> Result[Value, Stop] {
+        // `-128` is a negative literal: 128 alone may not fit.
+        const operand = cexpr(src, file, y)
+        if op is .Neg && operand.kind is .Int(d, s) {
+            return self.int_lit(src, file, span, d.as_str(), clone_opt(s), want, true)
+        }
+        const v = self.eval_at(src, file, y, want)?
+        match (op, v, want) {
+            (.Neg, .Int(w), .Int(it)) => {
+                const r = w.negate()
+                if !r.fits(it) {
+                    return Err(Stop.Panic("attempt to negate with overflow", span))
+                }
+                Ok(Value.Int(r))
+            },
+            (.Neg, .Float(f), _) => Ok(Value.Float(-f)),
+            (.Not, .Bool(b), _) => Ok(Value.Bool(!b)),
+            (.BitNot, .Int(w), .Int(it)) => Ok(Value.Int(wrap_bits(~w.to_bits(), it))),
+            _ => Err(Stop.NotConstant(span)),
+        }
+    }
+
+    fn binary(mut self, src: Sources, file: u32, op: BinOp, span: Span, l: Id[Expr], r: Id[Expr], want: Ty) -> Result[Value, Stop] {
+        match op {
+            .And | .Or => {
+                self.expect_ty(src, file, span, Ty.Bool, want)?
+                const lv = self.eval_at(src, file, l, Ty.Bool)?
+                // Short-circuit, as at run time.
+                if lv is .Bool(b) && (op is .And) != b {
+                    return Ok(lv)
+                }
+                self.eval_at(src, file, r, Ty.Bool)
+            },
+            .Eq | .Ne | .Lt | .Gt | .Le | .Ge => {
+                self.expect_ty(src, file, span, Ty.Bool, want)?
+                const t = if self.const_ty(src, file, l) is Some(lt) { lt } else { self.operand_ty(src, file, r) }
+                const lv = self.eval_at(src, file, l, t)?
+                const rv = self.eval_at(src, file, r, t)?
+                match compare_values(op, lv, rv) {
+                    Some(b) => Ok(Value.Bool(b)),
+                    None => Err(Stop.NotConstant(span)),
+                }
+            },
+            .Shl | .Shr => {
+                const rt = if self.const_ty(src, file, r) is Some(t) { t } else { want }
+                const lv = self.eval_at(src, file, l, want)?
+                const rv = self.eval_at(src, file, r, rt)?
+                self.arith(op, lv, rv, want, span)
+            },
+            _ => {
+                const lv = self.eval_at(src, file, l, want)?
+                const rv = self.eval_at(src, file, r, want)?
+                self.arith(op, lv, rv, want, span)
+            },
+        }
+    }
+
+    fn arith(self, op: BinOp, take lv: Value, take rv: Value, t: Ty, span: Span) -> Result[Value, Stop] {
+        match (lv, rv, t) {
+            (.Int(a), .Int(b), .Int(it)) => int_op(op, a, b, it, span),
+            (.Float(a), .Float(b), .Float(ft)) => float_op(op, a, b, ft is .F32, span),
+            _ => Err(Stop.NotConstant(span)),
+        }
+    }
+
+    fn cast(mut self, src: Sources, file: u32, span: Span, kind: CastKind, y: Id[Expr], t: Id[TypeExpr], want: Ty) -> Result[Value, Stop] {
+        const target = self.resolve_type(src, file, t, None)
+        self.expect_ty(src, file, span, target, want)?
+        if kind is .Checked {
+            return Err(Stop.NotPorted("`as?` in a constant", span))
+        }
+        const from = self.operand_ty(src, file, y)
+        if from is .Enum(_) {
+            return Err(Stop.NotPorted("enum tags in a constant", span))
+        }
+        const v = self.eval_at(src, file, y, from)?
+        Ok(convert(v, target))
+    }
+}
+
+pub fn cexpr(src: Sources, file: u32, e: Id[Expr]) -> ref Expr { src.files[file as usize].exprs.get(e) }
+
+/// Element `i` of an aggregate value.
+pub fn part(take v: Value, i: usize) -> Value {
+    match v {
+        .Agg(vs) | .Variant(_, vs) => vs[i].clone(),
+        _ => Value.Unit,
+    }
+}
+
+/// `v` converted to `target` (stage0's consteval `convert`): the checker
+/// verified lossless conversions, so both kinds compute the same function.
+pub fn convert(take v: Value, target: Ty) -> Value {
+    match (v, target) {
+        (.Int(i), .Int(t)) => Value.Int(wrap(i, t)),
+        (.Bool(b), .Int(_)) => Value.Int(wide(false, if b { 1 } else { 0 })),
+        (.Int(i), .Float(.F64)) => Value.Float(i.to_f64()),
+        (.Int(i), .Float(.F32)) => Value.Float(i.to_f32()),
+        (.Float(f), .Float(.F32)) => Value.Float(round_f32(f)),
+        (.Float(f), .Int(t)) => Value.Int(float_to_int(f, t)),
+        (other, _) => other,
+    }
+}

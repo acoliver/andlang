@@ -72,19 +72,6 @@ impl Globals {
         }
     }
 
-    /// The tags of every declared enum and its instances: consecutive from
-    /// 0 ([items.enum]). (Explicit tag values are not yet ported.)
-    pub fn enum_tags(mut self) {
-        for e in 0..self.enums.len() {
-            if self.enums[e].decl is None {
-                continue
-            }
-            for v in 0..self.enums[e].variants.len() {
-                self.enums[e].variants[v].tag = v as! i64
-            }
-        }
-    }
-
     /// `normal`, `template` or `extern`, as the IR dump writes it.
     pub fn fn_kind(self, src: Sources, i: usize) -> str {
         const f = fn_decl(src, self.fns[i].decl, self.fns[i].member)

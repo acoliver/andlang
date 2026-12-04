@@ -1,0 +1,252 @@
+// Constants, statics, field defaults, explicit enum tags and constant array
+// lengths (stage0/src/check/globals.rs `eval_item`, `enum_tags`,
+// `array_len`, and program.rs `eval_items`). Each constant and static is
+// evaluated once; one that depends on itself is E1003.
+
+import self.ast.{Ident, Span, StructKind, Expr, TypeExpr}
+import self.types.{Ty, IntTy}
+import self.value.{Value, Wide, wide, small, int_max}
+import self.globals.{Globals, Sources, item_of, struct_decl, enum_decl}
+import self.const_ops.{Stop}
+
+/// Evaluation state of a constant or static.
+pub enum ConstState {
+    Pending,
+    Running,
+    Done(Ty, Value),
+    Failed,
+}
+
+impl Globals {
+    fn ensure_states(mut self) {
+        while self.const_state.len() < self.consts.len() {
+            self.const_state.push(ConstState.Pending)
+        }
+        while self.static_state.len() < self.statics.len() {
+            self.static_state.push(ConstState.Pending)
+        }
+    }
+
+    /// Constant `i`'s type and value, or None if it is erroneous (already
+    /// reported).
+    pub fn eval_const(mut self, src: Sources, i: usize) -> (Ty, Value)? {
+        self.ensure_states()
+        const d = self.consts[i]
+        const item = item_of(src, d)
+        const (name, ty, value) = match item.kind {
+            .Const(c) => (c.name.clone(), c.ty, c.value),
+            _ => return None,
+        }
+        self.eval_named(src, false, i, d.file, name, ty, value)
+    }
+
+    pub fn eval_static(mut self, src: Sources, i: usize) -> (Ty, Value)? {
+        self.ensure_states()
+        const d = self.statics[i]
+        const item = item_of(src, d)
+        const (name, ty, value) = match item.kind {
+            .Static(s) => (s.name.clone(), Some(s.ty), s.value),
+            _ => return None,
+        }
+        self.eval_named(src, true, i, d.file, name, ty, value)
+    }
+
+    fn state_of(self, is_static: bool, i: usize) -> ref ConstState {
+        if is_static { self.static_state[i] } else { self.const_state[i] }
+    }
+
+    fn set_state(mut self, is_static: bool, i: usize, take s: ConstState) {
+        if is_static {
+            self.static_state[i] = s
+        } else {
+            self.const_state[i] = s
+        }
+    }
+
+    fn eval_named(mut self, src: Sources, is_static: bool, i: usize, file: u32, name: Ident, ty: Id[TypeExpr]?, value: Id[Expr]) -> (Ty, Value)? {
+        const what = if is_static { "the static `{name.name}`" } else { "the constant `{name.name}`" }
+        match self.state_of(is_static, i) {
+            .Done(t, v) => return Some((t, v.clone())),
+            .Failed => return None,
+            .Running => {
+                self.error("E1003", file, name.span, "{what} depends on itself")
+                self.set_state(is_static, i, ConstState.Failed)
+                return None
+            },
+            .Pending => {},
+        }
+        self.set_state(is_static, i, ConstState.Running)
+        const prev = self.view_for(file)
+        const t = match ty {
+            Some(te) => self.resolve_type(src, file, te, None),
+            None => {
+                self.error("E0404", file, name.span, "{what} needs a type annotation")
+                Ty.Error
+            },
+        }
+        const v = self.const_value(src, file, what.as_str(), value, t)
+        self.set_view(prev)
+        if self.state_of(is_static, i) is .Failed || v is None {
+            self.set_state(is_static, i, ConstState.Failed)
+            return None
+        }
+        const val = v.unwrap()
+        self.set_state(is_static, i, ConstState.Done(t, val.clone()))
+        Some((t, val))
+    }
+
+    /// Checks and evaluates `value` at type `t`, reporting why it is not a
+    /// constant of that type.
+    fn const_value(mut self, src: Sources, file: u32, what: str, value: Id[Expr], t: Ty) -> Value? {
+        const before = self.problems.len()
+        var r = self.eval_at(src, file, value, t)
+        if self.problems.len() != before || t is .Error {
+            return None
+        }
+        match take r {
+            Ok(v) => Some(v),
+            Err(.Panic(msg, span)) => {
+                self.error("E1002", file, span, "evaluating {what} would panic: {msg}")
+                None
+            },
+            Err(.NotConstant(span)) => {
+                const msg = "not a constant expression: constants may use literals, other constants, operators, `as` and struct and tuple values"
+                self.error("E1004", file, span, msg.to_string())
+                None
+            },
+            Err(.NotPorted(form, span)) => {
+                self.error("X0001", file, span, "{form} in a constant")
+                None
+            },
+            Err(.Reported) => None,
+        }
+    }
+
+    /// The default of field `k` of a non-generic struct, if it has one.
+    pub fn field_default(mut self, src: Sources, s: u32, k: usize) -> (Ty, Value)? {
+        if !self.structs[s as usize].params.is_empty() || self.structs[s as usize].generic is Some(_) {
+            return None
+        }
+        const d = self.structs[s as usize].decl
+        const decl = struct_decl(src, d)
+        const (name, value) = match decl.kind {
+            .Named(fs) if k < fs.len() => match fs[k].default {
+                Some(x) => (fs[k].name.clone(), x),
+                None => return None,
+            },
+            _ => return None,
+        }
+        for (rs, rk) in self.default_running {
+            if rs == s && rk == k {
+                self.error("E1003", d.file, name.span, "the default of the field `{name.name}` depends on itself")
+                return None
+            }
+        }
+        self.default_running.push((s, k))
+        const prev = self.view_for(d.file)
+        const t = self.structs[s as usize].fields[k].ty
+        const v = self.const_value(src, d.file, "the default of the field `{name.name}`".as_str(), value, t)
+        self.set_view(prev)
+        const _ = self.default_running.pop()
+        Some((t, v?))
+    }
+
+    /// Constants, statics, field defaults and enum tags, in stage0's order.
+    pub fn eval_items(mut self, src: Sources) {
+        self.ensure_states()
+        for i in 0..self.consts.len() {
+            const _ = self.eval_const(src, i)
+        }
+        for i in 0..self.statics.len() {
+            const _ = self.eval_static(src, i)
+        }
+        for s in 0..self.structs.len() {
+            for k in 0..self.structs[s].fields.len() {
+                const _ = self.field_default(src, s as! u32, k)
+            }
+        }
+        for e in 0..self.enums.len() {
+            if self.enums[e].decl is Some(d) {
+                const prev = self.view_for(d.file)
+                self.enum_tags_of(src, e)
+                self.set_view(prev)
+            }
+        }
+    }
+
+    /// The tags of enum `e`: explicit values, or one more than the previous
+    /// variant's, from 0 ([items.enum]).
+    fn enum_tags_of(mut self, src: Sources, e: usize) {
+        const d = self.enums[e].decl.unwrap()
+        const explicit = self.enums[e].explicit_tag
+        const it = self.enums[e].tag_ty
+        var payloads = false
+        for v in self.enums[e].variants {
+            payloads = payloads || !v.fields.is_empty()
+        }
+        var next = wide(false, 0)
+        var seen = List[(Wide, String)].new()
+        const decl = enum_decl(src, d)
+        for v in 0..self.enums[e].variants.len() {
+            ref vd = decl.variants[v]
+            const tag = match vd.tag {
+                Some(x) if !explicit || payloads => {
+                    const span = src.files[d.file as usize].exprs.get(x).span
+                    self.error("E0414", d.file, span, "the variant `{vd.name.name}` has an explicit tag value")
+                    next
+                },
+                Some(x) => self.explicit_tag(src, d.file, vd.name, x, it, next),
+                None => {
+                    if next.cmp(int_max(it)) > 0 {
+                        self.error("E0105", d.file, vd.name.span, "the tag `{next.to_string()}` of the variant `{vd.name.name}` does not fit in `{it.name()}`")
+                    }
+                    next
+                },
+            }
+            for k in 0..seen.len() {
+                if seen[k].0.cmp(tag) == 0 {
+                    const msg = "the variants `{seen[k].1}` and `{vd.name.name}` both have the tag {tag.to_string()}"
+                    self.error("E0413", d.file, vd.name.span, msg)
+                    break
+                }
+            }
+            seen.push((tag, vd.name.name.clone()))
+            self.enums[e].variants[v].tag = if tag.neg { 0 - (tag.mag as! i64) } else { tag.mag as! i64 }
+            next = if tag.add(small(1)) is Some(n) { n } else { tag }
+        }
+    }
+
+    fn explicit_tag(mut self, src: Sources, file: u32, name: Ident, x: Id[Expr], it: IntTy, fallback: Wide) -> Wide {
+        const what = "the tag of the variant `{name.name}`"
+        match self.const_value(src, file, what.as_str(), x, Ty.Int(it)) {
+            Some(.Int(w)) => w,
+            _ => fallback,
+        }
+    }
+
+    /// An array length given by the constant `id` ([types.array]).
+    pub fn const_array_len(mut self, src: Sources, file: u32, id: Ident) -> u64? {
+        const i = match self.lookup(id.name.as_str()) {
+            Some(.Const(i)) => i,
+            _ => {
+                self.error("E0305", file, id.span, "unknown constant `{id.name}`")
+                return None
+            },
+        }
+        const prev = self.view
+        const r = self.eval_const(src, i as usize)
+        self.set_view(prev)
+        match r? {
+            (.Int(_), .Int(w)) if !w.neg && w.mag <= 4294967295 => Some(w.mag),
+            (.Int(_), .Int(_)) => {
+                self.error("E0105", file, id.span, "the array length `{id.name}` is out of range")
+                None
+            },
+            (t, _) => {
+                const msg = "an array length must be an integer constant, but `{id.name}` has type `{self.ty_name(src, t)}`"
+                self.error("E0401", file, id.span, msg)
+                None
+            },
+        }
+    }
+}

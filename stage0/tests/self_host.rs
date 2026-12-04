@@ -218,8 +218,8 @@ fn types_match_stage0() {
 
 /// The declarations (`andlang decls`: the type tables after impls and
 /// signatures, then every function as declared) are identical to stage0's.
-/// Not yet ported: constant evaluation and `@derive`.
+/// Not yet ported: imports and `@derive`.
 #[test]
 fn decls_match_stage0() {
-    compare_phase("decls", stage0::ir::Depth::Declarations, 5);
+    compare_phase("decls", stage0::ir::Depth::Declarations, 1);
 }

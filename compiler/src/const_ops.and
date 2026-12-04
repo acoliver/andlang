@@ -1,0 +1,151 @@
+// Operators on constant values, with the results the generated program
+// computes at run time ([types.int.overflow]): stage0/src/consteval.rs
+// `binary`, `compare` and literal values.
+
+import self.ast.{BinOp, Span}
+import self.types.{IntTy}
+import self.value.{Value, Wide, wide, bits, signed, wrap_bits, int_min, round_f32}
+
+/// Why evaluating a constant stopped.
+pub enum Stop {
+    /// An error was reported.
+    Reported,
+    /// It would panic at run time (E1002).
+    Panic(ref(static) str, Span),
+    /// Not a constant expression (E1004).
+    NotConstant(Span),
+    /// A form the self-hosted checker does not handle yet.
+    NotPorted(ref(static) str, Span),
+}
+
+/// The magnitude of an integer literal (`1000`, `0xff`, `0o17`, `0b10`;
+/// underscores are already removed), or None beyond 64 bits.
+pub fn parse_int(digits: str) -> u64? {
+    var radix: u64 = 10
+    var start: usize = 0
+    if digits.len() > 2 && digits.byte_at(0) == b'0' {
+        const p = digits.byte_at(1)
+        radix = if p == b'x' { 16 } else if p == b'o' { 8 } else if p == b'b' { 2 } else { 10 }
+        start = if radix == 10 { 0 } else { 2 }
+    }
+    var v: u64 = 0
+    for i in start..digits.len() {
+        const d = digit(digits.byte_at(i))
+        const m = v.checked_mul(radix)?
+        v = m.checked_add(d)?
+    }
+    Some(v)
+}
+
+fn digit(b: u8) -> u64 {
+    if b >= b'0' && b <= b'9' {
+        (b - b'0') as u64
+    } else if b >= b'a' && b <= b'f' {
+        (b - b'a') as u64 + 10
+    } else {
+        (b - b'A') as u64 + 10
+    }
+}
+
+extern "C" {
+    fn atof(s: *u8) -> f64
+}
+
+/// The value of a float literal, correctly rounded (C's `atof`, as Rust's
+/// parser in stage0).
+pub fn parse_float(text: str) -> f64 {
+    const c = CString.new(text).unwrap()
+    unsafe { atof(c.as_ptr()) }
+}
+
+/// A comparison of two values of the same type, or None for values the
+/// evaluator cannot compare.
+pub fn compare_values(op: BinOp, take l: Value, take r: Value) -> bool? {
+    const c: i32 = match (l, r) {
+        (.Int(a), .Int(b)) => a.cmp(b),
+        (.Bool(a), .Bool(b)) => (if a { 1 } else { 0 }) - (if b { 1 } else { 0 }),
+        (.Str(a), .Str(b)) => if a.as_str() < b.as_str() { -1 } else if a.as_str() > b.as_str() { 1 } else { 0 },
+        (.Float(a), .Float(b)) => return Some(float_compare(op, a, b)),
+        _ => return None,
+    }
+    Some(match op {
+        .Eq => c == 0,
+        .Ne => c != 0,
+        .Lt => c < 0,
+        .Gt => c > 0,
+        .Le => c <= 0,
+        _ => c >= 0,
+    })
+}
+
+fn float_compare(op: BinOp, a: f64, b: f64) -> bool {
+    match op {
+        .Eq => a == b,
+        .Ne => a != b,
+        .Lt => a < b,
+        .Gt => a > b,
+        .Le => a <= b,
+        _ => a >= b,
+    }
+}
+
+fn fit(v: Wide?, t: IntTy, msg: str, span: Span) -> Result[Value, Stop] {
+    match v {
+        Some(w) if w.fits(t) => Ok(Value.Int(w)),
+        _ => Err(Stop.Panic(msg, span)),
+    }
+}
+
+/// An integer operation of type `t` ([types.int.overflow]).
+pub fn int_op(op: BinOp, a: Wide, b: Wide, t: IntTy, span: Span) -> Result[Value, Stop] {
+    match op {
+        .Add => fit(a.add(b), t, "attempt to add with overflow", span),
+        .Sub => fit(a.sub(b), t, "attempt to subtract with overflow", span),
+        .Mul => fit(a.mul(b), t, "attempt to multiply with overflow", span),
+        .Div | .Rem => divide(op, a, b, t, span),
+        .Shl | .Shr => shift(op, a, b, t, span),
+        .BitAnd => Ok(Value.Int(wrap_bits(a.to_bits() & b.to_bits(), t))),
+        .BitOr => Ok(Value.Int(wrap_bits(a.to_bits() | b.to_bits(), t))),
+        .BitXor => Ok(Value.Int(wrap_bits(a.to_bits() ^ b.to_bits(), t))),
+        _ => Err(Stop.NotConstant(span)),
+    }
+}
+
+fn divide(op: BinOp, a: Wide, b: Wide, t: IntTy, span: Span) -> Result[Value, Stop] {
+    const div = op is .Div
+    if b.is_zero() {
+        const msg = if div { "attempt to divide by zero" } else { "attempt to calculate the remainder with a divisor of zero" }
+        return Err(Stop.Panic(msg, span))
+    }
+    if signed(t) && a.cmp(int_min(t)) == 0 && b.cmp(wide(true, 1)) == 0 {
+        const msg = if div { "attempt to divide with overflow" } else { "attempt to calculate the remainder with overflow" }
+        return Err(Stop.Panic(msg, span))
+    }
+    Ok(Value.Int(if div { a.div(b) } else { a.rem(b) }))
+}
+
+fn shift(op: BinOp, a: Wide, b: Wide, t: IntTy, span: Span) -> Result[Value, Stop] {
+    const left = op is .Shl
+    if b.neg || b.mag >= bits(t) {
+        const msg = if left { "attempt to shift left with overflow" } else { "attempt to shift right with overflow" }
+        return Err(Stop.Panic(msg, span))
+    }
+    if left {
+        return Ok(Value.Int(wrap_bits(a.to_bits() << b.mag, t)))
+    }
+    Ok(Value.Int(a.shr(b.mag)))
+}
+
+/// A float operation; f32 results are rounded to f32, which gives the
+/// correctly rounded f32 result for these operations.
+pub fn float_op(op: BinOp, a: f64, b: f64, f32_: bool, span: Span) -> Result[Value, Stop] {
+    const r = match op {
+        .Add => a + b,
+        .Sub => a - b,
+        .Mul => a * b,
+        .Div => a / b,
+        .Rem => a % b,
+        _ => return Err(Stop.NotConstant(span)),
+    }
+    Ok(Value.Float(if f32_ { round_f32(r) } else { r }))
+}

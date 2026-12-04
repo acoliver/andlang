@@ -4,11 +4,10 @@
 // signatures and enum tags, and prints every function as declared
 // (ir::Depth::Declarations).
 //
-// Not yet ported: imports and packages, `@derive`, and constant evaluation
-// (constants, statics, field defaults, explicit enum tags, array lengths
-// given by constants). Programs that need them exit with status 3 and a
-// `not yet ported` message, so a comparison can tell them apart from real
-// differences.
+// Not yet ported: imports and packages, `@derive`, and constant forms
+// beyond literals, operators, `as`, names and non-generic aggregate values.
+// Programs that need them exit with status 3 and a `not yet ported`
+// message, so a comparison can tell them apart from real differences.
 
 import std.env
 import std.fs
@@ -90,29 +89,8 @@ fn needs_unported(src: Sources) -> str? {
     for f in 0..src.files.len() {
         for item in src.files[f].items {
             match item.kind {
-                .Const(_) | .Static(_) if f == 0 => return Some("constants and statics"),
-                .Struct(s) => {
-                    if f == 0 && !s.derives.is_empty() {
-                        return Some("@derive")
-                    }
-                    if s.kind is .Named(fs) {
-                        for fd in fs {
-                            if fd.default is Some(_) {
-                                return Some("field defaults")
-                            }
-                        }
-                    }
-                },
-                .Enum(e) => {
-                    if f == 0 && !e.derives.is_empty() {
-                        return Some("@derive")
-                    }
-                    for v in e.variants {
-                        if v.tag is Some(_) {
-                            return Some("explicit enum tags")
-                        }
-                    }
-                },
+                .Struct(s) if f == 0 && !s.derives.is_empty() => return Some("@derive"),
+                .Enum(e) if f == 0 && !e.derives.is_empty() => return Some("@derive"),
                 _ => {},
             }
         }
@@ -126,7 +104,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
     g.register_invariants(src)
     g.compute_sigs(src)
     const main = g.find_main(src)
-    g.enum_tags()
+    g.eval_items(src)
     main
 }
 

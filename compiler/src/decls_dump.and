@@ -4,12 +4,19 @@
 
 import self.ast.{ParamMode, InlineHint}
 import self.types.{Ty}
-import self.globals.{Globals, Sources, fn_decl}
+import self.globals.{Globals, Sources, DeclRef, fn_decl, item_of}
+import self.value.{show_value}
 
 impl Globals {
     pub fn dump_decls(self, src: Sources, main: u32) -> String {
         var out = "program {src.package} {src.module} main={main} link={self.link_libraries(src)}\n"
         self.dump_tables(src, mut out)
+        for i in 0..self.statics.len() {
+            if self.static_state[i] is .Done(t, v) {
+                const name = static_name(src, self.statics[i])
+                out.push_str("  static {i} {name} {self.dump_ty(src, t)} = {show_value(v)}\n")
+            }
+        }
         for i in 0..self.fns.len() {
             self.dump_fn(src, i, mut out)
         }
@@ -96,5 +103,13 @@ fn sort_strings(mut xs: List[String]) {
             xs.swap(j, j - 1)
             j -= 1
         }
+    }
+}
+
+fn static_name(src: Sources, d: DeclRef) -> String {
+    const item = item_of(src, d)
+    match item.kind {
+        .Static(s) => s.name.name.clone(),
+        _ => panic("not a static"),
     }
 }

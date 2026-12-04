@@ -1,0 +1,198 @@
+// Constant values and their arithmetic (stage0/src/consteval.rs). Stage0
+// computes integers in i128; every integer type is at most 64 bits wide, so
+// a sign and a 64-bit magnitude hold every value an operation can produce
+// before its range check, and an intermediate beyond that range overflows
+// every type anyway.
+
+import self.types.{IntTy, FloatTy}
+import self.token.{quoted}
+
+/// An integer: `mag`, negated if `neg` (never `-0`).
+pub copy struct Wide {
+    pub neg: bool
+    pub mag: u64
+}
+
+pub fn wide(neg: bool, mag: u64) -> Wide { Wide { neg: neg && mag != 0, mag } }
+
+pub fn small(v: i64) -> Wide {
+    if v < 0 { wide(true, (0 - (v + 1)) as! u64 + 1) } else { wide(false, v as! u64) }
+}
+
+const TOP: u64 = 9223372036854775808
+
+pub fn bits(t: IntTy) -> u64 {
+    match t {
+        .I8 | .U8 => 8,
+        .I16 | .U16 => 16,
+        .I32 | .U32 => 32,
+        .I64 | .Isize | .U64 | .Usize => 64,
+    }
+}
+
+pub fn signed(t: IntTy) -> bool { t.index() < 5 }
+
+/// The largest value of `t` (its magnitude).
+fn max_mag(t: IntTy) -> u64 {
+    const b = bits(t)
+    if signed(t) {
+        return (TOP >> (64 - b)) - 1
+    }
+    if b == 64 { 18446744073709551615 } else { (1 << b) - 1 }
+}
+
+/// The magnitude of the smallest value of a signed `t`.
+fn min_mag(t: IntTy) -> u64 { if signed(t) { TOP >> (64 - bits(t)) } else { 0 } }
+
+pub fn int_min(t: IntTy) -> Wide { wide(true, min_mag(t)) }
+
+pub fn int_max(t: IntTy) -> Wide { wide(false, max_mag(t)) }
+
+impl Wide {
+    pub fn fits(self, t: IntTy) -> bool { if self.neg { self.mag <= min_mag(t) } else { self.mag <= max_mag(t) } }
+
+    pub fn negate(self) -> Wide { wide(!self.neg, self.mag) }
+
+    pub fn is_zero(self) -> bool { self.mag == 0 }
+
+    /// -1, 0 or 1.
+    pub fn cmp(self, other: Wide) -> i32 {
+        if self.neg != other.neg {
+            return if self.neg { -1 } else { 1 }
+        }
+        const c = if self.mag < other.mag { -1 } else if self.mag > other.mag { 1 } else { 0 }
+        if self.neg { 0 - c } else { c }
+    }
+
+    /// The sum, or None beyond the 64-bit magnitude.
+    pub fn add(self, o: Wide) -> Wide? {
+        if self.neg == o.neg {
+            return if self.mag.checked_add(o.mag) is Some(m) { Some(wide(self.neg, m)) } else { None }
+        }
+        if self.mag >= o.mag { Some(wide(self.neg, self.mag - o.mag)) } else { Some(wide(o.neg, o.mag - self.mag)) }
+    }
+
+    pub fn sub(self, o: Wide) -> Wide? { self.add(o.negate()) }
+
+    pub fn mul(self, o: Wide) -> Wide? {
+        if self.mag.checked_mul(o.mag) is Some(m) { Some(wide(self.neg != o.neg, m)) } else { None }
+    }
+
+    /// Truncating division and remainder (toward zero, as C and i128).
+    pub fn div(self, o: Wide) -> Wide { wide(self.neg != o.neg, self.mag / o.mag) }
+
+    pub fn rem(self, o: Wide) -> Wide { wide(self.neg, self.mag % o.mag) }
+
+    /// The low 64 bits in two's complement.
+    pub fn to_bits(self) -> u64 { if self.neg { (~self.mag).wrapping_add(1) } else { self.mag } }
+
+    /// Arithmetic shift right (floor), as i128 `>>`.
+    pub fn shr(self, n: u64) -> Wide {
+        if !self.neg {
+            return wide(false, self.mag >> n)
+        }
+        wide(true, ((self.mag - 1) >> n) + 1)
+    }
+
+    pub fn to_string(self) -> String { if self.neg { "-{self.mag}" } else { "{self.mag}" } }
+
+    pub fn to_f64(self) -> f64 {
+        const f = self.mag as! f64
+        if self.neg { -f } else { f }
+    }
+
+    /// Rounded once to the nearest `f32`.
+    pub fn to_f32(self) -> f64 {
+        const f = (self.mag as! f32) as f64
+        if self.neg { -f } else { f }
+    }
+}
+
+/// Keeps the low bits of `bits_` as a value of type `t` (two's complement).
+pub fn wrap_bits(b: u64, t: IntTy) -> Wide {
+    const n = bits(t)
+    const low = if n == 64 { b } else { b & ((1 << n) - 1) }
+    if signed(t) && low >= (TOP >> (64 - n)) {
+        // low - 2^n, a negative value of magnitude 2^n - low.
+        const m = if n == 64 { (~low).wrapping_add(1) } else { (1 << n) - low }
+        return wide(true, m)
+    }
+    wide(false, low)
+}
+
+pub fn wrap(v: Wide, t: IntTy) -> Wide { wrap_bits(v.to_bits(), t) }
+
+/// Rounds to the nearest `f32`.
+pub fn round_f32(v: f64) -> f64 { (v as! f32) as f64 }
+
+/// A float converted to `t`, saturating, NaN to 0 (as Rust's `as`).
+pub fn float_to_int(f: f64, t: IntTy) -> Wide {
+    if f != f {
+        return wide(false, 0)
+    }
+    if f < 0.0 {
+        const v = if f <= -9223372036854775808.0 { int_min(IntTy.I64) } else { small(f as! i64) }
+        return if v.cmp(int_min(t)) < 0 { int_min(t) } else { v }
+    }
+    const v = if f >= 18446744073709551615.0 { int_max(IntTy.U64) } else { wide(false, f as! u64) }
+    if v.cmp(int_max(t)) > 0 { int_max(t) } else { v }
+}
+
+/// A constant value ([ct.const]).
+pub enum Value {
+    Int(Wide),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+    Unit,
+    /// A struct (fields in declaration order), tuple or array value.
+    Agg(List[Value]),
+    /// An enum value: the variant index and its payload.
+    Variant(u32, List[Value]),
+}
+
+impl Clone for Value {
+    fn clone(self) -> Value {
+        match self {
+            .Int(w) => Value.Int(w),
+            .Float(f) => Value.Float(f),
+            .Bool(b) => Value.Bool(b),
+            .Str(s) => Value.Str(s.clone()),
+            .Unit => Value.Unit,
+            .Agg(vs) => Value.Agg(clone_values(vs[..])),
+            .Variant(i, vs) => Value.Variant(i, clone_values(vs[..])),
+        }
+    }
+}
+
+pub fn clone_values(vs: [Value]) -> List[Value] {
+    var out = List[Value].with_capacity(vs.len())
+    for v in vs {
+        out.push(v.clone())
+    }
+    out
+}
+
+/// As the IR dump writes a static's value.
+pub fn show_value(v: Value) -> String {
+    match v {
+        .Int(w) => w.to_string(),
+        .Float(f) => "{f}",
+        .Bool(b) => "{b}",
+        .Str(s) => quoted(s.as_str()),
+        .Unit => "()".to_string(),
+        .Agg(vs) => "[{show_values(vs[..])}]",
+        .Variant(i, vs) => "variant {i}[{show_values(vs[..])}]",
+    }
+}
+
+fn show_values(vs: [Value]) -> String {
+    var out = String.new()
+    for (i, v) in vs.enumerate() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(show_value(v).as_str())
+    }
+    out
+}
