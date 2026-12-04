@@ -350,9 +350,8 @@ impl Globals {
             const ty = self.body.locals[l as usize].ty
             return self.add_expr(ExprKind.Local(l), ty, span)
         }
-        if id.name.as_str() == "Self" && self.body.self_ty is Some(.Struct(_)) {
-            self.unported("`Self` as a value")
-            return self.error_expr(span)
+        if id.name.as_str() == "Self" && self.body.self_ty is Some(.Struct(sid)) {
+            return self.struct_name_value(src, sid, span)
         }
         if self.prelude_variant(id.name.as_str()) is Some(_) {
             return self.prelude_ctor(src, id, None, None, id.span)
@@ -367,10 +366,7 @@ impl Globals {
                 None => self.error_expr(span),
             },
             Some(.Fn(i)) => self.fn_value(src, i, id.span),
-            Some(.Struct(_)) => {
-                self.unported("struct names as values")
-                self.error_expr(span)
-            },
+            Some(.Struct(sid)) => self.struct_name_value(src, sid, span),
             _ => {
                 self.unported("E0401 and E0305 for a name")
                 self.error_expr(span)

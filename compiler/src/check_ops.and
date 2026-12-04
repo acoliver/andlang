@@ -287,6 +287,7 @@ impl Globals {
         }
         match self.lookup(name.as_str()) {
             Some(.Fn(i)) => return self.user_call(src, i, name.as_str(), args, span),
+            Some(.Struct(sid)) => return self.tuple_struct(src, sid, args, span),
             None => {},
             _ => {
                 self.unported("calling this item")
@@ -294,6 +295,9 @@ impl Globals {
             },
         }
         const n = name.as_str()
+        if n == "Self" && self.body.self_ty is Some(.Struct(sid)) {
+            return self.tuple_struct(src, sid, args, span)
+        }
         if n == "panic" || n == "unreachable" || n == "todo" {
             return self.panic_call(src, n, args, span)
         }

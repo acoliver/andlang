@@ -2,7 +2,7 @@
 // `field_index`; expr.rs `field_expr`, `value_expr`). Generic structs,
 // `..base` and access through borrows and boxes are not ported yet.
 
-import self.ast.{Expr as AstExpr, Ident, FieldInit, StructKind, Span}
+import self.ast.{Expr as AstExpr, Arg, Ident, FieldInit, StructKind, Span}
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind}
 import self.globals.{Globals, Sources, Entry, struct_decl}
@@ -300,4 +300,52 @@ fn given(out: [(u32, Id[Expr])], i: usize) -> bool {
         }
     }
     false
+}
+
+impl Globals {
+    /// `Name(a, b)`: a tuple struct's fields in order (stage0's
+    /// `tuple_struct`). E0401 for a struct that is not a tuple struct,
+    /// E0402, E0430 and E0504 are not ported.
+    pub fn tuple_struct(mut self, src: Sources, sid: u32, args: [Arg], span: Span) -> Id[Expr] {
+        ref d = struct_decl(src, self.structs[sid as usize].decl)
+        if !(d.kind is .Tuple(_)) {
+            self.unported("E0401 for calling a struct that is not a tuple struct")
+            return self.error_expr(span)
+        }
+        const n = self.structs[sid as usize].fields.len()
+        if args.len() != n {
+            self.unported("E0402 for a tuple struct")
+            return self.error_expr(span)
+        }
+        var fields = List[(u32, Id[Expr])].new()
+        for k in 0..n {
+            if args[k].label is Some(_) || args[k].mode is .Mut {
+                self.unported("E0430 and E0504 for a tuple struct")
+                return self.error_expr(span)
+            }
+            const t = self.structs[sid as usize].fields[k].ty
+            const v = self.expr(src, args[k].value)
+            const before = self.problems.len()
+            const ok = self.coerce(src, self.ty_of(v), t, cexpr(src, self.body.file, args[k].value).span)
+            if !ok || self.problems.len() != before {
+                return self.error_expr(span)
+            }
+            fields.push((k as! u32, v))
+        }
+        self.add_expr(ExprKind.Struct(sid, fields), Ty.Struct(sid), span)
+    }
+}
+
+impl Globals {
+    /// A struct named as a value: a unit struct's value (stage0's
+    /// `struct_name_value`). A tuple struct's constructor as a value
+    /// (E0200) and other structs (E0401) are not ported.
+    pub fn struct_name_value(mut self, src: Sources, sid: u32, span: Span) -> Id[Expr] {
+        ref d = struct_decl(src, self.structs[sid as usize].decl)
+        if !(d.kind is .Unit) {
+            self.unported("E0200 and E0401 for a struct name as a value")
+            return self.error_expr(span)
+        }
+        self.add_expr(ExprKind.Struct(sid, List.new()), Ty.Struct(sid), span)
+    }
 }
