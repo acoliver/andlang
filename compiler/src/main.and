@@ -67,6 +67,8 @@ import self.diag
 import self.check_purity
 import self.check_mutability
 import self.check_rules
+import self.exhaust
+import self.check_arms
 import self.check_borrow
 import self.check_unsafe
 import self.check_is

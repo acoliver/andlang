@@ -427,6 +427,17 @@ impl Globals {
         false
     }
 
+    /// The number of errors (not warnings) reported.
+    pub fn error_count(self) -> usize {
+        var n: usize = 0
+        for p in self.problems {
+            if !p.code.as_str().starts_with("W") {
+                n += 1
+            }
+        }
+        n
+    }
+
     /// Whether a diagnostic with `code` was reported.
     pub fn has_code(self, code: str) -> bool {
         for p in self.problems {

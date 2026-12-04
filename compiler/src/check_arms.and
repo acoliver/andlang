@@ -1,0 +1,151 @@
+// Exhaustiveness and unreachable arms of a `match` and of a destructuring
+// binding, reported with the values no arm matches (stage0/src/check/
+// matching.rs `check_arms`, `witness`).
+
+import self.ast.{Span, StructKind}
+import self.types.{Ty, IntTy}
+import self.ir.{Pat}
+import self.value.{int_min, int_max}
+import self.globals.{Globals, Sources, struct_decl}
+import self.exhaust.{Ctor, Pats, new_pats}
+import self.diag.{debug_str}
+
+impl Globals {
+    /// W0801 for each unreachable arm (at `spans`), and E0801 (a `match`)
+    /// or E0802 (a binding) at `at` if some value matches no arm.
+    pub fn check_arms(mut self, src: Sources, arms: [(Pat, bool)], spans: [Span], t: Ty, at: Span, is_match: bool) {
+        if self.resolve(t) is .Error {
+            return
+        }
+        var pats = new_pats()
+        var rows = List[(u32, bool)].new()
+        for a in arms {
+            rows.push((self.lower_pat(mut pats, a.0, t), a.1))
+        }
+        const r = self.check_exhaustive(mut pats, rows[..], t)
+        const file = self.body.file
+        for i in r.unreachable {
+            if i < spans.len() {
+                self.error("W0801", file, spans[i], "unreachable match arm".to_string())
+            }
+        }
+        if r.missing.is_empty() {
+            return
+        }
+        var quoted = List[String].new()
+        for m in r.missing {
+            quoted.push("`{self.witness(src, pats, m, t)}`")
+        }
+        const n = quoted.len()
+        var list = String.new()
+        for k in 0..n {
+            if k > 0 {
+                list.push_str(if k + 1 == n { " and " } else { ", " })
+            }
+            list.push_str(quoted[k].as_str())
+        }
+        list.push_str(if n == 1 { " is" } else { " are" })
+        if is_match {
+            self.error("E0801", file, at, "non-exhaustive match: {list} not covered")
+        } else {
+            self.error("E0802", file, at, "refutable pattern in a binding: {list} not covered")
+        }
+    }
+
+    /// A value that no arm matches, as source text.
+    fn witness(self, src: Sources, pats: Pats, w: u32, t0: Ty) -> String {
+        const (c, args) = match pats.ctor_of(w) {
+            Some(x) => x,
+            None => return "_".to_string(),
+        }
+        const t = self.resolve(t0)
+        match c {
+            .Variant(v) => {
+                const e = match t {
+                    .Enum(e) => e,
+                    _ => return "_".to_string(),
+                }
+                ref info = self.enums[e as usize]
+                const vn = info.variants[v as usize].name.clone()
+                const name = if info.generic is Some(_) { vn } else { "{info.name}.{vn}" }
+                if info.variants[v as usize].fields.is_empty() {
+                    return name
+                }
+                const tys = self.ctor_fields(t, Ctor.Variant(v))
+                "{name}({self.witness_list(src, pats, args[..], tys[..])})"
+            },
+            .Bool(b) => if b { "true".to_string() } else { "false".to_string() },
+            .Range(a, b) => {
+                const it = if t is .Int(x) { x } else { IntTy.I64 }
+                // Witnesses are written as patterns: bounds are literals.
+                if a.cmp(int_min(it)) == 0 && b.cmp(int_max(it)) == 0 {
+                    "_".to_string()
+                } else if a.cmp(b) == 0 {
+                    a.to_string()
+                } else if b.cmp(int_max(it)) == 0 {
+                    "{a.to_string()}.."
+                } else {
+                    "{a.to_string()}..={b.to_string()}"
+                }
+            },
+            .Single => self.single_witness(src, pats, args[..], t),
+            .Str(s) => debug_str(s.as_str()),
+            _ => "_".to_string(),
+        }
+    }
+
+    /// A tuple, struct, borrow or `()` no arm matches.
+    fn single_witness(self, src: Sources, pats: Pats, args: [u32], t: Ty) -> String {
+        match t {
+            .Tuple(id) => "({self.witness_list(src, pats, args, self.tables.tuples[id as usize][..])})",
+            .Struct(sid) => {
+                const tys = self.ctor_fields(t, Ctor.Single)
+                var parts = List[String].new()
+                for k in 0..args.len() {
+                    if k < tys.len() {
+                        parts.push(self.witness(src, pats, args[k], tys[k]))
+                    }
+                }
+                ref decl = struct_decl(src, self.structs[sid as usize].decl)
+                const name = decl.name.name.clone()
+                match decl.kind {
+                    .Unit => name,
+                    .Tuple(_) => "{name}({join(parts[..])})",
+                    .Named(_) => {
+                        var named = List[String].new()
+                        for k in 0..parts.len() {
+                            if parts[k].as_str() != "_" {
+                                named.push("{self.structs[sid as usize].fields[k].name}: {parts[k]}")
+                            }
+                        }
+                        if named.is_empty() { "{name} {{ .. }}" } else { "{name} {{ {join(named[..])}, .. }}" }
+                    },
+                }
+            },
+            // A borrow is matched by the pattern for what it points to.
+            .Ref(r) => self.witness(src, pats, args[0], self.tables.refs[r as usize].0),
+            _ => "()".to_string(),
+        }
+    }
+
+    fn witness_list(self, src: Sources, pats: Pats, args: [u32], tys: [Ty]) -> String {
+        var parts = List[String].new()
+        for k in 0..args.len() {
+            if k < tys.len() {
+                parts.push(self.witness(src, pats, args[k], tys[k]))
+            }
+        }
+        join(parts[..])
+    }
+}
+
+fn join(parts: [String]) -> String {
+    var out = String.new()
+    for (k, p) in parts.enumerate() {
+        if k > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(p.as_str())
+    }
+    out
+}

@@ -12,6 +12,8 @@ import self.globals.{Globals, Sources, Entry, struct_decl}
 import self.body.{Class}
 import self.value.{Wide, Value, small, int_max}
 import self.const_expr.{cexpr}
+import self.ast_dump.{pat_span}
+import self.check_is.{clone_pat}
 
 /// A name a pattern binds: its local and type.
 pub struct Bind {
@@ -36,10 +38,13 @@ impl Globals {
         const st = self.ty_of(s)
         var out = List[Arm].new()
         var ty: Ty? = None
+        var pat_errors = false
         for arm in arms {
             self.push_scope()
             var b = List[Bind].new()
+            const before = self.error_count()
             var pat = self.pat(src, arm.pat, st, LocalKind.Const, mut b, [][..], false)
+            pat_errors = pat_errors || self.error_count() != before
             const guard = match arm.guard {
                 Some(g) => Some(self.cond(src, g)),
                 None => None,
@@ -60,6 +65,16 @@ impl Globals {
                 Some(p) => out.push(Arm { pat: p, guard, body }),
                 None => return self.error_expr(span),
             }
+        }
+        if !pat_errors {
+            var rows = List[(Pat, bool)].new()
+            var spans = List[Span].new()
+            ref ast = src.files[self.body.file as usize]
+            for k in 0..out.len() {
+                rows.push((clone_pat(out[k].pat), out[k].guard is Some(_)))
+                spans.push(pat_span(ast, ast.pats.get(arms[k].pat)))
+            }
+            self.check_arms(src, rows[..], spans[..], st, cexpr(src, self.body.file, scrut).span, true)
         }
         const t = if ty is Some(t) { t } else { Ty.Never }
         const m = self.add_expr(ExprKind.Match(s, out, false), t, span)

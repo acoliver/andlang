@@ -1,0 +1,542 @@
+// Exhaustiveness of `match` and reachability of its arms ([pat.exhaustive],
+// [expr.match]), as stage0/src/exhaust.rs.
+//
+// This is the usefulness algorithm of L. Maranget, "Warnings for pattern
+// matching" (JFP 2007): a pattern vector is *useful* with respect to a
+// matrix of earlier rows if some value matches it and no earlier row. An
+// arm is unreachable if it is not useful with respect to the unguarded arms
+// before it; a match is exhaustive if `_` is not useful with respect to all
+// unguarded arms. Integer patterns are ranges; a column of integer patterns
+// is split into the elementary intervals between the range boundaries that
+// occur in it, so that every interval is either inside or outside each
+// range. When `_` is useful the algorithm also returns a witness: a value
+// (as a pattern) that no arm matches.
+//
+// Patterns are nodes in an arena (`Pats`), referred to by index, so rows
+// share their sub-patterns. Stage0 bounds ranges with `i128`; here bounds
+// are `Wide` values and a range's end is never incremented past the
+// type's maximum.
+
+import self.types.{Ty, IntTy}
+import self.value.{Wide, small, int_min, int_max}
+import self.ir.{Pat}
+import self.globals.{Globals}
+
+pub enum Ctor {
+    Variant(u32),
+    Bool(bool),
+    /// The only constructor of a tuple, a struct, `()` or a borrow.
+    Single,
+    /// The integers in an inclusive range.
+    Range(Wide, Wide),
+    Str(String),
+    /// A value of an infinite type (strings, floats) that no literal
+    /// pattern matches. Only in witnesses.
+    Other,
+}
+
+/// How the values of a type are built.
+enum Shape {
+    /// An enum: its number of variants.
+    Variants(usize),
+    Bool,
+    Single,
+    /// Integers, with the type's inclusive range.
+    Ints(Wide, Wide),
+    /// Strings, floats and types not known: no finite set of constructors.
+    Infinite,
+}
+
+/// A pattern as the algorithm sees it; witnesses use `Wild` and `Ctor`.
+pub enum DPat {
+    Wild,
+    Ctor(Ctor, List[u32]),
+    Or(List[u32]),
+}
+
+/// The arena of patterns; node 0 is `_`.
+pub struct Pats {
+    pub nodes: List[DPat]
+}
+
+pub const WILD: u32 = 0
+
+pub fn new_pats() -> Pats {
+    var nodes = List[DPat].new()
+    nodes.push(DPat.Wild)
+    Pats { nodes }
+}
+
+impl Pats {
+    pub fn add(mut self, take d: DPat) -> u32 {
+        self.nodes.push(d)
+        (self.nodes.len() - 1) as! u32
+    }
+
+    fn is_wild(self, p: u32) -> bool { self.nodes[p as usize] is .Wild }
+
+    /// The alternatives of an or-pattern (empty for other patterns).
+    fn alts(self, p: u32) -> List[u32] {
+        var out = List[u32].new()
+        if self.nodes[p as usize] is .Or(xs) {
+            for x in xs {
+                out.push(x)
+            }
+        }
+        out
+    }
+
+    /// The constructor and fields of a constructor pattern.
+    pub fn ctor_of(self, p: u32) -> (Ctor, List[u32])? {
+        match self.nodes[p as usize] {
+            .Ctor(c, args) => Some((clone_ctor(c), ids(args[..]))),
+            _ => None,
+        }
+    }
+
+    /// Structural equality of two patterns.
+    fn same(self, a: u32, b: u32) -> bool {
+        if a == b {
+            return true
+        }
+        match self.nodes[a as usize] {
+            .Wild => self.is_wild(b),
+            .Ctor(c, xs) => match self.nodes[b as usize] {
+                .Ctor(d, ys) => ctor_eq(c, d) && self.all_same(xs[..], ys[..]),
+                _ => false,
+            },
+            .Or(xs) => match self.nodes[b as usize] {
+                .Or(ys) => self.all_same(xs[..], ys[..]),
+                _ => false,
+            },
+        }
+    }
+
+    fn all_same(self, xs: [u32], ys: [u32]) -> bool {
+        if xs.len() != ys.len() {
+            return false
+        }
+        for k in 0..xs.len() {
+            if !self.same(xs[k], ys[k]) {
+                return false
+            }
+        }
+        true
+    }
+}
+
+pub fn clone_ctor(c: Ctor) -> Ctor {
+    match c {
+        .Variant(v) => Ctor.Variant(v),
+        .Bool(b) => Ctor.Bool(b),
+        .Single => Ctor.Single,
+        .Range(a, b) => Ctor.Range(a, b),
+        .Str(s) => Ctor.Str(s.clone()),
+        .Other => Ctor.Other,
+    }
+}
+
+fn ctor_eq(a: Ctor, b: Ctor) -> bool {
+    match a {
+        .Variant(x) => b is .Variant(y) && x == y,
+        .Bool(x) => b is .Bool(y) && x == y,
+        .Single => b is .Single,
+        .Range(x, y) => b is .Range(p, q) && x.cmp(p) == 0 && y.cmp(q) == 0,
+        .Str(s) => b is .Str(t) && s == t,
+        .Other => b is .Other,
+    }
+}
+
+/// Whether every value built by `small` is built by `big`.
+fn covers(big: Ctor, small: Ctor) -> bool {
+    if big is .Range(a, b) && small is .Range(x, y) {
+        return a.cmp(x) <= 0 && y.cmp(b) <= 0
+    }
+    ctor_eq(big, small)
+}
+
+pub fn ids(xs: [u32]) -> List[u32] {
+    var out = List[u32].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+fn wilds(n: usize) -> List[u32] {
+    var out = List[u32].new()
+    for _ in 0..n {
+        out.push(WILD)
+    }
+    out
+}
+
+/// `head` followed by `rest`.
+fn joined(take head: List[u32], rest: [u32]) -> List[u32] {
+    var out = head
+    for x in rest {
+        out.push(x)
+    }
+    out
+}
+
+/// Replaces rows whose first pattern is an or-pattern by one row per
+/// alternative.
+fn expand(pats: Pats, rows: [List[u32]]) -> List[List[u32]] {
+    var out = List[List[u32]].new()
+    for r in rows {
+        const alts = pats.alts(r[0])
+        if alts.is_empty() {
+            out.push(ids(r[..]))
+            continue
+        }
+        var split = List[List[u32]].new()
+        for a in alts {
+            var nr = List[u32].new()
+            nr.push(a)
+            split.push(joined(nr, r[1..]))
+        }
+        for x in expand(pats, split[..]) {
+            out.push(ids(x[..]))
+        }
+    }
+    out
+}
+
+/// The rows that match values built by `c`, with `c`'s fields in place of
+/// the first column.
+fn specialize(pats: Pats, rows: [List[u32]], c: Ctor, arity: usize) -> List[List[u32]] {
+    var out = List[List[u32]].new()
+    for r in expand(pats, rows) {
+        if pats.is_wild(r[0]) {
+            out.push(joined(wilds(arity), r[1..]))
+        } else if pats.ctor_of(r[0]) is Some((c2, args)) && covers(c2, c) {
+            out.push(joined(args, r[1..]))
+        }
+    }
+    out
+}
+
+/// The rows whose first pattern matches anything, without that column.
+fn default_rows(pats: Pats, rows: [List[u32]]) -> List[List[u32]] {
+    var out = List[List[u32]].new()
+    for r in expand(pats, rows) {
+        if pats.is_wild(r[0]) {
+            out.push(ids(r[1..]))
+        }
+    }
+    out
+}
+
+fn head_ctors(pats: Pats, rows: [List[u32]]) -> List[Ctor] {
+    var out = List[Ctor].new()
+    for r in expand(pats, rows) {
+        if pats.ctor_of(r[0]) is Some((c, _)) {
+            out.push(c)
+        }
+    }
+    out
+}
+
+fn ranges(ctors: [Ctor]) -> List[(Wide, Wide)] {
+    var out = List[(Wide, Wide)].new()
+    for c in ctors {
+        if c is .Range(a, b) {
+            out.push((a, b))
+        }
+    }
+    out
+}
+
+/// The first of `all` that is not among `heads`.
+fn first_absent(all: [Ctor], heads: [Ctor]) -> Ctor? {
+    for c in all {
+        var found = false
+        for h in heads {
+            found = found || ctor_eq(h, c)
+        }
+        if !found {
+            return Some(clone_ctor(c))
+        }
+    }
+    None
+}
+
+/// Splits `[lo, hi]` into maximal intervals that are each inside or
+/// outside every one of `rs`: an interval starts at `lo` and at every
+/// range start or just past every range end that falls inside.
+fn split(lo: Wide, hi: Wide, rs: [(Wide, Wide)]) -> List[(Wide, Wide)] {
+    var starts = List[Wide].new()
+    starts.push(lo)
+    for r in rs {
+        const (a, b) = r
+        if lo.cmp(a) < 0 && a.cmp(hi) <= 0 {
+            insert_sorted(mut starts, a)
+        }
+        // `b + 1` lies in `(lo, hi]` exactly when `lo <= b < hi`.
+        if lo.cmp(b) <= 0 && b.cmp(hi) < 0 {
+            insert_sorted(mut starts, b.add(small(1)).unwrap())
+        }
+    }
+    var out = List[(Wide, Wide)].new()
+    for k in 0..starts.len() {
+        const end = if k + 1 < starts.len() { starts[k + 1].sub(small(1)).unwrap() } else { hi }
+        out.push((starts[k], end))
+    }
+    out
+}
+
+fn insert_sorted(mut xs: List[Wide], v: Wide) {
+    var k = 0
+    while k < xs.len() && xs[k].cmp(v) < 0 {
+        k += 1
+    }
+    if k < xs.len() && xs[k].cmp(v) == 0 {
+        return
+    }
+    xs.insert(k, v)
+}
+
+/// What `check` finds: the arms no value reaches, and up to three values
+/// no arm matches (empty if the match is exhaustive).
+pub struct Report {
+    pub unreachable: List[usize]
+    pub missing: List[u32]
+}
+
+impl Globals {
+    /// Checks the arms of a match on a value of type `t`. Each arm is its
+    /// pattern and whether it has a guard (a guarded arm may fail, so it
+    /// does not count towards exhaustiveness).
+    pub fn check_exhaustive(self, mut pats: Pats, arms: [(u32, bool)], t: Ty) -> Report {
+        var rows = List[List[u32]].new()
+        var unreachable = List[usize].new()
+        for (i, a) in arms.enumerate() {
+            const (p, guarded) = a
+            var v = List[u32].new()
+            v.push(p)
+            if self.useful(mut pats, rows[..], v[..], [t][..]) is None {
+                unreachable.push(i)
+            }
+            if !guarded {
+                rows.push(v)
+            }
+        }
+        var missing = List[u32].new()
+        while missing.len() < 3 {
+            var v = List[u32].new()
+            v.push(WILD)
+            const w = match self.useful(mut pats, rows[..], v[..], [t][..]) {
+                Some(w) => w[0],
+                None => break,
+            }
+            for m in missing {
+                if pats.same(m, w) {
+                    return Report { unreachable, missing }
+                }
+            }
+            var row = List[u32].new()
+            row.push(w)
+            rows.push(row)
+            missing.push(w)
+        }
+        Report { unreachable, missing }
+    }
+
+    /// If `v` is useful with respect to `rows`, a witness: one pattern per
+    /// column describing values that `v` matches and no row does.
+    fn useful(self, mut pats: Pats, rows: [List[u32]], v: [u32], tys: [Ty]) -> List[u32]? {
+        if v.is_empty() {
+            return if rows.is_empty() { Some(List.new()) } else { None }
+        }
+        const alts = pats.alts(v[0])
+        if !alts.is_empty() {
+            for a in alts {
+                var first = List[u32].new()
+                first.push(a)
+                const nv = joined(first, v[1..])
+                if self.useful(mut pats, rows, nv[..], tys) is Some(w) {
+                    return Some(w)
+                }
+            }
+            return None
+        }
+        match pats.ctor_of(v[0]) {
+            // The column's ranges may cover parts of `x..=y`; each piece is
+            // either covered by a row or not.
+            Some((.Range(x, y), _)) => {
+                const rs = ranges(head_ctors(pats, rows)[..])
+                for piece in split(x, y, rs[..]) {
+                    const c = Ctor.Range(piece.0, piece.1)
+                    if self.useful_ctor(mut pats, rows, c, [][..], v, tys) is Some(w) {
+                        return Some(w)
+                    }
+                }
+                None
+            },
+            Some((c, args)) => self.useful_ctor(mut pats, rows, c, args[..], v, tys),
+            None => self.useful_wild(mut pats, rows, v, tys),
+        }
+    }
+
+    /// Usefulness of `_` in the first column: try each constructor of the
+    /// type, or, if one appears in no row, only the rows starting with `_`.
+    fn useful_wild(self, mut pats: Pats, rows: [List[u32]], v: [u32], tys: [Ty]) -> List[u32]? {
+        const t = tys[0]
+        const heads = head_ctors(pats, rows)
+        var all = List[Ctor].new()
+        var missing: Ctor? = None
+        match self.shape(t) {
+            .Variants(n) => {
+                for k in 0..n {
+                    all.push(Ctor.Variant(k as! u32))
+                }
+                missing = first_absent(all[..], heads[..])
+            },
+            .Bool => {
+                all.push(Ctor.Bool(false))
+                all.push(Ctor.Bool(true))
+                missing = first_absent(all[..], heads[..])
+            },
+            .Single => all.push(Ctor.Single),
+            .Ints(lo, hi) => {
+                const rs = ranges(heads[..])
+                for piece in split(lo, hi, rs[..]) {
+                    const (a, b) = piece
+                    var covered = false
+                    for r in rs {
+                        covered = covered || (r.0.cmp(a) <= 0 && b.cmp(r.1) <= 0)
+                    }
+                    if !covered && missing is None {
+                        missing = Some(Ctor.Range(a, b))
+                    }
+                    all.push(Ctor.Range(a, b))
+                }
+            },
+            .Infinite => { missing = Some(Ctor.Other) },
+        }
+        match take missing {
+            None => {
+                for c in all {
+                    if self.useful_ctor(mut pats, rows, clone_ctor(c), [][..], v, tys) is Some(w) {
+                        return Some(w)
+                    }
+                }
+                None
+            },
+            Some(c) => {
+                const others = default_rows(pats, rows)
+                const rest = self.useful(mut pats, others[..], v[1..], tys[1..])?
+                const arity = self.ctor_fields(t, c).len()
+                var w = List[u32].new()
+                w.push(pats.add(DPat.Ctor(c, wilds(arity))))
+                Some(joined(w, rest[..]))
+            },
+        }
+    }
+
+    /// Usefulness of `v`, whose first pattern is constructor `c` with
+    /// fields `args` (all `_` if empty).
+    fn useful_ctor(self, mut pats: Pats, rows: [List[u32]], take c: Ctor, args: [u32], v: [u32], tys: [Ty]) -> List[u32]? {
+        const fts = self.ctor_fields(tys[0], c)
+        const arity = fts.len()
+        const nv = joined(if args.is_empty() { wilds(arity) } else { ids(args) }, v[1..])
+        var ntys = List[Ty].new()
+        for x in fts {
+            ntys.push(x)
+        }
+        for x in tys[1..] {
+            ntys.push(x)
+        }
+        const sub = specialize(pats, rows, c, arity)
+        const w = self.useful(mut pats, sub[..], nv[..], ntys[..])?
+        var out = List[u32].new()
+        out.push(pats.add(DPat.Ctor(c, ids(w[..arity]))))
+        Some(joined(out, w[arity..]))
+    }
+
+    fn shape(self, t: Ty) -> Shape {
+        match self.resolve(t) {
+            .Enum(e) => Shape.Variants(self.enums[e as usize].variants.len()),
+            .Bool => Shape.Bool,
+            .Struct(_) | .Tuple(_) | .Unit | .Ref(_) => Shape.Single,
+            .Int(it) => Shape.Ints(int_min(it), int_max(it)),
+            _ => Shape.Infinite,
+        }
+    }
+
+    /// The field types of constructor `c` of type `t` (none for literals).
+    pub fn ctor_fields(self, t: Ty, c: Ctor) -> List[Ty] {
+        var out = List[Ty].new()
+        match self.resolve(t) {
+            .Enum(e) => if c is .Variant(v) {
+                for f in self.enums[e as usize].variants[v as usize].fields {
+                    out.push(f.ty)
+                }
+            },
+            .Tuple(id) => if c is .Single {
+                for x in self.tables.tuples[id as usize] {
+                    out.push(x)
+                }
+            },
+            .Struct(s) => if c is .Single {
+                for f in self.structs[s as usize].fields {
+                    out.push(f.ty)
+                }
+            },
+            .Ref(r) => if c is .Single {
+                out.push(self.tables.refs[r as usize].0)
+            },
+            _ => {},
+        }
+        out
+    }
+
+    /// Lowers a checked pattern matching a value of type `t`.
+    pub fn lower_pat(self, mut pats: Pats, p: Pat, t: Ty) -> u32 {
+        match p {
+            .Wild | .Bind(_, None) => WILD,
+            .Bind(_, Some(sub)) => self.lower_pat(mut pats, self.body.pats.get(sub), t),
+            .Int(v) => pats.add(DPat.Ctor(Ctor.Range(v, v), List.new())),
+            .Range(a, b) => pats.add(DPat.Ctor(Ctor.Range(a, b), List.new())),
+            .Bool(b) => pats.add(DPat.Ctor(Ctor.Bool(b), List.new())),
+            .Str(s) => pats.add(DPat.Ctor(Ctor.Str(s.clone()), List.new())),
+            .Tuple(ps) => {
+                const fts = self.ctor_fields(t, Ctor.Single)
+                var args = List[u32].new()
+                for k in 0..ps.len() {
+                    if k < fts.len() {
+                        args.push(self.lower_pat(mut pats, ps[k], fts[k]))
+                    }
+                }
+                pats.add(DPat.Ctor(Ctor.Single, args))
+            },
+            .Struct(_, fs) => self.lower_fields(mut pats, Ctor.Single, fs[..], t),
+            .Variant(_, v, fs) => self.lower_fields(mut pats, Ctor.Variant(v), fs[..], t),
+            .Or(ps) => {
+                var alts = List[u32].new()
+                for x in ps {
+                    alts.push(self.lower_pat(mut pats, x, t))
+                }
+                pats.add(DPat.Or(alts))
+            },
+            // A borrow has one constructor, whose field is what it points to.
+            .Deref(sub) => {
+                const fts = self.ctor_fields(t, Ctor.Single)
+                var args = List[u32].new()
+                args.push(self.lower_pat(mut pats, self.body.pats.get(sub), fts[0]))
+                pats.add(DPat.Ctor(Ctor.Single, args))
+            },
+        }
+    }
+
+    fn lower_fields(self, mut pats: Pats, take c: Ctor, given: [(u32, Pat)], t: Ty) -> u32 {
+        const fts = self.ctor_fields(t, c)
+        var args = wilds(fts.len())
+        for g in given {
+            const i = g.0 as usize
+            args[i] = self.lower_pat(mut pats, g.1, fts[i])
+        }
+        pats.add(DPat.Ctor(c, args))
+    }
+}

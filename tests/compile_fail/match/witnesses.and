@@ -1,0 +1,37 @@
+// spec: pat.exhaustive, pat.refute
+// since: v0.09
+// expect-error: E0801 at 16:11
+// expect-error: E0801 at 21:11
+// expect-error: E0801 at 25:11
+// expect-error: E0801 at 28:11
+// expect-error: E0802 at 31:11
+// expect-warning: W0801 at 34:9
+// no-other-diagnostics
+// The values a non-exhaustive match or binding misses, written as patterns.
+struct Point { x: i64, y: bool }
+struct Pair(bool, u8)
+
+fn main() {
+    const p = Point { x: 1, y: true }
+    match p {
+        Point { x: 0, y: _ } => {},
+        Point { x: _, y: true } => {},
+    }
+    const q = Pair(true, 3)
+    match q {
+        Pair(true, 0..=200) => {},
+        Pair(false, _) => {},
+    }
+    match p {
+        Point { x: _, y: true } => {},
+    }
+    match "word" {
+        "a" => {},
+    }
+    const (a, true) = (1, false)
+    match 5u8 {
+        0 => {},
+        0 => {},
+        _ => {},
+    }
+}
