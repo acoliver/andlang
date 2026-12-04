@@ -83,6 +83,12 @@ impl Globals {
                 None => self.error_expr(span),
             }
         }
+        if rt is .String && m == "pop" {
+            return self.intrinsic_method(src, base, p, b.span, self.pop_sig(src), args, span)
+        }
+        if rt is .Boxed(_) && (m == "get" || m == "get_mut") {
+            return self.box_get(p, rt, m == "get_mut", args, span)
+        }
         if self.builtin_method_unported(rt, m) {
             self.unported("this built-in method")
             return self.error_expr(span)
@@ -122,6 +128,12 @@ impl Globals {
             var out = List[CallArg].new()
             out.push(CallArg.Borrow(v))
             return self.finish_intrinsic(src, sig, None, take out, args, span)
+        }
+        if rt is .Boxed(_) && m == "get" && args.is_empty() {
+            // A shared borrow of a box borrowed by an earlier `get`.
+            if self.reborrowed_box(v) is Some(q) {
+                return self.box_get(q, rt, false, args, span)
+            }
         }
         if self.builtin_method_unported(rt, m) {
             self.unported("this built-in method")
@@ -346,3 +358,53 @@ impl Globals {
 }
 
 fn is_str_fn(m: str) -> bool { m == "len" || m == "is_empty" || m == "byte_at" }
+
+impl Globals {
+    /// `String.pop`, whose `Option[char]` is made when it is looked up.
+    fn pop_sig(mut self, src: Sources) -> MethodSig {
+        var a = List[Ty].new()
+        a.push(Ty.Char)
+        const ret = self.instance(src, Generic.Option, take a)
+        MethodSig { name: "StringPop", mutates: true, params: List.new(), ret }
+    }
+
+    /// `b.get()` and `b.get_mut()` on box place `p`: a borrow of the
+    /// boxed value (stage0's `box_get`). E0402 and E0503 are not ported.
+    fn box_get(mut self, take p: Place, rt: Ty, mutable: bool, args: [Arg], span: Span) -> Id[Expr] {
+        if !args.is_empty() {
+            self.unported("E0402 for `get`")
+            return self.error_expr(span)
+        }
+        var q = p
+        if mutable {
+            if q.root is .Local(l) {
+                self.capture(l, true)
+            }
+            if !self.place_is_mutable(copy_place(q)) {
+                self.unported("E0503 for `get_mut`")
+                return self.error_expr(span)
+            }
+        }
+        q.path.push(Proj.Deref)
+        const inner = match rt {
+            .Boxed(bx) => self.tables.boxes[bx as usize],
+            _ => Ty.Error,
+        }
+        const ty = self.tables.reference(inner, mutable)
+        self.add_expr(ExprKind.AddrOf(q, mutable), ty, span)
+    }
+
+    /// The box place `v` derefs a borrow of (`*&b`), if it does.
+    fn reborrowed_box(self, v: Id[Expr]) -> Place? {
+        ref x = self.body.exprs.get(v)
+        const inner = match x.kind {
+            .Deref(i) => i,
+            _ => return None,
+        }
+        ref y = self.body.exprs.get(inner)
+        match y.kind {
+            .AddrOf(p, _) => Some(copy_place(p)),
+            _ => None,
+        }
+    }
+}
