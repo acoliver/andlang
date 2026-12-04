@@ -99,6 +99,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// Whether a type contains an error type (already reported).
+    /// Whether a final type argument can specialize a generic function:
+    /// fully known, without parameters of the template being checked.
+    pub(super) fn instantiable(&self, t: Ty) -> bool {
+        !self.g.has_params(t) && !self.contains_error(t) && self.g.concrete(t)
+    }
+
     pub(super) fn contains_error(&self, t: Ty) -> bool {
         match self.resolve(t) {
             Ty::Error => true,
@@ -274,8 +280,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let (f, tys) = (*f, tys.clone());
         let ok = self.check_call_bounds(f, &tys, e.loc.span);
         // In a template, a call that depends on its parameters stays
-        // generic; otherwise it calls a specialized instance.
-        if ok && !tys.iter().any(|&t| self.g.has_params(t) || self.contains_error(t)) {
+        // generic; otherwise it calls a specialized instance. Arguments
+        // left uninferred after an error (a call of an unknown function)
+        // make no instance: its body would see the caller's variables.
+        if ok && tys.iter().all(|&t| self.instantiable(t)) {
             let target = self.g.instantiate(f, tys, e.loc.span);
             let ir::ExprKind::GenericCall(_, _, args) = std::mem::replace(&mut e.kind, ir::ExprKind::Unit)
             else {

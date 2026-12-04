@@ -260,7 +260,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 for t in tys.iter_mut() {
                     *t = self.final_ty(*t);
                 }
-                if !tys.is_empty() && !tys.iter().any(|&t| self.g.has_params(t) || self.contains_error(t)) {
+                if !tys.is_empty() && tys.iter().all(|&t| self.instantiable(t)) {
                     *f = self.g.instantiate(*f, std::mem::take(tys), span);
                 }
             }

@@ -1,0 +1,12 @@
+// spec: gen.compile, types.infer
+// since: v0.09
+// expect-error: E0305 at 11:20
+// expect-error: E0305 at 11:39
+// expect-error: E0404 at 11:15
+// expect-error: E0404 at 11:11
+// no-other-diagnostics
+// A generic method called on a type left uninferred after an error is not
+// specialized (stage0 crashed here); the errors are reported instead.
+fn main() {
+    const a = Some(nope(1)).unwrap_or(nope(2))
+}
