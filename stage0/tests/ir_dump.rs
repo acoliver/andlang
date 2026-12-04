@@ -94,7 +94,58 @@ fn fixtures(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every expression kind the checker produces can be dumped.
+/// A dump line without the attributes that body checking fills in: the
+/// loop count of a function, and the drop function of an instance (made
+/// for the instances that bodies use).
+fn declared_part(line: &str) -> String {
+    let instance = line.contains(" instance");
+    line.split(' ')
+        .filter(|w| !w.starts_with("loops=") && !(instance && w.starts_with("drop=")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The struct, enum and static tables of a dump, and each function's header
+/// with the locals of its parameters.
+fn sections(dump: &str) -> [Vec<String>; 4] {
+    let mut out: [Vec<String>; 4] = Default::default();
+    let (mut table, mut params) = (None, Vec::new());
+    for line in dump.lines() {
+        let top = line.strip_prefix("  ").filter(|r| !r.starts_with(' '));
+        if let Some(rest) = top {
+            table = ["struct ", "enum ", "static ", "fn "].iter().position(|k| rest.starts_with(k));
+            let ids = rest.split(" params=[").nth(1).and_then(|r| r.split(']').next()).unwrap_or("");
+            params = ids.split_whitespace().map(|id| format!("    local {id} ")).collect();
+        }
+        let Some(t) = table else { continue };
+        let in_fn_body = t == 3 && top.is_none() && !params.iter().any(|p| line.starts_with(p.as_str()));
+        if !in_fn_body {
+            out[t].push(declared_part(line));
+        }
+    }
+    out
+}
+
+fn compile(path: &Path, mode: CompileMode) -> Option<String> {
+    let file = driver::load(&path.to_string_lossy()).ok().unwrap();
+    let mut config = Config::host(true);
+    config.test = file.text.lines().map_while(|l| l.strip_prefix("// ")).any(|l| l == "command: test");
+    driver::compile_with_mode(&file, mode, config, &mut Timings::new(false)).output
+}
+
+/// Dumps a fixture fully and declarations only, and compares the two.
+fn check_fixture(path: &Path) {
+    let full = compile(path, CompileMode::Ir).unwrap_or_else(|| panic!("{}: no IR", path.display()));
+    let decls = compile(path, CompileMode::Declarations).expect("declarations check");
+    for (f, d) in sections(&full).iter().zip(&sections(&decls)) {
+        assert!(f.starts_with(d), "{}: the declarations are not a prefix", path.display());
+    }
+}
+
+/// Every expression kind the checker produces can be dumped, and the
+/// declarations dump (`andlang decls`) is the start of the full one: body
+/// checking only appends instances, so the self-hosted checker can be
+/// compared declarations first.
 #[test]
 fn every_program_fixture_dumps() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -105,17 +156,7 @@ fn every_program_fixture_dumps() {
     let chunks: Vec<&[PathBuf]> = files.chunks(files.len().div_ceil(workers)).collect();
     std::thread::scope(|s| {
         for chunk in chunks {
-            s.spawn(move || {
-                for path in chunk {
-                    let file = driver::load(&path.to_string_lossy()).ok().unwrap();
-                    let mut config = Config::host(true);
-                    config.test =
-                        file.text.lines().map_while(|l| l.strip_prefix("// ")).any(|l| l == "command: test");
-                    let compiled =
-                        driver::compile_with_mode(&file, CompileMode::Ir, config, &mut Timings::new(false));
-                    assert!(compiled.output.is_some(), "{}: no IR", path.display());
-                }
-            });
+            s.spawn(move || chunk.iter().for_each(|path| check_fixture(path)));
         }
     });
 }

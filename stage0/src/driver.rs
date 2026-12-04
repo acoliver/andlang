@@ -104,6 +104,9 @@ pub enum CompileMode {
     /// Stops after type checking, before ownership analysis, and outputs
     /// the typed IR as text (`andlang ir`).
     Ir,
+    /// Checks declarations only (`andlang decls`): the IR dump of the type
+    /// tables and function signatures, without bodies.
+    Declarations,
 }
 
 /// Stage wall times in execution order. Disabled runs do not read the clock.
@@ -244,13 +247,15 @@ fn check_modules(
     if diags.has_errors() {
         return (None, diags);
     }
-    let (program, cdiags) =
-        timings.measure("check", || check::check(modules, ast, &prelude, sources, package, file_name));
+    let depth =
+        if mode == CompileMode::Declarations { check::Depth::Declarations } else { check::Depth::Bodies };
+    let (program, cdiags) = timings
+        .measure("check", || check::check(modules, ast, &prelude, sources, [package, file_name], depth));
     diags.extend(cdiags);
-    // `Ir` shows the checker's output: ownership analysis rewrites it.
-    let program = program.and_then(|mut p| {
-        (mode == CompileMode::Ir || check_ownership(&mut p, sources, &mut diags, timings)).then_some(p)
-    });
+    // The IR dumps show the checker's output: ownership analysis rewrites it.
+    let dump = matches!(mode, CompileMode::Ir | CompileMode::Declarations);
+    let program = program
+        .and_then(|mut p| (dump || check_ownership(&mut p, sources, &mut diags, timings)).then_some(p));
     if let Some((id, _)) = derived {
         remap_derived(&mut diags, &generated, id);
     }
@@ -304,7 +309,7 @@ fn output(
                 Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
             })
         })),
-        CompileMode::Ir => Some(ir::dump::dump(p)),
+        CompileMode::Ir | CompileMode::Declarations => Some(ir::dump::dump(p)),
         CompileMode::SyntaxOnly | CompileMode::Check => None,
     }
 }
@@ -527,7 +532,8 @@ mod tests {
         prelude.push(parse_internal(&mut sources, "std/extra.and", extra.into()));
         let id = ModuleId { package: PackageId::ROOT, name: "user".into() };
         let modules = [check::ModuleInput { id: &id, source: user, file: &ast, bindings: None }];
-        let (_, diags) = check::check(&modules, None, &prelude, &sources, "user", "user.and");
+        let (_, diags) =
+            check::check(&modules, None, &prelude, &sources, ["user", "user.and"], check::Depth::Bodies);
         let codes: Vec<_> = diags.items.iter().map(|d| (d.code, d.message.as_str())).collect();
         assert_eq!(codes, [("E1102", "the public `unsafe fn unstated` does not state its safety condition")]);
     }

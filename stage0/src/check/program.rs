@@ -11,6 +11,16 @@ pub(crate) struct ModuleInput<'a> {
     pub bindings: Option<&'a crate::resolve::ModuleBindings<'a>>,
 }
 
+/// How far checking goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Depth {
+    /// Declarations: types, statics and function signatures. Functions
+    /// have no bodies, and no instances are made for them.
+    Declarations,
+    /// Everything: every function body, and the generic instances they use.
+    Bodies,
+}
+
 /// Checks an executable's modules: collect declarations, attach import aliases
 /// to those declarations, then check signatures and bodies in their own views.
 pub(crate) fn check(
@@ -18,9 +28,10 @@ pub(crate) fn check(
     derived: Option<(SourceId, &ast::File)>,
     prelude: &[(SourceId, ast::File)],
     sources: &SourceMap,
-    package: &str,
-    file_name: &str,
+    names: [&str; 2],
+    depth: Depth,
 ) -> (Option<ir::Program>, Diagnostics) {
+    let [package, file_name] = names;
     let mut g = Globals::new(sources, modules, derived.map(|(id, _)| id), prelude);
     g.collect_modules(modules, derived, prelude);
     for module in modules {
@@ -62,7 +73,10 @@ pub(crate) fn check(
     }
     let main = g.find_main();
     g.eval_items();
-    let fns = g.check_bodies();
+    let fns = match depth {
+        Depth::Declarations => (0..g.fns.len()).map(|i| g.declaration(i)).collect(),
+        Depth::Bodies => g.check_bodies(),
+    };
     g.set_view(0);
     // Without `main` there is an error (E0001).
     match main {
@@ -564,6 +578,50 @@ impl<'a> Globals<'a> {
             self.keep_instance_diags(ndiags, f, &generics, tys.as_deref().unwrap_or(&[]));
         }
         func
+    }
+
+    /// Function `i` as declared: its signature, with its parameters as its
+    /// only locals, and an empty body.
+    fn declaration(&mut self, i: usize) -> ir::Function {
+        self.view_for(self.fns[i].decl.name.span);
+        let FnInfo { decl: f, owner, .. } = self.fns[i];
+        // As in `check_fn`, a trait method without a default body is a stub.
+        if self.fns[i].trait_.is_some() && f.body.is_none() {
+            return template_stub(f, self.module_id());
+        }
+        let kind = if f.extern_c { ir::FnKind::Extern } else { self.fns[i].kind() };
+        let template = self.fns[i].inst.as_ref().map_or(i, |(f, _)| *f);
+        let plan = self.contract_plan(i);
+        let locals: Vec<ir::Local> = self.sigs[i]
+            .params
+            .iter()
+            .map(|p| ir::Local {
+                name: p.name.clone(),
+                ty: p.ty,
+                kind: LocalKind::Param(p.mode),
+                decl: p.span,
+                pattern: false,
+            })
+            .collect();
+        ir::Function {
+            kind,
+            name: self.fn_ir_name(f, owner, kind, i),
+            module: self.module_id(),
+            source: f.name.span.source,
+            params: (0..locals.len()).collect(),
+            ret: self.sigs[i].ret,
+            locals,
+            body: ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit },
+            loops: 0,
+            borrows_first: matches!(self.fn_lang(template), Some(Lang::OptionExpect | Lang::ResultExpect)),
+            export: f.export.as_ref().map(|e| e.name.clone()),
+            preconditions: f
+                .contracts
+                .iter()
+                .chain(&plan.inherited)
+                .any(|c| c.kind != ast::ContractKind::Ensures),
+            inline: f.inline,
+        }
     }
 
     /// The IR name of function `i`: `Type.method`, with the instance

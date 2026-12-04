@@ -49,7 +49,7 @@ mod stmt;
 mod unsafe_;
 use gen::{ImplInfo, ParamInfo, TraitInfo};
 use lang::Lang;
-pub(crate) use program::{check, ModuleInput};
+pub(crate) use program::{check, Depth, ModuleInput};
 
 /// `T = i64, U = bool` for messages about an instance.
 fn inst_desc(g: &Globals, generics: &[u32], tys: &[Ty]) -> String {
