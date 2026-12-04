@@ -4,7 +4,7 @@
 // bounds.rs `trait_method`, `fresh_args`, `sig_for`; gen.rs `match_ty`).
 
 import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
-import self.types.{Ty, int_from_name}
+import self.types.{Ty, FloatTy, int_from_name}
 import self.ir.{Expr, ExprKind, CallArg, Place}
 import self.globals.{Globals, Sources, Bound, Entry, fn_decl}
 import self.body.{Class}
@@ -125,14 +125,16 @@ impl Globals {
             return Some(Ty.Int(it))
         }
         match name.as_str() {
-            "f32" | "f64" | "bool" | "char" | "str" => {
-                self.unported("associated functions of primitive types")
-                return None
-            },
+            "f32" => return Some(Ty.Float(FloatTy.F32)),
+            "f64" => return Some(Ty.Float(FloatTy.F64)),
+            "bool" => return Some(Ty.Bool),
+            "char" => return Some(Ty.Char),
+            "str" => return Some(Ty.Str),
             _ => {},
         }
         match self.lookup(name.as_str()) {
             Some(.Struct(s)) => Some(self.fresh_nominal(src, Ty.Struct(s))),
+            Some(.Alias(i)) => Some(self.alias_type(src, i, [][..], self.body.file, x.span)),
             _ => None,
         }
     }
@@ -202,6 +204,12 @@ impl Globals {
     /// `T.name(args)`: an inherent associated function or method of the
     /// type, else a method of a trait it implements.
     pub fn assoc_call(mut self, src: Sources, t: Ty, name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        if t is .Error {
+            for a in args {
+                const _ = self.expr(src, a.value)
+            }
+            return self.error_expr(span)
+        }
         const tr = self.resolve(t)
         const tpl = self.nominal_template(tr)
         if self.method_named(tpl, name.name.as_str()) is Some(f) {

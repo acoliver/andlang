@@ -1,7 +1,7 @@
 // Operators, `if`, interpolated strings and calls in function bodies
 // (stage0/src/check/ops.rs, data.rs, call.rs, args.rs).
 
-import self.ast.{Expr as AstExpr, ExprKind as A, Block as AstBlock, Arg, StrPiece, Span, BinOp, UnOp, ParamMode}
+import self.ast.{Expr as AstExpr, ExprKind as A, Block as AstBlock, Arg, StrPiece, Span, BinOp, UnOp, ParamMode, Ident}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Block, FmtPart, CallArg, Builtin, builtin_named, copy_place}
 import self.globals.{Globals, Sources, Entry, Generic}
@@ -232,6 +232,33 @@ impl Globals {
         None
     }
 
+    /// `base.m(args)`: a standard path, a built-in path function, an
+    /// associated function or a method.
+    fn field_call(mut self, src: Sources, callee: Id[AstExpr], base: Id[AstExpr], m: Ident, args: [Arg], hint: Ty?, span: Span) -> Id[Expr] {
+        if self.unbound_path(src, callee) is Some(path) {
+            if self.std_path_call(src, path[..], args, span) is Some(e) {
+                return e
+            }
+        }
+        // The built-in paths (`String.from`, `char.from_u32`) come
+        // before associated functions, as in stage0's `std_path_call`.
+        const b = cexpr(src, self.body.file, base)
+        if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is None && is_path_fn(n.name.as_str(), m.name.as_str()) {
+            return self.path_call(src, n.name.as_str(), m.name.as_str(), args, hint, span)
+        }
+        if self.type_path(src, base) is Some(t) {
+            return self.assoc_call(src, t, m, args, span)
+        }
+        if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is None {
+            return self.path_call(src, n.name.as_str(), m.name.as_str(), args, hint, span)
+        }
+        if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None {
+            self.unported("calls of paths: {n.name}.{m.name}")
+            return self.error_expr(span)
+        }
+        self.method_call(src, base, m, args, span)
+    }
+
     pub fn call(mut self, src: Sources, callee: Id[AstExpr], args: [Arg], hint: Ty?, span: Span) -> Id[Expr] {
         if self.special_call(src, callee, args, span) is Some(e) {
             return e
@@ -243,25 +270,7 @@ impl Globals {
         }
         const name = match c.kind {
             .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),
-            .Field(base, m) => {
-                if self.unbound_path(src, callee) is Some(path) {
-                    if self.std_path_call(src, path[..], args, span) is Some(e) {
-                        return e
-                    }
-                }
-                if self.type_path(src, base) is Some(t) {
-                    return self.assoc_call(src, t, m.clone(), args, span)
-                }
-                const b = cexpr(src, self.body.file, base)
-                if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is None {
-                    return self.path_call(src, n.name.as_str(), m.name.as_str(), args, hint, span)
-                }
-                if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None {
-                    self.unported("calls of paths: {n.name}.{m.name}")
-                    return self.error_expr(span)
-                }
-                return self.method_call(src, base, m.clone(), args, span)
-            },
+            .Field(base, m) => return self.field_call(src, callee, base, m.clone(), args, hint, span),
             _ => {
                 self.unported("this callee")
                 return self.error_expr(span)
@@ -439,6 +448,11 @@ struct PathSig {
     name: ref(static) str
     params: List[Ty]
     ret: Ty
+}
+
+/// Whether `base.name` is a built-in path function.
+fn is_path_fn(base: str, name: str) -> bool {
+    (base == "Box" && (name == "new" || name == "into_inner")) || path_sig(base, name) is Some(_)
 }
 
 fn path_sig(base: str, name: str) -> PathSig? {
