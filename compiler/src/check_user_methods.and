@@ -274,7 +274,7 @@ fn contains_id(xs: [u32], x: u32) -> bool {
     false
 }
 
-fn same_mode(a: ParamMode, b: ParamMode) -> bool {
+pub fn same_mode(a: ParamMode, b: ParamMode) -> bool {
     match (a, b) {
         (.Borrow, .Borrow) | (.Mut, .Mut) | (.Take, .Take) => true,
         _ => false,

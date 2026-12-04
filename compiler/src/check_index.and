@@ -3,7 +3,7 @@
 // Library types with `index` methods (`List`, `Map`) and slicing with a
 // range are not ported yet.
 
-import self.ast.{Expr as AstExpr, Span}
+import self.ast.{Expr as AstExpr, Span, Ident, Arg, ParamMode}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Place, Proj, local_place}
 import self.globals.{Globals, Sources}
@@ -51,12 +51,11 @@ impl Globals {
             self.unported("generic functions as values")
             return self.error_expr(span)
         }
+        if self.index_method(src, base, index, span) is Some(e) {
+            return self.deref_value(e)
+        }
         const b0v = self.expr(src, base)
         const b = self.auto_deref(b0v)
-        if self.resolve(self.ty_of(b)) is .Struct(_) {
-            self.unported("indexing a library type")
-            return self.error_expr(span)
-        }
         if self.resolve(self.ty_of(b)) is .Ref(_) || self.resolve(self.ty_of(b)) is .Boxed(_) {
             self.unported("indexing through a borrow or box")
             return self.error_expr(span)
@@ -64,6 +63,10 @@ impl Globals {
         const ix = cexpr(src, self.body.file, index)
         if ix.kind is .Range(lo, hi, inclusive) {
             return self.slice_of(src, b, lo, hi, inclusive, span)
+        }
+        if self.resolve(self.ty_of(b)) is .Struct(_) {
+            self.unported("indexing a library type")
+            return self.error_expr(span)
         }
         const i = match self.index_value(src, index) {
             Some(i) => i,
@@ -85,6 +88,7 @@ impl Globals {
                 self.tables.slice(e)
             },
             .Slice(s) => Ty.Slice(s),
+            .Struct(_) if self.list_elem(self.resolve(self.ty_of(b))) is Some(e) => self.tables.slice(e),
             _ => {
                 self.unported("E0405 for slicing")
                 return self.error_expr(span)
@@ -158,22 +162,115 @@ impl Globals {
                 p.path.push(Proj.Field(i as! u32))
                 Some((p, self.structs[sid as usize].fields[i].ty))
             },
-            .Index(base, index) => {
-                var (p, t0) = self.assign_place(src, base)?
-                const t = self.deref_place(mut p, t0)
-                if !(self.resolve(t) is .Array(_) || self.resolve(t) is .Slice(_)) {
-                    self.unported("assigning to an element of this type")
-                    return None
-                }
-                const i = self.index_value(src, index)?
-                const et = self.index_elem(t)?
-                p.path.push(Proj.Index(i, x.span))
-                Some((p, et))
-            },
+            .Index(base, index) => self.element_place(src, base, index, x.span),
             _ => {
                 self.unported("this assignment target")
                 None
             },
         }
+    }
+
+    /// `a[i]`: an element of an array or slice (stage0's `element_place`).
+    fn element_place(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], span: Span) -> (Place, Ty)? {
+        if self.index_hook(src, base) {
+            self.unported("places through `index_mut`")
+            return None
+        }
+        var (p, t0) = self.assign_place(src, base)?
+        const t = self.deref_place(mut p, t0)
+        if !(self.resolve(t) is .Array(_) || self.resolve(t) is .Slice(_)) {
+            self.unported("assigning to an element of this type")
+            return None
+        }
+        const i = self.index_value(src, index)?
+        const et = self.index_elem(t)?
+        p.path.push(Proj.Index(i, span))
+        Some((p, et))
+    }
+}
+
+impl Globals {
+    /// The type of a local or a field path into one, without checking it
+    /// (stage0's `simple_type`).
+    pub fn simple_type(self, src: Sources, e: Id[AstExpr]) -> Ty? {
+        const x = cexpr(src, self.body.file, e)
+        match x.kind {
+            .Name(id) => if self.lookup_local(id.name.as_str()) is Some(l) { Some(self.body.locals[l as usize].ty) } else { None },
+            .Paren(b) => self.simple_type(src, b),
+            .Field(b, name) => {
+                var t = self.resolve(self.simple_type(src, b)?)
+                while self.pointee_of(t) is Some(inner) {
+                    t = self.resolve(inner)
+                }
+                const s = match t {
+                    .Struct(s) => s,
+                    _ => return None,
+                }
+                for f in self.structs[s as usize].fields {
+                    if f.name == name.name {
+                        return Some(f.ty)
+                    }
+                }
+                None
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether `t`, or what it borrows or boxes, has an impl of the lang
+    /// trait `role` (`index`, `index_mut`).
+    fn has_lang_impl(self, t0: Ty, role: str) -> bool {
+        var t = self.resolve(t0)
+        while self.pointee_of(t) is Some(inner) {
+            t = self.resolve(inner)
+        }
+        const tid = match self.lang.get(role.to_string()) {
+            Some(.Trait(x)) => x,
+            _ => return false,
+        }
+        const tpl = self.nominal_template(t)
+        for imp in self.impls {
+            if imp.bound is Some(b) && b.trait_id == tid && self.nominal_template(imp.self_ty) == tpl {
+                return true
+            }
+        }
+        false
+    }
+
+    /// The element type of a `List` instance.
+    pub fn list_elem(self, t: Ty) -> Ty? {
+        const s = match t {
+            .Struct(s) => s,
+            _ => return None,
+        }
+        const tpl = self.lang_struct("list")?
+        if !(self.nominal_template(t) == Ty.Struct(tpl)) || self.structs[s as usize].fields.is_empty() {
+            return None
+        }
+        match self.structs[s as usize].fields[0].ty {
+            .Ptr(r) => Some(self.tables.refs[r as usize].0),
+            _ => None,
+        }
+    }
+
+    /// Whether `base[i]` calls the `index` method of a library type.
+    pub fn index_hook(self, src: Sources, base: Id[AstExpr]) -> bool {
+        if self.simple_type(src, base) is Some(t) { self.has_lang_impl(t, "index") } else { false }
+    }
+
+    /// `m[k]` through the `index` method: the borrow it returns.
+    fn index_method(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], span: Span) -> Id[Expr]? {
+        if self.is_range(src, index) || !self.index_hook(src, base) {
+            return None
+        }
+        const tid = match self.lang.get("index".to_string()) {
+            Some(.Trait(x)) => x,
+            _ => return None,
+        }
+        const method = self.traits[tid as usize].methods[0].0.clone()
+        const name = Ident { name: method, span: cexpr(src, self.body.file, index).span }
+        var args = List[Arg].new()
+        args.push(Arg { label: None, mode: ParamMode.Borrow, value: index })
+        Some(self.method_call(src, base, name, args[..], span))
     }
 }

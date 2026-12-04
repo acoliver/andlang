@@ -156,7 +156,7 @@ impl Globals {
             .Paren(y) => self.is_place_expr(src, y),
             .Name(n) => self.lookup_local(n.name.as_str()) is Some(_) || self.lookup(n.name.as_str()) is Some(.Static(_)),
             .Field(y, _) | .TupleField(y, _, _) => self.is_place_expr(src, y),
-            .Index(y, i) => !self.is_range(src, i) && self.is_place_expr(src, y),
+            .Index(y, i) => !self.is_range(src, i) && self.is_place_expr(src, y) && !self.index_hook(src, y),
             .Unary(.Deref, y) => self.is_place_expr(src, y),
             _ => false,
         }

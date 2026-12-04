@@ -7,6 +7,7 @@ import self.ast.{Span}
 import self.types.{Ty, IntTy, FloatTy}
 import self.ir.{Expr, ExprKind, Pat, Block, Local, LocalKind}
 import self.globals.{Globals, Sources}
+import self.check_user_methods.{same_mode}
 
 /// What an inference variable may still become.
 pub copy enum Class {
@@ -200,12 +201,27 @@ impl Globals {
                 mx == my && self.unify(tx, ty)
             },
             (.Struct(_), .Struct(_)) | (.Enum(_), .Enum(_)) => self.unify_nominal(a, b),
-            (.Fn(_), .Fn(_)) => {
-                self.unported("unifying function types")
-                false
-            },
+            (.Fn(x), .Fn(y)) => self.unify_fn(x, y),
             _ => false,
         }
+    }
+
+    /// Function types: the same ABI, parameter modes and arity, and
+    /// unifiable parameter and result types. A C function pointer is not
+    /// a closure.
+    fn unify_fn(mut self, x: u32, y: u32) -> bool {
+        const n = self.tables.fn_types[x as usize].params.len()
+        if self.tables.fn_types[x as usize].c_abi != self.tables.fn_types[y as usize].c_abi || n != self.tables.fn_types[y as usize].params.len() {
+            return false
+        }
+        for k in 0..n {
+            const a = self.tables.fn_types[x as usize].params[k]
+            const b = self.tables.fn_types[y as usize].params[k]
+            if !same_mode(a.mode, b.mode) || !self.unify(a.ty, b.ty) {
+                return false
+            }
+        }
+        self.unify(self.tables.fn_types[x as usize].ret, self.tables.fn_types[y as usize].ret)
     }
 
     /// Restricts `t` to the class `c`.
