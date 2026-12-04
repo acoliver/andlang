@@ -253,6 +253,7 @@ impl Globals {
             .Break(label, v) => self.break_expr(src, clone_label(label), v, span),
             .Continue(label) => self.continue_expr(clone_label(label), span),
             .Call(callee, args) => self.call(src, callee, args[..], span),
+            .Try(inner) => self.try_expr(src, inner, span),
             _ => {
                 self.unported("expression form {expr_form(e.kind)}")
                 self.error_expr(span)

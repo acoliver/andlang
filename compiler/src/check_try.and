@@ -1,0 +1,93 @@
+// `expr?` (stage0/src/check/option.rs `try_expr`, `payload_arm`,
+// `success_arm`, `outcome_match`): a match that yields the success
+// payload and returns `None` or the `Err` early. E0401 and E0450 are not
+// ported.
+
+import self.ast.{Expr as AstExpr, Span}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind}
+import self.globals.{Globals, Sources, Generic}
+
+impl Globals {
+    /// The `Option`/`Result` instance `t` is: its id, whether it is an
+    /// `Option`, and its arguments.
+    fn outcome_of(self, t: Ty) -> (u32, bool, List[Ty])? {
+        const e = match self.resolve(t) {
+            .Enum(e) => e,
+            _ => return None,
+        }
+        match self.enums[e as usize].generic {
+            Some((.Option, args)) | Some((.Result, args)) => {
+                var out = List[Ty].new()
+                for a in args {
+                    out.push(a)
+                }
+                Some((e, self.enums[e as usize].generic is Some((.Option, _)), out))
+            },
+            _ => None,
+        }
+    }
+
+    /// The pattern `Variant(x)` binding a payload of type `ty` to a hidden
+    /// local.
+    fn payload_pat(mut self, eid: u32, v: u32, ty: Ty, span: Span) -> (Pat, u32) {
+        const id = self.declare_local("(payload)", span, ty, LocalKind.Const)
+        self.body.locals[id as usize].pattern = true
+        var fields = List[(u32, Pat)].new()
+        fields.push((0, Pat.Bind(id, None)))
+        (Pat.Variant(eid, v, fields), id)
+    }
+
+    pub fn try_expr(mut self, src: Sources, inner: Id[AstExpr], span: Span) -> Id[Expr] {
+        if self.jump_out_of_defer(None) {
+            return self.error_expr(span)
+        }
+        const v = self.expr(src, inner)
+        if self.resolve(self.ty_of(v)) is .Error {
+            return self.error_expr(span)
+        }
+        var vo = self.outcome_of(self.ty_of(v))
+        const (eid, is_opt, args) = match take vo {
+            Some(x) => x,
+            None => {
+                self.unported("E0401 for `?`")
+                return self.error_expr(span)
+            },
+        }
+        var ro = self.outcome_of(self.body.ret)
+        const reid = match take ro {
+            Some((r, ropt, rargs)) if ropt == is_opt => {
+                if !is_opt && !self.unify(rargs[1], args[1]) {
+                    self.unported("E0450 for `?`")
+                    return self.error_expr(span)
+                }
+                r
+            },
+            _ => {
+                if !(self.resolve(self.body.ret) is .Error) {
+                    self.unported("E0450 for `?`")
+                }
+                return self.error_expr(span)
+            },
+        }
+        const (ok_v, bad_v) = if is_opt { (1, 0) } else { (0, 1) }
+        const (ok_pat, ok_id) = self.payload_pat(eid, ok_v, args[0], span)
+        const ok_body = self.add_expr(ExprKind.Local(ok_id), args[0], span)
+        var arms = List[Arm].new()
+        arms.push(Arm { pat: ok_pat, guard: None, body: ok_body })
+        if is_opt {
+            const none = self.add_expr(ExprKind.Variant(reid, 0, List.new()), Ty.Enum(reid), span)
+            const ret = self.add_expr(ExprKind.Return(Some(none)), Ty.Never, span)
+            arms.push(Arm { pat: Pat.Variant(eid, bad_v, List.new()), guard: None, body: ret })
+        } else {
+            const (bad_pat, err_id) = self.payload_pat(eid, bad_v, args[1], span)
+            const e = self.add_expr(ExprKind.Local(err_id), args[1], span)
+            var fields = List[(u32, Id[Expr])].new()
+            fields.push((0, e))
+            const err = self.add_expr(ExprKind.Variant(reid, 1, fields), Ty.Enum(reid), span)
+            const ret = self.add_expr(ExprKind.Return(Some(err)), Ty.Never, span)
+            arms.push(Arm { pat: bad_pat, guard: None, body: ret })
+        }
+        self.add_expr(ExprKind.Match(v, arms, true), args[0], span)
+    }
+}
