@@ -222,6 +222,9 @@ impl Globals {
             .Int(w) => if x.ty is .Int(t) {
                 if w.neg && !int_min(t).neg {
                     self.error("E0405", file, span, "the operator `-` is not defined for the unsigned type `{t.name()}`")
+                } else if self.body.huge_literals.contains(e) {
+                    const sign = if w.neg { "-" } else { "" }
+                    self.error("E0105", file, span, "the literal `{sign}18446744073709551616` does not fit in `{t.name()}`")
                 } else if !w.fits(t) {
                     self.error("E0105", file, span, "the literal `{w.to_string()}` does not fit in `{t.name()}`")
                 }

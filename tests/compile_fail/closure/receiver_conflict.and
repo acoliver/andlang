@@ -1,0 +1,20 @@
+// spec: expr.closure, own.excl
+// since: v0.09
+// expect-error: E0601 at 18:18
+// no-other-diagnostics
+// A closure argument borrows what it captures for the whole call, even
+// when another argument is a `mut self` receiver, whose borrow otherwise
+// starts after the arguments.
+struct Acc { total: i64 }
+
+impl Acc {
+    fn add_with(mut self, f: fn() -> i64) {
+        self.total += f()
+    }
+}
+
+fn main() {
+    var acc = Acc { total: 1 }
+    acc.add_with(() => acc.total + 1)
+    println("{acc.total}")
+}

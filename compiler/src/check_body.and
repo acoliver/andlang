@@ -9,7 +9,7 @@ import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, Builtin, builtin_named, 
 import self.globals.{Globals, Sources, Entry, struct_decl}
 import self.body.{Class, LoopCtx}
 import self.const_expr.{cexpr}
-import self.const_ops.{parse_int, parse_float}
+import self.const_ops.{parse_int, parse_float, is_two_pow_64}
 import self.finish_body.{parse_f32}
 import self.value.{wide}
 import self.token.{clone_opt}
@@ -302,7 +302,7 @@ impl Globals {
             Some(s) => match int_from_name(s.as_str()) {
                 Some(t) => Ty.Int(t),
                 None => {
-                    self.unported("128-bit integers")
+                    self.error("E0200", self.body.file, span, "128-bit integers are not yet supported by stage0".to_string())
                     return self.error_expr(span)
                 },
             },
@@ -310,8 +310,13 @@ impl Globals {
         }
         match parse_int(digits) {
             Some(m) => self.add_expr(ExprKind.Int(wide(negative, m)), ty, span),
+            None if is_two_pow_64(digits) => {
+                const e = self.add_expr(ExprKind.Int(wide(negative, 18446744073709551615)), ty, span)
+                self.body.huge_literals.push(e)
+                e
+            },
             None => {
-                self.unported("integer literals beyond 64 bits")
+                self.error("E0105", self.body.file, span, "integer literal is too large for any integer type".to_string())
                 self.error_expr(span)
             },
         }

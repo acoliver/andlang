@@ -1,0 +1,26 @@
+// spec: lex.literal.int, types.int
+// since: v0.09
+// expect-error: E0420 at 20:15
+// expect-error: E0105 at 21:15
+// expect-error: E0105 at 22:15
+// expect-error: E0200 at 23:15
+// expect-error: E0105 at 16:15
+// expect-error: E0105 at 17:20
+// expect-error: E0105 at 18:20
+// expect-error: E0405 at 19:19
+// expect-error: E0105 at 24:15
+// no-other-diagnostics
+// Integer literals: 2^64 is accepted by the lexer but fits no type, and
+// a larger one fits none at all; 128-bit types are not supported.
+fn main() {
+    const a = 18446744073709551616
+    const b: u64 = 0x10000000000000000
+    const c: i64 = -18446744073709551616
+    const d: u8 = -0o2000000000000000000000
+    const e = 0b10000000000000000000000000000000000000000000000000000000000000000 as f64
+    const f = 18446744073709551617
+    const g = 99999999999999999999999
+    const h = 1i128
+    const i = 18446744073709551615
+    const j: u64 = 18446744073709551615
+}

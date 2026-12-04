@@ -39,6 +39,28 @@ pub fn parse_int(digits: str) -> u64? {
     Some(v)
 }
 
+/// Whether `digits` is exactly 2^64, the one literal value beyond `u64`
+/// stage0 accepts (it reports any larger one).
+pub fn is_two_pow_64(digits: str) -> bool {
+    const prefixed = digits.len() > 2 && digits.byte_at(0) == b'0' && (digits.byte_at(1) == b'x' || digits.byte_at(1) == b'o' || digits.byte_at(1) == b'b')
+    const radix: u64 = if !prefixed { 10 } else if digits.byte_at(1) == b'x' { 16 } else if digits.byte_at(1) == b'o' { 8 } else { 2 }
+    const first: usize = if prefixed { 2 } else { 0 }
+    if digits.len() < first + 2 {
+        return false
+    }
+    // 2^64 = v * radix + d for the leading digits `v` and last digit `d`.
+    const v = match parse_int(digits[0..digits.len() - 1]) {
+        Some(x) => x,
+        None => return false,
+    }
+    const d = digit(digits.byte_at(digits.len() - 1))
+    if d >= 1 {
+        v.checked_mul(radix) is Some(m) && m.checked_add(d - 1) == Some(18446744073709551615)
+    } else {
+        v.checked_mul(radix / 2) == Some(9223372036854775808)
+    }
+}
+
 fn digit(b: u8) -> u64 {
     if b >= b'0' && b <= b'9' {
         (b - b'0') as u64

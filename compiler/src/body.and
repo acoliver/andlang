@@ -90,6 +90,9 @@ pub struct Body {
     /// Types reported uninferred for a variant (E0404), not reported again
     /// for a local.
     pub uninferred: List[Ty]
+    /// Integer literals of magnitude 2^64: their value is held as
+    /// 2^64 - 1, and the final check reports them (none fits a type).
+    pub huge_literals: List[Id[Expr]]
 }
 
 pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
@@ -120,6 +123,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         invariant_of: None,
         purity: None,
         uninferred: List.new(),
+        huge_literals: List.new(),
     }
 }
 

@@ -2,7 +2,7 @@
 // `closure_args_exclusive`): parameters typed from the expected function
 // type when it has their number, the body checked as a function of its
 // own, and the outer locals it uses recorded as captures (`capture`).
-// E0401 for a mismatched closure and E0601 for a closure argument are not
+// E0401 for a mismatched closure is not
 // ported.
 
 import self.ast.{Expr as AstExpr, ClosureParam, TypeExpr, ParamMode, Span}
@@ -92,8 +92,8 @@ impl Globals {
     }
 
     /// A closure argument that assigns or mutably borrows what it captures
-    /// conflicts with every other use of those variables (E0601, not
-    /// ported).
+    /// conflicts with every other use of those variables, and any closure
+    /// argument with another passing what it captures as `mut` (E0601).
     pub fn closure_args_exclusive(mut self, out: [CallArg]) -> bool {
         for i in 0..out.len() {
             var caps = List[(u32, bool)].new()
@@ -115,7 +115,13 @@ impl Globals {
                         .Borrow(w) | .Take(w) => c.1 && self.mentions(w, local_place(c.0)),
                     }
                     if conflict {
-                        self.unported("E0601 for a closure argument")
+                        const n = self.body.locals[c.0 as usize].name.clone()
+                        const msg = if c.1 { "the closure modifies `{n}`, which another argument of the same call uses" } else { "the closure uses `{n}`, which another argument of the same call passes as `mut`" }
+                        const span = match out[i] {
+                            .Borrow(v) => self.body.exprs.get(v).span,
+                            _ => panic("a closure argument is borrowed"),
+                        }
+                        self.error("E0601", self.body.file, span, msg)
                         return false
                     }
                 }
