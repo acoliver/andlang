@@ -51,7 +51,7 @@ impl Globals {
             const fty = self.structs[sid as usize].fields[i].ty
             const (value, vspan) = match f.value {
                 Some(v) => (self.expr_hint(src, v, Some(fty)), cexpr(src, self.body.file, v).span),
-                None => (self.name_expr(f.name.clone(), f.name.span), f.name.span),
+                None => (self.name_expr(src, f.name.clone(), f.name.span), f.name.span),
             }
             if given(out[..], i) || !self.coerce(src, self.ty_of(value), fty, vspan) {
                 self.unported("E0412 and E0401 in a struct literal")

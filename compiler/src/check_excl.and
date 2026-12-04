@@ -1,0 +1,313 @@
+// Exclusivity of `mut` arguments within a call (stage0/src/check/args.rs
+// `mut_args_exclusive`, `borrow_overlaps`; ir/walk.rs `Place.overlaps`,
+// `mentions`). E0601 itself is not ported: a conflict is recorded as
+// unported.
+
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, CallArg, Place, Proj, Root, Stmt, Block, IterSrc, copy_place}
+import self.globals.{Globals, Sources}
+import self.finish_body.{children}
+
+impl Globals {
+    /// Whether no `mut` argument overlaps what another argument uses. With
+    /// `two_phase` (a `mut self` receiver), the receiver's borrow starts
+    /// after the arguments, so only borrows they keep conflict with it.
+    pub fn mut_args_exclusive(mut self, src: Sources, out: [CallArg], two_phase: bool) -> bool {
+        for i in 0..out.len() {
+            const (place, ok) = match out[i] {
+                .Mut(p, _) | .MutView(_, p, _) => (copy_place(p), true),
+                _ => (Place { root: .Local(0), path: List.new() }, false),
+            }
+            if !ok {
+                continue
+            }
+            for j in 0..out.len() {
+                if j == i {
+                    continue
+                }
+                const conflict = match out[j] {
+                    .Mut(q, _) | .MutView(_, q, _) => self.places_overlap(q, place),
+                    .Borrow(v) if i == 0 && two_phase => self.borrow_overlaps(src, v, place),
+                    .Borrow(v) | .Take(v) => self.mentions(v, place),
+                }
+                if conflict {
+                    self.unported("E0601 for a `mut` argument used by another argument")
+                    return false
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether two places may name overlapping memory.
+    pub fn places_overlap(mut self, a: Place, b: Place) -> bool {
+        if !same_root(a.root, b.root) {
+            return false
+        }
+        const n = if a.path.len() < b.path.len() { a.path.len() } else { b.path.len() }
+        for k in 0..n {
+            if !self.same_proj(a.path[k], b.path[k]) {
+                return false
+            }
+            if a.path[k] is .Index(_, _) {
+                break
+            }
+        }
+        true
+    }
+
+    /// Stage0 compares projections structurally: an index is the same if
+    /// its expression is (indices at different places in the source
+    /// never are).
+    fn same_proj(mut self, a: Proj, b: Proj) -> bool {
+        match a {
+            .Field(x) => b is .Field(y) && x == y,
+            .Deref => b is .Deref,
+            .Index(x, s) => {
+                const (y, t) = match b {
+                    .Index(y, t) => (y, t),
+                    _ => return false,
+                }
+                if s.start != t.start || s.end != t.end {
+                    return false
+                }
+                if x != y {
+                    self.unported("comparing two index expressions at one place")
+                }
+                true
+            },
+        }
+    }
+
+    /// Whether `e` reads, moves, borrows or assigns a place overlapping
+    /// `place`.
+    pub fn mentions(mut self, e: Id[Expr], place: Place) -> bool {
+        var pe = self.place_of(e)
+        match take pe {
+            Some(p) => {
+                if self.places_overlap(p, place) {
+                    return true
+                }
+                for pr in p.path {
+                    if pr is .Index(i, _) && self.mentions(i, place) {
+                        return true
+                    }
+                }
+                return false
+            },
+            None => {},
+        }
+        if self.mentions_direct(e, place) {
+            return true
+        }
+        var kids = List[Id[Expr]].new()
+        var blocks = List[Id[Block]].new()
+        ref x = self.body.exprs.get(e)
+        children(x.kind, mut kids, mut blocks)
+        for k in kids {
+            if self.mentions(k, place) {
+                return true
+            }
+        }
+        for b in blocks {
+            if self.block_exprs_mention(b, place) {
+                return true
+            }
+        }
+        false
+    }
+
+    fn mentions_direct(mut self, e: Id[Expr], place: Place) -> bool {
+        var places = List[Place].new()
+        var blocks = List[Id[Block]].new()
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .AddrOf(p, _) => places.push(copy_place(p)),
+            .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => {
+                for a in args {
+                    match a {
+                        .Mut(p, _) | .MutView(_, p, _) => places.push(copy_place(p)),
+                        _ => {},
+                    }
+                }
+            },
+            .ForEach(_, _, _, s, b) => {
+                if s is .Elems(p, _, _) {
+                    places.push(copy_place(p))
+                }
+                blocks.push(b)
+            },
+            .If(_, t, el) => {
+                blocks.push(t)
+                if el is Some(b) {
+                    blocks.push(b)
+                }
+            },
+            .Block(b) | .Loop(_, b) | .While(_, _, b) | .For(_, _, _, _, _, b) => blocks.push(b),
+            _ => {},
+        }
+        for p in places {
+            if self.places_overlap(p, place) {
+                return true
+            }
+        }
+        for b in blocks {
+            if self.block_mentions(b, place) {
+                return true
+            }
+        }
+        false
+    }
+}
+
+impl Globals {
+    /// Whether a statement of block `b` assigns or binds a place
+    /// overlapping `place` (expressions are covered by `mentions`).
+    fn block_mentions(mut self, b: Id[Block], place: Place) -> bool {
+        var places = List[Place].new()
+        var defers = List[Id[Block]].new()
+        ref block = self.body.blocks.get(b)
+        for s in block.stmts {
+            match s {
+                .Assign(p, _) | .CompoundAssign(p, _, _, _) | .LetRef(_, p) => places.push(copy_place(p)),
+                .Defer(d) => defers.push(d),
+                _ => {},
+            }
+        }
+        for p in places {
+            if self.places_overlap(p, place) {
+                return true
+            }
+        }
+        for d in defers {
+            if self.block_mentions(d, place) || self.block_exprs_mention(d, place) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Whether an expression of block `b` (its statements' and its tail)
+    /// mentions `place`.
+    fn block_exprs_mention(mut self, b: Id[Block], place: Place) -> bool {
+        var exprs = List[Id[Expr]].new()
+        var defers = List[Id[Block]].new()
+        ref block = self.body.blocks.get(b)
+        for s in block.stmts {
+            match s {
+                .Let(_, Some(e)) | .Expr(e) => exprs.push(e),
+                .Let(_, None) => {},
+                .LetRef(_, p) => index_exprs(p, mut exprs),
+                .Assign(p, e) | .CompoundAssign(p, _, e, _) => {
+                    exprs.push(e)
+                    index_exprs(p, mut exprs)
+                },
+                .Defer(d) => defers.push(d),
+            }
+        }
+        if block.tail is Some(t) {
+            exprs.push(t)
+        }
+        for e in exprs {
+            if self.mentions(e, place) {
+                return true
+            }
+        }
+        for d in defers {
+            if self.block_exprs_mention(d, place) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Two-phase borrows: whether value `v`, passed with a `mut self`
+    /// receiver, keeps a borrow of `place` into the call.
+    fn borrow_overlaps(mut self, src: Sources, v: Id[Expr], place: Place) -> bool {
+        var inner = List[Id[Expr]].new()
+        var addr: Place? = None
+        const t = self.resolve(self.ty_of(v))
+        var other = false
+        ref x = self.body.exprs.get(v)
+        match x.kind {
+            .AddrOf(p, _) => { addr = Some(copy_place(p)) },
+            .Variant(_, _, fs) | .Struct(_, fs) => {
+                for f in fs {
+                    inner.push(f.1)
+                }
+            },
+            .Tuple(vs) | .Array(vs) => {
+                for y in vs {
+                    inner.push(y)
+                }
+            },
+            .Repeat(y, n) => if n != 0 { inner.push(y) },
+            .Call(_, _) | .GenericCall(_, _, _) | .CallValue(_, _) | .Block(_) | .If(_, _, _) | .Match(_, _, _) | .Loop(_, _) => { other = true },
+            _ => return self.direct_view_overlaps(src, v, place),
+        }
+        if other {
+            if !self.is_scoped_in(src, t) {
+                return self.direct_view_overlaps(src, v, place)
+            }
+            self.unported("two-phase borrows kept by a call or branch")
+            return true
+        }
+        var a = addr
+        match take a {
+            Some(p) => return self.places_overlap(p, place),
+            None => {},
+        }
+        for y in inner {
+            if self.borrow_overlaps(src, y, place) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// A view (a slice or `as_str`) borrows its base; any other value only
+    /// a non-copy place it is.
+    fn direct_view_overlaps(mut self, src: Sources, v: Id[Expr], place: Place) -> bool {
+        var base: Id[Expr]? = None
+        ref x = self.body.exprs.get(v)
+        match x.kind {
+            .Slice(b, _, _, _) => { base = Some(b) },
+            .Intrinsic(n, args) if n == "StringAsStr" && args.len() == 1 => {
+                if args[0] is .Borrow(b) {
+                    base = Some(b)
+                }
+            },
+            _ => {},
+        }
+        if base is Some(b) {
+            var bp = self.place_of(b)
+            return match take bp {
+                Some(p) => self.places_overlap(p, place),
+                None => self.borrow_overlaps(src, b, place),
+            }
+        }
+        if self.is_copy(src, self.resolve(self.ty_of(v))) {
+            return false
+        }
+        var vp = self.place_of(v)
+        match take vp {
+            Some(p) => self.places_overlap(p, place),
+            None => false,
+        }
+    }
+}
+
+fn index_exprs(p: Place, mut out: List[Id[Expr]]) {
+    for pr in p.path {
+        if pr is .Index(i, _) {
+            out.push(i)
+        }
+    }
+}
+
+fn same_root(a: Root, b: Root) -> bool {
+    match a {
+        .Local(x) => b is .Local(y) && x == y,
+        .Static(x) => b is .Static(y) && x == y,
+    }
+}

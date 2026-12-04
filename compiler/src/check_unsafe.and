@@ -101,7 +101,7 @@ impl Globals {
                 None => return self.error_expr(span),
             }
         }
-        if !self.mut_args_exclusive(out[..]) {
+        if !self.mut_args_exclusive(src, out[..], false) {
             return self.error_expr(span)
         }
         const ret = self.tables.fn_types[fid as usize].ret

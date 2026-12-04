@@ -5,7 +5,7 @@
 import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, CallArg, LocalKind, Place, Proj, local_place}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, Generic}
 import self.const_expr.{cexpr}
 import self.check_user_calls.{Recv}
 
@@ -67,6 +67,7 @@ impl Globals {
         }
         const rt = self.resolve(t)
         const m = name.name.as_str()
+        self.str_method_instances(src, rt, m)
         if rt is .Ptr(_) && self.ptr_sig(m, rt) is Some(sig) {
             return self.intrinsic_method(src, base, p, b.span, sig, args, span)
         }
@@ -100,6 +101,7 @@ impl Globals {
         }
         const rt = self.resolve(self.ty_of(v))
         const m = name.name.as_str()
+        self.str_method_instances(src, rt, m)
         if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
             return self.str_call(src, v, m, args, span)
         }
@@ -117,6 +119,22 @@ impl Globals {
         const bt = self.ty_of(bv)
         const rspan = cexpr(src, self.body.file, base).span
         self.user_method_call(src, base, name, Recv.Value(bv), bt, rspan, args, span)
+    }
+
+    /// Looking a method up among those of `str` (stage0's `str_method_on`,
+    /// for a `str` receiver other than `as_ptr` and a `String` method
+    /// that is not its own) makes the `Option[usize]` and `Option[str]`
+    /// instances, which take the next enum ids.
+    fn str_method_instances(mut self, src: Sources, rt: Ty, m: str) {
+        const string_own = string_sig(m) is Some(_) || m == "pop" || m == "as_ptr"
+        if (rt is .String && !string_own) || (rt is .Str && m != "as_ptr") {
+            var a = List[Ty].new()
+            a.push(Ty.Int(IntTy.Usize))
+            const _ = self.instance(src, Generic.Option, take a)
+            var b = List[Ty].new()
+            b.push(Ty.Str)
+            const _ = self.instance(src, Generic.Option, take b)
+        }
     }
 
     /// Whether `e` names a place (stage0's `is_place_expr`).

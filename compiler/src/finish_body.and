@@ -137,6 +137,10 @@ impl Globals {
     fn zonk(mut self, src: Sources, e: Id[Expr]) {
         const t = self.final_ty(src, self.ty_of(e))
         self.body.exprs.get_mut(e).ty = t
+        ref v = self.body.exprs.get(e)
+        if v.kind is .Variant(_, _, _) {
+            self.zonk_variant(e)
+        }
         var kids = List[Id[Expr]].new()
         var blocks = List[Id[Block]].new()
         ref x = self.body.exprs.get(e)
@@ -186,7 +190,7 @@ fn arg_kids(args: [CallArg], mut kids: List[Id[Expr]]) {
 }
 
 /// The sub-expressions and blocks of an expression, in evaluation order.
-fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) {
+pub fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) {
     match k {
         .If(c, then, else_) => {
             kids.push(c)

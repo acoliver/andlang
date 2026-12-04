@@ -73,6 +73,23 @@ pub struct Place {
 
 pub fn local_place(id: u32) -> Place { Place { root: .Local(id), path: List.new() } }
 
+/// A copy of a place (index expressions are shared).
+pub fn copy_place(p: Place) -> Place {
+    var path = List[Proj].new()
+    for pr in p.path {
+        path.push(match pr {
+            .Field(i) => Proj.Field(i),
+            .Index(e, s) => Proj.Index(e, s),
+            .Deref => Proj.Deref,
+        })
+    }
+    const root = match p.root {
+        .Local(l) => Root.Local(l),
+        .Static(s) => Root.Static(s),
+    }
+    Place { root, path }
+}
+
 /// A pattern resolved against the type of the value it matches.
 pub enum Pat {
     Wild,

@@ -1,0 +1,102 @@
+// Values of enum variants (stage0/src/check/expr.rs `prelude_ctor`;
+// enums.rs `variant_value`, `variant_args`; finish.rs `zonk_variant`).
+// Ported: `None`, `Some(x)`, `Ok(x)` and `Err(e)`.
+
+import self.ast.{Expr as AstExpr, Arg, Ident, Span}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind}
+import self.globals.{Globals, Sources}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// `None`, `Some(x)`, `Ok(x)`, `Err(e)`: a variant of the expected
+    /// `Option`/`Result` instance, or of a new one.
+    pub fn prelude_ctor(mut self, src: Sources, id: Ident, args: [Arg]?, hint: Ty?, span: Span) -> Id[Expr] {
+        const (g, v) = self.prelude_variant(id.name.as_str()).unwrap()
+        if hint is Some(h) && self.resolve(h) is .Error {
+            if args is Some(xs) {
+                for a in xs {
+                    const _ = self.expr(src, a.value)
+                }
+            }
+            return self.error_expr(span)
+        }
+        const eid = self.generic_instance(src, g, hint)
+        self.variant_expr(src, eid, v, args, span)
+    }
+
+    /// The name of a prelude variant called as a function.
+    pub fn prelude_callee(self, src: Sources, c: Id[AstExpr]) -> Ident? {
+        const x = cexpr(src, self.body.file, c)
+        match x.kind {
+            .Name(id) if self.prelude_variant(id.name.as_str()) is Some(_) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// A value of variant `v` of enum `eid`; `args` is None when the
+    /// variant is named without a call.
+    pub fn variant_expr(mut self, src: Sources, eid: u32, v: u32, args: [Arg]?, span: Span) -> Id[Expr] {
+        const n = self.enums[eid as usize].variants[v as usize].fields.len()
+        const xs = match args {
+            Some(xs) => xs,
+            None => {
+                if n == 0 {
+                    return self.add_expr(ExprKind.Variant(eid, v, List.new()), Ty.Enum(eid), span)
+                }
+                self.unported("constructors as values")
+                return self.error_expr(span)
+            },
+        }
+        if n == 0 || xs.len() != n {
+            self.unported("E0402 for a variant")
+            return self.error_expr(span)
+        }
+        var out = List[(u32, Id[Expr])].new()
+        var ok = true
+        for k in 0..n {
+            if xs[k].label is Some(_) {
+                self.unported("labeled variant fields")
+                return self.error_expr(span)
+            }
+            if xs[k].mode is .Mut {
+                self.unported("E0504 for a variant field")
+                return self.error_expr(span)
+            }
+            const fty = self.enums[eid as usize].variants[v as usize].fields[k].ty
+            const val = self.expr_hint(src, xs[k].value, Some(fty))
+            const before = self.problems.len()
+            const cv = self.coerce_expr(src, val, fty, cexpr(src, self.body.file, xs[k].value).span)
+            ok = ok && self.problems.len() == before
+            out.push((k as! u32, cv))
+        }
+        if !ok {
+            return self.error_expr(span)
+        }
+        self.add_expr(ExprKind.Variant(eid, v, out), Ty.Enum(eid), span)
+    }
+
+    /// A variant's enum is the final instance of its type, which must be
+    /// known (E0404 otherwise, not ported).
+    pub fn zonk_variant(mut self, e: Id[Expr]) {
+        const t = self.ty_of(e)
+        var kind: ExprKind? = None
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Variant(_, v, fs) && t is .Enum(n) {
+            var out = List[(u32, Id[Expr])].new()
+            for k in 0..fs.len() {
+                out.push(fs[k])
+            }
+            kind = Some(ExprKind.Variant(n, v, out))
+        }
+        match take kind {
+            Some(k) => {
+                self.body.exprs.get_mut(e).kind = k
+            },
+            None => {},
+        }
+        if !(t is .Error) && !self.concrete(t) {
+            self.unported("E0404 for a variant")
+        }
+    }
+}

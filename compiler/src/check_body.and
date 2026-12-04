@@ -203,10 +203,8 @@ impl Globals {
                 self.unported("expression form {expr_form(e.kind)} with an expected type")
                 self.error_expr(e.span)
             },
-            .Name(id) if is_prelude_variant(id.name.as_str()) => {
-                self.unported("`None`, `Some`, `Ok` and `Err`")
-                self.error_expr(e.span)
-            },
+            .Name(id) if self.prelude_variant(id.name.as_str()) is Some(_) => self.prelude_ctor(src, id, None, hint, e.span),
+            .Call(c, args) if self.prelude_callee(src, c) is Some(id) => self.prelude_ctor(src, id, Some(args[..]), hint, e.span),
             // The expected type only guides generic and variant calls,
             // which `call` does not handle yet.
             _ => self.expr(src, x),
@@ -225,7 +223,7 @@ impl Globals {
             .Char(c) => self.add_expr(ExprKind.Char(c as u32), Ty.Char, span),
             .Str(pieces) => self.str_lit(src, pieces[..], span),
             .Paren(y) => self.expr(src, y),
-            .Name(id) => self.name_expr(id, span),
+            .Name(id) => self.name_expr(src, id, span),
             .Unary(op, y) => self.unary_expr(src, op, y, span),
             .Binary(.And, _, l, _) if self.is_chain(src, l) => self.is_chain_expr(src, x),
             .Binary(op, op_span, l, r) => self.binary_expr(src, op, op_span, l, r, span),
@@ -317,10 +315,13 @@ impl Globals {
     }
 
     /// A name: a local (other values are not yet ported).
-    pub fn name_expr(mut self, id: Ident, span: Span) -> Id[Expr] {
+    pub fn name_expr(mut self, src: Sources, id: Ident, span: Span) -> Id[Expr] {
         if self.lookup_local(id.name.as_str()) is Some(l) {
             const ty = self.body.locals[l as usize].ty
             return self.add_expr(ExprKind.Local(l), ty, span)
+        }
+        if id.name.as_str() != "Self" && self.prelude_variant(id.name.as_str()) is Some(_) {
+            return self.prelude_ctor(src, id, None, None, id.span)
         }
         self.unported("names other than locals")
         self.error_expr(span)
@@ -375,5 +376,3 @@ fn expr_form(k: A) -> str {
         .Unsafe(_) => "unsafe", .Unchecked(_) => "unchecked", .CStr(_) => "cstr", _ => "other",
     }
 }
-
-fn is_prelude_variant(n: str) -> bool { n == "None" || n == "Some" || n == "Ok" || n == "Err" }

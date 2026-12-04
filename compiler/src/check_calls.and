@@ -129,7 +129,7 @@ impl Globals {
             "swap" => ("MemSwap", Ty.Unit),
             _ => ("MemForget", Ty.Unit),
         }
-        if !self.mut_args_exclusive(out[..]) {
+        if !self.mut_args_exclusive(src, out[..], false) {
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Intrinsic(name, out), ret, span)

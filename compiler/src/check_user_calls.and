@@ -104,7 +104,8 @@ impl Globals {
                 None => return false,
             }
         }
-        self.mut_args_exclusive(out[..])
+        const two_phase = first == 1 && self.sigs[f as usize].params[0].mode is .Mut
+        self.mut_args_exclusive(src, out[..], two_phase)
     }
 
     /// The type a path names in `T.f(args)`: `Self`, a type parameter, an

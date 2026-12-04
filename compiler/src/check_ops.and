@@ -234,6 +234,9 @@ impl Globals {
         if self.std_generic_call(src, callee, args, span) is Some(e) {
             return e
         }
+        if self.prelude_callee(src, callee) is Some(id) {
+            return self.prelude_ctor(src, id, Some(args), None, span)
+        }
         const c = cexpr(src, self.body.file, callee)
         if c.kind is .Name(id) && self.lookup_local(id.name.as_str()) is Some(_) {
             const v = self.expr(src, callee)
@@ -417,32 +420,6 @@ impl Globals {
     pub fn is_range(self, src: Sources, e: Id[AstExpr]) -> bool {
         const r = cexpr(src, self.body.file, e)
         r.kind is .Range(_, _, _)
-    }
-
-    /// E0601 (not yet ported, so conservatively): a local passed as `mut`
-    /// and also used by another argument of the same call.
-    pub fn mut_args_exclusive(mut self, out: [CallArg]) -> bool {
-        for k in 0..out.len() {
-            const root = match out[k] {
-                .Mut(p, _) => match p.root {
-                    .Local(l) => l,
-                    .Static(_) => continue,
-                },
-                _ => continue,
-            }
-            for j in 0..out.len() {
-                const conflict = j != k && match out[j] {
-                    .Mut(q, _) => q.root is .Local(root),
-                    .Borrow(v) | .Take(v) => self.mentions_local(v, root),
-                    .MutView(_, _, _) => true,
-                }
-                if conflict {
-                    self.unported("E0601 for a `mut` argument used by another argument")
-                    return false
-                }
-            }
-        }
-        true
     }
 }
 
