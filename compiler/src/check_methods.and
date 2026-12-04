@@ -228,13 +228,20 @@ impl Globals {
             .Static(_) => return self.error_expr(span),
         }
         if m.mutates {
-            var (mp, mt) = match self.local_place(src, base) {
-                Some(r) => r,
+            // A view binding is used as it is; other places must be
+            // mutable.
+            var r = if self.view_local(src, base) is Some(v) {
+                Some((local_place(v), self.body.locals[v as usize].ty))
+            } else {
+                self.local_place(src, base)
+            }
+            var (mp, mt) = match take r {
+                Some(x) => x,
                 None => return self.error_expr(span),
             }
             const vt = self.deref_place(mut mp, mt)
             // Modifying the elements of a slice view needs a mutable view.
-            if self.resolve(vt) is .Slice(_) && !(mp.path.is_empty() && self.body.locals[l as usize].kind is .Param(.Mut)) {
+            if self.resolve(vt) is .Slice(_) && !(mp.path.is_empty() && self.is_mut_view(l)) {
                 self.unported("E0503 for a slice view")
                 return self.error_expr(span)
             }
@@ -406,5 +413,17 @@ impl Globals {
             .AddrOf(p, _) => Some(copy_place(p)),
             _ => None,
         }
+    }
+}
+
+impl Globals {
+    /// The mutable view binding `base` names, if it does.
+    fn view_local(mut self, src: Sources, base: Id[AstExpr]) -> u32? {
+        ref x = cexpr(src, self.body.file, base)
+        const l = match x.kind {
+            .Name(n) => self.lookup_local(n.name.as_str())?,
+            _ => return None,
+        }
+        if self.body.mut_views.contains(l) { Some(l) } else { None }
     }
 }

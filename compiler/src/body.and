@@ -62,6 +62,8 @@ pub struct Body {
     /// The closures being checked, innermost last: the first local of
     /// each, and the outer locals it uses (`true`: mutably).
     pub closures: List[(u32, List[(u32, bool)])]
+    /// The locals bound to mutable slice views (`mut ref v = xs[a..b]`).
+    pub mut_views: List[u32]
 }
 
 pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
@@ -84,6 +86,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         root: None,
         unported: None,
         closures: List.new(),
+        mut_views: List.new(),
     }
 }
 
@@ -317,5 +320,13 @@ impl Globals {
         }
         self.bind_var(v, d)
         d
+    }
+}
+
+impl Globals {
+    /// Whether local `l` is a mutable slice view: a `mut` slice parameter
+    /// or a `mut ref` view binding.
+    pub fn is_mut_view(self, l: u32) -> bool {
+        self.body.locals[l as usize].kind is .Param(.Mut) || self.body.mut_views.contains(l)
     }
 }

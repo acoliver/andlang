@@ -100,7 +100,7 @@ impl Globals {
                         .Local(l) => l,
                         .Static(_) => return self.error_expr(span),
                     }
-                    if !p0.path.is_empty() || !(self.body.locals[l as usize].kind is .Param(.Mut)) {
+                    if !p0.path.is_empty() || !self.is_mut_view(l) {
                         self.unported("E0503 and mutable views for a slice method")
                         return self.error_expr(span)
                     }

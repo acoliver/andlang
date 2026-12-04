@@ -52,7 +52,7 @@ impl Globals {
                 },
                 .Index(_, _) => {
                     if rt is .Slice(_) {
-                        return self.body.locals[l as usize].kind is .Param(.Mut)
+                        return self.is_mut_view(l)
                     }
                     t = if self.elem_of_quiet(rt) is Some(e) { e } else { Ty.Error }
                 },
@@ -212,8 +212,12 @@ impl Globals {
             return
         }
         const x = cexpr(src, self.body.file, init)
+        if mutable && x.kind is .Index(b, r) && self.is_range(src, r) {
+            self.view_binding(src, name, b, r, x.span, mut out)
+            return
+        }
         if mutable && x.kind is .Index(_, _) {
-            self.unported("mutable views")
+            self.unported("`mut ref` to an element through an index method")
             return
         }
         const v = self.expr(src, init)
@@ -274,5 +278,38 @@ impl Globals {
             },
             _ => e,
         }
+    }
+}
+
+impl Globals {
+    /// `mut ref v = xs[a..b]`: a mutable view of a mutable place, bound
+    /// as a `const` slice (stage0's `ref_stmt`). E0604 is not ported.
+    fn view_binding(mut self, src: Sources, name: Ident, base: Id[AstExpr], range: Id[AstExpr], span: Span, mut out: List[Stmt]) {
+        var r = self.local_place(src, base)
+        var (p, t0) = match take r {
+            Some(x) => x,
+            None => {
+                self.unported("E0604 for a mutable view")
+                return
+            },
+        }
+        const _ = self.deref_place(mut p, t0)
+        const bspan = cexpr(src, self.body.file, base).span
+        const b = match self.place_expr(p, bspan) {
+            Some(b) => b,
+            None => return,
+        }
+        ref rx = cexpr(src, self.body.file, range)
+        const (lo, hi, inclusive) = match rx.kind {
+            .Range(s, e, inc) => (s, e, inc),
+            _ => return,
+        }
+        const view = self.slice_of(src, b, lo, hi, inclusive, span)
+        const vt = self.ty_of(view)
+        const id = self.declare_local(name.name.as_str(), name.span, vt, LocalKind.Const)
+        if self.resolve(vt) is .Slice(_) {
+            self.body.mut_views.push(id)
+        }
+        out.push(Stmt.Let(id, Some(view)))
     }
 }
