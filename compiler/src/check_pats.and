@@ -5,7 +5,7 @@
 import self.ast.{Pat as AstPat, FieldPat, Ident, StructKind}
 import self.types.{Ty}
 import self.ir.{Pat, LocalKind}
-import self.globals.{Globals, Sources, Entry, struct_decl}
+import self.globals.{Globals, Sources, Entry, Generic, struct_decl}
 import self.check_match.{Bind}
 
 impl Globals {
@@ -79,6 +79,9 @@ impl Globals {
 
     pub fn variant_pat(mut self, src: Sources, path: [Ident], dot: bool, name: Ident, fields: [FieldPat], has_fields: bool, rest: bool, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
         if !dot && path.is_empty() {
+            if self.prelude_variant(name.name.as_str()) is Some((g, v)) {
+                return self.prelude_pat(src, g, v, name, fields, has_fields, rest, t, kind, mut b, first, in_or)
+            }
             return self.tuple_struct_pat(src, name, fields, rest, t, kind, mut b, first, in_or)
         }
         const eid = match self.pat_enum(path, dot, t) {
@@ -115,6 +118,29 @@ impl Globals {
         }
         const fs = self.check_field_pats(src, decl[..], fields, rest, kind, mut b, first, in_or)?
         Some(Pat.Variant(eid, vi, fs))
+    }
+
+    /// `Some(x)`, `None`, `Ok(x)`, `Err(e)`: a variant of the expected
+    /// `Option`/`Result` instance (or a new one).
+    pub fn prelude_pat(mut self, src: Sources, g: Generic, v: u32, name: Ident, fields: [FieldPat], has_fields: bool, rest: bool, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+        if self.resolve(t) is .Error {
+            return Some(Pat.Wild)
+        }
+        const eid = self.generic_instance(src, g, Some(t))
+        if !self.unify(t, Ty.Enum(eid)) {
+            self.unported("E0401 for a variant pattern")
+            return None
+        }
+        var decl = List[(String?, Ty)].new()
+        for f in self.enums[eid as usize].variants[v as usize].fields {
+            decl.push((clone_name(f.name), f.ty))
+        }
+        if has_fields == decl.is_empty() {
+            self.unported("E0813 and E0402 for a variant pattern")
+            return None
+        }
+        const fs = self.check_field_pats(src, decl[..], fields, rest, kind, mut b, first, in_or)?
+        Some(Pat.Variant(eid, v, fs))
     }
 
     fn tuple_struct_pat(mut self, src: Sources, name: Ident, fields: [FieldPat], rest: bool, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {

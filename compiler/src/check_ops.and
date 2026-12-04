@@ -267,6 +267,10 @@ impl Globals {
                 return self.error_expr(span)
             },
         }
+        const n = name.as_str()
+        if n == "panic" || n == "unreachable" || n == "todo" {
+            return self.panic_call(src, n, args, span)
+        }
         match builtin_named(name.as_str()) {
             Some(b) => self.print_call(src, b, name.as_str(), args, span),
             None => {
@@ -306,22 +310,53 @@ impl Globals {
         self.add_expr(ExprKind.Intrinsic(sig.name, out), sig.ret, span)
     }
 
-    fn print_call(mut self, src: Sources, b: Builtin, name: str, args: [Arg], span: Span) -> Id[Expr] {
-        if args.len() != 1 || args[0].label is Some(_) || !(args[0].mode is .Borrow) {
-            self.unported("errors in a print call")
+    /// `panic(msg)`, `unreachable()`, `todo()` (stage0's `panic_builtin`).
+    fn panic_call(mut self, src: Sources, name: str, args: [Arg], span: Span) -> Id[Expr] {
+        const arity = if name == "panic" { 1 } else { 0 }
+        if args.len() != arity {
+            self.unported("E0402 for `{name}`")
             return self.error_expr(span)
         }
-        const x = cexpr(src, self.body.file, args[0].value)
-        var parts = match x.kind {
+        var parts = if name == "panic" {
+            self.format_parts(src, args[0].value)
+        } else {
+            const text = if name == "todo" { "not yet implemented" } else { "entered unreachable code" }
+            var ps = List[FmtPart].new()
+            ps.push(FmtPart.Text(text.to_string()))
+            Some(ps)
+        }
+        match take parts {
+            Some(ps) => self.add_expr(ExprKind.Panic(ps), Ty.Never, span),
+            None => self.error_expr(span),
+        }
+    }
+
+    /// The parts of a formatted message: an interpolated literal, or a
+    /// `str` value.
+    fn format_parts(mut self, src: Sources, arg: Id[AstExpr]) -> List[FmtPart]? {
+        const x = cexpr(src, self.body.file, arg)
+        match x.kind {
             .Str(pieces) => self.interp_parts(src, pieces[..]),
             _ => {
-                const v = self.expr(src, args[0].value)
+                const v = self.expr(src, arg)
+                const before = self.problems.len()
                 const cv = self.coerce_expr(src, v, Ty.Str, x.span)
+                if self.problems.len() != before {
+                    return None
+                }
                 var ps = List[FmtPart].new()
                 ps.push(FmtPart.Value(cv))
                 Some(ps)
             },
         }
+    }
+
+    fn print_call(mut self, src: Sources, b: Builtin, name: str, args: [Arg], span: Span) -> Id[Expr] {
+        if args.len() != 1 || args[0].label is Some(_) || !(args[0].mode is .Borrow) {
+            self.unported("errors in a print call")
+            return self.error_expr(span)
+        }
+        var parts = self.format_parts(src, args[0].value)
         match take parts {
             Some(ps) => self.add_expr(ExprKind.Print(b, ps), Ty.Unit, span),
             None => self.error_expr(span),

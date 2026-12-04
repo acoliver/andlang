@@ -29,8 +29,13 @@ impl Globals {
         ref info = self.fns[i]
         const d = info.decl
         const owner = info.owner
-        const generic = !info.generics.is_empty()
         const f = fn_decl(src, d, info.member)
+        // A template is checked once, its parameters standing for
+        // themselves ([gen.decl]).
+        var generics = List[u32].new()
+        for p in info.generics {
+            generics.push(p)
+        }
         const _ = self.view_for(d.file)
         const ret = self.sigs[i].ret
         self.body = new_body(d.file, ret, owner)
@@ -40,9 +45,8 @@ impl Globals {
             const (span, ty, mode) = (self.sigs[i].params[k].span, self.sigs[i].params[k].ty, self.sigs[i].params[k].mode)
             const _ = self.declare_local(name.as_str(), span, ty, LocalKind.Param(mode))
         }
-        if generic {
-            self.unported("generic functions")
-        } else if !f.contracts.is_empty() || self.has_preconditions(src, i) || self.has_invariants(owner) {
+        const mark = self.push_env(generics[..])
+        if !f.contracts.is_empty() || self.has_preconditions(src, i) || self.has_invariants(owner) {
             self.unported("contracts")
         } else if f.unchecked {
             self.unported("`@unchecked`")
@@ -51,10 +55,11 @@ impl Globals {
             Some(b) if self.body.unported is None => Some(self.fn_body(src, b, ret, f.name.name.as_str())),
             _ => None,
         }
+        self.pop_env(mark)
         if self.body.unported is Some(_) {
             return false
         }
-        self.finish_fn(body)
+        self.finish_fn(src, body)
     }
 
     fn has_invariants(self, owner: Ty?) -> bool {
@@ -72,19 +77,19 @@ impl Globals {
     }
 
     /// The finished function: final types throughout.
-    fn finish_fn(mut self, body: Id[Block]?) -> bool {
+    fn finish_fn(mut self, src: Sources, body: Id[Block]?) -> bool {
         if body is Some(b) {
-            self.zonk_block(b)
+            self.zonk_block(src, b)
         }
         for k in 0..self.body.locals.len() {
-            const t = self.final_ty(self.body.locals[k].ty)
+            const t = self.final_ty(src, self.body.locals[k].ty)
             self.body.locals[k].ty = t
         }
         self.body.root = body
         self.body.unported is None
     }
 
-    fn zonk_block(mut self, b: Id[Block]) {
+    fn zonk_block(mut self, src: Sources, b: Id[Block]) {
         var other = false
         // Statements in order: an expression, or a deferred block.
         var items = List[(Id[Expr]?, Id[Block]?)].new()
@@ -113,29 +118,29 @@ impl Globals {
         }
         for (e, d) in items {
             if e is Some(x) {
-                self.zonk(x)
+                self.zonk(src, x)
             }
             if d is Some(x) {
-                self.zonk_block(x)
+                self.zonk_block(src, x)
             }
         }
-        const t = self.final_ty(self.body.blocks.get(b).ty)
+        const t = self.final_ty(src, self.body.blocks.get(b).ty)
         self.body.blocks.get_mut(b).ty = t
     }
 
     /// Final types for `e` and its children, in evaluation order.
-    fn zonk(mut self, e: Id[Expr]) {
-        const t = self.final_ty(self.ty_of(e))
+    fn zonk(mut self, src: Sources, e: Id[Expr]) {
+        const t = self.final_ty(src, self.ty_of(e))
         self.body.exprs.get_mut(e).ty = t
         var kids = List[Id[Expr]].new()
         var blocks = List[Id[Block]].new()
         ref x = self.body.exprs.get(e)
         children(x.kind, mut kids, mut blocks)
         for k in kids {
-            self.zonk(k)
+            self.zonk(src, k)
         }
         for b in blocks {
-            self.zonk_block(b)
+            self.zonk_block(src, b)
         }
         self.zonk_literal(e)
     }

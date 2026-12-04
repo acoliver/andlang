@@ -50,6 +50,7 @@ import self.check_index
 import self.check_structs
 import self.check_match
 import self.check_pats
+import self.check_generic
 import self.check_main.{types_command, decls_command, ir_command}
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir FILE"

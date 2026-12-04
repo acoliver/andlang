@@ -193,8 +193,9 @@ impl Globals {
                 const ((tx, mx), (ty, my)) = (self.tables.refs[x as usize], self.tables.refs[y as usize])
                 mx == my && self.unify(tx, ty)
             },
-            (.Struct(_), .Struct(_)) | (.Enum(_), .Enum(_)) | (.Fn(_), .Fn(_)) => {
-                self.unported("unifying generic instances and function types")
+            (.Struct(_), .Struct(_)) | (.Enum(_), .Enum(_)) => self.unify_nominal(a, b),
+            (.Fn(_), .Fn(_)) => {
+                self.unported("unifying function types")
                 false
             },
             _ => false,
@@ -261,37 +262,7 @@ impl Globals {
 
     /// The final type of `t`: variables replaced, unconstrained numbers
     /// defaulted (`i64`, `f64`) as stage0's `final_ty` does.
-    pub fn final_ty(mut self, t: Ty) -> Ty {
-        const r = self.resolve(t)
-        match r {
-            .Tuple(id) => {
-                var elems = List[Ty].new()
-                for k in 0..self.tables.tuples[id as usize].len() {
-                    elems.push(self.final_ty(self.tables.tuples[id as usize][k]))
-                }
-                self.tables.tuple(elems[..])
-            },
-            .Array(a) => {
-                const (e, n) = self.tables.arrays[a as usize]
-                const fe = self.final_ty(e)
-                self.tables.array(fe, n)
-            },
-            .Slice(s) => {
-                const fe = self.final_ty(self.tables.slices[s as usize])
-                self.tables.slice(fe)
-            },
-            .Infer(v) => self.default_var(v, r),
-            .Struct(_) | .Enum(_) | .Boxed(_) | .Ref(_) | .Ptr(_) | .Fn(_) => {
-                if self.has_infer(r) {
-                    self.unported("inferred types inside compound types")
-                }
-                r
-            },
-            _ => r,
-        }
-    }
-
-    fn default_var(mut self, v: u32, r: Ty) -> Ty {
+    pub fn default_var(mut self, v: u32, r: Ty) -> Ty {
         const d = match self.body.vars[v as usize].class {
             .Int | .Num => Ty.Int(IntTy.I64),
             .Float => Ty.Float(FloatTy.F64),
@@ -299,15 +270,5 @@ impl Globals {
         }
         self.bind_var(v, d)
         d
-    }
-
-    /// Whether `t` still mentions an inference variable.
-    fn has_infer(self, t: Ty) -> bool {
-        match self.resolve(t) {
-            .Infer(_) => true,
-            .Boxed(b) => self.has_infer(self.tables.boxes[b as usize]),
-            .Ref(p) | .Ptr(p) => self.has_infer(self.tables.refs[p as usize].0),
-            _ => false,
-        }
     }
 }

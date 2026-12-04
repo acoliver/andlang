@@ -1,0 +1,167 @@
+// Generic instances in bodies (stage0/src/check/gen.rs `type_args`,
+// bounds.rs `unify_nominal`, `final_nominal`; finish.rs `final_ty`).
+
+import self.types.{Ty, IntTy, FloatTy, FnTy, FnParam}
+import self.globals.{Globals, Sources, Generic}
+import self.body.{Class}
+import self.globals.{copy_tys}
+
+impl Globals {
+    /// A nominal type's template and arguments: `Option` and `Result`
+    /// instances are told apart by a marker (`()` and `!`); a type that
+    /// is not generic has no arguments.
+    pub fn nominal_parts(self, t: Ty) -> (Ty, List[Ty]) {
+        match t {
+            .Struct(s) => {
+                ref info = self.structs[s as usize]
+                if info.generic is Some((tpl, args)) {
+                    return (Ty.Struct(tpl), copy_tys(args[..]))
+                }
+                (t, param_list(info.params[..]))
+            },
+            .Enum(e) => {
+                ref info = self.enums[e as usize]
+                match info.generic {
+                    Some((.Option, args)) => (Ty.Unit, copy_tys(args[..])),
+                    Some((.Result, args)) => (Ty.Never, copy_tys(args[..])),
+                    Some((.User(tpl), args)) => (Ty.Enum(tpl), copy_tys(args[..])),
+                    None => (t, param_list(info.params[..])),
+                }
+            },
+            _ => (t, List.new()),
+        }
+    }
+
+    /// Unifies two instances of the same generic struct or enum.
+    pub fn unify_nominal(mut self, a: Ty, b: Ty) -> bool {
+        const (c, xs) = self.nominal_parts(a)
+        const (d, ys) = self.nominal_parts(b)
+        if c != d || xs.is_empty() || xs.len() != ys.len() {
+            return false
+        }
+        for k in 0..xs.len() {
+            if !self.unify(xs[k], ys[k]) {
+                return false
+            }
+        }
+        true
+    }
+
+    /// The type `t` with its inference variables replaced by their final
+    /// types (integers and floats default to `i64` and `f64`).
+    pub fn final_ty(mut self, src: Sources, t: Ty) -> Ty {
+        const r = self.resolve(t)
+        match r {
+            .Tuple(id) => {
+                var elems = List[Ty].new()
+                for k in 0..self.tables.tuples[id as usize].len() {
+                    elems.push(self.final_ty(src, self.tables.tuples[id as usize][k]))
+                }
+                self.tables.tuple(elems[..])
+            },
+            .Struct(_) | .Enum(_) => self.final_nominal(src, r),
+            .Array(a) => {
+                const (e, n) = self.tables.arrays[a as usize]
+                const fe = self.final_ty(src, e)
+                self.tables.array(fe, n)
+            },
+            .Slice(s) => {
+                const fe = self.final_ty(src, self.tables.slices[s as usize])
+                self.tables.slice(fe)
+            },
+            .Boxed(b) => {
+                const fe = self.final_ty(src, self.tables.boxes[b as usize])
+                self.tables.boxed(fe)
+            },
+            .Ref(p) | .Ptr(p) => {
+                const (e, m) = self.tables.refs[p as usize]
+                const fe = self.final_ty(src, e)
+                if r is .Ref(_) { self.tables.reference(fe, m) } else { self.tables.pointer(fe, m) }
+            },
+            .Fn(f) => self.final_fn(src, f),
+            .Infer(v) => self.default_var(v, r),
+            _ => r,
+        }
+    }
+
+    fn final_fn(mut self, src: Sources, f: u32) -> Ty {
+        var params = List[FnParam].new()
+        for k in 0..self.tables.fn_types[f as usize].params.len() {
+            const p = self.tables.fn_types[f as usize].params[k]
+            params.push(FnParam { mode: p.mode, ty: self.final_ty(src, p.ty) })
+        }
+        const ret = self.final_ty(src, self.tables.fn_types[f as usize].ret)
+        const c_abi = self.tables.fn_types[f as usize].c_abi
+        self.tables.function(FnTy { params, ret, c_abi })
+    }
+
+    /// The instance with its arguments' final types.
+    fn final_nominal(mut self, src: Sources, t: Ty) -> Ty {
+        var (c, args) = self.nominal_parts(t)
+        if args.is_empty() {
+            return t
+        }
+        var fin = List[Ty].new()
+        for a in args {
+            fin.push(self.final_ty(src, a))
+        }
+        match c {
+            .Unit => self.instance(src, Generic.Option, fin),
+            .Never => self.instance(src, Generic.Result, fin),
+            .Struct(s) => self.struct_instance(src, s, fin),
+            .Enum(e) => self.enum_instance(src, e, fin),
+            _ => t,
+        }
+    }
+
+    /// The `Option` or `Result` instance a pattern or constructor of
+    /// generic `g` matches: the expected type's, or a new one with
+    /// unknown arguments.
+    pub fn generic_instance(mut self, src: Sources, g: Generic, hint: Ty?) -> u32 {
+        if hint is Some(h) && self.resolve(h) is .Enum(e) {
+            if self.enums[e as usize].generic is Some((x, _)) && same_generic(x, g) {
+                return e
+            }
+        }
+        const n = if g is .Option { 1 } else { 2 }
+        var args = List[Ty].new()
+        for _ in 0..n {
+            args.push(self.fresh(Class.Any))
+        }
+        match self.instance(src, g, args) {
+            .Enum(e) => e,
+            _ => 0,
+        }
+    }
+
+    /// `Some`, `None`, `Ok` or `Err` when no local or item has the name:
+    /// the prelude enum and the variant's index.
+    pub fn prelude_variant(self, name: str) -> (Generic, u32)? {
+        if self.lookup_local(name) is Some(_) || self.lookup(name) is Some(_) {
+            return None
+        }
+        match name {
+            "None" => Some((Generic.Option, 0)),
+            "Some" => Some((Generic.Option, 1)),
+            "Ok" => Some((Generic.Result, 0)),
+            "Err" => Some((Generic.Result, 1)),
+            _ => None,
+        }
+    }
+}
+
+fn same_generic(a: Generic, b: Generic) -> bool {
+    match (a, b) {
+        (.Option, .Option) | (.Result, .Result) => true,
+        (.User(x), .User(y)) => x == y,
+        _ => false,
+    }
+}
+
+fn param_list(ps: [u32]) -> List[Ty] {
+    var out = List[Ty].new()
+    for p in ps {
+        out.push(Ty.Param(p))
+    }
+    out
+}

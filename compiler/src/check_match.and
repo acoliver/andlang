@@ -104,8 +104,11 @@ impl Globals {
     fn bind_pat(mut self, src: Sources, name: Ident, is_var: bool, sub: Id[AstPat]?, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
         const n = name.name.as_str()
         if !is_var && sub is None {
-            if n == "None" || n == "Some" || n == "Ok" || n == "Err" || self.lookup(n) is Some(.Const(_)) {
-                self.unported("constants and `Option`/`Result` in patterns")
+            if self.prelude_variant(n) is Some((g, v)) {
+                return self.prelude_pat(src, g, v, name, [][..], false, false, t, kind, mut b, first, in_or)
+            }
+            if self.lookup(n) is Some(.Const(_)) {
+                self.unported("constants in patterns")
                 return None
             }
             if self.lookup(n) is Some(.Struct(sid)) && self.is_unit_struct(src, sid) {
