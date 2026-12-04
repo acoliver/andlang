@@ -1,0 +1,35 @@
+// spec: stmt.defer
+// since: v0.09
+// expect-error: E0460 at 11:19
+// expect-error: E0460 at 25:13
+// expect-error: E0460 at 29:17
+// no-other-diagnostics
+// A deferred block must finish normally: `continue`, `?` and jumps to a
+// loop outside it are rejected, while a loop inside it may be left.
+fn parse(s: str) -> Result[i32, String] {
+    defer {
+        const n = s.len()?
+    }
+    Ok(1)
+}
+
+fn main() {
+    outer: for i in 0..3 {
+        defer {
+            for j in 0..2 {
+                if j == 1 {
+                    break
+                }
+                continue
+            }
+            continue
+        }
+        while true {
+            defer {
+                break outer
+            }
+            break
+        }
+    }
+    const _ = parse("a")
+}

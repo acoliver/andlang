@@ -1,0 +1,34 @@
+// spec: stmt.assign, pat.forms
+// since: v0.09
+// expect-error: E0503 at 27:5
+// expect-error: E0503 at 28:5
+// expect-error: E0503 at 29:5
+// expect-error: E0503 at 30:5
+// expect-error: E0503 at 31:14
+// expect-error: E0503 at 33:5
+// no-other-diagnostics
+// A `_` or pattern binding needs an initializer; only a call returning a
+// `mut ref` can be assigned through or passed as `mut`, and a slice is
+// not a place.
+struct Cell { v: i32 }
+
+impl Cell {
+    fn get(self) -> ref i32 { self.v }
+    fn value(self) -> i32 { self.v }
+    fn slot(mut self) -> mut ref i32 { self.v }
+}
+
+fn bump(mut n: i32) {
+    n += 1
+}
+
+fn main() {
+    var c = Cell { v: 1 }
+    const _: i32
+    const (a, b): (i32, i32)
+    c.value() = 2
+    c.get() = 3
+    bump(mut c.slot())
+    var xs = [1, 2, 3]
+    xs[0..1] = [4]
+}

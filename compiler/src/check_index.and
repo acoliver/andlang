@@ -146,13 +146,13 @@ impl Globals {
                 p.path.push(Proj.Field(i))
                 Some((p, ft))
             },
-            .Index(base, index) => self.index_place(src, base, index, x.span),
+            .Index(base, index) if !self.is_range(src, index) => self.index_place(src, base, index, x.span),
             .Call(_, _) => {
                 const v = self.expr(src, e)
                 self.mut_ref_place(v, x.span)
             },
             _ => {
-                self.unported("this assignment target")
+                self.error("E0503", self.body.file, x.span, "this expression is not a place that can be assigned or passed as `mut`".to_string())
                 None
             },
         }
@@ -283,14 +283,16 @@ impl Globals {
 impl Globals {
     /// The place a call's `mut ref` result borrows: the borrowed place
     /// (`b.get_mut()`), or the target of a hidden local holding the result
-    /// for the assignment being checked (stage0's `hold_mut_ref`). E0503
-    /// is not ported.
+    /// for the assignment being checked (stage0's `hold_mut_ref`); E0503
+    /// for anything else.
     pub fn mut_ref_place(mut self, v: Id[Expr], span: Span) -> (Place, Ty)? {
-        const inner = match self.resolve(self.ty_of(v)) {
+        const t = self.resolve(self.ty_of(v))
+        const inner = match t {
             .Ref(r) if self.tables.refs[r as usize].1 => self.tables.refs[r as usize].0,
             .Error => return None,
             _ => {
-                self.unported("E0503 for assigning to a call")
+                const msg = if t is .Ref(_) { "cannot assign through a shared borrow" } else { "this expression is not a place that can be assigned or passed as `mut`" }
+                self.error("E0503", self.body.file, span, msg.to_string())
                 return None
             },
         }
@@ -308,7 +310,7 @@ impl Globals {
                 Some((p, inner))
             },
             _ => {
-                self.unported("E0503 for a `mut ref` result passed as `mut`")
+                self.error("E0503", self.body.file, span, "bind the `mut ref` before passing its target as `mut`".to_string())
                 None
             },
         }

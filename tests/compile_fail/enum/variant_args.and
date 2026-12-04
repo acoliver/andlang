@@ -1,0 +1,35 @@
+// spec: items.enum
+// since: v0.09
+// expect-error: E0402 at 25:15
+// expect-error: E0402 at 26:15
+// expect-error: E0430 at 27:32
+// expect-error: E0430 at 28:32
+// expect-error: E0412 at 29:35
+// expect-error: E0504 at 30:32
+// expect-error: E0401 at 31:28
+// expect-error: E0200 at 32:15
+// expect-error: E0402 at 33:21
+// expect-error: E0504 at 34:33
+// expect-error: E0401 at 34:39
+// no-other-diagnostics
+// A variant is built with one value per field: all labeled or none, each
+// field once, by value, of its type. A variant with fields is not a value.
+enum Shape {
+    Dot,
+    Circle(r: i32),
+    Rect(w: i32, h: i32),
+}
+
+fn main() {
+    var n = 2
+    const a = Shape.Dot(1)
+    const b = Shape.Rect(1)
+    const c = Shape.Rect(w: 1, 2)
+    const d = Shape.Rect(w: 1, depth: 2)
+    const e = Shape.Rect(w: 1, w: 2)
+    const f = Shape.Circle(mut n)
+    const g = Shape.Circle(true)
+    const h = Shape.Circle
+    const i: i32? = Some(1, 2)
+    const j = Shape.Rect(w: mut n, h: true)
+}

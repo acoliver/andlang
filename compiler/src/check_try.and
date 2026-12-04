@@ -39,7 +39,7 @@ impl Globals {
     }
 
     pub fn try_expr(mut self, src: Sources, inner: Id[AstExpr], span: Span) -> Id[Expr] {
-        if self.jump_out_of_defer(None) {
+        if self.jump_out_of_defer(None, span, "?") {
             return self.error_expr(span)
         }
         const v = self.expr(src, inner)

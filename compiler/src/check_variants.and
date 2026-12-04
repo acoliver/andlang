@@ -44,63 +44,93 @@ impl Globals {
     }
 
     /// A value of variant `v` of enum `eid`; `args` is None when the
-    /// variant is named without a call.
+    /// variant is named without a call (stage0's `variant_value`).
     pub fn variant_expr(mut self, src: Sources, eid: u32, v: u32, args: [Arg]?, span: Span) -> Id[Expr] {
         const n = self.enums[eid as usize].variants[v as usize].fields.len()
+        const vname = self.variant_name(eid, v)
+        const file = self.body.file
         const xs = match args {
             Some(xs) => xs,
             None => {
                 if n == 0 {
                     return self.add_expr(ExprKind.Variant(eid, v, List.new()), Ty.Enum(eid), span)
                 }
-                self.unported("constructors as values")
+                self.error("E0200", file, span, "using the constructor `{vname}` as a value is not yet supported by stage0")
                 return self.error_expr(span)
             },
         }
         if n == 0 || xs.len() != n {
-            self.unported("E0402 for a variant")
+            self.skip_args(src, Some(xs))
+            if n == 0 {
+                self.error("E0402", file, span, "`{vname}` has no fields")
+            } else {
+                const s = if n == 1 { "" } else { "s" }
+                const w = if xs.len() == 1 { "was" } else { "were" }
+                self.error("E0402", file, span, "`{vname}` has {n} field{s} but {xs.len()} {w} given")
+            }
             return self.error_expr(span)
         }
-        var out = List[(u32, Id[Expr])].new()
-        var ok = true
+        match self.variant_args(src, eid, v, vname.as_str(), xs) {
+            Some(out) => self.add_expr(ExprKind.Variant(eid, v, out), Ty.Enum(eid), span),
+            None => self.error_expr(span),
+        }
+    }
+
+    /// `Enum.Variant`, or the bare variant of a generic enum.
+    fn variant_name(self, eid: u32, v: u32) -> String {
+        ref e = self.enums[eid as usize]
+        const vn = e.variants[v as usize].name.clone()
+        if e.generic is Some(_) { vn } else { "{e.name}.{vn}" }
+    }
+
+    /// The payload of a variant: every argument positional or every one
+    /// labeled (E0430), each field once (E0412), by value (E0504), and of
+    /// the field's type. None if an error was reported.
+    fn variant_args(mut self, src: Sources, eid: u32, v: u32, vname: str, xs: [Arg]) -> List[(u32, Id[Expr])]? {
         var labeled = false
         for a in xs {
             labeled = labeled || a.label is Some(_)
         }
-        for k in 0..n {
-            const idx = match self.variant_arg_index(eid, v, xs[k], k, labeled, out[..]) {
+        const file = self.body.file
+        var out = List[(u32, Id[Expr])].new()
+        var ok = true
+        for k in 0..xs.len() {
+            const idx = match self.variant_arg_index(src, eid, v, vname, xs[k], k, labeled, out[..]) {
                 Some(i) => i,
-                None => return self.error_expr(span),
+                None => {
+                    const _ = self.expr(src, xs[k].value)
+                    ok = false
+                    continue
+                },
             }
+            const aspan = cexpr(src, file, xs[k].value).span
             if xs[k].mode is .Mut {
-                self.unported("E0504 for a variant field")
-                return self.error_expr(span)
+                self.error("E0504", file, aspan, "unexpected `mut` marker: constructors take their fields by value".to_string())
+                ok = false
             }
             const fty = self.enums[eid as usize].variants[v as usize].fields[idx].ty
             const val = self.expr_hint(src, xs[k].value, Some(fty))
             const before = self.problems.len()
-            const cv = self.coerce_expr(src, val, fty, cexpr(src, self.body.file, xs[k].value).span)
+            const cv = self.coerce_expr(src, val, fty, aspan)
             ok = ok && self.problems.len() == before
             out.push((idx as! u32, cv))
         }
-        if !ok {
-            return self.error_expr(span)
-        }
-        self.add_expr(ExprKind.Variant(eid, v, out), Ty.Enum(eid), span)
+        if ok { Some(out) } else { None }
     }
 
     /// The field argument `a` (the `k`th) gives: its position, or the
-    /// field its label names (stage0's `variant_arg_index`). E0430 and
-    /// E0412 are not ported.
-    fn variant_arg_index(mut self, eid: u32, v: u32, a: Arg, k: usize, labeled: bool, done: [(u32, Id[Expr])]) -> usize? {
-        var idx = k
-        match a.label {
-            None => {
-                if labeled {
-                    self.unported("E0430 for an unlabeled variant field")
-                    return None
-                }
+    /// field its label names (stage0's `variant_arg_index`). Reports (and
+    /// returns None) a missing label when others are labeled, an unknown
+    /// label, or a field given twice.
+    fn variant_arg_index(mut self, src: Sources, eid: u32, v: u32, vname: str, a: Arg, k: usize, labeled: bool, done: [(u32, Id[Expr])]) -> usize? {
+        const file = self.body.file
+        const aspan = cexpr(src, file, a.value).span
+        const idx = match a.label {
+            None if labeled => {
+                self.error("E0430", file, aspan, "label every field of the variant, or none".to_string())
+                return None
             },
+            None => k,
             Some(l) => {
                 var found: usize? = None
                 for (i, f) in self.enums[eid as usize].variants[v as usize].fields.enumerate() {
@@ -108,10 +138,10 @@ impl Globals {
                         found = Some(i)
                     }
                 }
-                idx = match found {
+                match found {
                     Some(i) => i,
                     None => {
-                        self.unported("E0430 for an unknown variant field")
+                        self.error("E0430", file, l.span, "`{vname}` has no field named `{l.name}`")
                         return None
                     },
                 }
@@ -119,7 +149,11 @@ impl Globals {
         }
         for d in done {
             if d.0 as usize == idx {
-                self.unported("E0412 for a variant field given twice")
+                const fname = match self.enums[eid as usize].variants[v as usize].fields[idx].name {
+                    Some(n) => n.clone(),
+                    None => "{idx}",
+                }
+                self.error("E0412", file, aspan, "the field `{fname}` is given more than once")
                 return None
             }
         }
@@ -211,7 +245,8 @@ impl Globals {
     }
 
     /// `Type.name` and `Type.name(args)` where `Type` is an enum: a
-    /// variant, or an associated function (`from_tag` is not ported).
+    /// variant, an associated function, or `from_tag` (stage0's
+    /// `enum_path`).
     pub fn enum_path_expr(mut self, src: Sources, eid: u32, name: Ident, args: [Arg]?, span: Span) -> Id[Expr] {
         if self.variant_number(eid, name.name.as_str()) is Some(v) {
             return self.variant_expr(src, eid, v, args, span)
@@ -226,22 +261,35 @@ impl Globals {
         if args is Some(xs) && (method is Some(_) || has_trait_fn) {
             return self.assoc_call(src, Ty.Enum(eid), name, xs, span)
         }
+        const tname = self.show_ty(src, Ty.Enum(eid))
+        const file = self.body.file
+        if args is None && method is Some(_) {
+            self.error("E0200", file, name.span, "using `{tname}.{name.name}` as a value is not yet supported by stage0; call it")
+            return self.error_expr(span)
+        }
         if args is Some(xs) && method is None && name.name.as_str() == "from_tag" {
             return self.tag_conversion(src, eid, xs, span)
         }
-        self.unported("E0200 and E0403 for an enum path")
+        self.skip_args(src, args)
+        self.error("E0403", file, name.span, "`{tname}` has no variant or associated function `{name.name}`")
         self.error_expr(span)
     }
 
     /// `E.from_tag(x)`: the variant of a C-like enum with tag `x`, if any
-    /// (stage0's `tag_conversion`). E0403 and E0402 are not ported.
+    /// (stage0's `tag_conversion`).
     fn tag_conversion(mut self, src: Sources, eid: u32, args: [Arg], span: Span) -> Id[Expr] {
         var c_like = self.enums[eid as usize].explicit_tag
         for v in self.enums[eid as usize].variants {
             c_like = c_like && v.fields.is_empty()
         }
         if !c_like || args.len() != 1 {
-            self.unported("E0403 and E0402 for `from_tag`")
+            self.skip_args(src, Some(args))
+            const tname = self.show_ty(src, Ty.Enum(eid))
+            if !c_like {
+                self.error("E0403", self.body.file, span, "`{tname}` has no associated function `from_tag`")
+            } else {
+                self.error("E0402", self.body.file, span, "`{tname}.from_tag` takes 1 argument but {args.len()} were given")
+            }
             return self.error_expr(span)
         }
         const tag_ty = Ty.Int(self.enums[eid as usize].tag_ty)

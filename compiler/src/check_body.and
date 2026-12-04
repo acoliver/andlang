@@ -98,14 +98,14 @@ impl Globals {
             .Wild(_) if else_ is None => {
                 match value {
                     Some(v) => out.push(Stmt.Expr(v)),
-                    None => self.unported("E0503 for a `_` binding"),
+                    None => self.error("E0503", self.body.file, span, "a `_` binding needs an initializer".to_string()),
                 }
                 return
             },
             _ => {
                 match value {
                     Some(v) => self.pattern_binding(src, pat, v, kind, else_, mut out),
-                    None => self.unported("E0503 for a pattern binding"),
+                    None => self.error("E0503", self.body.file, span, "a binding with a pattern needs an initializer".to_string()),
                 }
                 return
             },
@@ -417,9 +417,9 @@ impl Globals {
         self.error("E0305", file, id.span, "unknown name `{id.name}`")
     }
 
-    /// Whether a jump to the loop at `loop_index` (None: out of the
-    /// function) leaves a `defer` block (E0460, not yet ported).
-    pub fn jump_out_of_defer(mut self, loop_index: usize?) -> bool {
+    /// Whether a jump (`what`, at `span`) to the loop at `loop_index`
+    /// (None: out of the function) leaves a `defer` block (E0460).
+    pub fn jump_out_of_defer(mut self, loop_index: usize?, span: Span, what: str) -> bool {
         const barrier = match self.body.defer_barrier {
             Some(b) => b,
             None => return false,
@@ -427,12 +427,12 @@ impl Globals {
         if loop_index is Some(i) && i >= barrier {
             return false
         }
-        self.unported("E0460 for a jump out of `defer`")
+        self.error("E0460", self.body.file, span, "`{what}` cannot leave a `defer` block")
         true
     }
 
     fn return_expr(mut self, src: Sources, v: Id[AstExpr]?, span: Span) -> Id[Expr] {
-        if self.jump_out_of_defer(None) {
+        if self.jump_out_of_defer(None, span, "return") {
             return self.error_expr(span)
         }
         const ret = self.body.ret

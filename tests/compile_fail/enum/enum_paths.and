@@ -1,0 +1,27 @@
+// spec: items.enum
+// since: v0.09
+// expect-error: E0200 at 21:21
+// expect-error: E0403 at 22:21
+// expect-error: E0305 at 23:28
+// expect-error: E0403 at 23:21
+// expect-error: E0403 at 24:15
+// expect-error: E0402 at 25:15
+// expect-error: E0401 at 26:30
+// no-other-diagnostics
+// A path through an enum names a variant or an associated function, which
+// must be called; `from_tag` exists for C-like enums and takes one tag.
+enum Level: u8 { Low = 1, High = 2 }
+enum Shape { Dot, Circle(i32) }
+
+impl Shape {
+    fn unit() -> Shape { Shape.Dot }
+}
+
+fn main() {
+    const a = Shape.unit
+    const b = Shape.Square
+    const c = Shape.Spiral(missing)
+    const d = Shape.from_tag(1)
+    const e = Level.from_tag(1, 2)
+    const f = Level.from_tag(true)
+}
