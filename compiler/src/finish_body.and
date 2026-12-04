@@ -124,13 +124,18 @@ impl Globals {
                 }
             },
             .Block(b) => blocks.push(b),
-            .Return(Some(v)) => kids.push(v),
+            .Return(Some(v)) | .Break(_, Some(v)) => kids.push(v),
+            .Loop(_, b) => blocks.push(b),
+            .While(_, c, b) => {
+                kids.push(c)
+                blocks.push(b)
+            },
             .Unary(_, x) => kids.push(x),
             .Binary(_, l, r) => {
                 kids.push(l)
                 kids.push(r)
             },
-            .Call(_, args) => {
+            .Call(_, args) | .Intrinsic(_, args) => {
                 for a in args {
                     match a {
                         .Borrow(x) | .Take(x) => kids.push(x),

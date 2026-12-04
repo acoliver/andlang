@@ -1,0 +1,129 @@
+// `loop`, `while`, `break` and `continue` (stage0/src/check/expr.rs
+// `loop_expr`, `while_expr`, `break_expr`, and ops.rs `enter_loop`,
+// `loop_body`, `jump_target`).
+
+import self.ast.{Expr as AstExpr, Block as AstBlock, Ident, Span}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Block}
+import self.globals.{Globals, Sources}
+import self.body.{Class, LoopCtx}
+import self.const_expr.{cexpr}
+
+fn label_name(label: Ident?) -> String? {
+    if label is Some(l) { Some(l.name.clone()) } else { None }
+}
+
+impl Globals {
+    /// `loop { ... }`: its type is that of its `break` values, or `Never`
+    /// without one ([expr.loop]).
+    pub fn loop_expr(mut self, src: Sources, label: Ident?, body: AstBlock, span: Span) -> Id[Expr] {
+        const id = self.enter_loop(label, true)
+        const b = self.loop_body(src, body)
+        var ctx = self.body.loops.pop().unwrap()
+        const ty = if ctx.has_break { ctx.break_ty } else { Ty.Never }
+        self.add_expr(ExprKind.Loop(id, b), ty, span)
+    }
+
+    /// `while cond { ... }` ([expr.loop]).
+    pub fn while_expr(mut self, src: Sources, label: Ident?, cond: Id[AstExpr], body: AstBlock, span: Span) -> Id[Expr] {
+        self.push_scope()
+        const c = self.condition(src, cond)
+        const id = self.enter_loop(label, false)
+        const b = self.loop_body(src, body)
+        const _ = self.body.loops.pop()
+        self.pop_scope()
+        self.add_expr(ExprKind.While(id, c, b), Ty.Unit, span)
+    }
+
+    fn enter_loop(mut self, label: Ident?, is_loop: bool) -> u32 {
+        const id = self.body.n_loops
+        self.body.n_loops += 1
+        var repeated = false
+        if label is Some(l) {
+            for c in self.body.loops {
+                repeated = repeated || (c.label is Some(n) && n == l.name)
+            }
+        }
+        if repeated {
+            self.unported("E0301 for a repeated label")
+        }
+        const break_ty = if is_loop { self.fresh(Class.Any) } else { Ty.Unit }
+        self.body.loops.push(LoopCtx { label: label_name(label), id, is_loop, break_ty, has_break: false })
+        id
+    }
+
+    /// Loop bodies have type `()`.
+    fn loop_body(mut self, src: Sources, body: AstBlock) -> Id[Block] {
+        const b = self.block(src, body)
+        const bt = self.block_ty(b)
+        const t = self.resolve(bt)
+        if !(t is .Unit) && !(t is .Never) && !(t is .Error) && !self.unify(bt, Ty.Unit) {
+            const msg = "a loop body must have type `()`, but this one has type `{self.show_ty(src, bt)}`"
+            self.error("E0401", self.body.file, body.span, msg)
+        }
+        b
+    }
+
+    /// The loop a `break` or `continue` leaves, by index into `body.loops`.
+    fn jump_target(mut self, label: Ident?, span: Span, kw: str) -> usize? {
+        if self.body.loops.is_empty() {
+            self.error("E0442", self.body.file, span, "`{kw}` outside of a loop")
+            return None
+        }
+        const l = match label {
+            Some(l) => l.clone(),
+            None => return Some(self.body.loops.len() - 1),
+        }
+        if self.lookup_local(l.name.as_str()) is Some(_) {
+            self.unported("E0311 for a label that is also a variable")
+            return None
+        }
+        var i = self.body.loops.len()
+        while i > 0 {
+            i -= 1
+            if self.body.loops[i].label is Some(n) && n == l.name {
+                return Some(i)
+            }
+        }
+        None
+    }
+
+    /// `break` or `break value`; only a `loop` takes a value (E0441).
+    pub fn break_expr(mut self, src: Sources, label: Ident?, value: Id[AstExpr]?, span: Span) -> Id[Expr] {
+        const i = match self.jump_target(label, span, "break") {
+            Some(i) => i,
+            None => {
+                if value is Some(v) {
+                    const _ = self.expr(src, v)
+                }
+                return self.error_expr(span)
+            },
+        }
+        const bt = self.body.loops[i].break_ty
+        const v = match value {
+            Some(x) => Some(self.expr_hint(src, x, Some(bt))),
+            None => None,
+        }
+        if self.body.loops[i].is_loop {
+            const (vt, vspan) = match (v, value) {
+                (Some(e), Some(x)) => (self.ty_of(e), cexpr(src, self.body.file, x).span),
+                _ => (Ty.Unit, span),
+            }
+            const _ = self.coerce(src, vt, bt, vspan)
+        } else if v is Some(_) {
+            self.error("E0441", self.body.file, span, "`break` with a value is only allowed in `loop`".to_string())
+        }
+        self.body.loops[i].has_break = true
+        const id = self.body.loops[i].id
+        self.add_expr(ExprKind.Break(id, v), Ty.Never, span)
+    }
+
+    pub fn continue_expr(mut self, label: Ident?, span: Span) -> Id[Expr] {
+        const i = match self.jump_target(label, span, "continue") {
+            Some(i) => i,
+            None => return self.error_expr(span),
+        }
+        const id = self.body.loops[i].id
+        self.add_expr(ExprKind.Continue(id), Ty.Never, span)
+    }
+}

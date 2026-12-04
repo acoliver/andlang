@@ -1,0 +1,144 @@
+// Method calls (stage0/src/check/call.rs `method_call`, builtins.rs
+// `std_method`, `finish_intrinsic`). Ported so far: the built-in methods
+// of `String` on a local receiver.
+
+import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, ExprKind, CallArg, LocalKind, local_place}
+import self.globals.{Globals, Sources}
+import self.const_expr.{cexpr}
+
+/// A built-in method: its intrinsic, how it takes the receiver, its other
+/// parameters (borrowed) and its result.
+struct MethodSig {
+    name: ref(static) str
+    mutates: bool
+    params: List[Ty]
+    ret: Ty
+}
+
+/// One parameter, or none.
+fn one(param: Ty?) -> List[Ty] {
+    var params = List[Ty].new()
+    if param is Some(t) {
+        params.push(t)
+    }
+    params
+}
+
+/// The methods of `String` that are not those of `str` (stage0's
+/// `string_sig`), except those returning an `Option` or a pointer.
+fn string_sig(m: str) -> MethodSig? {
+    match m {
+        "push" => Some(MethodSig { name: "StringPush", mutates: true, params: one(Some(Ty.Char)), ret: Ty.Unit }),
+        "push_str" => Some(MethodSig { name: "StringPushStr", mutates: true, params: one(Some(Ty.Str)), ret: Ty.Unit }),
+        "as_str" => Some(MethodSig { name: "StringAsStr", mutates: false, params: one(None), ret: Ty.Str }),
+        "clear" => Some(MethodSig { name: "StringClear", mutates: true, params: one(None), ret: Ty.Unit }),
+        "truncate" => Some(MethodSig { name: "StringTruncate", mutates: true, params: one(Some(Ty.Int(IntTy.Usize))), ret: Ty.Unit }),
+        "clone" => Some(MethodSig { name: "StringClone", mutates: false, params: one(None), ret: Ty.String }),
+        _ => None,
+    }
+}
+
+/// Whether a local of this kind may be modified.
+pub fn kind_mutable(k: LocalKind) -> bool {
+    match k {
+        .Var | .Param(.Mut) | .Ref(true) => true,
+        _ => false,
+    }
+}
+
+impl Globals {
+    /// `base.name(args)` where `base` is not a type or module path.
+    pub fn method_call(mut self, src: Sources, base: Id[AstExpr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        const b = cexpr(src, self.body.file, base)
+        const local = match b.kind {
+            .Name(n) => self.lookup_local(n.name.as_str()),
+            _ => None,
+        }
+        const l = match local {
+            Some(l) => l,
+            None => {
+                self.unported("method calls on a receiver other than a local")
+                return self.error_expr(span)
+            },
+        }
+        const rt = self.resolve(self.body.locals[l as usize].ty)
+        const s = match rt {
+            .String => string_sig(name.name.as_str()),
+            _ => None,
+        }
+        match s {
+            Some(m) => self.intrinsic_method(src, l, b.span, m, args, span),
+            None => {
+                self.unported("this method")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    /// A built-in method on local `l` (named at `rspan`): the receiver is
+    /// the first argument, `mut` if the method modifies it.
+    fn intrinsic_method(mut self, src: Sources, l: u32, rspan: Span, m: MethodSig, args: [Arg], span: Span) -> Id[Expr] {
+        var out = List[CallArg].new()
+        if m.mutates {
+            if !kind_mutable(self.body.locals[l as usize].kind) {
+                self.unported("E0503 for a method that modifies its receiver")
+                return self.error_expr(span)
+            }
+            out.push(CallArg.Mut(local_place(l), rspan))
+        } else {
+            const ty = self.body.locals[l as usize].ty
+            out.push(CallArg.Borrow(self.add_expr(ExprKind.Local(l), ty, rspan)))
+        }
+        if args.len() != m.params.len() {
+            self.unported("E0402 for a built-in method")
+            return self.error_expr(span)
+        }
+        for k in 0..args.len() {
+            if args[k].mode is .Mut || args[k].label is Some(_) {
+                self.unported("E0504 for a built-in method")
+                return self.error_expr(span)
+            }
+            const v = self.expr_hint(src, args[k].value, Some(m.params[k]))
+            const before = self.problems.len()
+            const cv = self.coerce_expr(src, v, m.params[k], cexpr(src, self.body.file, args[k].value).span)
+            if self.problems.len() != before {
+                return self.error_expr(span)
+            }
+            if m.mutates && self.mentions_local(cv, l) {
+                self.unported("E0601 for a receiver used by an argument")
+                return self.error_expr(span)
+            }
+            out.push(CallArg.Borrow(cv))
+        }
+        self.add_expr(ExprKind.Intrinsic(m.name, out), m.ret, span)
+    }
+
+    /// Whether expression `e` reads local `l` (conservatively: any
+    /// expression not yet walked here counts as a use).
+    fn mentions_local(self, e: Id[Expr], l: u32) -> bool {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Local(k) => k == l,
+            .Int(_) | .Float(_) | .FloatLit(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit | .Static(_) => false,
+            .Unary(_, y) => self.mentions_local(y, l),
+            .Binary(_, a, b) => self.mentions_local(a, l) || self.mentions_local(b, l),
+            .Intrinsic(_, args) | .Call(_, args) => {
+                var found = false
+                for a in args {
+                    match a {
+                        .Borrow(y) | .Take(y) => {
+                            found = found || self.mentions_local(y, l)
+                        },
+                        _ => {
+                            found = true
+                        },
+                    }
+                }
+                found
+            },
+            _ => true,
+        }
+    }
+}

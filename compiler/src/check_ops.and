@@ -2,7 +2,7 @@
 // (stage0/src/check/ops.rs, data.rs, call.rs, args.rs).
 
 import self.ast.{Expr as AstExpr, ExprKind as A, Block as AstBlock, Arg, StrPiece, Span, BinOp, UnOp, ParamMode}
-import self.types.{Ty}
+import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Block, FmtPart, CallArg, Builtin, builtin_named}
 import self.globals.{Globals, Sources, Entry}
 import self.body.{Class}
@@ -128,7 +128,7 @@ impl Globals {
     }
 
     /// A condition: `bool` (E0440). `is` tests in conditions are not ported.
-    fn condition(mut self, src: Sources, c: Id[AstExpr]) -> Id[Expr] {
+    pub fn condition(mut self, src: Sources, c: Id[AstExpr]) -> Id[Expr] {
         if self.is_chain(src, c) {
             self.unported("`is` in conditions")
             return self.error_expr(cexpr(src, self.body.file, c).span)
@@ -243,6 +243,17 @@ impl Globals {
         const c = cexpr(src, self.body.file, callee)
         const name = match c.kind {
             .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),
+            .Field(base, m) => {
+                const b = cexpr(src, self.body.file, base)
+                if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is None {
+                    return self.path_call(src, n.name.as_str(), m.name.as_str(), args, span)
+                }
+                if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None {
+                    self.unported("calls of paths: {n.name}.{m.name}")
+                    return self.error_expr(span)
+                }
+                return self.method_call(src, base, m.clone(), args, span)
+            },
             _ => {
                 self.unported("this callee")
                 return self.error_expr(span)
@@ -259,10 +270,40 @@ impl Globals {
         match builtin_named(name.as_str()) {
             Some(b) => self.print_call(src, b, name.as_str(), args, span),
             None => {
-                self.unported("this callee")
+                self.unported("calling `{name}`")
                 self.error_expr(span)
             },
         }
+    }
+
+    /// `String.from(s)` and the other built-in path calls.
+    fn path_call(mut self, src: Sources, base: str, name: str, args: [Arg], span: Span) -> Id[Expr] {
+        var sig = match path_sig(base, name) {
+            Some(s) => s,
+            None => {
+                self.unported("calls of paths: {base}.{name}")
+                return self.error_expr(span)
+            },
+        }
+        if args.len() != sig.params.len() {
+            self.unported("E0402 for a path call")
+            return self.error_expr(span)
+        }
+        var out = List[CallArg].new()
+        for k in 0..args.len() {
+            if args[k].mode is .Mut {
+                self.unported("E0504 for a path call")
+                return self.error_expr(span)
+            }
+            const v = self.expr_hint(src, args[k].value, Some(sig.params[k]))
+            const before = self.problems.len()
+            const cv = self.coerce_expr(src, v, sig.params[k], cexpr(src, self.body.file, args[k].value).span)
+            if self.problems.len() != before {
+                return self.error_expr(span)
+            }
+            out.push(CallArg.Borrow(cv))
+        }
+        self.add_expr(ExprKind.Intrinsic(sig.name, out), sig.ret, span)
     }
 
     fn print_call(mut self, src: Sources, b: Builtin, name: str, args: [Arg], span: Span) -> Id[Expr] {
@@ -311,6 +352,30 @@ impl Globals {
         }
         const ret = self.sigs[i as usize].ret
         self.add_expr(ExprKind.Call(i, out), ret, span)
+    }
+}
+
+/// A built-in path call (stage0's `path_sig`): the intrinsic, its
+/// parameter type (all are borrowed) and its result.
+struct PathSig {
+    name: ref(static) str
+    params: List[Ty]
+    ret: Ty
+}
+
+fn path_sig(base: str, name: str) -> PathSig? {
+    var ps = List[Ty].new()
+    match (base, name) {
+        ("String", "new") => Some(PathSig { name: "StringNew", params: ps, ret: Ty.String }),
+        ("String", "from") => {
+            ps.push(Ty.Str)
+            Some(PathSig { name: "StringFrom", params: ps, ret: Ty.String })
+        },
+        ("String", "with_capacity") => {
+            ps.push(Ty.Int(IntTy.Usize))
+            Some(PathSig { name: "StringWithCapacity", params: ps, ret: Ty.String })
+        },
+        _ => None,
     }
 }
 

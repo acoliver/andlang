@@ -173,6 +173,7 @@ impl Globals {
             .Unit => d.line("unit {at}".as_str()),
             .Local(l) => d.line("local {l} {at}".as_str()),
             .Static(s) => d.line("static {s} {at}".as_str()),
+            .Continue(l) => d.line("continue {l} {at}".as_str()),
             _ => self.dump_compound(src, f, id, at.as_str(), mut d),
         }
     }
@@ -196,6 +197,7 @@ impl Globals {
                 }
                 d.depth -= 1
             },
+            .Loop(_, _) | .While(_, _, _) | .Break(_, _) => self.dump_loop(src, f, id, at, mut d),
             .Return(v) => {
                 d.line("return {at}".as_str())
                 d.depth += 1
@@ -226,6 +228,34 @@ impl Globals {
         }
     }
 
+    fn dump_loop(self, src: Sources, f: Body, id: Id[Expr], at: str, mut d: Dump) {
+        const e = f.exprs.get(id)
+        match e.kind {
+            .Loop(id, b) => {
+                d.line("loop {id} {at}".as_str())
+                d.depth += 1
+                self.dump_block(src, f, b, mut d)
+                d.depth -= 1
+            },
+            .While(id, c, b) => {
+                d.line("while {id} {at}".as_str())
+                d.depth += 1
+                self.dump_expr(src, f, c, mut d)
+                self.dump_block(src, f, b, mut d)
+                d.depth -= 1
+            },
+            .Break(id, v) => {
+                d.line("break {id} {at}".as_str())
+                d.depth += 1
+                if v is Some(x) {
+                    self.dump_expr(src, f, x, mut d)
+                }
+                d.depth -= 1
+            },
+            _ => {},
+        }
+    }
+
     fn dump_arm(self, src: Sources, f: Body, a: Arm, mut d: Dump) {
         d.line("arm")
         d.depth += 1
@@ -249,6 +279,10 @@ impl Globals {
             },
             .GenericCall(callee, tys, args) => {
                 d.line("gcall {callee} [{self.dump_tys(src, tys[..])}] {at}".as_str())
+                self.dump_args(src, f, args[..], mut d)
+            },
+            .Intrinsic(name, args) => {
+                d.line("intrinsic {name} {at}".as_str())
                 self.dump_args(src, f, args[..], mut d)
             },
             .Print(b, parts) => {

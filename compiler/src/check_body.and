@@ -12,6 +12,7 @@ import self.const_expr.{cexpr}
 import self.const_ops.{parse_int}
 import self.value.{wide}
 import self.token.{clone_opt}
+import self.check_methods.{kind_mutable}
 
 fn stmt_ty_never(g: Globals, s: Stmt) -> bool {
     const t = match s {
@@ -131,8 +132,12 @@ impl Globals {
     fn local_place(mut self, src: Sources, e: Id[AstExpr]) -> (Place, Ty)? {
         const x = cexpr(src, self.body.file, e)
         if x.kind is .Name(id) && self.lookup_local(id.name.as_str()) is Some(l) {
-            if !(self.body.locals[l as usize].kind is .Var) {
-                self.unported("assigning to a non-`var` place")
+            if !kind_mutable(self.body.locals[l as usize].kind) {
+                self.unported("E0503 for assigning to an immutable binding")
+                return None
+            }
+            if self.resolve(self.body.locals[l as usize].ty) is .Ref(_) {
+                self.unported("assigning through a `mut ref`")
                 return None
             }
             return Some((local_place(l), self.body.locals[l as usize].ty))
@@ -145,12 +150,23 @@ impl Globals {
     /// pointer, borrow and `String` conversions, which are not ported).
     pub fn coerce_expr(mut self, src: Sources, e: Id[Expr], t: Ty, span: Span) -> Id[Expr] {
         const (at, et) = (self.resolve(self.ty_of(e)), self.resolve(t))
-        if at is .Ref(_) || et is .Ref(_) || at is .Ptr(_) || et is .Ptr(_) || at is .Fn(_) || et is .Fn(_) || (at is .String && et is .Str) {
+        if at is .String && et is .Str {
+            return self.as_str(e)
+        }
+        if at is .Ref(_) || et is .Ref(_) || at is .Ptr(_) || et is .Ptr(_) || at is .Fn(_) || et is .Fn(_) {
             self.unported("borrow, pointer and `String` conversions")
             return e
         }
         const _ = self.coerce(src, self.ty_of(e), t, span)
         e
+    }
+
+    /// A `str` view of a `String` value.
+    pub fn as_str(mut self, e: Id[Expr]) -> Id[Expr] {
+        var args = List[CallArg].new()
+        args.push(CallArg.Borrow(e))
+        const span = self.body.exprs.get(e).span
+        self.add_expr(ExprKind.Intrinsic("StringAsStr", args), Ty.Str, span)
     }
 
     /// E0401 unless `actual` fits `expected` (`Never` fits everything).
@@ -212,9 +228,13 @@ impl Globals {
                 self.add_expr(ExprKind.Block(block), ty, span)
             },
             .Return(v) => self.return_expr(src, v, span),
+            .Loop(label, body) => self.loop_expr(src, clone_label(label), body, span),
+            .While(label, c, body) => self.while_expr(src, clone_label(label), c, body, span),
+            .Break(label, v) => self.break_expr(src, clone_label(label), v, span),
+            .Continue(label) => self.continue_expr(clone_label(label), span),
             .Call(callee, args) => self.call(src, callee, args[..], span),
             _ => {
-                self.unported("this expression")
+                self.unported("expression form {expr_form(e.kind)}")
                 self.error_expr(span)
             },
         }
@@ -274,5 +294,20 @@ impl Globals {
             },
         }
         self.add_expr(ExprKind.Return(value), Ty.Never, span)
+    }
+}
+
+fn clone_label(l: Ident?) -> Ident? {
+    if l is Some(x) { Some(x.clone()) } else { None }
+}
+
+fn expr_form(k: A) -> str {
+    match k {
+        .Field(_, _) => "field", .TupleField(_, _, _) => "tuple field", .Index(_, _) => "index",
+        .Cast(_, _, _) => "cast", .For(_, _, _, _, _) => "for", .Range(_, _, _) => "range",
+        .Array(_) => "array", .Repeat(_, _) => "repeat", .Take(_) => "take", .StructLit(_, _, _) => "struct literal",
+        .Tuple(_) => "tuple", .InferredVariant(_) => "variant", .Match(_, _) => "match", .Is(_, _) => "is",
+        .Try(_) => "try", .Closure(_, _, _) => "closure", .Instantiate(_, _) => "instantiate",
+        .Unsafe(_) => "unsafe", .Unchecked(_) => "unchecked", .CStr(_) => "cstr", _ => "other",
     }
 }

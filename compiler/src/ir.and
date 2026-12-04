@@ -145,12 +145,18 @@ pub enum ExprKind {
     /// parameters; only in templates.
     GenericCall(u32, List[Ty], List[CallArg]),
     Print(Builtin, List[FmtPart]),
+    /// A built-in function or method (stage0's `Intrinsic`, by its name).
+    Intrinsic(ref(static) str, List[CallArg]),
     Format(List[FmtPart]),
     Panic(List[FmtPart]),
     /// The scrutinee, the arms, and whether a place scrutinee is consumed.
     Match(Id[Expr], List[Arm], bool),
     Is(Id[Expr], Pat, bool),
     Return(Id[Expr]?),
+    Loop(u32, Id[Block]),
+    While(u32, Id[Expr], Id[Block]),
+    Break(u32, Id[Expr]?),
+    Continue(u32),
     Unary(UnOp, Id[Expr]),
     Binary(BinOp, Id[Expr], Id[Expr]),
     Tuple(List[Id[Expr]]),
