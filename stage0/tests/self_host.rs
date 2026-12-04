@@ -223,3 +223,78 @@ fn types_match_stage0() {
 fn decls_match_stage0() {
     compare_phase("decls", stage0::ir::Depth::Declarations, 1);
 }
+
+/// The functions of a program's IR dump, each with its locals and body.
+fn ir_functions(dump: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in dump.lines() {
+        if line.starts_with("  fn ") {
+            out.push(format!("{line}\n"));
+            open = true;
+        } else if open && line.starts_with("    ") {
+            let f = out.last_mut().unwrap();
+            f.push_str(line);
+            f.push('\n');
+        } else {
+            open = false;
+        }
+    }
+    out
+}
+
+/// Compares the functions `compiler/ ir FILE` prints (those it checked
+/// before meeting a form not yet ported) with stage0's first functions.
+/// Returns how many are identical, or the first difference.
+fn compare_bodies(path: &Path) -> Option<Result<usize, String>> {
+    use stage0::driver::{self, CompileMode};
+    let file = driver::load(&path.to_string_lossy()).ok()?;
+    let mode = CompileMode::Ir(stage0::ir::Depth::Bodies);
+    let config = stage0::cfg::Config::host(true);
+    let want = driver::compile_with_mode(&file, mode, config, &mut driver::Timings::new(false)).output?;
+    let rel = path.strip_prefix(repo_root()).unwrap();
+    let out = Command::new(compiler()).arg("ir").arg(rel).current_dir(repo_root()).output().unwrap();
+    if !matches!(out.status.code(), Some(0 | 3)) {
+        return Some(Err(format!("{}: {}", rel.display(), String::from_utf8_lossy(&out.stderr))));
+    }
+    let (want, got) = (ir_functions(&want), ir_functions(&String::from_utf8_lossy(&out.stdout)));
+    for (i, g) in got.iter().enumerate() {
+        if want.get(i) != Some(g) {
+            let w = want.get(i).map_or("<none>", |s| s.as_str());
+            return Some(Err(format!("{}: function {i}\nstage0:\n{w}compiler:\n{g}", rel.display())));
+        }
+    }
+    Some(Ok(got.len()))
+}
+
+/// The functions checked so far ([`docs/roadmap/v0.1-mvp.md`], Bodies):
+/// the self-hosted checker checks a program's functions in stage0's order
+/// until one needs a form it does not handle yet; every function it does
+/// check must be identical to stage0's. The count only grows as forms are
+/// ported (the floor is raised with it).
+#[test]
+fn ir_functions_match_stage0() {
+    const AT_LEAST: usize = 95;
+    let _ = compiler();
+    let programs = programs();
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(p) = programs.get(i) else { break };
+                if let Some(r) = compare_bodies(p) {
+                    results.lock().unwrap().push(r);
+                }
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    let same: usize = results.iter().filter_map(|r| r.as_ref().ok()).sum();
+    let differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+    eprintln!("ir: {same} functions identical, {} programs different", differ.len());
+    assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
+    assert!(same >= AT_LEAST, "only {same} functions identical (at least {AT_LEAST} expected)");
+}

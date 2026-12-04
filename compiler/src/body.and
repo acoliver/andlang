@@ -1,0 +1,309 @@
+// The state of checking one function body (stage0/src/check/infer.rs and
+// the `FnChecker` fields in check/mod.rs): inference variables, locals and
+// their scopes, loops, and the IR being built. Checking a body is a method
+// of `Globals`, which holds this state while it runs.
+
+import self.ast.{Span}
+import self.types.{Ty, IntTy, FloatTy}
+import self.ir.{Expr, ExprKind, Pat, Block, Local, LocalKind}
+import self.globals.{Globals, Sources}
+
+/// What an inference variable may still become.
+pub copy enum Class {
+    Any,
+    /// An integer or a float (an arithmetic operand of unknown type).
+    Num,
+    Int,
+    Float,
+}
+
+pub copy struct Var {
+    pub bound: bool
+    pub binding: Ty
+    pub class: Class
+}
+
+pub struct LoopCtx {
+    pub label: String?
+    pub id: u32
+    /// `loop` (as opposed to `while`/`for`): `break` may carry a value.
+    pub is_loop: bool
+    pub break_ty: Ty
+    pub has_break: bool
+}
+
+pub struct Body {
+    /// The file of the function being checked (its syntax tree).
+    pub file: u32
+    pub vars: List[Var]
+    pub locals: List[Local]
+    pub scopes: List[List[u32]]
+    pub loops: List[LoopCtx]
+    pub n_loops: u32
+    pub ret: Ty
+    pub self_ty: Ty?
+    pub exprs: Arena[Expr]
+    pub pats: Arena[Pat]
+    pub blocks: Arena[Block]
+    /// Names bound by `is` tests whose scope has ended (for E0310).
+    pub cond_names: List[String]
+    /// The function's body block, once checked (none for a foreign function).
+    pub root: Id[Block]?
+    /// The first form met that the self-hosted checker does not handle yet.
+    pub unported: String?
+}
+
+pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
+    Body {
+        file,
+        vars: List.new(),
+        locals: List.new(),
+        scopes: List.new(),
+        loops: List.new(),
+        n_loops: 0,
+        ret,
+        self_ty,
+        exprs: Arena.new(),
+        pats: Arena.new(),
+        blocks: Arena.new(),
+        cond_names: List.new(),
+        root: None,
+        unported: None,
+    }
+}
+
+fn class_accepts(c: Class, t: Ty) -> bool {
+    match c {
+        .Any => true,
+        .Num => t is .Int(_) || t is .Float(_),
+        .Int => t is .Int(_),
+        .Float => t is .Float(_),
+    }
+}
+
+/// The class both `a` and `b` allow, if any.
+fn meet(a: Class, b: Class) -> Class? {
+    match (a, b) {
+        (.Any, x) | (x, .Any) => Some(x),
+        (.Num, x) | (x, .Num) => Some(x),
+        (.Int, .Int) => Some(.Int),
+        (.Float, .Float) => Some(.Float),
+        _ => None,
+    }
+}
+
+impl Globals {
+    /// Records the first unported form; checking goes on with error values.
+    pub fn unported(mut self, what: str) {
+        if self.body.unported is None {
+            self.body.unported = Some(what.to_string())
+        }
+    }
+
+    pub fn add_expr(mut self, take kind: ExprKind, ty: Ty, span: Span) -> Id[Expr] {
+        self.body.exprs.add(Expr { kind, ty, span })
+    }
+
+    pub fn add_block(mut self, take b: Block) -> Id[Block] { self.body.blocks.add(b) }
+
+    pub fn error_expr(mut self, span: Span) -> Id[Expr] { self.add_expr(ExprKind.Unit, Ty.Error, span) }
+
+    pub fn ty_of(self, e: Id[Expr]) -> Ty { self.body.exprs.get(e).ty }
+
+    pub fn fresh(mut self, class: Class) -> Ty {
+        self.body.vars.push(Var { bound: false, binding: Ty.Error, class })
+        Ty.Infer((self.body.vars.len() - 1) as! u32)
+    }
+
+    pub fn resolve(self, t: Ty) -> Ty {
+        var r = t
+        while r is .Infer(v) && self.body.vars[v as usize].bound {
+            r = self.body.vars[v as usize].binding
+        }
+        r
+    }
+
+    pub fn class_of(self, t: Ty) -> Class? {
+        match self.resolve(t) {
+            .Infer(v) => Some(self.body.vars[v as usize].class),
+            _ => None,
+        }
+    }
+
+    fn bind_var(mut self, v: u32, t: Ty) {
+        self.body.vars[v as usize].bound = true
+        self.body.vars[v as usize].binding = t
+    }
+
+    /// Unifies `a` with `b` ([types.infer]). A failed unification may have
+    /// bound parts of a compound type, as in stage0.
+    pub fn unify(mut self, a: Ty, b: Ty) -> bool {
+        const (a, b) = (self.resolve(a), self.resolve(b))
+        if a == b {
+            return true
+        }
+        match (a, b) {
+            (.Error, _) | (_, .Error) => true,
+            (.Infer(v), .Infer(w)) => {
+                const c = match meet(self.body.vars[v as usize].class, self.body.vars[w as usize].class) {
+                    Some(c) => c,
+                    None => return false,
+                }
+                self.body.vars[w as usize].class = c
+                self.bind_var(v, Ty.Infer(w))
+                true
+            },
+            (.Infer(v), t) | (t, .Infer(v)) => {
+                if !class_accepts(self.body.vars[v as usize].class, t) {
+                    return false
+                }
+                self.bind_var(v, t)
+                true
+            },
+            _ => self.unify_compound(a, b),
+        }
+    }
+
+    fn unify_compound(mut self, a: Ty, b: Ty) -> bool {
+        match (a, b) {
+            (.Tuple(x), .Tuple(y)) => {
+                const n = self.tables.tuples[x as usize].len()
+                if n != self.tables.tuples[y as usize].len() {
+                    return false
+                }
+                for i in 0..n {
+                    const (ex, ey) = (self.tables.tuples[x as usize][i], self.tables.tuples[y as usize][i])
+                    if !self.unify(ex, ey) {
+                        return false
+                    }
+                }
+                true
+            },
+            (.Array(x), .Array(y)) => {
+                const ((ex, nx), (ey, ny)) = (self.tables.arrays[x as usize], self.tables.arrays[y as usize])
+                nx == ny && self.unify(ex, ey)
+            },
+            (.Slice(x), .Slice(y)) => self.unify(self.tables.slices[x as usize], self.tables.slices[y as usize]),
+            (.Boxed(x), .Boxed(y)) => self.unify(self.tables.boxes[x as usize], self.tables.boxes[y as usize]),
+            (.Ref(x), .Ref(y)) | (.Ptr(x), .Ptr(y)) => {
+                const ((tx, mx), (ty, my)) = (self.tables.refs[x as usize], self.tables.refs[y as usize])
+                mx == my && self.unify(tx, ty)
+            },
+            (.Struct(_), .Struct(_)) | (.Enum(_), .Enum(_)) | (.Fn(_), .Fn(_)) => {
+                self.unported("unifying generic instances and function types")
+                false
+            },
+            _ => false,
+        }
+    }
+
+    /// Restricts `t` to the class `c`.
+    pub fn require(mut self, t: Ty, c: Class) -> bool {
+        match self.resolve(t) {
+            .Error | .Never => true,
+            .Infer(v) => match meet(self.body.vars[v as usize].class, c) {
+                Some(m) => {
+                    self.body.vars[v as usize].class = m
+                    true
+                },
+                None => false,
+            },
+            r => class_accepts(c, r),
+        }
+    }
+
+    /// A type for messages: inference variables by their class.
+    pub fn show_ty(self, src: Sources, t: Ty) -> String {
+        match self.resolve(t) {
+            .Infer(v) => match self.body.vars[v as usize].class {
+                .Int => "integer".to_string(),
+                .Float => "float".to_string(),
+                .Num => "number".to_string(),
+                .Any => "_".to_string(),
+            },
+            r => self.ty_name(src, r),
+        }
+    }
+
+    // ---------------------------------------------------------------- scopes
+
+    pub fn lookup_local(self, name: str) -> u32? {
+        var s = self.body.scopes.len()
+        while s > 0 {
+            s -= 1
+            var k = self.body.scopes[s].len()
+            while k > 0 {
+                k -= 1
+                const id = self.body.scopes[s][k]
+                if self.body.locals[id as usize].name.as_str() == name {
+                    return Some(id)
+                }
+            }
+        }
+        None
+    }
+
+    pub fn declare_local(mut self, name: str, decl: Span, ty: Ty, kind: LocalKind) -> u32 {
+        const id = self.body.locals.len() as! u32
+        self.body.locals.push(Local { name: name.to_string(), ty, kind, decl, pattern: false, hidden: false })
+        const top = self.body.scopes.len() - 1
+        self.body.scopes[top].push(id)
+        id
+    }
+
+    pub fn push_scope(mut self) { self.body.scopes.push(List.new()) }
+
+    pub fn pop_scope(mut self) { const _ = self.body.scopes.pop() }
+
+    /// The final type of `t`: variables replaced, unconstrained numbers
+    /// defaulted (`i64`, `f64`) as stage0's `final_ty` does.
+    pub fn final_ty(mut self, t: Ty) -> Ty {
+        const r = self.resolve(t)
+        match r {
+            .Tuple(id) => {
+                var elems = List[Ty].new()
+                for k in 0..self.tables.tuples[id as usize].len() {
+                    elems.push(self.final_ty(self.tables.tuples[id as usize][k]))
+                }
+                self.tables.tuple(elems[..])
+            },
+            .Array(a) => {
+                const (e, n) = self.tables.arrays[a as usize]
+                const fe = self.final_ty(e)
+                self.tables.array(fe, n)
+            },
+            .Slice(s) => {
+                const fe = self.final_ty(self.tables.slices[s as usize])
+                self.tables.slice(fe)
+            },
+            .Infer(v) => self.default_var(v, r),
+            .Struct(_) | .Enum(_) | .Boxed(_) | .Ref(_) | .Ptr(_) | .Fn(_) => {
+                if self.has_infer(r) {
+                    self.unported("inferred types inside compound types")
+                }
+                r
+            },
+            _ => r,
+        }
+    }
+
+    fn default_var(mut self, v: u32, r: Ty) -> Ty {
+        const d = match self.body.vars[v as usize].class {
+            .Int | .Num => Ty.Int(IntTy.I64),
+            .Float => Ty.Float(FloatTy.F64),
+            .Any => return r,
+        }
+        self.bind_var(v, d)
+        d
+    }
+
+    /// Whether `t` still mentions an inference variable.
+    fn has_infer(self, t: Ty) -> bool {
+        match self.resolve(t) {
+            .Infer(_) => true,
+            .Boxed(b) => self.has_infer(self.tables.boxes[b as usize]),
+            .Ref(p) | .Ptr(p) => self.has_infer(self.tables.refs[p as usize].0),
+            _ => false,
+        }
+    }
+}

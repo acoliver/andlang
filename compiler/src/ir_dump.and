@@ -1,0 +1,414 @@
+// `andlang ir`: functions with their checked bodies, as stage0/src/ir/dump.rs
+// and dump/expr.rs print them.
+
+import self.ast.{UnOp}
+import self.types.{Ty}
+import self.token.{quoted}
+import self.globals.{Globals, Sources}
+import self.ir.{Block, Stmt, Expr, ExprKind, Place, Proj, Pat, Arm, CallArg, FmtPart, LocalKind}
+import self.decls_dump.{mode}
+import self.body.{Body}
+
+/// The dump being written: the output and the current indentation.
+pub struct Dump {
+    pub out: String
+    pub depth: u32
+}
+
+impl Dump {
+    fn line(mut self, text: str) {
+        for _ in 0..self.depth {
+            self.out.push_str("  ")
+        }
+        self.out.push_str(text)
+        self.out.push('\n')
+    }
+}
+
+fn kind_name(k: LocalKind) -> String {
+    match k {
+        .Const => "const".to_string(),
+        .Var => "var".to_string(),
+        .Param(m) => "param {mode(m)}",
+        .Ref(m) => (if m { "ref mut" } else { "ref" }).to_string(),
+    }
+}
+
+fn unop_name(op: UnOp) -> str {
+    match op {
+        .Neg => "Neg",
+        .Not => "Not",
+        .BitNot => "BitNot",
+        .Deref => "Deref",
+    }
+}
+
+impl Globals {
+    /// Function `i` with its body, at the indentation of a program's items.
+    /// Function `i` with the body just checked.
+    pub fn dump_fn_ir(self, src: Sources, i: usize) -> String {
+        ref f = self.body
+        if self.is_stub(src, i) {
+            return self.stub_dump(src, i)
+        }
+        var d = Dump { out: String.new(), depth: 1 }
+        d.line(self.fn_head(src, i, f.n_loops).as_str())
+        d.depth += 1
+        for (n, l) in f.locals.enumerate() {
+            const pattern = if l.pattern { " pattern" } else { "" }
+            const text = "local {n} {l.name} {self.dump_ty(src, l.ty)} {kind_name(l.kind)} @{l.decl.start}:{l.decl.end}{pattern}"
+            d.line(text.as_str())
+        }
+        if f.root is Some(b) {
+            self.dump_block(src, f, b, mut d)
+        }
+        d.out
+    }
+
+    fn dump_block(self, src: Sources, f: Body, id: Id[Block], mut d: Dump) {
+        const b = f.blocks.get(id)
+        d.line("block : {self.dump_ty(src, b.ty)}".as_str())
+        d.depth += 1
+        for s in b.stmts {
+            self.dump_stmt(src, f, s, mut d)
+        }
+        if b.tail is Some(t) {
+            d.line("tail")
+            d.depth += 1
+            self.dump_expr(src, f, t, mut d)
+            d.depth -= 1
+        }
+        d.depth -= 1
+    }
+
+    fn dump_stmt(self, src: Sources, f: Body, s: Stmt, mut d: Dump) {
+        d.depth += 1
+        match s {
+            .Let(id, init) => {
+                d.depth -= 1
+                d.line("let {id}".as_str())
+                d.depth += 1
+                if init is Some(e) {
+                    self.dump_expr(src, f, e, mut d)
+                }
+            },
+            .LetRef(id, p) => {
+                d.depth -= 1
+                d.line("letref {id}".as_str())
+                d.depth += 1
+                self.dump_place(src, f, p, mut d)
+            },
+            .Defer(b) => {
+                d.depth -= 1
+                d.line("defer")
+                d.depth += 1
+                self.dump_block(src, f, b, mut d)
+            },
+            .Assign(p, e) => {
+                d.depth -= 1
+                d.line("assign")
+                d.depth += 1
+                self.dump_place(src, f, p, mut d)
+                self.dump_expr(src, f, e, mut d)
+            },
+            .CompoundAssign(p, op, e, span) => {
+                d.depth -= 1
+                d.line("compound {op.symbol()} @{span.start}:{span.end}".as_str())
+                d.depth += 1
+                self.dump_place(src, f, p, mut d)
+                self.dump_expr(src, f, e, mut d)
+            },
+            .Expr(e) => {
+                d.depth -= 1
+                d.line("expr")
+                d.depth += 1
+                self.dump_expr(src, f, e, mut d)
+            },
+        }
+        d.depth -= 1
+    }
+
+    fn dump_place(self, src: Sources, f: Body, p: Place, mut d: Dump) {
+        const root = match p.root {
+            .Local(id) => "local {id}",
+            .Static(id) => "static {id}",
+        }
+        d.line("place {root}".as_str())
+        d.depth += 1
+        for proj in p.path {
+            match proj {
+                .Field(i) => d.line("field {i}".as_str()),
+                .Deref => d.line("deref"),
+                .Index(e, span) => {
+                    d.line("index @{span.start}:{span.end}".as_str())
+                    d.depth += 1
+                    self.dump_expr(src, f, e, mut d)
+                    d.depth -= 1
+                },
+            }
+        }
+        d.depth -= 1
+    }
+
+    /// A child line `head`, then `body` one level deeper.
+    fn dump_exprs(self, src: Sources, f: Body, head: str, es: [Id[Expr]], mut d: Dump) {
+        d.line(head)
+        d.depth += 1
+        for e in es {
+            self.dump_expr(src, f, e, mut d)
+        }
+        d.depth -= 1
+    }
+
+    pub fn dump_expr(self, src: Sources, f: Body, id: Id[Expr], mut d: Dump) {
+        const e = f.exprs.get(id)
+        const at = ": {self.dump_ty(src, e.ty)} @{e.span.start}:{e.span.end}"
+        match e.kind {
+            .Int(w) => d.line("int {w.to_string()} {at}".as_str()),
+            .Float(x) => d.line("float {x} {at}".as_str()),
+            .FloatLit(t) => d.line("floatlit {t} {at}".as_str()),
+            .Bool(b) => d.line("bool {b} {at}".as_str()),
+            .Str(s) => d.line("str {quoted(s.as_str())} {at}".as_str()),
+            .Char(c) => d.line("char {c:x} {at}".as_str()),
+            .Unit => d.line("unit {at}".as_str()),
+            .Local(l) => d.line("local {l} {at}".as_str()),
+            .Static(s) => d.line("static {s} {at}".as_str()),
+            _ => self.dump_compound(src, f, id, at.as_str(), mut d),
+        }
+    }
+
+    fn dump_compound(self, src: Sources, f: Body, id: Id[Expr], at: str, mut d: Dump) {
+        const e = f.exprs.get(id)
+        match e.kind {
+            .Block(b) => {
+                d.line("blockexpr {at}".as_str())
+                d.depth += 1
+                self.dump_block(src, f, b, mut d)
+                d.depth -= 1
+            },
+            .If(c, then, else_) => {
+                d.line("if {at}".as_str())
+                d.depth += 1
+                self.dump_expr(src, f, c, mut d)
+                self.dump_block(src, f, then, mut d)
+                if else_ is Some(b) {
+                    self.dump_block(src, f, b, mut d)
+                }
+                d.depth -= 1
+            },
+            .Return(v) => {
+                d.line("return {at}".as_str())
+                d.depth += 1
+                if v is Some(x) {
+                    self.dump_expr(src, f, x, mut d)
+                }
+                d.depth -= 1
+            },
+            .Match(s, arms, moves) => {
+                const m = if moves { " moves" } else { "" }
+                d.line("match{m} {at}".as_str())
+                d.depth += 1
+                self.dump_expr(src, f, s, mut d)
+                for a in arms {
+                    self.dump_arm(src, f, a, mut d)
+                }
+                d.depth -= 1
+            },
+            .Is(x, p, moves) => {
+                const m = if moves { " moves" } else { "" }
+                d.line("is{m} {at}".as_str())
+                d.depth += 1
+                self.dump_expr(src, f, x, mut d)
+                self.dump_pat(f, p, mut d)
+                d.depth -= 1
+            },
+            _ => self.dump_call_like(src, f, id, at, mut d),
+        }
+    }
+
+    fn dump_arm(self, src: Sources, f: Body, a: Arm, mut d: Dump) {
+        d.line("arm")
+        d.depth += 1
+        self.dump_pat(f, a.pat, mut d)
+        if a.guard is Some(g) {
+            d.line("guard")
+            d.depth += 1
+            self.dump_expr(src, f, g, mut d)
+            d.depth -= 1
+        }
+        self.dump_expr(src, f, a.body, mut d)
+        d.depth -= 1
+    }
+
+    fn dump_call_like(self, src: Sources, f: Body, id: Id[Expr], at: str, mut d: Dump) {
+        const e = f.exprs.get(id)
+        match e.kind {
+            .Call(callee, args) => {
+                d.line("call {callee} {at}".as_str())
+                self.dump_args(src, f, args[..], mut d)
+            },
+            .GenericCall(callee, tys, args) => {
+                d.line("gcall {callee} [{self.dump_tys(src, tys[..])}] {at}".as_str())
+                self.dump_args(src, f, args[..], mut d)
+            },
+            .Print(b, parts) => {
+                d.line("print {b.name()} {at}".as_str())
+                self.dump_fmt(src, f, parts[..], mut d)
+            },
+            .Format(parts) => {
+                d.line("format {at}".as_str())
+                self.dump_fmt(src, f, parts[..], mut d)
+            },
+            .Panic(parts) => {
+                d.line("panic {at}".as_str())
+                self.dump_fmt(src, f, parts[..], mut d)
+            },
+            _ => self.dump_aggregate(src, f, id, at, mut d),
+        }
+    }
+
+    fn dump_tys(self, src: Sources, tys: [Ty]) -> String {
+        var names = List[String].new()
+        for t in tys {
+            names.push(self.dump_ty(src, t))
+        }
+        names.join(COMMA)
+    }
+
+    fn dump_args(self, src: Sources, f: Body, args: [CallArg], mut d: Dump) {
+        d.depth += 1
+        for a in args {
+            match a {
+                .Borrow(x) => self.labeled(src, f, "arg borrow", x, mut d),
+                .Take(x) => self.labeled(src, f, "arg take", x, mut d),
+                .Mut(p, span) => {
+                    d.line("arg mut @{span.start}:{span.end}".as_str())
+                    d.depth += 1
+                    self.dump_place(src, f, p, mut d)
+                    d.depth -= 1
+                },
+                .MutView(x, p, span) => {
+                    d.line("arg mutview @{span.start}:{span.end}".as_str())
+                    d.depth += 1
+                    self.dump_expr(src, f, x, mut d)
+                    self.dump_place(src, f, p, mut d)
+                    d.depth -= 1
+                },
+            }
+        }
+        d.depth -= 1
+    }
+
+    /// `head` on its own line and the expression below it.
+    fn labeled(self, src: Sources, f: Body, head: str, x: Id[Expr], mut d: Dump) {
+        d.line(head)
+        d.depth += 1
+        self.dump_expr(src, f, x, mut d)
+        d.depth -= 1
+    }
+
+    fn dump_fmt(self, src: Sources, f: Body, parts: [FmtPart], mut d: Dump) {
+        d.depth += 1
+        for p in parts {
+            match p {
+                .Text(t) => d.line("text {quoted(t.as_str())}".as_str()),
+                .Value(x) => self.labeled(src, f, "value", x, mut d),
+                .Debug(x) => self.labeled(src, f, "debug", x, mut d),
+                .User(x, func, tys) => {
+                    const head = "user {func} [{self.dump_tys(src, tys[..])}]"
+                    self.labeled(src, f, head.as_str(), x, mut d)
+                },
+            }
+        }
+        d.depth -= 1
+    }
+
+    fn dump_aggregate(self, src: Sources, f: Body, id: Id[Expr], at: str, mut d: Dump) {
+        const e = f.exprs.get(id)
+        match e.kind {
+            .Tuple(es) => self.dump_exprs(src, f, "tuple {at}".as_str(), es[..], mut d),
+            .Field(x, i) => self.labeled(src, f, "field {i} {at}".as_str(), x, mut d),
+            .Unary(op, x) => self.labeled(src, f, "unary {unop_name(op)} {at}".as_str(), x, mut d),
+            .Binary(op, l, r) => {
+                d.line("binary {op.symbol()} {at}".as_str())
+                d.depth += 1
+                self.dump_expr(src, f, l, mut d)
+                self.dump_expr(src, f, r, mut d)
+                d.depth -= 1
+            },
+            .Struct(s, fields) => {
+                d.line("struct {s} {at}".as_str())
+                self.dump_field_exprs(src, f, fields[..], mut d)
+            },
+            .Variant(en, v, fields) => {
+                d.line("variant {en} {v} {at}".as_str())
+                self.dump_field_exprs(src, f, fields[..], mut d)
+            },
+            _ => panic("an expression the dump does not know"),
+        }
+    }
+
+    fn dump_field_exprs(self, src: Sources, f: Body, fields: [(u32, Id[Expr])], mut d: Dump) {
+        d.depth += 1
+        for (i, x) in fields {
+            self.labeled(src, f, "field {i}".as_str(), x, mut d)
+        }
+        d.depth -= 1
+    }
+
+    fn dump_pat(self, f: Body, p: Pat, mut d: Dump) {
+        match p {
+            .Wild => d.line("pwild"),
+            .Bind(id, sub) => {
+                d.line("pbind {id}".as_str())
+                if sub is Some(s) {
+                    d.depth += 1
+                    self.dump_pat(f, f.pats.get(s), mut d)
+                    d.depth -= 1
+                }
+            },
+            .Int(w) => d.line("pint {w.to_string()}".as_str()),
+            .Range(lo, hi) => d.line("prange {lo.to_string()} {hi.to_string()}".as_str()),
+            .Bool(b) => d.line("pbool {b}".as_str()),
+            .Str(s) => d.line("pstr {quoted(s.as_str())}".as_str()),
+            .Tuple(ps) => self.sub_pats(f, "ptuple", ps[..], mut d),
+            .Or(ps) => self.sub_pats(f, "por", ps[..], mut d),
+            .Deref(x) => {
+                d.line("pderef")
+                d.depth += 1
+                self.dump_pat(f, f.pats.get(x), mut d)
+                d.depth -= 1
+            },
+            .Struct(s, fields) => {
+                d.line("pstruct {s}".as_str())
+                self.field_pats(f, fields[..], mut d)
+            },
+            .Variant(en, v, fields) => {
+                d.line("pvariant {en} {v}".as_str())
+                self.field_pats(f, fields[..], mut d)
+            },
+        }
+    }
+
+    fn sub_pats(self, f: Body, head: str, ps: [Pat], mut d: Dump) {
+        d.line(head)
+        d.depth += 1
+        for p in ps {
+            self.dump_pat(f, p, mut d)
+        }
+        d.depth -= 1
+    }
+
+    fn field_pats(self, f: Body, fields: [(u32, Pat)], mut d: Dump) {
+        d.depth += 1
+        for k in 0..fields.len() {
+            d.line("field {fields[k].0}".as_str())
+            d.depth += 1
+            self.dump_pat(f, fields[k].1, mut d)
+            d.depth -= 1
+        }
+        d.depth -= 1
+    }
+}
+
+const COMMA: str = ", "

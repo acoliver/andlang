@@ -1,0 +1,166 @@
+// The checked IR of function bodies (stage0/src/ir/mod.rs). Every
+// expression carries its type and span; a function's expressions live in
+// one arena, so the checker can finish their types in place.
+
+import self.ast.{Span, ParamMode, UnOp, BinOp}
+import self.types.{Ty}
+import self.value.{Wide}
+
+/// The printing built-ins.
+pub copy enum Builtin { Print, Println, Eprint, Eprintln }
+
+impl Builtin {
+    pub fn name(self) -> str {
+        match self {
+            .Print => "Print",
+            .Println => "Println",
+            .Eprint => "Eprint",
+            .Eprintln => "Eprintln",
+        }
+    }
+}
+
+pub fn builtin_named(name: str) -> Builtin? {
+    match name {
+        "print" => Some(.Print),
+        "println" => Some(.Println),
+        "eprint" => Some(.Eprint),
+        "eprintln" => Some(.Eprintln),
+        _ => None,
+    }
+}
+
+pub copy enum LocalKind {
+    /// `const` binding (also the variable of a `for` loop).
+    Const,
+    /// `var` binding.
+    Var,
+    /// A parameter with its mode.
+    Param(ParamMode),
+    /// `ref x = place` / `mut ref x = place` (`true`: exclusive).
+    Ref(bool),
+}
+
+pub struct Local {
+    pub name: String
+    pub ty: Ty
+    pub kind: LocalKind
+    pub decl: Span
+    /// Bound by a pattern rather than declared by a `Let`.
+    pub pattern: bool
+    /// A temporary the checker introduced, which nothing can name.
+    pub hidden: bool
+}
+
+pub enum Root {
+    Local(u32),
+    Static(u32),
+}
+
+pub enum Proj {
+    Field(u32),
+    /// An element; the index is evaluated when the place is used.
+    Index(Id[Expr], Span),
+    /// The value owned by a `Box`.
+    Deref,
+}
+
+/// A local or static and a path of projections into it.
+pub struct Place {
+    pub root: Root
+    pub path: List[Proj]
+}
+
+pub fn local_place(id: u32) -> Place { Place { root: .Local(id), path: List.new() } }
+
+/// A pattern resolved against the type of the value it matches.
+pub enum Pat {
+    Wild,
+    Bind(u32, Id[Pat]?),
+    Int(Wide),
+    Range(Wide, Wide),
+    Bool(bool),
+    Str(String),
+    Tuple(List[Pat]),
+    Struct(u32, List[(u32, Pat)]),
+    Variant(u32, u32, List[(u32, Pat)]),
+    Or(List[Pat]),
+    Deref(Id[Pat]),
+}
+
+pub struct Arm {
+    pub pat: Pat
+    pub guard: Id[Expr]?
+    pub body: Id[Expr]
+}
+
+pub enum CallArg {
+    Borrow(Id[Expr]),
+    Take(Id[Expr]),
+    Mut(Place, Span),
+    MutView(Id[Expr], Place, Span),
+}
+
+pub enum FmtPart {
+    Text(String),
+    Value(Id[Expr]),
+    Debug(Id[Expr]),
+    /// A user `Display.fmt` or `Debug.fmt`: the function, and in a template
+    /// the type arguments of the trait method.
+    User(Id[Expr], u32, List[Ty]),
+}
+
+pub struct Block {
+    pub stmts: List[Stmt]
+    pub tail: Id[Expr]?
+    pub ty: Ty
+}
+
+pub fn empty_block() -> Block { Block { stmts: List.new(), tail: None, ty: Ty.Unit } }
+
+pub enum Stmt {
+    Let(u32, Id[Expr]?),
+    LetRef(u32, Place),
+    Defer(Id[Block]),
+    Assign(Place, Id[Expr]),
+    CompoundAssign(Place, BinOp, Id[Expr], Span),
+    Expr(Id[Expr]),
+}
+
+pub enum ExprKind {
+    Int(Wide),
+    Float(f64),
+    /// An unsuffixed float literal whose type is not known yet.
+    FloatLit(String),
+    Bool(bool),
+    Str(String),
+    Char(u32),
+    Unit,
+    Local(u32),
+    Static(u32),
+    Block(Id[Block]),
+    If(Id[Expr], Id[Block], Id[Block]?),
+    Call(u32, List[CallArg]),
+    /// A call of a generic function whose type arguments mention generic
+    /// parameters; only in templates.
+    GenericCall(u32, List[Ty], List[CallArg]),
+    Print(Builtin, List[FmtPart]),
+    Format(List[FmtPart]),
+    Panic(List[FmtPart]),
+    /// The scrutinee, the arms, and whether a place scrutinee is consumed.
+    Match(Id[Expr], List[Arm], bool),
+    Is(Id[Expr], Pat, bool),
+    Return(Id[Expr]?),
+    Unary(UnOp, Id[Expr]),
+    Binary(BinOp, Id[Expr], Id[Expr]),
+    Tuple(List[Id[Expr]]),
+    Field(Id[Expr], u32),
+    Struct(u32, List[(u32, Id[Expr])]),
+    Variant(u32, u32, List[(u32, Id[Expr])]),
+}
+
+pub struct Expr {
+    pub kind: ExprKind
+    pub ty: Ty
+    pub span: Span
+}

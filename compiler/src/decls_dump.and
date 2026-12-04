@@ -39,17 +39,42 @@ impl Globals {
         libs.join(",")
     }
 
+    /// A trait method without a default body: it has nothing to check, and
+    /// is dumped as a stub.
+    pub fn is_stub(self, src: Sources, i: usize) -> bool {
+        ref info = self.fns[i]
+        const f = fn_decl(src, info.decl, info.member)
+        info.trait_id is Some(_) && f.body is None
+    }
+
+    pub fn stub_dump(self, src: Sources, i: usize) -> String {
+        ref info = self.fns[i]
+        const f = fn_decl(src, info.decl, info.member)
+        const module = self.module_label(src, info.decl.file)
+        "  fn {i} {f.name.name} template {module} src={info.decl.file} params=[] ret=() loops=0 export=- inline=-\n    block : ()\n"
+    }
+
     fn dump_fn(self, src: Sources, i: usize, mut out: String) {
+        if self.is_stub(src, i) {
+            out.push_str(self.stub_dump(src, i).as_str())
+            return
+        }
+        out.push_str("  {self.fn_head(src, i, 0)}\n")
+        ref sig = self.sigs[i]
+        for (k, p) in sig.params.enumerate() {
+            out.push_str("    local {k} {p.name} {self.dump_ty(src, p.ty)} param {mode(p.mode)} @{p.span.start}:{p.span.end}\n")
+        }
+        if self.fn_kind(src, i) != "extern" {
+            out.push_str("    block : ()\n")
+        }
+    }
+
+    /// The first line of function `i`'s dump, without indentation.
+    pub fn fn_head(self, src: Sources, i: usize, loops: u32) -> String {
         ref info = self.fns[i]
         const f = fn_decl(src, info.decl, info.member)
         const module = self.module_label(src, info.decl.file)
         const file = info.decl.file
-        // A trait method without a default body has nothing to check.
-        if info.trait_id is Some(_) && f.body is None {
-            out.push_str("  fn {i} {f.name.name} template {module} src={file} params=[] ret=() loops=0 export=- inline=-\n")
-            out.push_str("    block : ()\n")
-            return
-        }
         ref sig = self.sigs[i]
         var params = String.new()
         for k in 0..sig.params.len() {
@@ -67,18 +92,12 @@ impl Globals {
             flags.push_str(" preconditions")
         }
         const kind = self.fn_kind(src, i)
-        const head = "  fn {i} {self.fn_ir_name(src, i)} {kind} {module} src={file} params=[{params}]"
-        out.push_str("{head} ret={self.dump_ty(src, sig.ret)} loops=0 export={export} inline={hint(f.inline)}{flags}\n")
-        for (k, p) in sig.params.enumerate() {
-            out.push_str("    local {k} {p.name} {self.dump_ty(src, p.ty)} param {mode(p.mode)} @{p.span.start}:{p.span.end}\n")
-        }
-        if kind != "extern" {
-            out.push_str("    block : ()\n")
-        }
+        const head = "fn {i} {self.fn_ir_name(src, i)} {kind} {module} src={file} params=[{params}]"
+        "{head} ret={self.dump_ty(src, sig.ret)} loops={loops} export={export} inline={hint(f.inline)}{flags}"
     }
 }
 
-fn mode(m: ParamMode) -> str {
+pub fn mode(m: ParamMode) -> str {
     match m {
         .Borrow => "borrow",
         .Mut => "mut",

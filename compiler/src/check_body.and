@@ -1,0 +1,278 @@
+// Blocks, statements and expressions of function bodies
+// (stage0/src/check/stmt.rs, expr.rs, ops.rs). Forms not yet ported are
+// recorded (`unported`) and checked as error values, so the caller can
+// report the function as not ported rather than print a wrong body.
+
+import self.ast.{TypeExpr, Expr as AstExpr, ExprKind as A, Stmt as AstStmt, Block as AstBlock, Ident, Span, BinOp, UnOp, Pat as AstPat, ParamMode}
+import self.types.{Ty, IntTy, FloatTy, int_from_name}
+import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, Builtin, builtin_named, FmtPart, CallArg, Place, local_place}
+import self.globals.{Globals, Sources, Entry}
+import self.body.{Class, LoopCtx}
+import self.const_expr.{cexpr}
+import self.const_ops.{parse_int}
+import self.value.{wide}
+import self.token.{clone_opt}
+
+fn stmt_ty_never(g: Globals, s: Stmt) -> bool {
+    const t = match s {
+        .Let(_, Some(e)) | .Assign(_, e) | .Expr(e) | .CompoundAssign(_, _, e, _) => g.ty_of(e),
+        _ => Ty.Unit,
+    }
+    g.resolve(t) is .Never
+}
+
+impl Globals {
+    pub fn block_ty(self, b: Id[Block]) -> Ty { self.body.blocks.get(b).ty }
+
+    pub fn block(mut self, src: Sources, b: AstBlock) -> Id[Block] { self.block_hint(src, b, None) }
+
+    /// A block whose value is expected to have type `hint`.
+    pub fn block_hint(mut self, src: Sources, b: AstBlock, hint: Ty?) -> Id[Block] {
+        self.push_scope()
+        var stmts = List[Stmt].new()
+        var tail: Id[Expr]? = None
+        var diverges = false
+        const n = b.stmts.len()
+        for i in 0..n {
+            if i + 1 == n && b.stmts[i] is .Expr(x, false) {
+                tail = Some(self.expr_hint(src, x, hint))
+                continue
+            }
+            const first = stmts.len()
+            self.stmt(src, b.stmts[i], mut stmts)
+            for k in first..stmts.len() {
+                diverges = diverges || stmt_ty_never(self, stmts[k])
+            }
+        }
+        self.pop_scope()
+        const ty = if diverges { Ty.Never } else if tail is Some(t) { self.ty_of(t) } else { Ty.Unit }
+        self.add_block(Block { stmts, tail, ty })
+    }
+
+    fn stmt(mut self, src: Sources, s: AstStmt, mut out: List[Stmt]) {
+        match s {
+            .Expr(x, _) => {
+                const e = self.expr(src, x)
+                if self.is_result(self.ty_of(e)) {
+                    self.unported("the W1001 warning")
+                }
+                out.push(Stmt.Expr(e))
+            },
+            .Bind(mutable, pat, ty, init, else_, span) => self.bind_stmt(src, mutable, pat, ty, init, else_ is Some(_), span, mut out),
+            .Assign(place, op, op_span, value) => self.assign(src, place, op, op_span, value, mut out),
+            .Ref(_, _, _, _) => self.unported("`ref` bindings"),
+            .Defer(_, _) => self.unported("`defer`"),
+        }
+    }
+
+    fn is_result(self, t: Ty) -> bool {
+        match self.resolve(t) {
+            .Enum(e) => if self.enums[e as usize].generic is Some(g) { g.0 is .Result } else { false },
+            _ => false,
+        }
+    }
+
+    fn bind_stmt(mut self, src: Sources, mutable: bool, pat: Id[AstPat], ty: Id[TypeExpr]?, init: Id[AstExpr]?, has_else: bool, span: Span, mut out: List[Stmt]) {
+        const annotated = match ty {
+            Some(t) => Some(self.resolve_type(src, self.body.file, t, self.body.self_ty)),
+            None => None,
+        }
+        const value = match init {
+            Some(x) => {
+                const v = self.expr_hint(src, x, annotated)
+                Some(if annotated is Some(t) { self.coerce_expr(src, v, t, cexpr(src, self.body.file, x).span) } else { v })
+            },
+            None => None,
+        }
+        const p = src.files[self.body.file as usize].pats.get(pat)
+        const name = match p {
+            .Bind(n, _, None, _) if !has_else => n.clone(),
+            _ => {
+                self.unported("binding patterns")
+                return
+            },
+        }
+        const kind = if mutable { LocalKind.Var } else { LocalKind.Const }
+        if !mutable && value is None {
+            self.error("E0503", self.body.file, span, "`const` binding `{name.name}` needs an initializer")
+        }
+        const local_ty = if annotated is Some(t) { t } else if value is Some(v) { self.ty_of(v) } else { self.fresh(Class.Any) }
+        const id = self.declare_local(name.name.as_str(), name.span, local_ty, kind)
+        out.push(Stmt.Let(id, value))
+    }
+
+    /// `place = value` or `place op= value` ([stmt.assign]).
+    fn assign(mut self, src: Sources, place: Id[AstExpr], op: BinOp?, op_span: Span, value: Id[AstExpr], mut out: List[Stmt]) {
+        var target = self.local_place(src, place)
+        const (p, pty) = match take target {
+            Some(t) => t,
+            None => {
+                const _ = self.expr(src, value)
+                return
+            },
+        }
+        const hint = if op is None { Some(pty) } else { None }
+        const v = self.expr_hint(src, value, hint)
+        const vspan = cexpr(src, self.body.file, value).span
+        match op {
+            None => {
+                const cv = self.coerce_expr(src, v, pty, vspan)
+                out.push(Stmt.Assign(p, cv))
+            },
+            Some(o) => {
+                const pspan = cexpr(src, self.body.file, place).span
+                const _ = self.binary_types(src, o, pty, self.ty_of(v), op_span)
+                out.push(Stmt.CompoundAssign(p, o, v, Span { start: pspan.start, end: vspan.end }))
+            },
+        }
+    }
+
+    /// A local named as an assignment target (other places are not ported).
+    fn local_place(mut self, src: Sources, e: Id[AstExpr]) -> (Place, Ty)? {
+        const x = cexpr(src, self.body.file, e)
+        if x.kind is .Name(id) && self.lookup_local(id.name.as_str()) is Some(l) {
+            if !(self.body.locals[l as usize].kind is .Var) {
+                self.unported("assigning to a non-`var` place")
+                return None
+            }
+            return Some((local_place(l), self.body.locals[l as usize].ty))
+        }
+        self.unported("this assignment target")
+        None
+    }
+
+    /// `e` where type `t` is wanted (stage0's `coerce_expr` without the
+    /// pointer, borrow and `String` conversions, which are not ported).
+    pub fn coerce_expr(mut self, src: Sources, e: Id[Expr], t: Ty, span: Span) -> Id[Expr] {
+        const (at, et) = (self.resolve(self.ty_of(e)), self.resolve(t))
+        if at is .Ref(_) || et is .Ref(_) || at is .Ptr(_) || et is .Ptr(_) || at is .Fn(_) || et is .Fn(_) || (at is .String && et is .Str) {
+            self.unported("borrow, pointer and `String` conversions")
+            return e
+        }
+        const _ = self.coerce(src, self.ty_of(e), t, span)
+        e
+    }
+
+    /// E0401 unless `actual` fits `expected` (`Never` fits everything).
+    pub fn coerce(mut self, src: Sources, actual: Ty, expected: Ty, span: Span) -> bool {
+        if self.resolve(actual) is .Never || self.unify(actual, expected) {
+            return true
+        }
+        const msg = "mismatched types: expected `{self.show_ty(src, expected)}`, found `{self.show_ty(src, actual)}`"
+        self.error("E0401", self.body.file, span, msg)
+        false
+    }
+
+    pub fn expr_hint(mut self, src: Sources, x: Id[AstExpr], hint: Ty?) -> Id[Expr] {
+        const h = match hint {
+            Some(t) => t,
+            None => return self.expr(src, x),
+        }
+        if self.resolve(h) is .Ref(_) {
+            self.unported("expressions where a borrow is expected")
+        }
+        const e = cexpr(src, self.body.file, x)
+        match e.kind {
+            .Paren(y) => self.expr_hint(src, y, hint),
+            .If(c, then, else_) => self.if_expr(src, c, then, else_, hint, e.span),
+            .Block(b) => {
+                const block = self.block_hint(src, b, hint)
+                const ty = self.block_ty(block)
+                self.add_expr(ExprKind.Block(block), ty, e.span)
+            },
+            .InferredVariant(_) | .Match(_, _) | .Tuple(_) | .Array(_) | .Closure(_, _, _) | .Repeat(_, _) | .Unsafe(_) | .Unchecked(_) => {
+                self.unported("this expression with an expected type")
+                self.error_expr(e.span)
+            },
+            // The expected type only guides generic and variant calls,
+            // which `call` does not handle yet.
+            _ => self.expr(src, x),
+        }
+    }
+
+    /// Checks an expression and lowers it to typed IR.
+    pub fn expr(mut self, src: Sources, x: Id[AstExpr]) -> Id[Expr] {
+        const e = cexpr(src, self.body.file, x)
+        const span = e.span
+        match e.kind {
+            .Int(d, s) => self.int_literal(d.as_str(), s, false, span),
+            .Float(t, s) => self.float_literal(t.clone(), clone_opt(s), span),
+            .Bool(b) => self.add_expr(ExprKind.Bool(b), Ty.Bool, span),
+            .Unit => self.add_expr(ExprKind.Unit, Ty.Unit, span),
+            .Char(c) => self.add_expr(ExprKind.Char(c as u32), Ty.Char, span),
+            .Str(pieces) => self.str_lit(src, pieces[..], span),
+            .Paren(y) => self.expr(src, y),
+            .Name(id) => self.name_expr(id, span),
+            .Unary(op, y) => self.unary_expr(src, op, y, span),
+            .Binary(op, op_span, l, r) => self.binary_expr(src, op, op_span, l, r, span),
+            .If(c, then, else_) => self.if_expr(src, c, then, else_, None, span),
+            .Block(b) => {
+                const block = self.block(src, b)
+                const ty = self.block_ty(block)
+                self.add_expr(ExprKind.Block(block), ty, span)
+            },
+            .Return(v) => self.return_expr(src, v, span),
+            .Call(callee, args) => self.call(src, callee, args[..], span),
+            _ => {
+                self.unported("this expression")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    pub fn int_literal(mut self, digits: str, suffix: String?, negative: bool, span: Span) -> Id[Expr] {
+        const ty = match suffix {
+            Some(s) => match int_from_name(s.as_str()) {
+                Some(t) => Ty.Int(t),
+                None => {
+                    self.unported("128-bit integers")
+                    return self.error_expr(span)
+                },
+            },
+            None => self.fresh(Class.Int),
+        }
+        match parse_int(digits) {
+            Some(m) => self.add_expr(ExprKind.Int(wide(negative, m)), ty, span),
+            None => {
+                self.unported("integer literals beyond 64 bits")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    fn float_literal(mut self, take text: String, suffix: String?, span: Span) -> Id[Expr] {
+        if suffix is Some(_) {
+            self.unported("suffixed float literals")
+            return self.error_expr(span)
+        }
+        const ty = self.fresh(Class.Float)
+        self.add_expr(ExprKind.FloatLit(text), ty, span)
+    }
+
+    /// A name: a local (other values are not yet ported).
+    fn name_expr(mut self, id: Ident, span: Span) -> Id[Expr] {
+        if self.lookup_local(id.name.as_str()) is Some(l) {
+            const ty = self.body.locals[l as usize].ty
+            return self.add_expr(ExprKind.Local(l), ty, span)
+        }
+        self.unported("names other than locals")
+        self.error_expr(span)
+    }
+
+    fn return_expr(mut self, src: Sources, v: Id[AstExpr]?, span: Span) -> Id[Expr] {
+        const ret = self.body.ret
+        const value = match v {
+            Some(x) => {
+                const e = self.expr_hint(src, x, Some(ret))
+                Some(self.coerce_expr(src, e, ret, cexpr(src, self.body.file, x).span))
+            },
+            None => {
+                if !self.unify(ret, Ty.Unit) {
+                    self.unported("E0401 for a bare `return`")
+                }
+                None
+            },
+        }
+        self.add_expr(ExprKind.Return(value), Ty.Never, span)
+    }
+}

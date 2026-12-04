@@ -1,0 +1,168 @@
+// Checking one function into IR, and finishing it: every type made final
+// and literals given their values (stage0/src/check/program.rs `check_fn`,
+// `fn_body`, and check/finish.rs).
+
+import self.ast.{Span, Block as AstBlock}
+import self.types.{Ty, FloatTy}
+import self.ir.{Expr, ExprKind, Block, Stmt, CallArg, FmtPart, LocalKind, Local}
+import self.globals.{Globals, Sources, fn_decl}
+import self.body.{new_body}
+import self.value.{round_f32}
+import self.const_ops.{parse_float}
+
+type BytePtr = *u8
+
+extern "C" {
+    fn strtof(s: *u8, end: *mut *u8) -> f32
+}
+
+/// A float literal of type `f32`, rounded once from its decimal text.
+fn parse_f32(text: str) -> f64 {
+    const c = CString.new(text).unwrap()
+    unsafe { strtof(c.as_ptr(), std.ptr.null[BytePtr]()) as f64 }
+}
+
+impl Globals {
+    /// Checks function `i` into `self.body`; false (with `body.unported`
+    /// set) if it needs a form the self-hosted checker does not handle yet.
+    pub fn check_fn(mut self, src: Sources, i: usize) -> bool {
+        ref info = self.fns[i]
+        const d = info.decl
+        const owner = info.owner
+        const generic = !info.generics.is_empty()
+        const f = fn_decl(src, d, info.member)
+        const _ = self.view_for(d.file)
+        const ret = self.sigs[i].ret
+        self.body = new_body(d.file, ret, owner)
+        self.push_scope()
+        for k in 0..self.sigs[i].params.len() {
+            const name = self.sigs[i].params[k].name.clone()
+            const (span, ty, mode) = (self.sigs[i].params[k].span, self.sigs[i].params[k].ty, self.sigs[i].params[k].mode)
+            const _ = self.declare_local(name.as_str(), span, ty, LocalKind.Param(mode))
+        }
+        if generic {
+            self.unported("generic functions")
+        } else if !f.contracts.is_empty() || self.has_preconditions(src, i) || self.has_invariants(owner) {
+            self.unported("contracts")
+        } else if f.unchecked {
+            self.unported("`@unchecked`")
+        }
+        const body = match f.body {
+            Some(b) if self.body.unported is None => Some(self.fn_body(src, b, ret, f.name.name.as_str())),
+            _ => None,
+        }
+        if self.body.unported is Some(_) {
+            return false
+        }
+        self.finish_fn(body)
+    }
+
+    fn has_invariants(self, owner: Ty?) -> bool {
+        if owner is Some(.Struct(s)) { !self.structs[s as usize].invariants.is_empty() } else { false }
+    }
+
+    fn fn_body(mut self, src: Sources, b: AstBlock, ret: Ty, name: str) -> Id[Block] {
+        const body = self.block_hint(src, b, Some(ret))
+        const bt = self.block_ty(body)
+        if !(self.resolve(bt) is .Never) && !self.unify(bt, ret) {
+            const msg = "mismatched types: the function `{name}` returns `{self.show_ty(src, ret)}`, but its body has type `{self.show_ty(src, bt)}`"
+            self.error("E0401", self.body.file, b.span, msg)
+        }
+        body
+    }
+
+    /// The finished function: final types throughout.
+    fn finish_fn(mut self, body: Id[Block]?) -> bool {
+        if body is Some(b) {
+            self.zonk_block(b)
+        }
+        for k in 0..self.body.locals.len() {
+            const t = self.final_ty(self.body.locals[k].ty)
+            self.body.locals[k].ty = t
+        }
+        self.body.root = body
+        self.body.unported is None
+    }
+
+    fn zonk_block(mut self, b: Id[Block]) {
+        var ids = List[Id[Expr]].new()
+        var other = false
+        ref block = self.body.blocks.get(b)
+        for s in block.stmts {
+            match s {
+                .Let(_, Some(e)) | .Assign(_, e) | .CompoundAssign(_, _, e, _) | .Expr(e) => ids.push(e),
+                .Defer(_) | .LetRef(_, _) => { other = true },
+                _ => {},
+            }
+        }
+        if other {
+            self.unported("`defer` and `ref` statements")
+        }
+        if self.body.blocks.get(b).tail is Some(t) {
+            ids.push(t)
+        }
+        for e in ids {
+            self.zonk(e)
+        }
+        const t = self.final_ty(self.body.blocks.get(b).ty)
+        self.body.blocks.get_mut(b).ty = t
+    }
+
+    /// Final types for `e` and its children, in evaluation order.
+    fn zonk(mut self, e: Id[Expr]) {
+        const t = self.final_ty(self.ty_of(e))
+        self.body.exprs.get_mut(e).ty = t
+        var kids = List[Id[Expr]].new()
+        var blocks = List[Id[Block]].new()
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .If(c, then, else_) => {
+                kids.push(c)
+                blocks.push(then)
+                if else_ is Some(x) {
+                    blocks.push(x)
+                }
+            },
+            .Block(b) => blocks.push(b),
+            .Return(Some(v)) => kids.push(v),
+            .Unary(_, x) => kids.push(x),
+            .Binary(_, l, r) => {
+                kids.push(l)
+                kids.push(r)
+            },
+            .Call(_, args) => {
+                for a in args {
+                    match a {
+                        .Borrow(x) | .Take(x) => kids.push(x),
+                        _ => {},
+                    }
+                }
+            },
+            .Print(_, parts) | .Format(parts) | .Panic(parts) => {
+                for p in parts {
+                    match p {
+                        .Value(x) | .Debug(x) | .User(x, _, _) => kids.push(x),
+                        _ => {},
+                    }
+                }
+            },
+            _ => {},
+        }
+        for k in kids {
+            self.zonk(k)
+        }
+        for b in blocks {
+            self.zonk_block(b)
+        }
+        self.zonk_literal(e)
+    }
+
+    /// A float literal gets its value for its final type.
+    fn zonk_literal(mut self, e: Id[Expr]) {
+        const x = self.body.exprs.get(e)
+        if x.kind is .FloatLit(text) {
+            const v = if x.ty is .Float(.F32) { parse_f32(text.as_str()) } else { parse_float(text.as_str()) }
+            self.body.exprs.get_mut(e).kind = ExprKind.Float(v)
+        }
+    }
+}

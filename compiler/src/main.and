@@ -5,6 +5,8 @@
 //   andlang parse FILE...  the syntax tree dump of `andlang parse`
 //   andlang types FILE     the type tables of `andlang types`
 //   andlang decls FILE     the declarations of `andlang decls`
+//   andlang ir FILE        the checked functions of `andlang ir`, up to
+//                          the first one not yet ported
 //
 // With more than one file, each dump is preceded by `== FILE`.
 import std.env
@@ -36,9 +38,15 @@ import self.const_expr
 import self.const_values
 import self.consteval
 import self.derive
-import self.check_main.{types_command, decls_command}
+import self.ir
+import self.ir_dump
+import self.body
+import self.check_body
+import self.check_ops
+import self.finish_body
+import self.check_main.{types_command, decls_command, ir_command}
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls FILE"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir FILE"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -100,6 +108,9 @@ fn main() {
     const args = env.args()
     if args.len() == 3 && args[1].as_str() == "types" {
         process.exit(types_command(args[2].as_str()))
+    }
+    if args.len() == 3 && args[1].as_str() == "ir" {
+        process.exit(ir_command(args[2].as_str()))
     }
     if args.len() == 3 && args[1].as_str() == "decls" {
         process.exit(decls_command(args[2].as_str()))

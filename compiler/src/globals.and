@@ -7,6 +7,7 @@
 // holding the tree.
 
 import self.consteval.{ConstState}
+import self.body.{Body, new_body}
 import self.ast.{
     Ast, Ident, Item as AstItem, ItemKind, StructDecl, EnumDecl, TraitDecl, AliasDecl, FnDecl, ImplDecl, GenericParam,
     Span, ParamMode,
@@ -289,6 +290,8 @@ pub struct Globals {
     pub static_state: List[ConstState]
     /// The field defaults being evaluated, to detect a cycle.
     pub default_running: List[(u32, usize)]
+    /// The function body being checked.
+    pub body: Body
 }
 
 pub fn new_globals(src: Sources) -> Globals {
@@ -325,6 +328,7 @@ pub fn new_globals(src: Sources) -> Globals {
         const_state: List.new(),
         static_state: List.new(),
         default_running: List.new(),
+        body: new_body(0, Ty.Unit, None),
     }
 }
 

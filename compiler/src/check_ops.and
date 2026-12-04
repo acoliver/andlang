@@ -1,0 +1,319 @@
+// Operators, `if`, interpolated strings and calls in function bodies
+// (stage0/src/check/ops.rs, data.rs, call.rs, args.rs).
+
+import self.ast.{Expr as AstExpr, ExprKind as A, Block as AstBlock, Arg, StrPiece, Span, BinOp, UnOp, ParamMode}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Block, FmtPart, CallArg, Builtin, builtin_named}
+import self.globals.{Globals, Sources, Entry}
+import self.body.{Class}
+import self.const_expr.{cexpr}
+
+fn is_comparison(op: BinOp) -> bool { op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge }
+
+impl Globals {
+    pub fn unary_expr(mut self, src: Sources, op: UnOp, operand: Id[AstExpr], span: Span) -> Id[Expr] {
+        // `-` applied to an integer literal is part of the literal.
+        const x = cexpr(src, self.body.file, operand)
+        if op is .Neg && x.kind is .Int(d, s) {
+            return self.int_literal(d.as_str(), clone_suffix(s), true, span)
+        }
+        if op is .Deref {
+            self.unported("`*`")
+            return self.error_expr(span)
+        }
+        const v = self.expr(src, operand)
+        const vt = self.ty_of(v)
+        const ok = match op {
+            .Not => {
+                const r = self.resolve(vt)
+                r is .Never || r is .Error || self.unify(vt, Ty.Bool)
+            },
+            .Neg => self.require(vt, Class.Num),
+            _ => self.require(vt, Class.Int),
+        }
+        if !ok {
+            self.unported("E0405 for a unary operator")
+            return self.error_expr(span)
+        }
+        self.add_expr(ExprKind.Unary(op, v), vt, span)
+    }
+
+    pub fn binary_expr(mut self, src: Sources, op: BinOp, op_span: Span, lhs: Id[AstExpr], rhs: Id[AstExpr], span: Span) -> Id[Expr] {
+        if op is .And && self.is_chain(src, lhs) {
+            self.unported("`is` chains")
+            return self.error_expr(span)
+        }
+        const l = self.expr(src, lhs)
+        const lt = self.ty_of(l)
+        if self.resolve(lt) is .Ref(_) {
+            self.unported("operands that are borrows")
+        }
+        const r = self.expr_hint(src, rhs, Some(lt))
+        const rt = self.resolve(self.ty_of(r))
+        if rt is .Ref(_) {
+            self.unported("operands that are borrows")
+        }
+        match self.resolve(lt) {
+            .Struct(_) | .Enum(_) | .Param(_) | .Tuple(_) | .Array(_) | .Slice(_) if is_comparison(op) => {
+                self.unported("comparisons through `PartialEq` and `PartialOrd`")
+                return self.error_expr(span)
+            },
+            _ => {},
+        }
+        const ty = self.binary_types(src, op, lt, self.ty_of(r), op_span)
+        self.add_expr(ExprKind.Binary(op, l, r), ty, span)
+    }
+
+    /// `x is P && ...`: a chain whose bindings scope over the rest.
+    fn is_chain(self, src: Sources, e: Id[AstExpr]) -> bool {
+        const x = cexpr(src, self.body.file, e)
+        match x.kind {
+            .Is(_, _) => true,
+            .Paren(y) => self.is_chain(src, y),
+            .Binary(.And, _, l, _) => self.is_chain(src, l),
+            _ => false,
+        }
+    }
+
+    /// The result type of a binary operator ([expr.op]).
+    pub fn binary_types(mut self, src: Sources, op: BinOp, l: Ty, r: Ty, op_span: Span) -> Ty {
+        const (rl, rr) = (self.resolve(l), self.resolve(r))
+        match op {
+            .And | .Or => {
+                for t in [l, r] {
+                    if !(self.resolve(t) is .Never) && !self.unify(t, Ty.Bool) {
+                        self.unported("E0401 for a logical operator")
+                        return Ty.Error
+                    }
+                }
+                Ty.Bool
+            },
+            .Shl | .Shr => {
+                if !self.require(l, Class.Int) || !self.require(r, Class.Int) {
+                    self.unported("E0405 for a shift")
+                    return Ty.Error
+                }
+                if rl is .Never || rr is .Never { Ty.Never } else { l }
+            },
+            _ if is_comparison(op) && (rl is .Str || rl is .String) && (rr is .Str || rr is .String) && rl != rr => Ty.Bool,
+            _ => self.same_type_operator(op, l, r),
+        }
+    }
+
+    fn same_type_operator(mut self, op: BinOp, l: Ty, r: Ty) -> Ty {
+        const (rl, rr) = (self.resolve(l), self.resolve(r))
+        const joined = if rl is .Never {
+            r
+        } else if rr is .Never || self.unify(l, r) {
+            l
+        } else {
+            self.unported("E0401 for mismatched operands")
+            return Ty.Error
+        }
+        const t = self.resolve(joined)
+        const defined = match op {
+            .Add | .Sub | .Mul | .Div | .Rem => self.require(joined, Class.Num),
+            .BitAnd | .BitOr | .BitXor => self.require(joined, Class.Int),
+            _ => match t {
+                .Int(_) | .Float(_) | .Bool | .Str | .String | .Char | .Infer(_) | .Never | .Error => true,
+                .Ptr(_) => op is .Eq || op is .Ne,
+                _ => false,
+            },
+        }
+        if !defined {
+            self.unported("E0405 for a binary operator")
+            return Ty.Error
+        }
+        if is_comparison(op) { Ty.Bool } else if rl is .Never && rr is .Never { Ty.Never } else { joined }
+    }
+
+    /// A condition: `bool` (E0440). `is` tests in conditions are not ported.
+    fn condition(mut self, src: Sources, c: Id[AstExpr]) -> Id[Expr] {
+        if self.is_chain(src, c) {
+            self.unported("`is` in conditions")
+            return self.error_expr(cexpr(src, self.body.file, c).span)
+        }
+        const v = self.expr(src, c)
+        const t = self.ty_of(v)
+        const r = self.resolve(t)
+        if !(r is .Never) && !(r is .Error) && !self.unify(t, Ty.Bool) {
+            const msg = "the condition must be `bool`, found `{self.show_ty(src, t)}`"
+            self.error("E0440", self.body.file, cexpr(src, self.body.file, c).span, msg)
+        }
+        v
+    }
+
+    pub fn if_expr(mut self, src: Sources, cond: Id[AstExpr], then: AstBlock, else_: Id[AstExpr]?, hint: Ty?, span: Span) -> Id[Expr] {
+        self.push_scope()
+        const c = self.condition(src, cond)
+        const then_b = self.block_hint(src, then, hint)
+        self.pop_scope()
+        const then_ty = self.block_ty(then_b)
+        const h = if hint is Some(t) { Some(t) } else { Some(then_ty) }
+        const e = match else_ {
+            Some(x) => x,
+            None => {
+                const tt = self.resolve(then_ty)
+                if !(tt is .Unit) && !(tt is .Never) && !(tt is .Error) && !self.unify(then_ty, Ty.Unit) {
+                    const msg = "`if` without `else` must have type `()`, but its block has type `{self.show_ty(src, then_ty)}`"
+                    self.error("E0401", self.body.file, then.span, msg)
+                }
+                return self.add_expr(ExprKind.If(c, then_b, None), Ty.Unit, span)
+            },
+        }
+        const ex = cexpr(src, self.body.file, e)
+        const else_b = match ex.kind {
+            .Block(b) => self.block_hint(src, b, h),
+            _ => {
+                const v = self.expr_hint(src, e, h)
+                const vt = self.ty_of(v)
+                self.add_block(Block { stmts: List.new(), tail: Some(v), ty: vt })
+            },
+        }
+        const else_ty = self.block_ty(else_b)
+        const (tt, et) = (self.resolve(then_ty), self.resolve(else_ty))
+        if !(tt is .Never) && !(et is .Never) && (tt is .Ref(_)) != (et is .Ref(_)) {
+            self.unported("`if` with a borrow in one branch")
+        }
+        const ty = if tt is .Never {
+            else_ty
+        } else if et is .Never || self.unify(then_ty, else_ty) {
+            then_ty
+        } else {
+            const msg = "`if` and `else` have different types: `{self.show_ty(src, then_ty)}` and `{self.show_ty(src, else_ty)}`"
+            self.error("E0401", self.body.file, ex.span, msg)
+            Ty.Error
+        }
+        self.add_expr(ExprKind.If(c, then_b, Some(else_b)), ty, span)
+    }
+
+    // --------------------------------------------------------------- strings
+
+    pub fn str_lit(mut self, src: Sources, pieces: [StrPiece], span: Span) -> Id[Expr] {
+        if pieces.is_empty() {
+            return self.add_expr(ExprKind.Str(String.new()), Ty.Str, span)
+        }
+        if pieces.len() == 1 && pieces[0] is .Text(t) {
+            return self.add_expr(ExprKind.Str(t.clone()), Ty.Str, span)
+        }
+        var parts = self.interp_parts(src, pieces)
+        match take parts {
+            Some(ps) => self.add_expr(ExprKind.Format(ps), Ty.String, span),
+            None => self.error_expr(span),
+        }
+    }
+
+    fn interp_parts(mut self, src: Sources, pieces: [StrPiece]) -> List[FmtPart]? {
+        var parts = List[FmtPart].new()
+        for p in pieces {
+            match p {
+                .Text(t) => parts.push(FmtPart.Text(t.clone())),
+                .Interp(x, spec) => {
+                    const v = self.expr(src, x)
+                    if spec is Some(_) {
+                        self.unported("format specifications")
+                        return None
+                    }
+                    parts.push(self.display_part(src, v, cexpr(src, self.body.file, x).span)?)
+                },
+            }
+        }
+        Some(parts)
+    }
+
+    /// A value formatted with `Display`: numbers, `bool`, `char` and strings.
+    fn display_part(mut self, src: Sources, v: Id[Expr], span: Span) -> FmtPart? {
+        const t = self.resolve(self.ty_of(v))
+        const class = self.class_of(t)
+        const display = match t {
+            .Int(_) | .Float(_) | .Bool | .Str | .String | .Char | .Never | .Error => true,
+            .Infer(_) => !(class is Some(.Any)),
+            _ => false,
+        }
+        if !display {
+            self.unported("formatting with a `Display` implementation")
+            return None
+        }
+        Some(FmtPart.Value(v))
+    }
+
+    // ----------------------------------------------------------------- calls
+
+    pub fn call(mut self, src: Sources, callee: Id[AstExpr], args: [Arg], span: Span) -> Id[Expr] {
+        const c = cexpr(src, self.body.file, callee)
+        const name = match c.kind {
+            .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),
+            _ => {
+                self.unported("this callee")
+                return self.error_expr(span)
+            },
+        }
+        match self.lookup(name.as_str()) {
+            Some(.Fn(i)) => return self.user_call(src, i, name.as_str(), args, span),
+            None => {},
+            _ => {
+                self.unported("calling this item")
+                return self.error_expr(span)
+            },
+        }
+        match builtin_named(name.as_str()) {
+            Some(b) => self.print_call(src, b, name.as_str(), args, span),
+            None => {
+                self.unported("this callee")
+                self.error_expr(span)
+            },
+        }
+    }
+
+    fn print_call(mut self, src: Sources, b: Builtin, name: str, args: [Arg], span: Span) -> Id[Expr] {
+        if args.len() != 1 || args[0].label is Some(_) || !(args[0].mode is .Borrow) {
+            self.unported("errors in a print call")
+            return self.error_expr(span)
+        }
+        const x = cexpr(src, self.body.file, args[0].value)
+        var parts = match x.kind {
+            .Str(pieces) => self.interp_parts(src, pieces[..]),
+            _ => {
+                const v = self.expr(src, args[0].value)
+                const cv = self.coerce_expr(src, v, Ty.Str, x.span)
+                var ps = List[FmtPart].new()
+                ps.push(FmtPart.Value(cv))
+                Some(ps)
+            },
+        }
+        match take parts {
+            Some(ps) => self.add_expr(ExprKind.Print(b, ps), Ty.Unit, span),
+            None => self.error_expr(span),
+        }
+    }
+
+    /// A call of a non-generic function with borrowed and `take` arguments.
+    fn user_call(mut self, src: Sources, i: u32, name: str, args: [Arg], span: Span) -> Id[Expr] {
+        if !self.fns[i as usize].generics.is_empty() || self.fns[i as usize].trait_id is Some(_) {
+            self.unported("generic calls")
+            return self.error_expr(span)
+        }
+        const n = self.sigs[i as usize].params.len()
+        if args.len() != n {
+            self.unported("E0402 for a call")
+            return self.error_expr(span)
+        }
+        var out = List[CallArg].new()
+        for k in 0..n {
+            const (pmode, pty) = (self.sigs[i as usize].params[k].mode, self.sigs[i as usize].params[k].ty)
+            if args[k].label is Some(_) || pmode is .Mut || args[k].mode is .Mut {
+                self.unported("labeled and `mut` arguments")
+                return self.error_expr(span)
+            }
+            const v = self.expr_hint(src, args[k].value, Some(pty))
+            const cv = self.coerce_expr(src, v, pty, cexpr(src, self.body.file, args[k].value).span)
+            out.push(if pmode is .Take { CallArg.Take(cv) } else { CallArg.Borrow(cv) })
+        }
+        const ret = self.sigs[i as usize].ret
+        self.add_expr(ExprKind.Call(i, out), ret, span)
+    }
+}
+
+fn clone_suffix(s: String?) -> String? {
+    if s is Some(x) { Some(x.clone()) } else { None }
+}

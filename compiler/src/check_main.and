@@ -151,6 +151,38 @@ pub fn decls_command(file: str) -> i32 {
     report(g)
 }
 
+/// Runs `andlang ir FILE` for the functions whose bodies are ported: it
+/// prints them in order, up to the first that needs a form not yet
+/// ported, and then exits with status 3. A program whose every function
+/// is ported is not yet printed whole (the library's bodies are not).
+pub fn ir_command(file: str) -> i32 {
+    const src = match program_sources(file) {
+        Ok(s) => s,
+        Err(status) => return status,
+    }
+    var g = check_types(src)
+    if g.has_errors() {
+        return report(g)
+    }
+    const main = check_decls(mut g, src)
+    if main is None || g.has_errors() {
+        return report(g)
+    }
+    for i in 0..g.fns.len() {
+        if !g.is_stub(src, i) && !g.check_fn(src, i) {
+            const what = if g.body.unported is Some(w) { w.clone() } else { "errors".to_string() }
+            eprintln("not yet ported: {what} (in function {i})")
+            return 3
+        }
+        if g.has_errors() {
+            return report(g)
+        }
+        print(g.dump_fn_ir(src, i))
+    }
+    eprintln("not yet ported: the whole program")
+    3
+}
+
 /// Prints the checker's errors; status 3 if one is a missing port.
 fn report(g: Globals) -> i32 {
     var status = 1
