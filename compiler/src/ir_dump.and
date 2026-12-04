@@ -456,6 +456,7 @@ impl Globals {
             .Field(x, i) => self.labeled(src, f, "field {i} {at}".as_str(), x, mut d),
             .Unary(op, x) => self.labeled(src, f, "unary {unop_name(op)} {at}".as_str(), x, mut d),
             .Deref(x) => self.dump_exprs(src, f, "deref {at}".as_str(), [x][..], mut d),
+            .Exit(x) => self.dump_exprs(src, f, "exit {at}".as_str(), [x][..], mut d),
             .PtrCast(x) => self.dump_exprs(src, f, "ptrcast {at}".as_str(), [x][..], mut d),
             .Convert(w, x) => {
                 const c = if w { "Wrapping" } else { "Lossless" }

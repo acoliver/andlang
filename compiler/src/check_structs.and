@@ -179,9 +179,17 @@ impl Globals {
             }
             return self.enum_path_expr(src, e, name, None, span)
         }
+        // A constant's or static's field is read from its value; other
+        // paths (module functions, `i32.MAX`, struct members) are not
+        // ported.
         if b0.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None {
-            self.unported("paths as values")
-            return self.error_expr(span)
+            match self.lookup(n.name.as_str()) {
+                Some(.Const(_)) | Some(.Static(_)) => {},
+                _ => {
+                    self.unported("paths as values")
+                    return self.error_expr(span)
+                },
+            }
         }
         const b0v = self.expr(src, base)
         const b = self.auto_deref(b0v)

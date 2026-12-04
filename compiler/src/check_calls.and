@@ -7,7 +7,7 @@
 // and generic calls that stay generic (in templates).
 
 import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
-import self.types.{Ty, int_from_name}
+import self.types.{Ty, IntTy, int_from_name}
 import self.ir.{Expr, ExprKind, CallArg, FmtPart}
 import self.globals.{Globals, Sources, Bound, copy_tys}
 import self.body.{Class}
@@ -44,6 +44,9 @@ impl Globals {
         const (m, f) = (path[1].as_str(), path[2].as_str())
         if m == "panic" && f == "with_error" && self.is_std(self.body.file) {
             return Some(self.panic_with_error(src, args, span))
+        }
+        if m == "process" && f == "exit" {
+            return Some(self.exit_call(src, args, span))
         }
         if m == "mem" && (f == "replace" || f == "swap" || f == "forget") {
             return Some(self.mem_call(src, f, args, span))
@@ -189,5 +192,20 @@ impl Globals {
             return
         }
         self.body.call_tys[slot] = fin
+    }
+}
+
+impl Globals {
+    /// `std.process.exit(code)` (stage0's `exit_call`). E0402 is not
+    /// ported.
+    fn exit_call(mut self, src: Sources, args: [Arg], span: Span) -> Id[Expr] {
+        if args.len() != 1 {
+            self.unported("E0402 for `std.process.exit`")
+            return self.error_expr(span)
+        }
+        const code = self.expr(src, args[0].value)
+        const aspan = cexpr(src, self.body.file, args[0].value).span
+        const _ = self.coerce(src, self.ty_of(code), Ty.Int(IntTy.I32), aspan)
+        self.add_expr(ExprKind.Exit(code), Ty.Never, span)
     }
 }
