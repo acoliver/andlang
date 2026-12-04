@@ -1,0 +1,117 @@
+// Types written as expressions: `List[i64]` in `List[i64].new()`
+// (stage0/src/check/gen.rs `expr_to_type`, `path_idents`, then
+// `resolve_type`). Whether an expression reads as a type is decided
+// first, as stage0 converts it whole before resolving it.
+
+import self.ast.{Expr as AstExpr, Ident, ArrayLen}
+import self.types.{Ty}
+import self.globals.{Globals, Sources, Generic}
+import self.const_expr.{cexpr}
+import self.parser.{parse_u64}
+
+/// The names of `a.b.c`, or None if `e` is not such a path.
+pub fn path_idents(src: Sources, file: u32, e: Id[AstExpr]) -> List[Ident]? {
+    ref x = cexpr(src, file, e)
+    match x.kind {
+        .Name(id) => {
+            var out = List[Ident].new()
+            out.push(id.clone())
+            Some(out)
+        },
+        .Field(base, name) => {
+            var out = path_idents(src, file, base)?
+            out.push(name.clone())
+            Some(out)
+        },
+        _ => None,
+    }
+}
+
+/// The length of `[T; n]` written as an expression.
+fn array_len(src: Sources, file: u32, count: Id[AstExpr]) -> ArrayLen? {
+    ref x = cexpr(src, file, count)
+    match x.kind {
+        .Int(digits, None) => Some(ArrayLen.Lit(parse_u64(digits.as_str())?)),
+        .Name(id) => Some(ArrayLen.Name(id.clone())),
+        _ => None,
+    }
+}
+
+/// Whether `e` can be read as a type (stage0's `expr_to_type` is Some).
+pub fn is_type_expr(src: Sources, file: u32, e: Id[AstExpr]) -> bool {
+    ref x = cexpr(src, file, e)
+    match x.kind {
+        .Name(_) | .Field(_, _) => path_idents(src, file, e) is Some(_),
+        .Instantiate(base, args) => {
+            var ok = path_idents(src, file, base) is Some(_)
+            for a in args {
+                ok = ok && is_type_expr(src, file, a)
+            }
+            ok
+        },
+        .Index(base, index) => path_idents(src, file, base) is Some(_) && is_type_expr(src, file, index),
+        .Unit => true,
+        .Tuple(xs) => {
+            var ok = true
+            for a in xs {
+                ok = ok && is_type_expr(src, file, a)
+            }
+            ok
+        },
+        .Paren(y) | .Try(y) => is_type_expr(src, file, y),
+        .Repeat(value, count) => array_len(src, file, count) is Some(_) && is_type_expr(src, file, value),
+        .Array(xs) => xs.len() == 1 && is_type_expr(src, file, xs[0]),
+        _ => false,
+    }
+}
+
+impl Globals {
+    /// The type `e` reads as; `e` must satisfy `is_type_expr`.
+    pub fn expr_type(mut self, src: Sources, file: u32, e: Id[AstExpr], self_ty: Ty?) -> Ty {
+        ref x = cexpr(src, file, e)
+        const span = x.span
+        match x.kind {
+            .Name(_) | .Field(_, _) => {
+                const path = path_idents(src, file, e).unwrap()
+                self.path_type(src, file, path[..], span, self_ty)
+            },
+            .Instantiate(base, args) => {
+                var tys = List[Ty].new()
+                for a in args {
+                    tys.push(self.expr_type(src, file, a, self_ty))
+                }
+                const path = path_idents(src, file, base).unwrap()
+                self.generic_of_tys(src, file, path[..], tys, span)
+            },
+            .Index(base, index) => {
+                var tys = List[Ty].new()
+                tys.push(self.expr_type(src, file, index, self_ty))
+                const path = path_idents(src, file, base).unwrap()
+                self.generic_of_tys(src, file, path[..], tys, span)
+            },
+            .Unit => Ty.Unit,
+            .Tuple(xs) => {
+                var tys = List[Ty].new()
+                for a in xs {
+                    tys.push(self.expr_type(src, file, a, self_ty))
+                }
+                self.tables.tuple(tys[..])
+            },
+            .Paren(y) => self.expr_type(src, file, y, self_ty),
+            .Try(y) => {
+                var args = List[Ty].new()
+                args.push(self.expr_type(src, file, y, self_ty))
+                self.instance(src, Generic.Option, args)
+            },
+            .Repeat(value, count) => {
+                const t = self.expr_type(src, file, value, self_ty)
+                self.array_of(src, file, t, array_len(src, file, count).unwrap(), span)
+            },
+            .Array(xs) => {
+                const t = self.expr_type(src, file, xs[0], self_ty)
+                if t is .Error { Ty.Error } else { self.tables.slice(t) }
+            },
+            _ => Ty.Error,
+        }
+    }
+}

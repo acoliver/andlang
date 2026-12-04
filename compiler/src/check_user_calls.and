@@ -9,6 +9,7 @@ import self.ir.{Expr, ExprKind, CallArg, Place}
 import self.globals.{Globals, Sources, Bound, Entry, fn_decl}
 import self.body.{Class}
 import self.const_expr.{cexpr}
+import self.check_type_exprs.{is_type_expr}
 
 /// The receiver of a method call: a place, or a value.
 pub enum Recv {
@@ -111,6 +112,7 @@ impl Globals {
         const x = cexpr(src, self.body.file, base)
         const name = match x.kind {
             .Name(n) if self.lookup_local(n.name.as_str()) is None => n.name.clone(),
+            .Instantiate(b, _) | .Index(b, _) => return self.generic_type_path(src, base, b),
             _ => return None,
         }
         if name.as_str() == "Self" {
@@ -133,6 +135,28 @@ impl Globals {
             Some(.Struct(s)) => Some(self.fresh_nominal(src, Ty.Struct(s))),
             _ => None,
         }
+    }
+
+    /// `Name[T](...)`'s or `Name[T].f`'s type (stage0's `type_path` for
+    /// `Instantiate` and `Index`): a struct, enum or alias with arguments.
+    fn generic_type_path(mut self, src: Sources, whole: Id[AstExpr], b: Id[AstExpr]) -> Ty? {
+        ref bx = cexpr(src, self.body.file, b)
+        const name = match bx.kind {
+            .Name(n) => n.name.clone(),
+            _ => return None,
+        }
+        if self.lookup_local(name.as_str()) is Some(_) {
+            return None
+        }
+        match self.lookup(name.as_str()) {
+            Some(.Struct(_)) | Some(.Enum(_)) | Some(.Alias(_)) => {},
+            _ => return None,
+        }
+        if !is_type_expr(src, self.body.file, whole) {
+            return None
+        }
+        const st = self.body.self_ty
+        Some(self.expr_type(src, self.body.file, whole, st))
     }
 
     /// A generic struct named without arguments: an instance with fresh

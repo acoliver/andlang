@@ -83,6 +83,11 @@ impl Globals {
     /// `[T; n]`.
     fn array_type(mut self, src: Sources, file: u32, elem: Id[TypeExpr], len: ArrayLen, span: Span, self_ty: Ty?) -> Ty {
         const e = self.resolve_type(src, file, elem, self_ty)
+        self.array_of(src, file, e, len, span)
+    }
+
+    /// `[e; len]` with the element type resolved.
+    pub fn array_of(mut self, src: Sources, file: u32, e: Ty, len: ArrayLen, span: Span) -> Ty {
         const n = match len {
             .Lit(n) => n,
             .Name(id) => match self.const_array_len(src, file, id) {
@@ -105,6 +110,11 @@ impl Globals {
         for a in args {
             tys.push(self.resolve_type(src, file, a, self_ty))
         }
+        self.generic_of_tys(src, file, path, tys, span)
+    }
+
+    /// `Name[T, ...]` with the arguments resolved.
+    pub fn generic_of_tys(mut self, src: Sources, file: u32, path: [Ident], take tys: List[Ty], span: Span) -> Ty {
         const has_error = tys.contains(Ty.Error)
         if path.len() == 1 && path[0].name.as_str() == "Box" {
             return self.box_type(src, file, tys[..], span)
@@ -171,7 +181,7 @@ impl Globals {
     }
 
     /// A named type: a parameter, a primitive, an item, or `T.Item`.
-    fn path_type(mut self, src: Sources, file: u32, path: [Ident], span: Span, self_ty: Ty?) -> Ty {
+    pub fn path_type(mut self, src: Sources, file: u32, path: [Ident], span: Span, self_ty: Ty?) -> Ty {
         if path.len() == 1 {
             const name = path[0].name.as_str()
             if self.env_lookup(name) is Some(t) {
