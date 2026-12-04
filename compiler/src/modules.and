@@ -180,3 +180,24 @@ impl Globals {
         Qualified.Other
     }
 }
+
+impl Globals {
+    /// The unshadowed function a bare or module-qualified name names
+    /// (stage0's `fn_named`).
+    pub fn fn_named(mut self, src: Sources, e: Id[AstExpr]) -> Qualified {
+        ref x = cexpr(src, self.body.file, e)
+        match x.kind {
+            .Field(base, name) => self.qualified_function(src, base, name.name.as_str()),
+            .Name(id) => {
+                if self.lookup_local(id.name.as_str()) is Some(_) {
+                    return Qualified.NotModule
+                }
+                match self.lookup(id.name.as_str()) {
+                    Some(.Fn(f)) => Qualified.Fn(f),
+                    _ => Qualified.NotModule,
+                }
+            },
+            _ => Qualified.NotModule,
+        }
+    }
+}

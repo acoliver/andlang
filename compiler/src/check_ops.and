@@ -215,6 +215,9 @@ impl Globals {
         if self.prelude_callee(src, callee) is Some(id) {
             return Some(self.prelude_ctor(src, id, Some(args), None, span))
         }
+        if self.explicit_generic_call(src, callee, args, span) is Some(e) {
+            return Some(e)
+        }
         const c = cexpr(src, self.body.file, callee)
         if c.kind is .InferredVariant(name) {
             return Some(self.inferred_variant(src, name, Some(args), None, span))

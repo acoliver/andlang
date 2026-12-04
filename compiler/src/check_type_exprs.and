@@ -3,7 +3,9 @@
 // `resolve_type`). Whether an expression reads as a type is decided
 // first, as stage0 converts it whole before resolving it.
 
-import self.ast.{Expr as AstExpr, Ident, ArrayLen}
+import self.ast.{Expr as AstExpr, Arg, Ident, ArrayLen, Span}
+import self.ir.{Expr}
+import self.modules.{Qualified}
 import self.types.{Ty}
 import self.globals.{Globals, Sources, Generic}
 import self.const_expr.{cexpr}
@@ -113,5 +115,56 @@ impl Globals {
             },
             _ => Ty.Error,
         }
+    }
+}
+
+impl Globals {
+    /// `f[T, U](args)`, or `f[T](args)` parsed as indexing, when `f`
+    /// names a function: a call with explicit type arguments (stage0's
+    /// `special_call` and `explicit_call`). E0401 for an argument that is
+    /// not a type, and E0402, are not ported.
+    pub fn explicit_generic_call(mut self, src: Sources, callee: Id[AstExpr], args: [Arg], span: Span) -> Id[Expr]? {
+        ref c = cexpr(src, self.body.file, callee)
+        var targs = List[Id[AstExpr]].new()
+        const base = match c.kind {
+            .Instantiate(b, ts) => {
+                for t in ts {
+                    targs.push(t)
+                }
+                b
+            },
+            .Index(b, i) => {
+                targs.push(i)
+                b
+            },
+            _ => return None,
+        }
+        const f = match self.fn_named(src, base) {
+            .Fn(f) => f,
+            .Other => {
+                self.unported("E0305, E0306 or E0200 for a qualified function")
+                return Some(self.error_expr(span))
+            },
+            .NotModule => return None,
+        }
+        var tys = List[Ty].new()
+        for t in targs {
+            if !is_type_expr(src, self.body.file, t) {
+                self.unported("E0401 for a type argument")
+                return Some(self.error_expr(span))
+            }
+            const st = self.body.self_ty
+            tys.push(self.expr_type(src, self.body.file, t, st))
+        }
+        const n = self.fns[f as usize].generics.len()
+        if tys.len() != n {
+            self.unported("E0402 for type arguments")
+            return Some(self.error_expr(span))
+        }
+        var known = List[(u32, Ty)].new()
+        for k in 0..n {
+            known.push((self.fns[f as usize].generics[k], tys[k]))
+        }
+        Some(self.call_known(src, f, known[..], None, span, args, span))
     }
 }
