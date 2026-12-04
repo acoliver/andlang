@@ -3,7 +3,7 @@
 
 import self.ast.{Expr as AstExpr, ExprKind as A, Block as AstBlock, Arg, StrPiece, Span, BinOp, UnOp, ParamMode}
 import self.types.{Ty, IntTy}
-import self.ir.{Expr, ExprKind, Block, FmtPart, CallArg, Builtin, builtin_named}
+import self.ir.{Expr, ExprKind, Block, FmtPart, CallArg, Builtin, builtin_named, copy_place}
 import self.globals.{Globals, Sources, Entry, Generic}
 import self.body.{Class, Var}
 import self.const_expr.{cexpr}
@@ -385,9 +385,12 @@ impl Globals {
         const x = cexpr(src, self.body.file, a.value)
         match (pmode, a.mode) {
             (.Mut, .Mut) => {
-                if x.kind is .Index(_, r) && self.is_range(src, r) {
-                    self.unported("mutable slice views")
-                    return None
+                if x.kind is .Index(b, r) && self.is_range(src, r) {
+                    if self.elem_of(pty) is None {
+                        self.unported("E0401 for a mutable view argument")
+                        return None
+                    }
+                    return self.mut_view(src, b, r, pty, x.span)
                 }
                 const (p, lt) = self.local_place(src, a.value)?
                 if !self.unify(lt, pty) {
@@ -519,4 +522,29 @@ fn copy_vars(xs: [Var]) -> List[Var] {
         out.push(x)
     }
     out
+}
+
+impl Globals {
+    /// `mut xs[a..b]` for a `mut` slice parameter: a view of a mutable
+    /// place (stage0's `mut_view`). E0401 for its type is not ported.
+    fn mut_view(mut self, src: Sources, base: Id[AstExpr], range: Id[AstExpr], pty: Ty, span: Span) -> CallArg? {
+        var (p, t0) = self.local_place(src, base)?
+        const _ = self.deref_place(mut p, t0)
+        const bspan = cexpr(src, self.body.file, base).span
+        const b = self.place_expr(copy_place(p), bspan)?
+        ref rx = cexpr(src, self.body.file, range)
+        const (lo, hi, inclusive) = match rx.kind {
+            .Range(s, e, inc) => (s, e, inc),
+            _ => return None,
+        }
+        const view = self.slice_of(src, b, lo, hi, inclusive, span)
+        if self.resolve(self.ty_of(view)) is .Error {
+            return Some(CallArg.Borrow(view))
+        }
+        if !self.unify(self.ty_of(view), pty) {
+            self.unported("E0401 for a mutable view argument")
+            return None
+        }
+        Some(CallArg.MutView(view, p, span))
+    }
 }
