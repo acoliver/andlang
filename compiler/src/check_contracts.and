@@ -5,7 +5,7 @@
 // Invariants and contracts inherited from a trait are not ported yet,
 // nor E1103.
 
-import self.ast.{Block as AstBlock, Contract, ContractKind, FnDecl, Span, UnOp, Arg}
+import self.ast.{Block as AstBlock, Contract, ContractKind, FnDecl, Span, UnOp, Arg, Expr as AstExpr}
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, ContractSide}
 import self.body.{ContractCtx}
@@ -17,12 +17,12 @@ import self.const_expr.{cexpr}
 impl Globals {
     /// The body of a function with contract clauses: the precondition
     /// checks, then the body.
-    pub fn contract_body(mut self, src: Sources, f: FnDecl, body: AstBlock, ret: Ty, plan: InvariantPlan) -> Id[Block] {
+    pub fn contract_body(mut self, src: Sources, f: FnDecl, clauses: [Clause], body: AstBlock, ret: Ty, plan: InvariantPlan) -> Id[Block] {
         const name = self.contract_fn_name(src, f)
         const receiver = self.lookup_local("self")
         var stmts = List[Stmt].new()
         var has_ensures = false
-        for c in f.contracts {
+        for c in clauses {
             match c.kind {
                 .Ensures => {
                     has_ensures = true
@@ -31,7 +31,7 @@ impl Globals {
                 _ => {},
             }
         }
-        for c in f.contracts {
+        for c in clauses {
             if !(c.kind is .Ensures) {
                 self.body.contract = Some(ContractCtx { result: None, olds: List.new() })
                 stmts.push(self.contract_check(src, c, name.as_str()))
@@ -44,7 +44,7 @@ impl Globals {
         self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
         self.body.unchecked_depth = if f.unchecked { 1 } else { 0 }
         if has_ensures || plan.exits() {
-            return self.ensures_body(src, f, body, ret, name.as_str(), take stmts, plan, receiver)
+            return self.ensures_body(src, f, clauses, body, ret, name.as_str(), take stmts, plan, receiver)
         }
         const b = self.fn_body(src, body, ret, f.name.name.as_str())
         self.body.unchecked_depth = 0
@@ -57,7 +57,7 @@ impl Globals {
     /// `return` breaks out of, its value is bound to `result`, and then
     /// the `ensures` clauses are checked, after the `old` values taken
     /// on entry (stage0's `contract_body`).
-    fn ensures_body(mut self, src: Sources, f: FnDecl, body: AstBlock, ret: Ty, name: str, take pre: List[Stmt], plan: InvariantPlan, receiver: u32?) -> Id[Block] {
+    fn ensures_body(mut self, src: Sources, f: FnDecl, clauses: [Clause], body: AstBlock, ret: Ty, name: str, take pre: List[Stmt], plan: InvariantPlan, receiver: u32?) -> Id[Block] {
         const exit = self.body.n_loops
         self.body.n_loops += 1
         const saved = self.body.ret_loop
@@ -74,7 +74,7 @@ impl Globals {
         const result = self.declare_local("result", f.sig_span, ret, LocalKind.Const)
         self.body.contract = Some(ContractCtx { result: Some(result), olds: List.new() })
         var checks = List[Stmt].new()
-        for c in f.contracts {
+        for c in clauses {
             if c.kind is .Ensures {
                 checks.push(self.contract_check(src, c, name))
             }
@@ -157,12 +157,16 @@ impl Globals {
         self.add_expr(ExprKind.Local(id), ty, span)
     }
 
-    /// `if <on> { if !(clause) { <fail> } }` for one clause.
-    fn contract_check(mut self, src: Sources, c: Contract, function: str) -> Stmt {
+    /// `if <on> { if !(clause) { <fail> } }` for one clause, checked in
+    /// the file it is written in (a trait's, for an inherited one).
+    fn contract_check(mut self, src: Sources, c: Clause, function: str) -> Stmt {
+        const saved = self.body.file
+        self.body.file = c.file
         const cspan = cexpr(src, self.body.file, c.expr).span
         const v = self.expr_hint(src, c.expr, Some(Ty.Bool))
         const cond = self.coerce_expr(src, v, Ty.Bool, cspan)
         const text = self.source_text(src, cspan)
+        self.body.file = saved
         const fail = self.add_expr(ExprKind.ContractFail(if c.kind is .Ensures { ContractSide.Postcondition } else { ContractSide.Precondition }, text, function.to_string()), Ty.Never, c.span)
         const not = self.add_expr(ExprKind.Unary(UnOp.Not, cond), Ty.Bool, c.span)
         const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
@@ -185,11 +189,75 @@ impl Globals {
         src.texts[self.body.file as usize].as_str()[span.start as usize..span.end as usize].to_string()
     }
 
-    /// Whether function `i` implements a trait method with contracts.
-    pub fn inherits_contracts(self, src: Sources, i: usize) -> bool {
-        match self.fns[i].implements {
-            Some(t) => !fn_decl(src, self.fns[t as usize].decl, self.fns[t as usize].member).contracts.is_empty(),
-            None => false,
+    /// The contract clauses of function `i`: those of the trait method it
+    /// implements, then its own that are not the same text (stage0's
+    /// `inherited_contracts` and `contract_body`). An impl whose
+    /// parameters are named differently inherits none. E1104 and E0200
+    /// for those cases are not ported (None).
+    pub fn contract_clauses(mut self, src: Sources, i: usize) -> List[Clause]? {
+        ref f = fn_decl(src, self.fns[i].decl, self.fns[i].member)
+        const file = self.fns[i].decl.file
+        var out = List[Clause].new()
+        var texts = List[String].new()
+        if self.fns[i].implements is Some(t) {
+            const td = self.fns[t as usize].decl
+            ref tr = fn_decl(src, td, self.fns[t as usize].member)
+            const generic = self.fns[i].inst is None
+            var requires = List[String].new()
+            for c in tr.contracts {
+                if !(c.kind is .Ensures) {
+                    requires.push(text_in(src, td.file, c.span))
+                }
+            }
+            for c in f.contracts {
+                if generic && !(c.kind is .Ensures) && !requires.contains(text_in(src, file, c.span)) {
+                    self.unported("E1104 for a strengthened precondition")
+                    return None
+                }
+            }
+            const renamed = !tr.contracts.is_empty() && !same_param_names(f, tr)
+            if renamed && generic {
+                self.unported("E0200 for an impl renaming a trait method's parameters")
+                return None
+            }
+            if !renamed {
+                for c in tr.contracts {
+                    out.push(Clause { kind: c.kind, expr: c.expr, span: c.span, file: td.file })
+                    texts.push(text_in(src, td.file, c.span))
+                }
+            }
+        }
+        for c in f.contracts {
+            if !texts.contains(text_in(src, file, c.span)) {
+                out.push(Clause { kind: c.kind, expr: c.expr, span: c.span, file })
+            }
+        }
+        Some(out)
+    }
+}
+
+/// A contract clause and the file it is written in.
+pub copy struct Clause {
+    pub kind: ContractKind
+    pub expr: Id[AstExpr]
+    pub span: Span
+    pub file: u32
+}
+
+/// The source text of `span` in `file`.
+fn text_in(src: Sources, file: u32, span: Span) -> String {
+    src.texts[file as usize].as_str()[span.start as usize..span.end as usize].to_string()
+}
+
+/// Whether two functions name their parameters alike.
+fn same_param_names(a: FnDecl, b: FnDecl) -> bool {
+    if a.params.len() != b.params.len() {
+        return false
+    }
+    for k in 0..a.params.len() {
+        if a.params[k].name.name != b.params[k].name.name {
+            return false
         }
     }
+    true
 }

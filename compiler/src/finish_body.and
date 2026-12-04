@@ -44,14 +44,13 @@ impl Globals {
         // themselves ([gen.decl]); an instance with its types.
         const mark = self.push_fn_env(i)
         self.body.invariant_of = self.fns[i].invariant_of
-        if self.inherits_contracts(src, i) {
-            self.unported("contracts inherited from a trait")
-        }
+        const clauses = self.contract_clauses(src, i)
         const plan = self.invariant_plan(src, i)
         const body = match f.body {
             Some(b) if self.body.unported is None => {
-                if !f.contracts.is_empty() || !plan.checks.is_empty() {
-                    Some(self.contract_body(src, f, b, ret, plan))
+                const cs = clauses.unwrap()
+                if !cs.is_empty() || !plan.checks.is_empty() {
+                    Some(self.contract_body(src, f, cs[..], b, ret, plan))
                 } else {
                     self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
                     self.body.unchecked_depth = if f.unchecked { 1 } else { 0 }

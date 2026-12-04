@@ -1,0 +1,26 @@
+// spec: contract.interface, contract.check
+// since: v0.09
+// stdout: 6\n
+// An impl may repeat the trait's clauses; a repeated clause is checked
+// once, with the trait's.
+trait Counter {
+    fn step(self, n: i64) -> i64
+        requires n > 0
+        ensures result > n
+}
+
+struct Doubler { base: i64 }
+
+impl Counter for Doubler {
+    fn step(self, n: i64) -> i64
+        requires n > 0
+        ensures result > n
+    {
+        self.base + n * 2
+    }
+}
+
+fn main() {
+    const d = Doubler { base: 2 }
+    println("{d.step(2)}")
+}
