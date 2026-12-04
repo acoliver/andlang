@@ -262,10 +262,7 @@ impl Globals {
         match self.resolve(t) {
             .Array(a) => Some(self.tables.arrays[a as usize].0),
             .Slice(s) => Some(self.tables.slices[s as usize]),
-            .Struct(_) => {
-                self.unported("`List` element types")
-                None
-            },
+            .Struct(_) => self.list_elem(self.resolve(t)),
             _ => None,
         }
     }

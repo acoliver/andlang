@@ -154,11 +154,8 @@ impl Globals {
         const x = cexpr(src, self.body.file, e)
         if self.is_place_expr(src, e) {
             const r = if mode is .Mut { self.local_place(src, e) } else { self.assign_place(src, e) }
-            const (p, t) = r?
-            if self.resolve(t) is .Ref(_) || self.resolve(t) is .Boxed(_) {
-                self.unported("iterating through a borrow or box")
-                return None
-            }
+            var (p, t0) = r?
+            const t = self.deref_place(mut p, t0)
             const et = self.iter_elem(t)?
             return Some(Source { src: IterSrc.Elems(p, mode is .Mut, Some(x.span)), elem: et, is_ref: true, held: None })
         }
@@ -177,6 +174,7 @@ impl Globals {
     fn iter_elem(mut self, t: Ty) -> Ty? {
         match self.resolve(t) {
             .Array(_) | .Slice(_) => self.elem_of(t),
+            .Struct(_) if self.list_elem(self.resolve(t)) is Some(e) => Some(e),
             _ => {
                 self.unported("`for` over this type")
                 None
