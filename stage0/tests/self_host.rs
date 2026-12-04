@@ -1,0 +1,97 @@
+//! v0.1 porting checks ([`docs/roadmap/v0.1-mvp.md`]): each phase of the
+//! self-hosted compiler in `compiler/`, built by stage0, must produce the
+//! same dump as stage0's phase on every UTF-8 source file in the repository.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+}
+
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|e| e == "and") {
+            out.push(p);
+        }
+    }
+}
+
+/// The source files (relative path and text as the driver reads it: UTF-8,
+/// without a byte order mark) of tests/, std/ and compiler/.
+fn files() -> Vec<(String, String)> {
+    let root = repo_root();
+    let mut paths = Vec::new();
+    for dir in ["tests", "stage0/std", "compiler"] {
+        sources(&root.join(dir), &mut paths);
+    }
+    let files: Vec<(String, String)> = paths
+        .iter()
+        .filter_map(|p| {
+            let rel = p.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+            let text = String::from_utf8(std::fs::read(p).unwrap()).ok()?;
+            let text = text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text);
+            Some((rel, text))
+        })
+        .collect();
+    assert!(files.len() > 1000, "only {} source files found", files.len());
+    files
+}
+
+/// The self-hosted compiler, built once by stage0 with `--release`.
+fn compiler() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| {
+        let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-stage1");
+        let status = Command::new(env!("CARGO_BIN_EXE_andlang"))
+            .args(["build", "--release", "compiler", "-o"])
+            .arg(&exe)
+            .current_dir(repo_root())
+            .status()
+            .unwrap();
+        assert!(status.success(), "building compiler/ failed");
+        exe
+    })
+}
+
+/// Runs `compiler/ PHASE FILE...` on every source and compares its output
+/// with `want`, stage0's dump of one file.
+fn compare(phase: &str, want: impl Fn(&str) -> String) {
+    let files = files();
+    let output = Command::new(compiler())
+        .arg(phase)
+        .args(files.iter().map(|(rel, _)| rel))
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(output.status.code().is_some_and(|c| c <= 1), "{}", String::from_utf8_lossy(&output.stderr));
+    let got = String::from_utf8(output.stdout).unwrap();
+    let mut expected = String::new();
+    for (rel, text) in &files {
+        expected.push_str(&format!("== {rel}\n"));
+        expected.push_str(&want(text));
+    }
+    if got != expected {
+        let (g, w): (Vec<&str>, Vec<&str>) = (got.lines().collect(), expected.lines().collect());
+        let at = g.iter().zip(&w).position(|(a, b)| a != b).unwrap_or(g.len().min(w.len()));
+        let file = w[..at.min(w.len())].iter().rev().find(|l| l.starts_with("== ")).unwrap_or(&"?");
+        panic!(
+            "`{phase}` differs in {file} at line {at}:\n  stage0:   {}\n  compiler: {}",
+            w.get(at).unwrap_or(&"<end>"),
+            g.get(at).unwrap_or(&"<end>")
+        );
+    }
+}
+
+#[test]
+fn lexer_matches_stage0() {
+    compare("lex", |text| {
+        let (tokens, diags) = stage0::lexer::lex(text);
+        stage0::lexer::dump(&tokens, &diags)
+    });
+}

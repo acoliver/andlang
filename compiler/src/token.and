@@ -1,0 +1,161 @@
+// Tokens ([lex.token]) and their text dump, the same as `andlang lex`.
+
+/// A keyword ([lex.keyword]). `as?` and `as!` are single tokens.
+pub copy enum Kw {
+    As, AsQ, AsBang, Asm, Break, Comptime, Const, Continue, Copy, Defer, Dyn, Else,
+    Enum, Extern, False, Fn, For, If, Impl, Import, In, Is, Loop, Match, Mut, Pkg,
+    Pub, Ref, Return, SelfValue, SelfType, Static, Struct, Take, Trait, True, Type,
+    Unsafe, Var, Where, While,
+}
+
+/// The keyword spelled `w`, if it is one (`as?` and `as!` are lexed apart).
+pub fn keyword(w: str) -> Kw? {
+    const k = match w {
+        "as" => Kw.As, "asm" => Kw.Asm, "break" => Kw.Break, "comptime" => Kw.Comptime,
+        "const" => Kw.Const, "continue" => Kw.Continue, "copy" => Kw.Copy, "defer" => Kw.Defer,
+        "dyn" => Kw.Dyn, "else" => Kw.Else, "enum" => Kw.Enum, "extern" => Kw.Extern,
+        "false" => Kw.False, "fn" => Kw.Fn, "for" => Kw.For, "if" => Kw.If, "impl" => Kw.Impl,
+        "import" => Kw.Import, "in" => Kw.In, "is" => Kw.Is, "loop" => Kw.Loop,
+        "match" => Kw.Match, "mut" => Kw.Mut, "pkg" => Kw.Pkg, "pub" => Kw.Pub, "ref" => Kw.Ref,
+        "return" => Kw.Return, "self" => Kw.SelfValue, "Self" => Kw.SelfType,
+        "static" => Kw.Static, "struct" => Kw.Struct, "take" => Kw.Take, "trait" => Kw.Trait,
+        "true" => Kw.True, "type" => Kw.Type, "unsafe" => Kw.Unsafe, "var" => Kw.Var,
+        "where" => Kw.Where, "while" => Kw.While,
+        _ => return None,
+    }
+    Some(k)
+}
+
+impl Kw {
+    pub fn text(self) -> str {
+        match self {
+            .As => "as", .AsQ => "as?", .AsBang => "as!", .Asm => "asm", .Break => "break",
+            .Comptime => "comptime", .Const => "const", .Continue => "continue", .Copy => "copy",
+            .Defer => "defer", .Dyn => "dyn", .Else => "else", .Enum => "enum", .Extern => "extern",
+            .False => "false", .Fn => "fn", .For => "for", .If => "if", .Impl => "impl",
+            .Import => "import", .In => "in", .Is => "is", .Loop => "loop", .Match => "match",
+            .Mut => "mut", .Pkg => "pkg", .Pub => "pub", .Ref => "ref", .Return => "return",
+            .SelfValue => "self", .SelfType => "Self", .Static => "static", .Struct => "struct",
+            .Take => "take", .Trait => "trait", .True => "true", .Type => "type",
+            .Unsafe => "unsafe", .Var => "var", .Where => "where", .While => "while",
+        }
+    }
+}
+
+pub copy enum StrKind { Plain, Multiline, Raw, Bytes, C }
+
+impl StrKind {
+    pub fn text(self) -> str {
+        match self {
+            .Plain => "plain", .Multiline => "multiline", .Raw => "raw", .Bytes => "bytes", .C => "c",
+        }
+    }
+}
+
+/// A piece of a string literal: text, or `{expr}` / `{expr:spec}` with the
+/// expression's source and byte range, which the parser lexes again.
+pub enum StrPart {
+    Text(String),
+    Interp(start: usize, end: usize, src: String, spec: String?),
+}
+
+pub enum TokenKind {
+    Ident(String),
+    Kw(Kw),
+    Int(digits: String, suffix: String?),
+    Float(text: String, suffix: String?),
+    Char(char),
+    Byte(u32),
+    Punct(String),
+    Underscore,
+    Eof,
+    Str(kind: StrKind, parts: List[StrPart]),
+}
+
+pub struct Token {
+    pub kind: TokenKind
+    pub start: usize
+    pub end: usize
+    /// A line break comes between the previous token and this one.
+    pub nl: bool
+}
+
+/// A diagnostic: its code (`E0106`) and byte range.
+pub struct Diag {
+    pub code: String
+    pub start: usize
+    pub end: usize
+}
+
+/// `s` quoted for a dump: `\`, `"` and control characters escaped.
+pub fn quoted(s: str) -> String {
+    var out = String.from("\"")
+    for c in s.chars() {
+        if c == '\\' {
+            out.push_str("\\\\")
+        } else if c == '"' {
+            out.push_str("\\\"")
+        } else if c < ' ' || c == '\u{7f}' {
+            const v = c as u32
+            out.push_str("\\u\{{v:x}\}")
+        } else {
+            out.push(c)
+        }
+    }
+    out.push('"')
+    out
+}
+
+fn number(mut out: String, kind: str, text: str, suffix: String?) {
+    out.push_str("{kind} {text}")
+    if suffix is Some(s) {
+        out.push_str(" {s}")
+    }
+}
+
+fn kind_text(mut out: String, k: TokenKind) {
+    match k {
+        .Ident(name) => out.push_str("ident {name}"),
+        .Kw(kw) => out.push_str("kw {kw.text()}"),
+        .Int(digits, suffix) => number(mut out, "int", digits.as_str(), suffix),
+        .Float(text, suffix) => number(mut out, "float", text.as_str(), suffix),
+        .Char(c) => {
+            const v = c as u32
+            out.push_str("char {v:x}")
+        },
+        .Byte(b) => out.push_str("byte {b}"),
+        .Punct(p) => out.push_str("punct {p}"),
+        .Underscore => out.push_str("underscore"),
+        .Eof => out.push_str("eof"),
+        .Str(kind, parts) => {
+            out.push_str("str {kind.text()}")
+            for p in parts {
+                match p {
+                    .Text(t) => out.push_str(" text {quoted(t.as_str())}"),
+                    .Interp(start, end, src, spec) => {
+                        out.push_str(" interp {start} {end} {quoted(src.as_str())}")
+                        if spec is Some(s) {
+                            out.push_str(" {quoted(s.as_str())}")
+                        }
+                    },
+                }
+            }
+        },
+    }
+}
+
+/// The token dump of `andlang lex`: `START END NL KIND [VALUE...]` per
+/// token, then `error CODE START END` per diagnostic.
+pub fn dump(tokens: [Token], diags: [Diag]) -> String {
+    var out = String.new()
+    for t in tokens {
+        const nl = if t.nl { 1 } else { 0 }
+        out.push_str("{t.start} {t.end} {nl} ")
+        kind_text(mut out, t.kind)
+        out.push('\n')
+    }
+    for d in diags {
+        out.push_str("error {d.code} {d.start} {d.end}\n")
+    }
+    out
+}

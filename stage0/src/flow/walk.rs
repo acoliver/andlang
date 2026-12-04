@@ -255,11 +255,17 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Unary(_, x) | ExprKind::Convert(_, x) => self.expr(x, s, false),
-            ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => {
-                self.expr(l, s, false);
-                let mut rs = s.clone();
-                self.expr(r, &mut rs, false);
-                *s = join(s, &rs);
+            // As in a condition, so that `is` bindings are assigned in the
+            // rest of an `&&` chain ([expr.is]); afterwards either path.
+            ExprKind::Binary(BinOp::And, l, r) => {
+                let (lt, lf) = self.cond_states(l, s);
+                let (rt, rf) = self.cond_states(r, &lt);
+                *s = join(&join(&rt, &rf), &lf);
+            }
+            ExprKind::Binary(BinOp::Or, l, r) => {
+                let (lt, lf) = self.cond_states(l, s);
+                let (rt, rf) = self.cond_states(r, &lf);
+                *s = join(&lt, &join(&rt, &rf));
             }
             ExprKind::Binary(_, l, r) => {
                 self.expr(l, s, false);

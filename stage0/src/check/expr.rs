@@ -60,6 +60,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             A::Unchecked(b) => self.unchecked_block(b, None, e.span),
             A::Call { callee, args } => self.call(callee, args, None, e.span),
             A::Unary { op, operand } => self.unary(*op, operand, e.span),
+            // `x is P && uses(p)` outside a condition: the bindings are in
+            // scope in the rest of the chain only ([expr.is]).
+            A::Binary { op: BinOp::And, lhs, .. } if is_chain(lhs) => {
+                self.scopes.push(Vec::new());
+                let c = self.cond(e);
+                self.pop_cond_scope();
+                c
+            }
             A::Binary { op, op_span, lhs, rhs } => self.binary_expr(*op, *op_span, lhs, rhs, loc),
             A::Cast { kind, expr, ty } => self.cast(*kind, expr, ty, e.span),
             A::If { cond, then, else_ } => self.if_expr(cond, then, else_.as_deref(), None, e.span),
@@ -610,5 +618,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             },
         };
         ir::Expr { kind, ty, loc }
+    }
+}
+
+/// Whether `e` is an `is` test, possibly in parentheses or in an `&&` chain.
+fn is_chain(e: &ast::Expr) -> bool {
+    match &e.kind {
+        A::Is { .. } => true,
+        A::Paren(inner) => is_chain(inner),
+        A::Binary { op: BinOp::And, lhs, rhs, .. } => is_chain(lhs) || is_chain(rhs),
+        _ => false,
     }
 }

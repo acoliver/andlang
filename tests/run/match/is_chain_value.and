@@ -1,0 +1,12 @@
+// spec: expr.is
+// since: v0.09
+// stdout: true false true\n
+// Outside a condition, `is` bindings are in scope in the rest of the `&&` chain.
+fn main() {
+    const a: i32? = Some(5)
+    const big = a is Some(n) && n > 3
+    var small = false
+    small = a is Some(n) && n < 3
+    const both = (a is Some(x)) && x == 5 && a is Some(y) && y + x == 10
+    println("{big} {small} {both}")
+}

@@ -1,0 +1,51 @@
+// The self-hosted Andlang compiler (v0.1, in progress). For now it has the
+// porting aids that compare each ported phase with stage0's:
+//
+//   andlang lex FILE...    the token dump of `andlang lex`
+//
+// With more than one file, each dump is preceded by `== FILE`.
+import std.env
+import std.fs
+import std.process
+import self.lexer.{lex}
+import self.token.{dump}
+
+const USAGE: str = "usage: andlang lex FILE..."
+
+/// The text of `path` as the driver lexes it: without a byte order mark
+/// ([lex.source]).
+fn source(text: str) -> str {
+    if text.starts_with("\u{feff}") { text[3..text.len()] } else { text }
+}
+
+fn lex_files(paths: [String]) -> i32 {
+    var status = 0
+    for path in paths {
+        if paths.len() > 1 {
+            println("== {path}")
+        }
+        match fs.read_to_string(path.as_str()) {
+            Ok(text) => {
+                const (tokens, diags) = lex(source(text.as_str()))
+                print(dump(tokens[..], diags[..]))
+                if !diags.is_empty() {
+                    status = 1
+                }
+            },
+            Err(e) => {
+                eprintln("error[E0003]: {path}: {e}")
+                status = 2
+            },
+        }
+    }
+    status
+}
+
+fn main() {
+    const args = env.args()
+    if args.len() < 3 || args[1].as_str() != "lex" {
+        eprintln(USAGE)
+        process.exit(2)
+    }
+    process.exit(lex_files(args[2..args.len()]))
+}
