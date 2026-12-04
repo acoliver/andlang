@@ -361,7 +361,7 @@ fn compare_rejection(path: &Path) -> Option<Outcome> {
 /// something not yet ported. `AT_LEAST` is raised as the port proceeds.
 #[test]
 fn diagnostics_match_stage0() {
-    const AT_LEAST: usize = 76;
+    const AT_LEAST: usize = 81;
     let _ = compiler();
     let programs = programs();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());

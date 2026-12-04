@@ -6,7 +6,7 @@
 import self.ast.{TypeExpr, Expr as AstExpr, ExprKind as A, Stmt as AstStmt, Block as AstBlock, Ident, Span, BinOp, UnOp, Pat as AstPat, ParamMode}
 import self.types.{Ty, IntTy, FloatTy, int_from_name}
 import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, Builtin, builtin_named, FmtPart, CallArg, Place, Proj, local_place}
-import self.globals.{Globals, Sources, Entry}
+import self.globals.{Globals, Sources, Entry, struct_decl}
 import self.body.{Class, LoopCtx}
 import self.const_expr.{cexpr}
 import self.const_ops.{parse_int, parse_float}
@@ -356,11 +356,57 @@ impl Globals {
             },
             Some(.Fn(i)) => self.fn_value(src, i, id.span),
             Some(.Struct(sid)) => self.struct_name_value(src, sid, span),
-            _ => {
-                self.unported("E0401 and E0305 for a name")
+            Some(other) => {
+                const what = match other {
+                    .Module(_) => "a module".to_string(),
+                    .Trait(_) => "a trait".to_string(),
+                    .Alias(_) => "a type alias".to_string(),
+                    .Enum(e) => {
+                        const name = self.enums[e as usize].name.clone()
+                        self.error("E0401", self.body.file, id.span, "`{name}` is an enum type, not a value")
+                        return self.error_expr(span)
+                    },
+                    _ => panic("handled above"),
+                }
+                self.error("E0401", self.body.file, id.span, "`{id.name}` is {what}, not a value")
+                self.error_expr(span)
+            },
+            None if builtin_named(id.name.as_str()) is Some(_) => {
+                const msg = "using the function `{id.name}` as a value is not yet supported by stage0"
+                self.error("E0200", self.body.file, id.span, msg)
+                self.error_expr(span)
+            },
+            None => {
+                self.unknown_name(src, id)
                 self.error_expr(span)
             },
         }
+    }
+
+    /// E0305 for a name that is not in scope; E0310 for an `is` binding
+    /// used outside its scope; E1105 and E1106 for names out of place in
+    /// contracts and invariants (stage0's `unknown_name`).
+    pub fn unknown_name(mut self, src: Sources, id: Ident) {
+        const file = self.body.file
+        for n in self.body.cond_names {
+            if n == id.name {
+                self.error("E0310", file, id.span, "`{id.name}` is bound by an `is` test and is not in scope here")
+                return
+            }
+        }
+        if self.body.contract is Some(ctx) && id.name.as_str() == "result" {
+            // With a `result`, only inside `old(...)`, where it is hidden.
+            const msg = if ctx.result is Some(_) { "`old` cannot refer to `result`: its value is taken before the function runs" } else { "`result` is only valid in an `ensures` clause" }
+            self.error("E1105", file, id.span, msg.to_string())
+            return
+        }
+        if self.body.invariant_of is Some(sid) {
+            ref d = struct_decl(src, self.structs[sid as usize].decl)
+            const msg = "an invariant of `{d.name.name}` can refer only to its fields, `self` and `pure` functions, not `{id.name}`"
+            self.error("E1106", file, id.span, msg)
+            return
+        }
+        self.error("E0305", file, id.span, "unknown name `{id.name}`")
     }
 
     /// Whether a jump to the loop at `loop_index` (None: out of the

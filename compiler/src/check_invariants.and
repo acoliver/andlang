@@ -3,8 +3,8 @@
 // hidden `pure` method of the struct whose body may name the struct's
 // fields directly. A `pub` or `pkg` method checks the invariants of
 // `self` on entry, of `mut self` on exit, and of its result when it
-// returns the struct. E1106 for another name in an invariant is not
-// ported.
+// returns the struct. Another name in an invariant is E1106
+// (`unknown_name`).
 
 import self.ast.{Ident, Span, UnOp, FnDecl, Stmt as AstStmt}
 import self.types.{Ty}
