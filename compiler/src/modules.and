@@ -4,9 +4,10 @@
 // bundled with the compiler are loaded so far; the resolver's errors
 // (E0303, E0305, E0306) and the importable kinds (E0200) are not ported.
 
-import self.ast.{Item as AstItem, Expr as AstExpr, Span, Visibility}
+import self.ast.{Item as AstItem, Expr as AstExpr, ImportDecl, Span, Visibility}
 import self.globals.{Globals, Sources, Entry, declared_name}
 import self.const_expr.{cexpr}
+import self.loader.{import_label}
 
 impl Globals {
     /// Binds every user module's imports, once all their declarations are
@@ -15,7 +16,7 @@ impl Globals {
         for v in 0..src.users {
             self.set_view(v as usize)
             for d in src.files[v as usize].imports {
-                const target = match self.module_view(src, d.path[d.path.len() - 1].name.as_str(), d.path.len()) {
+                const target = match module_view(src, d) {
                     Some(t) => t,
                     None => {
                         self.error("X0001", v, d.span, "this import".to_string())
@@ -40,21 +41,6 @@ impl Globals {
             }
         }
         self.set_view(0)
-    }
-
-    /// The view of the loaded module `std.name` (the loader names them by
-    /// their label).
-    fn module_view(self, src: Sources, name: str, segments: usize) -> usize? {
-        if segments != 2 {
-            return None
-        }
-        const label = "std:{name}"
-        for v in 0..src.labels.len() {
-            if src.labels[v].as_str() == label.as_str() {
-                return Some(v)
-            }
-        }
-        None
     }
 
     /// An imported name in the current view; E0303 for one already bound
@@ -115,6 +101,20 @@ impl Globals {
     fn view_is_std(self, src: Sources, v: usize) -> bool {
         v == self.std_view || src.labels[v].as_str().starts_with("std:")
     }
+}
+
+/// The view of the module an import names, if it was loaded.
+fn module_view(src: Sources, d: ImportDecl) -> usize? {
+    const label = match import_label(d, true) {
+        Ok(l) => l,
+        Err(_) => return None,
+    }
+    for v in 0..src.labels.len() {
+        if src.labels[v].as_str() == label.as_str() {
+            return Some(v)
+        }
+    }
+    None
 }
 
 /// Whether two user views belong to one package (the standard modules

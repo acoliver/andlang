@@ -116,7 +116,9 @@ fn parser_matches_stage0() {
 /// package, which are modules of a program, not programs).
 fn programs() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        // A package is one program; its modules are not.
         if dir.join("andlang.toml").is_file() {
+            out.push(dir.to_owned());
             return;
         }
         let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
@@ -137,6 +139,23 @@ fn programs() -> Vec<PathBuf> {
     out
 }
 
+/// Stage0's dump of a program (a file or a package directory) in `mode`,
+/// if it compiles that far.
+fn stage0_dump(path: &Path, mode: stage0::driver::CompileMode) -> Option<String> {
+    use stage0::driver::{self, Timings};
+    use stage0::package::{DependencyGraph, ModuleGraph};
+    let config = stage0::cfg::Config::host(true);
+    let mut timings = Timings::new(false);
+    if path.is_dir() {
+        let deps = DependencyGraph::load(path).ok()?;
+        let name = deps.get(deps.root())?.manifest.package.name.clone();
+        let graph = ModuleGraph::load_with_dependencies(&deps, "main", config).ok()?;
+        return driver::compile_package(&graph, &name, mode, &mut timings).output;
+    }
+    let file = driver::load(&path.to_string_lossy()).ok()?;
+    driver::compile_with_mode(&file, mode, config, &mut timings).output
+}
+
 /// What a self-hosted checker phase did with one program.
 enum Outcome {
     Same,
@@ -147,11 +166,7 @@ enum Outcome {
 /// Compares `compiler/ PHASE FILE` with stage0's dump at `depth`, for a
 /// program stage0 gets that far with.
 fn compare_checker(phase: &str, depth: stage0::ir::Depth, path: &Path) -> Option<Outcome> {
-    use stage0::driver::{self, CompileMode};
-    let file = driver::load(&path.to_string_lossy()).ok()?;
-    let mode = CompileMode::Ir(depth);
-    let config = stage0::cfg::Config::host(true);
-    let want = driver::compile_with_mode(&file, mode, config, &mut driver::Timings::new(false)).output?;
+    let want = stage0_dump(path, stage0::driver::CompileMode::Ir(depth))?;
     let rel = path.strip_prefix(repo_root()).unwrap();
     let out = Command::new(compiler()).arg(phase).arg(rel).current_dir(repo_root()).output().unwrap();
     if out.status.code() == Some(3) {
@@ -218,7 +233,7 @@ fn types_match_stage0() {
 
 /// The declarations (`andlang decls`: the type tables after impls and
 /// signatures, then every function as declared) are identical to stage0's.
-/// Not yet ported: imports other than of the bundled standard modules.
+/// Not yet ported: dependencies on other packages.
 #[test]
 fn decls_match_stage0() {
     compare_phase("decls", stage0::ir::Depth::Declarations, 1);
@@ -247,11 +262,7 @@ fn ir_functions(dump: &str) -> Vec<String> {
 /// before meeting a form not yet ported) with stage0's first functions.
 /// Returns how many are identical, or the first difference.
 fn compare_bodies(path: &Path) -> Option<Result<usize, String>> {
-    use stage0::driver::{self, CompileMode};
-    let file = driver::load(&path.to_string_lossy()).ok()?;
-    let mode = CompileMode::Ir(stage0::ir::Depth::Bodies);
-    let config = stage0::cfg::Config::host(true);
-    let want = driver::compile_with_mode(&file, mode, config, &mut driver::Timings::new(false)).output?;
+    let want = stage0_dump(path, stage0::driver::CompileMode::Ir(stage0::ir::Depth::Bodies))?;
     let rel = path.strip_prefix(repo_root()).unwrap();
     let out = Command::new(compiler()).arg("ir").arg(rel).current_dir(repo_root()).output().unwrap();
     if !matches!(out.status.code(), Some(0 | 3)) {
@@ -274,7 +285,7 @@ fn compare_bodies(path: &Path) -> Option<Result<usize, String>> {
 /// ported (the floor is raised with it).
 #[test]
 fn ir_functions_match_stage0() {
-    const AT_LEAST: usize = 444992;
+    const AT_LEAST: usize = 447095;
     let _ = compiler();
     let programs = programs();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
