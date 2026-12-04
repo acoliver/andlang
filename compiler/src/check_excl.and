@@ -112,26 +112,14 @@ impl Globals {
         true
     }
 
-    /// Stage0 compares projections structurally: an index is the same if
-    /// its expression is (indices at different places in the source
-    /// never are).
-    fn same_proj(mut self, a: Proj, b: Proj) -> bool {
+    /// Index projections are all the same: indices are not tracked
+    /// ([own.excl]), so two element places may overlap (stage0's
+    /// `PartialEq for Proj`).
+    fn same_proj(self, a: Proj, b: Proj) -> bool {
         match a {
             .Field(x) => b is .Field(y) && x == y,
             .Deref => b is .Deref,
-            .Index(x, s) => {
-                const (y, t) = match b {
-                    .Index(y, t) => (y, t),
-                    _ => return false,
-                }
-                if s.start != t.start || s.end != t.end {
-                    return false
-                }
-                if x != y {
-                    self.unported("comparing two index expressions at one place")
-                }
-                true
-            },
+            .Index(_, _) => b is .Index(_, _),
         }
     }
 
