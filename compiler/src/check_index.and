@@ -51,7 +51,8 @@ impl Globals {
             self.unported("generic functions as values")
             return self.error_expr(span)
         }
-        const b = self.expr(src, base)
+        const b0v = self.expr(src, base)
+        const b = self.auto_deref(b0v)
         if self.resolve(self.ty_of(b)) is .Struct(_) {
             self.unported("indexing a library type")
             return self.error_expr(span)
@@ -130,13 +131,15 @@ impl Globals {
                 Some((local_place(l), self.body.locals[l as usize].ty))
             },
             .TupleField(base, index, _) => {
-                var (p, t) = self.assign_place(src, base)?
+                var (p, t0) = self.assign_place(src, base)?
+                const t = self.deref_place(mut p, t0)
                 const ft = self.elem_field_ty(src, t, index)?
                 p.path.push(Proj.Field(index))
                 Some((p, ft))
             },
             .Field(base, name) => {
-                var (p, t) = self.assign_place(src, base)?
+                var (p, t0) = self.assign_place(src, base)?
+                const t = self.deref_place(mut p, t0)
                 const sid = match self.resolve(t) {
                     .Struct(s) => s,
                     _ => {
@@ -155,7 +158,8 @@ impl Globals {
                 Some((p, self.structs[sid as usize].fields[i].ty))
             },
             .Index(base, index) => {
-                var (p, t) = self.assign_place(src, base)?
+                var (p, t0) = self.assign_place(src, base)?
+                const t = self.deref_place(mut p, t0)
                 if !(self.resolve(t) is .Array(_)) {
                     self.unported("assigning to an element of this type")
                     return None

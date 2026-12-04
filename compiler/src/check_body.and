@@ -141,30 +141,21 @@ impl Globals {
             .Local(l) => l,
             .Static(_) => return None,
         }
-        if !kind_mutable(self.body.locals[l as usize].kind) {
-            self.unported("E0503 for assigning to an immutable binding")
-            return None
-        }
         if p.path.is_empty() && self.resolve(t) is .Ref(_) {
             self.unported("assigning through a `mut ref`")
             return None
         }
+        // Behind a borrow, the borrow decides (stage0's `path_mutability`).
+        var through = false
+        for pr in p.path {
+            through = through || pr is .Deref
+        }
+        const ok = if through { self.place_is_mutable(p) } else { kind_mutable(self.body.locals[l as usize].kind) }
+        if !ok {
+            self.unported("E0503 for an immutable place")
+            return None
+        }
         Some((p, t))
-    }
-
-    /// `e` where type `t` is wanted (stage0's `coerce_expr` without the
-    /// pointer, borrow and `String` conversions, which are not ported).
-    pub fn coerce_expr(mut self, src: Sources, e: Id[Expr], t: Ty, span: Span) -> Id[Expr] {
-        const (at, et) = (self.resolve(self.ty_of(e)), self.resolve(t))
-        if at is .String && et is .Str {
-            return self.as_str(e)
-        }
-        if at is .Ref(_) || et is .Ref(_) || at is .Ptr(_) || et is .Ptr(_) || at is .Fn(_) || et is .Fn(_) {
-            self.unported("borrow, pointer and `String` conversions")
-            return e
-        }
-        const _ = self.coerce(src, self.ty_of(e), t, span)
-        e
     }
 
     /// A `str` view of a `String` value.
@@ -186,12 +177,13 @@ impl Globals {
     }
 
     pub fn expr_hint(mut self, src: Sources, x: Id[AstExpr], hint: Ty?) -> Id[Expr] {
-        const h = match hint {
-            Some(t) => t,
-            None => return self.expr(src, x),
-        }
-        if self.resolve(h) is .Ref(_) {
-            self.unported("expressions where a borrow is expected")
+        const v = self.expr_hint_inner(src, x, hint)
+        self.borrow_hint(v, hint)
+    }
+
+    fn expr_hint_inner(mut self, src: Sources, x: Id[AstExpr], hint: Ty?) -> Id[Expr] {
+        if hint is None {
+            return self.expr(src, x)
         }
         const e = cexpr(src, self.body.file, x)
         match e.kind {

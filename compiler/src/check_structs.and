@@ -164,7 +164,8 @@ impl Globals {
             self.unported("paths as values")
             return self.error_expr(span)
         }
-        const b = self.expr(src, base)
+        const b0v = self.expr(src, base)
+        const b = self.auto_deref(b0v)
         const sid = match self.resolve(self.ty_of(b)) {
             .Struct(s) => s,
             _ => {

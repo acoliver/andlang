@@ -4,7 +4,7 @@
 
 import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
 import self.types.{Ty, IntTy}
-import self.ir.{Expr, ExprKind, CallArg, LocalKind, Place, local_place}
+import self.ir.{Expr, ExprKind, CallArg, LocalKind, Place, Proj, local_place}
 import self.globals.{Globals, Sources}
 import self.const_expr.{cexpr}
 
@@ -55,9 +55,14 @@ impl Globals {
             return self.value_method_call(src, base, name, args, span)
         }
         const b = cexpr(src, self.body.file, base)
-        const (p, t) = match self.assign_place(src, base) {
+        var (p, t) = match self.assign_place(src, base) {
             Some(r) => r,
             None => return self.error_expr(span),
+        }
+        // Methods of a borrowed value act on what it borrows.
+        while self.resolve(t) is .Ref(r) {
+            p.path.push(Proj.Deref)
+            t = self.tables.refs[r as usize].0
         }
         const rt = self.resolve(t)
         const m = name.name.as_str()
@@ -214,8 +219,11 @@ impl Globals {
                     e = self.add_expr(ExprKind.Index(e, idx), t, span)
                 },
                 .Deref => {
-                    self.unported("reading through a borrow")
-                    return None
+                    t = match self.resolve(t) {
+                        .Ptr(r) => self.tables.refs[r as usize].0,
+                        _ => if self.pointee_of(t) is Some(x) { x } else { Ty.Error },
+                    }
+                    e = self.add_expr(ExprKind.Deref(e), t, span)
                 },
             }
         }
@@ -229,7 +237,7 @@ impl Globals {
         match x.kind {
             .Local(k) => k == l,
             .Int(_) | .Float(_) | .FloatLit(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit | .Static(_) => false,
-            .Unary(_, y) | .Field(y, _) | .Repeat(y, _) => self.mentions_local(y, l),
+            .Unary(_, y) | .Field(y, _) | .Repeat(y, _) | .Deref(y) => self.mentions_local(y, l),
             .Slice(b, lo, hi, _) => {
                 const in_lo = if lo is Some(y) { self.mentions_local(y, l) } else { false }
                 const in_hi = if hi is Some(y) { self.mentions_local(y, l) } else { false }

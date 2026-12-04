@@ -4,7 +4,7 @@
 
 import self.ast.{Span, Block as AstBlock}
 import self.types.{Ty, FloatTy}
-import self.ir.{IterSrc, Expr, ExprKind, Block, Stmt, CallArg, FmtPart, LocalKind, Local}
+import self.ir.{IterSrc, Place, Expr, ExprKind, Block, Stmt, CallArg, FmtPart, LocalKind, Local}
 import self.globals.{Globals, Sources, fn_decl}
 import self.body.{new_body}
 import self.value.{round_f32}
@@ -198,7 +198,8 @@ fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) 
         },
         .Return(Some(v)) | .Break(_, Some(v)) => kids.push(v),
         .Loop(_, _) | .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) | .While(_, _, _) => loop_children(k, mut kids, mut blocks),
-        .Unary(_, x) | .Field(x, _) | .Repeat(x, _) => kids.push(x),
+        .Unary(_, x) | .Field(x, _) | .Repeat(x, _) | .Deref(x) => kids.push(x),
+        .AddrOf(p, _) => place_kids(p, mut kids),
         .Slice(b, lo, hi, _) => {
             kids.push(b)
             push_some(lo, mut kids)
@@ -271,5 +272,13 @@ fn loop_children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Bloc
             blocks.push(b)
         },
         _ => {},
+    }
+}
+
+fn place_kids(p: Place, mut kids: List[Id[Expr]]) {
+    for pr in p.path {
+        if pr is .Index(i, _) {
+            kids.push(i)
+        }
     }
 }

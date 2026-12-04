@@ -72,7 +72,8 @@ impl Globals {
     }
 
     pub fn tuple_field_expr(mut self, src: Sources, base: Id[AstExpr], index: u32, span: Span) -> Id[Expr] {
-        const b = self.expr(src, base)
+        const b0v = self.expr(src, base)
+        const b = self.auto_deref(b0v)
         match self.elem_field_ty(src, self.ty_of(b), index) {
             Some(t) => self.add_expr(ExprKind.Field(b, index), t, span),
             None => self.error_expr(span),

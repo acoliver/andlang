@@ -1,0 +1,207 @@
+// Borrows where they are expected and reads through borrows
+// (stage0/src/check/expr.rs `borrow_hint`; data.rs `coerce_expr`,
+// `borrow_for`, `deref_value`; stmt.rs `place_is_mutable`; ir/walk.rs
+// `place_of`). Raw-pointer conversions are not ported yet.
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Place, Proj, Root, LocalKind}
+import self.globals.{Globals, Sources}
+
+impl Globals {
+    /// The place an expression reads, if it is one.
+    pub fn place_of(self, e: Id[Expr]) -> Place? {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Local(id) => Some(Place { root: .Local(id), path: List.new() }),
+            .Static(s) => Some(Place { root: .Static(s), path: List.new() }),
+            .Field(b, i) => {
+                var p = self.place_of(b)?
+                p.path.push(Proj.Field(i))
+                Some(p)
+            },
+            .Index(b, idx) => {
+                var p = self.place_of(b)?
+                p.path.push(Proj.Index(idx, x.span))
+                Some(p)
+            },
+            .Deref(b) => {
+                var p = self.place_of(b)?
+                p.path.push(Proj.Deref)
+                Some(p)
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether `p` may be borrowed as `mut ref` (no diagnostics).
+    pub fn place_is_mutable(self, p: Place) -> bool {
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(_) => return false,
+        }
+        var t = self.body.locals[l as usize].ty
+        for pr in p.path {
+            const rt = self.resolve(t)
+            match pr {
+                .Deref => match rt {
+                    .Ref(r) | .Ptr(r) => return self.tables.refs[r as usize].1,
+                    .Boxed(b) => { t = self.tables.boxes[b as usize] },
+                    _ => { t = Ty.Error },
+                },
+                .Index(_, _) => {
+                    if rt is .Slice(_) {
+                        return self.body.locals[l as usize].kind is .Param(.Mut)
+                    }
+                    t = if self.elem_of_quiet(rt) is Some(e) { e } else { Ty.Error }
+                },
+                .Field(i) => match rt {
+                    .Struct(s) => { t = self.structs[s as usize].fields[i as usize].ty },
+                    .Tuple(id) => { t = self.tables.tuples[id as usize][i as usize] },
+                    _ => { t = Ty.Error },
+                },
+            }
+        }
+        match self.body.locals[l as usize].kind {
+            .Var | .Param(.Mut) | .Ref(true) => true,
+            _ => false,
+        }
+    }
+
+    fn elem_of_quiet(self, t: Ty) -> Ty? {
+        match t {
+            .Array(a) => Some(self.tables.arrays[a as usize].0),
+            .Slice(s) => Some(self.tables.slices[s as usize]),
+            _ => None,
+        }
+    }
+
+    /// A place where a borrow of its type is expected is borrowed
+    /// (stage0's `borrow_hint`).
+    pub fn borrow_hint(mut self, v: Id[Expr], hint: Ty?) -> Id[Expr] {
+        const h = match hint {
+            Some(t) => t,
+            None => return v,
+        }
+        const r = match self.resolve(h) {
+            .Ref(r) => r,
+            _ => return v,
+        }
+        const vt = self.resolve(self.ty_of(v))
+        if vt is .Ref(_) || vt is .Never || vt is .Error {
+            return v
+        }
+        const (inner, mutable) = self.tables.refs[r as usize]
+        var place = self.place_of(v)
+        match take place {
+            Some(p) if self.unify(self.ty_of(v), inner) => {
+                if mutable && !self.place_is_mutable(p) {
+                    self.unported("E0604 and E0612 for a `mut ref`")
+                    return v
+                }
+                const span = self.body.exprs.get(v).span
+                self.add_expr(ExprKind.AddrOf(p, mutable), h, span)
+            },
+            _ => {
+                ref x = self.body.exprs.get(v)
+                if x.kind is .Deref(_) {
+                    self.unported("borrows through raw pointers")
+                }
+                v
+            },
+        }
+    }
+
+    /// `e` where `expected` is wanted, with the conversions between
+    /// borrows and values (stage0's `coerce_expr`).
+    pub fn coerce_expr(mut self, src: Sources, e: Id[Expr], t: Ty, span: Span) -> Id[Expr] {
+        const (at, et) = (self.resolve(self.ty_of(e)), self.resolve(t))
+        if at is .String && et is .Str {
+            return self.as_str(e)
+        }
+        if at is .Ptr(_) && et is .Ptr(_) {
+            self.unported("pointer conversions")
+            return e
+        }
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Deref(_) && et is .Ref(_) {
+            self.unported("borrows through raw pointers")
+            return e
+        }
+        if et is .Ref(r) && !(at is .Ref(_) || at is .Never || at is .Error) {
+            const (inner, mutable) = self.tables.refs[r as usize]
+            if self.unify(at, inner) {
+                return self.borrow_for(e, t, mutable)
+            }
+        }
+        if at is .Ref(r) && !(et is .Ref(_) || et is .Infer(_)) {
+            const inner = self.tables.refs[r as usize].0
+            if self.unify(inner, t) {
+                return self.deref_value(e)
+            }
+        }
+        const _ = self.coerce(src, self.ty_of(e), t, span)
+        e
+    }
+
+    /// `e`, of the borrowed type, where a borrow is wanted: a place is
+    /// borrowed (a temporary is E0614, not ported).
+    fn borrow_for(mut self, e: Id[Expr], expected: Ty, mutable: bool) -> Id[Expr] {
+        var place = self.place_of(e)
+        match take place {
+            Some(p) => {
+                if mutable && !self.place_is_mutable(p) {
+                    self.unported("E0604 for a `mut ref`")
+                    return e
+                }
+                const span = self.body.exprs.get(e).span
+                self.add_expr(ExprKind.AddrOf(p, mutable), expected, span)
+            },
+            None => {
+                self.unported("E0614 for a borrow of a temporary")
+                e
+            },
+        }
+    }
+
+    /// What a box or borrow of type `t` holds.
+    pub fn pointee_of(self, t: Ty) -> Ty? {
+        match self.resolve(t) {
+            .Boxed(b) => Some(self.tables.boxes[b as usize]),
+            .Ref(r) => Some(self.tables.refs[r as usize].0),
+            _ => None,
+        }
+    }
+
+    /// Field, element and method access go through boxes and borrows.
+    pub fn auto_deref(mut self, e: Id[Expr]) -> Id[Expr] {
+        var v = e
+        while self.pointee_of(self.ty_of(v)) is Some(inner) {
+            const span = self.body.exprs.get(v).span
+            v = self.add_expr(ExprKind.Deref(v), inner, span)
+        }
+        v
+    }
+
+    /// Adds `Deref` projections while the place holds a box or borrow.
+    pub fn deref_place(self, mut p: Place, t: Ty) -> Ty {
+        var cur = t
+        while self.pointee_of(cur) is Some(inner) {
+            p.path.push(Proj.Deref)
+            cur = inner
+        }
+        cur
+    }
+
+    /// The value a borrow refers to.
+    pub fn deref_value(mut self, e: Id[Expr]) -> Id[Expr] {
+        match self.resolve(self.ty_of(e)) {
+            .Ref(r) => {
+                const inner = self.tables.refs[r as usize].0
+                const span = self.body.exprs.get(e).span
+                self.add_expr(ExprKind.Deref(e), inner, span)
+            },
+            _ => e,
+        }
+    }
+}

@@ -184,6 +184,8 @@ pub enum ExprKind {
     /// `base[lo..hi]`, `..=` if inclusive.
     Slice(Id[Expr], Id[Expr]?, Id[Expr]?, bool),
     Field(Id[Expr], u32),
+    Deref(Id[Expr]),
+    AddrOf(Place, bool),
     Index(Id[Expr], Id[Expr]),
     Struct(u32, List[(u32, Id[Expr])]),
     Variant(u32, u32, List[(u32, Id[Expr])]),
