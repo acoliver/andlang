@@ -48,6 +48,9 @@ impl Globals {
         if m == "mem" && (f == "replace" || f == "swap" || f == "forget") {
             return Some(self.mem_call(src, f, args, span))
         }
+        if m == "ptr" && (f == "addr_of" || f == "addr_of_mut") {
+            return Some(self.addr_of_call(src, f == "addr_of_mut", args, span))
+        }
         if self.ptr_path_call(src, m, f, args, span) is Some(e) {
             return Some(e)
         }

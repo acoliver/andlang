@@ -280,3 +280,37 @@ impl Globals {
         if f == "realloc" { Some(self.tables.pointer(a, true)) } else { Some(Ty.Unit) }
     }
 }
+
+impl Globals {
+    /// `std.ptr.addr_of(place)` and `addr_of_mut(mut place)`: a raw
+    /// pointer to a place (stage0's `std_unsafe_path` with `PtrAddrOf`).
+    /// E0402, E0503 and E0504 are not ported.
+    pub fn addr_of_call(mut self, src: Sources, mutable: bool, args: [Arg], span: Span) -> Id[Expr] {
+        if args.len() != 1 {
+            self.unported("E0402 for `std.ptr.addr_of`")
+            return self.error_expr(span)
+        }
+        if (args[0].mode is .Mut) != mutable {
+            self.unported("E0504 for `std.ptr.addr_of`")
+            return self.error_expr(span)
+        }
+        const aspan = cexpr(src, self.body.file, args[0].value).span
+        var r: (Place, Ty)? = None
+        if mutable {
+            r = self.local_place(src, args[0].value)
+        } else if self.is_place_expr(src, args[0].value) {
+            r = self.assign_place(src, args[0].value)
+        } else {
+            self.unported("E0503 for `std.ptr.addr_of` of a value")
+        }
+        const (p, t) = match take r {
+            Some(x) => x,
+            None => return self.error_expr(span),
+        }
+        var out = List[CallArg].new()
+        out.push(CallArg.Mut(p, aspan))
+        const ft = self.final_ty(src, t)
+        const ret = self.tables.pointer(ft, mutable)
+        self.add_expr(ExprKind.Intrinsic("PtrAddrOf", out), ret, span)
+    }
+}
