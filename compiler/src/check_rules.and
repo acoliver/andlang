@@ -1,0 +1,188 @@
+// Rules on declared types, checked once their fields are resolved
+// (stage0/src/check/program.rs `struct_rules`, `enum_rules`,
+// `check_scoped_fields`, `copy_variant_fields`, `scoped_variant_fields`;
+// unsafe_.rs `check_repr_c`): `copy` types hold only copy fields (E0501),
+// no type contains itself (E0411), only scoped types borrow (E0611), and a
+// `@repr(C)` struct is a C struct (E0910).
+
+import self.types.{Ty}
+import self.globals.{Globals, Sources, struct_decl, enum_decl}
+
+impl Globals {
+    /// Every rule, in stage0's order.
+    pub fn type_rules(mut self, src: Sources) {
+        for s in 0..self.structs.len() {
+            self.struct_rules(src, s)
+        }
+        for e in 0..self.enums.len() {
+            self.enum_rules(src, e)
+        }
+        self.check_scoped_fields(src)
+        self.check_repr_c(src)
+    }
+
+    fn struct_rules(mut self, src: Sources, sid: usize) {
+        const d = self.structs[sid].decl
+        ref decl = struct_decl(src, d)
+        const name = decl.name.name.clone()
+        if decl.is_copy {
+            for i in 0..self.structs[sid].fields.len() {
+                const t = self.structs[sid].fields[i].ty
+                if !self.is_copy_with(src, t, true) {
+                    const msg = "`{name}` is a `copy struct`, but its field `{self.structs[sid].fields[i].name}` has the non-copy type `{self.ty_name(src, t)}`"
+                    self.error("E0501", d.file, self.structs[sid].fields[i].span, msg)
+                }
+            }
+        }
+        const me = Ty.Struct(sid as! u32)
+        var seen = List[Ty].new()
+        if self.contains(me, me, mut seen) {
+            const msg = "the struct `{name}` contains itself, so it would have infinite size"
+            self.error("E0411", d.file, decl.name.span, msg)
+            // Break the cycle so later passes terminate.
+            for i in 0..self.structs[sid].fields.len() {
+                self.structs[sid].fields[i].ty = Ty.Error
+            }
+        }
+    }
+
+    fn enum_rules(mut self, src: Sources, eid: usize) {
+        const d = match self.enums[eid].decl {
+            Some(d) => d,
+            None => return,
+        }
+        ref decl = enum_decl(src, d)
+        const name = decl.name.name.clone()
+        if decl.is_copy {
+            for v in 0..self.enums[eid].variants.len() {
+                for f in 0..self.enums[eid].variants[v].fields.len() {
+                    const t = self.enums[eid].variants[v].fields[f].ty
+                    if !self.is_copy_with(src, t, true) {
+                        const msg = "`{name}` is a `copy enum`, but its variant `{self.enums[eid].variants[v].name}` has a field of the non-copy type `{self.ty_name(src, t)}`"
+                        self.error("E0501", d.file, self.enums[eid].variants[v].fields[f].span, msg)
+                    }
+                }
+            }
+        }
+        const me = Ty.Enum(eid as! u32)
+        var seen = List[Ty].new()
+        if self.contains(me, me, mut seen) {
+            const msg = "the enum `{name}` contains itself, so it would have infinite size"
+            self.error("E0411", d.file, decl.name.span, msg)
+            for v in 0..self.enums[eid].variants.len() {
+                for f in 0..self.enums[eid].variants[v].fields.len() {
+                    self.enums[eid].variants[v].fields[f].ty = Ty.Error
+                }
+            }
+        }
+    }
+
+    /// Whether `t` holds `target` inline (a box or a slice is a pointer).
+    fn contains(self, t: Ty, target: Ty, mut seen: List[Ty]) -> bool {
+        var children = List[Ty].new()
+        match t {
+            .Struct(s) => {
+                for f in self.structs[s as usize].fields {
+                    children.push(f.ty)
+                }
+            },
+            .Enum(e) => {
+                for v in self.enums[e as usize].variants {
+                    for f in v.fields {
+                        children.push(f.ty)
+                    }
+                }
+            },
+            .Tuple(id) => {
+                for x in self.tables.tuples[id as usize] {
+                    children.push(x)
+                }
+            },
+            .Array(a) => children.push(self.tables.arrays[a as usize].0),
+            _ => return false,
+        }
+        if seen.contains(t) {
+            return false
+        }
+        seen.push(t)
+        for c in children {
+            if c == target || self.contains(c, target, mut seen) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Borrows only in scoped types ([own.ref.where], [own.scoped]).
+    fn check_scoped_fields(mut self, src: Sources) {
+        for sid in 0..self.structs.len() {
+            const d = self.structs[sid].decl
+            ref decl = struct_decl(src, d)
+            if decl.scoped {
+                continue
+            }
+            const name = decl.name.name.clone()
+            for i in 0..self.structs[sid].fields.len() {
+                const t = self.structs[sid].fields[i].ty
+                if self.structs[sid].fields[i].static_ref || !self.is_scoped_in(src, t) {
+                    continue
+                }
+                const msg = "the field `{self.structs[sid].fields[i].name}` of the struct `{name}` has type `{self.ty_name(src, t)}`, which borrows"
+                self.error("E0611", d.file, self.structs[sid].fields[i].span, msg)
+            }
+        }
+        for eid in 0..self.enums.len() {
+            const d = match self.enums[eid].decl {
+                Some(d) => d,
+                None => continue,
+            }
+            if !enum_decl(src, d).scoped {
+                for v in 0..self.enums[eid].variants.len() {
+                    self.scoped_variant_fields(src, eid, v)
+                }
+            }
+        }
+    }
+
+    fn scoped_variant_fields(mut self, src: Sources, eid: usize, v: usize) {
+        const d = self.enums[eid].decl.unwrap()
+        ref decl = enum_decl(src, d)
+        const vname = "{decl.name.name}.{self.enums[eid].variants[v].name}"
+        for f in 0..self.enums[eid].variants[v].fields.len() {
+            const t = self.enums[eid].variants[v].fields[f].ty
+            if self.enums[eid].variants[v].fields[f].static_ref || !self.is_scoped_in(src, t) {
+                continue
+            }
+            const fname = if self.enums[eid].variants[v].fields[f].name is Some(n) { n.clone() } else { "{f}" }
+            const msg = "the field `{fname}` of the enum variant `{vname}` has type `{self.ty_name(src, t)}`, which borrows"
+            self.error("E0611", d.file, self.enums[eid].variants[v].fields[f].span, msg)
+        }
+    }
+
+    /// A `@repr(C)` struct is a C struct: not generic, at least one field
+    /// (C has no empty structs), and only FFI-safe fields (E0910).
+    fn check_repr_c(mut self, src: Sources) {
+        for sid in 0..self.structs.len() {
+            const d = self.structs[sid].decl
+            ref decl = struct_decl(src, d)
+            // Instances of a generic one repeat its error, as in stage0.
+            if !decl.repr_c {
+                continue
+            }
+            if !decl.generics.is_empty() {
+                self.error("E0910", d.file, decl.name.span, "a `@repr(C)` struct cannot be generic".to_string())
+                continue
+            }
+            if self.structs[sid].fields.is_empty() {
+                self.error("E0910", d.file, decl.name.span, "a `@repr(C)` struct needs at least one field: C has no empty structs".to_string())
+            }
+            for i in 0..self.structs[sid].fields.len() {
+                const t = self.structs[sid].fields[i].ty
+                if !self.ffi_safe(src, t) {
+                    const msg = "`{self.ty_name(src, t)}` is not FFI-safe, so it cannot be a field of a `@repr(C)` struct"
+                    self.error("E0910", d.file, self.structs[sid].fields[i].span, msg)
+                }
+            }
+        }
+    }
+}

@@ -65,6 +65,8 @@ import self.loader
 import self.packages
 import self.diag
 import self.check_purity
+import self.check_mutability
+import self.check_rules
 import self.check_borrow
 import self.check_unsafe
 import self.check_is

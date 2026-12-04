@@ -1,18 +1,32 @@
 // Exclusivity of `mut` arguments within a call (stage0/src/check/args.rs
 // `mut_args_exclusive`, `borrow_overlaps`; ir/walk.rs `Place.overlaps`,
-// `mentions`). E0601 itself is not ported: a conflict is recorded as
-// unported.
+// `mentions`).
 
 import self.types.{Ty}
+import self.ast.{Span}
 import self.ir.{Expr, ExprKind, CallArg, Place, Proj, Root, Stmt, Block, IterSrc, copy_place}
 import self.globals.{Globals, Sources}
 import self.finish_body.{children}
+import self.decls_dump.{static_name}
 
 impl Globals {
     /// Whether no `mut` argument overlaps what another argument uses. With
     /// `two_phase` (a `mut self` receiver), the receiver's borrow starts
     /// after the arguments, so only borrows they keep conflict with it.
     pub fn mut_args_exclusive(mut self, src: Sources, out: [CallArg], two_phase: bool) -> bool {
+        match self.mut_arg_conflict(src, out, two_phase) {
+            Some((place, span)) => {
+                const n = self.place_name(src, place)
+                const file = self.body.file
+                self.error("E0601", file, span, "`{n}` is passed as `mut` and also used by another argument of the same call")
+                false
+            },
+            None => true,
+        }
+    }
+
+    /// The first `mut` argument another argument uses, and its span.
+    pub fn mut_arg_conflict(mut self, src: Sources, out: [CallArg], two_phase: bool) -> (Place, Span)? {
         for i in 0..out.len() {
             const (place, ok) = match out[i] {
                 .Mut(p, _) | .MutView(_, p, _) => (copy_place(p), true),
@@ -20,6 +34,10 @@ impl Globals {
             }
             if !ok {
                 continue
+            }
+            const span = match out[i] {
+                .Mut(_, s) | .MutView(_, _, s) => s,
+                _ => continue,
             }
             for j in 0..out.len() {
                 if j == i {
@@ -31,12 +49,50 @@ impl Globals {
                     .Borrow(v) | .Take(v) => self.mentions(v, place),
                 }
                 if conflict {
-                    self.unported("E0601 for a `mut` argument used by another argument")
-                    return false
+                    return Some((place, span))
                 }
             }
         }
-        true
+        None
+    }
+
+    /// How a place is written in messages: `x.f`, `xs[_]`, `*p`, `(*p).f`
+    /// (stage0's `place_name`).
+    pub fn place_name(self, src: Sources, p: Place) -> String {
+        var (s, t) = match p.root {
+            .Local(id) => (self.body.locals[id as usize].name.clone(), self.body.locals[id as usize].ty),
+            .Static(i) => (static_name(src, self.statics[i as usize]), Ty.Error),
+        }
+        for pr in p.path {
+            match pr {
+                .Index(_, _) => {
+                    s = "{s}[_]"
+                    t = Ty.Error
+                },
+                .Deref => {
+                    if self.ptr_parts(t) is Some((inner, _)) {
+                        s = "(*{s})"
+                        t = inner
+                    } else {
+                        t = if self.pointee_of(t) is Some(x) { x } else { Ty.Error }
+                    }
+                },
+                .Field(i) => {
+                    match self.resolve(t) {
+                        .Struct(sid) => {
+                            s = "{s}.{self.structs[sid as usize].fields[i as usize].name}"
+                            t = self.structs[sid as usize].fields[i as usize].ty
+                        },
+                        .Tuple(id) => {
+                            s = "{s}.{i}"
+                            t = self.tables.tuples[id as usize][i as usize]
+                        },
+                        _ => { s = "{s}.{i}" },
+                    }
+                },
+            }
+        }
+        strip_lone_deref(s)
     }
 
     /// Whether two places may name overlapping memory.
@@ -310,4 +366,21 @@ fn same_root(a: Root, b: Root) -> bool {
         .Local(x) => b is .Local(y) && x == y,
         .Static(x) => b is .Static(y) && x == y,
     }
+}
+
+/// `*p` rather than `(*p)` when nothing follows the dereference.
+fn strip_lone_deref(take s: String) -> String {
+    if !s.as_str().starts_with("(*") || !s.as_str().ends_with(")") {
+        return s
+    }
+    // The first parenthesis after the opening one must be the last.
+    var k: usize = 1
+    while k < s.len() {
+        const b = s.as_str().byte_at(k)
+        if b == 40 || b == 41 {
+            break
+        }
+        k += 1
+    }
+    if k + 1 == s.len() { s.as_str()[1..s.len() - 1].to_string() } else { s }
 }

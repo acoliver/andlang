@@ -28,6 +28,7 @@ fn check_types(src: Sources) -> Globals {
     g.resolve_item_bounds(src)
     g.resolve_types(src)
     g.check_aliases(src)
+    g.type_rules(src)
     g
 }
 

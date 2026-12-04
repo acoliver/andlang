@@ -71,13 +71,14 @@ impl Globals {
                         continue
                     }
                     const (ty, static_ref) = self.field_type(src, d.file, f.ty, self_ty)
-                    fields.push(FieldInfo { name: f.name.name.clone(), ty, static_ref })
+                    fields.push(FieldInfo { name: f.name.name.clone(), ty, static_ref, span: f.name.span })
                 }
             },
             .Tuple(ts) => {
                 for (i, t) in ts.enumerate() {
                     const (ty, static_ref) = self.field_type(src, d.file, t, self_ty)
-                    fields.push(FieldInfo { name: "{i}", ty, static_ref })
+                    const span = src.files[d.file as usize].types.get(t).span()
+                    fields.push(FieldInfo { name: "{i}", ty, static_ref, span })
                 }
             },
             .Unit => {},
@@ -176,7 +177,8 @@ impl Globals {
                     }
                     const (ty, static_ref) = self.field_type(src, d.file, f.ty, self_ty)
                     const name = if f.name is Some(n) { Some(n.name.clone()) } else { None }
-                    fields.push(VFieldInfo { name, ty, static_ref })
+                    const span = if f.name is Some(n) { n.span } else { src.files[d.file as usize].types.get(f.ty).span() }
+                    fields.push(VFieldInfo { name, ty, static_ref, span })
                 }
             }
             variants.push(VariantInfo { name: v.name.name.clone(), fields, tag: 0 })

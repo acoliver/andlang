@@ -121,7 +121,7 @@ impl Globals {
     /// `place = value` or `place op= value` ([stmt.assign]).
     fn assign(mut self, src: Sources, place: Id[AstExpr], op: BinOp?, op_span: Span, value: Id[AstExpr], mut out: List[Stmt]) {
         const saved = std.mem.replace(mut self.body.assign_lets, Some(List.new()))
-        var target = self.local_place(src, place)
+        var target = self.mutable_place(src, place, "assign to", "E0503")
         var lets = std.mem.replace(mut self.body.assign_lets, saved)
         if lets is Some(_) {
             for s in take lets.unwrap() {
@@ -154,31 +154,10 @@ impl Globals {
         }
     }
 
-    /// A local named as an assignment target (other places are not ported).
+    /// A mutable place for a receiver whose error message is not ported
+    /// (reported as not ported).
     pub fn local_place(mut self, src: Sources, e: Id[AstExpr]) -> (Place, Ty)? {
-        var (p, t) = self.assign_place(src, e)?
-        const l = match p.root {
-            .Local(l) => l,
-            .Static(_) => return None,
-        }
-        self.capture(l, true)
-        // A binding holding a `mut ref T` names the borrowed place: an
-        // assignment writes through it (stage0's `write_through_mut_ref`).
-        if p.path.is_empty() && !(self.body.locals[l as usize].kind is .Var) && self.resolve(t) is .Ref(r) && self.tables.refs[r as usize].1 {
-            p.path.push(Proj.Deref)
-            t = self.tables.refs[r as usize].0
-        }
-        if p.path.is_empty() && self.resolve(t) is .Ref(_) && !(self.body.locals[l as usize].kind is .Var) {
-            self.unported("E0503 for assigning to a shared `ref`")
-            return None
-        }
-        // Behind a borrow the borrow decides, and an element of a slice
-        // view its binding (stage0's `path_mutability`).
-        if !self.place_is_mutable(p) {
-            self.unported("E0503 for an immutable place")
-            return None
-        }
-        Some((p, t))
+        self.mutable_place(src, e, "modify (this verb is not ported)", "X0001")
     }
 
     /// A `str` view of a `String` value.

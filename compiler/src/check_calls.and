@@ -116,7 +116,7 @@ impl Globals {
             }
             const x = cexpr(src, self.body.file, args[k].value)
             if wants_mut {
-                const (p, t) = match self.local_place(src, args[k].value) {
+                const (p, t) = match self.mutable_place(src, args[k].value, "pass as `mut`", "E0503") {
                     Some(r) => r,
                     None => return self.error_expr(span),
                 }
@@ -143,7 +143,9 @@ impl Globals {
             "swap" => ("MemSwap", Ty.Unit),
             _ => ("MemForget", Ty.Unit),
         }
-        if !self.mut_args_exclusive(src, out[..], false) {
+        // Stage0 leaves these to ownership analysis.
+        if self.mut_arg_conflict(src, out[..], false) is Some(_) {
+            self.unported("overlapping `mut` arguments of `std.mem.{f}`")
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Intrinsic(name, out), ret, span)

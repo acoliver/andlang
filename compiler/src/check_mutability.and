@@ -1,0 +1,118 @@
+// Whether a place may be modified (stage0/src/check/stmt.rs
+// `mutable_place_code`, `write_through_mut_ref`, `path_mutability`,
+// `binding_mutable`): through a `var` or `mut` binding, a `mut ref`, a
+// `*mut T` or a mutable slice view. Otherwise an error (E0503, or E0604
+// for a `mut ref` binding) says how the place may not be modified
+// (`verb`) and why.
+
+import self.ast.{Expr as AstExpr, Span}
+import self.types.{Ty}
+import self.ir.{Place, Proj, LocalKind}
+import self.globals.{Globals, Sources}
+import self.const_expr.{cexpr}
+import self.decls_dump.{static_name}
+
+impl Globals {
+    /// The place `e` names, if it may be modified.
+    pub fn mutable_place(mut self, src: Sources, e: Id[AstExpr], verb: str, code: str) -> (Place, Ty)? {
+        var (p, t) = self.assign_place(src, e)?
+        const span = cexpr(src, self.body.file, e).span
+        const file = self.body.file
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(i) => {
+                const name = static_name(src, self.statics[i as usize])
+                self.error(code, file, span, "cannot {verb} the static `{name}`; statics are immutable")
+                return None
+            },
+        }
+        self.capture(l, true)
+        // A binding holding a `mut ref T` names the borrowed place: an
+        // assignment writes through it.
+        if p.path.is_empty() && !(self.body.locals[l as usize].kind is .Var) && self.resolve(t) is .Ref(r) && self.tables.refs[r as usize].1 {
+            p.path.push(Proj.Deref)
+            t = self.tables.refs[r as usize].0
+        }
+        match self.path_mutability(src, p, l, verb, code, span) {
+            None => return None,
+            Some(true) => return Some((p, t)),
+            Some(false) => {},
+        }
+        // The elements of a mutable view.
+        if self.is_mut_view(l) && p.path.len() > 0 && p.path[0] is .Index(_, _) {
+            return Some((p, t))
+        }
+        if self.binding_mutable(src, p, l, verb, code, span) { Some((p, t)) } else { None }
+    }
+
+    /// Walks the projections of `p`: an element of a read-only slice view,
+    /// or a place behind a `*T` or a shared borrow, may not be modified;
+    /// one behind a `*mut T` or a `mut ref` may, whatever the binding.
+    /// Some(true) if a projection makes the place mutable, Some(false) if
+    /// the binding decides, None if an error was reported.
+    fn path_mutability(mut self, src: Sources, p: Place, l: u32, verb: str, code: str, span: Span) -> bool? {
+        const what = "`{self.place_name(src, p)}`"
+        const file = self.body.file
+        const mut_param = self.body.locals[l as usize].kind is .Param(.Mut)
+        var t = self.body.locals[l as usize].ty
+        for k in 0..p.path.len() {
+            const rt = self.resolve(t)
+            match p.path[k] {
+                .Index(_, _) => {
+                    const view_is_mut = k == 0 && (mut_param || self.is_mut_view(l))
+                    if rt is .Slice(_) && !view_is_mut && !mut_param {
+                        self.error(code, file, span, "cannot {verb} {what}: slice views are read-only")
+                        return None
+                    }
+                    t = if self.elem_of(rt) is Some(x) { x } else { Ty.Error }
+                },
+                .Deref => match rt {
+                    .Ptr(r) => {
+                        if self.tables.refs[r as usize].1 {
+                            return Some(true)
+                        }
+                        self.error(code, file, span, "cannot {verb} {what}: it is reached through a `*T` pointer")
+                        return None
+                    },
+                    .Ref(r) => {
+                        if self.tables.refs[r as usize].1 {
+                            return Some(true)
+                        }
+                        self.error(code, file, span, "cannot {verb} {what}: it is reached through a shared borrow")
+                        return None
+                    },
+                    _ => {
+                        t = if self.pointee_of(rt) is Some(x) { x } else { Ty.Error }
+                    },
+                },
+                .Field(i) => {
+                    t = match rt {
+                        .Struct(s) => self.structs[s as usize].fields[i as usize].ty,
+                        .Tuple(id) => self.tables.tuples[id as usize][i as usize],
+                        _ => Ty.Error,
+                    }
+                },
+            }
+        }
+        Some(false)
+    }
+
+    /// Whether the binding `l` lets `p` be modified (an error otherwise,
+    /// with what to change).
+    fn binding_mutable(mut self, src: Sources, p: Place, l: u32, verb: str, code: str, span: Span) -> bool {
+        const name = self.body.locals[l as usize].name.clone()
+        const of = "`{self.place_name(src, p)}`"
+        const the = if p.path.is_empty() { String.new() } else { " `{name}`" }
+        const msg = match self.body.locals[l as usize].kind {
+            .Var | .Param(.Mut) | .Ref(true) => return true,
+            .Ref(false) => "cannot {verb} {of}: `{name}` is a shared `ref` binding",
+            .Const => "cannot {verb} {of}: the binding{the} is `const`",
+            .Param(.Borrow) if name.as_str() == "self" => "cannot {verb} {of}: the method borrows `self` immutably",
+            .Param(.Borrow) => "cannot {verb} {of}: the parameter{the} is borrowed immutably",
+            .Param(.Take) => "cannot {verb} {of}: `take` parameters are immutable bindings",
+        }
+        const file = self.body.file
+        self.error(code, file, span, msg)
+        false
+    }
+}

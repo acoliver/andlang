@@ -305,7 +305,7 @@ impl Globals {
         const aspan = cexpr(src, self.body.file, args[0].value).span
         var r: (Place, Ty)? = None
         if mutable {
-            r = self.local_place(src, args[0].value)
+            r = self.mutable_place(src, args[0].value, "pass as `mut`", "E0503")
         } else if self.is_place_expr(src, args[0].value) {
             r = self.assign_place(src, args[0].value)
         } else {

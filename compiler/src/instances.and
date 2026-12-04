@@ -128,7 +128,7 @@ impl Globals {
         for v in template_variants {
             var fields = List[VFieldInfo].new()
             for f in v.fields {
-                fields.push(VFieldInfo { name: clone_name(f.name), ty: self.subst(src, f.ty, map[..]), static_ref: f.static_ref })
+                fields.push(VFieldInfo { name: clone_name(f.name), ty: self.subst(src, f.ty, map[..]), static_ref: f.static_ref, span: f.span })
             }
             variants.push(VariantInfo { name: v.name.clone(), fields, tag: v.tag })
         }
@@ -156,7 +156,8 @@ impl Globals {
             const name = self.structs[tpl as usize].fields[i].name.clone()
             const ty = self.structs[tpl as usize].fields[i].ty
             const static_ref = self.structs[tpl as usize].fields[i].static_ref
-            fields.push(FieldInfo { name, ty: self.subst(src, ty, map[..]), static_ref })
+            const span = self.structs[tpl as usize].fields[i].span
+            fields.push(FieldInfo { name, ty: self.subst(src, ty, map[..]), static_ref, span })
         }
         self.structs[id as usize].fields = fields
         self.structs[id as usize].drop_fn = self.structs[tpl as usize].drop_fn
@@ -439,7 +440,7 @@ impl Globals {
 fn variant(take name: String, tag: i64, tys: List[Ty]) -> VariantInfo {
     var fields = List[VFieldInfo].new()
     for t in tys {
-        fields.push(VFieldInfo { name: None, ty: t, static_ref: false })
+        fields.push(VFieldInfo { name: None, ty: t, static_ref: false, span: Span { start: 0, end: 0 } })
     }
     VariantInfo { name, fields, tag }
 }

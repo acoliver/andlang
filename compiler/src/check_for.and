@@ -187,7 +187,7 @@ impl Globals {
         }
         const x = cexpr(src, self.body.file, e)
         if self.is_place_expr(src, e) {
-            const r = if mode is .Mut { self.local_place(src, e) } else { self.assign_place(src, e) }
+            const r = if mode is .Mut { self.mutable_place(src, e, "iterate with `mut` over", "E0503") } else { self.assign_place(src, e) }
             var (p, t0) = r?
             const t = self.deref_place(mut p, t0)
             const et = match self.elem_of(t) {

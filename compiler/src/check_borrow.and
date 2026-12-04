@@ -201,13 +201,16 @@ impl Globals {
     /// `const` (or, for `mut ref`, a `var`).
     pub fn ref_stmt(mut self, src: Sources, mutable: bool, name: Ident, init: Id[AstExpr], mut out: List[Stmt]) {
         if self.is_place_expr(src, init) {
-            var place = if mutable { self.local_place(src, init) } else { self.assign_place(src, init) }
+            var place = if mutable { self.mutable_place(src, init, "take a `mut ref` to", "E0604") } else { self.assign_place(src, init) }
             match take place {
                 Some((p, ty)) => {
                     const id = self.declare_local(name.name.as_str(), name.span, ty, LocalKind.Ref(mutable))
                     out.push(Stmt.LetRef(id, p))
                 },
-                None => self.unported("E0604 and errors in a `ref` binding"),
+                // Declared anyway, so later uses are not reported as unknown.
+                None => {
+                    const _ = self.declare_local(name.name.as_str(), name.span, Ty.Error, LocalKind.Var)
+                },
             }
             return
         }
@@ -285,11 +288,11 @@ impl Globals {
     /// `mut ref v = xs[a..b]`: a mutable view of a mutable place, bound
     /// as a `const` slice (stage0's `ref_stmt`). E0604 is not ported.
     fn view_binding(mut self, src: Sources, name: Ident, base: Id[AstExpr], range: Id[AstExpr], span: Span, mut out: List[Stmt]) {
-        var r = self.local_place(src, base)
+        var r = self.mutable_place(src, base, "bind a mutable view of", "E0604")
         var (p, t0) = match take r {
             Some(x) => x,
             None => {
-                self.unported("E0604 for a mutable view")
+                const _ = self.declare_local(name.name.as_str(), name.span, Ty.Error, LocalKind.Var)
                 return
             },
         }

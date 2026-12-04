@@ -482,7 +482,7 @@ impl Globals {
                     }
                     return self.mut_view(src, b, r, pty, x.span)
                 }
-                const (p, lt) = self.local_place(src, a.value)?
+                const (p, lt) = self.mutable_place(src, a.value, "pass as `mut`", "E0503")?
                 if !self.unify(lt, pty) {
                     self.unported("E0401 for a `mut` argument")
                     return None
@@ -628,7 +628,7 @@ impl Globals {
     /// `mut xs[a..b]` for a `mut` slice parameter: a view of a mutable
     /// place (stage0's `mut_view`). E0401 for its type is not ported.
     fn mut_view(mut self, src: Sources, base: Id[AstExpr], range: Id[AstExpr], pty: Ty, span: Span) -> CallArg? {
-        var (p, t0) = self.local_place(src, base)?
+        var (p, t0) = self.mutable_place(src, base, "pass a mutable view of", "E0503")?
         const _ = self.deref_place(mut p, t0)
         const bspan = cexpr(src, self.body.file, base).span
         const b = self.place_expr(copy_place(p), bspan)?
