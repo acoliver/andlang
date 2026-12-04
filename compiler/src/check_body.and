@@ -120,7 +120,14 @@ impl Globals {
 
     /// `place = value` or `place op= value` ([stmt.assign]).
     fn assign(mut self, src: Sources, place: Id[AstExpr], op: BinOp?, op_span: Span, value: Id[AstExpr], mut out: List[Stmt]) {
+        const saved = std.mem.replace(mut self.body.assign_lets, Some(List.new()))
         var target = self.local_place(src, place)
+        var lets = std.mem.replace(mut self.body.assign_lets, saved)
+        if lets is Some(_) {
+            for s in take lets.unwrap() {
+                out.push(s)
+            }
+        }
         const (p, pty) = match take target {
             Some(t) => t,
             None => {

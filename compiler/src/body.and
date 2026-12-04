@@ -77,6 +77,10 @@ pub struct Body {
     pub ret_loop: u32?
     /// The contract clause being checked, if any.
     pub contract: ContractCtx?
+    /// While an assignment target or `index_mut` receiver is checked: the
+    /// lets holding the `mut ref` results it goes through (stage0's
+    /// `assign_lets`).
+    pub assign_lets: List[Stmt]?
 }
 
 pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
@@ -103,6 +107,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         mut_views: List.new(),
         ret_loop: None,
         contract: None,
+        assign_lets: None,
     }
 }
 

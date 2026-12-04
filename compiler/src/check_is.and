@@ -148,9 +148,9 @@ impl Globals {
         }
     }
 
-    /// Whether `p` matches every value of its type: names, `_`, and tuples
-    /// and structs of such patterns (other forms: the exhaustiveness
-    /// check, not ported, decides).
+    /// Whether `p` matches every value of its type: names, `_`, and tuples,
+    /// structs and borrows of such patterns (other forms: the
+    /// exhaustiveness check, not ported, decides).
     fn irrefutable(self, p: Pat) -> bool {
         match p {
             .Wild => true,
@@ -169,6 +169,8 @@ impl Globals {
                 }
                 ok
             },
+            // Matching through a borrow refutes nothing itself.
+            .Deref(s) => self.irrefutable(self.body.pats.get(s)),
             _ => false,
         }
     }

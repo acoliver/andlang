@@ -52,6 +52,9 @@ pub fn kind_mutable(k: LocalKind) -> bool {
 impl Globals {
     /// `base.name(args)` where `base` is not a type or module path.
     pub fn method_call(mut self, src: Sources, base: Id[AstExpr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        if !self.is_place_expr(src, base) && self.mut_index_root(src, base) {
+            return self.index_mut_method_call(src, base, name, args, span)
+        }
         if !self.is_place_expr(src, base) {
             return self.value_method_call(src, base, name, args, span)
         }
@@ -514,5 +517,70 @@ impl Globals {
         const espan = self.body.exprs.get(e).span
         const blk = self.add_block(Block { stmts, tail: Some(e), ty: et })
         self.add_expr(ExprKind.Block(blk), et, espan)
+    }
+}
+
+impl Globals {
+    /// `arena[id].name.push_str(s)`: a receiver reached through
+    /// `index_mut`, whose `mut ref` results are held in hidden locals
+    /// before the call: `{ const (recv) = arena.index_mut(id);
+    /// (*recv).name.push_str(s) }` (stage0's `receiver` and
+    /// `method_call`).
+    fn index_mut_method_call(mut self, src: Sources, base: Id[AstExpr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        const rspan = cexpr(src, self.body.file, base).span
+        const saved = std.mem.replace(mut self.body.assign_lets, Some(List.new()))
+        var r = self.assign_place(src, base)
+        var lets = std.mem.replace(mut self.body.assign_lets, saved).unwrap()
+        var (p, t) = match take r {
+            Some(x) => x,
+            None => return self.error_expr(span),
+        }
+        while self.resolve(t) is .Ref(rr) {
+            p.path.push(Proj.Deref)
+            t = self.tables.refs[rr as usize].0
+        }
+        const e = self.place_method_call(src, base, take p, t, rspan, name, args, span)
+        if lets.is_empty() {
+            return e
+        }
+        const et = self.ty_of(e)
+        const espan = self.body.exprs.get(e).span
+        const blk = self.add_block(Block { stmts: lets, tail: Some(e), ty: et })
+        self.add_expr(ExprKind.Block(blk), et, espan)
+    }
+
+    /// Whether `e` reaches, through fields, an element of a mutable local
+    /// whose type has `index_mut` (stage0's `mut_index_root`).
+    pub fn mut_index_root(mut self, src: Sources, e: Id[AstExpr]) -> bool {
+        ref x = cexpr(src, self.body.file, e)
+        match x.kind {
+            .Paren(b) | .Field(b, _) | .TupleField(b, _, _) => self.mut_index_root(src, b),
+            .Index(base, index) if !self.is_range(src, index) && self.index_hook(src, base) => {
+                var root = base
+                while self.field_base(src, root) is Some(b) {
+                    root = b
+                }
+                ref rx = cexpr(src, self.body.file, root)
+                const l = match rx.kind {
+                    .Name(id) => match self.lookup_local(id.name.as_str()) {
+                        Some(l) => l,
+                        None => return false,
+                    },
+                    _ => return false,
+                }
+                const mutable = self.body.locals[l as usize].kind is .Var || self.body.locals[l as usize].kind is .Param(.Mut)
+                mutable && (if self.simple_type(src, base) is Some(t) { self.has_lang_impl(t, "index_mut") } else { false })
+            },
+            _ => false,
+        }
+    }
+
+    /// The base of `b.f` or `(b)`.
+    fn field_base(self, src: Sources, e: Id[AstExpr]) -> Id[AstExpr]? {
+        ref x = cexpr(src, self.body.file, e)
+        match x.kind {
+            .Field(b, _) | .Paren(b) => Some(b),
+            _ => None,
+        }
     }
 }

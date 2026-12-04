@@ -5,7 +5,7 @@
 
 import self.ast.{Expr as AstExpr, Span, Ident, Arg, ParamMode}
 import self.types.{Ty, IntTy}
-import self.ir.{Expr, ExprKind, Place, Proj, local_place, copy_place}
+import self.ir.{Expr, ExprKind, Place, Proj, Stmt, LocalKind, local_place, copy_place}
 import self.globals.{Globals, Sources}
 import self.const_expr.{cexpr}
 
@@ -162,16 +162,27 @@ impl Globals {
                 p.path.push(Proj.Field(i as! u32))
                 Some((p, self.structs[sid as usize].fields[i].ty))
             },
-            .Index(base, index) => self.element_place(src, base, index, x.span),
+            .Index(base, index) => self.index_place(src, base, index, x.span),
             .Call(_, _) => {
                 const v = self.expr(src, e)
-                self.mut_ref_place(v)
+                self.mut_ref_place(v, x.span)
             },
             _ => {
                 self.unported("this assignment target")
                 None
             },
         }
+    }
+
+    /// `a[i]`: an element reached through `index_mut` while an assignment
+    /// target is checked (`arena[id] = v`), or one of an array, slice or
+    /// list.
+    fn index_place(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], span: Span) -> (Place, Ty)? {
+        if self.body.assign_lets is Some(_) && !self.is_range(src, index) && self.index_hook(src, base) {
+            const v = self.index_method_named(src, base, index, "index_mut", span)?
+            return self.mut_ref_place(v, span)
+        }
+        self.element_place(src, base, index, span)
     }
 
     /// `a[i]`: an element of an array or slice (stage0's `element_place`).
@@ -224,7 +235,7 @@ impl Globals {
 
     /// Whether `t`, or what it borrows or boxes, has an impl of the lang
     /// trait `role` (`index`, `index_mut`).
-    fn has_lang_impl(self, t0: Ty, role: str) -> bool {
+    pub fn has_lang_impl(self, t0: Ty, role: str) -> bool {
         var t = self.resolve(t0)
         while self.pointee_of(t) is Some(inner) {
             t = self.resolve(inner)
@@ -268,9 +279,20 @@ impl Globals {
         if self.is_range(src, index) || !self.index_hook(src, base) {
             return None
         }
-        const tid = match self.lang.get("index".to_string()) {
-            Some(.Trait(x)) => x,
-            _ => return None,
+        self.index_method_named(src, base, index, "index", span)
+    }
+
+    /// `m[k]` through the method of lang trait `role` (`index` or
+    /// `index_mut`; stage0's `index_method_named`). E0503 for a type
+    /// without it is not ported.
+    fn index_method_named(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], role: str, span: Span) -> Id[Expr]? {
+        const has = if self.simple_type(src, base) is Some(t) { self.has_lang_impl(t, role) } else { false }
+        const tid = match self.lang.get(role.to_string()) {
+            Some(.Trait(x)) if has => x,
+            _ => {
+                self.unported("E0503 for assigning through indexing")
+                return None
+            },
         }
         const method = self.traits[tid as usize].methods[0].0.clone()
         const name = Ident { name: method, span: cexpr(src, self.body.file, index).span }
@@ -281,10 +303,11 @@ impl Globals {
 }
 
 impl Globals {
-    /// The place a call's `mut ref` result borrows, when the call is a
-    /// borrow of a place (`b.get_mut()`; stage0's `hold_mut_ref`). A
-    /// result held in a hidden local, and E0503, are not ported.
-    fn mut_ref_place(mut self, v: Id[Expr]) -> (Place, Ty)? {
+    /// The place a call's `mut ref` result borrows: the borrowed place
+    /// (`b.get_mut()`), or the target of a hidden local holding the result
+    /// for the assignment being checked (stage0's `hold_mut_ref`). E0503
+    /// is not ported.
+    pub fn mut_ref_place(mut self, v: Id[Expr], span: Span) -> (Place, Ty)? {
         const inner = match self.resolve(self.ty_of(v)) {
             .Ref(r) if self.tables.refs[r as usize].1 => self.tables.refs[r as usize].0,
             .Error => return None,
@@ -296,8 +319,18 @@ impl Globals {
         ref x = self.body.exprs.get(v)
         match x.kind {
             .AddrOf(p, true) => Some((copy_place(p), inner)),
+            _ if self.body.assign_lets is Some(_) => {
+                const tmp = self.declare_hidden("(recv)", span, self.ty_of(v), LocalKind.Const)
+                self.body.locals[tmp as usize].hidden = true
+                var lets = std.mem.replace(mut self.body.assign_lets, None).unwrap()
+                lets.push(Stmt.Let(tmp, Some(v)))
+                self.body.assign_lets = Some(lets)
+                var p = local_place(tmp)
+                p.path.push(Proj.Deref)
+                Some((p, inner))
+            },
             _ => {
-                self.unported("holding a `mut ref` call result to assign through it")
+                self.unported("E0503 for a `mut ref` result passed as `mut`")
                 None
             },
         }
