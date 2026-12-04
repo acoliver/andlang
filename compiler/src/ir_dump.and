@@ -175,6 +175,7 @@ impl Globals {
             .Local(l) => d.line("local {l} {at}".as_str()),
             .Static(s) => d.line("static {s} {at}".as_str()),
             .Continue(l) => d.line("continue {l} {at}".as_str()),
+            .FnRef(f) => d.line("fnref {f} {at}".as_str()),
             .SizeOf(t, align) => {
                 const what = if align { "alignof" } else { "sizeof" }
                 d.line("{what} {self.dump_ty(src, t)} {at}".as_str())

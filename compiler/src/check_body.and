@@ -364,10 +364,7 @@ impl Globals {
                 Some((ty, _)) => self.add_expr(ExprKind.Static(i), ty, span),
                 None => self.error_expr(span),
             },
-            Some(.Fn(_)) => {
-                self.unported("functions as values")
-                self.error_expr(span)
-            },
+            Some(.Fn(i)) => self.fn_value(src, i, id.span),
             Some(.Struct(_)) => {
                 self.unported("struct names as values")
                 self.error_expr(span)

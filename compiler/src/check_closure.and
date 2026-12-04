@@ -8,7 +8,7 @@
 import self.ast.{Expr as AstExpr, ClosureParam, TypeExpr, ParamMode, Span}
 import self.types.{Ty, FnTy, FnParam}
 import self.ir.{Expr, ExprKind, CallArg, LocalKind, local_place}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, fn_decl}
 import self.body.{Class}
 import self.check_user_methods.{same_mode}
 import self.const_expr.{cexpr}
@@ -122,5 +122,27 @@ impl Globals {
             }
         }
         true
+    }
+}
+
+impl Globals {
+    /// Function `i` named as a value: a reference of its function type,
+    /// a C function pointer for one defined with the C ABI (stage0's
+    /// `fn_value`). Generic functions as values (E0200) are not ported.
+    pub fn fn_value(mut self, src: Sources, i: u32, span: Span) -> Id[Expr] {
+        if !self.fns[i as usize].generics.is_empty() {
+            self.unported("E0200 for a generic function as a value")
+            return self.error_expr(span)
+        }
+        var params = List[FnParam].new()
+        for p in self.sigs[i as usize].params {
+            params.push(FnParam { mode: p.mode, ty: p.ty })
+        }
+        const ret = self.sigs[i as usize].ret
+        ref info = self.fns[i as usize]
+        ref fd = fn_decl(src, info.decl, info.member)
+        const c_abi = fd.c_abi
+        const ty = self.tables.function(FnTy { params, ret, c_abi })
+        self.add_expr(ExprKind.FnRef(i), ty, span)
     }
 }
