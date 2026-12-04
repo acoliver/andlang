@@ -441,6 +441,11 @@ impl Globals {
             .Unary(op, x) => self.labeled(src, f, "unary {unop_name(op)} {at}".as_str(), x, mut d),
             .Deref(x) => self.dump_exprs(src, f, "deref {at}".as_str(), [x][..], mut d),
             .PtrCast(x) => self.dump_exprs(src, f, "ptrcast {at}".as_str(), [x][..], mut d),
+            .Convert(w, x) => {
+                const c = if w { "Wrapping" } else { "Lossless" }
+                self.labeled(src, f, "convert {c} {at}".as_str(), x, mut d)
+            },
+            .Tag(x, tags) => self.labeled(src, f, "tag [{tag_list(tags[..])}] {at}".as_str(), x, mut d),
             .AddrOf(p, m) => {
                 const mm = if m { " mut" } else { "" }
                 d.line("addrof{mm} {at}".as_str())
@@ -532,3 +537,15 @@ impl Globals {
 }
 
 const COMMA: str = ", "
+
+/// The tags of a C-like enum, separated by spaces.
+fn tag_list(tags: [i64]) -> String {
+    var out = String.new()
+    for k in 0..tags.len() {
+        if k > 0 {
+            out.push(' ')
+        }
+        out.push_str(tags[k].to_string().as_str())
+    }
+    out
+}

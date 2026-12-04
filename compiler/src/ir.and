@@ -219,6 +219,10 @@ pub enum ExprKind {
     Field(Id[Expr], u32),
     Deref(Id[Expr]),
     PtrCast(Id[Expr]),
+    /// A numeric conversion: `as!` (wrapping) or lossless `as`.
+    Convert(bool, Id[Expr]),
+    /// The tag of a C-like enum value, with the tags of its variants.
+    Tag(Id[Expr], List[i64]),
     CallValue(Id[Expr], List[CallArg]),
     AddrOf(Place, bool),
     Index(Id[Expr], Id[Expr]),

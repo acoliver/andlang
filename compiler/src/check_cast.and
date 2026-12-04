@@ -1,0 +1,208 @@
+// `as` and `as!` (stage0/src/check/ops.rs `cast`, `literal_cast`,
+// `enum_cast`; unsafe_.rs `pointer_cast`; ir/ty.rs `converts_losslessly_to`).
+// `as?` (E0200), E0401 and E0420 are not ported.
+
+import self.ast.{Expr as AstExpr, TypeExpr, CastKind, Span}
+import self.types.{Ty, IntTy, FloatTy}
+import self.ir.{Expr, ExprKind}
+import self.globals.{Globals, Sources}
+import self.body.{Class}
+import self.value.{Wide, wide, int_min, int_max}
+
+/// The range of `t` on the widest supported target.
+fn widest(t: IntTy) -> (Wide, Wide) {
+    match t {
+        .Isize => (int_min(IntTy.I64), int_max(IntTy.I64)),
+        .Usize => (wide(false, 0), int_max(IntTy.U64)),
+        _ => (int_min(t), int_max(t)),
+    }
+}
+
+/// The range of `t` on every supported target.
+fn portable(t: IntTy) -> (Wide, Wide) {
+    match t {
+        .Isize => (int_min(IntTy.I32), int_max(IntTy.I32)),
+        .Usize => (wide(false, 0), int_max(IntTy.U32)),
+        _ => (int_min(t), int_max(t)),
+    }
+}
+
+/// `s as t` keeps every value on every target.
+pub fn int_lossless(s: IntTy, t: IntTy) -> bool {
+    const (lo, hi) = widest(s)
+    const (tlo, thi) = portable(t)
+    tlo.cmp(lo) <= 0 && hi.cmp(thi) <= 0
+}
+
+fn float_limit(f: FloatTy) -> u64 { if f is .F32 { 1 << 24 } else { 1 << 53 } }
+
+/// Every value of `s` is exactly a value of `f`.
+fn int_to_float_lossless(s: IntTy, f: FloatTy) -> bool {
+    const (lo, hi) = widest(s)
+    const limit = float_limit(f)
+    wide(true, limit).cmp(lo) <= 0 && hi.cmp(wide(false, limit)) <= 0
+}
+
+impl Globals {
+    pub fn cast_expr(mut self, src: Sources, kind: CastKind, inner: Id[AstExpr], target: Id[TypeExpr], span: Span) -> Id[Expr] {
+        var v = self.expr(src, inner)
+        const tt = self.resolve_type(src, self.body.file, target, self.body.self_ty)
+        if self.resolve(self.ty_of(v)) is .Ptr(_) || tt is .Ptr(_) {
+            return self.pointer_cast(v, tt, kind, span)
+        }
+        while self.resolve(self.ty_of(v)) is .Ref(_) {
+            v = self.deref_value(v)
+        }
+        if kind is .Checked {
+            self.unported("`as?`")
+            return self.error_expr(span)
+        }
+        const wrapping = kind is .Wrapping
+        if self.literal_cast(v, tt, wrapping, span) is Some(r) {
+            return r
+        }
+        const s = self.resolve(self.ty_of(v))
+        if s is .Enum(eid) && tt is .Int(t) {
+            return self.enum_cast(v, eid, t, wrapping, span)
+        }
+        if s is .Error || tt is .Error {
+            return self.error_expr(span)
+        }
+        if s is .Never {
+            return v
+        }
+        if s == tt {
+            self.body.exprs.get_mut(v).ty = tt
+            return v
+        }
+        const lossless = match self.lossless_cast(s, tt) {
+            Some(x) => x,
+            None => {
+                self.unported("E0401 for a cast")
+                return self.error_expr(span)
+            },
+        }
+        if !wrapping && !lossless {
+            self.unported("E0420 for a cast")
+            return self.error_expr(span)
+        }
+        self.add_expr(ExprKind.Convert(wrapping, v), tt, span)
+    }
+
+    /// Whether converting `s` to `t` loses nothing; None if `as` cannot
+    /// convert them.
+    fn lossless_cast(self, s: Ty, t: Ty) -> bool? {
+        match s {
+            .Int(a) => match t {
+                .Int(b) => Some(int_lossless(a, b)),
+                .Char => if a is .U8 { Some(true) } else { None },
+                .Float(f) => Some(int_to_float_lossless(a, f)),
+                _ => None,
+            },
+            .Bool => if t is .Int(_) { Some(true) } else { None },
+            .Char => match t {
+                .Int(b) => Some(int_lossless(IntTy.U32, b) || b is .I32),
+                _ => None,
+            },
+            .Float(a) => match t {
+                .Float(b) => Some(a is .F32 && b is .F64),
+                .Int(_) => Some(false),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// An unsuffixed literal operand takes the target type when nothing is
+    /// lost; otherwise its default type first. Some: the result.
+    fn literal_cast(mut self, v: Id[Expr], tt: Ty, wrapping: bool, span: Span) -> Id[Expr]? {
+        const class = self.class_of(self.ty_of(v))
+        const c = match class {
+            Some(c) => c,
+            None => return None,
+        }
+        if !wrapping && ((c is .Int && tt is .Int(_)) || (c is .Float && tt is .Float(_))) {
+            const _ = self.unify(self.ty_of(v), tt)
+            self.body.exprs.get_mut(v).ty = tt
+            return Some(v)
+        }
+        if c is .Int && tt is .Float(f) {
+            const limit = wide(false, float_limit(f))
+            var lit: Wide? = None
+            ref x = self.body.exprs.get(v)
+            if x.kind is .Int(i) {
+                lit = Some(i)
+            }
+            const _ = self.unify(self.ty_of(v), Ty.Int(IntTy.I64))
+            if lit is Some(i) && limit.negate().cmp(i) <= 0 && i.cmp(limit) <= 0 {
+                const m = i.mag as! f64
+                return Some(self.add_expr(ExprKind.Float(if i.neg { -m } else { m }), tt, span))
+            }
+            return None
+        }
+        const _ = self.unify(self.ty_of(v), if c is .Float { Ty.Float(FloatTy.F64) } else { Ty.Int(IntTy.I64) })
+        None
+    }
+
+    /// A C-like enum converted to an integer through its tag.
+    fn enum_cast(mut self, v: Id[Expr], eid: u32, t: IntTy, wrapping: bool, span: Span) -> Id[Expr] {
+        var c_like = self.enums[eid as usize].explicit_tag
+        var tags = List[i64].new()
+        for x in self.enums[eid as usize].variants {
+            c_like = c_like && x.fields.is_empty()
+            tags.push(x.tag)
+        }
+        if !c_like {
+            self.unported("E0401 for converting an enum")
+            return self.error_expr(span)
+        }
+        const tag_ty = self.enums[eid as usize].tag_ty
+        const tag = self.add_expr(ExprKind.Tag(v, tags), Ty.Int(tag_ty), span)
+        if tag_ty.index() == t.index() {
+            return tag
+        }
+        if !wrapping && !int_lossless(tag_ty, t) {
+            self.unported("E0420 for converting an enum")
+            return self.error_expr(span)
+        }
+        self.add_expr(ExprKind.Convert(wrapping, tag), Ty.Int(t), span)
+    }
+
+    /// `as` between pointers, from a borrow to a pointer, and (unsafe)
+    /// between pointers and `usize`/`isize`.
+    fn pointer_cast(mut self, v: Id[Expr], tt: Ty, kind: CastKind, span: Span) -> Id[Expr] {
+        if !(kind is .Lossless) {
+            self.unported("E0401 for a pointer cast")
+            return self.error_expr(span)
+        }
+        const s = self.resolve(self.ty_of(v))
+        const ok = match s {
+            .Ptr(_) if tt is .Ptr(_) => true,
+            .Ref(a) if tt is .Ptr(b) => {
+                const (x, m) = self.tables.refs[a as usize]
+                const (y, n) = self.tables.refs[b as usize]
+                (m || !n) && self.unify(x, y)
+            },
+            .Ptr(_) if tt is .Int(.Usize) || tt is .Int(.Isize) => {
+                self.require_unsafe("converting a pointer to an integer")
+                true
+            },
+            .Int(.Usize) | .Int(.Isize) if tt is .Ptr(_) => {
+                self.require_unsafe("converting an integer to a pointer")
+                true
+            },
+            .Infer(_) if tt is .Ptr(_) && self.class_of(s) is Some(.Int) => {
+                const _ = self.unify(s, Ty.Int(IntTy.Usize))
+                self.require_unsafe("converting an integer to a pointer")
+                true
+            },
+            .Error => return self.error_expr(span),
+            _ => false,
+        }
+        if !ok {
+            self.unported("E0401 for a pointer cast")
+            return self.error_expr(span)
+        }
+        self.add_expr(ExprKind.PtrCast(v), tt, span)
+    }
+}
