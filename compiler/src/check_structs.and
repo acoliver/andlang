@@ -6,7 +6,9 @@ import self.ast.{Expr as AstExpr, Arg, Ident, FieldInit, StructKind, Span}
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind}
 import self.globals.{Globals, Sources, Entry, struct_decl}
-import self.value.{Value}
+import self.value.{Value, int_min, int_max}
+import self.types.{int_from_name}
+import self.modules.{Qualified}
 import self.const_expr.{cexpr}
 
 impl Globals {
@@ -245,6 +247,15 @@ impl Globals {
     /// are not ported).
     pub fn field_expr(mut self, src: Sources, base: Id[AstExpr], name: Ident, span: Span) -> Id[Expr] {
         const b0 = cexpr(src, self.body.file, base)
+        // `m.f`: a function of an imported module, as a value.
+        match self.qualified_function(src, base, name.name.as_str()) {
+            .Fn(f) => return self.fn_value(src, f, span),
+            .Other => {
+                self.unported("E0305, E0306 or E0200 for a qualified function")
+                return self.error_expr(span)
+            },
+            .NotModule => {},
+        }
         if self.enum_name(src, base) is Some(e0) {
             const e = match self.fresh_nominal(src, Ty.Enum(e0)) {
                 .Enum(x) => x,
@@ -252,9 +263,11 @@ impl Globals {
             }
             return self.enum_path_expr(src, e, name, None, span)
         }
+        if self.int_const(src, base, name, span) is Some(e) {
+            return e
+        }
         // A constant's or static's field is read from its value; other
-        // paths (module functions, `i32.MAX`, struct members) are not
-        // ported.
+        // paths (struct members, the standard library's) are not ported.
         if b0.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None {
             match self.lookup(n.name.as_str()) {
                 Some(.Const(_)) | Some(.Static(_)) => {},
@@ -345,5 +358,30 @@ impl Globals {
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Struct(sid, List.new()), Ty.Struct(sid), span)
+    }
+}
+
+impl Globals {
+    /// `i32.MIN`, `usize.MAX`: an integer type's bounds (stage0's
+    /// `int_const`); E0403 for another name is not ported.
+    fn int_const(mut self, src: Sources, base: Id[AstExpr], name: Ident, span: Span) -> Id[Expr]? {
+        ref b = cexpr(src, self.body.file, base)
+        const id = match b.kind {
+            .Name(id) => id.clone(),
+            _ => return None,
+        }
+        const it = int_from_name(id.name.as_str())?
+        if self.lookup_local(id.name.as_str()) is Some(_) {
+            return None
+        }
+        const v = match name.name.as_str() {
+            "MIN" => int_min(it),
+            "MAX" => int_max(it),
+            _ => {
+                self.unported("E0403 for an integer type's constant")
+                return Some(self.error_expr(name.span))
+            },
+        }
+        Some(self.add_expr(ExprKind.Int(v), Ty.Int(it), span))
     }
 }
