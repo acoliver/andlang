@@ -12,26 +12,11 @@ import self.const_expr.{cexpr}
 impl Globals {
     /// The non-generic struct with named fields a literal names.
     fn literal_struct(mut self, src: Sources, path: [Ident]) -> u32? {
-        const sid = if path.len() != 1 {
-            None
-        } else if path[0].name.as_str() == "Self" {
-            if self.body.self_ty is Some(.Struct(s)) { Some(s) } else { None }
-        } else if self.lookup(path[0].name.as_str()) is Some(.Struct(s)) {
-            Some(s)
-        } else {
-            None
+        const sid = self.pat_struct(src, path)
+        if sid is None {
+            self.unported("E0305 for an unknown struct")
         }
-        match sid {
-            // A generic struct named bare: an instance with new variables.
-            Some(s) => match self.fresh_nominal(src, Ty.Struct(s)) {
-                .Struct(x) => Some(x),
-                _ => Some(s),
-            },
-            _ => {
-                self.unported("struct literals of generic, aliased or unknown structs")
-                None
-            },
-        }
+        sid
     }
 
     pub fn struct_lit(mut self, src: Sources, path: [Ident], fields: [FieldInit], base: Id[AstExpr]?, span: Span) -> Id[Expr] {
@@ -52,6 +37,9 @@ impl Globals {
                     return self.error_expr(span)
                 },
             }
+            if !self.field_accessible(src, sid, i) {
+                return self.error_expr(span)
+            }
             const fty = self.structs[sid as usize].fields[i].ty
             const (value, vspan) = match f.value {
                 Some(v) => (self.expr_hint(src, v, Some(fty)), cexpr(src, self.body.file, v).span),
@@ -62,6 +50,13 @@ impl Globals {
                 return self.error_expr(span)
             }
             out.push((i as! u32, value))
+        }
+        // A literal cannot fill inaccessible fields implicitly (stage0's
+        // `omitted_fields_accessible`).
+        for k in 0..self.structs[sid as usize].fields.len() {
+            if !given(out[..], k) && !self.field_accessible(src, sid, k) {
+                return self.error_expr(span)
+            }
         }
         var stmts = List[Stmt].new()
         if base is Some(bx) && !self.base_fields(src, sid, bx, mut out, mut stmts) {
@@ -160,7 +155,7 @@ impl Globals {
         d.kind is .Named(_)
     }
 
-    fn field_position(self, sid: u32, name: str) -> usize? {
+    pub fn field_position(self, sid: u32, name: str) -> usize? {
         for (i, f) in self.structs[sid as usize].fields.enumerate() {
             if f.name.as_str() == name {
                 return Some(i)
@@ -281,6 +276,9 @@ impl Globals {
         const named = self.has_named_fields(src, sid)
         match self.field_position(sid, name.name.as_str()) {
             Some(i) if named => {
+                if !self.field_accessible(src, sid, i) {
+                    return self.error_expr(span)
+                }
                 const ty = self.structs[sid as usize].fields[i].ty
                 self.add_expr(ExprKind.Field(b, i as! u32), ty, span)
             },

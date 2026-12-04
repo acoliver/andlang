@@ -5,7 +5,7 @@
 // (E0303, E0305, E0306) and the importable kinds (E0200) are not ported.
 
 import self.ast.{Item as AstItem, Expr as AstExpr, ImportDecl, Span, Visibility}
-import self.globals.{Globals, Sources, Entry, declared_name}
+import self.globals.{Globals, Sources, Entry, declared_name, struct_decl}
 import self.const_expr.{cexpr}
 import self.loader.{import_label}
 
@@ -96,6 +96,21 @@ impl Globals {
             .Pkg => self.view_is_std(src, owner) != self.view_is_std(src, self.view),
             .Pub => false,
         }
+    }
+
+    /// Whether named field `i` of struct `sid` is accessible here
+    /// (stage0's `field_denial`); E0306 is not ported (false, recorded).
+    pub fn field_accessible(mut self, src: Sources, sid: u32, i: usize) -> bool {
+        const d = self.structs[sid as usize].decl
+        ref sd = struct_decl(src, d)
+        var denied = false
+        if sd.kind is .Named(fs) {
+            denied = self.denied(src, self.file_view(d.file), fs[i].vis)
+        }
+        if denied {
+            self.unported("E0306 for a field")
+        }
+        !denied
     }
 
     fn view_is_std(self, src: Sources, v: usize) -> bool {

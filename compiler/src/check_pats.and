@@ -10,20 +10,31 @@ import self.check_match.{Bind}
 
 impl Globals {
     /// The non-generic struct a pattern names (`Self` or a struct name).
-    fn pat_struct(self, path: [Ident]) -> u32? {
+    /// The struct a struct literal or pattern names: `Self`, a struct, or
+    /// an alias of one, a generic one with fresh arguments (stage0's
+    /// `struct_lit_target` and `struct_pat`).
+    pub fn pat_struct(mut self, src: Sources, path: [Ident]) -> u32? {
         if path.len() != 1 {
             return None
         }
         const sid = if path[0].name.as_str() == "Self" {
             if self.body.self_ty is Some(.Struct(s)) { Some(s) } else { None }
-        } else if self.lookup(path[0].name.as_str()) is Some(.Struct(s)) {
-            Some(s)
         } else {
-            None
+            match self.lookup(path[0].name.as_str()) {
+                Some(.Struct(s)) => Some(s),
+                Some(.Alias(i)) => match self.alias_type(src, i, [][..], self.body.file, path[0].span) {
+                    .Struct(s) => Some(s),
+                    _ => None,
+                },
+                _ => None,
+            }
         }
         match sid {
-            Some(s) if self.structs[s as usize].params.is_empty() => Some(s),
-            _ => None,
+            Some(s) => match self.fresh_nominal(src, Ty.Struct(s)) {
+                .Struct(x) => Some(x),
+                _ => None,
+            },
+            None => None,
         }
     }
 
@@ -42,7 +53,7 @@ impl Globals {
     }
 
     pub fn struct_pat(mut self, src: Sources, path: [Ident], fields: [FieldPat], rest: bool, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
-        const sid = match self.pat_struct(path) {
+        const sid = match self.pat_struct(src, path) {
             Some(s) if self.struct_kind_is(src, s, true) => s,
             _ => {
                 self.unported("patterns of generic, aliased or unknown structs")
@@ -52,6 +63,13 @@ impl Globals {
         if !self.unify(t, Ty.Struct(sid)) {
             self.unported("E0401 for a struct pattern")
             return None
+        }
+        // Fields named in the pattern must be accessible (stage0's
+        // `check_struct_field`).
+        for fp in fields {
+            if fp.name is Some(n) && self.field_position(sid, n.name.as_str()) is Some(i) && !self.field_accessible(src, sid, i) {
+                return None
+            }
         }
         const decl = self.pat_fields(sid, true)
         const fs = self.check_field_pats(src, decl[..], fields, rest, kind, mut b, first, in_or)?
@@ -152,9 +170,13 @@ impl Globals {
     }
 
     fn tuple_struct_pat(mut self, src: Sources, name: Ident, fields: [FieldPat], rest: bool, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
-        var path = List[Ident].new()
-        path.push(name.clone())
-        const sid = match self.pat_struct(path[..]) {
+        // Only a struct named directly (stage0's `variant_pat`); a generic
+        // one is not ported.
+        const found = match self.lookup(name.name.as_str()) {
+            Some(.Struct(s)) if self.structs[s as usize].params.is_empty() => Some(s),
+            _ => None,
+        }
+        const sid = match found {
             Some(s) if self.struct_kind_is(src, s, false) => s,
             _ => {
                 self.unported("`Option`/`Result` patterns and tuple structs of this kind")

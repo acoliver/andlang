@@ -285,7 +285,7 @@ fn compare_bodies(path: &Path) -> Option<Result<usize, String>> {
 /// ported (the floor is raised with it).
 #[test]
 fn ir_functions_match_stage0() {
-    const AT_LEAST: usize = 455225;
+    const AT_LEAST: usize = 455621;
     let _ = compiler();
     let programs = programs();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
