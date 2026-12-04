@@ -5,7 +5,7 @@
 import self.ast.{Expr as AstExpr, Arg, Ident, Span}
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, Generic}
 import self.const_expr.{cexpr}
 
 impl Globals {
@@ -224,7 +224,32 @@ impl Globals {
         if args is Some(xs) && (method is Some(_) || has_trait_fn) {
             return self.assoc_call(src, Ty.Enum(eid), name, xs, span)
         }
-        self.unported("this enum path")
+        if args is Some(xs) && method is None && name.name.as_str() == "from_tag" {
+            return self.tag_conversion(src, eid, xs, span)
+        }
+        self.unported("E0200 and E0403 for an enum path")
         self.error_expr(span)
+    }
+
+    /// `E.from_tag(x)`: the variant of a C-like enum with tag `x`, if any
+    /// (stage0's `tag_conversion`). E0403 and E0402 are not ported.
+    fn tag_conversion(mut self, src: Sources, eid: u32, args: [Arg], span: Span) -> Id[Expr] {
+        var c_like = self.enums[eid as usize].explicit_tag
+        for v in self.enums[eid as usize].variants {
+            c_like = c_like && v.fields.is_empty()
+        }
+        if !c_like || args.len() != 1 {
+            self.unported("E0403 and E0402 for `from_tag`")
+            return self.error_expr(span)
+        }
+        const tag_ty = Ty.Int(self.enums[eid as usize].tag_ty)
+        const x = self.expr_hint(src, args[0].value, Some(tag_ty))
+        if !self.coerce(src, self.ty_of(x), tag_ty, cexpr(src, self.body.file, args[0].value).span) {
+            return self.error_expr(span)
+        }
+        var targs = List[Ty].new()
+        targs.push(Ty.Enum(eid))
+        const ty = self.instance(src, Generic.Option, targs)
+        self.add_expr(ExprKind.FromTag(eid, x), ty, span)
     }
 }

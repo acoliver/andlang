@@ -248,6 +248,7 @@ impl Globals {
             .Unit => self.add_expr(ExprKind.Unit, Ty.Unit, span),
             .Char(c) => self.add_expr(ExprKind.Char(c as u32), Ty.Char, span),
             .Str(pieces) => self.str_lit(src, pieces[..], span),
+            .CStr(text) => self.cstr_lit(text.as_str(), span),
             .Paren(y) => self.expr(src, y),
             .Name(id) => self.name_expr(src, id, span),
             .Unary(op, y) => self.unary_expr(src, op, y, span),

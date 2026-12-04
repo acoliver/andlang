@@ -176,6 +176,30 @@ impl Globals {
         self.add_expr(ExprKind.If(c, then_b, Some(else_b)), ty, span)
     }
 
+    /// `c"text"`: a call of the library's `CStr` constructor on the
+    /// NUL-terminated bytes (stage0's `cstr_lit`). E0200 without the
+    /// library's `CStr` is not ported.
+    pub fn cstr_lit(mut self, text: str, span: Span) -> Id[Expr] {
+        const f = match self.lang.get("cstr_literal".to_string()) {
+            Some(.Fn(f)) => f,
+            _ => {
+                self.unported("E0200 for a C string")
+                return self.error_expr(span)
+            },
+        }
+        const sid = match self.lang_struct("cstr") {
+            Some(s) => s,
+            None => {
+                self.unported("E0200 for a C string")
+                return self.error_expr(span)
+            },
+        }
+        const bytes = self.add_expr(ExprKind.Str("{text}\0".to_string()), Ty.Str, span)
+        var args = List[CallArg].new()
+        args.push(CallArg.Borrow(bytes))
+        self.add_expr(ExprKind.Call(f, args), Ty.Struct(sid), span)
+    }
+
     /// Reads block `b`'s borrowed tail as the value it borrows.
     fn deref_tail(mut self, b: Id[Block]) {
         const tail = match self.body.blocks.get(b).tail {

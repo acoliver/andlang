@@ -228,6 +228,8 @@ pub enum ExprKind {
     SizeOf(Ty, bool),
     /// `std.process.exit(code)`.
     Exit(Id[Expr]),
+    /// `E.from_tag(x)` of a C-like enum: `Some(variant)` or `None`.
+    FromTag(u32, Id[Expr]),
     /// A closure: its parameters, body, captured outer locals (`true`:
     /// mutably), and the range of locals it declares.
     Closure(List[u32], Id[Expr], List[(u32, bool)], u32, u32),
