@@ -4,7 +4,7 @@
 
 import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
 import self.types.{Ty, IntTy}
-import self.ir.{Expr, ExprKind, CallArg, LocalKind, Place, Proj, local_place, copy_place}
+import self.ir.{Expr, ExprKind, CallArg, LocalKind, Place, Proj, Stmt, Block, local_place, copy_place}
 import self.globals.{Globals, Sources, Generic}
 import self.const_expr.{cexpr}
 import self.check_user_calls.{Recv}
@@ -65,32 +65,39 @@ impl Globals {
             p.path.push(Proj.Deref)
             t = self.tables.refs[r as usize].0
         }
+        self.place_method_call(src, base, take p, t, b.span, name, args, span)
+    }
+
+    /// A method of the place `p` of type `t` (no longer a borrow), which
+    /// `base` names at `rspan` (stage0's `method_call_inner` for a place
+    /// receiver).
+    fn place_method_call(mut self, src: Sources, base: Id[AstExpr], take p: Place, t: Ty, rspan: Span, name: Ident, args: [Arg], span: Span) -> Id[Expr] {
         const rt = self.resolve(t)
         const m = name.name.as_str()
         self.str_method_instances(src, rt, m)
         if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt) is Some(sig) {
-            return self.intrinsic_method(src, base, p, b.span, sig, args, span)
+            return self.intrinsic_method(src, base, p, rspan, sig, args, span)
         }
         if (rt is .String || rt is .Str) && m == "as_ptr" {
-            return self.intrinsic_method(src, base, p, b.span, self.as_ptr_sig(), args, span)
+            return self.intrinsic_method(src, base, p, rspan, self.as_ptr_sig(), args, span)
         }
         if rt is .String && string_sig(m) is Some(sig) {
-            return self.intrinsic_method(src, base, p, b.span, sig, args, span)
+            return self.intrinsic_method(src, base, p, rspan, sig, args, span)
         }
         if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
-            return match self.place_expr(p, b.span) {
+            return match self.place_expr(p, rspan) {
                 Some(v) => self.str_call(src, v, m, args, span),
                 None => self.error_expr(span),
             }
         }
         if (rt is .String || rt is .Str) && self.str_method_sig(src, m) is Some(sig) {
-            return match self.place_expr(p, b.span) {
+            return match self.place_expr(p, rspan) {
                 Some(v) => self.str_method(src, v, rt is .String, sig, args, span),
                 None => self.error_expr(span),
             }
         }
         if rt is .String && m == "pop" {
-            return self.intrinsic_method(src, base, p, b.span, self.pop_sig(src), args, span)
+            return self.intrinsic_method(src, base, p, rspan, self.pop_sig(src), args, span)
         }
         if rt is .Boxed(_) && (m == "get" || m == "get_mut") {
             return self.box_get(p, rt, m == "get_mut", args, span)
@@ -100,17 +107,19 @@ impl Globals {
             return self.error_expr(span)
         }
         // Methods of the boxed value.
-        const bt = self.deref_place(mut p, t)
-        self.user_method_call(src, base, name, Recv.Place(p, bt), bt, b.span, args, span)
+        var q = p
+        const bt = self.deref_place(mut q, t)
+        self.user_method_call(src, base, name, Recv.Place(q, bt), bt, rspan, args, span)
     }
 
     /// A method of a value that is not a place (`f().len()`).
     fn value_method_call(mut self, src: Sources, base: Id[AstExpr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
         var v = self.expr(src, base)
-        // Methods of a borrowed value act on what it borrows.
-        if self.resolve(self.ty_of(v)) is .Ref(r) && self.tables.refs[r as usize].1 {
-            self.unported("methods of a `mut ref` value")
-            return self.error_expr(span)
+        // A `mut ref` result can receive a `mut self` call: it is held in
+        // a hidden local whose target is the receiver place (stage0's
+        // `through_borrows` and `method_call`).
+        if self.resolve(self.ty_of(v)) is .Ref(r) && self.tables.refs[r as usize].1 && !(self.resolve(self.tables.refs[r as usize].0) is .Ref(_)) {
+            return self.held_method_call(src, base, v, r, name, args, span)
         }
         while self.resolve(self.ty_of(v)) is .Ref(_) {
             v = self.deref_value(v)
@@ -246,7 +255,10 @@ impl Globals {
             .Local(l) => l,
             .Static(_) => return self.error_expr(span),
         }
-        if m.mutates {
+        if m.mutates && self.body.locals[l as usize].hidden {
+            // Reached through a hidden `mut ref` local.
+            out.push(CallArg.Mut(copy_place(p), rspan))
+        } else if m.mutates {
             // A view binding is used as it is; other places must be
             // mutable.
             var r = if self.view_local(src, base) is Some(v) {
@@ -481,5 +493,26 @@ impl Globals {
         var out = List[CallArg].new()
         out.push(CallArg.Borrow(r))
         self.finish_intrinsic(src, sig, None, take out, args, span)
+    }
+}
+
+impl Globals {
+    /// `make_ref().m(args)` for a `mut ref` result: `{ const (recv) =
+    /// make_ref(); (*recv).m(args) }`.
+    fn held_method_call(mut self, src: Sources, base: Id[AstExpr], v: Id[Expr], r: u32, name: Ident, args: [Arg], span: Span) -> Id[Expr] {
+        const rspan = cexpr(src, self.body.file, base).span
+        const ty = self.ty_of(v)
+        const tmp = self.declare_hidden("(recv)", rspan, ty, LocalKind.Const)
+        self.body.locals[tmp as usize].hidden = true
+        var p = local_place(tmp)
+        p.path.push(Proj.Deref)
+        const inner = self.tables.refs[r as usize].0
+        const e = self.place_method_call(src, base, take p, inner, rspan, name, args, span)
+        var stmts = List[Stmt].new()
+        stmts.push(Stmt.Let(tmp, Some(v)))
+        const et = self.ty_of(e)
+        const espan = self.body.exprs.get(e).span
+        const blk = self.add_block(Block { stmts, tail: Some(e), ty: et })
+        self.add_expr(ExprKind.Block(blk), et, espan)
     }
 }
