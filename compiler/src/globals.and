@@ -7,7 +7,8 @@
 // holding the tree.
 
 import self.ast.{
-    Ast, Ident, Item as AstItem, ItemKind, StructDecl, EnumDecl, TraitDecl, AliasDecl, FnDecl, GenericParam, Span,
+    Ast, Ident, Item as AstItem, ItemKind, StructDecl, EnumDecl, TraitDecl, AliasDecl, FnDecl, ImplDecl, GenericParam,
+    Span, ParamMode,
     Visibility,
 }
 import self.types.{Ty, IntTy, TypeTables, new_tables}
@@ -60,15 +61,22 @@ pub fn alias_decl(src: Sources, d: DeclRef) -> ref AliasDecl {
     }
 }
 
-/// A function: a top-level one, or method `member` of a trait.
+/// A function: a top-level one, or member `member` of a trait or impl
+/// (its methods) or of a struct (its invariant clauses).
 pub fn fn_decl(src: Sources, d: DeclRef, member: u32?) -> ref FnDecl {
     match src.files[d.file as usize].items[d.item as usize].kind {
         .Fn(f) => f,
-        .Trait(t) => {
-            const m = member.unwrap()
-            t.fns[m as usize]
-        },
+        .Trait(t) => t.fns[member.unwrap() as usize],
+        .Impl(i) => i.fns[member.unwrap() as usize],
+        .Struct(s) => s.invariants[member.unwrap() as usize],
         _ => panic("not a function declaration"),
+    }
+}
+
+pub fn impl_decl(src: Sources, d: DeclRef) -> ref ImplDecl {
+    match src.files[d.file as usize].items[d.item as usize].kind {
+        .Impl(i) => i,
+        _ => panic("not an impl block"),
     }
 }
 
@@ -127,6 +135,35 @@ pub struct FnInfo {
     /// The generic parameters in scope: the trait's, then the function's.
     pub generics: List[u32]
     pub trait_id: u32?
+    /// For a method of a trait impl: the trait's declaration of it.
+    pub implements: u32?
+    /// The hidden method of an `invariant` clause of this struct.
+    pub invariant_of: u32?
+}
+
+pub fn fn_info(d: DeclRef, member: u32?, owner: Ty?, take generics: List[u32]) -> FnInfo {
+    FnInfo { decl: d, member, owner, generics, trait_id: None, implements: None, invariant_of: None }
+}
+
+pub struct SigParam {
+    pub name: String
+    pub mode: ParamMode
+    pub ty: Ty
+    pub span: Span
+}
+
+/// A function's signature; `self` first for a method.
+pub struct Sig {
+    pub params: List[SigParam]
+    pub ret: Ty
+}
+
+/// An impl block: its parameters, trait, type and methods by name.
+pub struct ImplInfo {
+    pub params: List[u32]
+    pub bound: Bound?
+    pub self_ty: Ty
+    pub methods: List[(String, u32)]
 }
 
 pub struct FieldInfo {
@@ -144,6 +181,14 @@ pub struct StructInfo {
     pub generic: (u32, List[Ty])?
     /// Field resolution: 0 pending, 1 running, 2 done.
     pub state: u8
+    pub methods: Map[String, u32]
+    pub drop_fn: u32?
+    /// The hidden methods of its `invariant` clauses.
+    pub invariants: List[u32]
+}
+
+pub fn struct_info(d: DeclRef, take params: List[u32], take generic: (u32, List[Ty])?, state: u8) -> StructInfo {
+    StructInfo { decl: d, fields: List.new(), params, generic, state, methods: Map.new(), drop_fn: None, invariants: List.new() }
 }
 
 /// What an enum is an instance of.
@@ -185,6 +230,8 @@ pub struct EnumInfo {
     pub tag_ty: IntTy
     pub explicit_tag: bool
     pub variants: List[VariantInfo]
+    pub methods: Map[String, u32]
+    pub drop_fn: u32?
 }
 
 /// A type alias and its resolution state: 0 idle, 1 resolving, 2 cyclic.
@@ -227,6 +274,10 @@ pub struct Globals {
     pub enums: List[EnumInfo]
     pub tables: TypeTables
     pub problems: List[Problem]
+    pub impls: List[ImplInfo]
+    pub slice_methods: Map[String, u32]
+    /// Parallel to `fns`.
+    pub sigs: List[Sig]
 }
 
 pub fn new_globals(src: Sources) -> Globals {
@@ -256,6 +307,9 @@ pub fn new_globals(src: Sources) -> Globals {
         enums: List.new(),
         tables: new_tables(),
         problems: List.new(),
+        impls: List.new(),
+        slice_methods: Map.new(),
+        sigs: List.new(),
     }
 }
 

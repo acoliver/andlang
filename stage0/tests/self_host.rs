@@ -137,21 +137,23 @@ fn programs() -> Vec<PathBuf> {
     out
 }
 
-/// What the self-hosted `types` did with one program.
+/// What a self-hosted checker phase did with one program.
 enum Outcome {
     Same,
     NotPorted,
     Differs(String),
 }
 
-fn compare_types(path: &Path) -> Option<Outcome> {
+/// Compares `compiler/ PHASE FILE` with stage0's dump at `depth`, for a
+/// program stage0 gets that far with.
+fn compare_checker(phase: &str, depth: stage0::ir::Depth, path: &Path) -> Option<Outcome> {
     use stage0::driver::{self, CompileMode};
     let file = driver::load(&path.to_string_lossy()).ok()?;
-    let mode = CompileMode::Ir(stage0::ir::Depth::Types);
+    let mode = CompileMode::Ir(depth);
     let config = stage0::cfg::Config::host(true);
     let want = driver::compile_with_mode(&file, mode, config, &mut driver::Timings::new(false)).output?;
     let rel = path.strip_prefix(repo_root()).unwrap();
-    let out = Command::new(compiler()).arg("types").arg(rel).current_dir(repo_root()).output().unwrap();
+    let out = Command::new(compiler()).arg(phase).arg(rel).current_dir(repo_root()).output().unwrap();
     if out.status.code() == Some(3) {
         return Some(Outcome::NotPorted);
     }
@@ -171,12 +173,10 @@ fn compare_types(path: &Path) -> Option<Outcome> {
     Some(Outcome::Differs(detail))
 }
 
-/// The self-hosted checker's type tables (`andlang types`: collected
-/// declarations, generic parameters and bounds, resolved fields and
-/// variants, and the instances they need) are identical to stage0's for
-/// every program stage0 gets that far with.
-#[test]
-fn types_match_stage0() {
+/// Runs a checker phase on every program in parallel. Every program it
+/// handles must match stage0 exactly; at most `max_not_ported` percent may
+/// need something not yet ported (a limit lowered as the port proceeds).
+fn compare_phase(phase: &str, depth: stage0::ir::Depth, max_not_ported: usize) {
     let _ = compiler();
     let programs = programs();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -187,7 +187,7 @@ fn types_match_stage0() {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(p) = programs.get(i) else { break };
-                if let Some(o) = compare_types(p) {
+                if let Some(o) = compare_checker(phase, depth, p) {
                     results.lock().unwrap().push(o);
                 }
             });
@@ -198,8 +198,28 @@ fn types_match_stage0() {
     let not_ported = results.iter().filter(|o| matches!(o, Outcome::NotPorted)).count();
     let differ: Vec<&String> =
         results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
-    eprintln!("types: {same} identical, {not_ported} not yet ported, {} different", differ.len());
+    eprintln!("{phase}: {same} identical, {not_ported} not yet ported, {} different", differ.len());
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert!(same > 1000, "only {same} programs compared");
-    assert!(not_ported * 100 < results.len(), "{not_ported} of {} programs not yet ported", results.len());
+    assert!(
+        not_ported * 100 <= results.len() * max_not_ported,
+        "{not_ported} of {} programs not yet ported",
+        results.len()
+    );
+}
+
+/// The self-hosted checker's type tables (`andlang types`: collected
+/// declarations, generic parameters and bounds, resolved fields and
+/// variants, and the instances they need) are identical to stage0's.
+#[test]
+fn types_match_stage0() {
+    compare_phase("types", stage0::ir::Depth::Types, 1);
+}
+
+/// The declarations (`andlang decls`: the type tables after impls and
+/// signatures, then every function as declared) are identical to stage0's.
+/// Not yet ported: constant evaluation and `@derive`.
+#[test]
+fn decls_match_stage0() {
+    compare_phase("decls", stage0::ir::Depth::Declarations, 5);
 }

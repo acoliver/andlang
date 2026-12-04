@@ -1,0 +1,473 @@
+// Impl blocks and struct invariants ([items.impl], [trait.impl],
+// [own.drop], [contract.meaning]), as stage0/src/check/impls.rs
+// `register_impls`, globals.rs `drop_impl` and invariants.rs.
+
+import self.ast.{ParamMode, Span, TypeExpr, GenericParam}
+import self.types.{Ty}
+import self.globals.{
+    Globals, Sources, DeclRef, Entry, Bound, ImplInfo, item_of, impl_decl, struct_decl, fn_decl, fn_info, copy_ids,
+    copy_tys,
+}
+
+impl Globals {
+    /// The impls of the user's files, then the library's.
+    pub fn register_impls(mut self, src: Sources) {
+        for f in 0..(src.files.len() as! u32) {
+            for i in 0..src.files[f as usize].items.len() {
+                if src.files[f as usize].items[i].kind is .Impl(_) {
+                    self.register_impl(src, DeclRef { file: f, item: i as! u32 })
+                }
+            }
+        }
+        self.set_view(0)
+    }
+
+    fn register_impl(mut self, src: Sources, d: DeclRef) {
+        const _ = self.view_for(d.file)
+        const imp = impl_decl(src, d)
+        const params = self.new_params(d.file, imp.generics[..])
+        const mark = self.push_env(params[..])
+        self.resolve_bounds(src, d.file, params[..], imp.generics[..])
+        const is_drop = if imp.trait_ref is Some(t) { self.names_drop(src, d.file, t) } else { false }
+        const self_ty = self.resolve_type(src, d.file, imp.self_ty, None)
+        var bound: Bound? = None
+        var bad_bound = false
+        if !is_drop && imp.trait_ref is Some(t) {
+            bound = self.impl_bound(src, d, t, self_ty)
+            bad_bound = bound is None
+        }
+        self.pop_env(mark)
+        if self_ty is .Error || bad_bound {
+            return
+        }
+        self.unused_impl_params(src, d, params[..], self_ty, bound)
+        if is_drop {
+            self.drop_impl(src, d, self_ty, params)
+            return
+        }
+        match take bound {
+            None => self.inherent_impl(src, d, params, self_ty),
+            Some(b) => self.trait_impl(src, d, params, self_ty, b),
+        }
+    }
+
+    /// E0701 for an impl parameter that neither the type nor the trait
+    /// arguments mention.
+    fn unused_impl_params(mut self, src: Sources, d: DeclRef, params: [u32], self_ty: Ty, bound: Bound?) {
+        const imp = impl_decl(src, d)
+        for k in 0..params.len() {
+            var in_trait = false
+            if bound is Some(b) {
+                for a in b.args {
+                    in_trait = in_trait || self.param_in(a, Some(params[k]))
+                }
+            }
+            if !self.param_in(self_ty, Some(params[k])) && !in_trait {
+                ref g = imp.generics[k].name
+                const msg = "the generic parameter `{g.name}` is not used by the impl's type"
+                self.error("E0701", d.file, g.span, msg)
+            }
+        }
+    }
+
+    /// Whether `t` names the library's `Drop` trait.
+    fn names_drop(self, src: Sources, file: u32, t: Id[TypeExpr]) -> bool {
+        const drop = if self.lang.get("drop".to_string()) is Some(.Trait(x)) { x } else { return false }
+        match src.files[file as usize].types.get(t) {
+            .Path(p, _) => p.len() == 1 && self.lookup(p[0].name.as_str()) is Some(.Trait(x)) && x == drop,
+            _ => false,
+        }
+    }
+
+    /// The trait of `impl Trait for T`, with the associated types the impl
+    /// gives (`type Item = i32`).
+    fn impl_bound(mut self, src: Sources, d: DeclRef, t: Id[TypeExpr], self_ty: Ty) -> Bound? {
+        // The associated types come from the impl body, not the bound.
+        self.hidden_ok = true
+        const first = self.hidden.len()
+        const resolved = self.resolve_bound(src, d.file, t)
+        self.hidden_ok = false
+        self.hidden.truncate(first)
+        var b = resolved?
+        const tid = b.trait_id as usize
+        const declared = self.traits[tid].declared
+        const nassoc = self.traits[tid].assoc.len()
+        var given = List[bool].new()
+        for _ in 0..nassoc {
+            given.push(false)
+        }
+        const imp = impl_decl(src, d)
+        const tname = self.trait_decl_name(src, b.trait_id)
+        for a in imp.assoc {
+            match self.assoc_position(tid, a.name.name.as_str()) {
+                Some(k) if !given[k] => {
+                    given[k] = true
+                    b.args[declared + k] = self.resolve_type(src, d.file, a.ty, Some(self_ty))
+                },
+                Some(_) => self.error("E0301", d.file, a.name.span, "the associated type `{a.name.name}` is given more than once"),
+                None => self.error("E0712", d.file, a.name.span, "`{a.name.name}` is not an associated type of the trait `{tname}`"),
+            }
+        }
+        var missing = String.new()
+        for k in 0..nassoc {
+            if !given[k] {
+                if !missing.is_empty() {
+                    missing.push_str(", ")
+                }
+                missing.push_str("`type {self.traits[tid].assoc[k].0}`")
+            }
+        }
+        if !missing.is_empty() {
+            const span = src.files[d.file as usize].types.get(imp.self_ty).span()
+            self.error("E0711", d.file, span, "the impl of `{tname}` is missing {missing}")
+            return None
+        }
+        Some(b)
+    }
+
+    fn assoc_position(self, tid: usize, name: str) -> usize? {
+        for k in 0..self.traits[tid].assoc.len() {
+            if self.traits[tid].assoc[k].0.as_str() == name {
+                return Some(k)
+            }
+        }
+        None
+    }
+
+    pub fn trait_decl_name(self, src: Sources, tid: u32) -> String {
+        const d = self.traits[tid as usize].decl
+        const item = item_of(src, d)
+        match item.kind {
+            .Trait(t) => t.name.name.clone(),
+            _ => String.new(),
+        }
+    }
+
+    /// A type of the library or a built-in type: a package cannot add
+    /// inherent methods to it (E0710).
+    fn foreign_type(self, t: Ty) -> bool {
+        match self.nominal_template(t) {
+            .Struct(s) => self.is_std(self.structs[s as usize].decl.file),
+            .Enum(e) => if self.enums[e as usize].decl is Some(d) { self.is_std(d.file) } else { true },
+            _ => true,
+        }
+    }
+
+    fn self_span(self, src: Sources, d: DeclRef) -> Span {
+        src.files[d.file as usize].types.get(impl_decl(src, d).self_ty).span()
+    }
+
+    fn inherent_impl(mut self, src: Sources, d: DeclRef, take params: List[u32], self_ty: Ty) {
+        const owner = self.nominal_template(self_ty)
+        const std = self.is_std(d.file)
+        const tspan = self.self_span(src, d)
+        if !std && self.foreign_type(self_ty) {
+            const msg = "cannot define methods on `{self.ty_name(src, self_ty)}`, which belongs to the standard library"
+            self.error("E0710", d.file, tspan, msg)
+            return
+        }
+        const allowed = owner is .Struct(_) || owner is .Enum(_) || (std && owner is .Slice(_))
+        if !allowed {
+            self.error("E0200", d.file, tspan, "stage0 supports inherent methods only on structs and enums".to_string())
+            return
+        }
+        const imp = impl_decl(src, d)
+        for m in 0..imp.fns.len() {
+            ref f = imp.fns[m]
+            if self.has_method(owner, f.name.name.as_str()) || self.has_variant(owner, f.name.name.as_str()) {
+                const what = if self.has_variant(owner, f.name.name.as_str()) { "a variant" } else { "a method or function" }
+                const msg = "`{self.ty_name(src, owner)}` already has {what} named `{f.name.name}`"
+                self.error("E0301", d.file, f.name.span, msg)
+                continue
+            }
+            const own = self.new_params(d.file, f.generics[..])
+            var generics = copy_ids(params[..])
+            generics.extend(own)
+            self.fns.push(fn_info(d, Some(m as! u32), Some(self_ty), generics))
+            const idx = self.fns.len() - 1
+            self.resolve_fn_bounds(src, idx)
+            self.add_method(owner, f.name.name.clone(), idx as! u32)
+        }
+    }
+
+    fn has_method(self, owner: Ty, name: str) -> bool {
+        const key = name.to_string()
+        match owner {
+            .Struct(s) => self.structs[s as usize].methods.contains_key(key),
+            .Enum(e) => self.enums[e as usize].methods.contains_key(key),
+            .Slice(_) => self.slice_methods.contains_key(key),
+            _ => false,
+        }
+    }
+
+    fn has_variant(self, owner: Ty, name: str) -> bool {
+        if owner is .Enum(e) {
+            for v in self.enums[e as usize].variants {
+                if v.name.as_str() == name {
+                    return true
+                }
+            }
+        }
+        false
+    }
+
+    fn add_method(mut self, owner: Ty, take name: String, idx: u32) {
+        match owner {
+            .Struct(s) => {
+                const _ = self.structs[s as usize].methods.insert(name, idx)
+            },
+            .Enum(e) => {
+                const _ = self.enums[e as usize].methods.insert(name, idx)
+            },
+            _ => {
+                const _ = self.slice_methods.insert(name, idx)
+            },
+        }
+    }
+
+    fn trait_impl(mut self, src: Sources, d: DeclRef, take params: List[u32], self_ty: Ty, take b: Bound) {
+        const tid = b.trait_id as usize
+        const tname = self.trait_decl_name(src, b.trait_id)
+        const tspan = self.self_span(src, d)
+        if !self.is_std(d.file) && self.is_std(self.traits[tid].decl.file) && self.foreign_type(self_ty) {
+            const msg = "cannot implement `{tname}` for `{self.ty_name(src, self_ty)}`: both belong to the standard library"
+            self.error("E0713", d.file, tspan, msg)
+            return
+        }
+        if self.overlaps(b.trait_id, params[..], self_ty) {
+            const msg = "conflicting implementations of `{tname}` for `{self.ty_name(src, self_ty)}`"
+            self.error("E0714", d.file, tspan, msg)
+            return
+        }
+        var methods = List[(String, u32)].new()
+        const imp = impl_decl(src, d)
+        for m in 0..imp.fns.len() {
+            ref f = imp.fns[m]
+            const name = f.name.name.as_str()
+            const decl_fn = match self.trait_method(tid, name) {
+                Some(x) => x,
+                None => {
+                    self.error("E0712", d.file, f.name.span, "`{name}` is not a method of the trait `{tname}`")
+                    continue
+                },
+            }
+            if method_index(methods[..], name) is Some(_) {
+                self.error("E0301", d.file, f.name.span, "`{name}` is defined more than once in this impl")
+                continue
+            }
+            const own = self.new_params(d.file, f.generics[..])
+            var generics = copy_ids(params[..])
+            generics.extend(own)
+            var info = fn_info(d, Some(m as! u32), Some(self_ty), generics)
+            info.implements = Some(decl_fn)
+            self.fns.push(info)
+            const idx = self.fns.len() - 1
+            self.resolve_fn_bounds(src, idx)
+            methods.push((f.name.name.clone(), idx as! u32))
+        }
+        self.missing_methods(src, d, tid, methods[..], tname.as_str(), self_ty)
+        self.impls.push(ImplInfo { params, bound: Some(b), self_ty, methods })
+    }
+
+    fn trait_method(self, tid: usize, name: str) -> u32? {
+        for k in 0..self.traits[tid].methods.len() {
+            if self.traits[tid].methods[k].0.as_str() == name {
+                return Some(self.traits[tid].methods[k].1)
+            }
+        }
+        None
+    }
+
+    /// E0711 for trait methods without a default body the impl omits.
+    fn missing_methods(mut self, src: Sources, d: DeclRef, tid: usize, methods: [(String, u32)], tname: str, self_ty: Ty) {
+        var missing = String.new()
+        for k in 0..self.traits[tid].methods.len() {
+            ref n = self.traits[tid].methods[k].0
+            ref info = self.fns[self.traits[tid].methods[k].1 as usize]
+            const has_body = self.fn_has_body(src, info.decl, info.member)
+            if method_index(methods, n.as_str()) is None && !has_body {
+                if !missing.is_empty() {
+                    missing.push_str(", ")
+                }
+                missing.push_str("`{n}`")
+            }
+        }
+        if !missing.is_empty() {
+            const msg = "the impl of `{tname}` for `{self.ty_name(src, self_ty)}` is missing {missing}"
+            self.error("E0711", d.file, self.self_span(src, d), msg)
+        }
+    }
+
+    pub fn fn_has_body(self, src: Sources, d: DeclRef, member: u32?) -> bool {
+        const f = fn_decl(src, d, member)
+        f.body is Some(_)
+    }
+
+    /// Whether another impl of the trait could apply to the same type.
+    fn overlaps(self, trait_id: u32, params: [u32], self_ty: Ty) -> bool {
+        for imp in self.impls {
+            const same = if imp.bound is Some(other) { other.trait_id == trait_id } else { false }
+            if !same {
+                continue
+            }
+            var all = copy_ids(params)
+            all.extend(copy_ids(imp.params[..]))
+            if self.unifiable(imp.self_ty, self_ty, all[..]) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Whether two types with parameters (wildcards) can be equal.
+    fn unifiable(self, a: Ty, b: Ty, params: [u32]) -> bool {
+        if (a is .Param(p) && params.contains(p)) || (b is .Param(q) && params.contains(q)) || a == b {
+            return true
+        }
+        const pairs = match self.unify_parts(a, b) {
+            Some(ps) => ps,
+            None => return false,
+        }
+        for (x, y) in pairs {
+            if !self.unifiable(x, y, params) {
+                return false
+            }
+        }
+        true
+    }
+
+    /// The component pairs of two types of the same shape.
+    fn unify_parts(self, a: Ty, b: Ty) -> List[(Ty, Ty)]? {
+        var out = List[(Ty, Ty)].new()
+        match (a, b) {
+            (.Tuple(x), .Tuple(y)) => {
+                const xs = copy_tys(self.tables.tuples[x as usize][..])
+                const ys = copy_tys(self.tables.tuples[y as usize][..])
+                if xs.len() != ys.len() {
+                    return None
+                }
+                for i in 0..xs.len() {
+                    out.push((xs[i], ys[i]))
+                }
+            },
+            (.Array(x), .Array(y)) => {
+                const (ex, nx) = self.tables.arrays[x as usize]
+                const (ey, ny) = self.tables.arrays[y as usize]
+                if nx != ny {
+                    return None
+                }
+                out.push((ex, ey))
+            },
+            (.Slice(x), .Slice(y)) => out.push((self.tables.slices[x as usize], self.tables.slices[y as usize])),
+            (.Boxed(x), .Boxed(y)) => out.push((self.tables.boxes[x as usize], self.tables.boxes[y as usize])),
+            (.Enum(_), .Enum(_)) | (.Struct(_), .Struct(_)) => return self.nominal_pairs(a, b),
+            _ => return None,
+        }
+        Some(out)
+    }
+
+    fn nominal_pairs(self, a: Ty, b: Ty) -> List[(Ty, Ty)]? {
+        const xs = self.type_args(a)
+        const ys = self.type_args(b)
+        if self.nominal_template(a) != self.nominal_template(b) || xs.is_empty() {
+            return None
+        }
+        var out = List[(Ty, Ty)].new()
+        for i in 0..xs.len() {
+            out.push((xs[i], ys[i]))
+        }
+        Some(out)
+    }
+
+    /// `impl Drop for T { fn drop(mut self) { ... } }` ([own.drop]).
+    fn drop_impl(mut self, src: Sources, d: DeclRef, self_ty: Ty, take params: List[u32]) {
+        const owner = self.nominal_template(self_ty)
+        const tspan = self.self_span(src, d)
+        const ok = match owner {
+            .Struct(_) => true,
+            .Enum(_) => params.is_empty(),
+            _ => false,
+        }
+        if !ok {
+            self.error("E0200", d.file, tspan, "stage0 supports `impl Drop` only for structs and non-generic enums".to_string())
+            return
+        }
+        const tname = self.ty_name(src, owner)
+        if !self.drop_shape(src, d) {
+            self.error("E0401", d.file, tspan, "`impl Drop for {tname}` must define exactly `fn drop(mut self)`")
+            return
+        }
+        const (is_copy, existing) = match owner {
+            .Struct(s) => (struct_decl(src, self.structs[s as usize].decl).is_copy, self.structs[s as usize].drop_fn),
+            .Enum(e) => (self.enums[e as usize].is_copy, self.enums[e as usize].drop_fn),
+            _ => (false, None),
+        }
+        if is_copy {
+            self.error("E0502", d.file, tspan, "`{tname}` is a `copy` type, so it cannot implement `Drop`")
+            return
+        }
+        if existing is Some(_) {
+            self.error("E0301", d.file, tspan, "`Drop` is implemented more than once for `{tname}`")
+            return
+        }
+        self.fns.push(fn_info(d, Some(0), Some(self_ty), params))
+        const idx = (self.fns.len() - 1) as! u32
+        match owner {
+            .Struct(s) => {
+                self.structs[s as usize].drop_fn = Some(idx)
+            },
+            .Enum(e) => {
+                self.enums[e as usize].drop_fn = Some(idx)
+            },
+            _ => {},
+        }
+    }
+
+    /// Exactly `fn drop(mut self)`, named as the trait's method.
+    fn drop_shape(self, src: Sources, d: DeclRef) -> bool {
+        const imp = impl_decl(src, d)
+        const name = match self.lang.get("drop".to_string()) {
+            Some(.Trait(t)) if !self.traits[t as usize].methods.is_empty() => self.traits[t as usize].methods[0].0.clone(),
+            _ => return false,
+        }
+        if imp.fns.len() != 1 {
+            return false
+        }
+        ref f = imp.fns[0]
+        const mut_self = if f.self_param is Some(sp) { sp.mode is .Mut } else { false }
+        f.name.name == name && f.params.is_empty() && f.ret is None && mut_self
+    }
+
+    /// The hidden method of each `invariant` clause. Stage0 checks
+    /// invariants of non-generic structs only.
+    pub fn register_invariants(mut self, src: Sources) {
+        for sid in 0..self.structs.len() {
+            const d = self.structs[sid].decl
+            const decl = struct_decl(src, d)
+            if decl.invariants.is_empty() || self.structs[sid].generic is Some(_) {
+                continue
+            }
+            if !decl.generics.is_empty() {
+                const msg = "invariants of generic structs are not yet supported by stage0".to_string()
+                self.error("E0200", d.file, decl.invariants[0].sig_span, msg)
+                continue
+            }
+            for k in 0..decl.invariants.len() {
+                var info = fn_info(d, Some(k as! u32), Some(Ty.Struct(sid as! u32)), List.new())
+                info.invariant_of = Some(sid as! u32)
+                self.fns.push(info)
+                const idx = (self.fns.len() - 1) as! u32
+                self.structs[sid].invariants.push(idx)
+            }
+        }
+    }
+}
+
+fn method_index(ms: [(String, u32)], name: str) -> usize? {
+    for i in 0..ms.len() {
+        if ms[i].0.as_str() == name {
+            return Some(i)
+        }
+    }
+    None
+}

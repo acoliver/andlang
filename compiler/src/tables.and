@@ -45,19 +45,24 @@ impl Globals {
     }
 
     /// `u0:main` for a user module, `std:std` for the library.
-    fn module_label(self, src: Sources, file: u32) -> String {
+    pub fn module_label(self, src: Sources, file: u32) -> String {
         if self.is_std(file) { "std:std".to_string() } else { "u{file}:{src.module}" }
     }
 
     pub fn dump_types(self, src: Sources) -> String {
         var out = "program {src.package} {src.module} main=0 link=-\n"
+        self.dump_tables(src, mut out)
+        out
+    }
+
+    /// The struct and enum tables.
+    pub fn dump_tables(self, src: Sources, mut out: String) {
         for i in 0..self.structs.len() {
             self.dump_struct(src, i, mut out)
         }
         for i in 0..self.enums.len() {
             self.dump_enum(src, i, mut out)
         }
-        out
     }
 
     fn dump_struct(self, src: Sources, i: usize, mut out: String) {
@@ -74,7 +79,7 @@ impl Globals {
         flag(mut flags, decl.kind is .Tuple(_), "tuple")
         flag(mut flags, seq, "seq")
         const module = self.module_label(src, info.decl.file)
-        out.push_str("  struct {i} {self.ty_name(src, t)} {module} drop=-{flags}\n")
+        out.push_str("  struct {i} {self.ty_name(src, t)} {module} drop={drop_label(info.drop_fn)}{flags}\n")
         for f in info.fields {
             const sr = if f.static_ref { " static_ref" } else { "" }
             out.push_str("    field {f.name} {self.dump_ty(src, f.ty)}{sr}\n")
@@ -92,7 +97,8 @@ impl Globals {
         const module = if info.decl is Some(d) { self.module_label(src, d.file) } else { "std:std".to_string() }
         const generic = self.generic_label(src, i)
         const tag = info.tag_ty.name()
-        out.push_str("  enum {i} {self.ty_name(src, t)} {module} tag={tag} drop=- generic={generic}{flags}\n")
+        const drop = drop_label(info.drop_fn)
+        out.push_str("  enum {i} {self.ty_name(src, t)} {module} tag={tag} drop={drop} generic={generic}{flags}\n")
         for v in info.variants {
             out.push_str("    variant {v.name} {v.tag}\n")
             for (k, f) in v.fields.enumerate() {
@@ -133,4 +139,8 @@ fn flag(mut flags: String, on: bool, name: str) {
         flags.push_str(" ")
         flags.push_str(name)
     }
+}
+
+fn drop_label(f: u32?) -> String {
+    if f is Some(i) { "{i}" } else { "-".to_string() }
 }

@@ -1,0 +1,162 @@
+// Function signatures, the entry point and enum tags (stage0/src/check/
+// impls.rs `compute_sig`, program.rs `find_main`, globals.rs `enum_tags`),
+// and the facts about a function that its declaration shows: its kind, IR
+// name, and whether it has preconditions.
+
+import self.ast.{Contract, ContractKind, Span}
+import self.types.{Ty}
+import self.globals.{Globals, Sources, Sig, SigParam, Generic, fn_decl, copy_ids}
+
+impl Globals {
+    /// The signature of every function, in table order.
+    pub fn compute_sigs(mut self, src: Sources) {
+        for i in 0..self.fns.len() {
+            const prev = self.view_for(self.fns[i].decl.file)
+            const sig = self.compute_sig(src, i)
+            self.sigs.push(sig)
+            self.set_view(prev)
+        }
+    }
+
+    fn compute_sig(mut self, src: Sources, i: usize) -> Sig {
+        const d = self.fns[i].decl
+        const f = fn_decl(src, d, self.fns[i].member)
+        const generics = copy_ids(self.fns[i].generics[..])
+        const mark = self.push_env(generics[..])
+        const owner = self.fns[i].owner
+        var params = List[SigParam].new()
+        if f.self_param is Some(sp) && owner is Some(t) {
+            params.push(SigParam { name: "self".to_string(), mode: sp.mode, ty: t, span: sp.span })
+        }
+        for p in f.params {
+            for q in params {
+                if q.name == p.name.name {
+                    self.error("E0301", d.file, p.name.span, "the parameter `{p.name.name}` is declared more than once")
+                    break
+                }
+            }
+            const ty = self.resolve_type(src, d.file, p.ty, owner)
+            params.push(SigParam { name: p.name.name.clone(), mode: p.mode, ty, span: p.name.span })
+        }
+        const ret = if f.ret is Some(r) { self.resolve_type(src, d.file, r, owner) } else { Ty.Unit }
+        self.pop_env(mark)
+        Sig { params, ret }
+    }
+
+    /// The entry point: `fn main()` or `fn main() -> Result[(), E]` with a
+    /// displayable `E` ([items.fn]), declared in the entry file.
+    pub fn find_main(mut self, src: Sources) -> u32? {
+        const i = match self.lookup("main") {
+            Some(.Fn(i)) if self.fns[i as usize].decl.file == 0 => i,
+            _ => {
+                self.error("E0001", 0, Span { start: 0, end: 0 }, "no `main` function".to_string())
+                return None
+            },
+        }
+        const d = self.fns[i as usize].decl
+        const f = fn_decl(src, d, None)
+        if !f.params.is_empty() || !self.main_ret_ok(self.sigs[i as usize].ret) {
+            self.error("E0004", d.file, f.sig_span, "`main` must have the signature `fn main()`".to_string())
+        }
+        Some(i)
+    }
+
+    fn main_ret_ok(self, ret: Ty) -> bool {
+        match ret {
+            .Unit | .Error => true,
+            .Enum(e) => match self.enums[e as usize].generic {
+                Some((.Result, args)) => args[0] is .Unit && displayable(args[1]),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The tags of every declared enum and its instances: consecutive from
+    /// 0 ([items.enum]). (Explicit tag values are not yet ported.)
+    pub fn enum_tags(mut self) {
+        for e in 0..self.enums.len() {
+            if self.enums[e].decl is None {
+                continue
+            }
+            for v in 0..self.enums[e].variants.len() {
+                self.enums[e].variants[v].tag = v as! i64
+            }
+        }
+    }
+
+    /// `normal`, `template` or `extern`, as the IR dump writes it.
+    pub fn fn_kind(self, src: Sources, i: usize) -> str {
+        const f = fn_decl(src, self.fns[i].decl, self.fns[i].member)
+        if f.extern_c {
+            "extern"
+        } else if self.fns[i].generics.is_empty() {
+            "normal"
+        } else {
+            "template"
+        }
+    }
+
+    /// The IR name: `Type.method`, or `@symbol` for a foreign function.
+    pub fn fn_ir_name(self, src: Sources, i: usize) -> String {
+        const f = fn_decl(src, self.fns[i].decl, self.fns[i].member)
+        if f.extern_c {
+            return "@{f.name.name}"
+        }
+        match self.fns[i].owner {
+            Some(o) => "{self.ty_name(src, self.nominal_template(o))}.{f.name.name}",
+            None => f.name.name.clone(),
+        }
+    }
+
+    /// Whether the function checks preconditions: its own `requires`
+    /// clauses, or those it inherits from the trait method it implements
+    /// ([contract.interface]), which must use the trait's parameter names.
+    pub fn has_preconditions(self, src: Sources, i: usize) -> bool {
+        const f = fn_decl(src, self.fns[i].decl, self.fns[i].member)
+        if any_requires(f.contracts[..]) {
+            return true
+        }
+        const t = match self.fns[i].implements {
+            Some(t) => t as usize,
+            None => return false,
+        }
+        const tr = fn_decl(src, self.fns[t].decl, self.fns[t].member)
+        if tr.contracts.is_empty() || f.params.len() != tr.params.len() {
+            return false
+        }
+        for k in 0..f.params.len() {
+            if f.params[k].name.name != tr.params[k].name.name {
+                return false
+            }
+        }
+        any_requires(tr.contracts[..])
+    }
+
+    /// `Option.expect` and `Result.expect` borrow their message first.
+    pub fn borrows_first(self, i: usize) -> bool {
+        for role in ["option.expect", "result.expect"] {
+            if self.lang.get(role.to_string()) is Some(.Fn(f)) && f as usize == i {
+                return true
+            }
+        }
+        false
+    }
+}
+
+fn any_requires(cs: [Contract]) -> bool {
+    for c in cs {
+        if !(c.kind is .Ensures) {
+            return true
+        }
+    }
+    false
+}
+
+/// The error types `main` can print.
+fn displayable(t: Ty) -> bool {
+    match t {
+        .Int(_) | .Float(_) | .Bool | .Str | .Error => true,
+        _ => false,
+    }
+}

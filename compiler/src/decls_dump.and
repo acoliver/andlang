@@ -1,0 +1,100 @@
+// `andlang decls`: the type tables, then every function as declared (its
+// signature, its parameters as its only locals, and an empty body), as
+// stage0/src/check/program.rs `declaration` and ir/dump.rs print them.
+
+import self.ast.{ParamMode, InlineHint}
+import self.types.{Ty}
+import self.globals.{Globals, Sources, fn_decl}
+
+impl Globals {
+    pub fn dump_decls(self, src: Sources, main: u32) -> String {
+        var out = "program {src.package} {src.module} main={main} link={self.link_libraries(src)}\n"
+        self.dump_tables(src, mut out)
+        for i in 0..self.fns.len() {
+            self.dump_fn(src, i, mut out)
+        }
+        out
+    }
+
+    /// The libraries named by `@link`, sorted and without repeats.
+    fn link_libraries(self, src: Sources) -> String {
+        var libs = List[String].new()
+        for info in self.fns {
+            const f = fn_decl(src, info.decl, info.member)
+            if f.link is Some(l) && !libs.contains(l.name) {
+                libs.push(l.name.clone())
+            }
+        }
+        if libs.is_empty() {
+            return "-".to_string()
+        }
+        sort_strings(mut libs)
+        libs.join(",")
+    }
+
+    fn dump_fn(self, src: Sources, i: usize, mut out: String) {
+        ref info = self.fns[i]
+        const f = fn_decl(src, info.decl, info.member)
+        const module = self.module_label(src, info.decl.file)
+        const file = info.decl.file
+        // A trait method without a default body has nothing to check.
+        if info.trait_id is Some(_) && f.body is None {
+            out.push_str("  fn {i} {f.name.name} template {module} src={file} params=[] ret=() loops=0 export=- inline=-\n")
+            out.push_str("    block : ()\n")
+            return
+        }
+        ref sig = self.sigs[i]
+        var params = String.new()
+        for k in 0..sig.params.len() {
+            if k > 0 {
+                params.push_str(" ")
+            }
+            params.push_str("{k}")
+        }
+        const export = if f.export is Some(e) { e.name.clone() } else { "-".to_string() }
+        var flags = String.new()
+        if self.borrows_first(i) {
+            flags.push_str(" borrows_first")
+        }
+        if self.has_preconditions(src, i) {
+            flags.push_str(" preconditions")
+        }
+        const kind = self.fn_kind(src, i)
+        const head = "  fn {i} {self.fn_ir_name(src, i)} {kind} {module} src={file} params=[{params}]"
+        out.push_str("{head} ret={self.dump_ty(src, sig.ret)} loops=0 export={export} inline={hint(f.inline)}{flags}\n")
+        for (k, p) in sig.params.enumerate() {
+            out.push_str("    local {k} {p.name} {self.dump_ty(src, p.ty)} param {mode(p.mode)} @{p.span.start}:{p.span.end}\n")
+        }
+        if kind != "extern" {
+            out.push_str("    block : ()\n")
+        }
+    }
+}
+
+fn mode(m: ParamMode) -> str {
+    match m {
+        .Borrow => "borrow",
+        .Mut => "mut",
+        .Take => "take",
+    }
+}
+
+fn hint(h: InlineHint?) -> str {
+    match h {
+        Some(.Inline) => "inline",
+        Some(.Never) => "never",
+        Some(.Cold) => "cold",
+        None => "-",
+    }
+}
+
+/// Insertion sort by bytes, as Rust orders strings.
+fn sort_strings(mut xs: List[String]) {
+    for i in 1..xs.len() {
+        var j = i
+        while j > 0 && xs[j].as_str() < xs[j - 1].as_str() {
+            xs.swap(j, j - 1)
+            j -= 1
+        }
+    }
+}

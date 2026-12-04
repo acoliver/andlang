@@ -6,7 +6,7 @@ import self.ast.{StructKind, TypeExpr, Span}
 import self.types.{Ty, IntTy, FnTy, FnParam}
 import self.globals.{
     Globals, Sources, StructInfo, EnumInfo, VariantInfo, VFieldInfo, FieldInfo, Generic, generic_key,
-    struct_decl, enum_decl, copy_tys, copy_ids, clone_variants,
+    struct_decl, enum_decl, copy_tys, copy_ids, clone_variants, struct_info,
 }
 
 fn param_tys(ps: [u32]) -> List[Ty] {
@@ -68,6 +68,8 @@ impl Globals {
             tag_ty: IntTy.U8,
             explicit_tag: false,
             variants,
+            methods: Map.new(),
+            drop_fn: None,
         })
         const _ = self.enum_ids.insert(key, id)
         Ty.Enum(id)
@@ -116,6 +118,8 @@ impl Globals {
             tag_ty: t.tag_ty,
             explicit_tag: t.explicit_tag,
             variants: List.new(),
+            methods: Map.new(),
+            drop_fn: t.drop_fn,
         }
         const template_variants = clone_variants(t.variants[..])
         const _ = self.enum_ids.insert(key, id)
@@ -145,7 +149,7 @@ impl Globals {
         const id = self.structs.len() as! u32
         const decl = self.structs[tpl as usize].decl
         const map = zip_params(self.structs[tpl as usize].params[..], args[..])
-        self.structs.push(StructInfo { decl, fields: List.new(), params: List.new(), generic: Some((tpl, args)), state: 2 })
+        self.structs.push(struct_info(decl, List.new(), Some((tpl, args)), 2))
         const _ = self.struct_ids.insert(key, id)
         var fields = List[FieldInfo].new()
         for i in 0..self.structs[tpl as usize].fields.len() {
@@ -155,6 +159,7 @@ impl Globals {
             fields.push(FieldInfo { name, ty: self.subst(src, ty, map[..]), static_ref })
         }
         self.structs[id as usize].fields = fields
+        self.structs[id as usize].drop_fn = self.structs[tpl as usize].drop_fn
         Ty.Struct(id)
     }
 

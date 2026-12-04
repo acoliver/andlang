@@ -4,6 +4,7 @@
 //   andlang lex FILE...    the token dump of `andlang lex`
 //   andlang parse FILE...  the syntax tree dump of `andlang parse`
 //   andlang types FILE     the type tables of `andlang types`
+//   andlang decls FILE     the declarations of `andlang decls`
 //
 // With more than one file, each dump is preceded by `== FILE`.
 import std.env
@@ -26,9 +27,12 @@ import self.typeres
 import self.instances
 import self.fields
 import self.tables
-import self.check_main.{types_command}
+import self.impls
+import self.sigs
+import self.decls_dump
+import self.check_main.{types_command, decls_command}
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang types FILE"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls FILE"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -90,6 +94,9 @@ fn main() {
     const args = env.args()
     if args.len() == 3 && args[1].as_str() == "types" {
         process.exit(types_command(args[2].as_str()))
+    }
+    if args.len() == 3 && args[1].as_str() == "decls" {
+        process.exit(decls_command(args[2].as_str()))
     }
     if args.len() < 3 || (args[1].as_str() != "lex" && args[1].as_str() != "parse") {
         eprintln(USAGE)

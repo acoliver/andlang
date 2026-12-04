@@ -1,16 +1,19 @@
-// `andlang types FILE`: the type tables of a program, as stage0's
-// `andlang types` prints them. The checker runs up to the point where the
-// struct and enum tables are resolved (ir::Depth::Types in stage0).
+// `andlang types FILE` and `andlang decls FILE`: the checker's tables as
+// stage0 prints them. `types` stops where the struct and enum tables are
+// resolved (ir::Depth::Types in stage0); `decls` goes on through impls,
+// signatures and enum tags, and prints every function as declared
+// (ir::Depth::Declarations).
 //
-// Not yet ported: imports and packages, constant evaluation (array
-// lengths given by constants). Programs that need them exit with status 3
-// and a `not yet ported` message, so a comparison can tell them apart from
-// real differences.
+// Not yet ported: imports and packages, `@derive`, and constant evaluation
+// (constants, statics, field defaults, explicit enum tags, array lengths
+// given by constants). Programs that need them exit with status 3 and a
+// `not yet ported` message, so a comparison can tell them apart from real
+// differences.
 
 import std.env
 import std.fs
 import std.path
-import self.ast.{Ast}
+import self.ast.{Ast, StructKind}
 import self.lexer.{lex}
 import self.parser.{parse}
 import self.cfg.{host}
@@ -82,20 +85,100 @@ fn check_types(src: Sources) -> Globals {
     g
 }
 
-/// Runs `andlang types FILE`; returns the exit status.
-pub fn types_command(file: str) -> i32 {
-    const src = match sources(file) {
-        Ok(s) => s,
+/// What the declarations slice needs that is not yet ported, if anything.
+fn needs_unported(src: Sources) -> str? {
+    for f in 0..src.files.len() {
+        for item in src.files[f].items {
+            match item.kind {
+                .Const(_) | .Static(_) if f == 0 => return Some("constants and statics"),
+                .Struct(s) => {
+                    if f == 0 && !s.derives.is_empty() {
+                        return Some("@derive")
+                    }
+                    if s.kind is .Named(fs) {
+                        for fd in fs {
+                            if fd.default is Some(_) {
+                                return Some("field defaults")
+                            }
+                        }
+                    }
+                },
+                .Enum(e) => {
+                    if f == 0 && !e.derives.is_empty() {
+                        return Some("@derive")
+                    }
+                    for v in e.variants {
+                        if v.tag is Some(_) {
+                            return Some("explicit enum tags")
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    None
+}
+
+/// The passes after the type tables, up to the declarations.
+fn check_decls(mut g: Globals, src: Sources) -> u32? {
+    g.register_impls(src)
+    g.register_invariants(src)
+    g.compute_sigs(src)
+    const main = g.find_main(src)
+    g.enum_tags()
+    main
+}
+
+/// The sources of `file`, or the exit status after reporting why not.
+fn program_sources(file: str) -> Result[Sources, i32] {
+    match sources(file) {
+        Ok(s) => Ok(s),
         Err(msg) => {
             eprintln(msg)
-            return if msg.as_str().starts_with("not yet ported") { 3 } else { 1 }
+            Err(if msg.as_str().starts_with("not yet ported") { 3 } else { 1 })
         },
+    }
+}
+
+/// Runs `andlang types FILE`; returns the exit status.
+pub fn types_command(file: str) -> i32 {
+    const src = match program_sources(file) {
+        Ok(s) => s,
+        Err(status) => return status,
     }
     const g = check_types(src)
     if !g.has_errors() {
         print(g.dump_types(src))
         return 0
     }
+    report(g)
+}
+
+/// Runs `andlang decls FILE`; returns the exit status.
+pub fn decls_command(file: str) -> i32 {
+    const src = match program_sources(file) {
+        Ok(s) => s,
+        Err(status) => return status,
+    }
+    if needs_unported(src) is Some(what) {
+        eprintln("not yet ported: {what}")
+        return 3
+    }
+    var g = check_types(src)
+    if g.has_errors() {
+        return report(g)
+    }
+    const main = check_decls(mut g, src)
+    if main is Some(m) && !g.has_errors() {
+        print(g.dump_decls(src, m))
+        return 0
+    }
+    report(g)
+}
+
+/// Prints the checker's errors; status 3 if one is a missing port.
+fn report(g: Globals) -> i32 {
     var status = 1
     for p in g.problems {
         eprintln("error[{p.code}] {p.file} {p.span.start}:{p.span.end} {p.message}")

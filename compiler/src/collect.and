@@ -6,7 +6,7 @@ import self.ast.{Ast, GenericParam, TypeExpr, Span, Ident}
 import self.types.{Ty}
 import self.globals.{
     Globals, Sources, DeclRef, Entry, FnInfo, StructInfo, EnumInfo, AliasInfo, TraitInfo, ParamInfo, Bound,
-    item_of, trait_decl, fn_decl, struct_decl, enum_decl, declared_name, visible, copy_ids, copy_tys,
+    item_of, trait_decl, fn_decl, fn_info, struct_info, struct_decl, enum_decl, declared_name, visible, copy_ids, copy_tys,
 }
 import self.types.{IntTy}
 
@@ -72,7 +72,7 @@ impl Globals {
                     self.error("E0203", d.file, sp.span, msg)
                 }
                 const generics = self.new_params(d.file, f.generics[..])
-                self.fns.push(FnInfo { decl: d, member: None, owner: None, generics, trait_id: None })
+                self.fns.push(fn_info(d, None, None, generics))
                 Entry.Fn((self.fns.len() - 1) as! u32)
             },
             .Const(_) => {
@@ -81,7 +81,7 @@ impl Globals {
             },
             .Struct(s) => {
                 const params = self.new_params(d.file, s.generics[..])
-                self.structs.push(StructInfo { decl: d, fields: List.new(), params, generic: None, state: 0 })
+                self.structs.push(struct_info(d, params, None, 0))
                 Entry.Struct((self.structs.len() - 1) as! u32)
             },
             .Static(_) => {
@@ -110,6 +110,8 @@ impl Globals {
             tag_ty: IntTy.U8,
             explicit_tag: explicit,
             variants: List.new(),
+            methods: Map.new(),
+            drop_fn: None,
         })
         Entry.Enum((self.enums.len() - 1) as! u32)
     }
@@ -212,7 +214,8 @@ impl Globals {
             var generics = copy_ids(scope)
             generics.extend(own)
             const owner = Some(Ty.Param(self.traits[tid].self_param))
-            const info = FnInfo { decl: d, member: Some(m as! u32), owner, generics, trait_id: Some(tid as! u32) }
+            var info = fn_info(d, Some(m as! u32), owner, generics)
+            info.trait_id = Some(tid as! u32)
             self.fns.push(info)
             const idx = (self.fns.len() - 1) as! u32
             self.traits[tid].methods.push((f.name.name.clone(), idx))
@@ -247,7 +250,7 @@ impl Globals {
 
     /// The bounds of a function's own generic parameters (the last ones);
     /// open associated types become hidden parameters of the function.
-    fn resolve_fn_bounds(mut self, src: Sources, i: usize) {
+    pub fn resolve_fn_bounds(mut self, src: Sources, i: usize) {
         const d = self.fns[i].decl
         const decl = fn_decl(src, d, self.fns[i].member)
         const generics = copy_ids(self.fns[i].generics[..])
