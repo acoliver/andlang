@@ -1,0 +1,113 @@
+// Tuples, tuple fields and `[value; n]` (stage0/src/check/expr.rs
+// `Tuple`, `TupleField`; ops.rs `tuple_field`; data.rs `repeat_lit`).
+
+import self.ast.{Expr as AstExpr, Span}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, ExprKind}
+import self.globals.{Globals, Sources, struct_decl}
+import self.value.{small}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    /// `(a, b)`; an expected tuple type of the same length gives each
+    /// element its hint.
+    pub fn tuple_lit(mut self, src: Sources, elems: [Id[AstExpr]], hint: Ty?, span: Span) -> Id[Expr] {
+        var hints = List[Ty?].new()
+        const n = match hint {
+            Some(h) => if self.resolve(h) is .Tuple(id) { self.tables.tuples[id as usize].len() } else { 0 },
+            None => 0,
+        }
+        for k in 0..elems.len() {
+            if n == elems.len() && hint is Some(h) && self.resolve(h) is .Tuple(id) {
+                hints.push(Some(self.tables.tuples[id as usize][k]))
+            } else {
+                hints.push(None)
+            }
+        }
+        var vals = List[Id[Expr]].new()
+        var tys = List[Ty].new()
+        for k in 0..elems.len() {
+            const v = self.expr_hint(src, elems[k], hints[k])
+            if hints[k] is Some(h) && self.resolve(self.ty_of(v)) is .Ref(_) && !(self.resolve(h) is .Ref(_)) {
+                self.unported("reading a borrow as a tuple element")
+                return self.error_expr(span)
+            }
+            vals.push(v)
+            tys.push(self.ty_of(v))
+        }
+        const ty = self.tables.tuple(tys[..])
+        self.add_expr(ExprKind.Tuple(vals), ty, span)
+    }
+
+    /// The type of field `index` of a tuple or tuple struct; None if not
+    /// ported (through borrows and boxes) or an error.
+    pub fn elem_field_ty(mut self, src: Sources, t: Ty, index: u32) -> Ty? {
+        var elems = List[Ty].new()
+        match self.resolve(t) {
+            .Tuple(id) => {
+                for k in 0..self.tables.tuples[id as usize].len() {
+                    elems.push(self.tables.tuples[id as usize][k])
+                }
+            },
+            .Struct(sid) if self.is_tuple_struct(src, sid) => {
+                for f in self.structs[sid as usize].fields {
+                    elems.push(f.ty)
+                }
+            },
+            _ => {
+                self.unported("tuple fields of this type")
+                return None
+            },
+        }
+        if index as usize >= elems.len() {
+            self.unported("E0403 for a tuple field")
+            return None
+        }
+        Some(elems[index as usize])
+    }
+
+    fn is_tuple_struct(self, src: Sources, sid: u32) -> bool {
+        ref d = struct_decl(src, self.structs[sid as usize].decl)
+        d.kind is .Tuple(_)
+    }
+
+    pub fn tuple_field_expr(mut self, src: Sources, base: Id[AstExpr], index: u32, span: Span) -> Id[Expr] {
+        const b = self.expr(src, base)
+        match self.elem_field_ty(src, self.ty_of(b), index) {
+            Some(t) => self.add_expr(ExprKind.Field(b, index), t, span),
+            None => self.error_expr(span),
+        }
+    }
+
+    /// `[value; count]`: `count` a constant `usize`, `value` of a copy type.
+    pub fn repeat_lit(mut self, src: Sources, value: Id[AstExpr], count: Id[AstExpr], hint: Ty?, span: Span) -> Id[Expr] {
+        const elem_hint = match hint {
+            Some(h) => self.elem_of(h),
+            None => None,
+        }
+        const v = self.expr_hint(src, value, elem_hint)
+        if elem_hint is Some(t) && !self.coerce(src, self.ty_of(v), t, cexpr(src, self.body.file, value).span) {
+            return self.error_expr(span)
+        }
+        const usize = Ty.Int(IntTy.Usize)
+        const c = self.expr_hint(src, count, Some(usize))
+        if !self.coerce(src, self.ty_of(c), usize, cexpr(src, self.body.file, count).span) {
+            return self.error_expr(span)
+        }
+        ref ce = self.body.exprs.get(c)
+        const n = match ce.kind {
+            .Int(w) if !w.neg && w.mag <= 4294967295 => w.mag,
+            _ => {
+                self.unported("E0105 and E1004 for an array length")
+                return self.error_expr(span)
+            },
+        }
+        const vt = self.resolve(self.ty_of(v))
+        if !(vt is .Infer(_)) && !(vt is .Error) && !self.is_copy(src, vt) {
+            self.unported("E0501 for `[value; length]`")
+            return self.error_expr(span)
+        }
+        const ty = self.tables.array(self.ty_of(v), n)
+        self.add_expr(ExprKind.Repeat(v, n), ty, span)
+    }
+}

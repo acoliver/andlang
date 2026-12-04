@@ -204,7 +204,9 @@ impl Globals {
             },
             .Array(elems) => self.array_lit(src, elems[..], hint, e.span),
             .Match(s, arms) => self.match_expr(src, s, arms[..], hint, e.span),
-            .InferredVariant(_) | .Tuple(_) | .Closure(_, _, _) | .Repeat(_, _) | .Unsafe(_) | .Unchecked(_) => {
+            .Tuple(elems) => self.tuple_lit(src, elems[..], hint, e.span),
+            .Repeat(v, c) => self.repeat_lit(src, v, c, hint, e.span),
+            .InferredVariant(_) | .Closure(_, _, _) | .Unsafe(_) | .Unchecked(_) => {
                 self.unported("expression form {expr_form(e.kind)} with an expected type")
                 self.error_expr(e.span)
             },
@@ -243,6 +245,9 @@ impl Globals {
             .Array(elems) => self.array_lit(src, elems[..], None, span),
             .Index(b, i) => self.index_expr(src, b, i, span),
             .Match(s, arms) => self.match_expr(src, s, arms[..], None, span),
+            .Tuple(elems) => self.tuple_lit(src, elems[..], None, span),
+            .Repeat(v, c) => self.repeat_lit(src, v, c, None, span),
+            .TupleField(b, i, _) => self.tuple_field_expr(src, b, i, span),
             .StructLit(path, fields, base) => self.struct_lit(src, path[..], fields[..], base, span),
             .Field(b, name) => self.field_expr(src, b, name.clone(), span),
             .Loop(label, body) => self.loop_expr(src, clone_label(label), body, span),

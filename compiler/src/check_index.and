@@ -95,6 +95,12 @@ impl Globals {
                 }
                 Some((local_place(l), self.body.locals[l as usize].ty))
             },
+            .TupleField(base, index, _) => {
+                var (p, t) = self.assign_place(src, base)?
+                const ft = self.elem_field_ty(src, t, index)?
+                p.path.push(Proj.Field(index))
+                Some((p, ft))
+            },
             .Field(base, name) => {
                 var (p, t) = self.assign_place(src, base)?
                 const sid = match self.resolve(t) {

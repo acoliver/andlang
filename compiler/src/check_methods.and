@@ -189,7 +189,14 @@ impl Globals {
         match x.kind {
             .Local(k) => k == l,
             .Int(_) | .Float(_) | .FloatLit(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit | .Static(_) => false,
-            .Unary(_, y) | .Field(y, _) => self.mentions_local(y, l),
+            .Unary(_, y) | .Field(y, _) | .Repeat(y, _) => self.mentions_local(y, l),
+            .Tuple(es) | .Array(es) => {
+                var found = false
+                for y in es {
+                    found = found || self.mentions_local(y, l)
+                }
+                found
+            },
             .Struct(_, fs) => {
                 var found = false
                 for (_, y) in fs {

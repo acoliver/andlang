@@ -363,6 +363,7 @@ impl Globals {
         match e.kind {
             .Tuple(es) => self.dump_exprs(src, f, "tuple {at}".as_str(), es[..], mut d),
             .Array(es) => self.dump_exprs(src, f, "array {at}".as_str(), es[..], mut d),
+            .Repeat(x, n) => self.dump_exprs(src, f, "repeat {n} {at}".as_str(), [x][..], mut d),
             .Field(x, i) => self.labeled(src, f, "field {i} {at}".as_str(), x, mut d),
             .Unary(op, x) => self.labeled(src, f, "unary {unop_name(op)} {at}".as_str(), x, mut d),
             .Index(b, i) => self.dump_exprs(src, f, "index {at}".as_str(), [b, i][..], mut d),

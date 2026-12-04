@@ -202,7 +202,7 @@ fn children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Block]]) 
             kids.push(c)
             blocks.push(b)
         },
-        .Unary(_, x) | .Field(x, _) => kids.push(x),
+        .Unary(_, x) | .Field(x, _) | .Repeat(x, _) => kids.push(x),
         .Struct(_, fs) | .Variant(_, _, fs) => {
             for (_, x) in fs {
                 kids.push(x)
