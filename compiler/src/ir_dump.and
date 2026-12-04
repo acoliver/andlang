@@ -419,6 +419,14 @@ impl Globals {
         d.depth -= 1
     }
 
+    /// A node holding a place.
+    fn place_node(self, src: Sources, f: Body, head: str, p: Place, mut d: Dump) {
+        d.line(head)
+        d.depth += 1
+        self.dump_place(src, f, p, mut d)
+        d.depth -= 1
+    }
+
     fn dump_aggregate(self, src: Sources, f: Body, id: Id[Expr], at: str, mut d: Dump) {
         const e = f.exprs.get(id)
         match e.kind {
@@ -446,18 +454,11 @@ impl Globals {
                 self.labeled(src, f, "convert {c} {at}".as_str(), x, mut d)
             },
             .Tag(x, tags) => self.labeled(src, f, "tag [{tag_list(tags[..])}] {at}".as_str(), x, mut d),
-            .Take(p) => {
-                d.line("take {at}".as_str())
-                d.depth += 1
-                self.dump_place(src, f, p, mut d)
-                d.depth -= 1
-            },
+            .Closure(ps, b, caps, lo, hi) => self.labeled(src, f, closure_head(ps[..], caps[..], lo, hi, at).as_str(), b, mut d),
+            .Take(p) => self.place_node(src, f, "take {at}".as_str(), p, mut d),
             .AddrOf(p, m) => {
                 const mm = if m { " mut" } else { "" }
-                d.line("addrof{mm} {at}".as_str())
-                d.depth += 1
-                self.dump_place(src, f, p, mut d)
-                d.depth -= 1
+                self.place_node(src, f, "addrof{mm} {at}".as_str(), p, mut d)
             },
             .Index(b, i) => self.dump_exprs(src, f, "index {at}".as_str(), [b, i][..], mut d),
             .Binary(op, l, r) => {
@@ -552,6 +553,36 @@ fn tag_list(tags: [i64]) -> String {
             out.push(' ')
         }
         out.push_str(tags[k].to_string().as_str())
+    }
+    out
+}
+
+fn closure_head(ps: [u32], caps: [(u32, bool)], lo: u32, hi: u32, at: str) -> String {
+    "closure params=[{id_list(ps)}] captures=[{capture_list(caps)}] locals={lo}..{hi} {at}"
+}
+
+fn id_list(ids: [u32]) -> String {
+    var out = String.new()
+    for k in 0..ids.len() {
+        if k > 0 {
+            out.push(' ')
+        }
+        out.push_str(ids[k].to_string().as_str())
+    }
+    out
+}
+
+/// Captures as `id` or `idm` (mutable), separated by spaces.
+fn capture_list(caps: [(u32, bool)]) -> String {
+    var out = String.new()
+    for k in 0..caps.len() {
+        if k > 0 {
+            out.push(' ')
+        }
+        out.push_str(caps[k].0.to_string().as_str())
+        if caps[k].1 {
+            out.push('m')
+        }
     }
     out
 }

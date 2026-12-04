@@ -1,0 +1,122 @@
+// Closures (stage0/src/check/closure.rs `closure`; args.rs
+// `closure_args_exclusive`): parameters typed from the expected function
+// type when it has their number, the body checked as a function of its
+// own, and the outer locals it uses recorded as captures (`capture`).
+// E0401 for a mismatched closure and E0601 for a closure argument are not
+// ported.
+
+import self.ast.{Expr as AstExpr, ClosureParam, TypeExpr, ParamMode, Span}
+import self.types.{Ty, FnTy, FnParam}
+import self.ir.{Expr, ExprKind, CallArg, LocalKind, local_place}
+import self.globals.{Globals, Sources}
+import self.body.{Class}
+import self.check_user_methods.{same_mode}
+import self.const_expr.{cexpr}
+
+impl Globals {
+    pub fn closure(mut self, src: Sources, params: [ClosureParam], ret: Id[TypeExpr]?, body: Id[AstExpr], hint: Ty?, span: Span) -> Id[Expr] {
+        var expected: u32? = None
+        if hint is Some(h) && self.resolve(h) is .Fn(f) && self.tables.fn_types[f as usize].params.len() == params.len() {
+            expected = Some(f)
+        }
+        const start = self.body.locals.len() as! u32
+        self.body.closures.push((start, List.new()))
+        const saved_ret = self.body.ret
+        const saved_loops = std.mem.replace(mut self.body.loops, List.new())
+        const saved_barrier = self.body.defer_barrier
+        self.body.defer_barrier = None
+        self.body.scopes.push(List.new())
+        var ids = List[u32].new()
+        var pts = List[FnParam].new()
+        for k in 0..params.len() {
+            const (id, fp) = self.closure_param(src, params[k], expected, k)
+            ids.push(id)
+            pts.push(fp)
+        }
+        const rt = self.closure_ret(src, ret, expected, span)
+        self.body.ret = rt
+        const b = self.expr_hint(src, body, Some(rt))
+        const cb = self.coerce_expr(src, b, rt, cexpr(src, self.body.file, body).span)
+        self.body.ret = saved_ret
+        self.body.loops = saved_loops
+        self.body.defer_barrier = saved_barrier
+        const _ = self.body.scopes.pop()
+        var top = self.body.closures.pop().unwrap()
+        const end = self.body.locals.len() as! u32
+        const ty = self.tables.function(FnTy { params: pts, ret: rt, c_abi: false })
+        self.add_expr(ExprKind.Closure(ids, cb, take top.1, start, end), ty, span)
+    }
+
+    /// Parameter `k`: its mode and type, from the closure or the expected
+    /// function type `expected`.
+    fn closure_param(mut self, src: Sources, p: ClosureParam, expected: u32?, k: usize) -> (u32, FnParam) {
+        var emode: ParamMode? = None
+        var ety: Ty? = None
+        if expected is Some(f) {
+            emode = Some(self.tables.fn_types[f as usize].params[k].mode)
+            ety = Some(self.tables.fn_types[f as usize].params[k].ty)
+        }
+        const mode = if !(p.mode is .Borrow) { p.mode } else if emode is Some(m) { m } else { ParamMode.Borrow }
+        if emode is Some(m) && !same_mode(m, mode) {
+            self.unported("E0401 for a closure parameter mode")
+        }
+        const ty = match p.ty {
+            Some(t) => {
+                const pt = self.resolve_type(src, self.body.file, t, self.body.self_ty)
+                if ety is Some(e) && !self.coerce(src, e, pt, p.name.span) {
+                    self.unported("E0401 for a closure parameter type")
+                }
+                pt
+            },
+            None => if ety is Some(e) { e } else { self.fresh(Class.Any) },
+        }
+        const id = self.declare_local(p.name.name.as_str(), p.name.span, ty, LocalKind.Param(mode))
+        (id, FnParam { mode, ty })
+    }
+
+    fn closure_ret(mut self, src: Sources, ret: Id[TypeExpr]?, expected: u32?, span: Span) -> Ty {
+        match ret {
+            Some(t) => {
+                const rt = self.resolve_type(src, self.body.file, t, self.body.self_ty)
+                if expected is Some(f) && !self.coerce(src, rt, self.tables.fn_types[f as usize].ret, span) {
+                    self.unported("E0401 for a closure result type")
+                }
+                rt
+            },
+            None => if expected is Some(f) { self.tables.fn_types[f as usize].ret } else { self.fresh(Class.Any) },
+        }
+    }
+
+    /// A closure argument that assigns or mutably borrows what it captures
+    /// conflicts with every other use of those variables (E0601, not
+    /// ported).
+    pub fn closure_args_exclusive(mut self, out: [CallArg]) -> bool {
+        for i in 0..out.len() {
+            var caps = List[(u32, bool)].new()
+            if out[i] is .Borrow(v) {
+                ref x = self.body.exprs.get(v)
+                if x.kind is .Closure(_, _, cs, _, _) {
+                    for c in cs {
+                        caps.push(c)
+                    }
+                }
+            }
+            for c in caps {
+                for j in 0..out.len() {
+                    if j == i {
+                        continue
+                    }
+                    const conflict = match out[j] {
+                        .Mut(q, _) | .MutView(_, q, _) => self.places_overlap(q, local_place(c.0)),
+                        .Borrow(w) | .Take(w) => c.1 && self.mentions(w, local_place(c.0)),
+                    }
+                    if conflict {
+                        self.unported("E0601 for a closure argument")
+                        return false
+                    }
+                }
+            }
+        }
+        true
+    }
+}

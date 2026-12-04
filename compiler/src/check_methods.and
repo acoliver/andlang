@@ -150,7 +150,7 @@ impl Globals {
     }
 
     /// Whether `e` names a place (stage0's `is_place_expr`).
-    pub fn is_place_expr(self, src: Sources, e: Id[AstExpr]) -> bool {
+    pub fn is_place_expr(mut self, src: Sources, e: Id[AstExpr]) -> bool {
         const x = cexpr(src, self.body.file, e)
         match x.kind {
             .Paren(y) => self.is_place_expr(src, y),

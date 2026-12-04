@@ -35,7 +35,7 @@ impl Globals {
     }
 
     /// The name of a prelude variant called as a function.
-    pub fn prelude_callee(self, src: Sources, c: Id[AstExpr]) -> Ident? {
+    pub fn prelude_callee(mut self, src: Sources, c: Id[AstExpr]) -> Ident? {
         const x = cexpr(src, self.body.file, c)
         match x.kind {
             .Name(id) if self.prelude_variant(id.name.as_str()) is Some(_) => Some(id.clone()),
@@ -152,7 +152,7 @@ impl Globals {
     }
 
     /// The enum a path base names: an enum item, or `Self` in its impl.
-    pub fn enum_name(self, src: Sources, base: Id[AstExpr]) -> u32? {
+    pub fn enum_name(mut self, src: Sources, base: Id[AstExpr]) -> u32? {
         const x = cexpr(src, self.body.file, base)
         const n = match x.kind {
             .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),

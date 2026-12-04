@@ -15,7 +15,7 @@ import self.const_expr.{cexpr}
 
 impl Globals {
     /// `a.b.c` as names, when its root is not a local or an item.
-    pub fn unbound_path(self, src: Sources, e: Id[AstExpr]) -> List[String]? {
+    pub fn unbound_path(mut self, src: Sources, e: Id[AstExpr]) -> List[String]? {
         const x = cexpr(src, self.body.file, e)
         match x.kind {
             .Name(n) => {

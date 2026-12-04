@@ -136,7 +136,7 @@ impl Globals {
 
     /// `Some`, `None`, `Ok` or `Err` when no local or item has the name:
     /// the prelude enum and the variant's index.
-    pub fn prelude_variant(self, name: str) -> (Generic, u32)? {
+    pub fn prelude_variant(mut self, name: str) -> (Generic, u32)? {
         if self.lookup_local(name) is Some(_) || self.lookup(name) is Some(_) {
             return None
         }

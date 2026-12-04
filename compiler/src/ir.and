@@ -219,6 +219,9 @@ pub enum ExprKind {
     Field(Id[Expr], u32),
     Deref(Id[Expr]),
     PtrCast(Id[Expr]),
+    /// A closure: its parameters, body, captured outer locals (`true`:
+    /// mutably), and the range of locals it declares.
+    Closure(List[u32], Id[Expr], List[(u32, bool)], u32, u32),
     /// `take x`: moves out of a `var`, leaving it unusable until assigned.
     Take(Place),
     /// A numeric conversion: `as!` (wrapping) or lossless `as`.

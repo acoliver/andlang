@@ -140,6 +140,7 @@ impl Globals {
             .Local(l) => l,
             .Static(_) => return None,
         }
+        self.capture(l, true)
         if p.path.is_empty() && self.resolve(t) is .Ref(_) {
             self.unported("assigning through a `mut ref`")
             return None
@@ -196,7 +197,8 @@ impl Globals {
             .Unsafe(b) => self.unsafe_block(src, b, hint, e.span),
             .InferredVariant(name) => self.inferred_variant(src, name, None, hint, e.span),
             .Call(c, args) if self.inferred_callee(src, c) is Some(name) => self.inferred_variant(src, name, Some(args[..]), hint, e.span),
-            .Closure(_, _, _) | .Unchecked(_) => {
+            .Closure(ps, r, b) => self.closure(src, ps[..], r, b, hint, e.span),
+            .Unchecked(_) => {
                 self.unported("expression form {expr_form(e.kind)} with an expected type")
                 self.error_expr(e.span)
             },
@@ -251,6 +253,7 @@ impl Globals {
             .Try(inner) => self.try_expr(src, inner, span),
             .Cast(k, inner, t) => self.cast_expr(src, k, inner, t, span),
             .Take(inner) => self.take_expr(src, inner, span),
+            .Closure(ps, r, b) => self.closure(src, ps[..], r, b, None, span),
             _ => {
                 self.unported("expression form {expr_form(e.kind)}")
                 self.error_expr(span)

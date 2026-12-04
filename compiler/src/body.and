@@ -59,6 +59,9 @@ pub struct Body {
     pub root: Id[Block]?
     /// The first form met that the self-hosted checker does not handle yet.
     pub unported: String?
+    /// The closures being checked, innermost last: the first local of
+    /// each, and the outer locals it uses (`true`: mutably).
+    pub closures: List[(u32, List[(u32, bool)])]
 }
 
 pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
@@ -80,6 +83,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         defer_barrier: None,
         root: None,
         unported: None,
+        closures: List.new(),
     }
 }
 
@@ -254,7 +258,7 @@ impl Globals {
 
     // ---------------------------------------------------------------- scopes
 
-    pub fn lookup_local(self, name: str) -> u32? {
+    pub fn lookup_local(mut self, name: str) -> u32? {
         var s = self.body.scopes.len()
         while s > 0 {
             s -= 1
@@ -263,11 +267,32 @@ impl Globals {
                 k -= 1
                 const id = self.body.scopes[s][k]
                 if self.body.locals[id as usize].name.as_str() == name {
+                    self.capture(id, false)
                     return Some(id)
                 }
             }
         }
         None
+    }
+
+    /// A use of local `id`: inside closures declared after it, a capture
+    /// (`mutable` if it is modified or borrowed `mut`).
+    pub fn capture(mut self, id: u32, mutable: bool) {
+        for k in 0..self.body.closures.len() {
+            if id >= self.body.closures[k].0 {
+                continue
+            }
+            var found = false
+            for c in 0..self.body.closures[k].1.len() {
+                if self.body.closures[k].1[c].0 == id {
+                    self.body.closures[k].1[c].1 = self.body.closures[k].1[c].1 || mutable
+                    found = true
+                }
+            }
+            if !found {
+                self.body.closures[k].1.push((id, mutable))
+            }
+        }
     }
 
     pub fn declare_local(mut self, name: str, decl: Span, ty: Ty, kind: LocalKind) -> u32 {

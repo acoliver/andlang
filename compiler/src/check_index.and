@@ -110,7 +110,7 @@ impl Globals {
     }
 
     /// Whether `e` names a function item (`f[T]` is a generic function).
-    fn is_fn_name(self, src: Sources, e: Id[AstExpr]) -> bool {
+    fn is_fn_name(mut self, src: Sources, e: Id[AstExpr]) -> bool {
         const x = cexpr(src, self.body.file, e)
         match x.kind {
             .Name(n) => self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is Some(.Fn(_)),
@@ -192,7 +192,7 @@ impl Globals {
 impl Globals {
     /// The type of a local or a field path into one, without checking it
     /// (stage0's `simple_type`).
-    pub fn simple_type(self, src: Sources, e: Id[AstExpr]) -> Ty? {
+    pub fn simple_type(mut self, src: Sources, e: Id[AstExpr]) -> Ty? {
         const x = cexpr(src, self.body.file, e)
         match x.kind {
             .Name(id) => if self.lookup_local(id.name.as_str()) is Some(l) { Some(self.body.locals[l as usize].ty) } else { None },
@@ -254,7 +254,7 @@ impl Globals {
     }
 
     /// Whether `base[i]` calls the `index` method of a library type.
-    pub fn index_hook(self, src: Sources, base: Id[AstExpr]) -> bool {
+    pub fn index_hook(mut self, src: Sources, base: Id[AstExpr]) -> bool {
         if self.simple_type(src, base) is Some(t) { self.has_lang_impl(t, "index") } else { false }
     }
 
