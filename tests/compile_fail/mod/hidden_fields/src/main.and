@@ -1,0 +1,20 @@
+// spec: items.vis, mod.import
+// since: v0.09
+// stderr-contains: src/main.and:14:15: error[E0306]: `Rect` cannot be constructed here: fields `h`, `depth` are not accessible
+// stderr-contains: src/main.and:16:17: error[E0306]: field `h` is private to its declaring module
+// stderr-contains: src/main.and:17:21: error[E0306]: field `depth` is private to its declaring module
+// stderr-contains: src/main.and:18:28: error[E0306]: field `h` is private to its declaring module
+// stderr-contains: src/main.and:18:34: error[E0306]: field `depth` is private to its declaring module
+// stderr-contains: src/main.and:19:15: error[E0306]: `Tag` cannot be constructed here: field `secret` is not accessible
+// An imported struct's private fields cannot be read, matched or given,
+// and a literal cannot fill them from defaults either.
+import self.shapes.{Rect, Tag, square}
+
+fn main() {
+    const r = Rect { w: 2 }
+    const s = square(3)
+    println("{s.h}")
+    const Rect { w, depth, .. } = s
+    const t = Rect { w: 1, h: 2, depth: 3 }
+    const u = Tag { id: 1 }
+}

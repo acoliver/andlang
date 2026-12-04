@@ -58,7 +58,7 @@ impl Globals {
         const s = self.lookup_local("self")?
         const v = self.add_expr(ExprKind.Local(s), self.body.locals[s as usize].ty, id.span)
         const b = self.auto_deref(v)
-        if !self.field_accessible(src, sid, i) {
+        if !self.check_struct_field(src, sid, i, id) {
             return Some(self.error_expr(id.span))
         }
         Some(self.add_expr(ExprKind.Field(b, i as! u32), self.structs[sid as usize].fields[i].ty, id.span))

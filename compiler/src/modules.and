@@ -4,7 +4,7 @@
 // bundled with the compiler are loaded so far; the resolver's errors
 // (E0303, E0305, E0306) and the importable kinds (E0200) are not ported.
 
-import self.ast.{Item as AstItem, Expr as AstExpr, ImportDecl, Span, Visibility}
+import self.ast.{Item as AstItem, Expr as AstExpr, ImportDecl, Span, Visibility, Ident}
 import self.globals.{Globals, Sources, Entry, declared_name, struct_decl}
 import self.const_expr.{cexpr}
 import self.loader.{import_label, label_package}
@@ -98,19 +98,32 @@ impl Globals {
         }
     }
 
-    /// Whether named field `i` of struct `sid` is accessible here
-    /// (stage0's `field_denial`); E0306 is not ported (false, recorded).
-    pub fn field_accessible(mut self, src: Sources, sid: u32, i: usize) -> bool {
+    /// Why named field `i` of struct `sid` is not accessible here, if it
+    /// is not (stage0's `field_denial` and `visibility_denial`).
+    pub fn field_denial(self, src: Sources, sid: u32, i: usize) -> str? {
         const d = self.structs[sid as usize].decl
         ref sd = struct_decl(src, d)
-        var denied = false
-        if sd.kind is .Named(fs) {
-            denied = self.denied(src, self.file_view(d.file), fs[i].vis)
+        const vis = match sd.kind {
+            .Named(fs) => fs[i].vis,
+            _ => return None,
         }
-        if denied {
-            self.unported("E0306 for a field")
+        if !self.denied(src, self.file_view(d.file), vis) {
+            return None
         }
-        !denied
+        Some(if vis is .Pkg { "not public outside its package" } else { "private to its declaring module" })
+    }
+
+    /// E0306 unless named field `i` of `sid` is accessible here (stage0's
+    /// `check_struct_field`).
+    pub fn check_struct_field(mut self, src: Sources, sid: u32, i: usize, name: Ident) -> bool {
+        match self.field_denial(src, sid, i) {
+            Some(reason) => {
+                const file = self.body.file
+                self.error("E0306", file, name.span, "field `{name.name}` is {reason}")
+                false
+            },
+            None => true,
+        }
     }
 
     /// The package of view `v`: None for the library's.

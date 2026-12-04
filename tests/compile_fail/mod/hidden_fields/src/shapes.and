@@ -1,0 +1,9 @@
+pub struct Rect {
+    pub w: i32,
+    h: i32 = 1,
+    depth: i32 = 0,
+}
+
+pub fn square(n: i32) -> Rect { Rect { w: n, h: n, depth: 0 } }
+
+pub struct Tag { pub id: i32, secret: i32 = 0 }

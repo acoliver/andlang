@@ -157,7 +157,8 @@ impl Globals {
             const ty = self.structs[tpl as usize].fields[i].ty
             const static_ref = self.structs[tpl as usize].fields[i].static_ref
             const span = self.structs[tpl as usize].fields[i].span
-            fields.push(FieldInfo { name, ty: self.subst(src, ty, map[..]), static_ref, span })
+            const default = self.structs[tpl as usize].fields[i].default
+            fields.push(FieldInfo { name, ty: self.subst(src, ty, map[..]), static_ref, span, default })
         }
         self.structs[id as usize].fields = fields
         self.structs[id as usize].drop_fn = self.structs[tpl as usize].drop_fn

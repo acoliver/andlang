@@ -12,7 +12,7 @@ import self.derive.{Derived}
 import self.ast.{
     Ast, Ident, Item as AstItem, ItemKind, StructDecl, EnumDecl, TraitDecl, AliasDecl, FnDecl, ImplDecl, GenericParam,
     Span, ParamMode,
-    Visibility,
+    Visibility, Expr as AstExpr,
 }
 import self.types.{Ty, IntTy, TypeTables, new_tables}
 
@@ -209,6 +209,8 @@ pub struct FieldInfo {
     pub static_ref: bool
     /// Where it is declared (a named field's name, a tuple field's type).
     pub span: Span
+    /// Its default value, in the declaring file.
+    pub default: Id[AstExpr]?
 }
 
 pub struct StructInfo {

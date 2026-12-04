@@ -65,10 +65,10 @@ impl Globals {
             return None
         }
         // Fields named in the pattern must be accessible (stage0's
-        // `check_struct_field`).
+        // `check_struct_field`); the pattern is checked on regardless.
         for fp in fields {
-            if fp.name is Some(n) && self.field_position(sid, n.name.as_str()) is Some(i) && !self.field_accessible(src, sid, i) {
-                return None
+            if fp.name is Some(n) && self.field_position(sid, n.name.as_str()) is Some(i) {
+                const _ = self.check_struct_field(src, sid, i, n)
             }
         }
         const decl = self.pat_fields(sid, true)

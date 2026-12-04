@@ -71,14 +71,14 @@ impl Globals {
                         continue
                     }
                     const (ty, static_ref) = self.field_type(src, d.file, f.ty, self_ty)
-                    fields.push(FieldInfo { name: f.name.name.clone(), ty, static_ref, span: f.name.span })
+                    fields.push(FieldInfo { name: f.name.name.clone(), ty, static_ref, span: f.name.span, default: f.default })
                 }
             },
             .Tuple(ts) => {
                 for (i, t) in ts.enumerate() {
                     const (ty, static_ref) = self.field_type(src, d.file, t, self_ty)
                     const span = src.files[d.file as usize].types.get(t).span()
-                    fields.push(FieldInfo { name: "{i}", ty, static_ref, span })
+                    fields.push(FieldInfo { name: "{i}", ty, static_ref, span, default: None })
                 }
             },
             .Unit => {},

@@ -1,6 +1,7 @@
 // Struct literals and field access (stage0/src/check/ops.rs `struct_lit`,
-// `field_index`; expr.rs `field_expr`, `value_expr`). Generic structs,
-// `..base` and access through borrows and boxes are not ported yet.
+// `field_index`, `explicit_fields`, `remaining_fields`; expr.rs
+// `field_expr`, `value_expr`). Generic structs and access through borrows
+// and boxes are not ported yet.
 
 import self.ast.{Expr as AstExpr, Arg, Ident, FieldInit, StructKind, Span}
 import self.types.{Ty}
@@ -12,59 +13,53 @@ import self.modules.{Qualified}
 import self.const_expr.{cexpr}
 
 impl Globals {
-    /// The non-generic struct with named fields a literal names.
-    fn literal_struct(mut self, src: Sources, path: [Ident]) -> u32? {
-        const sid = self.pat_struct(src, path)
-        if sid is None {
-            self.unported("E0305 for an unknown struct")
+    /// The struct a literal names (stage0's `struct_lit_target`): E0305,
+    /// with the field values still checked, if there is none.
+    fn literal_struct(mut self, src: Sources, path: [Ident], fields: [FieldInit]) -> u32? {
+        if self.pat_struct(src, path) is Some(s) {
+            return Some(s)
         }
-        sid
+        var names = String.new()
+        for (k, id) in path.enumerate() {
+            if k > 0 {
+                names.push('.')
+            }
+            names.push_str(id.name.as_str())
+        }
+        const pspan = Span { start: path[0].span.start, end: path[path.len() - 1].span.end }
+        self.error("E0305", self.body.file, pspan, "unknown struct `{names}`")
+        for f in fields {
+            if f.value is Some(v) {
+                const _ = self.expr(src, v)
+            }
+        }
+        None
     }
 
     pub fn struct_lit(mut self, src: Sources, path: [Ident], fields: [FieldInit], base: Id[AstExpr]?, span: Span) -> Id[Expr] {
-        const sid = match self.literal_struct(src, path) {
+        const sid = match self.literal_struct(src, path, fields) {
             Some(s) => s,
             None => return self.error_expr(span),
         }
-        if !self.has_named_fields(src, sid) {
-            self.unported("E0403 for a tuple-struct literal")
+        ref decl = struct_decl(src, self.structs[sid as usize].decl)
+        const tname = decl.name.name.clone()
+        if decl.kind is .Tuple(_) {
+            self.error("E0403", self.body.file, path[0].span, "`{tname}` is a tuple struct")
             return self.error_expr(span)
         }
         var out = List[(u32, Id[Expr])].new()
-        for f in fields {
-            const i = match self.field_position(sid, f.name.name.as_str()) {
-                Some(i) => i,
-                None => {
-                    self.unported("E0403 and E0412 in a struct literal")
-                    return self.error_expr(span)
-                },
-            }
-            if !self.field_accessible(src, sid, i) {
-                return self.error_expr(span)
-            }
-            const fty = self.structs[sid as usize].fields[i].ty
-            const (value, vspan) = match f.value {
-                Some(v) => (self.expr_hint(src, v, Some(fty)), cexpr(src, self.body.file, v).span),
-                None => (self.name_expr(src, f.name.clone(), f.name.span), f.name.span),
-            }
-            if given(out[..], i) || !self.coerce(src, self.ty_of(value), fty, vspan) {
-                self.unported("E0412 and E0401 in a struct literal")
-                return self.error_expr(span)
-            }
-            out.push((i as! u32, value))
-        }
-        // A literal cannot fill inaccessible fields implicitly (stage0's
-        // `omitted_fields_accessible`).
-        for k in 0..self.structs[sid as usize].fields.len() {
-            if !given(out[..], k) && !self.field_accessible(src, sid, k) {
-                return self.error_expr(span)
-            }
-        }
+        var ok = self.explicit_fields(src, sid, tname.as_str(), fields, mut out)
+        ok = self.omitted_fields_accessible(src, sid, out[..], path[0].span) && ok
         var stmts = List[Stmt].new()
-        if base is Some(bx) && !self.base_fields(src, sid, bx, mut out, mut stmts) {
-            return self.error_expr(span)
+        var base_src: Id[Expr]? = None
+        if base is Some(bx) {
+            const v = self.expr(src, bx)
+            const bspan = cexpr(src, self.body.file, bx).span
+            const _ = self.coerce_as(src, self.ty_of(v), Ty.Struct(sid), bspan, "the base of the struct literal must be")
+            base_src = Some(if self.place_of(v) is Some(_) { v } else { self.hold_base(v, mut out, mut stmts) })
         }
-        if !self.default_fields(src, sid, mut out, span) {
+        ok = self.remaining_fields(src, sid, base_src, path[0].span, span, mut out) && ok
+        if !ok {
             return self.error_expr(span)
         }
         const ty = Ty.Struct(sid)
@@ -76,34 +71,112 @@ impl Globals {
         self.add_expr(ExprKind.Block(blk), ty, span)
     }
 
-    /// `..base`: the fields not given are read from the base, a place;
-    /// a temporary base is held in a hidden local, after the explicit
-    /// fields (stage0's `hold_base` and `remaining_fields`). E0401 for the
-    /// base's type is not ported.
-    fn base_fields(mut self, src: Sources, sid: u32, bx: Id[AstExpr], mut out: List[(u32, Id[Expr])], mut stmts: List[Stmt]) -> bool {
-        const v = self.expr(src, bx)
-        const bspan = cexpr(src, self.body.file, bx).span
-        if !self.coerce(src, self.ty_of(v), Ty.Struct(sid), bspan) {
-            self.unported("E0401 for the base of a struct literal")
-            return false
+    /// The fields given explicitly, into `out` (E0403 for an unknown
+    /// field, E0412 for a repeated one, E0306, E0401); each value is
+    /// checked even when its field is not. False if an error was reported.
+    fn explicit_fields(mut self, src: Sources, sid: u32, tname: str, fields: [FieldInit], mut out: List[(u32, Id[Expr])]) -> bool {
+        var ok = true
+        const file = self.body.file
+        for f in fields {
+            const pos = self.field_position(sid, f.name.name.as_str())
+            const fty = if pos is Some(i) { Some(self.structs[sid as usize].fields[i].ty) } else { None }
+            const value = match f.value {
+                Some(v) => self.expr_hint(src, v, fty),
+                None => self.name_expr(src, f.name.clone(), f.name.span),
+            }
+            const i = match pos {
+                Some(i) => i,
+                None => {
+                    self.error("E0403", file, f.name.span, "`{tname}` has no field `{f.name.name}`")
+                    ok = false
+                    continue
+                },
+            }
+            if given(out[..], i) {
+                self.error("E0412", file, f.name.span, "the field `{f.name.name}` is given more than once")
+                ok = false
+                continue
+            }
+            // Keep the value so an access error does not also report the
+            // field as missing.
+            if !self.check_struct_field(src, sid, i, f.name) {
+                ok = false
+            }
+            const vspan = match f.value {
+                Some(v) => cexpr(src, file, v).span,
+                None => f.name.span,
+            }
+            if !self.coerce(src, self.ty_of(value), self.structs[sid as usize].fields[i].ty, vspan) {
+                ok = false
+            }
+            out.push((i as! u32, value))
         }
-        const b = if self.place_of(v) is Some(_) { v } else { self.hold_base(v, mut out, mut stmts) }
+        ok
+    }
+
+    /// A literal cannot fill inaccessible fields implicitly, from a
+    /// default or `..base` (E0306). False if an error was reported.
+    fn omitted_fields_accessible(mut self, src: Sources, sid: u32, out: [(u32, Id[Expr])], path: Span) -> bool {
+        var hidden = List[String].new()
+        for i in 0..self.structs[sid as usize].fields.len() {
+            if !given(out, i) && self.field_denial(src, sid, i) is Some(_) {
+                hidden.push("`{self.structs[sid as usize].fields[i].name}`")
+            }
+        }
+        if hidden.is_empty() {
+            return true
+        }
+        ref decl = struct_decl(src, self.structs[sid as usize].decl)
+        const (what, verb) = if hidden.len() == 1 { ("field", "is") } else { ("fields", "are") }
+        const msg = "`{decl.name.name}` cannot be constructed here: {what} {join_list(hidden[..])} {verb} not accessible"
+        self.error("E0306", self.body.file, path, msg)
+        false
+    }
+
+    /// The fields neither given nor accessible: from `..base`, else from
+    /// their defaults, else E0511 at `pspan` (stage0's `remaining_fields`).
+    fn remaining_fields(mut self, src: Sources, sid: u32, base: Id[Expr]?, pspan: Span, span: Span, mut out: List[(u32, Id[Expr])]) -> bool {
+        var ok = true
+        var missing = List[String].new()
         for i in 0..self.structs[sid as usize].fields.len() {
             if given(out[..], i) {
                 continue
             }
             const fty = self.structs[sid as usize].fields[i].ty
-            const dup = match self.clone_place_expr(b) {
-                Some(c) => c,
-                None => {
-                    self.unported("`..base` through an index or a borrow")
-                    return false
-                },
+            if base is Some(b) {
+                const dup = match self.clone_place_expr(b) {
+                    Some(c) => c,
+                    None => {
+                        self.unported("`..base` through an index or a borrow")
+                        return false
+                    },
+                }
+                const bs = self.body.exprs.get(b).span
+                out.push((i as! u32, self.add_expr(ExprKind.Field(dup, i as! u32), fty, bs)))
+            } else if self.field_default(src, sid, i) is Some((t, v)) {
+                out.push((i as! u32, self.value_expr(t, v, span)))
+            } else if !self.field_has_default(sid, i) {
+                missing.push("`{self.structs[sid as usize].fields[i].name}`")
+            } else {
+                // An erroneous default, reported where it is declared.
+                if !self.has_errors() {
+                    self.unported("a field default that cannot be evaluated")
+                }
+                ok = false
             }
-            const bs = self.body.exprs.get(b).span
-            out.push((i as! u32, self.add_expr(ExprKind.Field(dup, i as! u32), fty, bs)))
         }
-        true
+        if !missing.is_empty() {
+            ref decl = struct_decl(src, self.structs[sid as usize].decl)
+            const s = if missing.len() == 1 { "" } else { "s" }
+            const msg = "missing field{s} {join_list(missing[..])} in the struct literal of `{decl.name.name}`"
+            self.error("E0511", self.body.file, pspan, msg)
+            return false
+        }
+        ok
+    }
+
+    fn field_has_default(self, sid: u32, i: usize) -> bool {
+        self.structs[sid as usize].fields[i].default is Some(_)
     }
 
     /// The explicit fields, then the temporary base, into hidden locals.
@@ -164,26 +237,6 @@ impl Globals {
             }
         }
         None
-    }
-
-    /// The fields a literal leaves out: their declared defaults.
-    fn default_fields(mut self, src: Sources, sid: u32, mut out: List[(u32, Id[Expr])], span: Span) -> bool {
-        for i in 0..self.structs[sid as usize].fields.len() {
-            if given(out[..], i) {
-                continue
-            }
-            match self.field_default(src, sid, i) {
-                Some((t, v)) => {
-                    const d = self.value_expr(t, v, span)
-                    out.push((i as! u32, d))
-                },
-                None => {
-                    self.unported("E0511 for a missing field")
-                    return false
-                },
-            }
-        }
-        true
     }
 
     /// The IR of a compile-time value of type `ty`.
@@ -279,25 +332,38 @@ impl Globals {
         }
         const b0v = self.expr(src, base)
         const b = self.auto_deref(b0v)
-        const sid = match self.resolve(self.ty_of(b)) {
-            .Struct(s) => s,
-            _ => {
-                self.unported("fields of this type")
-                return self.error_expr(span)
-            },
+        match self.field_index(src, self.ty_of(b), name) {
+            Some((i, ty)) => self.add_expr(ExprKind.Field(b, i), ty, span),
+            None => self.error_expr(span),
         }
-        const named = self.has_named_fields(src, sid)
-        match self.field_position(sid, name.name.as_str()) {
-            Some(i) if named => {
-                if !self.field_accessible(src, sid, i) {
-                    return self.error_expr(span)
+    }
+
+    /// A named field of a value of type `t` (stage0's `field_index`):
+    /// E0403 if there is none, E0404 if the type is not known yet, E0306
+    /// if it is not accessible. None if an error was reported.
+    pub fn field_index(mut self, src: Sources, t: Ty, name: Ident) -> (u32, Ty)? {
+        const file = self.body.file
+        match self.resolve(t) {
+            .Error => None,
+            .Struct(sid) => {
+                if self.field_index_of(src, sid, name.name.as_str()) is Some(i) {
+                    if !self.check_struct_field(src, sid, i, name) {
+                        return None
+                    }
+                    return Some((i as! u32, self.structs[sid as usize].fields[i].ty))
                 }
-                const ty = self.structs[sid as usize].fields[i].ty
-                self.add_expr(ExprKind.Field(b, i as! u32), ty, span)
+                ref decl = struct_decl(src, self.structs[sid as usize].decl)
+                self.error("E0403", file, name.span, "`{decl.name.name}` has no field `{name.name}`")
+                None
+            },
+            .Infer(_) if self.class_of(t) is Some(.Any) => {
+                self.error("E0404", file, name.span, "the type of this value must be known to access a field".to_string())
+                None
             },
             _ => {
-                self.unported("E0403 for a field")
-                self.error_expr(span)
+                const msg = "the type `{self.show_ty(src, t)}` has no field `{name.name}`"
+                self.error("E0403", file, name.span, msg)
+                None
             },
         }
     }
@@ -348,16 +414,24 @@ impl Globals {
 }
 
 impl Globals {
-    /// A struct named as a value: a unit struct's value (stage0's
-    /// `struct_name_value`). A tuple struct's constructor as a value
-    /// (E0200) and other structs (E0401) are not ported.
+    /// A struct named as a value: a unit struct's value; E0200 for a tuple
+    /// struct's constructor, E0401 for another struct (stage0's
+    /// `struct_name_value`).
     pub fn struct_name_value(mut self, src: Sources, sid: u32, span: Span) -> Id[Expr] {
         ref d = struct_decl(src, self.structs[sid as usize].decl)
-        if !(d.kind is .Unit) {
-            self.unported("E0200 and E0401 for a struct name as a value")
-            return self.error_expr(span)
+        const name = d.name.name.clone()
+        const file = self.body.file
+        match d.kind {
+            .Unit => self.add_expr(ExprKind.Struct(sid, List.new()), Ty.Struct(sid), span),
+            .Tuple(_) => {
+                self.error("E0200", file, span, "using the constructor `{name}` as a value is not yet supported by stage0")
+                self.error_expr(span)
+            },
+            .Named(_) => {
+                self.error("E0401", file, span, "`{name}` is a struct type, not a value")
+                self.error_expr(span)
+            },
         }
-        self.add_expr(ExprKind.Struct(sid, List.new()), Ty.Struct(sid), span)
     }
 }
 
@@ -384,4 +458,16 @@ impl Globals {
         }
         Some(self.add_expr(ExprKind.Int(v), Ty.Int(it), span))
     }
+}
+
+/// `a, b, c`.
+fn join_list(xs: [String]) -> String {
+    var out = String.new()
+    for (k, x) in xs.enumerate() {
+        if k > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(x.as_str())
+    }
+    out
 }

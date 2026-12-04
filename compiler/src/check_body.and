@@ -170,10 +170,15 @@ impl Globals {
 
     /// E0401 unless `actual` fits `expected` (`Never` fits everything).
     pub fn coerce(mut self, src: Sources, actual: Ty, expected: Ty, span: Span) -> bool {
+        self.coerce_as(src, actual, expected, span, "expected")
+    }
+
+    /// `coerce`, the message saying `what` the value must be.
+    pub fn coerce_as(mut self, src: Sources, actual: Ty, expected: Ty, span: Span, what: str) -> bool {
         if self.resolve(actual) is .Never || self.unify(actual, expected) {
             return true
         }
-        const msg = "mismatched types: expected `{self.show_ty(src, expected)}`, found `{self.show_ty(src, actual)}`"
+        const msg = "mismatched types: {what} `{self.show_ty(src, expected)}`, found `{self.show_ty(src, actual)}`"
         self.error("E0401", self.body.file, span, msg)
         false
     }

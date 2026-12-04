@@ -142,25 +142,9 @@ impl Globals {
             .Field(base, name) => {
                 var (p, t0) = self.assign_place(src, base)?
                 const t = self.deref_place(mut p, t0)
-                const sid = match self.resolve(t) {
-                    .Struct(s) => s,
-                    _ => {
-                        self.unported("assigning to a field of this type")
-                        return None
-                    },
-                }
-                const i = match self.field_index_of(src, sid, name.name.as_str()) {
-                    Some(i) => i,
-                    None => {
-                        self.unported("E0403 for a field")
-                        return None
-                    },
-                }
-                if !self.field_accessible(src, sid, i) {
-                    return None
-                }
-                p.path.push(Proj.Field(i as! u32))
-                Some((p, self.structs[sid as usize].fields[i].ty))
+                const (i, ft) = self.field_index(src, t, name)?
+                p.path.push(Proj.Field(i))
+                Some((p, ft))
             },
             .Index(base, index) => self.index_place(src, base, index, x.span),
             .Call(_, _) => {

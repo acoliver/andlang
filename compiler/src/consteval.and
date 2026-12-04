@@ -132,14 +132,8 @@ impl Globals {
             return None
         }
         const d = self.structs[s as usize].decl
-        const decl = struct_decl(src, d)
-        const (name, value) = match decl.kind {
-            .Named(fs) if k < fs.len() => match fs[k].default {
-                Some(x) => (fs[k].name.clone(), x),
-                None => return None,
-            },
-            _ => return None,
-        }
+        const value = self.structs[s as usize].fields[k].default?
+        const name = Ident { name: self.structs[s as usize].fields[k].name.clone(), span: self.structs[s as usize].fields[k].span }
         for (rs, rk) in self.default_running {
             if rs == s && rk == k {
                 self.error("E1003", d.file, name.span, "the default of the field `{name.name}` depends on itself")
