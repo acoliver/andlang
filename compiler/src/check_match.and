@@ -10,7 +10,7 @@ import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind, Stmt}
 import self.globals.{Globals, Sources, Entry, struct_decl}
 import self.body.{Class}
-import self.value.{Wide, small, int_max}
+import self.value.{Wide, Value, small, int_max}
 import self.const_expr.{cexpr}
 
 /// A name a pattern binds: its local and type.
@@ -125,9 +125,8 @@ impl Globals {
             if self.prelude_variant(n) is Some((g, v)) {
                 return self.prelude_pat(src, g, v, name, [][..], false, false, t, kind, mut b, first, in_or)
             }
-            if self.lookup(n) is Some(.Const(_)) {
-                self.unported("constants in patterns")
-                return None
+            if self.lookup(n) is Some(.Const(i)) {
+                return self.const_pat(src, i, t)
             }
             if self.lookup(n) is Some(.Struct(sid)) && self.is_unit_struct(src, sid) {
                 if !self.unify(t, Ty.Struct(sid)) {
@@ -314,5 +313,70 @@ impl Globals {
             }
         }
         Some(Pat.Or(out))
+    }
+}
+
+impl Globals {
+    /// A constant named in a pattern matches its value (stage0's
+    /// `name_pat`). E0401 for a constant of another type and E0811 for a
+    /// float constant are not ported.
+    fn const_pat(mut self, src: Sources, i: u32, t: Ty) -> Pat? {
+        var r = self.eval_const(src, i as usize)
+        const (ct, v) = match take r {
+            Some(x) => x,
+            None => {
+                self.unported("a constant without a value in a pattern")
+                return None
+            },
+        }
+        if !self.unify(ct, t) {
+            self.unported("E0401 for a constant pattern")
+            return None
+        }
+        self.value_pat(ct, v)
+    }
+
+    /// The pattern matching compile-time value `v` of type `t` (stage0's
+    /// `value_pat`).
+    fn value_pat(mut self, t: Ty, v: Value) -> Pat? {
+        match v {
+            .Int(w) => Some(Pat.Int(w)),
+            .Bool(b) => Some(Pat.Bool(b)),
+            .Str(s) => Some(Pat.Str(s.clone())),
+            .Unit => Some(Pat.Wild),
+            .Float(_) => {
+                self.unported("E0811 for a float constant pattern")
+                None
+            },
+            .Agg(vals) => match self.resolve(t) {
+                .Struct(sid) => {
+                    var fs = List[(u32, Pat)].new()
+                    for (k, x) in vals.enumerate() {
+                        const ft = self.structs[sid as usize].fields[k].ty
+                        fs.push((k as! u32, self.value_pat(ft, x.clone())?))
+                    }
+                    Some(Pat.Struct(sid, fs))
+                },
+                .Tuple(id) => {
+                    var ps = List[Pat].new()
+                    for (k, x) in vals.enumerate() {
+                        ps.push(self.value_pat(self.tables.tuples[id as usize][k], x.clone())?)
+                    }
+                    Some(Pat.Tuple(ps))
+                },
+                _ => Some(Pat.Wild),
+            },
+            .Variant(var_, vals) => match self.resolve(t) {
+                .Enum(eid) => {
+                    var fs = List[(u32, Pat)].new()
+                    for (k, x) in vals.enumerate() {
+                        const ft = self.enums[eid as usize].variants[var_ as usize].fields[k].ty
+                        fs.push((k as! u32, self.value_pat(ft, x.clone())?))
+                    }
+                    Some(Pat.Variant(eid, var_, fs))
+                },
+                _ => Some(Pat.Wild),
+            },
+        }
     }
 }

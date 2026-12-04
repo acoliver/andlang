@@ -281,10 +281,8 @@ impl Globals {
             self.unported("E0403 for a trait method")
             return self.error_expr(span)
         }
-        if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None {
-            self.unported("calls of paths: {n.name}.{m.name}")
-            return self.error_expr(span)
-        }
+        // Any other name (a constant, a static, a function) is the
+        // receiver, as in stage0's `method_call_inner`.
         self.method_call(src, base, m, args, span)
     }
 
