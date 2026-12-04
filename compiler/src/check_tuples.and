@@ -27,10 +27,11 @@ impl Globals {
         var vals = List[Id[Expr]].new()
         var tys = List[Ty].new()
         for k in 0..elems.len() {
-            const v = self.expr_hint(src, elems[k], hints[k])
+            var v = self.expr_hint(src, elems[k], hints[k])
+            // A borrow where the borrowed type is expected is read as the
+            // value ([own.ref]).
             if hints[k] is Some(h) && self.resolve(self.ty_of(v)) is .Ref(_) && !(self.resolve(h) is .Ref(_)) {
-                self.unported("reading a borrow as a tuple element")
-                return self.error_expr(span)
+                v = self.deref_value(v)
             }
             vals.push(v)
             tys.push(self.ty_of(v))

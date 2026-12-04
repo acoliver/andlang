@@ -243,11 +243,15 @@ impl Globals {
         if !(which == "chars" || which == "bytes" || which == "char_indices" || which == "split" || which == "lines") {
             return .NotPieces
         }
-        const recv = self.expr(src, base)
+        // The receiver is checked here even when it is not a string; the
+        // other sources check the call again, as in stage0.
+        const recv = self.auto_deref(self.expr(src, base))
         const rt = self.resolve(self.ty_of(recv))
-        if !(rt is .Str) && !(rt is .String) {
-            self.unported("string pieces of this type")
+        if rt is .Error {
             return .Failed
+        }
+        if !(rt is .Str) && !(rt is .String) {
+            return .NotPieces
         }
         const want = if which == "split" { 1 } else { 0 }
         if mode is .Mut || nargs != want {

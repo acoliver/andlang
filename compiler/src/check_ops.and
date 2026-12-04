@@ -155,11 +155,15 @@ impl Globals {
                 self.add_block(Block { stmts: List.new(), tail: Some(v), ty: vt })
             },
         }
+        const (t0, e0) = (self.resolve(then_ty), self.resolve(self.block_ty(else_b)))
+        // A borrow in one branch and a value in the other: the borrow is
+        // read as the value ([own.ref]).
+        if !(t0 is .Never) && !(e0 is .Never) && (t0 is .Ref(_)) != (e0 is .Ref(_)) {
+            self.deref_tail(if t0 is .Ref(_) { then_b } else { else_b })
+        }
+        const then_ty = self.block_ty(then_b)
         const else_ty = self.block_ty(else_b)
         const (tt, et) = (self.resolve(then_ty), self.resolve(else_ty))
-        if !(tt is .Never) && !(et is .Never) && (tt is .Ref(_)) != (et is .Ref(_)) {
-            self.unported("`if` with a borrow in one branch")
-        }
         const ty = if tt is .Never {
             else_ty
         } else if et is .Never || self.unify(then_ty, else_ty) {
@@ -170,6 +174,19 @@ impl Globals {
             Ty.Error
         }
         self.add_expr(ExprKind.If(c, then_b, Some(else_b)), ty, span)
+    }
+
+    /// Reads block `b`'s borrowed tail as the value it borrows.
+    fn deref_tail(mut self, b: Id[Block]) {
+        const tail = match self.body.blocks.get(b).tail {
+            Some(t) => t,
+            None => return,
+        }
+        const v = self.deref_value(tail)
+        const vt = self.ty_of(v)
+        mut ref blk = self.body.blocks.get_mut(b)
+        blk.tail = Some(v)
+        blk.ty = vt
     }
 
     // --------------------------------------------------------------- strings
