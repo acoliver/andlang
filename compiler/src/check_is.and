@@ -2,9 +2,9 @@
 // `cond`; pat.rs `pop_cond_scope`), and the final types of patterns
 // (finish.rs `zonk_pat`).
 
-import self.ast.{Expr as AstExpr, Pat as AstPat, Span, BinOp}
+import self.ast.{Expr as AstExpr, Pat as AstPat, Span, BinOp, UnOp, Block as AstBlock}
 import self.types.{Ty}
-import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind}
+import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind, Block, Stmt}
 import self.globals.{Globals, Sources}
 import self.check_match.{Bind}
 import self.const_expr.{cexpr}
@@ -54,6 +54,67 @@ impl Globals {
         match take pat {
             Some(pt) => self.add_expr(ExprKind.Is(v, pt, false), Ty.Bool, span),
             None => self.error_expr(span),
+        }
+    }
+
+    /// A binding statement with a pattern other than a single name:
+    /// destructuring, or `const pattern = value else { ... }` (stage0's
+    /// `pattern_binding`). The `else` block is checked before the pattern
+    /// declares its names. E0520 and the irrefutability check (E0810) are
+    /// not ported.
+    pub fn pattern_binding(mut self, src: Sources, pat: Id[AstPat], init: Id[Expr], kind: LocalKind, else_: AstBlock?, mut out: List[Stmt]) {
+        const span = self.body.exprs.get(init).span
+        const ty = self.ty_of(init)
+        var else_b: Id[Block]? = None
+        if else_ is Some(eb) {
+            const blk = self.block(src, eb)
+            if !(self.resolve(self.body.blocks.get(blk).ty) is .Never) {
+                self.unported("E0520 for a `const ... else` block")
+            }
+            else_b = Some(blk)
+        }
+        var b = List[Bind].new()
+        var pt = self.pat(src, pat, ty, kind, mut b, [][..], false)
+        const p = match take pt {
+            Some(p) => p,
+            None => return,
+        }
+        if else_b is None && !self.irrefutable(p) {
+            self.unported("E0810 for a refutable destructuring binding")
+            return
+        }
+        const test = self.add_expr(ExprKind.Is(init, p, true), Ty.Bool, span)
+        match else_b {
+            None => out.push(Stmt.Expr(test)),
+            Some(blk) => {
+                const not = self.add_expr(ExprKind.Unary(UnOp.Not, test), Ty.Bool, span)
+                out.push(Stmt.Expr(self.add_expr(ExprKind.If(not, blk, None), Ty.Unit, span)))
+            },
+        }
+    }
+
+    /// Whether `p` matches every value of its type: names, `_`, and tuples
+    /// and structs of such patterns (other forms: the exhaustiveness
+    /// check, not ported, decides).
+    fn irrefutable(self, p: Pat) -> bool {
+        match p {
+            .Wild => true,
+            .Bind(_, sub) => if sub is Some(s) { self.irrefutable(self.body.pats.get(s)) } else { true },
+            .Tuple(ps) => {
+                var ok = true
+                for x in ps {
+                    ok = ok && self.irrefutable(x)
+                }
+                ok
+            },
+            .Struct(_, fs) => {
+                var ok = true
+                for f in fs {
+                    ok = ok && self.irrefutable(f.1)
+                }
+                ok
+            },
+            _ => false,
         }
     }
 

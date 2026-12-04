@@ -35,10 +35,6 @@ impl Globals {
             const a = if t is Some(x) { x } else { self.fresh(Class.Any) }
             tys.push(a)
             map.push((p, a))
-            if self.has_assoc_bounds(p) {
-                self.unported("associated types in a generic call's bounds")
-                return self.error_expr(span)
-            }
         }
         var out = List[CallArg].new()
         const first = if recv is Some(_) { 1 } else { 0 }
@@ -59,6 +55,7 @@ impl Globals {
         }
         const ret = self.subst(src, self.sigs[f as usize].ret, map[..])
         if generic {
+            self.unify_assoc_args(src, f, tys[..])
             const k = self.body.call_tys.len() as! u32
             self.body.call_tys.push(tys)
             return self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)

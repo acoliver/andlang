@@ -58,7 +58,7 @@ impl Globals {
                 }
                 out.push(Stmt.Expr(e))
             },
-            .Bind(mutable, pat, ty, init, else_, span) => self.bind_stmt(src, mutable, pat, ty, init, else_ is Some(_), span, mut out),
+            .Bind(mutable, pat, ty, init, else_, span) => self.bind_stmt(src, mutable, pat, ty, init, else_, span, mut out),
             .Assign(place, op, op_span, value) => self.assign(src, place, op, op_span, value, mut out),
             .Ref(mutable, name, init, _) => self.ref_stmt(src, mutable, name, init, mut out),
             .Defer(b, _) => {
@@ -78,7 +78,7 @@ impl Globals {
         }
     }
 
-    fn bind_stmt(mut self, src: Sources, mutable: bool, pat: Id[AstPat], ty: Id[TypeExpr]?, init: Id[AstExpr]?, has_else: bool, span: Span, mut out: List[Stmt]) {
+    fn bind_stmt(mut self, src: Sources, mutable: bool, pat: Id[AstPat], ty: Id[TypeExpr]?, init: Id[AstExpr]?, else_: AstBlock?, span: Span, mut out: List[Stmt]) {
         const annotated = match ty {
             Some(t) => Some(self.resolve_type(src, self.body.file, t, self.body.self_ty)),
             None => None,
@@ -90,15 +90,25 @@ impl Globals {
             },
             None => None,
         }
+        const kind = if mutable { LocalKind.Var } else { LocalKind.Const }
         const p = src.files[self.body.file as usize].pats.get(pat)
         const name = match p {
-            .Bind(n, _, None, _) if !has_else => n.clone(),
+            .Bind(n, _, None, _) if else_ is None => n.clone(),
+            .Wild(_) if else_ is None => {
+                match value {
+                    Some(v) => out.push(Stmt.Expr(v)),
+                    None => self.unported("E0503 for a `_` binding"),
+                }
+                return
+            },
             _ => {
-                self.unported("binding patterns")
+                match value {
+                    Some(v) => self.pattern_binding(src, pat, v, kind, else_, mut out),
+                    None => self.unported("E0503 for a pattern binding"),
+                }
                 return
             },
         }
-        const kind = if mutable { LocalKind.Var } else { LocalKind.Const }
         if !mutable && value is None {
             self.error("E0503", self.body.file, span, "`const` binding `{name.name}` needs an initializer")
         }

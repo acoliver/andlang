@@ -191,8 +191,12 @@ impl Globals {
                 for a in b0.args {
                     args.push(self.subst(src, a, map[..]))
                 }
-                if self.traits[b0.trait_id as usize].declared < args.len() {
-                    self.unported("associated types in a generic call's bounds")
+                const declared = self.traits[b0.trait_id as usize].declared
+                if declared < args.len() {
+                    if self.assoc_args_fit(src, tys[k], Bound { trait_id: b0.trait_id, args: copy_tys(args[..]) }, declared) {
+                        continue
+                    }
+                    self.unported("E0703 for a bound with associated types")
                     return false
                 }
                 if !self.implements(src, tys[k], Bound { trait_id: b0.trait_id, args }) {
@@ -256,4 +260,103 @@ impl Globals {
         self.unported("instances of generic functions")
         None
     }
+}
+
+impl Globals {
+    /// The arguments of `t`'s impl of `b`'s trait (with `b`'s declared
+    /// arguments): its associated types follow them. For a type
+    /// parameter, from its bounds.
+    pub fn impl_args(mut self, src: Sources, t: Ty, b: Bound) -> List[Ty]? {
+        const declared = self.traits[b.trait_id as usize].declared
+        if t is .Param(p) {
+            var all = List[Bound].new()
+            for k in 0..self.params[p as usize].bounds.len() {
+                const pb = self.params[p as usize].bounds[k].clone()
+                self.bound_closure(pb, mut all)
+            }
+            for x in all {
+                if x.trait_id != b.trait_id || x.args.len() < declared || b.args.len() < declared {
+                    continue
+                }
+                var same = true
+                for k in 0..declared {
+                    same = same && x.args[k] == b.args[k]
+                }
+                if same {
+                    return Some(copy_tys(x.args[..]))
+                }
+            }
+            return None
+        }
+        const (i, binds) = self.find_impl_declared(src, t, b)?
+        const ib = match self.impls[i as usize].bound {
+            Some(x) => x.clone(),
+            None => return None,
+        }
+        var out = List[Ty].new()
+        for a in ib.args {
+            out.push(self.subst(src, a, binds[..]))
+        }
+        Some(out)
+    }
+
+    /// Whether `t`'s impl of `b`'s trait gives the associated types `b`
+    /// names after its `declared` arguments, unifying them.
+    fn assoc_args_fit(mut self, src: Sources, t: Ty, b: Bound, declared: usize) -> bool {
+        const actual = match self.impl_args(src, self.resolve(t), b.clone()) {
+            Some(a) => a,
+            None => return false,
+        }
+        for k in declared..b.args.len() {
+            if !self.unify(b.args[k], actual[k]) {
+                return false
+            }
+        }
+        true
+    }
+
+    /// The associated types in the bounds of generic function `f` are
+    /// those of the argument types' impls, unified as soon as the
+    /// arguments are known (stage0's `unify_assoc_args`).
+    pub fn unify_assoc_args(mut self, src: Sources, f: u32, tys: [Ty]) {
+        var map = List[(u32, Ty)].new()
+        for k in 0..tys.len() {
+            map.push((self.fns[f as usize].generics[k], tys[k]))
+        }
+        for k in 0..tys.len() {
+            const p = self.fns[f as usize].generics[k]
+            for j in 0..self.params[p as usize].bounds.len() {
+                const b0 = self.params[p as usize].bounds[j].clone()
+                const declared = self.traits[b0.trait_id as usize].declared
+                if declared == b0.args.len() {
+                    continue
+                }
+                var args = List[Ty].new()
+                for a in b0.args {
+                    args.push(self.subst(src, a, map[..]))
+                }
+                const t = self.resolve(tys[k])
+                if t is .Infer(_) {
+                    continue
+                }
+                const actual = match self.impl_args(src, t, Bound { trait_id: b0.trait_id, args: copy_tys(args[..]) }) {
+                    Some(a) => a,
+                    None => continue,
+                }
+                for i in declared..args.len() {
+                    if i < actual.len() {
+                        const _ = self.unify(args[i], actual[i])
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn copy_tys(xs: [Ty]) -> List[Ty] {
+    var out = List[Ty].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
 }
