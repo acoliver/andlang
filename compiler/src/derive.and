@@ -1,0 +1,381 @@
+// Built-in derives ([trait.derive]), as stage0/src/derive.rs: `@derive(...)`
+// on a struct or enum becomes ordinary impl blocks, generated as Andlang
+// source and compiled with the program. Types in the generated code are
+// copied from the declaration's source text, so they resolve exactly as
+// written there. The text must be byte-identical to stage0's: the checker's
+// dumps show positions in it.
+
+import self.ast.{Ast, ItemKind, GenericParam, Ident}
+
+const COMMA: str = ", "
+const PLUS: str = " + "
+const AND: str = " && "
+const SELF: str = "self"
+const OTHER: str = "other"
+const A: str = "a"
+const B: str = "b"
+const NONE: str = ""
+
+const DERIVABLE: [str; 8] = ["PartialEq", "Eq", "PartialOrd", "Ord", "Clone", "Default", "Debug", "Hash"]
+
+/// A struct's or a variant's fields: their names, or None for positional
+/// ones.
+struct Shape {
+    is_enum: bool
+    /// 0 named, 1 tuple, 2 unit (structs).
+    kind: u8
+    fields: List[String?]
+    /// Variants of an enum: name and fields.
+    variants: List[(String, List[String?])]
+}
+
+/// The impls of all derives in `ast`, parsed from `text`. Unknown trait
+/// names are left to the checker.
+pub fn generate(ast: Ast, text: str) -> String {
+    var out = String.new()
+    for item in ast.items {
+        match item.kind {
+            .Struct(s) => {
+                var fields = List[String?].new()
+                const kind: u8 = match s.kind {
+                    .Named(fs) => {
+                        for f in fs {
+                            fields.push(Some(f.name.name.clone()))
+                        }
+                        0
+                    },
+                    .Tuple(ts) => {
+                        for _ in ts {
+                            fields.push(None)
+                        }
+                        1
+                    },
+                    .Unit => 2,
+                }
+                const shape = Shape { is_enum: false, kind, fields, variants: List.new() }
+                derive_all(mut out, ast, text, s.name.name.as_str(), s.generics[..], s.derives[..], shape)
+            },
+            .Enum(e) => {
+                var variants = List[(String, List[String?])].new()
+                for v in e.variants {
+                    var fields = List[String?].new()
+                    if v.fields is Some(fs) {
+                        for f in fs {
+                            fields.push(if f.name is Some(n) { Some(n.name.clone()) } else { None })
+                        }
+                    }
+                    variants.push((v.name.name.clone(), fields))
+                }
+                const shape = Shape { is_enum: true, kind: 0, fields: List.new(), variants }
+                derive_all(mut out, ast, text, e.name.name.as_str(), e.generics[..], e.derives[..], shape)
+            },
+            _ => {},
+        }
+    }
+    out
+}
+
+fn derive_all(mut out: String, ast: Ast, text: str, name: str, generics: [GenericParam], derives: [Ident], shape: Shape) {
+    for d in derives {
+        const tr = d.name.as_str()
+        if !DERIVABLE.contains(tr) {
+            continue
+        }
+        const body = match tr {
+            "PartialEq" => partial_eq(shape),
+            "Eq" => String.new(),
+            "PartialOrd" => ordering(shape, true),
+            "Ord" => ordering(shape, false),
+            "Clone" => clone_body(name, shape),
+            "Default" => default_body(name, shape),
+            "Debug" => debug(name, shape),
+            _ => hash(shape),
+        }
+        out.push_str("{impl_header(ast, text, tr, name, generics)} {{\n{body}}}\n")
+    }
+}
+
+/// `impl[T: Bound + Trait] Trait for Name[T]`.
+fn impl_header(ast: Ast, text: str, tr: str, name: str, generics: [GenericParam]) -> String {
+    if generics.is_empty() {
+        return "impl {tr} for {name}"
+    }
+    var params = List[String].new()
+    var args = List[String].new()
+    for g in generics {
+        var bounds = List[String].new()
+        for b in g.bounds {
+            const span = ast.types.get(b).span()
+            bounds.push(text[span.start as usize..span.end as usize].to_string())
+        }
+        bounds.push(tr.to_string())
+        const joined = bounds.join(PLUS)
+        params.push("{g.name.name}: {joined}")
+        args.push(g.name.name.clone())
+    }
+    const ps = params.join(COMMA)
+    const xs = args.join(COMMA)
+    "impl[{ps}] {tr} for {name}[{xs}]"
+}
+
+/// The access to field `i` of a struct value.
+fn access(base: str, f: String?, i: usize) -> String {
+    match f {
+        Some(n) => "{base}.{n}",
+        None => "{base}.{i}",
+    }
+}
+
+/// `.V(a0, a1)` for a variant's pattern with bindings `prefix0`, ...
+fn variant_pat(name: str, n: usize, prefix: str) -> String {
+    if n == 0 {
+        return ".{name}"
+    }
+    var binds = List[String].new()
+    for i in 0..n {
+        binds.push("{prefix}{i}")
+    }
+    const bs = binds.join(COMMA)
+    ".{name}({bs})"
+}
+
+fn partial_eq(shape: Shape) -> String {
+    var s = "    fn eq(self, other: Self) -> bool {{\n".to_string()
+    if !shape.is_enum {
+        var parts = List[String].new()
+        for (i, f) in shape.fields.enumerate() {
+            const a = access(SELF, clone_name(f), i)
+            const b = access(OTHER, clone_name(f), i)
+            parts.push("{a} == {b}")
+        }
+        const body = if parts.is_empty() { "true".to_string() } else { parts.join(AND) }
+        s.push_str("        {body}\n")
+    } else {
+        s.push_str("        match self {{\n")
+        for v in shape.variants {
+            ref name = v.0
+            ref fields = v.1
+            var conds = List[String].new()
+            for i in 0..fields.len() {
+                conds.push("a{i} == b{i}")
+            }
+            if conds.is_empty() {
+                conds.push("true".to_string())
+            }
+            const a = variant_pat(name.as_str(), fields.len(), A)
+            const b = variant_pat(name.as_str(), fields.len(), B)
+            const c = conds.join(AND)
+            s.push_str("            {a} => if other is {b} {{ {c} }} else {{ false }},\n")
+        }
+        s.push_str("        }}\n")
+    }
+    s.push_str("    }}\n")
+    s
+}
+
+fn clone_name(f: String?) -> String? {
+    if f is Some(n) { Some(n.clone()) } else { None }
+}
+
+/// `partial_cmp` (`partial`) or `cmp`: lexicographic.
+fn ordering(shape: Shape, partial: bool) -> String {
+    const sig = if partial { "fn partial_cmp(self, other: Self) -> Ordering?" } else { "fn cmp(self, other: Self) -> Ordering" }
+    const m = if partial { "partial_cmp" } else { "cmp" }
+    const equal = if partial { "Some(.Equal)" } else { ".Equal" }
+    var s = "    {sig} {{\n"
+    if !shape.is_enum {
+        for (i, f) in shape.fields.enumerate() {
+            const a = access(SELF, clone_name(f), i)
+            const b = access(OTHER, clone_name(f), i)
+            s.push_str("        const c{i} = {a}.{m}({b})\n")
+            s.push_str("        if {differs(partial, i)} {{\n            return c{i}\n        }}\n")
+        }
+        s.push_str("        {equal}\n")
+    } else {
+        enum_ordering(mut s, shape, partial, m, equal)
+    }
+    s.push_str("    }}\n")
+    s
+}
+
+/// `!(c0 is Some(.Equal))` or `!c0.is_eq()`.
+fn differs(partial: bool, i: usize) -> String {
+    if partial { "!(c{i} is Some(.Equal))" } else { "!c{i}.is_eq()" }
+}
+
+/// Variant indices first, then the payloads of equal variants.
+fn enum_ordering(mut s: String, shape: Shape, partial: bool, m: str, equal: str) {
+    const ia = variant_index(shape, SELF)
+    const ib = variant_index(shape, OTHER)
+    s.push_str("        const ia: u32 = {ia}\n")
+    s.push_str("        const ib: u32 = {ib}\n")
+    const cmp = if partial { "Some(ia.cmp(ib))" } else { "ia.cmp(ib)" }
+    s.push_str("        if ia != ib {{\n            return {cmp}\n        }}\n")
+    s.push_str("        match self {{\n")
+    for v in shape.variants {
+        ref name = v.0
+        ref fields = v.1
+        if fields.is_empty() {
+            s.push_str("            .{name} => {equal},\n")
+            continue
+        }
+        const a = variant_pat(name.as_str(), fields.len(), A)
+        const b = variant_pat(name.as_str(), fields.len(), B)
+        s.push_str("            {a} => {{\n")
+        s.push_str("                if other is {b} {{\n")
+        for i in 0..fields.len() {
+            s.push_str("                    const c{i} = a{i}.{m}(b{i})\n")
+            s.push_str("                    if {differs(partial, i)} {{\n                        return c{i}\n                    }}\n")
+        }
+        s.push_str("                }}\n")
+        s.push_str("                {equal}\n            }}\n")
+    }
+    s.push_str("        }}\n")
+}
+
+fn variant_index(shape: Shape, who: str) -> String {
+    var arms = List[String].new()
+    for (k, v) in shape.variants.enumerate() {
+        const pat = if v.1.is_empty() { ".{v.0}" } else { ".{v.0}(..)" }
+        arms.push("{pat} => {k}")
+    }
+    const xs = arms.join(COMMA)
+    "match {who} {{ {xs} }}"
+}
+
+/// `Name { a: e0, b: e1 }` / `Name(e0, e1)` / `Name` for a struct shape.
+fn construct(name: str, shape: Shape, values: List[String]) -> String {
+    match shape.kind {
+        0 => {
+            var parts = List[String].new()
+            for (i, f) in shape.fields.enumerate() {
+                if f is Some(n) {
+                    parts.push("{n}: {values[i]}")
+                }
+            }
+            const xs = parts.join(COMMA)
+            if parts.is_empty() { "{name} {{}}" } else { "{name} {{ {xs} }}" }
+        },
+        1 => {
+            const xs = values.join(COMMA)
+            "{name}({xs})"
+        },
+        _ => name.to_string(),
+    }
+}
+
+/// The fields in declaration order; for an enum, the variant index first.
+fn hash(shape: Shape) -> String {
+    var s = "    fn hash(self, mut h: Hasher) {{\n".to_string()
+    if !shape.is_enum {
+        for (i, f) in shape.fields.enumerate() {
+            const a = access(SELF, clone_name(f), i)
+            s.push_str("        {a}.hash(mut h)\n")
+        }
+    } else {
+        s.push_str("        match self {{\n")
+        for (k, v) in shape.variants.enumerate() {
+            const a = variant_pat(v.0.as_str(), v.1.len(), A)
+            s.push_str("            {a} => {{\n")
+            s.push_str("                h.write_u64({k})\n")
+            for i in 0..v.1.len() {
+                s.push_str("                a{i}.hash(mut h)\n")
+            }
+            s.push_str("            }}\n")
+        }
+        s.push_str("        }}\n")
+    }
+    s.push_str("    }}\n")
+    s
+}
+
+fn clone_body(name: str, shape: Shape) -> String {
+    var s = "    fn clone(self) -> Self {{\n".to_string()
+    if !shape.is_enum {
+        var values = List[String].new()
+        for (i, f) in shape.fields.enumerate() {
+            const a = access(SELF, clone_name(f), i)
+            values.push("{a}.clone()")
+        }
+        s.push_str("        {construct(name, shape, values)}\n")
+    } else {
+        s.push_str("        match self {{\n")
+        for v in shape.variants {
+            var rhs = "Self.{v.0}"
+            if !v.1.is_empty() {
+                var parts = List[String].new()
+                for i in 0..v.1.len() {
+                    parts.push("a{i}.clone()")
+                }
+                const xs = parts.join(COMMA)
+                rhs = "Self.{v.0}({xs})"
+            }
+            const a = variant_pat(v.0.as_str(), v.1.len(), A)
+            s.push_str("            {a} => {rhs},\n")
+        }
+        s.push_str("        }}\n")
+    }
+    s.push_str("    }}\n")
+    s
+}
+
+fn default_body(name: str, shape: Shape) -> String {
+    var s = "    fn default() -> Self {{\n".to_string()
+    if !shape.is_enum {
+        var values = List[String].new()
+        for _ in shape.fields {
+            values.push("Default.default()".to_string())
+        }
+        s.push_str("        {construct(name, shape, values)}\n")
+    } else if !shape.variants.is_empty() && shape.variants[0].1.is_empty() {
+        // The checker reports a first variant with a payload (E0715).
+        s.push_str("        Self.{shape.variants[0].0}\n")
+    } else {
+        s.push_str("        panic(\"no default\")\n")
+    }
+    s.push_str("    }}\n")
+    s
+}
+
+/// `a: {x:?}, {y:?}` for Debug's format strings.
+fn debug_fields(fields: [String?], base: str) -> String {
+    var parts = List[String].new()
+    for (i, f) in fields.enumerate() {
+        const value = if base.is_empty() { "a{i}" } else { access(base, clone_name(f), i) }
+        parts.push(match f {
+            Some(n) => "{n}: {{{value}:?}}",
+            None => "{{{value}:?}}",
+        })
+    }
+    parts.join(", ")
+}
+
+fn debug(name: str, shape: Shape) -> String {
+    var s = "    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {{\n".to_string()
+    if !shape.is_enum {
+        const text = match shape.kind {
+            0 if shape.fields.is_empty() => "{name} {{{{}}}}",
+            0 => {
+                const xs = debug_fields(shape.fields[..], SELF)
+                "{name} {{{{ {xs} }}}}"
+            },
+            1 => {
+                const xs = debug_fields(shape.fields[..], SELF)
+                "{name}({xs})"
+            },
+            _ => name.to_string(),
+        }
+        s.push_str("        f.write_str(\"{text}\")\n")
+    } else {
+        s.push_str("        match self {{\n")
+        for v in shape.variants {
+            const xs = debug_fields(v.1[..], NONE)
+            const text = if v.1.is_empty() { v.0.clone() } else { "{v.0}({xs})" }
+            const a = variant_pat(v.0.as_str(), v.1.len(), A)
+            s.push_str("            {a} => f.write_str(\"{text}\"),\n")
+        }
+        s.push_str("        }}\n")
+    }
+    s.push_str("    }}\n")
+    s
+}

@@ -4,7 +4,7 @@
 // signatures and enum tags, and prints every function as declared
 // (ir::Depth::Declarations).
 //
-// Not yet ported: imports and packages, `@derive`, and constant forms
+// Not yet ported: imports and packages, and constant forms
 // beyond literals, operators, `as`, names and non-generic aggregate values.
 // Programs that need them exit with status 3 and a `not yet ported`
 // message, so a comparison can tell them apart from real differences.
@@ -12,10 +12,11 @@
 import std.env
 import std.fs
 import std.path
-import self.ast.{Ast, StructKind}
+import self.ast.{Ast}
 import self.lexer.{lex}
 import self.parser.{parse}
 import self.cfg.{host}
+import self.derive.{generate}
 import self.globals.{Globals, Sources, new_globals}
 
 /// The standard library sources, in the order stage0 bundles them.
@@ -25,12 +26,19 @@ const STD_FILES: [str; 8] = [
 ]
 
 /// A parsed, configured file, or the reason it could not be.
-fn load(file: str) -> Result[Ast, String] {
+/// A source file's tree, configured for the host, and its text.
+fn load(file: str) -> Result[(Ast, String), String] {
     const text = match fs.read_to_string(file) {
         Ok(t) => t,
         Err(e) => return Err("error[E0003]: {file}: {e}"),
     }
     const body = if text.as_str().starts_with("\u{feff}") { text.as_str()[3..text.len()] } else { text.as_str() }
+    var ast = parse_text(file, body)?
+    host(true).configure(mut ast)
+    Ok((ast, body.to_string()))
+}
+
+fn parse_text(file: str, body: str) -> Result[Ast, String] {
     const (tokens, diags) = lex(body)
     if !diags.is_empty() {
         return Err("{file}: lexical errors")
@@ -41,8 +49,6 @@ fn load(file: str) -> Result[Ast, String] {
             return Err("{file}: syntax errors")
         }
     }
-    var ast = ast
-    host(true).configure(mut ast)
     Ok(ast)
 }
 
@@ -52,18 +58,26 @@ fn std_dir() -> String {
 
 /// The sources of a single-file program: the file, then the library.
 fn sources(file: str) -> Result[Sources, String] {
-    const user = load(file)?
+    const (user, text) = load(file)?
     if !user.imports.is_empty() {
         return Err("not yet ported: imports".to_string())
     }
+    // The derived impls are generated from the entry file as stage0's
+    // driver does, before the library is loaded.
+    const derived = generate(user, text.as_str())
     var files = List[Ast].new()
     files.push(user)
+    if !derived.is_empty() {
+        files.push(parse_text("derived impls", derived.as_str())?)
+    }
+    const std_first = files.len() as! u32
     const dir = std_dir()
     for name in STD_FILES {
-        files.push(load(path.join(dir.as_str(), name).as_str())?)
+        const (ast, _) = load(path.join(dir.as_str(), name).as_str())?
+        files.push(ast)
     }
     const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
-    Ok(Sources { files, users: 1, package: stem.clone(), module: stem })
+    Ok(Sources { files, users: 1, std_first, package: stem.clone(), module: stem })
 }
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
@@ -82,20 +96,6 @@ fn check_types(src: Sources) -> Globals {
     g.resolve_types(src)
     g.check_aliases(src)
     g
-}
-
-/// What the declarations slice needs that is not yet ported, if anything.
-fn needs_unported(src: Sources) -> str? {
-    for f in 0..src.files.len() {
-        for item in src.files[f].items {
-            match item.kind {
-                .Struct(s) if f == 0 && !s.derives.is_empty() => return Some("@derive"),
-                .Enum(e) if f == 0 && !e.derives.is_empty() => return Some("@derive"),
-                _ => {},
-            }
-        }
-    }
-    None
 }
 
 /// The passes after the type tables, up to the declarations.
@@ -138,10 +138,6 @@ pub fn decls_command(file: str) -> i32 {
     const src = match program_sources(file) {
         Ok(s) => s,
         Err(status) => return status,
-    }
-    if needs_unported(src) is Some(what) {
-        eprintln("not yet ported: {what}")
-        return 3
     }
     var g = check_types(src)
     if g.has_errors() {

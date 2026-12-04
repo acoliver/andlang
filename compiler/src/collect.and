@@ -18,8 +18,12 @@ impl Globals {
             self.set_view(f as usize)
             self.collect_file(src, f)
         }
+        self.set_view(0)
+        for f in src.users..src.std_first {
+            self.collect_file(src, f)
+        }
         self.set_view(self.std_view)
-        for f in src.users..(src.files.len() as! u32) {
+        for f in src.std_first..(src.files.len() as! u32) {
             self.collect_file(src, f)
         }
         var exports = List[(String, Entry)].new()

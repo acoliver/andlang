@@ -35,6 +35,7 @@ import self.const_ops
 import self.const_expr
 import self.const_values
 import self.consteval
+import self.derive
 import self.check_main.{types_command, decls_command}
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls FILE"

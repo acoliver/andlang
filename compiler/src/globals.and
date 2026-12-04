@@ -25,6 +25,10 @@ pub struct Sources {
     pub files: List[Ast]
     /// How many of `files` are the user's.
     pub users: u32
+    /// The first of the library's files. Between the user's and the
+    /// library's: the impls generated for `@derive`, if any, which belong
+    /// to the entry module.
+    pub std_first: u32
     pub package: String
     /// The entry module's name (the file's stem).
     pub module: String
@@ -263,6 +267,7 @@ pub struct Globals {
     pub views: List[Map[String, Entry]]
     pub view: usize
     pub std_view: usize
+    pub std_file: u32
     pub prelude_exports: Map[String, Entry]
     pub struct_ids: Map[(u32, List[Ty]), u32]
     pub enum_ids: Map[(u64, List[Ty]), u32]
@@ -301,6 +306,7 @@ pub fn new_globals(src: Sources) -> Globals {
         views,
         view: 0,
         std_view: src.users as usize,
+        std_file: src.std_first,
         prelude_exports: Map.new(),
         struct_ids: Map.new(),
         enum_ids: Map.new(),
@@ -376,10 +382,16 @@ impl Globals {
 
     /// The view of a file's declarations.
     pub fn file_view(self, file: u32) -> usize {
-        if (file as usize) < self.std_view { file as usize } else { self.std_view }
+        if (file as usize) < self.std_view {
+            file as usize
+        } else if file < self.std_file {
+            0
+        } else {
+            self.std_view
+        }
     }
 
-    pub fn is_std(self, file: u32) -> bool { file as usize >= self.std_view }
+    pub fn is_std(self, file: u32) -> bool { file >= self.std_file }
 
     pub fn set_view(mut self, view: usize) { self.view = view }
 
