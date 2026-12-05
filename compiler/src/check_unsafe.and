@@ -134,15 +134,19 @@ impl Globals {
             self.error("E0402", self.body.file, span, "`{name}` takes {n} argument{s} but {args.len()} {w} given")
             return self.error_expr(span)
         }
+        // The parameters of a function type have no names: stage0 calls
+        // them `#1`, `#2`, ...
         var out = List[CallArg].new()
+        var ok = true
         for k in 0..n {
             const p = self.tables.fn_types[fid as usize].params[k]
-            match self.call_arg(src, args[k], p.mode, p.ty, false, "", "") {
+            const pname = "#{k + 1}"
+            match self.call_arg(src, args[k], p.mode, p.ty, false, name, pname.as_str()) {
                 Some(a) => out.push(a),
-                None => return self.error_expr(span),
+                None => { ok = false },
             }
         }
-        if !self.mut_args_exclusive(src, out[..], false) {
+        if !(ok && self.mut_args_exclusive(src, out[..], false) && self.closure_args_exclusive(out[..])) {
             return self.error_expr(span)
         }
         const ret = self.tables.fn_types[fid as usize].ret

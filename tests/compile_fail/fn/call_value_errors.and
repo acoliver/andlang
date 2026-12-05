@@ -1,15 +1,23 @@
 // spec: expr.call
 // since: v0.09
-// expect-error: E0401 at 17:15
-// expect-error: E0305 at 21:15
-// expect-error: E0430 at 27:17
-// expect-error: E0402 at 32:15
-// expect-error: E0402 at 33:15
-// expect-error: E0402 at 35:15
+// expect-error: E0401 at 25:15
+// expect-error: E0305 at 29:15
+// expect-error: E0430 at 35:17
+// expect-error: E0402 at 40:15
+// expect-error: E0402 at 41:15
+// expect-error: E0402 at 43:15
+// expect-error: E0504 at 55:7
+// expect-error: E0504 at 56:21
+// expect-error: E0504 at 56:28
+// expect-error: E0401 at 57:11
+// expect-error: E0601 at 69:17
 // no-other-diagnostics
 // Calling a local that holds no function (E0401, but not again for one
 // whose name is already unknown), labels on the arguments of a function
-// value (E0430), and the wrong number of them (E0402).
+// value (E0430), the wrong number of them (E0402), and `mut` markers that
+// do not match the parameters `#1`, `#2` of its type (E0504, E0401): each
+// argument is checked. A closure argument that modifies a variable
+// conflicts with another argument that uses it (E0601), as in a named call.
 fn f(x: i64) -> i64 { x }
 
 fn not_a_function() {
@@ -36,5 +44,29 @@ fn wrong_count() {
 }
 
 fn g2(a: i64, b: i64) -> i64 { a + b }
+
+fn inc(mut x: i64) { x += 1 }
+
+fn mut_markers() {
+    const f = inc
+    const k = g2
+    var a = 1
+    var b: i32 = 2
+    f(a)
+    const _ = k(mut a, mut a)
+    f(mut b)
+    f(mut a)
+}
+
+fn run(f: fn(), x: i32) -> i32 {
+    f()
+    x
+}
+
+fn closure_argument() {
+    const r = run
+    var n = 1
+    const _ = r(() => { n += 1 }, n)
+}
 
 fn main() {}

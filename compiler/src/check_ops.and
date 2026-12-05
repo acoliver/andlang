@@ -543,13 +543,8 @@ impl Globals {
 
     /// One argument for parameter `pname` of `callee`, of mode `pmode` and
     /// type `pty` (stage0's `check_arg`); None if an error was reported.
-    /// An empty `callee` is a function value, whose errors are not ported.
     pub fn call_arg(mut self, src: Sources, a: Arg, pmode: ParamMode, pty: Ty, std_callee: bool, callee: str, pname: str) -> CallArg? {
         const x = cexpr(src, self.body.file, a.value)
-        if (pmode is .Mut) != (a.mode is .Mut) && callee.is_empty() {
-            self.unported("E0504 for a `mut` marker on a function value's argument")
-            return None
-        }
         match (pmode, a.mode) {
             (.Mut, .Mut) => {
                 if x.kind is .Index(b, r) && self.is_range(src, r) && self.elem_of(pty) is Some(_) {
@@ -557,10 +552,6 @@ impl Globals {
                 }
                 const (p, lt) = self.mutable_place(src, a.value, "pass as `mut`", "E0503")?
                 if !self.unify(lt, pty) {
-                    if callee.is_empty() {
-                        self.unported("E0401 for a function value's `mut` argument")
-                        return None
-                    }
                     const msg = "mismatched types: the parameter `{pname}` is `mut {self.show_ty(src, pty)}`, but the argument is `{self.show_ty(src, lt)}`"
                     self.error("E0401", self.body.file, x.span, msg)
                     return None
