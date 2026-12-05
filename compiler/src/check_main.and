@@ -17,6 +17,10 @@ import self.loader.{sources}
 import self.diag.{short}
 import self.emit_names.{c_string}
 import self.emit_unit.{runtime_header}
+import self.driver.{Options, build_executable, unit_name}
+import self.host.{write_file, copy_file}
+import std.process.{Command, ExitStatus}
+import std.path
 import self.token.{clone_opt}
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
@@ -52,10 +56,20 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 }
 
 /// The sources of `file`, or the exit status after reporting why not.
-fn program_sources(file: str) -> Result[Sources, i32] {
-    match sources(file) {
-        Ok(s) => Ok(s),
+fn program_sources(o: Options) -> Result[Sources, i32] {
+    match sources(o.file.as_str(), !o.release) {
+        Ok(s) => {
+            var s = s
+            s.human = !o.short
+            Ok(s)
+        },
         Err(msg) => {
+            // A driver error reads the same in both formats; rendered
+            // diagnostics are short.
+            if !o.short && !msg.as_str().starts_with("error[") && !msg.as_str().starts_with("not yet ported") {
+                eprintln(HUMAN_NOT_PORTED)
+                return Err(3)
+            }
             // Rendered diagnostics end with a newline already.
             if msg.as_str().ends_with("\n") { eprint(msg) } else { eprintln(msg) }
             Err(if msg.as_str().starts_with("not yet ported") { 3 } else { 1 })
@@ -63,9 +77,73 @@ fn program_sources(file: str) -> Result[Sources, i32] {
     }
 }
 
+const HUMAN_NOT_PORTED: str = "not yet ported: human-readable diagnostics (use --error-format=short)"
+
+/// A driver error (stage0's `render_driver_error`), status 1.
+fn driver_error(code: str, msg: str) -> i32 {
+    eprintln("error[{code}]: {msg}")
+    1
+}
+
+/// `andlang build` and `andlang run`: the C compiled to an executable in
+/// the cache; `build` copies it to `-o` (or the program's name), `run`
+/// runs it with the arguments after the file and exits with its status.
+pub fn exec_command(o: Options) -> i32 {
+    if o.command.as_str() == "test" || o.command.as_str() == "check" {
+        eprintln("not yet ported: andlang {o.command}")
+        return 3
+    }
+    const unit = match compile_c(o) {
+        Ok(u) => u,
+        Err(status) => return status,
+    }
+    const source = if o.file.as_str().ends_with(".and") { o.file.clone() } else { path.join(o.file.as_str(), "src/main.and") }
+    const contracts = match o.contracts {
+        Some(c) => c,
+        None => if o.release { 1 } else { 2 },
+    }
+    const exe = match build_executable(source.as_str(), unit.c.as_str(), unit.libraries[..], o.release, contracts) {
+        Ok(e) => e,
+        Err(msg) => return driver_error("E0002", msg.as_str()),
+    }
+    if o.command.as_str() == "build" {
+        const out = match o.out {
+            Some(p) => p.clone(),
+            None => unit_name(source.as_str()),
+        }
+        return match copy_file(exe.as_str(), out.as_str()) {
+            Ok(_) => 0,
+            Err(e) => driver_error("E0003", "cannot write `{out}`: {e}".as_str()),
+        }
+    }
+    var cmd = Command.new(exe.as_str())
+    for a in o.run_args {
+        cmd = cmd.arg(a.as_str())
+    }
+    match cmd.status() {
+        Ok(st) => exit_code(st),
+        Err(e) => driver_error("E0002", "cannot run `{exe}`: {e}".as_str()),
+    }
+}
+
+/// The status to exit with for a program that ended with `st`: its exit
+/// code, or 128 plus the signal that ended it, as a byte.
+fn exit_code(st: ExitStatus) -> i32 {
+    if st.code() is Some(c) {
+        return c & 255
+    }
+    // `ExitStatus` shows a signal as `signal: N`.
+    const shown = "{st}"
+    var n: i32 = 0
+    for k in 8..shown.len() {
+        n = n * 10 + (shown.as_str().byte_at(k) as i32 - 48)
+    }
+    (128 + n) & 255
+}
+
 /// Runs `andlang types FILE`; returns the exit status.
-pub fn types_command(file: str) -> i32 {
-    const src = match program_sources(file) {
+pub fn types_command(o: Options) -> i32 {
+    const src = match program_sources(o) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -78,8 +156,8 @@ pub fn types_command(file: str) -> i32 {
 }
 
 /// Runs `andlang decls FILE`; returns the exit status.
-pub fn decls_command(file: str) -> i32 {
-    const src = match program_sources(file) {
+pub fn decls_command(o: Options) -> i32 {
+    const src = match program_sources(o) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -99,8 +177,8 @@ pub fn decls_command(file: str) -> i32 {
 /// prints them in order, up to the first that needs a form not yet
 /// ported, and then exits with status 3. A program whose every function
 /// is ported is not yet printed whole (the library's bodies are not).
-pub fn ir_command(file: str) -> i32 {
-    const src = match program_sources(file) {
+pub fn ir_command(o: Options) -> i32 {
+    const src = match program_sources(o) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -167,8 +245,8 @@ fn check_bodies(mut g: Globals, src: Sources, keep: bool, mut bodies: List[Body?
 /// Runs `andlang flow FILE`: the typed IR after definite initialization
 /// and move checking ([own.init], [own.move]), which mark the reads that
 /// move and the temporaries destroyed at the end of their statement.
-pub fn flow_command(file: str) -> i32 {
-    const src = match program_sources(file) {
+pub fn flow_command(o: Options) -> i32 {
+    const src = match program_sources(o) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -241,6 +319,10 @@ fn report(g: Globals, src: Sources) -> i32 {
         const shown = src.paths[f].as_str()
         out.push_str(short(shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.message.as_str()).as_str())
     }
+    if src.human && !out.is_empty() {
+        eprintln(HUMAN_NOT_PORTED)
+        return 3
+    }
     eprint(out)
     1
 }
@@ -304,18 +386,39 @@ fn explained(g: Globals, src: Sources, k: usize) -> bool {
 /// Runs `andlang emit-c FILE`: the C translation unit. The function bodies
 /// are not yet ported: it prints the declarations that precede them (from
 /// the program's file name to the statics) and exits with status 3.
-pub fn emit_c_command(file: str) -> i32 {
-    const src = match program_sources(file) {
-        Ok(s) => s,
+pub fn emit_c_command(o: Options) -> i32 {
+    const unit = match compile_c(o) {
+        Ok(u) => u,
         Err(status) => return status,
     }
+    match o.out {
+        Some(p) => match write_file(p.as_str(), unit.c.as_str()) {
+            Ok(_) => 0,
+            Err(e) => driver_error("E0003", "cannot write `{p}`: {e}".as_str()),
+        },
+        None => {
+            print(unit.c)
+            0
+        },
+    }
+}
+
+/// A program compiled to C: the translation unit and the libraries it
+/// links with.
+pub struct CUnit {
+    pub c: String
+    pub libraries: List[String]
+}
+
+/// Compiles the program `o` names to C, for its build. Diagnostics are
+/// printed in stage0's short format (only that format is ported); the
+/// status of a failure, after reporting it.
+pub fn compile_c(o: Options) -> Result[CUnit, i32] {
+    const src = program_sources(o)?
     var g = new_globals(src)
     var bodies = List[Body?].new()
     var fns = String.new()
-    const main = match flowed(mut g, src, mut bodies, false, mut fns) {
-        Ok(m) => m,
-        Err(status) => return status,
-    }
+    const main = flowed(mut g, src, mut bodies, false, mut fns)?
     const live = g.live_fns(src, bodies[..], main)
     var head = "static const char AND_FILE[] = {c_string(src.file_name.as_str())};\n"
     head.push_str("static AND_UNUSED and_location and_caller;\n")
@@ -327,7 +430,7 @@ pub fn emit_c_command(file: str) -> i32 {
     var protos = String.new()
     var defs = String.new()
     if emit_fns(mut g, src, mut bodies, live[..], mut protos, mut defs) is Some(status) {
-        return status
+        return Err(status)
     }
     // Functions used as values, after every body named them.
     for k in 0..g.em.thunks.len() {
@@ -337,8 +440,11 @@ pub fn emit_c_command(file: str) -> i32 {
         bodies[i] = Some(std.mem.replace(mut g.body, new_body(0, Ty.Unit, None)))
     }
     const glue_defs = g.em_glue_defs(src)
-    print(c_unit(g, src, head, protos, glue_defs, defs, main as usize))
-    0
+    // The warnings of a program that compiles, as stage0 prints them.
+    if (!src.warnings.is_empty() || !g.problems.is_empty()) && report(g, src) == 3 {
+        return Err(3)
+    }
+    Ok(CUnit { c: c_unit(g, src, head, protos, glue_defs, defs, main as usize), libraries: g.link_library_list(src) })
 }
 
 /// The definitions of the live functions, in table order, and their

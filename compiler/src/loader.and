@@ -29,14 +29,14 @@ const STD_FILES: [str; 8] = [
 /// A source file's tree, configured for the host, its text, and its
 /// syntax warnings rendered as diagnostics of `shown` (the path they
 /// name).
-fn load(file: str, shown: str) -> Result[(Ast, String, String), String] {
+fn load(file: str, shown: str, debug: bool) -> Result[(Ast, String, String), String] {
     const text = match fs.read_to_string(file) {
         Ok(t) => t,
         Err(e) => return Err("error[E0003]: {file}: {e}"),
     }
     const body = if text.as_str().starts_with("\u{feff}") { text.as_str()[3..text.len()] } else { text.as_str() }
     var (ast, warnings) = parse_text(shown, body)?
-    host(true).configure(mut ast)
+    host(debug).configure(mut ast)
     Ok((ast, body.to_string(), warnings))
 }
 
@@ -72,28 +72,28 @@ fn std_dir() -> String {
 }
 
 /// The sources of a program: a standalone `.and` file, or a package
-/// directory.
-pub fn sources(file: str) -> Result[Sources, String] {
+/// directory, configured for a debug build (`debug_assertions`) or not.
+pub fn sources(file: str, debug: bool) -> Result[Sources, String] {
     if file.ends_with(".and") {
         const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
         var pkgs = List[Package].new()
         pkgs.push(Package { dir: ".".to_string(), name: stem.clone(), deps: List.new() })
-        return sources_from(file, None, pkgs, stem)
+        return sources_from(file, None, pkgs, stem, debug)
     }
     const pkgs = packages(file)?
     const src_dir = path.join(file, "src")
     const entry = path.join(src_dir.as_str(), "main.and")
-    sources_from(entry.as_str(), Some(src_dir), pkgs, "main".to_string())
+    sources_from(entry.as_str(), Some(src_dir), pkgs, "main".to_string(), debug)
 }
 
-fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String) -> Result[Sources, String] {
+fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String, debug: bool) -> Result[Sources, String] {
     // Stage0 names a package's files from its root (`src/main.and`).
     const shown = if src_dir is Some(_) { "src/main.and".to_string() } else { file.to_string() }
-    const (user, text, warnings) = load(file, shown.as_str())?
+    const (user, text, warnings) = load(file, shown.as_str(), debug)?
     // The derived impls are generated from the entry file as stage0's
     // driver does, before the library is loaded.
     const (derived, generated) = generate(user, text.as_str())
-    var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), warnings }
+    var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), warnings, debug }
     m.paths.push(shown)
     m.labels.push("u0:{module}")
     m.ids.push(0)
@@ -117,7 +117,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     const dir = std_dir()
     for name in STD_FILES {
         const shown = "std/{name}"
-        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str())?
+        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug)?
         files.push(ast)
         texts.push(t)
         paths.push(shown)
@@ -135,7 +135,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     for p in pkgs {
         pkg_names.push(p.name.clone())
     }
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, warnings: m.warnings, derived: generated, file_name, pkg_names })
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, warnings: m.warnings, derived: generated, file_name, pkg_names, human: false })
 }
 
 /// The last component of a path.
@@ -160,6 +160,8 @@ struct Modules {
     paths: List[String]
     /// The syntax warnings of the files, rendered, in the order loaded.
     warnings: String
+    /// Configured for a debug build.
+    debug: bool
 }
 
 /// The standard modules bundled with the compiler (stage0's
@@ -242,7 +244,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
             if !seen.contains(label.clone()) {
                 seen.push(label.clone())
                 const shown = display_path(label.as_str())
-                const (ast, t, w) = load(module_path(label.as_str(), src_dir, pkgs).as_str(), shown.as_str())?
+                const (ast, t, w) = load(module_path(label.as_str(), src_dir, pkgs).as_str(), shown.as_str(), m.debug)?
                 m.warnings.push_str(w.as_str())
                 const id = loaded.len() as! u32 + 1
                 loaded.push((label.clone(), ast, t, id))

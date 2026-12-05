@@ -2,6 +2,8 @@
 //! self-hosted compiler in `compiler/`, built by stage0, must produce the
 //! same dump as stage0's phase on every UTF-8 source file in the repository.
 
+mod fixtures;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -55,6 +57,29 @@ fn compiler() -> &'static Path {
             .status()
             .unwrap();
         assert!(status.success(), "building compiler/ failed");
+        exe
+    })
+}
+
+/// The self-hosted compiler built by itself (stage2): stage1's `build
+/// --release compiler`, through its own driver and C compiler run.
+fn stage2() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let exe = dir.join("andlang-stage2");
+        let out = Command::new(compiler())
+            .args(["build", "--release", "--error-format=short", "compiler", "-o"])
+            .arg(&exe)
+            .env("ANDLANG_CACHE_DIR", dir.join("andlang-stage1-cache"))
+            .current_dir(repo_root())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "stage1 building compiler/ failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         exe
     })
 }
@@ -168,7 +193,12 @@ enum Outcome {
 fn compare_checker(phase: &str, depth: stage0::ir::Depth, path: &Path) -> Option<Outcome> {
     let want = stage0_dump(path, stage0::driver::CompileMode::Ir(depth))?;
     let rel = path.strip_prefix(repo_root()).unwrap();
-    let out = Command::new(compiler()).arg(phase).arg(rel).current_dir(repo_root()).output().unwrap();
+    let out = Command::new(compiler())
+        .args([phase, "--error-format=short"])
+        .arg(rel)
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
     if out.status.code() == Some(3) {
         return Some(Outcome::NotPorted);
     }
@@ -301,7 +331,12 @@ fn compare_program(
 ) -> Option<Result<usize, String>> {
     let want = stage0_dump(path, mode)?;
     let rel = path.strip_prefix(repo_root()).unwrap();
-    let out = Command::new(compiler()).arg(phase).arg(rel).current_dir(repo_root()).output().unwrap();
+    let out = Command::new(compiler())
+        .args([phase, "--error-format=short"])
+        .arg(rel)
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
     let got = String::from_utf8_lossy(&out.stdout);
     if out.status.code() != Some(0) {
         return Some(Err(format!(
@@ -328,7 +363,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1239);
+    whole_dumps_match(IR, 1240);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -337,7 +372,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1221);
+    whole_dumps_match(FLOW, 1222);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -388,7 +423,12 @@ fn stage0_rejection(path: &Path, mode: stage0::driver::CompileMode) -> Option<St
 fn compare_rejection(path: &Path, (phase, mode): (&str, stage0::driver::CompileMode)) -> Option<Outcome> {
     let want = stage0_rejection(path, mode)?;
     let rel = path.strip_prefix(repo_root()).unwrap();
-    let out = Command::new(compiler()).arg(phase).arg(rel).current_dir(repo_root()).output().unwrap();
+    let out = Command::new(compiler())
+        .args([phase, "--error-format=short"])
+        .arg(rel)
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
     if out.status.code() == Some(3) {
         return Some(Outcome::NotPorted);
     }
@@ -442,7 +482,7 @@ fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize)
 /// `emit-c` prints exactly stage0's translation unit.
 #[test]
 fn c_matches_stage0() {
-    whole_dumps_match(EMIT_C, 538);
+    whole_dumps_match(EMIT_C, 539);
 }
 
 /// The fixed point ([`docs/roadmap/v0.1-mvp.md`], criterion 1): the
@@ -460,20 +500,34 @@ fn self_hosted_c_is_a_fixed_point() {
     let c1 = emit(compiler());
     let want = stage0_dump(&root.join("compiler"), stage0::driver::CompileMode::EmitC).unwrap();
     assert!(c1 == want, "the self-hosted compiler's C for itself differs from stage0's");
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let (c_path, stage2) = (dir.join("andlang-stage1.c"), dir.join("andlang-stage2"));
-    std::fs::write(&c_path, &c1).unwrap();
-    // No optimization: the C text, not the code, is what must be fixed.
-    let cc = stage0::driver::cc_command();
-    let status = Command::new(&cc[0])
-        .args(&cc[1..])
-        .args(["-std=c11", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w", "-O0"])
-        .arg("-o")
-        .arg(&stage2)
-        .arg(&c_path)
-        .arg("-lm")
-        .status()
-        .unwrap();
-    assert!(status.success(), "compiling the self-hosted compiler's C failed");
-    assert!(emit(&stage2) == c1, "stage2's C differs from stage1's");
+    assert!(emit(stage2()) == c1, "stage2's C differs from stage1's");
+}
+
+/// Conformance ([`docs/roadmap/v0.1-mvp.md`], criterion 2): stage2 runs
+/// every run and maturity fixture with the output, error output and exit
+/// status its headers expect, as stage0 does in `conformance.rs`. The
+/// fixtures that use `andlang test` are not counted: that command is not
+/// ported yet.
+#[test]
+fn stage2_passes_the_run_fixtures() {
+    let root = fixtures::root();
+    let mut programs = Vec::new();
+    for kind in ["run", "maturity"] {
+        fixtures::collect(&root.join("tests").join(kind), &mut programs);
+    }
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-stage2-cache");
+    let results = par_map(&programs, |p| {
+        let h = fixtures::headers(p).ok()?;
+        if !fixtures::applies(&h) || h.test_command {
+            return None;
+        }
+        let mut c = Command::new(stage2());
+        c.current_dir(&root).env("ANDLANG_CACHE_DIR", &cache);
+        Some(fixtures::check_run(c, p, &h).map_err(|e| format!("{}: {e}", fixtures::rel(p))))
+    });
+    let passed = results.iter().filter(|r| r.is_ok()).count();
+    let failed: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+    eprintln!("stage2: {passed} run fixtures passed, {} failed", failed.len());
+    assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
+    assert_eq!(passed, 535, "run fixtures");
 }

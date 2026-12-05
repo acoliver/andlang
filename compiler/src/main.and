@@ -109,9 +109,11 @@ import self.emit_match
 import self.emit_for
 import self.emit_closure
 import self.emit_unit
-import self.check_main.{types_command, decls_command, ir_command, flow_command, emit_c_command}
+import self.check_main.{types_command, decls_command, ir_command, flow_command, emit_c_command, exec_command}
+import self.driver.{parse_options}
+import self.host
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir|flow|emit-c FILE"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang run|build|emit-c|ir|flow|decls|types [OPTIONS] FILE [-- ARGS]"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -171,24 +173,22 @@ fn dump_files(phase: str, paths: [String]) -> i32 {
 
 fn main() {
     const args = env.args()
-    if args.len() == 3 && args[1].as_str() == "types" {
-        process.exit(types_command(args[2].as_str()))
+    if args.len() >= 3 && (args[1].as_str() == "lex" || args[1].as_str() == "parse") {
+        process.exit(dump_files(args[1].as_str(), args[2..args.len()]))
     }
-    if args.len() == 3 && args[1].as_str() == "ir" {
-        process.exit(ir_command(args[2].as_str()))
+    const o = match parse_options(args[1..args.len()]) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln("andlang: {e}\n\n{USAGE}")
+            process.exit(2)
+        },
     }
-    if args.len() == 3 && args[1].as_str() == "emit-c" {
-        process.exit(emit_c_command(args[2].as_str()))
-    }
-    if args.len() == 3 && args[1].as_str() == "flow" {
-        process.exit(flow_command(args[2].as_str()))
-    }
-    if args.len() == 3 && args[1].as_str() == "decls" {
-        process.exit(decls_command(args[2].as_str()))
-    }
-    if args.len() < 3 || (args[1].as_str() != "lex" && args[1].as_str() != "parse") {
-        eprintln(USAGE)
-        process.exit(2)
-    }
-    process.exit(dump_files(args[1].as_str(), args[2..args.len()]))
+    process.exit(match o.command.as_str() {
+        "types" => types_command(o),
+        "decls" => decls_command(o),
+        "ir" => ir_command(o),
+        "flow" => flow_command(o),
+        "emit-c" => emit_c_command(o),
+        _ => exec_command(o),
+    })
 }

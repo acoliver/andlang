@@ -1,0 +1,12 @@
+// spec: mem.manual, mem.box
+// since: v0.09
+// stdout: done\n
+// stderr: error: 1 heap allocations were not freed at exit (checked in debug builds)\n
+// exit: 102
+// A forgotten box is never freed. Debug builds count heap allocations
+// and report the ones still live at exit.
+fn main() {
+    const b = Box.new(5)
+    std.mem.forget(b)
+    println("done")
+}

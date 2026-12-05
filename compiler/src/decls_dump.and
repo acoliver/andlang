@@ -30,8 +30,19 @@ impl Globals {
         out
     }
 
-    /// The libraries named by `@link`, sorted and without repeats.
+    /// The libraries named by `@link`, sorted and without repeats, as the
+    /// dumps show them.
     fn link_libraries(self, src: Sources) -> String {
+        const libs = self.link_library_list(src)
+        if libs.is_empty() {
+            return "-".to_string()
+        }
+        libs.join(",")
+    }
+
+    /// The libraries named by `@link`, sorted and without repeats: what
+    /// the executable links with.
+    pub fn link_library_list(self, src: Sources) -> List[String] {
         var libs = List[String].new()
         for info in self.fns {
             const f = fn_decl(src, info.decl, info.member)
@@ -39,11 +50,8 @@ impl Globals {
                 libs.push(l.name.clone())
             }
         }
-        if libs.is_empty() {
-            return "-".to_string()
-        }
         sort_strings(mut libs)
-        libs.join(",")
+        libs
     }
 
     /// A trait method without a default body: it has nothing to check, and

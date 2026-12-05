@@ -1,0 +1,218 @@
+// The command-line driver (stage0/src/main.rs and driver.rs): options, and
+// building an executable from the C (`build`, `run`), cached by a hash of
+// the C, the C compiler and its flags.
+
+import std.env
+import std.path
+import std.process.{Command}
+import self.host.{write_file, copy_file, create_dirs, exists, rename_file, remove_file, process_id}
+import self.emit_names.{sanitize}
+
+/// The command line, as stage0 reads it.
+pub struct Options {
+    pub command: String
+    pub file: String
+    pub out: String?
+    pub release: bool
+    /// The contract level, if given: 0 none, 1 safety, 2 all.
+    pub contracts: i32?
+    /// `--error-format=short`; the human format is not ported.
+    pub short: bool
+    pub run_args: List[String]
+}
+
+const COMMANDS: [str; 9] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow"]
+
+/// The options in `args` (after the program name), or the usage error.
+pub fn parse_options(args: [String]) -> Result[Options, String] {
+    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new() }
+    var have_file = false
+    var k: usize = 0
+    while k < args.len() {
+        const a = args[k].as_str()
+        k += 1
+        if a == "--release" {
+            o.release = true
+        } else if a.starts_with("--contracts=") {
+            const mode = a[12..a.len()]
+            o.contracts = Some(match mode {
+                "none" => 0,
+                "safety" => 1,
+                "all" => 2,
+                _ => return Err("unknown contract mode `{mode}`: expected all, safety or none"),
+            })
+        } else if a == "-o" {
+            if k >= args.len() {
+                return Err("`-o` needs a path".to_string())
+            }
+            o.out = Some(args[k].clone())
+            k += 1
+        } else if a == "--error-format=short" {
+            o.short = true
+        } else if a == "--error-format=human" {
+            o.short = false
+        } else if a == "--" {
+            while k < args.len() {
+                o.run_args.push(args[k].clone())
+                k += 1
+            }
+        } else if a.starts_with("-") {
+            return Err("unknown option `{a}`")
+        } else if o.command.is_empty() {
+            o.command = a.to_string()
+        } else if !have_file {
+            o.file = a.to_string()
+            have_file = true
+        } else {
+            o.run_args.push(a.to_string())
+        }
+    }
+    if o.command.is_empty() {
+        return Err("no command given".to_string())
+    }
+    if !COMMANDS[..].contains(o.command.as_str()) {
+        return Err("unknown command `{o.command}`")
+    }
+    if !have_file {
+        return Err("no source file given".to_string())
+    }
+    Ok(o)
+}
+
+/// The C compiler command: `CC`, split at spaces, or `cc`.
+fn cc_command() -> List[String] {
+    var cc = List[String].new()
+    if env.get("CC") is Some(v) {
+        // Split at ASCII whitespace, as Rust's `split_whitespace` does for it.
+        var word = String.new()
+        for c in v.as_str().chars() {
+            if c.is_whitespace() {
+                if !word.is_empty() {
+                    cc.push(std.mem.replace(mut word, String.new()))
+                }
+            } else {
+                word.push(c)
+            }
+        }
+        if !word.is_empty() {
+            cc.push(word)
+        }
+    }
+    if cc.is_empty() {
+        cc.push("cc".to_string())
+    }
+    cc
+}
+
+/// The C compiler flags of a build: `-O2` for release, `-O1` with
+/// allocation counting for debug, and the contract level.
+fn cc_flags(release: bool, contracts: i32) -> List[String] {
+    var flags = List[String].new()
+    // No fused multiply-add: float results are exactly IEEE 754's.
+    for f in ["-std=c11", "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"] {
+        flags.push(f.to_string())
+    }
+    if release {
+        flags.push("-O2".to_string())
+    } else {
+        flags.push("-O1".to_string())
+        flags.push("-DAND_COUNT_ALLOCS".to_string())
+    }
+    flags.push("-DAND_CONTRACTS={contracts}")
+    flags
+}
+
+/// FNV-1a, 64-bit, over the parts, each followed by a separator byte.
+fn fnv1a(parts: [str]) -> u64 {
+    var h: u64 = 0xcbf29ce484222325
+    for part in parts {
+        for k in 0..part.len() {
+            h = (h ^ part.byte_at(k) as u64).wrapping_mul(0x100000001b3)
+        }
+        h = (h ^ 0xff).wrapping_mul(0x100000001b3)
+    }
+    h
+}
+
+/// The name of the program built from `source`: its file stem.
+pub fn unit_name(source: str) -> String {
+    match path.file_stem(source) {
+        Some(s) => s.to_string(),
+        None => "main".to_string(),
+    }
+}
+
+/// The build cache: `ANDLANG_CACHE_DIR`, or `.andlang-cache` beside the
+/// source.
+fn cache_root(source: str) -> String {
+    if env.get("ANDLANG_CACHE_DIR") is Some(d) && !d.is_empty() {
+        return d
+    }
+    const dir = match path.parent(source) {
+        Some(p) if !p.is_empty() => p.to_string(),
+        _ => ".".to_string(),
+    }
+    path.join(dir.as_str(), ".andlang-cache")
+}
+
+/// Compiles the C `c` of the program from `source` to an executable in
+/// the cache, reusing one built from the same C, C compiler, flags and
+/// libraries. The executable's path, or the error.
+pub fn build_executable(source: str, c: str, libraries: [String], release: bool, contracts: i32) -> Result[String, String] {
+    const cc = cc_command()
+    const flags = cc_flags(release, contracts)
+    var links = List[String].new()
+    for l in libraries {
+        links.push("-l{l}")
+    }
+    const (sp, empty) = (" ", "")
+    const cc_line = cc.join(sp)
+    const key = fnv1a([c, cc_line.as_str(), flags.join(sp).as_str(), links.join(sp).as_str()][..])
+    const name = sanitize(unit_name(source).as_str())
+    const dir = path.join(cache_root(source).as_str(), "{name}-{key:016x}")
+    const exe = path.join(dir.as_str(), name.as_str())
+    if exists(exe.as_str()) {
+        return Ok(exe)
+    }
+    match create_dirs(dir.as_str()) {
+        Ok(_) => {},
+        Err(e) => return Err("cannot create cache directory `{dir}`: {e}"),
+    }
+    const c_path = path.join(dir.as_str(), "{name}.c")
+    const pid = process_id()
+    const tmp_c = path.join(dir.as_str(), "{name}.tmp{pid}")
+    match write_file(tmp_c.as_str(), c) {
+        Ok(_) => {},
+        Err(e) => return Err("cannot write `{c_path}`: {e}"),
+    }
+    match rename_file(tmp_c.as_str(), c_path.as_str()) {
+        Ok(_) => {},
+        Err(e) => return Err("cannot write `{c_path}`: {e}"),
+    }
+    const tmp_exe = path.join(dir.as_str(), "{name}.tmp{pid}")
+    var cmd = Command.new(cc[0].as_str())
+    for a in cc[1..cc.len()] {
+        cmd = cmd.arg(a.as_str())
+    }
+    for f in flags {
+        cmd = cmd.arg(f.as_str())
+    }
+    cmd = cmd.arg("-o").arg(tmp_exe.as_str()).arg(c_path.as_str())
+    for l in links {
+        cmd = cmd.arg(l.as_str())
+    }
+    const out = match cmd.arg("-lm").output() {
+        Ok(o) => o,
+        Err(e) => return Err("C compiler `{cc[0]}` could not be run: {e} (set CC to choose another)"),
+    }
+    if !out.status.success() {
+        remove_file(tmp_exe.as_str())
+        return Err("C compiler `{cc_line}` failed on generated code (this is a compiler bug):\n{out.stderr}")
+    }
+    match rename_file(tmp_exe.as_str(), exe.as_str()) {
+        Ok(_) => {},
+        Err(e) => return Err("cannot write `{exe}`: {e}"),
+    }
+    const _ = empty
+    Ok(exe)
+}

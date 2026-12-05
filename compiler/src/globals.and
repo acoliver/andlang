@@ -58,6 +58,9 @@ pub struct Sources {
     pub file_name: String
     /// The name of each user package, by package number.
     pub pkg_names: List[String]
+    /// Diagnostics are to be rendered in stage0's human format, which is
+    /// not ported (only `--error-format=short` is).
+    pub human: bool
 }
 
 /// The source number stage0 gives file `f`.
