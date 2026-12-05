@@ -1,0 +1,56 @@
+// spec: own.ref.where, stmt.defer, expr.match
+// since: v0.09
+// expect-error: E0614 at 19:16
+// expect-error: E0614 at 28:16
+// expect-error: E0614 at 38:29
+// expect-error: E0611 at 47:14
+// no-other-diagnostics
+// A borrow stored in a binding may not come from a local of a block that ends
+// first: a `defer` block, an `if` arm or a `match` arm binding. A
+// `ref(static) str` field holds only static strings, also when assigned.
+struct Named {
+    name: ref(static) str
+}
+
+fn in_defer() {
+    var view: str = ""
+    defer {
+        const s = String.from("x")
+        view = s.as_str()
+    }
+    println(view)
+}
+
+fn in_if(c: bool) {
+    var view: str = ""
+    if c {
+        const s = String.from("x")
+        view = s.as_str()
+    }
+    println(view)
+}
+
+fn make() -> String? { Some(String.from("m")) }
+
+fn in_arm() {
+    var view: str = ""
+    match make() {
+        Some(s) => { view = s.as_str() },
+        None => {},
+    }
+    println(view)
+}
+
+fn static_field() {
+    var n = Named { name: "a" }
+    const s = String.from("x")
+    n.name = s.as_str()
+    println(n.name)
+}
+
+fn main() {
+    in_defer()
+    in_if(true)
+    in_arm()
+    static_field()
+}

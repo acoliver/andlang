@@ -1,0 +1,69 @@
+// spec: own.ref.return, expr.closure, expr.loop
+// since: v0.09
+// expect-error: E0613 at 30:5
+// expect-error: E0613 at 35:5
+// expect-error: E0613 at 40:5
+// expect-error: E0613 at 48:16
+// expect-error: E0613 at 56:9
+// expect-error: E0613 at 20:9
+// no-other-diagnostics
+// A returned borrow carries the origins of every value it may come from: each
+// call argument of a plain function, both arms of an `if`, a `break` value,
+// the pieces of a split string. A method returns borrows of `self` only, and
+// a closure without parameters may not return a borrow of its first local.
+struct Holder {
+    n: i32
+}
+
+impl Holder {
+    fn pick(self, other: str) -> str {
+        other
+    }
+}
+
+fn second(a: str, b: str) -> str {
+    b
+}
+
+fn by_call(a: str) -> str {
+    const local = String.from("x")
+    second(a, local.as_str())
+}
+
+fn by_if(a: str, c: bool) -> str {
+    const local = String.from("x")
+    if c { a } else { local.as_str() }
+}
+
+fn by_loop(a: str) -> str {
+    const local = String.from("x")
+    loop {
+        break local.as_str()
+    }
+}
+
+fn by_split() -> str {
+    const local = String.from("a,b")
+    for piece in local.as_str().split(",") {
+        return piece
+    }
+    ""
+}
+
+fn by_closure() -> i32 {
+    const f = () -> str => {
+        const s = String.from("y")
+        s.as_str()
+    }
+    f().len() as! i32
+}
+
+fn main() {
+    const h = Holder { n: 1 }
+    println(h.pick("a"))
+    println(by_call("b"))
+    println(by_if("c", true))
+    println(by_loop("d"))
+    println(by_split())
+    println("{by_closure()}")
+}

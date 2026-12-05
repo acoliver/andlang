@@ -1,0 +1,203 @@
+// The borrows expressions create (stage0/src/borrow.rs `expr`,
+// `return_borrows`, `closure_borrows`, `for_each_borrows`,
+// `assign_local`, `bind_pat`).
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Expr, ExprKind, Block, LocalKind, IterSrc, Pat, CallArg}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{Origin, o_static, o_param, o_union}
+import self.borrow_ir.{iter_src_exprs}
+
+impl Globals {
+    /// The borrows an expression creates and the rules on them; `depth`
+    /// is the block nesting, for borrows that may not outlive a block.
+    pub fn bw_expr(mut self, src: Sources, e: Id[Expr], depth: u32) {
+        var k = self.take_kind(e)
+        const descend = self.bw_expr_kind(src, e, k, depth)
+        self.put_kind(e, take k)
+        if descend {
+            for c in self.expr_kids(e) {
+                self.bw_expr(src, c, depth)
+            }
+        }
+    }
+
+    /// The rules on an expression by its kind `k` (held aside); true if
+    /// its children are still to be walked.
+    pub fn bw_expr_kind(mut self, src: Sources, e: Id[Expr], k: ExprKind, depth: u32) -> bool {
+        match k {
+            .Return(Some(v)) => {
+                self.bw_return(src, v, depth)
+                return false
+            },
+            .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => {
+                self.check_bound_view_args(src, args[..])
+            },
+            .Closure(params, body, _, first, _) => {
+                self.bw_closure(src, self.body.exprs.get(e).ty, params[..], body, first as usize, depth)
+                return false
+            },
+            .Struct(sid, fs) => {
+                for f in fs {
+                    if self.structs[sid as usize].fields[f.0 as usize].static_ref && !self.only_static_value(src, f.1) {
+                        self.bw_error("E0611", self.body.exprs.get(f.1).span, "a `ref(static) str` field can only hold a string literal or a static".to_string())
+                    }
+                }
+            },
+            .Is(x, pat, moves) => self.bw_bind_pat(src, x, pat, moves, depth),
+            .Match(scrutinee, arms, moves) => {
+                for a in arms {
+                    self.bw_bind_pat(src, scrutinee, a.pat, moves, depth + 1)
+                }
+            },
+            .ForEach(_, index, elem, it, body) => {
+                self.bw_for_each(src, elem, index, it, body, depth)
+                return false
+            },
+            .If(c, t, el) => {
+                self.bw_expr(src, c, depth)
+                self.bw_block(src, t, depth + 1)
+                if el is Some(b) {
+                    self.bw_block(src, b, depth + 1)
+                }
+                return false
+            },
+            .Block(b) | .Loop(_, b) => {
+                self.bw_block(src, b, depth + 1)
+                return false
+            },
+            .While(_, c, b) => {
+                self.bw_expr(src, c, depth)
+                self.bw_block(src, b, depth + 1)
+                return false
+            },
+            .For(_, elem, start, end, _, body) => {
+                self.bw.depth[elem as usize] = depth + 1
+                self.bw_expr(src, start, depth)
+                self.bw_expr(src, end, depth)
+                self.bw_block(src, body, depth + 1)
+                return false
+            },
+            _ => {},
+        }
+        true
+    }
+
+    pub fn only_static_value(self, src: Sources, e: Id[Expr]) -> bool {
+        for o in self.bw_value(src, e) {
+            if o != o_static() {
+                return false
+            }
+        }
+        true
+    }
+
+    /// `return v`: the result may borrow only from the parameters (or,
+    /// in a closure, from outside it), [own.ref.return].
+    pub fn bw_return(mut self, src: Sources, v: Id[Expr], depth: u32) {
+        self.bw_expr(src, v, depth)
+        if !self.bw.report {
+            return
+        }
+        if self.bw.closures.is_empty() {
+            self.bw_check_return(src, v, self.body.exprs.get(v).span)
+        } else {
+            const (start, ret) = self.bw.closures[self.bw.closures.len() - 1]
+            self.bw_check_closure_return(src, v, start, ret)
+        }
+    }
+
+    /// A closure of type `ty`: its parameters borrow from the caller, and
+    /// its result is checked like a function's ([expr.closure]). Locals
+    /// from `first` on are the closure's own.
+    pub fn bw_closure(mut self, src: Sources, ty: Ty, params: [u32], body: Id[Expr], first: usize, depth: u32) {
+        const ret = match ty {
+            .Fn(f) => self.tables.fn_types[f as usize].ret,
+            _ => Ty.Unit,
+        }
+        for p in params {
+            self.bw.depth[p as usize] = depth + 1
+            var o = List[Origin].new()
+            o.push(o_param(p))
+            self.bw_add(p, o[..])
+        }
+        self.bw.closures.push((first, ret))
+        self.bw_expr(src, body, depth + 1)
+        if self.bw.report {
+            self.bw_check_closure_return(src, body, first, ret)
+        }
+        const _ = self.bw.closures.pop()
+    }
+
+    /// `for x in src`: the variable borrows the elements of an array,
+    /// slice or list, or the pieces of a string ([own.ref]).
+    pub fn bw_for_each(mut self, src: Sources, elem: u32, index: u32?, it: IterSrc, body: Id[Block], depth: u32) {
+        self.bw.depth[elem as usize] = depth + 1
+        if index is Some(i) {
+            self.bw.depth[i as usize] = depth + 1
+        }
+        var o = List[Origin].new()
+        match it {
+            .Elems(p, _, _) => {
+                self.bw.alias[elem as usize] = true
+                const _ = o_union(mut o, self.bw_place_origins(src, p)[..])
+                const _ = o_union(mut o, self.bw_read_place(src, p)[..])
+            },
+            .Lines(x) | .Split(x, _) => { const _ = o_union(mut o, self.bw_value(src, x)[..]) },
+            _ => {},
+        }
+        self.bw_add(elem, o[..])
+        self.bw_block(src, body, depth + 1)
+        var xs = List[Id[Expr]].new()
+        iter_src_exprs(it, mut xs)
+        for x in xs {
+            self.bw_expr(src, x, depth)
+        }
+    }
+
+    /// A borrow with origins `o` assigned into local `id` (or a part of it).
+    pub fn bw_assign_local(mut self, id: u32, o: [Origin], span: Span) {
+        if self.bw_local_kind(id) is .Param(.Mut) {
+            for x in o {
+                if x != o_static() {
+                    const name = self.body.locals[id as usize].name.clone()
+                    self.bw_error("E0610", span, "this borrow is stored in `{name}`, which outlives the call")
+                    return
+                }
+            }
+            return
+        }
+        self.bw_stored(o, id, span)
+        // Through a `mut ref` the named place holds it, not the binding.
+        if !self.bw.alias[id as usize] {
+            self.bw_add(id, o)
+        }
+    }
+
+    /// Pattern bindings take the origins of the matched value; bindings
+    /// that borrow parts of a place stand for that place.
+    pub fn bw_bind_pat(mut self, src: Sources, x: Id[Expr], pat: Pat, moves: bool, depth: u32) {
+        var binds = List[(u32, List[u32], bool)].new()
+        var path = List[u32].new()
+        self.pat_binds_ref(pat, mut path, false, mut binds)
+        const place = self.place_of(x)
+        var o = if self.bw_scoped(src, self.body.exprs.get(x).ty) { self.bw_value(src, x) } else { List[Origin].new() }
+        if place is Some(p) && !moves {
+            const _ = o_union(mut o, self.bw_place_origins(src, p)[..])
+        }
+        for b in binds {
+            const id = b.0
+            self.bw.depth[id as usize] = depth
+            // Beneath a `Deref` a binding borrows what the matched borrow
+            // points to, so it has that borrow's origins.
+            const borrows = (place is Some(_) && !moves) || b.2
+            if borrows && !self.ir_is_copy(src, self.bw_local_ty(id)) {
+                self.bw.alias[id as usize] = true
+            }
+            if self.bw_scoped(src, self.bw_local_ty(id)) || self.bw.alias[id as usize] {
+                self.bw_add(id, o[..])
+            }
+        }
+    }
+}

@@ -1,0 +1,251 @@
+// What a `const` view binding captured when it was initialized, for the
+// live check's explanations (stage0/src/borrow/live/diagnostic.rs
+// `record_binding_capture` through `direct_mut_ref_destination`), and
+// the views formed directly from an owned place (borrow/live.rs
+// `direct_value_borrow`, `direct_borrow_source`; live/slices.rs
+// `direct_slice_chain`).
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_ir.{copy_proj}
+
+/// A view formed directly from an owned place: its owner, the place, the
+/// view, and the view it was sliced from, if it is a subview.
+pub struct DirectView {
+    pub owner: u32
+    pub place: Place
+    pub value: Id[Expr]
+    pub source: Id[Expr]?
+}
+
+impl Globals {
+    pub fn record_binding_capture(mut self, src: Sources, id: u32, value: Id[Expr]) {
+        if !self.bw.report || !(self.bw_local_kind(id) is .Const) {
+            return
+        }
+        self.bw.binding_captures[id as usize] = self.initializer_capture(src, value)
+        var places = List[Place].new()
+        self.collect_initializer_places(src, value, mut places)
+        self.bw.binding_places[id as usize] = places
+        ref vx = self.body.exprs.get(value)
+        self.bw.direct_ref_places[id as usize] = match vx.kind {
+            .AddrOf(p, _) if self.owned_storage_root(src, p) is Some(_) => Some(copy_place(p)),
+            _ => None,
+        }
+    }
+
+    // Each recorded place is a possible backing store. An unresolved arm
+    // contributes no exact place, but does not erase the other arms' loans.
+    pub fn collect_initializer_places(self, src: Sources, value: Id[Expr], mut places: List[Place]) {
+        ref x = self.body.exprs.get(value)
+        const shared_descriptor = match x.ty {
+            .Ref(r) => !self.tables.refs[r as usize].1 && (self.tables.refs[r as usize].0 is .Str || self.tables.refs[r as usize].0 is .Slice(_)),
+            _ => false,
+        }
+        if shared_descriptor {
+            // A shared reference to a const descriptor retains its backing places.
+            if x.kind is .AddrOf(p, false) {
+                if p.root is .Local(id) && p.path.is_empty() {
+                    self.collect_descriptor_places(id, mut places)
+                }
+                return
+            }
+        } else if !(x.ty is .Str || x.ty is .Slice(_)) && !(x.ty is .Ref(r) && !self.bw_scoped(src, self.tables.refs[r as usize].0)) {
+            return
+        }
+        if self.direct_value_borrow(src, value) is Some(d) {
+            if self.owned_storage_root(src, d.place) == Some(d.owner) && !self.places_contain(places[..], d.place) {
+                places.push(copy_place(d.place))
+            }
+            return
+        }
+        match x.kind {
+            .Block(b) => if self.body.blocks.get(b).tail is Some(t) { self.collect_initializer_places(src, t, mut places) },
+            .Slice(base, _, _, _) => {
+                const bt = self.body.exprs.get(base).ty
+                if bt is .Array(_) || bt == Ty.String {
+                    self.collect_referenced_backing(src, base, mut places)
+                } else {
+                    self.collect_initializer_places(src, base, mut places)
+                }
+            },
+            .Intrinsic(_, _) => if self.as_str_base(value) is Some(base) { self.collect_referenced_backing(src, base, mut places) },
+            .Deref(r) if self.body.exprs.get(r).ty is .Ref(_) => self.collect_initializer_places(src, r, mut places),
+            .Local(id) => self.collect_descriptor_places(id, mut places),
+            .If(_, t, Some(el)) => {
+                for b in [t, el] {
+                    if self.body.blocks.get(b).tail is Some(tail) {
+                        self.collect_initializer_places(src, tail, mut places)
+                    }
+                }
+            },
+            .Match(_, arms, _) => {
+                for a in arms {
+                    self.collect_initializer_places(src, a.body, mut places)
+                }
+            },
+            _ => {},
+        }
+    }
+
+    pub fn collect_referenced_backing(self, src: Sources, base: Id[Expr], mut places: List[Place]) {
+        if self.place_of(base) is Some(p) && self.direct_ref_target(src, p) is Some(t) && !self.places_contain(places[..], t) {
+            places.push(t)
+        }
+    }
+
+    pub fn collect_descriptor_places(self, id: u32, mut places: List[Place]) {
+        if !(self.bw_local_kind(id) is .Const) || self.bw.alias[id as usize] {
+            return
+        }
+        for p in self.bw.binding_places[id as usize] {
+            if !self.places_contain(places[..], p) {
+                places.push(copy_place(p))
+            }
+        }
+    }
+
+    pub fn initializer_capture(self, src: Sources, value: Id[Expr]) -> (u32, Span)? {
+        if self.direct_value_borrow(src, value) is Some(d) {
+            const at = if d.source is Some(s) { s } else { d.value }
+            return Some((d.owner, self.body.exprs.get(at).span))
+        }
+        ref x = self.body.exprs.get(value)
+        match x.kind {
+            .Block(b) => self.initializer_capture(src, self.body.blocks.get(b).tail?),
+            .Slice(base, _, _, _) if self.body.exprs.get(base).ty is .Str || self.body.exprs.get(base).ty is .Slice(_) => {
+                self.initializer_capture(src, base)
+            },
+            .If(_, t, Some(el)) => {
+                // A single creation span is valid only if both results
+                // trace back to the very same capture.
+                const c = self.initializer_capture(src, self.body.blocks.get(t).tail?)?
+                if same_capture(self.initializer_capture(src, self.body.blocks.get(el).tail?), c) { Some(c) } else { None }
+            },
+            .Match(_, arms, _) => {
+                if arms.is_empty() {
+                    return None
+                }
+                const c = self.initializer_capture(src, arms[0].body)?
+                for k in 1..arms.len() {
+                    if !same_capture(self.initializer_capture(src, arms[k].body), c) {
+                        return None
+                    }
+                }
+                Some(c)
+            },
+            .AddrOf(p, false) if p.path.is_empty() => {
+                // Taking a shared reference to the descriptor preserves
+                // the view's backing borrow as well as borrowing the slot.
+                const s = match p.root {
+                    .Local(s) => s,
+                    .Static(_) => return None,
+                }
+                const lt = self.bw_local_ty(s)
+                if self.bw_local_kind(s) is .Const && !self.bw.alias[s as usize] && (lt is .Str || lt is .Slice(_)) {
+                    return self.bw.binding_captures[s as usize]
+                }
+                None
+            },
+            .Deref(r) if self.body.exprs.get(r).ty is .Ref(_) && (x.ty is .Str || x.ty is .Slice(_)) => self.copied_binding_capture(src, r),
+            _ => self.copied_binding_capture(src, value),
+        }
+    }
+
+    pub fn copied_binding_capture(self, src: Sources, value: Id[Expr]) -> (u32, Span)? {
+        ref x = self.body.exprs.get(value)
+        const s = match x.kind {
+            .Local(s) => s,
+            _ => return None,
+        }
+        // Copying an immutable view preserves its capture, not the span of the read.
+        if self.bw_local_kind(s) is .Const && !self.bw.alias[s as usize] && self.ir_is_copy(src, x.ty) {
+            return self.bw.binding_captures[s as usize]
+        }
+        None
+    }
+
+    pub fn direct_ref_target(self, src: Sources, p: Place) -> Place? {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        if p.path.is_empty() || !(p.path[0] is .Deref) {
+            return None
+        }
+        const _ = self.stable_ref_projection(src, p)?
+        var target = match self.bw.direct_ref_places[id as usize] {
+            Some(t) => copy_place(t),
+            None => return None,
+        }
+        for k in 1..p.path.len() {
+            target.path.push(copy_proj(p.path[k]))
+        }
+        const _ = self.owned_storage_root(src, target)?
+        Some(target)
+    }
+
+    pub fn direct_mut_ref_destination(self, src: Sources, p: Place) -> Place? {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        const r = match self.bw_local_ty(id) {
+            .Ref(r) => r,
+            _ => return None,
+        }
+        if !self.tables.refs[r as usize].1 {
+            return None
+        }
+        self.direct_ref_target(src, p)
+    }
+
+    pub fn direct_value_borrow(self, src: Sources, value: Id[Expr]) -> DirectView? {
+        if self.direct_borrow_source(src, value) is Some(b) {
+            return Some(DirectView { owner: b.0, place: copy_place(b.1), value, source: None })
+        }
+        const (owner, place, source) = self.direct_slice_chain(src, value)?
+        Some(DirectView { owner, place, value, source: Some(source) })
+    }
+
+    pub fn direct_borrow_source(self, src: Sources, value: Id[Expr]) -> (u32, Place)? {
+        ref x = self.body.exprs.get(value)
+        const place = match x.kind {
+            .AddrOf(p, _) => copy_place(p),
+            .Intrinsic(_, _) => self.place_of(self.as_str_base(value)?)?,
+            .Slice(base, _, _, _) if self.body.exprs.get(base).ty is .Array(_) || self.body.exprs.get(base).ty == Ty.String => {
+                self.place_of(base)?
+            },
+            _ => return None,
+        }
+        const root = self.storage_root(src, place, true)?
+        const owner = self.whole_owner(src, local_place(root))?
+        Some((owner, place))
+    }
+
+    pub fn direct_slice_chain(self, src: Sources, view0: Id[Expr]) -> (u32, Place, Id[Expr])? {
+        var view = view0
+        while self.slice_base(view) is Some(base) {
+            const bt = self.body.exprs.get(base).ty
+            if bt is .Array(_) || bt == Ty.String {
+                const (owner, place) = self.direct_borrow_source(src, view)?
+                return Some((owner, place, view))
+            }
+            view = base
+        }
+        if self.as_str_base(view) is Some(_) {
+            const (owner, place) = self.direct_borrow_source(src, view)?
+            return Some((owner, place, view))
+        }
+        None
+    }
+}
+
+fn same_capture(a: (u32, Span)?, b: (u32, Span)) -> bool {
+    match a {
+        Some(x) => x.0 == b.0 && x.1.start == b.1.start && x.1.end == b.1.end,
+        None => false,
+    }
+}

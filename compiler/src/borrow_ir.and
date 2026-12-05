@@ -1,0 +1,124 @@
+// Walks of the IR in evaluation order, as the borrow check visits it
+// (stage0/src/ir/walk.rs `for_each_child`, `Block::for_each_expr`,
+// `for_each_break_value`): blocks are flattened into the expressions of
+// their statements, then the tail.
+
+import self.ir.{Place, Proj, Expr, ExprKind, Block, Stmt, CallArg, IterSrc}
+import self.globals.{Globals}
+import self.finish_body.{children}
+
+impl Globals {
+    /// The direct sub-expressions of `e`, in evaluation order, with the
+    /// expressions of any block among them.
+    pub fn expr_kids(self, e: Id[Expr]) -> List[Id[Expr]] {
+        var kids = List[Id[Expr]].new()
+        var blocks = List[Id[Block]].new()
+        children(self.body.exprs.get(e).kind, mut kids, mut blocks)
+        for b in blocks {
+            self.walk_block_exprs(b, mut kids)
+        }
+        kids
+    }
+
+    /// The expressions of a block's statements, then its tail.
+    pub fn walk_block_exprs(self, b: Id[Block], mut out: List[Id[Expr]]) {
+        ref blk = self.body.blocks.get(b)
+        for s in blk.stmts {
+            match s {
+                .Let(_, init) => if init is Some(x) { out.push(x) },
+                .LetRef(_, p) => place_indices(p, mut out),
+                .Assign(p, x) | .CompoundAssign(p, _, x, _) => {
+                    out.push(x)
+                    place_indices(p, mut out)
+                },
+                .Defer(d) => self.walk_block_exprs(d, mut out),
+                .Expr(x) => out.push(x),
+            }
+        }
+        if blk.tail is Some(t) {
+            out.push(t)
+        }
+    }
+
+    /// The values of the `break`s of loop `id` in block `b`.
+    pub fn bw_break_values(self, id: u32, b: Id[Block], mut out: List[Id[Expr]]) {
+        var top = List[Id[Expr]].new()
+        self.walk_block_exprs(b, mut top)
+        for e in top {
+            self.bw_break_values_in(id, e, mut out)
+        }
+    }
+
+    pub fn bw_break_values_in(self, id: u32, e: Id[Expr], mut out: List[Id[Expr]]) {
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Break(target, Some(v)) && target == id {
+            out.push(v)
+        }
+        for k in self.expr_kids(e) {
+            self.bw_break_values_in(id, k, mut out)
+        }
+    }
+}
+
+impl Globals {
+    /// Takes the statements of block `b` out while they are walked: the
+    /// walk changes `self`, and nothing it reaches refers back to them.
+    pub fn take_stmts(mut self, b: Id[Block]) -> List[Stmt] {
+        mut ref blk = self.body.blocks.get_mut(b)
+        std.mem.replace(mut blk.stmts, List.new())
+    }
+
+    pub fn put_stmts(mut self, b: Id[Block], take stmts: List[Stmt]) {
+        mut ref blk = self.body.blocks.get_mut(b)
+        blk.stmts = stmts
+    }
+
+    /// Takes the kind of `e` out while it is walked (see `take_stmts`).
+    pub fn take_kind(mut self, e: Id[Expr]) -> ExprKind {
+        mut ref x = self.body.exprs.get_mut(e)
+        std.mem.replace(mut x.kind, ExprKind.Unit)
+    }
+
+    pub fn put_kind(mut self, e: Id[Expr], take k: ExprKind) {
+        mut ref x = self.body.exprs.get_mut(e)
+        x.kind = k
+    }
+}
+
+/// A copy of a projection.
+pub fn copy_proj(p: Proj) -> Proj {
+    match p {
+        .Field(i) => Proj.Field(i),
+        .Index(e, s) => Proj.Index(e, s),
+        .Deref => Proj.Deref,
+    }
+}
+
+/// The index expressions of a place's projections.
+pub fn place_indices(p: Place, mut out: List[Id[Expr]]) {
+    for pr in p.path {
+        if pr is .Index(i, _) {
+            out.push(i)
+        }
+    }
+}
+
+/// The expressions of a loop source.
+pub fn iter_src_exprs(s: IterSrc, mut out: List[Id[Expr]]) {
+    match s {
+        .Elems(p, _, _) => place_indices(p, mut out),
+        .Chars(x) | .Bytes(x) | .CharIndices(x) | .Lines(x) => out.push(x),
+        .Split(a, b) => {
+            out.push(a)
+            out.push(b)
+        },
+    }
+}
+
+/// The expressions of a call argument.
+pub fn arg_exprs(a: CallArg, mut out: List[Id[Expr]]) {
+    match a {
+        .Borrow(v) | .Take(v) | .MutView(v, _, _) => out.push(v),
+        .Mut(p, _) => place_indices(p, mut out),
+    }
+}

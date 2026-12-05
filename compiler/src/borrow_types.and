@@ -1,0 +1,310 @@
+// The borrow check's data (stage0/src/borrow.rs `Origin`, `Analyzer`;
+// borrow/live.rs `LiveUse`, `LoopTargets`). stage0 keeps origins and live
+// uses in ordered sets, and the first error found in a function is the
+// one reported, so the order of iteration is observable: here both are
+// sorted lists with stage0's derived orders.
+
+import self.ast.{Span}
+import self.ir.{Place, Block}
+import self.types.{Ty}
+
+/// What a borrow may borrow from, as an ordered key: the static data,
+/// then the parameters, the locals, and a temporary, each by id (stage0's
+/// derived `Ord` on `Origin`).
+pub type Origin = u64
+
+const PARAM: u64 = 1 << 32
+const LOCAL: u64 = 2 << 32
+const TEMP: u64 = 3 << 32
+
+pub fn o_static() -> Origin { 0 }
+pub fn o_param(id: u32) -> Origin { PARAM | id as u64 }
+pub fn o_local(id: u32) -> Origin { LOCAL | id as u64 }
+pub fn o_temp() -> Origin { TEMP }
+pub fn is_param(o: Origin) -> bool { (o >> 32) == 1 }
+pub fn is_local(o: Origin) -> bool { (o >> 32) == 2 }
+/// The local or parameter an origin names.
+pub fn o_id(o: Origin) -> u32 { (o & 0xffffffff) as! u32 }
+
+/// Adds `o` to the sorted set `s`; true if it was not there.
+pub fn o_add(mut s: List[Origin], o: Origin) -> bool {
+    var i: usize = 0
+    while i < s.len() && s[i] < o {
+        i += 1
+    }
+    if i < s.len() && s[i] == o {
+        return false
+    }
+    s.insert(i, o)
+    true
+}
+
+/// Adds every origin of `from` to `s`; true if any was new.
+pub fn o_union(mut s: List[Origin], from: [Origin]) -> bool {
+    var grew = false
+    for o in from {
+        if o_add(mut s, o) {
+            grew = true
+        }
+    }
+    grew
+}
+
+pub fn o_has(s: [Origin], o: Origin) -> bool {
+    for x in s {
+        if x == o {
+            return true
+        }
+    }
+    false
+}
+
+/// A borrow still needed later in the function, while a statement
+/// sequence is scanned backwards (stage0's `LiveUse`).
+pub copy enum LiveUse {
+    Local(u32),
+    Iterator(u32),
+    SplitText(u32, Span?, (u32, Span)?),
+    Argument(usize, u32, Span, Span?),
+    CleanupResult(usize, u32, Span),
+    FormattedView(usize, u32, Span, Span?),
+    AggregateMember(usize, u32, Span, Span?),
+    StringSlice(usize, u32, Span, Span?),
+    IndexedSlice(usize, u32, Span, Span?),
+    ArraySubview(usize, u32, Span, Span?),
+}
+
+/// The live uses, sorted and without repeats.
+pub type LiveSet = List[LiveUse]
+
+fn variant_rank(u: LiveUse) -> u32 {
+    match u {
+        .Local(_) => 0,
+        .Iterator(_) => 1,
+        .SplitText(_, _, _) => 2,
+        .Argument(_, _, _, _) => 3,
+        .CleanupResult(_, _, _) => 4,
+        .FormattedView(_, _, _, _) => 5,
+        .AggregateMember(_, _, _, _) => 6,
+        .StringSlice(_, _, _, _) => 7,
+        .IndexedSlice(_, _, _, _) => 8,
+        .ArraySubview(_, _, _, _) => 9,
+    }
+}
+
+fn cmp_u(a: u64, b: u64) -> i32 {
+    if a < b { -1 } else if a > b { 1 } else { 0 }
+}
+
+pub fn cmp_span(a: Span, b: Span) -> i32 {
+    const c = cmp_u(a.start as u64, b.start as u64)
+    if c != 0 { c } else { cmp_u(a.end as u64, b.end as u64) }
+}
+
+fn cmp_opt_span(a: Span?, b: Span?) -> i32 {
+    match (a, b) {
+        (None, None) => 0,
+        (None, Some(_)) => -1,
+        (Some(_), None) => 1,
+        (Some(x), Some(y)) => cmp_span(x, y),
+    }
+}
+
+/// The fields of a captured view (slot, owner, creation, later use), in
+/// order; None for the other kinds.
+fn view_fields(u: LiveUse) -> (usize, u32, Span, Span?)? {
+    match u {
+        .Argument(s, o, c, l) | .FormattedView(s, o, c, l) | .AggregateMember(s, o, c, l) => Some((s, o, c, l)),
+        .StringSlice(s, o, c, l) | .IndexedSlice(s, o, c, l) | .ArraySubview(s, o, c, l) => Some((s, o, c, l)),
+        .CleanupResult(s, o, c) => Some((s, o, c, None)),
+        _ => None,
+    }
+}
+
+/// stage0's derived order on `LiveUse`: the variant, then the fields.
+pub fn live_cmp(a: LiveUse, b: LiveUse) -> i32 {
+    const r = cmp_u(variant_rank(a) as u64, variant_rank(b) as u64)
+    if r != 0 {
+        return r
+    }
+    match (a, b) {
+        (.Local(x), .Local(y)) | (.Iterator(x), .Iterator(y)) => cmp_u(x as u64, y as u64),
+        (.SplitText(x, l1, c1), .SplitText(y, l2, c2)) => {
+            var c = cmp_u(x as u64, y as u64)
+            if c == 0 {
+                c = cmp_opt_span(l1, l2)
+            }
+            if c == 0 {
+                c = match (c1, c2) {
+                    (None, None) => 0,
+                    (None, Some(_)) => -1,
+                    (Some(_), None) => 1,
+                    (Some(p), Some(q)) => {
+                        const k = cmp_u(p.0 as u64, q.0 as u64)
+                        if k != 0 { k } else { cmp_span(p.1, q.1) }
+                    },
+                }
+            }
+            c
+        },
+        _ => {
+            const (s1, o1, cr1, l1) = view_fields(a).unwrap()
+            const (s2, o2, cr2, l2) = view_fields(b).unwrap()
+            var c = cmp_u(s1 as u64, s2 as u64)
+            if c == 0 {
+                c = cmp_u(o1 as u64, o2 as u64)
+            }
+            if c == 0 {
+                c = cmp_span(cr1, cr2)
+            }
+            if c == 0 {
+                c = cmp_opt_span(l1, l2)
+            }
+            c
+        },
+    }
+}
+
+/// Adds `u` to the live set.
+pub fn live_add(mut s: LiveSet, u: LiveUse) {
+    var i: usize = 0
+    while i < s.len() {
+        const c = live_cmp(s[i], u)
+        if c == 0 {
+            return
+        }
+        if c > 0 {
+            break
+        }
+        i += 1
+    }
+    s.insert(i, u)
+}
+
+/// Removes `u` from the live set; true if it was there.
+pub fn live_remove(mut s: LiveSet, u: LiveUse) -> bool {
+    for i in 0..s.len() {
+        if live_cmp(s[i], u) == 0 {
+            const _ = s.remove(i)
+            return true
+        }
+    }
+    false
+}
+
+pub fn live_has(s: [LiveUse], u: LiveUse) -> bool {
+    for x in s {
+        if live_cmp(x, u) == 0 {
+            return true
+        }
+    }
+    false
+}
+
+pub fn live_extend(mut s: LiveSet, from: [LiveUse]) {
+    for u in from {
+        live_add(mut s, u)
+    }
+}
+
+pub fn live_copy(s: [LiveUse]) -> LiveSet {
+    var out = List[LiveUse].new()
+    for u in s {
+        out.push(u)
+    }
+    out
+}
+
+/// Adds `Local(id)` when there is one.
+pub fn live_add_local(mut s: LiveSet, id: u32?) {
+    if id is Some(i) {
+        live_add(mut s, LiveUse.Local(i))
+    }
+}
+
+/// What a loop's live scan needs from the enclosing loops: the uses live
+/// at its head and at its exit (stage0's `LoopTargets`).
+pub struct LoopTargets {
+    pub id: u32
+    pub span: Span
+    pub head: LiveSet
+    pub exit: LiveSet
+    pub defer_base: usize
+    pub source: (u32, List[Origin])?
+    pub captures: [(u32, Span)?; 2]
+}
+
+/// The borrow check's state for one function (stage0's `Analyzer`).
+pub struct BorrowCtx {
+    /// The function: its index, its number of parameters (the first
+    /// locals), whether the first is `self`, and whether it is a library
+    /// helper whose result borrows from its first parameter only.
+    pub fi: usize
+    pub n_params: usize
+    pub has_self: bool
+    pub borrows_first: bool
+    pub origins: List[List[Origin]]
+    /// Locals that stand for a borrowed place (`ref` bindings, loop
+    /// variables over elements, borrowing pattern bindings): borrowing them
+    /// borrows what they name.
+    pub alias: List[bool]
+    /// Definite storage roots of explicit aliases formed without indirection.
+    pub alias_storage: List[u32?]
+    /// Owned places behind explicit aliases, for projected overlap checks.
+    pub alias_places: List[Place?]
+    /// Source aliases of explicit reborrows with resolved owned places.
+    pub alias_parents: List[u32?]
+    /// Owning box roots for aliases whose addresses are not inline storage.
+    pub alias_box_owner: List[u32?]
+    /// Stable reference or slice backing an explicit alias reached through indirection.
+    pub alias_borrow_source: List[u32?]
+    /// Block nesting depth of each local's declaration.
+    pub depth: List[u32]
+    pub report: bool
+    pub changed: bool
+    pub reported: bool
+    /// The closures being analyzed, innermost last: the first local
+    /// declared in each and its result type.
+    pub closures: List[(usize, Ty)]
+    pub live_loops: List[LoopTargets]
+    pub enclosing_defers: List[Id[Block]]
+    pub loop_input_defer_base: usize
+    pub prepared_split: List[(u32, List[Origin])]
+    pub capture_slots: usize
+    /// Sorted by slot.
+    pub owned_capture_places: List[(usize, Place)]
+    pub aggregate_limit: Span?
+    pub pending_view_uses: List[(u32, Span)]
+    pub binding_captures: List[(u32, Span)?]
+    pub binding_places: List[List[Place]]
+    /// Definite targets, not the possibly incomplete set of backing places.
+    pub direct_ref_places: List[Place?]
+}
+
+/// The state for a function with `n` locals.
+pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
+    var c = BorrowCtx {
+        fi: 0, n_params: 0, has_self: false, borrows_first: false,
+        origins: List.new(), alias: List.new(), alias_storage: List.new(), alias_places: List.new(),
+        alias_parents: List.new(), alias_box_owner: List.new(), alias_borrow_source: List.new(),
+        depth: List.new(), report: false, changed: false, reported: false, closures: List.new(),
+        live_loops: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
+        prepared_split: List.new(), capture_slots: 0, owned_capture_places: List.new(),
+        aggregate_limit: None, pending_view_uses: List.new(), binding_captures: List.new(),
+        binding_places: List.new(), direct_ref_places: List.new(),
+    }
+    for _ in 0..n {
+        c.origins.push(List.new())
+        c.alias.push(false)
+        c.alias_storage.push(None)
+        c.alias_places.push(None)
+        c.alias_parents.push(None)
+        c.alias_box_owner.push(None)
+        c.alias_borrow_source.push(None)
+        c.depth.push(0)
+        c.binding_captures.push(None)
+        c.binding_places.push(List.new())
+        c.direct_ref_places.push(None)
+    }
+    c
+}

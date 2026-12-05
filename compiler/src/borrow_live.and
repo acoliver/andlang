@@ -1,0 +1,14 @@
+// The last uses of immutable views in statement sequences and
+// conditional arms (stage0/src/borrow/live.rs).
+
+import self.ir.{Block}
+import self.globals.{Globals, Sources}
+
+impl Globals {
+    pub fn check_live_borrows(mut self, src: Sources, body: Id[Block]) {
+        if self.bw.reported {
+            return
+        }
+        self.unported("the live-borrow check")
+    }
+}

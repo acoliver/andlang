@@ -1,0 +1,396 @@
+// Where borrowed places are stored and which bindings hold views of them
+// (stage0/src/borrow.rs `check_bound_view_args` through
+// `retained_view_binding`; borrow/live.rs `stable_ref_projection` through
+// `subview_local`; live/loops.rs `slice_place_backing`).
+
+import self.types.{Ty}
+import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_ir.{copy_proj}
+import self.borrow_types.{o_local, o_param, o_has}
+
+impl Globals {
+    // Origins describe whole locals, not field paths. Use them here only
+    // for a whole owner and a view or alias already bound before the call.
+    pub fn check_bound_view_args(mut self, src: Sources, args: [CallArg]) {
+        if !self.bw.report || self.bw.reported {
+            return
+        }
+        for a in args {
+            const (p, span) = match a {
+                .Mut(p, s) | .MutView(_, p, s) => (copy_place(p), s),
+                _ => continue,
+            }
+            const owner = match self.whole_owner(src, p) {
+                Some(o) => o,
+                None => continue,
+            }
+            for b in args {
+                if self.bound_view_of(src, b, owner) is Some(view) {
+                    const o = self.body.locals[owner as usize].name.clone()
+                    const v = self.body.locals[view as usize].name.clone()
+                    self.bw_error("E0601", span, "`{o}` is passed as `mut` while `{v}` borrows it in the same call")
+                    return
+                }
+            }
+        }
+    }
+
+    pub fn whole_owner(self, src: Sources, p: Place) -> u32? {
+        const owner = match p.root {
+            .Local(o) => o,
+            .Static(_) => return None,
+        }
+        if p.path.is_empty() && !self.bw.alias[owner as usize] && !self.bw_scoped(src, self.bw_local_ty(owner)) { Some(owner) } else { None }
+    }
+
+    pub fn borrows_owner(self, view: u32, owner: u32) -> bool {
+        const o = self.bw.origins[view as usize][..]
+        o_has(o, o_local(owner)) || o_has(o, o_param(owner))
+    }
+
+    pub fn bound_view_of(self, src: Sources, arg: CallArg, owner: u32) -> u32? {
+        const view = match arg {
+            .Mut(p, _) => self.bound_place_source(src, p)?,
+            .MutView(_, p, _) => or_else(self.inline_alias_root(src, p), self.stable_ref_projection(src, p))?,
+            _ => self.retained_view_binding(src, arg)?,
+        }
+        if self.borrows_owner(view, owner) { Some(view) } else { None }
+    }
+
+    pub fn bound_place_source(self, src: Sources, p: Place) -> u32? {
+        if self.inline_alias_root(src, p) is Some(id) {
+            return Some(id)
+        }
+        if self.stable_ref_projection(src, p) is Some(id) {
+            return Some(id)
+        }
+        backing_id(self.slice_place_backing(src, p))
+    }
+
+    pub fn inline_alias_root(self, src: Sources, p: Place) -> u32? {
+        match self.storage_root(src, p, false) {
+            Some(id) if self.bw.alias[id as usize] => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn owned_storage_root(self, src: Sources, p: Place) -> u32? {
+        const root = self.storage_root(src, p, true)?
+        self.whole_owner(src, local_place(root))
+    }
+
+    pub fn owned_alias_place(self, src: Sources, p: Place) -> Place? {
+        if self.owned_storage_root(src, p) is Some(_) {
+            return Some(copy_place(p))
+        }
+        const id = self.inline_alias_root(src, p)?
+        var source = match self.bw.alias_places[id as usize] {
+            Some(s) => copy_place(s),
+            None => return None,
+        }
+        for pr in p.path {
+            source.path.push(copy_proj(pr))
+        }
+        Some(source)
+    }
+
+    pub fn box_address_owner(self, src: Sources, p: Place) -> u32? {
+        for pr in p.path {
+            if pr is .Deref {
+                // Storage-root tracking permits Box dereferences after
+                // inline projections; the whole-owner check excludes the
+                // separate root-reference case.
+                return self.owned_storage_root(src, p)
+            }
+        }
+        None
+    }
+
+    // Fields and fixed-array elements stay inside the root storage. A box
+    // owns the storage behind its dereference; other pointers and views
+    // can reach unrelated storage.
+    pub fn storage_root(self, src: Sources, p: Place, follow_owner: bool) -> u32? {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        var ty = self.bw_local_ty(id)
+        for (depth, pr) in p.path.enumerate() {
+            const ok = match pr {
+                .Field(_) => true,
+                .Index(_, _) => ty is .Array(_),
+                // The root reference has tracked origins; a reference
+                // reached through a field may have different origins.
+                .Deref => follow_owner && (ty is .Boxed(_) || (depth == 0 && ty is .Ref(_))),
+            }
+            if !ok {
+                return None
+            }
+            ty = self.proj_ty(ty, pr)
+        }
+        Some(id)
+    }
+
+    pub fn retained_view_binding(self, src: Sources, arg: CallArg) -> u32? {
+        const value = match arg {
+            .Borrow(v) | .Take(v) => v,
+            _ => return None,
+        }
+        ref x = self.body.exprs.get(value)
+        if x.kind is .Slice(_, _, _, _) {
+            return self.subview_local(src, value)
+        }
+        if or_else(self.stable_view_base(src, value), self.stable_as_str_source(src, value)) is Some(s) {
+            return Some(s)
+        }
+        // A borrowed array is passed by address even when it is Copy.
+        if arg is .Borrow(_) && x.ty is .Array(_) {
+            const place = self.place_of(value)?
+            return or_else(or_else(self.inline_alias_root(src, place), self.stable_ref_projection(src, place)), self.slice_backing_source(src, place))
+        }
+        // Move checking has already rewritten consumed non-Copy locals.
+        const (view, reborrow) = match x.kind {
+            .Local(v) => (v, false),
+            .Move(p) if p.path.is_empty() => match p.root {
+                .Local(v) => (v, false),
+                .Static(_) => return None,
+            },
+            .AddrOf(p, _) => (self.bound_place_source(src, p)?, true),
+            .Field(_, _) | .Index(_, _) => (self.inline_alias_root(src, self.place_of(value)?)?, false),
+            _ => return None,
+        }
+        const retains = match self.bw_local_kind(view) {
+            .Const => self.bw_scoped(src, x.ty),
+            // Do not count ordinary copied reads as retained borrows.
+            .Ref(_) => arg is .Borrow(_) && !self.ir_is_copy(src, x.ty),
+            _ => false,
+        }
+        if reborrow || retains { Some(view) } else { None }
+    }
+
+    pub fn stable_ref_projection(self, src: Sources, p: Place) -> u32? {
+        const id = self.storage_root(src, p, true)?
+        if self.bw_local_kind(id) is .Const && !self.bw.alias[id as usize] && self.bw_local_ty(id) is .Ref(_) { Some(id) } else { None }
+    }
+
+    pub fn alias_initializer_source(self, src: Sources, p: Place) -> u32? {
+        if p.path.is_empty() {
+            return self.stable_ref_projection(src, p)
+        }
+        or_else(self.stable_ref_projection(src, p), backing_id(self.slice_place_backing(src, p)))
+    }
+
+    pub fn borrowed_place_local(self, src: Sources, p: Place) -> u32? {
+        if self.definite_alias(src, p) is Some(id) {
+            return Some(id)
+        }
+        if self.inline_alias_root(src, p) is Some(id) && self.bw.alias_box_owner[id as usize] is Some(_) {
+            return Some(id)
+        }
+        self.stable_ref_projection(src, p)
+    }
+
+    pub fn reborrow_local(self, src: Sources, p: Place) -> u32? {
+        or_else(self.borrowed_place_local(src, p), backing_id(self.slice_place_backing(src, p)))
+    }
+
+    pub fn tracks_alias(self, id: u32) -> bool {
+        self.bw.alias_storage[id as usize] is Some(_) || self.bw.alias_borrow_source[id as usize] is Some(_)
+    }
+
+    pub fn definite_alias(self, src: Sources, p: Place) -> u32? {
+        match self.inline_alias_root(src, p) {
+            Some(id) if self.tracks_alias(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn stable_view_local(self, id0: u32, ty: Ty) -> u32? {
+        const id = if self.bw.alias[id0 as usize] { self.bw.alias_storage[id0 as usize]? } else { id0 }
+        if self.bw_local_kind(id) is .Const && self.bw_local_ty(id) == ty { Some(id) } else { None }
+    }
+
+    pub fn stable_view_base(self, src: Sources, base: Id[Expr]) -> u32? {
+        ref x = self.body.exprs.get(base)
+        if !(x.ty is .Slice(_) || x.ty is .Str) {
+            return None
+        }
+        match x.kind {
+            .Local(id) => self.stable_view_local(id, x.ty),
+            .Deref(_) => self.stable_ref_projection(src, self.place_of(base)?),
+            _ => None,
+        }
+    }
+
+    /// The base of `s.as_str()` when it is a borrowed place.
+    pub fn as_str_base(self, value: Id[Expr]) -> Id[Expr]? {
+        ref x = self.body.exprs.get(value)
+        if x.kind is .Intrinsic(n, args) && n == "StringAsStr" && args.len() == 1 && args[0] is .Borrow(base) {
+            return Some(base)
+        }
+        None
+    }
+
+    pub fn stable_as_str_source(self, src: Sources, value: Id[Expr]) -> u32? {
+        const base = self.as_str_base(value)?
+        self.borrowed_place_local(src, self.place_of(base)?)
+    }
+
+    pub fn retained_view_base(self, src: Sources, value: Id[Expr]) -> u32? {
+        if self.stable_as_str_source(src, value) is Some(s) {
+            return Some(s)
+        }
+        ref x = self.body.exprs.get(value)
+        if !self.bw_scoped(src, x.ty) {
+            return None
+        }
+        const id = match x.kind {
+            .Local(id) if !(x.ty is .Fn(_)) => id,
+            .Move(p) if p.path.is_empty() => match p.root {
+                .Local(id) => id,
+                .Static(_) => return None,
+            },
+            _ => return None,
+        }
+        if self.bw_local_kind(id) is .Const && !self.bw.alias[id as usize] { Some(id) } else { None }
+    }
+
+    pub fn subview_local(self, src: Sources, view0: Id[Expr]) -> u32? {
+        // Each subview carries the same borrow, but its bounds still run.
+        var view = view0
+        while self.slice_base(view) is Some(base) {
+            const bt = self.body.exprs.get(base).ty
+            if bt is .Array(_) {
+                return self.reborrow_local(src, self.place_of(base)?)
+            }
+            if bt == Ty.String {
+                return self.borrowed_place_local(src, self.place_of(base)?)
+            }
+            if !(bt is .Str || bt is .Slice(_)) {
+                return None
+            }
+            view = base
+        }
+        or_else(self.retained_view_base(src, view), self.stable_view_base(src, view))
+    }
+
+    /// The base of a slice expression.
+    pub fn slice_base(self, e: Id[Expr]) -> Id[Expr]? {
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Slice(base, _, _, _) { Some(base) } else { None }
+    }
+
+    pub fn slice_backing_source(self, src: Sources, p: Place) -> u32? {
+        const (id, ty) = self.slice_place_backing(src, p)?
+        if p.path.is_empty() || ty is .Array(_) { Some(id) } else { None }
+    }
+
+    pub fn slice_place_backing(self, src: Sources, p: Place) -> (u32, Ty)? {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        const lt = self.bw_local_ty(id)
+        if lt is .Ref(r) && p.path.len() >= 2 && p.path[0] is .Deref && p.path[1] is .Index(_, _) {
+            if self.bw.alias[id as usize] || !(self.bw_local_kind(id) is .Const) {
+                return None
+            }
+            const slice = match self.tables.refs[r as usize].0 {
+                .Slice(s) => s,
+                _ => return None,
+            }
+            const ty = self.inline_slice_element(slice, p.path[2..])?
+            return Some((id, ty))
+        }
+        const slice = match lt {
+            .Slice(s) => s,
+            _ => return None,
+        }
+        // An alias to a stable slice descriptor uses the descriptor's
+        // backing borrow when using the slice or an array selected from it.
+        const aliased = self.bw.alias[id as usize]
+        const sid = self.stable_view_local(id, lt)?
+        if p.path.is_empty() {
+            // Direct slice locals are handled by the existing origin path.
+            return if aliased { Some((sid, lt)) } else { None }
+        }
+        if !(p.path[0] is .Index(_, _)) {
+            return None
+        }
+        const ty = self.inline_slice_element(slice, p.path[1..])?
+        Some((sid, ty))
+    }
+
+    pub fn inline_slice_element(self, slice: u32, rest: [Proj]) -> Ty? {
+        // Only the initial slice index follows a pointer; subsequent
+        // projections must stay in the selected element's storage.
+        var ty = self.tables.slices[slice as usize]
+        for pr in rest {
+            const ok = match pr {
+                .Field(_) => true,
+                .Index(_, _) => ty is .Array(_),
+                .Deref => false,
+            }
+            if !ok {
+                return None
+            }
+            ty = self.proj_ty(ty, pr)
+        }
+        Some(ty)
+    }
+
+    /// stage0's derived equality of places: the same root and
+    /// projections, an index being the same expression at the same place.
+    pub fn place_eq(self, a: Place, b: Place) -> bool {
+        if !(root_eq(a.root, b.root) && a.path.len() == b.path.len()) {
+            return false
+        }
+        for k in 0..a.path.len() {
+            if !self.proj_eq(a.path[k], b.path[k]) {
+                return false
+            }
+        }
+        true
+    }
+
+    pub fn proj_eq(self, a: Proj, b: Proj) -> bool {
+        match a {
+            .Field(x) => b is .Field(y) && x == y,
+            .Deref => b is .Deref,
+            .Index(x, s) => b is .Index(y, t) && s.start == t.start && s.end == t.end && (x == y || self.same_span(x, y)),
+        }
+    }
+
+    pub fn same_span(self, x: Id[Expr], y: Id[Expr]) -> bool {
+        const (a, b) = (self.body.exprs.get(x).span, self.body.exprs.get(y).span)
+        a.start == b.start && a.end == b.end
+    }
+
+    pub fn places_contain(self, ps: [Place], p: Place) -> bool {
+        for q in ps {
+            if self.place_eq(q, p) {
+                return true
+            }
+        }
+        false
+    }
+}
+
+pub fn root_eq(a: Root, b: Root) -> bool {
+    match a {
+        .Local(x) => b is .Local(y) && x == y,
+        .Static(x) => b is .Static(y) && x == y,
+    }
+}
+
+pub fn or_else(a: u32?, b: u32?) -> u32? {
+    if a is Some(_) { a } else { b }
+}
+
+fn backing_id(b: (u32, Ty)?) -> u32? {
+    match b {
+        Some(x) => Some(x.0),
+        None => None,
+    }
+}

@@ -1,0 +1,30 @@
+// spec: own.ref.return, own.ref.where
+// since: v0.09
+// stdout: a\n1\nstatic\n
+// exit: 0
+// A `take` parameter of a scoped type passes its borrow along, so returning
+// it (or a borrow into it) is allowed, and a `ref(static) str` field of a
+// local is static data that outlives the function.
+struct Named {
+    name: ref(static) str
+}
+
+fn pass(take s: str) -> str {
+    s
+}
+
+fn first(take xs: [i32]) -> ref i32 {
+    xs[0]
+}
+
+fn label() -> str {
+    const n = Named { name: "static" }
+    n.name
+}
+
+fn main() {
+    const xs = [1, 2, 3]
+    println(pass("a"))
+    println("{first(xs[..])}")
+    println(label())
+}

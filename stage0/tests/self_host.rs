@@ -300,6 +300,7 @@ fn ir_functions(dump: &str) -> Vec<String> {
 const IR: (&str, stage0::driver::CompileMode) =
     ("ir", stage0::driver::CompileMode::Ir(stage0::ir::Depth::Bodies));
 const FLOW: (&str, stage0::driver::CompileMode) = ("flow", stage0::driver::CompileMode::Flow);
+const CHECK: (&str, stage0::driver::CompileMode) = ("check", stage0::driver::CompileMode::Check);
 const EMIT_C: (&str, stage0::driver::CompileMode) = ("emit-c", stage0::driver::CompileMode::EmitC);
 
 /// Runs `f` on every program, on all cores, keeping its results.
@@ -374,7 +375,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1242);
+    whole_dumps_match(IR, 1245);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -383,7 +384,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1224);
+    whole_dumps_match(FLOW, 1227);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -470,6 +471,15 @@ fn flow_diagnostics_match_stage0() {
     rejections_match(FLOW, 208);
 }
 
+/// Diagnostics parity ([`docs/roadmap/v0.1-mvp.md`], criterion 3): the
+/// programs stage0's `check` rejects, by the end of the borrow check. The
+/// borrow check's origins of borrows are ported; the live-borrow check is
+/// not yet, so a program that reaches it is not yet ported.
+#[test]
+fn check_diagnostics_match_stage0() {
+    rejections_match(CHECK, 208);
+}
+
 /// Every program stage0 rejects in `phase` gets its diagnostics; at least
 /// `at_least` are identical (none differ).
 fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize) {
@@ -493,7 +503,7 @@ fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize)
 /// `emit-c` prints exactly stage0's translation unit.
 #[test]
 fn c_matches_stage0() {
-    whole_dumps_match(EMIT_C, 541);
+    whole_dumps_match(EMIT_C, 542);
 }
 
 /// The fixed point ([`docs/roadmap/v0.1-mvp.md`], criterion 1): the
@@ -553,7 +563,7 @@ fn stage2_passes_the_run_fixtures() {
     let failed: Vec<&String> = results.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
     eprintln!("stage2: {passed} run fixtures passed as units, {} builds failed", failed.len());
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(passed, 537, "run fixtures");
+    assert_eq!(passed, 538, "run fixtures");
     let objects = std::fs::read_dir(cache.join("objects")).unwrap();
     let units = objects.filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "o")).count();
     assert!(units > 536, "only {units} units compiled: the programs were not split");

@@ -1,0 +1,231 @@
+// The borrows statements and expressions create, and the rules on them
+// (stage0/src/borrow.rs `block` through `bind_pat`): a borrow stored in a
+// binding may not come from a temporary or a shorter-lived local (E0614),
+// one stored through a `mut` parameter may not come from the function
+// (E0610), a `ref(static) str` field holds only static strings (E0611),
+// and a returned borrow derives only from what the derivation rule
+// allows (E0612, E0613).
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{Origin, o_static, o_param, o_temp, o_has, o_union, is_param, is_local, o_id}
+import self.borrow_ir.{place_indices, iter_src_exprs}
+
+impl Globals {
+    pub fn bw_block(mut self, src: Sources, b: Id[Block], depth: u32) {
+        var stmts = self.take_stmts(b)
+        for s in stmts {
+            self.bw_stmt(src, s, depth)
+        }
+        self.put_stmts(b, take stmts)
+        if self.body.blocks.get(b).tail is Some(t) {
+            self.bw_expr(src, t, depth)
+        }
+    }
+
+    pub fn bw_indices(mut self, src: Sources, p: Place, depth: u32) {
+        var xs = List[Id[Expr]].new()
+        place_indices(p, mut xs)
+        for x in xs {
+            self.bw_expr(src, x, depth)
+        }
+    }
+
+    pub fn bw_stmt(mut self, src: Sources, s: Stmt, depth: u32) {
+        match s {
+            .Let(id, init) => {
+                self.bw.depth[id as usize] = depth
+                if init is Some(e) {
+                    self.bw_expr(src, e, depth)
+                    if self.bw_scoped(src, self.body.exprs.get(e).ty) {
+                        self.record_binding_capture(src, id, e)
+                        const o = self.bw_value(src, e)
+                        self.bw_stored(o[..], id, self.body.exprs.get(e).span)
+                        self.bw_add(id, o[..])
+                    }
+                }
+            },
+            .LetRef(id, p) => {
+                self.bw_let_ref(src, id, p)
+                self.bw.depth[id as usize] = depth
+                self.bw_indices(src, p, depth)
+            },
+            .Assign(p, e) | .CompoundAssign(p, _, e, _) => {
+                self.bw_expr(src, e, depth)
+                self.bw_indices(src, p, depth)
+                if !self.bw_scoped(src, self.body.exprs.get(e).ty) {
+                    return
+                }
+                const o = self.bw_value(src, e)
+                const span = self.body.exprs.get(e).span
+                self.bw_check_static_field(p, o[..], span)
+                if p.root is .Local(id) {
+                    self.bw_assign_local(id, o[..], span)
+                }
+            },
+            .Expr(e) => self.bw_expr(src, e, depth),
+            .Defer(b) => self.bw_block(src, b, depth + 1),
+        }
+    }
+
+    /// `ref id = p`: the binding stands for the place.
+    pub fn bw_let_ref(mut self, src: Sources, id: u32, p: Place) {
+        const i = id as usize
+        self.bw.alias[i] = true
+        const place = self.owned_alias_place(src, p)
+        self.bw.alias_parents[i] = if place is Some(_) { self.inline_alias_root(src, p) } else { None }
+        self.bw.alias_places[i] = place
+        self.bw.alias_storage[i] = match self.storage_root(src, p, false) {
+            Some(root) => if self.bw.alias[root as usize] { self.bw.alias_storage[root as usize] } else { Some(root) },
+            None => None,
+        }
+        self.bw.alias_box_owner[i] = match self.box_address_owner(src, p) {
+            Some(o) => Some(o),
+            None => match self.inline_alias_root(src, p) {
+                Some(root) => self.bw.alias_box_owner[root as usize],
+                None => None,
+            },
+        }
+        const direct = if p.path.is_empty() { None } else { self.alias_initializer_source(src, p) }
+        self.bw.alias_borrow_source[i] = match direct {
+            Some(s) => Some(s),
+            None => match self.inline_alias_root(src, p) {
+                Some(root) => self.bw.alias_borrow_source[root as usize],
+                None => None,
+            },
+        }
+        const o = self.bw_place_origins(src, p)
+        self.bw_add(id, o[..])
+    }
+
+    /// A borrow with origins `o` is stored in local `target`.
+    pub fn bw_stored(mut self, o: [Origin], target: u32, span: Span) {
+        if o_has(o, o_temp()) {
+            self.bw_error("E0614", span, "this borrows a temporary value, which is destroyed at the end of the statement".to_string())
+            return
+        }
+        for x in o {
+            if is_local(x) && self.bw.depth[o_id(x) as usize] > self.bw.depth[target as usize] {
+                const s = self.body.locals[o_id(x) as usize].name.clone()
+                const t = self.body.locals[target as usize].name.clone()
+                self.bw_error("E0614", span, "`{t}` borrows from `{s}`, which is destroyed before `{t}`")
+                return
+            }
+        }
+    }
+
+    pub fn bw_check_static_field(mut self, p: Place, o: [Origin], span: Span) {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return,
+        }
+        var t = self.bw_local_ty(id)
+        for pr in p.path {
+            if pr is .Field(i) && self.bw_static_ref(t, i) && !only_static(o) {
+                self.bw_static_field_error(span)
+                return
+            }
+            t = self.proj_ty(t, pr)
+        }
+    }
+
+    pub fn bw_static_field_error(mut self, span: Span) {
+        self.bw_error("E0611", span, "a `ref(static) str` field can only hold a string literal or a static".to_string())
+    }
+
+    /// The function's result `v` may borrow only from what the derivation
+    /// rule allows ([own.ref.return]).
+    pub fn bw_check_return(mut self, src: Sources, v: Id[Expr], span: Span) {
+        if !self.bw_scoped(src, self.body.ret) {
+            return
+        }
+        const o = self.bw_value(src, v)
+        // `-> mut ref T` derives from `mut` parameters only (E0612).
+        if self.contains_mut_ref(self.body.ret) && self.bw_mut_ref_from_shared(o[..], span) {
+            return
+        }
+        for x in o {
+            if self.bad_return_origin(src, x) is Some(msg) {
+                self.bw_error("E0613", span, msg)
+                return
+            }
+        }
+    }
+
+    /// E0612 if a returned `mut ref` derives from a parameter that is not
+    /// `mut`. Returns whether it was reported.
+    pub fn bw_mut_ref_from_shared(mut self, o: [Origin], span: Span) -> bool {
+        for x in o {
+            if !is_param(x) || self.bw_local_kind(o_id(x)) is .Param(.Mut) {
+                continue
+            }
+            const name = self.body.locals[o_id(x) as usize].name.clone()
+            self.bw_error("E0612", span, "this returns a `mut ref` derived from `{name}`, which is not borrowed as `mut`")
+            return true
+        }
+        false
+    }
+
+    /// Why a returned borrow may not have origin `x`, if it may not.
+    pub fn bad_return_origin(self, src: Sources, x: Origin) -> String? {
+        if x == o_static() {
+            return None
+        }
+        if x == o_temp() {
+            return Some("this returns a borrow of a temporary value".to_string())
+        }
+        const id = o_id(x)
+        ref l = self.body.locals[id as usize]
+        if is_param(x) {
+            const allowed = if self.bw.borrows_first && id != 0 {
+                false
+            } else if self.bw.has_self {
+                l.name.as_str() == "self"
+            } else {
+                l.kind is .Param(.Borrow) || l.kind is .Param(.Mut) || self.bw_scoped(src, l.ty)
+            }
+            return if allowed { None } else { Some("this returns a borrow of the parameter `{l.name}`") }
+        }
+        if !(l.kind is .Param(.Take)) || self.bw.has_self {
+            return Some("this returns a borrow of the local `{l.name}`")
+        }
+        // A `take` parameter of a scoped type passes its borrow along.
+        if self.bw_scoped(src, l.ty) { None } else { Some("this returns a borrow of `{l.name}`, which the function owns") }
+    }
+
+    /// A closure's result may borrow from its parameters, from what it
+    /// captures, or from static data, but not from its own locals.
+    pub fn bw_check_closure_return(mut self, src: Sources, v: Id[Expr], start: usize, ret: Ty) {
+        if !self.bw_scoped(src, ret) {
+            return
+        }
+        for x in self.bw_value(src, v) {
+            const msg = if x == o_temp() {
+                "this closure returns a borrow of a temporary value".to_string()
+            } else if is_local(x) && o_id(x) as usize >= start && !(self.bw_local_kind(o_id(x)) is .Param(_)) {
+                "this closure returns a borrow of its local `{self.body.locals[o_id(x) as usize].name}`"
+            } else {
+                continue
+            }
+            ref e = self.body.exprs.get(v)
+            var span = e.span
+            if e.kind is .Block(b) && self.body.blocks.get(b).tail is Some(t) {
+                span = self.body.exprs.get(t).span
+            }
+            self.bw_error("E0613", span, msg)
+            return
+        }
+    }
+}
+
+/// Whether every origin is the static data.
+fn only_static(o: [Origin]) -> bool {
+    for x in o {
+        if x != o_static() {
+            return false
+        }
+    }
+    true
+}

@@ -15,6 +15,7 @@ import self.types.{Ty}
 import self.ast.{Span}
 import self.loader.{sources}
 import self.diag.{short}
+import self.token.{clone_opt}
 import self.emit_names.{c_string}
 import self.emit_unit.{runtime_header}
 import self.driver.{Options, build_executable, build_units, unit_name}
@@ -89,7 +90,7 @@ fn driver_error(code: str, msg: str) -> i32 {
 /// the cache; `build` copies it to `-o` (or the program's name), `run`
 /// runs it with the arguments after the file and exits with its status.
 pub fn exec_command(o: Options) -> i32 {
-    if o.command.as_str() == "test" || o.command.as_str() == "check" {
+    if o.command.as_str() == "test" {
         eprintln("not yet ported: andlang {o.command}")
         return 3
     }
@@ -244,6 +245,50 @@ fn check_bodies(mut g: Globals, src: Sources, keep: bool, mut bodies: List[Body?
         i += 1
     }
     None
+}
+
+/// Runs `andlang check FILE`: the checker, move checking and the borrow
+/// check ([own.ref]), with no output for a program that passes (stage0's
+/// `check_ownership`).
+pub fn check_command(o: Options) -> i32 {
+    const src = match program_sources(o) {
+        Ok(s) => s,
+        Err(status) => return status,
+    }
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    var fns = String.new()
+    const _ = match flowed(mut g, src, mut bodies, false, mut fns) {
+        Ok(m) => m,
+        Err(status) => return status,
+    }
+    if borrow_checked(mut g, src, mut bodies) is Some(status) {
+        return status
+    }
+    0
+}
+
+/// The borrow check of every function, after move checking found no
+/// errors; the exit status if it found any, or met a form not yet ported.
+pub fn borrow_checked(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> i32? {
+    for i in 0..bodies.len() {
+        var b = bodies[i].take_out()
+        if b is None {
+            continue
+        }
+        g.body = b.unwrap()
+        g.borrow_fn(src, i)
+        const unported = g.body.unported is Some(_)
+        if unported {
+            const what = clone_opt(g.body.unported).unwrap()
+            eprintln("not yet ported: {what} (in function {i})")
+        }
+        bodies[i] = Some(std.mem.replace(mut g.body, new_body(0, Ty.Unit, None)))
+        if unported {
+            return Some(3)
+        }
+    }
+    if g.has_errors() { Some(report(g, src)) } else { None }
 }
 
 /// Runs `andlang flow FILE`: the typed IR after definite initialization

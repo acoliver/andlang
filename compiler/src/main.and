@@ -88,6 +88,14 @@ import self.check_cast
 import self.check_closure
 import self.flow
 import self.flow_walk
+import self.borrow_types
+import self.borrow
+import self.borrow_ir
+import self.borrow_walk
+import self.borrow_expr
+import self.borrow_views
+import self.borrow_capture
+import self.borrow_live
 import self.flow_branch
 import self.flow_show
 import self.ir_types
@@ -109,7 +117,7 @@ import self.emit_match
 import self.emit_for
 import self.emit_closure
 import self.emit_unit
-import self.check_main.{types_command, decls_command, ir_command, flow_command, emit_c_command, exec_command}
+import self.check_main.{types_command, decls_command, ir_command, flow_command, check_command, emit_c_command, exec_command}
 import self.driver.{parse_options}
 import self.emit_split
 
@@ -188,6 +196,7 @@ fn main() {
         "decls" => decls_command(o),
         "ir" => ir_command(o),
         "flow" => flow_command(o),
+        "check" => check_command(o),
         "emit-c" => emit_c_command(o),
         _ => exec_command(o),
     })
