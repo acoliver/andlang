@@ -375,7 +375,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1245);
+    whole_dumps_match(IR, 1248);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -384,7 +384,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1227);
+    whole_dumps_match(FLOW, 1230);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -473,11 +473,65 @@ fn flow_diagnostics_match_stage0() {
 
 /// Diagnostics parity ([`docs/roadmap/v0.1-mvp.md`], criterion 3): the
 /// programs stage0's `check` rejects, by the end of the borrow check. The
-/// borrow check's origins of borrows are ported; the live-borrow check is
-/// not yet, so a program that reaches it is not yet ported.
+/// live-borrow check is ported except for the paths stage0 plans
+/// separately (`defer` cleanup and statements that may jump while they
+/// assign or call); a program that needs one is not yet ported.
 #[test]
 fn check_diagnostics_match_stage0() {
-    rejections_match(CHECK, 208);
+    rejections_match(CHECK, 455);
+}
+
+/// Whether stage0's `check` accepts a program: no errors after the
+/// borrow check (its `check` has no output).
+fn stage0_accepts(path: &Path) -> bool {
+    use stage0::driver::{self, CompileMode, Timings};
+    use stage0::package::{DependencyGraph, ModuleGraph};
+    let config = stage0::cfg::Config::host(true);
+    let mut timings = Timings::new(false);
+    if path.is_dir() {
+        let Ok(deps) = DependencyGraph::load(path) else { return false };
+        let Some(name) = deps.get(deps.root()).map(|p| p.manifest.package.name.clone()) else { return false };
+        let Ok(graph) = ModuleGraph::load_with_dependencies(&deps, "main", config) else { return false };
+        return !driver::compile_package(&graph, &name, CompileMode::Check, &mut timings).diags.has_errors();
+    }
+    let Ok(file) = driver::load(&path.to_string_lossy()) else { return false };
+    !driver::compile_with_mode(&file, CompileMode::Check, config, &mut timings).diags.has_errors()
+}
+
+/// The other half of diagnostics parity: every program stage0's `check`
+/// accepts is accepted, or (status 3) needs a path not yet ported; none
+/// is rejected. `at_least` are accepted.
+#[test]
+fn check_accepts_as_stage0() {
+    let _ = compiler();
+    let results = par_map(&programs(), |p| {
+        if !stage0_accepts(p) {
+            return None;
+        }
+        let rel = p.strip_prefix(repo_root()).unwrap();
+        let out = Command::new(compiler())
+            .args(["check", "--error-format=short"])
+            .arg(rel)
+            .current_dir(repo_root())
+            .output()
+            .unwrap();
+        Some(match out.status.code() {
+            Some(0) if out.stdout.is_empty() && out.stderr.is_empty() => Outcome::Same,
+            Some(3) => Outcome::NotPorted,
+            status => Outcome::Differs(format!(
+                "{}: status {status:?}: {}",
+                rel.display(),
+                String::from_utf8_lossy(&out.stderr)
+            )),
+        })
+    });
+    let same = results.iter().filter(|o| matches!(o, Outcome::Same)).count();
+    let not_ported = results.iter().filter(|o| matches!(o, Outcome::NotPorted)).count();
+    let differ: Vec<&String> =
+        results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
+    eprintln!("check: {same} programs accepted, {not_ported} not yet ported, {} rejected", differ.len());
+    assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
+    assert!(same >= 242, "only {same} programs accepted (at least 242 expected)");
 }
 
 /// Every program stage0 rejects in `phase` gets its diagnostics; at least
@@ -503,7 +557,7 @@ fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize)
 /// `emit-c` prints exactly stage0's translation unit.
 #[test]
 fn c_matches_stage0() {
-    whole_dumps_match(EMIT_C, 542);
+    whole_dumps_match(EMIT_C, 543);
 }
 
 /// The fixed point ([`docs/roadmap/v0.1-mvp.md`], criterion 1): the
@@ -563,7 +617,7 @@ fn stage2_passes_the_run_fixtures() {
     let failed: Vec<&String> = results.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
     eprintln!("stage2: {passed} run fixtures passed as units, {} builds failed", failed.len());
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(passed, 538, "run fixtures");
+    assert_eq!(passed, 539, "run fixtures");
     let objects = std::fs::read_dir(cache.join("objects")).unwrap();
     let units = objects.filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "o")).count();
     assert!(units > 536, "only {units} units compiled: the programs were not split");

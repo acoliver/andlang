@@ -1,0 +1,275 @@
+// Loops and calls in the live-borrow scan (stage0/src/borrow/live/
+// loops.rs and calls.rs): a loop is scanned to a fixpoint of the uses
+// live at its head, with `break` and `continue` reaching its exit and
+// head; a call's arguments are evaluated in order and the call uses the
+// views and `mut` arguments last.
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Expr, Block, CallArg, IterSrc, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, LoopTargets, Origin, o_union, is_local, is_param, o_id, live_add, live_remove, live_extend, live_copy, live_cmp}
+import self.borrow_shape.{LoopHead}
+
+impl Globals {
+    pub fn scan_live_intrinsic(mut self, src: Sources, e: Id[Expr], name: str, args: [CallArg], mut live: List[LiveUse]) {
+        const in_place = name == "SliceSwap" || name == "SliceFill" || name == "SliceReverse"
+        if in_place && self.all_ordered(src, args) {
+            return self.scan_ordered_call(src, e, args, mut live)
+        }
+        if name == "SliceContains" && args.len() == 2 && args[0] is .Borrow(base) && args[1] is .Borrow(needle) {
+            return self.scan_view_index(src, e, base, needle, mut live)
+        }
+        self.scan_linear_result(src, e, mut live)
+    }
+
+    /// A call whose arguments are scanned in order: the call uses the
+    /// `mut` arguments and the captured views after every argument is
+    /// evaluated (stage0's `scan_ordered_call`).
+    pub fn scan_ordered_call(mut self, src: Sources, call: Id[Expr], args: [CallArg], mut live: List[LiveUse]) {
+        self.check_live_mut_args(src, call, live[..])
+        var refs = List[(u32, Place)?].new()
+        for a in args {
+            refs.push(match a {
+                .Borrow(v) | .Take(v) => self.referenced_view_backing(src, v),
+                _ => None,
+            })
+        }
+        for i in 0..args.len() {
+            if refs[i] is None {
+                self.add_local(mut live, self.retained_view_arg(src, args[i]))
+            }
+        }
+        // Distinct slots keep repeated borrows of one owner independent.
+        const start = self.bw.capture_slots
+        self.bw.capture_slots += args.len()
+        for i in 0..args.len() {
+            if refs[i] is Some(r) {
+                self.cap_insert(start + i, copy_place(r.1))
+                live_add(mut live, LiveUse.Argument(start + i, r.0, self.espan(arg_value(args[i])), None))
+            } else if self.direct_argument_borrow(src, args[i]) is Some(d) {
+                if self.owned_storage_root(src, d.place) == Some(d.owner) {
+                    self.cap_insert(start + i, copy_place(d.place))
+                }
+                live_add(mut live, LiveUse.Argument(start + i, d.owner, self.espan(d.source.unwrap_or(d.value)), None))
+            }
+        }
+        var i = args.len()
+        while i > 0 {
+            i -= 1
+            self.scan_ordered_arg(src, start + i, args[i], refs[i], mut live)
+        }
+        self.cap_split_off(start)
+        self.bw.capture_slots = start
+    }
+
+    fn scan_ordered_arg(mut self, src: Sources, slot: usize, a: CallArg, referenced: (u32, Place)?, mut live: List[LiveUse]) {
+        if referenced is Some(r) {
+            // Only forming the view uses the broader reference.
+            const v = arg_value(a)
+            const _ = live_remove(mut live, LiveUse.Argument(slot, r.0, self.espan(v), None))
+            return self.scan_live_result(src, v, mut live)
+        }
+        if self.direct_argument_borrow(src, a) is Some(d) {
+            const usage = LiveUse.Argument(slot, d.owner, self.espan(d.source.unwrap_or(d.value)), None)
+            return self.scan_captured_value(src, usage, d.place, d.value, d.source, mut live)
+        }
+        if self.bw.reported {
+            return
+        }
+        if self.borrowed_array_place(src, a) is Some(b) {
+            live_add(mut live, LiveUse.Local(b.1))
+            return self.scan_live_indices(src, b.0, mut live)
+        }
+        match a {
+            .Borrow(v) | .Take(v) => self.scan_live_result(src, v, mut live),
+            .Mut(p, _) => self.scan_live_indices(src, p, mut live),
+            .MutView(view, p, _) => self.scan_inline_view(src, view, p, mut live),
+        }
+    }
+
+    /// What the iteration of a `for` over a source borrows: the element
+    /// local and the origins of the source (stage0's `iteration_borrow`).
+    fn iteration_borrow(self, src: Sources, kind: LoopHead) -> (u32, List[Origin])? {
+        match kind {
+            .Finite(v, _, Some(it)) => self.source_borrow(src, v, it),
+            _ => None,
+        }
+    }
+
+    fn source_borrow(self, src: Sources, v: u32, it: IterSrc) -> (u32, List[Origin])? {
+        match it {
+            .Elems(p, _, _) => self.element_borrow(src, v, p),
+            .Split(t, sep) => {
+                var o = self.bw_value(src, t)
+                const _ = o_union(mut o, self.bw_value(src, sep)[..])
+                Some((v, o))
+            },
+            .Chars(t) | .Bytes(t) | .CharIndices(t) | .Lines(t) => Some((v, self.bw_value(src, t))),
+        }
+    }
+
+    fn element_borrow(self, src: Sources, v: u32, p: Place) -> (u32, List[Origin])? {
+        if self.slice_backing_source(src, p) is Some(s) {
+            return Some((v, copy_origins(self.bw.origins[s as usize][..])))
+        }
+        const root = self.storage_root(src, p, true)?
+        if !self.bw.alias[root as usize] {
+            return Some((v, copy_origins(self.bw.origins[v as usize][..])))
+        }
+        // Do not infer storage through a reference stored in the alias:
+        // its value may point somewhere else.
+        const _ = self.storage_root(src, p, false)?
+        if self.bw.alias_borrow_source[root as usize] is Some(r) {
+            return Some((v, copy_origins(self.bw.origins[r as usize][..])))
+        }
+        const owner = self.bw.alias_storage[root as usize]?
+        var o = List[Origin].new()
+        for x in self.bw.origins[root as usize] {
+            if (is_local(x) || is_param(x)) && o_id(x) == owner {
+                o.push(x)
+            }
+        }
+        Some((v, o))
+    }
+
+    pub fn scan_range_inputs(mut self, src: Sources, start: Id[Expr], end: Id[Expr], mut live: List[LiveUse]) {
+        // Range bounds run once, in source order, before the loop.
+        self.scan_live_result(src, end, mut live)
+        self.scan_live_result(src, start, mut live)
+    }
+
+    pub fn scan_foreach_input(mut self, src: Sources, id: u32, it: IterSrc, mut live: List[LiveUse]) {
+        // The iterator is not live until its source is evaluated.
+        const _ = live_remove(mut live, LiveUse.Iterator(id))
+        if self.bw.reported {
+            return
+        }
+        match it {
+            .Elems(p, _, _) => {
+                for r in self.element_source_reads(src, p) {
+                    live_add(mut live, LiveUse.Local(r))
+                }
+                self.scan_live_indices(src, p, mut live)
+            },
+            .Split(t, sep) => {
+                // The text is evaluated when the separator runs, but the
+                // separator's own borrow does not exist yet.
+                const prepared = LiveUse.SplitText(id, None, None)
+                const text_origins = self.bw_value(src, t)
+                self.bw.prepared_split.push((id, text_origins))
+                live_add(mut live, prepared)
+                self.scan_string_source(src, sep, mut live)
+                const _ = live_remove(mut live, prepared)
+                const _ = self.bw.prepared_split.pop()
+                if !self.bw.reported {
+                    self.scan_string_source(src, t, mut live)
+                }
+            },
+            .Chars(t) | .Bytes(t) | .CharIndices(t) | .Lines(t) => self.scan_string_source(src, t, mut live),
+        }
+    }
+
+    pub fn element_source_reads(self, src: Sources, p: Place) -> List[u32] {
+        var out = List[u32].new()
+        if self.slice_backing_source(src, p) is Some(s) {
+            out.push(s)
+        }
+        if p.root is .Local(id) {
+            const k = self.bw_local_kind(id)
+            if (self.tracks_alias(id) && self.storage_root(src, p, false) is Some(_)) || (k is .Const && self.bw_scoped(src, self.bw_local_ty(id))) {
+                out.push(id)
+            }
+        }
+        out
+    }
+
+    fn scan_string_source(mut self, src: Sources, t: Id[Expr], mut live: List[LiveUse]) {
+        self.add_local(mut live, self.stable_view_base(src, t))
+        self.scan_live_result(src, t, mut live)
+    }
+
+    /// A loop: its body is scanned until the uses live at its head stop
+    /// changing, without reporting, then once more reporting.
+    pub fn scan_live_loop(mut self, src: Sources, id: u32, take kind: LoopHead, body: Id[Block], span: Span, mut live: List[LiveUse]) {
+        const report = self.bw.report
+        self.bw.report = false
+        const source = self.iteration_borrow(src, kind)
+        self.bw.live_loops.push(LoopTargets { id, span, head: List.new(), exit: live_copy(live[..]), defer_base: 0, source, captures: [None, None] })
+        // At the fixpoint, every `continue` sees the same set as the
+        // back edge; `break`s use the loop's exit.
+        var head = List[LiveUse].new()
+        while !self.bw.reported {
+            const next = self.scan_loop_iteration(src, kind, body, head[..], live[..])
+            if live_eq(next[..], head[..]) {
+                break
+            }
+            head = next
+        }
+        self.bw.report = report
+        if report {
+            const _ = self.scan_loop_iteration(src, kind, body, head[..], live[..])
+        }
+        const _ = self.bw.live_loops.pop()
+        live = head
+    }
+
+    fn scan_loop_iteration(mut self, src: Sources, kind: LoopHead, body: Id[Block], head: [LiveUse], exit: [LiveUse]) -> List[LiveUse] {
+        const last = self.bw.live_loops.len() - 1
+        self.bw.live_loops[last].head = live_copy(head)
+        var before = live_copy(head)
+        self.scan_live_block(src, body, mut before)
+        match kind {
+            .Infinite => {},
+            .While(c) => {
+                live_extend(mut before, exit)
+                if !self.bw.reported {
+                    self.scan_live_result(src, c, mut before)
+                }
+            },
+            .Finite(v, index, _) => {
+                // Each iteration binds new locals; the source can also be
+                // exhausted before entering the body.
+                const _ = live_remove(mut before, LiveUse.Local(v))
+                if index is Some(x) {
+                    const _ = live_remove(mut before, LiveUse.Local(x))
+                }
+                live_extend(mut before, exit)
+                // A later step may read storage the element does not
+                // borrow, such as a split separator.
+                if self.bw.live_loops[last].source is Some(_) {
+                    live_add(mut before, LiveUse.Iterator(self.bw.live_loops[last].id))
+                }
+            },
+        }
+        before
+    }
+}
+
+/// The value of a `Borrow` or `Take` argument.
+pub fn arg_value(a: CallArg) -> Id[Expr] {
+    match a {
+        .Borrow(v) | .Take(v) | .MutView(v, _, _) => v,
+        .Mut(_, _) => panic("a `mut` argument has no value"),
+    }
+}
+
+fn copy_origins(o: [Origin]) -> List[Origin] {
+    var out = List[Origin].new()
+    for x in o {
+        out.push(x)
+    }
+    out
+}
+
+pub fn live_eq(a: [LiveUse], b: [LiveUse]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for k in 0..a.len() {
+        if live_cmp(a[k], b[k]) != 0 {
+            return false
+        }
+    }
+    true
+}

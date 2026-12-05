@@ -1,0 +1,201 @@
+// The parts of an expression the live-borrow scan dispatches on, copied
+// out of the arena (stage0/src/borrow/live.rs `scan_live_result`,
+// `scan_live_aggregate_or_linear`): the scan changes the borrow state as
+// it goes, so it does not hold borrows of the expressions meanwhile.
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Proj, Expr, ExprKind, Block, CallArg, IterSrc, FmtPart, Pat, copy_place}
+import self.ast.{BinOp}
+import self.globals.{Globals}
+
+/// The form of an expression, with what the scan needs of its parts.
+pub enum Shape {
+    Return(Id[Expr]?),
+    Exit(Id[Expr]),
+    Block(Id[Block]),
+    If(Id[Expr], Id[Block], Id[Block]?),
+    Match(Id[Expr], usize),
+    Is(Id[Expr], List[u32]),
+    /// `&&` and `||`.
+    Logic(Id[Expr], Id[Expr]),
+    /// A unary operator or a numeric conversion.
+    Unary(Id[Expr]),
+    Binary(Id[Expr], Id[Expr]),
+    /// A call of a function (plain or generic) by index.
+    Call(u32, List[CallArg]),
+    CallValue(Id[Expr], List[CallArg]),
+    While(u32, Id[Expr], Id[Block]),
+    Loop(u32, Id[Block]),
+    For(u32, u32, Id[Expr], Id[Expr], Id[Block]),
+    ForEach(u32, u32?, u32, IterSrc, Id[Block]),
+    Break(u32, Id[Expr]?),
+    Continue(u32),
+    AddrOf(Place),
+    Field,
+    FloatCall(List[Id[Expr]]),
+    Intrinsic(String, List[CallArg]),
+    StrCall(String, List[Id[Expr]]),
+    Index(Id[Expr], Id[Expr]),
+    Slice(Id[Expr]),
+    /// `format`, `print` or `panic` (true): the values of the parts.
+    Fmt(List[Id[Expr]], bool),
+    Repeat(Id[Expr], u64),
+    /// Tuples and arrays (false), structs and variants (true): the members.
+    Values(List[Id[Expr]], bool),
+    Other,
+}
+
+/// How a loop starts each iteration (stage0's `LoopHead`).
+pub enum LoopHead {
+    Infinite,
+    While(Id[Expr]),
+    /// The element (or counter) local, the index local, and the source.
+    Finite(u32, u32?, IterSrc?),
+}
+
+impl Globals {
+    /// The shape of expression `e`.
+    pub fn live_shape(self, e: Id[Expr]) -> Shape {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Return(v) => Shape.Return(v),
+            .Exit(c) => Shape.Exit(c),
+            .Block(b) => Shape.Block(b),
+            .If(c, t, el) => Shape.If(c, t, el),
+            .Match(s, arms, _) => Shape.Match(s, arms.len()),
+            .Is(v, p, _) => Shape.Is(v, self.bind_ids(p)),
+            .Binary(op, l, r) => if op is .And || op is .Or { Shape.Logic(l, r) } else { Shape.Binary(l, r) },
+            .Unary(_, y) | .Convert(_, y) => Shape.Unary(y),
+            .Call(f, args) | .GenericCall(f, _, args) => Shape.Call(f, copy_args(args[..])),
+            .CallValue(c, args) => Shape.CallValue(c, copy_args(args[..])),
+            .While(id, c, b) => Shape.While(id, c, b),
+            .Loop(id, b) => Shape.Loop(id, b),
+            .For(id, v, s, end, _, b) => Shape.For(id, v, s, end, b),
+            .ForEach(id, index, v, it, b) => Shape.ForEach(id, index, v, copy_iter_src(it), b),
+            .Break(id, v) => Shape.Break(id, v),
+            .Continue(id) => Shape.Continue(id),
+            .AddrOf(p, _) => Shape.AddrOf(copy_place(p)),
+            .Field(_, _) => Shape.Field,
+            .FloatCall(_, xs) => Shape.FloatCall(copy_ids(xs[..])),
+            .Intrinsic(n, args) => Shape.Intrinsic(n.to_string(), copy_args(args[..])),
+            .StrCall(n, xs) => Shape.StrCall(n.to_string(), copy_ids(xs[..])),
+            .Index(a, b) => Shape.Index(a, b),
+            .Slice(base, _, _, _) => Shape.Slice(base),
+            .Format(parts) | .Print(_, parts) => Shape.Fmt(part_values(parts[..]), false),
+            .Panic(parts) => Shape.Fmt(part_values(parts[..]), true),
+            .Repeat(y, n) => Shape.Repeat(y, n),
+            .Tuple(xs) | .Array(xs) => Shape.Values(copy_ids(xs[..]), false),
+            .Struct(_, fs) | .Variant(_, _, fs) => Shape.Values(field_values(fs[..]), true),
+            _ => Shape.Other,
+        }
+    }
+
+    /// The locals a pattern binds.
+    pub fn bind_ids(self, p: Pat) -> List[u32] {
+        var all = List[(u32, List[u32], bool)].new()
+        var path = List[u32].new()
+        self.pat_binds_ref(p, mut path, false, mut all)
+        var out = List[u32].new()
+        for b in all {
+            out.push(b.0)
+        }
+        out
+    }
+
+    /// Arm `k` of the `match` expression `e`: the locals its pattern
+    /// binds, its guard and its body.
+    pub fn arm_of(self, e: Id[Expr], k: usize) -> (List[u32], Id[Expr]?, Id[Expr]) {
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Match(_, arms, _) {
+            ref a = arms[k]
+            return (self.bind_ids(a.pat), a.guard, a.body)
+        }
+        (List.new(), None, e)
+    }
+
+    /// The bounds of the slice expression `e`.
+    pub fn slice_bounds(self, e: Id[Expr]) -> (Id[Expr]?, Id[Expr]?) {
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Slice(_, lo, hi, _) { (lo, hi) } else { (None, None) }
+    }
+
+    /// The arguments of a call or intrinsic (stage0's `call_args`).
+    pub fn call_args_of(self, e: Id[Expr]) -> List[CallArg]? {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => Some(copy_args(args[..])),
+            _ => None,
+        }
+    }
+
+    pub fn ety(self, e: Id[Expr]) -> Ty { self.body.exprs.get(e).ty }
+
+    pub fn espan(self, e: Id[Expr]) -> Span { self.body.exprs.get(e).span }
+}
+
+pub fn copy_ids(xs: [Id[Expr]]) -> List[Id[Expr]] {
+    var out = List[Id[Expr]].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+fn field_values(fs: [(u32, Id[Expr])]) -> List[Id[Expr]] {
+    var out = List[Id[Expr]].new()
+    for f in fs {
+        out.push(f.1)
+    }
+    out
+}
+
+/// The values of format parts, in order.
+pub fn part_values(parts: [FmtPart]) -> List[Id[Expr]] {
+    var out = List[Id[Expr]].new()
+    for p in parts {
+        match p {
+            .Text(_) => {},
+            .Value(v) | .Debug(v) | .Spec(v, _) | .User(v, _, _) => out.push(v),
+        }
+    }
+    out
+}
+
+pub fn copy_arg(a: CallArg) -> CallArg {
+    match a {
+        .Borrow(v) => CallArg.Borrow(v),
+        .Take(v) => CallArg.Take(v),
+        .Mut(p, s) => CallArg.Mut(copy_place(p), s),
+        .MutView(v, p, s) => CallArg.MutView(v, copy_place(p), s),
+    }
+}
+
+pub fn copy_args(args: [CallArg]) -> List[CallArg] {
+    var out = List[CallArg].new()
+    for a in args {
+        out.push(copy_arg(a))
+    }
+    out
+}
+
+pub fn copy_iter_src(s: IterSrc) -> IterSrc {
+    match s {
+        .Elems(p, m, sp) => IterSrc.Elems(copy_place(p), m, sp),
+        .Chars(x) => IterSrc.Chars(x),
+        .Bytes(x) => IterSrc.Bytes(x),
+        .CharIndices(x) => IterSrc.CharIndices(x),
+        .Lines(x) => IterSrc.Lines(x),
+        .Split(a, b) => IterSrc.Split(a, b),
+    }
+}
+
+/// Integers, floats, `bool` and `char` (stage0's `scalar`).
+pub fn scalar(t: Ty) -> bool {
+    t is .Int(_) || t is .Float(_) || t == Ty.Bool || t == Ty.Char
+}
+
+/// A call result that holds no borrow (stage0's `scalar_call_result`).
+pub fn scalar_call_result(t: Ty) -> bool {
+    t == Ty.Unit || scalar(t)
+}

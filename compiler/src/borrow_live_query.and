@@ -1,0 +1,392 @@
+// What the live-borrow scan asks about places, arguments and values
+// (stage0/src/borrow/live.rs `plain_array_read` through
+// `borrower_name`; blocks/results/members.rs `is_inline_call_value`,
+// `projected_mut_address`, `call_callee`).
+
+import self.types.{Ty}
+import self.ir.{Place, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, Origin, o_local, o_param, o_has, live_add}
+import self.borrow_shape.{scalar, copy_iter_src}
+import self.borrow_capture.{DirectView}
+import self.borrow_views.{root_eq, or_else}
+
+impl Globals {
+    pub fn plain_array_read(self, src: Sources, base: Id[Expr], element: Ty) -> bool {
+        const bt = self.ety(base)
+        bt is .Array(_) && !self.bw_scoped(src, bt) && self.ir_is_copy(src, element)
+    }
+
+    pub fn owned_projection(self, src: Sources, p: Place) -> bool {
+        match self.storage_root(src, p, true) {
+            Some(id) => !self.bw_scoped(src, self.bw_local_ty(id)),
+            None => false,
+        }
+    }
+
+    pub fn ordered_scalar_projection(self, src: Sources, p: Place) -> bool {
+        self.owned_projection(src, p) || self.stable_ref_projection(src, p) is Some(_) || self.slice_place_backing(src, p) is Some(_)
+    }
+
+    pub fn ordered_stable_place(self, src: Sources, p: Place) -> bool {
+        self.storage_root(src, p, false) is Some(_) || self.stable_ref_projection(src, p) is Some(_)
+    }
+
+    pub fn all_ordered(self, src: Sources, args: [CallArg]) -> bool {
+        for a in args {
+            if !self.ordered_arg(src, a) {
+                return false
+            }
+        }
+        true
+    }
+
+    pub fn ordered_arg(self, src: Sources, a: CallArg) -> bool {
+        match a {
+            .Borrow(v) | .Take(v) => scalar(self.ety(v)) || self.retained_view_arg(src, a) is Some(_) || self.direct_argument_borrow(src, a) is Some(_),
+            .Mut(p, _) => self.ordered_stable_place(src, p) || self.mutable_arg_use(src, a) is Some(_),
+            .MutView(view, p, _) => self.slice_base(view) is Some(_) && self.ordered_stable_place(src, p) && self.place_ty(p) is .Array(_),
+        }
+    }
+
+    // Borrow parameters take arrays by address, even when the elements
+    // are Copy.
+    pub fn borrowed_array_place(self, src: Sources, a: CallArg) -> (Place, u32)? {
+        const v = match a {
+            .Borrow(v) => v,
+            _ => return None,
+        }
+        if !(self.ety(v) is .Array(_)) {
+            return None
+        }
+        const p = self.place_of(v)?
+        const backing = or_else(self.borrowed_place_local(src, p), self.slice_backing_source(src, p))?
+        Some((p, backing))
+    }
+
+    pub fn retained_view_arg(self, src: Sources, a: CallArg) -> u32? {
+        if self.borrowed_array_place(src, a) is Some(b) {
+            return Some(b.1)
+        }
+        match a {
+            .Borrow(v) | .Take(v) => self.retained_view_local(src, v),
+            _ => self.mutable_arg_use(src, a),
+        }
+    }
+
+    pub fn mutable_arg_use(self, src: Sources, a: CallArg) -> u32? {
+        match a {
+            .Mut(p, _) => {
+                if self.reborrow_local(src, p) is Some(id) {
+                    return Some(id)
+                }
+                const id = match p.root {
+                    .Local(id) if p.path.is_empty() => id,
+                    _ => return None,
+                }
+                const t = self.bw_local_ty(id)
+                if t is .Slice(_) { self.stable_view_local(id, t) } else { None }
+            },
+            .MutView(_, p, _) => self.borrowed_place_local(src, p),
+            _ => None,
+        }
+    }
+
+    pub fn ordered_value(self, src: Sources, v: Id[Expr]) -> bool {
+        scalar(self.ety(v)) || self.retained_view_local(src, v) is Some(_)
+    }
+
+    pub fn retained_view_local(self, src: Sources, v: Id[Expr]) -> u32? {
+        if self.slice_base(v) is Some(_) {
+            return self.subview_local(src, v)
+        }
+        ref x = self.body.exprs.get(v)
+        if x.kind is .AddrOf(p, _) {
+            return self.reborrow_local(src, p)
+        }
+        or_else(self.retained_view_base(src, v), self.stable_view_base(src, v))
+    }
+
+    pub fn direct_member_view(self, src: Sources, v: Id[Expr], formatting: bool) -> DirectView? {
+        const t = self.ety(v)
+        if t is .Str || t is .Slice(_) || (!formatting && t is .Ref(_)) { self.direct_value_borrow(src, v) } else { None }
+    }
+
+    pub fn ordered_member(self, src: Sources, v: Id[Expr], formatting: bool) -> bool {
+        if self.ordered_value(src, v) || self.direct_member_view(src, v, formatting) is Some(_) {
+            return true
+        }
+        if formatting || self.bw_scoped(src, self.ety(v)) {
+            return false
+        }
+        ref x = self.body.exprs.get(v)
+        match x.kind {
+            .Struct(_, fs) => {
+                for f in fs {
+                    if !self.ordered_member(src, f.1, false) {
+                        return false
+                    }
+                }
+                true
+            },
+            .Tuple(xs) | .Array(xs) => {
+                for y in xs {
+                    if !self.ordered_member(src, y, false) {
+                        return false
+                    }
+                }
+                true
+            },
+            _ => false,
+        }
+    }
+
+    pub fn direct_argument_borrow(self, src: Sources, a: CallArg) -> DirectView? {
+        const v = match a {
+            .Borrow(v) | .Take(v) => v,
+            _ => return None,
+        }
+        // Borrowed arrays capture an address after the place indices run.
+        if a is .Borrow(_) && self.ety(v) is .Array(_) {
+            const p = self.place_of(v)?
+            const root = self.storage_root(src, p, true)?
+            const owner = self.whole_owner(src, local_place(root))?
+            return Some(DirectView { owner, place: p, value: v, source: None })
+        }
+        self.direct_value_borrow(src, v)
+    }
+
+    /// The views an expression scanned as a whole reads; false if it may
+    /// branch, loop or jump (stage0's `collect_view_reads`).
+    pub fn collect_view_reads(self, src: Sources, e: Id[Expr], mut reads: List[LiveUse]) -> bool {
+        if !self.linear_kind(e) {
+            return false
+        }
+        self.add_local(mut reads, self.stable_view_base(src, e))
+        if self.read_local(src, e) is Some(id) {
+            const k = self.bw_local_kind(id)
+            if self.tracks_alias(id) || (k is .Const && self.bw_scoped(src, self.ety(e))) {
+                live_add(mut reads, LiveUse.Local(id))
+            }
+        }
+        if self.call_args_of(e) is Some(args) {
+            for a in args {
+                self.add_local(mut reads, self.mutable_arg_use(src, a))
+            }
+        }
+        for k in self.expr_kids(e) {
+            if !self.collect_view_reads(src, k, mut reads) {
+                return false
+            }
+        }
+        true
+    }
+
+    fn linear_kind(self, e: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(e)
+        if x.ty == Ty.Never {
+            return false
+        }
+        match x.kind {
+            .Block(_) | .If(_, _, _) | .Match(_, _, _) | .Is(_, _, _) | .Loop(_, _) | .While(_, _, _) => false,
+            .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) | .Return(_) | .Break(_, _) | .Continue(_) => false,
+            .Exit(_) | .Panic(_) | .Closure(_, _, _, _, _) => false,
+            .Binary(op, _, _) => !(op is .And || op is .Or),
+            _ => true,
+        }
+    }
+
+    /// The local a value reads (move checking marks reads of consumed
+    /// non-Copy bindings as moves).
+    fn read_local(self, src: Sources, e: Id[Expr]) -> u32? {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Local(id) => Some(id),
+            .AddrOf(p, _) => self.reborrow_local(src, p),
+            .Move(p) | .Take(p) if p.path.is_empty() => match p.root {
+                .Local(id) => Some(id),
+                .Static(_) => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// How a diagnostic names the live borrow `u` of `owner`, if it
+    /// borrows `owner`.
+    pub fn borrower_name(self, u: LiveUse, owner: u32) -> String? {
+        match u {
+            .Local(id) => {
+                const ok = match or_else(self.bw.alias_storage[id as usize], self.bw.alias_box_owner[id as usize]) {
+                    Some(root) => root == owner,
+                    None => self.borrows_owner(self.bw.alias_borrow_source[id as usize].unwrap_or(id), owner),
+                }
+                if ok { Some("`{self.body.locals[id as usize].name}`") } else { None }
+            },
+            .Argument(_, c, _, _) => named(c == owner, "an earlier argument"),
+            .CleanupResult(_, c, _) => named(c == owner, "the outgoing result"),
+            .FormattedView(_, c, _, _) => named(c == owner, "an earlier interpolation part"),
+            .AggregateMember(_, c, _, _) => named(c == owner, "an aggregate member"),
+            .StringSlice(_, c, _, _) => named(c == owner, "the string slice"),
+            .IndexedSlice(_, c, _, _) => named(c == owner, "the indexed slice"),
+            .ArraySubview(_, c, _, _) => named(c == owner, "the array subview"),
+            .SplitText(id, _, _) => {
+                var k = self.bw.prepared_split.len()
+                while k > 0 {
+                    k -= 1
+                    if self.bw.prepared_split[k].0 == id {
+                        return named(borrows_from(self.bw.prepared_split[k].1[..], owner), "the split input")
+                    }
+                }
+                None
+            },
+            .Iterator(id) => self.iterator_name(id, owner),
+        }
+    }
+
+    fn iterator_name(self, id: u32, owner: u32) -> String? {
+        var k = self.bw.live_loops.len()
+        while k > 0 {
+            k -= 1
+            ref t = self.bw.live_loops[k]
+            if t.id != id {
+                continue
+            }
+            const v = match t.source {
+                Some(s) => {
+                    if !borrows_from(s.1[..], owner) {
+                        return None
+                    }
+                    s.0
+                },
+                None => return None,
+            }
+            // Keep the element name when it borrows the same owner.
+            if self.borrows_owner(v, owner) {
+                return Some("`{self.body.locals[v as usize].name}`")
+            }
+            return Some("the iterator".to_string())
+        }
+        None
+    }
+
+    /// Whether places `a` and `b` overlap: the same root, and one path a
+    /// prefix of the other up to the first index (stage0's `overlaps`).
+    pub fn place_overlaps(self, a: Place, b: Place) -> bool {
+        if !root_eq(a.root, b.root) {
+            return false
+        }
+        var k: usize = 0
+        while k < a.path.len() && k < b.path.len() {
+            if !self.proj_eq(a.path[k], b.path[k]) {
+                return false
+            }
+            if a.path[k] is .Index(_, _) {
+                break
+            }
+            k += 1
+        }
+        true
+    }
+
+    /// The uses live at the head (`continue`) or exit (`break`) of loop `id`.
+    pub fn loop_target(self, id: u32, continuing: bool) -> List[LiveUse] {
+        var k = self.bw.live_loops.len()
+        while k > 0 {
+            k -= 1
+            ref t = self.bw.live_loops[k]
+            if t.id == id {
+                var out = List[LiveUse].new()
+                for u in (if continuing { t.head[..] } else { t.exit[..] }) {
+                    out.push(u)
+                }
+                return out
+            }
+        }
+        List.new()
+    }
+
+    /// Whether stage0 could plan a call's arguments or an aggregate's
+    /// members separately: a call whose every argument is one it can
+    /// split (`split_call_arguments`), or any aggregate.
+    pub fn split_possible(self, src: Sources, e: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Call(_, args) | .GenericCall(_, _, args) => self.splittable_args(src, args[..]),
+            .CallValue(c, args) => self.splittable_callee(c) && self.splittable_args(src, args[..]),
+            _ => true,
+        }
+    }
+
+    fn splittable_callee(self, c: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(c)
+        match x.kind {
+            .Local(id) => !self.bw.alias[id as usize] && (self.bw_local_kind(id) is .Const || self.bw_local_kind(id) is .Param(.Borrow) || self.bw_local_kind(id) is .Param(.Take)),
+            .FnRef(_) => true,
+            _ => false,
+        }
+    }
+
+    fn splittable_args(self, src: Sources, args: [CallArg]) -> bool {
+        for a in args {
+            const ok = match a {
+                .Borrow(v) | .Take(v) if self.inline_call_value(src, v) => true,
+                .Borrow(v) if self.ety(v) is .Array(_) && self.normal(v) && self.direct_argument_borrow(src, a) is Some(_) => true,
+                .Mut(p, _) => self.owned_mut_place(src, p) || self.projected_mut_address(src, p),
+                _ => false,
+            }
+            if !ok {
+                return false
+            }
+        }
+        true
+    }
+
+    fn owned_mut_place(self, src: Sources, p: Place) -> bool {
+        match self.storage_root(src, p, false) {
+            Some(id) => !self.bw.alias[id as usize],
+            None => false,
+        }
+    }
+
+    fn inline_call_value(self, src: Sources, v: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(v)
+        if scalar(x.ty) {
+            return true
+        }
+        if !(self.bw_scoped(src, x.ty) && self.ir_is_copy(src, x.ty)) {
+            return false
+        }
+        const built = x.kind is .Tuple(_) || x.kind is .Struct(_, _) || x.kind is .Variant(_, _, _)
+        const branching = x.kind is .If(_, _, _) || x.kind is .Match(_, _, _) || x.kind is .Block(_)
+        built || ((x.ty is .Str || x.ty is .Slice(_)) && branching)
+    }
+
+    fn projected_mut_address(self, src: Sources, p: Place) -> bool {
+        if self.definite_alias(src, p) is Some(_) {
+            return true
+        }
+        if self.inline_alias_root(src, p) is Some(id) && self.bw.alias_box_owner[id as usize] is Some(_) {
+            return true
+        }
+        if self.box_address_owner(src, p) is Some(_) {
+            return true
+        }
+        if p.path.is_empty() || !(p.path[0] is .Deref) {
+            return false
+        }
+        for k in 1..p.path.len() {
+            if p.path[k] is .Deref {
+                return false
+            }
+        }
+        self.stable_ref_projection(src, p) is Some(_)
+    }
+}
+
+fn named(ok: bool, what: str) -> String? {
+    if ok { Some(what.to_string()) } else { None }
+}
+
+fn borrows_from(o: [Origin], owner: u32) -> bool {
+    o_has(o, o_local(owner)) || o_has(o, o_param(owner))
+}

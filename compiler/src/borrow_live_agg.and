@@ -1,0 +1,278 @@
+// Values built from parts and the views they capture
+// (stage0/src/borrow/live.rs `scan_live_aggregate_or_linear` through
+// `scan_slice_bounds`).
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Proj, Expr, ExprKind, CallArg, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, live_add, live_remove}
+import self.borrow_shape.{Shape, scalar}
+import self.borrow_capture.{DirectView}
+import self.borrow_ir.{place_indices}
+
+impl Globals {
+    pub fn scan_live_aggregate_or_linear(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
+        const ty = self.ety(e)
+        match self.live_shape(e) {
+            .AddrOf(p) if self.reborrow_local(src, p) is Some(_) => self.scan_place_use(src, p, mut live),
+            .Field if scalar(ty) => self.scan_scalar_field(src, e, mut live),
+            .FloatCall(xs) => {
+                var k = xs.len()
+                while k > 0 {
+                    k -= 1
+                    self.scan_live_result(src, xs[k], mut live)
+                    if self.bw.reported {
+                        break
+                    }
+                }
+            },
+            .Intrinsic(n, args) => self.scan_live_intrinsic(src, e, n.as_str(), args[..], mut live),
+            .StrCall(n, xs) if n.as_str() == "ByteAt" => self.scan_view_index(src, e, xs[0], xs[1], mut live),
+            .StrCall(n, xs) if n.as_str() == "Len" || n.as_str() == "IsEmpty" => self.scan_live_result(src, xs[0], mut live),
+            .Index(base, index) => self.scan_live_index(src, e, base, index, mut live),
+            .Slice(base) => self.scan_live_slice(src, e, base, mut live),
+            shape => self.scan_live_members(src, e, shape, mut live),
+        }
+    }
+
+    /// Formatting, repeats and aggregates, or the whole expression.
+    fn scan_live_members(mut self, src: Sources, e: Id[Expr], take shape: Shape, mut live: List[LiveUse]) {
+        match shape {
+            .Fmt(vals, panics) if self.all_ordered_members(src, vals[..], true) => {
+                if panics {
+                    live.clear()
+                }
+                self.scan_retained_values(src, reversed(vals[..])[..], true, mut live)
+            },
+            // The operand runs once, even for an empty array.
+            .Repeat(y, _) if scalar(self.ety(y)) => self.scan_live_result(src, y, mut live),
+            .Values(vals, _) if self.all_ordered_members(src, vals[..], false) => {
+                self.scan_retained_values(src, reversed(vals[..])[..], false, mut live)
+            },
+            _ => {
+                if self.members_need_paths(src, e) && self.split_possible(src, e) {
+                    return self.live_unported("a call or aggregate with branching members")
+                }
+                self.scan_linear_result(src, e, mut live)
+            },
+        }
+    }
+
+    fn all_ordered_members(self, src: Sources, vals: [Id[Expr]], formatting: bool) -> bool {
+        for v in vals {
+            if !self.ordered_member(src, v, formatting) {
+                return false
+            }
+        }
+        true
+    }
+
+    fn scan_live_index(mut self, src: Sources, e: Id[Expr], base: Id[Expr], index: Id[Expr], mut live: List[LiveUse]) {
+        if self.ety(base) is .Slice(_) {
+            return self.scan_view_index(src, e, base, index, mut live)
+        }
+        var place = self.place_of(e)
+        if place is Some(p) && (self.storage_root(src, p, false) is Some(_) || (scalar(self.ety(e)) && self.ordered_scalar_projection(src, p))) {
+            var q = place.take_out().unwrap()
+            return self.scan_place_use(src, q, mut live)
+        }
+        if place is None && self.plain_array_read(src, base, self.ety(e)) {
+            // The array temporary carries no borrow into the index.
+            self.scan_live_result(src, index, mut live)
+            if !self.bw.reported {
+                self.scan_live_result(src, base, mut live)
+            }
+            return
+        }
+        self.scan_linear_result(src, e, mut live)
+    }
+
+    fn scan_live_slice(mut self, src: Sources, e: Id[Expr], base: Id[Expr], mut live: List[LiveUse]) {
+        const bt = self.ety(base)
+        if bt is .Str || bt is .Slice(_) {
+            return self.scan_local_subview(src, e, base, mut live)
+        }
+        if bt == Ty.String {
+            return self.scan_string_slice(src, e, mut live)
+        }
+        if !(bt is .Array(_)) {
+            return self.scan_linear_result(src, e, mut live)
+        }
+        var place = self.place_of(base)
+        if place is Some(p) && (self.ordered_stable_place(src, p) || self.slice_backing_source(src, p) is Some(_)) {
+            var q = place.take_out().unwrap()
+            self.add_local(mut live, self.reborrow_local(src, q))
+            return self.scan_inline_view(src, e, q, mut live)
+        }
+        if self.direct_borrow_source(src, e) is Some(d) {
+            // The fixed-array pointer is formed only after the bounds.
+            return self.scan_inline_view(src, e, copy_place(d.1), mut live)
+        }
+        self.scan_linear_result(src, e, mut live)
+    }
+
+    pub fn scan_place_use(mut self, src: Sources, p: Place, mut live: List[LiveUse]) {
+        self.add_local(mut live, self.reborrow_local(src, p))
+        self.scan_live_indices(src, p, mut live)
+    }
+
+    fn scan_scalar_field(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
+        const base = self.bw_field_base(e)
+        if self.whole_field_base(src, base) {
+            return self.scan_live_result(src, base, mut live)
+        }
+        var place = self.place_of(e)
+        if place is Some(p) && has_index(p) && self.ordered_scalar_projection(src, p) {
+            var q = place.take_out().unwrap()
+            return self.scan_place_use(src, q, mut live)
+        }
+        self.scan_linear_result(src, e, mut live)
+    }
+
+    /// The base of a scalar field that is scanned as a value: a
+    /// constructor, a temporary array element, or a block or branch.
+    fn whole_field_base(self, src: Sources, base: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(base)
+        match x.kind {
+            .Struct(_, _) | .Tuple(_) | .Block(_) | .If(_, _, _) | .Match(_, _, _) | .Loop(_, _) => true,
+            .Index(array, _) => self.plain_array_read(src, array, x.ty) && self.place_of(base) is None,
+            _ => false,
+        }
+    }
+
+    pub fn bw_field_base(self, e0: Id[Expr]) -> Id[Expr] {
+        var e = e0
+        while self.field_of(e) is Some(b) {
+            e = b
+        }
+        e
+    }
+
+    fn field_of(self, e: Id[Expr]) -> Id[Expr]? {
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Field(b, _) { Some(b) } else { None }
+    }
+
+    /// Rendering or assembling the values still needs the views they
+    /// capture after they are evaluated (stage0's `scan_retained_values`;
+    /// `values` are in scan order, last first).
+    pub fn scan_retained_values(mut self, src: Sources, values: [Id[Expr]], formatting: bool, mut live: List[LiveUse]) {
+        var directs = List[DirectView?].new()
+        var refs = List[(u32, Place)?].new()
+        for v in values {
+            directs.push(self.direct_member_view(src, v, formatting))
+            refs.push(self.referenced_view_backing(src, v))
+        }
+        const start = self.bw.capture_slots
+        self.bw.capture_slots += values.len()
+        for i in 0..values.len() {
+            self.retain_value(src, start + i, values[i], directs[i], refs[i], formatting, mut live)
+        }
+        for i in 0..values.len() {
+            const v = values[i]
+            if refs[i] is Some(r) {
+                // The broader reference is only needed to form this view.
+                const _ = live_remove(mut live, member_use(formatting, start + i, r.0, self.espan(v)))
+                self.scan_live_result(src, v, mut live)
+            } else if directs[i] is Some(d) {
+                // The captured view reads its place now, under the live borrows.
+                self.check_live_place_reads(src, v, live[..])
+                const usage = member_use(formatting, start + i, d.owner, self.espan(d.source.unwrap_or(v)))
+                self.scan_captured_value(src, usage, d.place, v, d.source, mut live)
+            } else if !self.bw.reported {
+                self.scan_live_result(src, v, mut live)
+            }
+        }
+        self.cap_split_off(start)
+        self.bw.capture_slots = start
+    }
+
+    fn retain_value(mut self, src: Sources, slot: usize, v: Id[Expr], direct: DirectView?, referenced: (u32, Place)?, formatting: bool, mut live: List[LiveUse]) {
+        if referenced is Some(r) {
+            self.cap_insert(slot, copy_place(r.1))
+            return live_add(mut live, member_use(formatting, slot, r.0, self.espan(v)))
+        }
+        if direct is Some(d) {
+            if self.owned_storage_root(src, d.place) == Some(d.owner) {
+                self.cap_insert(slot, copy_place(d.place))
+            }
+            return live_add(mut live, member_use(formatting, slot, d.owner, self.espan(d.source.unwrap_or(v))))
+        }
+        self.add_local(mut live, self.retained_view_local(src, v))
+    }
+
+    pub fn scan_captured_value(mut self, src: Sources, usage: LiveUse, p: Place, value: Id[Expr], source: Id[Expr]?, mut live: List[LiveUse]) {
+        if source is Some(s) {
+            return self.scan_slice_chain(src, usage, p, value, s, mut live)
+        }
+        const slice = if self.slice_base(value) is Some(_) { Some(value) } else { None }
+        self.scan_direct_borrow(src, usage, p, slice, mut live)
+    }
+
+    pub fn scan_direct_borrow(mut self, src: Sources, usage: LiveUse, p: Place, slice: Id[Expr]?, mut live: List[LiveUse]) {
+        // String slicing saves the buffer before evaluating bounds, while
+        // fixed-array slicing obtains its pointer after evaluating them.
+        const before_bounds = slice is Some(_) && self.place_ty(p) == Ty.String
+        if !before_bounds {
+            const _ = live_remove(mut live, usage)
+        }
+        if slice is Some(view) {
+            self.scan_slice_bounds(src, view, mut live)
+        }
+        const _ = live_remove(mut live, usage)
+        self.scan_live_indices(src, p, mut live)
+    }
+
+    pub fn scan_slice_chain(mut self, src: Sources, usage: LiveUse, p: Place, view0: Id[Expr], source: Id[Expr], mut live: List[LiveUse]) {
+        var view = view0
+        while view != source {
+            self.scan_slice_bounds(src, view, mut live)
+            view = self.slice_base(view).unwrap()
+        }
+        const slice = if self.slice_base(source) is Some(_) { Some(source) } else { None }
+        self.scan_direct_borrow(src, usage, p, slice, mut live)
+    }
+
+    pub fn scan_inline_view(mut self, src: Sources, view: Id[Expr], p: Place, mut live: List[LiveUse]) {
+        self.scan_slice_bounds(src, view, mut live)
+        // Walk only the place indices, not the duplicate base expression.
+        self.scan_live_indices(src, p, mut live)
+    }
+
+    pub fn scan_slice_bounds(mut self, src: Sources, view: Id[Expr], mut live: List[LiveUse]) {
+        const (lo, hi) = self.slice_bounds(view)
+        for b in [hi, lo] {
+            if self.bw.reported {
+                break
+            }
+            if b is Some(x) {
+                self.scan_live_result(src, x, mut live)
+            }
+        }
+    }
+}
+
+/// A view captured as a formatted part or an aggregate member.
+fn member_use(formatting: bool, slot: usize, owner: u32, creation: Span) -> LiveUse {
+    if formatting { LiveUse.FormattedView(slot, owner, creation, None) } else { LiveUse.AggregateMember(slot, owner, creation, None) }
+}
+
+pub fn reversed(xs: [Id[Expr]]) -> List[Id[Expr]] {
+    var out = List[Id[Expr]].new()
+    var k = xs.len()
+    while k > 0 {
+        k -= 1
+        out.push(xs[k])
+    }
+    out
+}
+
+pub fn has_index(p: Place) -> bool {
+    for pr in p.path {
+        if pr is .Index(_, _) {
+            return true
+        }
+    }
+    false
+}

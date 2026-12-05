@@ -354,17 +354,14 @@ impl Globals {
         true
     }
 
+    /// Whether two projections are the same step (stage0's `PartialEq`
+    /// for `Proj`): any two indices are, whatever they evaluate to.
     pub fn proj_eq(self, a: Proj, b: Proj) -> bool {
         match a {
             .Field(x) => b is .Field(y) && x == y,
             .Deref => b is .Deref,
-            .Index(x, s) => b is .Index(y, t) && s.start == t.start && s.end == t.end && (x == y || self.same_span(x, y)),
+            .Index(_, _) => b is .Index(_, _),
         }
-    }
-
-    pub fn same_span(self, x: Id[Expr], y: Id[Expr]) -> bool {
-        const (a, b) = (self.body.exprs.get(x).span, self.body.exprs.get(y).span)
-        a.start == b.start && a.end == b.end
     }
 
     pub fn places_contain(self, ps: [Place], p: Place) -> bool {

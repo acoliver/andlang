@@ -1,0 +1,13 @@
+// spec: own.excl, expr.closure
+// since: v0.09
+// expect-error: E0601 at 11:5
+// no-other-diagnostics
+// A closure that captures a string borrows it until its last call, so the
+// string cannot be passed as `mut` between creating the closure and calling
+// it.
+fn main() {
+    var s = String.from("abc")
+    const f = (x: i32) -> usize => s.len() + x as! usize
+    s.push_str("x")
+    println("{f(1)}")
+}

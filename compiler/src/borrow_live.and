@@ -1,14 +1,287 @@
 // The last uses of immutable views in statement sequences and
 // conditional arms (stage0/src/borrow/live.rs).
+//
+// The scan runs backwards from the end of the function with the set of
+// borrows still needed later (`LiveUse`s). Changing what a live borrow
+// borrows is an error: moving it (E0603), assigning to it (E0603),
+// passing it as `mut` (E0601), or using a place a live `mut ref`
+// borrows (E0602). Loops are scanned to a fixpoint without reporting,
+// then once more reporting. stage0 records, for its notes, where each
+// borrow was created and used later; the port's diagnostics have no
+// notes, so that evidence (`later_use`, binding captures of loops and
+// split inputs, pending view uses) is not kept: it never decides which
+// error is reported. Paths stage0 plans separately (borrow_guard.and)
+// are not ported yet.
 
-import self.ir.{Block}
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Expr, Block, Stmt}
 import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, live_add, live_remove, live_extend, live_copy}
+import self.borrow_shape.{Shape, LoopHead, scalar, scalar_call_result, copy_iter_src}
+import self.borrow_ir.{copy_proj}
 
 impl Globals {
     pub fn check_live_borrows(mut self, src: Sources, body: Id[Block]) {
         if self.bw.reported {
             return
         }
-        self.unported("the live-borrow check")
+        if self.has_any_defer() {
+            return self.live_unported("`defer`")
+        }
+        if self.fn_needs_paths(src, body) {
+            return self.live_unported("many branching members")
+        }
+        var live = List[LiveUse].new()
+        self.scan_live_block(src, body, mut live)
+    }
+
+    /// A path stage0 plans separately: the function is not checked here,
+    /// unless an error already decided its outcome.
+    pub fn live_unported(mut self, what: str) {
+        if !self.bw.reported {
+            self.unported("the live-borrow check of {what}")
+            self.bw.reported = true
+        }
+    }
+
+    pub fn scan_live_block(mut self, src: Sources, b: Id[Block], mut live: List[LiveUse]) {
+        if self.block_needs_paths(src, b) {
+            return self.live_unported("statements that may jump")
+        }
+        const tail = self.body.blocks.get(b).tail
+        if tail is Some(t) {
+            self.scan_live_result(src, t, mut live)
+        }
+        var stmts = self.take_stmts(b)
+        var k = stmts.len()
+        while k > 0 && !self.bw.reported {
+            k -= 1
+            self.scan_live_stmt(src, stmts[k], mut live)
+        }
+        self.put_stmts(b, take stmts)
+    }
+
+    pub fn scan_live_stmt(mut self, src: Sources, s: Stmt, mut live: List[LiveUse]) {
+        match s {
+            .Expr(e) => self.scan_live_result(src, e, mut live),
+            .Let(id, init) => {
+                const _ = live_remove(mut live, LiveUse.Local(id))
+                if init is Some(e) {
+                    self.scan_live_result(src, e, mut live)
+                }
+            },
+            .Assign(p, value) => {
+                if self.view_store_needs_paths(src, s, p, value) {
+                    return self.live_unported("a view stored at an index")
+                }
+                self.scan_live_assignment(src, p, value, self.espan(value), mut live)
+            },
+            .CompoundAssign(p, _, value, span) => self.scan_live_assignment(src, p, value, span, mut live),
+            .LetRef(id, p) => {
+                self.bind_live_reference(src, id, p, mut live)
+                self.scan_live_indices(src, p, mut live)
+            },
+            .Defer(_) => live.clear(),
+        }
+    }
+
+    pub fn bind_live_reference(self, src: Sources, id: u32, p: Place, mut live: List[LiveUse]) {
+        const tracked = self.tracks_alias(id) || self.bw.alias_box_owner[id as usize] is Some(_)
+        if live_remove(mut live, LiveUse.Local(id)) && tracked {
+            self.add_local(mut live, self.inline_alias_root(src, p))
+        }
+        self.add_local(mut live, self.alias_initializer_source(src, p))
+    }
+
+    pub fn add_local(self, mut live: List[LiveUse], id: u32?) {
+        if id is Some(i) {
+            live_add(mut live, LiveUse.Local(i))
+        }
+    }
+
+    pub fn scan_live_assignment(mut self, src: Sources, p: Place, value: Id[Expr], span: Span, mut live: List[LiveUse]) {
+        // Forward order is value, target indices, then store.
+        if self.ety(value) == Ty.Never {
+            live.clear()
+        } else {
+            self.scan_live_store(src, p, span, mut live)
+            self.scan_live_indices(src, p, mut live)
+        }
+        if !self.bw.reported {
+            self.scan_live_result(src, value, mut live)
+        }
+    }
+
+    pub fn scan_live_store(mut self, src: Sources, p: Place, span: Span, mut live: List[LiveUse]) {
+        self.check_live_store(src, p, span, live[..])
+        // A store through a borrow still needs the referent.
+        self.add_local(mut live, self.reborrow_local(src, p))
+    }
+
+    pub fn scan_live_indices(mut self, src: Sources, p: Place, mut live: List[LiveUse]) {
+        var k = p.path.len()
+        while k > 0 {
+            k -= 1
+            if self.bw.reported {
+                break
+            }
+            if p.path[k] is .Index(i, _) {
+                self.scan_live_result(src, i, mut live)
+            }
+        }
+    }
+
+    pub fn scan_live_result(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
+        self.check_live_place_read(src, e, live[..])
+        const ty = self.ety(e)
+        match self.live_shape(e) {
+            .Return(v) => self.scan_live_jump(src, None, false, v, mut live),
+            .Exit(code) => {
+                live.clear()
+                self.scan_live_result(src, code, mut live)
+            },
+            .Block(b) => self.scan_live_block(src, b, mut live),
+            .If(c, t, el) => self.scan_live_if(src, c, t, el, mut live),
+            .Match(s, n) => self.scan_live_match(src, e, s, n, mut live),
+            .Is(v, binds) => {
+                kill_binds(binds[..], mut live)
+                self.scan_live_result(src, v, mut live)
+            },
+            .Logic(l, r) => {
+                // The right operand may be skipped. Its reads are live
+                // before the left operand, not after the right operand.
+                var right = live_copy(live[..])
+                self.scan_live_result(src, r, mut right)
+                if !self.bw.reported {
+                    live_extend(mut live, right[..])
+                    self.scan_live_result(src, l, mut live)
+                }
+            },
+            .Unary(y) if scalar(ty) && scalar(self.ety(y)) => self.scan_live_result(src, y, mut live),
+            .Binary(l, r) if scalar(self.ety(l)) && scalar(self.ety(r)) => {
+                // A scalar result keeps no borrow made by an operand.
+                self.scan_live_result(src, r, mut live)
+                if !self.bw.reported {
+                    self.scan_live_result(src, l, mut live)
+                }
+            },
+            shape => self.scan_live_control(src, e, shape, mut live),
+        }
+    }
+
+    /// Calls with results that hold no borrow, loops and jumps; the rest
+    /// of `scan_live_result`.
+    fn scan_live_control(mut self, src: Sources, e: Id[Expr], take shape: Shape, mut live: List[LiveUse]) {
+        const span = self.espan(e)
+        match shape {
+            .Call(f, args) if scalar_call_result(self.sigs[f as usize].ret) && self.all_ordered(src, args[..]) => {
+                self.scan_ordered_call(src, e, args[..], mut live)
+            },
+            .CallValue(c, args) if self.scalar_fn_value(c) && self.all_ordered(src, args[..]) => {
+                self.scan_ordered_call(src, e, args[..], mut live)
+                // The callee is evaluated before the arguments.
+                if !self.bw.reported {
+                    self.scan_live_result(src, c, mut live)
+                }
+            },
+            .While(id, c, b) => self.scan_live_loop(src, id, LoopHead.While(c), b, span, mut live),
+            .Loop(id, b) => self.scan_live_loop(src, id, LoopHead.Infinite, b, span, mut live),
+            .For(id, v, start, end, b) => {
+                self.scan_live_loop(src, id, LoopHead.Finite(v, None, None), b, span, mut live)
+                self.scan_range_inputs(src, start, end, mut live)
+            },
+            .ForEach(id, index, v, it, b) => {
+                self.scan_live_loop(src, id, LoopHead.Finite(v, index, Some(copy_iter_src(it))), b, span, mut live)
+                self.scan_foreach_input(src, id, it, mut live)
+            },
+            .Break(id, v) => self.scan_live_jump(src, Some(id), false, v, mut live),
+            .Continue(id) => self.scan_live_jump(src, Some(id), true, None, mut live),
+            _ => self.scan_live_aggregate_or_linear(src, e, mut live),
+        }
+    }
+
+    pub fn scalar_fn_value(self, c: Id[Expr]) -> bool {
+        match self.ety(c) {
+            .Fn(id) => scalar_call_result(self.tables.fn_types[id as usize].ret),
+            _ => false,
+        }
+    }
+
+    /// A `return` (no loop), `break` or `continue` with its operand: the
+    /// uses at its destination are live, then the operand is evaluated
+    /// (stage0's `scan_live_jump` and `seed_cleanup_jump`, without
+    /// cleanup: a function with `defer` is not scanned here).
+    fn scan_live_jump(mut self, src: Sources, target: u32?, continuing: bool, operand: Id[Expr]?, mut live: List[LiveUse]) {
+        match target {
+            None => live.clear(),
+            Some(id) => {
+                live = self.loop_target(id, continuing)
+            },
+        }
+        if operand is Some(v) {
+            self.scan_live_result(src, v, mut live)
+        }
+    }
+
+    pub fn scan_live_if(mut self, src: Sources, c: Id[Expr], t: Id[Block], el: Id[Block]?, mut live: List[LiveUse]) {
+        // Both arms start with the uses after the `if`. Uses in one arm
+        // must not constrain changes in the other.
+        var then_live = live_copy(live[..])
+        self.scan_live_block(src, t, mut then_live)
+        if !self.bw.reported {
+            if el is Some(b) {
+                self.scan_live_block(src, b, mut live)
+            }
+            live_extend(mut live, then_live[..])
+            self.scan_live_result(src, c, mut live)
+        }
+    }
+
+    pub fn scan_live_match(mut self, src: Sources, e: Id[Expr], scrutinee: Id[Expr], n: usize, mut live: List[LiveUse]) {
+        var joined = List[LiveUse].new()
+        var k = n
+        while k > 0 {
+            k -= 1
+            const (binds, guard, body) = self.arm_of(e, k)
+            var arm_live = live_copy(live[..])
+            self.scan_live_result(src, body, mut arm_live)
+            if self.bw.reported {
+                return
+            }
+            if guard is Some(g) {
+                // A failed guard continues with later arms, but the body
+                // only runs on success and never falls through to them.
+                live_extend(mut arm_live, joined[..])
+                self.scan_live_result(src, g, mut arm_live)
+                if self.bw.reported {
+                    return
+                }
+            }
+            kill_binds(binds[..], mut arm_live)
+            live_extend(mut joined, arm_live[..])
+        }
+        live = joined
+        self.scan_live_result(src, scrutinee, mut live)
+    }
+
+    /// An expression scanned as a whole: the views it reads stay live,
+    /// after its own reads are checked; anything that may jump or branch
+    /// ends every borrow (stage0's `scan_linear_result`).
+    pub fn scan_linear_result(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
+        var reads = List[LiveUse].new()
+        if self.collect_view_reads(src, e, mut reads) {
+            self.check_live_expr(src, e, live[..])
+            live_extend(mut live, reads[..])
+        } else {
+            live.clear()
+        }
+    }
+}
+
+/// Pattern bindings do not exist while the tested value is evaluated.
+pub fn kill_binds(binds: [u32], mut live: List[LiveUse]) {
+    for id in binds {
+        const _ = live_remove(mut live, LiveUse.Local(id))
     }
 }

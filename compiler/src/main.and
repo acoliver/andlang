@@ -96,6 +96,13 @@ import self.borrow_expr
 import self.borrow_views
 import self.borrow_capture
 import self.borrow_live
+import self.borrow_shape
+import self.borrow_guard
+import self.borrow_live_agg
+import self.borrow_live_query
+import self.borrow_live_loops
+import self.borrow_live_slices
+import self.borrow_conflict
 import self.flow_branch
 import self.flow_show
 import self.ir_types

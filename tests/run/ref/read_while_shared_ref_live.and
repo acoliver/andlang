@@ -1,0 +1,28 @@
+// spec: own.ref, own.excl
+// since: v0.09
+// stdout: 1 1\n1 abc\n6\n
+// exit: 0
+// Reading a place while a shared `ref` binding of it is live is allowed;
+// only a live `mut ref` borrows it exclusively. A view used in a branch
+// condition and a plain function value keep nothing else borrowed.
+struct Data {
+    items: List[i32]
+    count: i32
+}
+
+fn callee_first(f: fn(i32) -> i32, x: i32) -> i32 { f(x) }
+
+fn double(x: i32) -> i32 { x * 2 }
+
+fn main() {
+    var d = Data { items: List.new(), count: 0 }
+    d.items.push(4)
+    ref shared = d.items
+    println("{d.items.len()} {shared.len()}")
+    var s = String.from("abc")
+    const v = s.as_str()
+    const n = if v.len() > 2 { 1 } else { 0 }
+    println("{n} {v}")
+    const f = double
+    println("{f(3)}")
+}

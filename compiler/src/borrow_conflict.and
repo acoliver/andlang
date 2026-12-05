@@ -1,0 +1,205 @@
+// Changes of a place while a view of it is live (stage0/src/borrow/
+// live/diagnostic.rs `live_borrow_of` through `check_live_mut_args`):
+// moving or assigning to it (E0603), passing it as `mut` (E0601), or
+// using a place that a live `mut ref` binding borrows (E0602).
+
+import self.ast.{Span}
+import self.ir.{Place, Expr, CallArg, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse}
+import self.borrow_ir.{place_indices}
+
+/// A live borrow of a changed place: its owner, the use, and how the
+/// diagnostic names it.
+pub struct Conflict {
+    pub owner: u32
+    pub use_: LiveUse
+    pub view: String
+}
+
+impl Globals {
+    /// The first live borrow (in the set's order) of storage that `p`
+    /// overlaps.
+    pub fn live_borrow_of(self, src: Sources, p: Place, live: [LiveUse]) -> Conflict? {
+        if self.whole_owner(src, p) is Some(owner) {
+            for u in live {
+                if self.borrower_name(u, owner) is Some(name) {
+                    return Some(Conflict { owner, use_: u, view: name })
+                }
+            }
+            return None
+        }
+        const owned = self.owned_storage_root(src, p) is Some(_)
+        const target = if owned { copy_place(p) } else {
+            match self.owned_alias_place(src, p) {
+                Some(t) => t,
+                None => self.direct_mut_ref_destination(src, p)?,
+            }
+        }
+        const owner = self.owned_storage_root(src, target)?
+        const dest: u32? = if !owned && p.root is .Local(id) { Some(id) } else { None }
+        for u in live {
+            const overlaps = match self.use_overlaps(u, owner, dest, target) {
+                Some(o) => o,
+                None => continue,
+            }
+            if overlaps && self.borrower_name(u, owner) is Some(name) {
+                return Some(Conflict { owner, use_: u, view: name })
+            }
+        }
+        None
+    }
+
+    /// Whether live use `u` borrows storage overlapping `target` of
+    /// `owner`; None if it cannot (stage0's `find_map` skips it).
+    fn use_overlaps(self, u: LiveUse, owner: u32, dest: u32?, target: Place) -> bool? {
+        match u {
+            // A resolved destination uses its own mutable reference loan.
+            .Local(id) if dest == Some(id) => Some(false),
+            .Local(id) => {
+                // The write is authorized by the destination and its
+                // parents, not its children.
+                var chain = dest
+                var in_chain = false
+                while chain is Some(c) {
+                    if c == id {
+                        in_chain = true
+                    }
+                    chain = self.bw.alias_parents[c as usize]
+                }
+                if !in_chain && self.bw.alias_places[id as usize] is Some(ap) {
+                    return Some(self.place_overlaps(ap, target))
+                }
+                for bp in self.bw.binding_places[id as usize] {
+                    if self.place_overlaps(bp, target) {
+                        return Some(true)
+                    }
+                }
+                Some(false)
+            },
+            .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
+            .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
+            .CleanupResult(s, c, _) if c == owner => self.captured_overlaps(s, target),
+            _ => None,
+        }
+    }
+
+    fn captured_overlaps(self, slot: usize, target: Place) -> bool? {
+        const p = self.cap_get(slot)?
+        Some(self.place_overlaps(p, target))
+    }
+
+    fn report_live_conflict(mut self, c: Conflict, code: str, span: Span, what: str) {
+        const owner = self.body.locals[c.owner as usize].name.clone()
+        const msg = match what {
+            "move" => "cannot move `{owner}` while {c.view} still borrows it",
+            "assign" => "cannot assign to `{owner}` while {c.view} still borrows it",
+            "read" => "cannot use `{owner}` while {c.view} borrows it exclusively",
+            _ => "`{owner}` is passed as `mut` while {c.view} still borrows it",
+        }
+        self.bw_error(code, span, msg)
+    }
+
+    pub fn check_live_expr(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
+        if self.bw.reported || live.is_empty() {
+            return
+        }
+        if self.place_of(e) is Some(p) {
+            self.check_live_read(src, p, self.espan(e), live)
+            // Only index operands remain to be checked inside a place.
+            var xs = List[Id[Expr]].new()
+            place_indices(p, mut xs)
+            for x in xs {
+                self.check_live_expr(src, x, live)
+            }
+            return
+        }
+        if self.moved_place(e) is Some(p) && self.live_borrow_of(src, p, live) is Some(c) {
+            return self.report_live_conflict(c, "E0603", self.espan(e), "move")
+        }
+        for k in self.expr_kids(e) {
+            self.check_live_expr(src, k, live)
+        }
+        if !self.bw.reported {
+            self.check_live_mut_args(src, e, live)
+        }
+    }
+
+    fn moved_place(self, e: Id[Expr]) -> Place? {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Move(p) | .Take(p) => Some(copy_place(p)),
+            _ => None,
+        }
+    }
+
+    /// Any use of a place conflicts with a live exclusive borrow of it.
+    pub fn check_live_place_read(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
+        if !self.bw.report || self.bw.reported {
+            return
+        }
+        if self.place_of(e) is Some(p) {
+            self.check_live_read(src, p, self.espan(e), live)
+        }
+    }
+
+    /// Every place read in `e`, as `check_live_read` does for one.
+    pub fn check_live_place_reads(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
+        if !self.bw.report || self.bw.reported {
+            return
+        }
+        if self.place_of(e) is Some(p) {
+            self.check_live_read(src, p, self.espan(e), live)
+            var xs = List[Id[Expr]].new()
+            place_indices(p, mut xs)
+            for x in xs {
+                self.check_live_place_reads(src, x, live)
+            }
+            return
+        }
+        for k in self.expr_kids(e) {
+            self.check_live_place_reads(src, k, live)
+        }
+    }
+
+    /// A read of an owned place while a live `mut ref` binding (or a
+    /// `for x in mut` element) borrows an overlapping place ([own.excl]).
+    pub fn check_live_read(mut self, src: Sources, p: Place, span: Span, live: [LiveUse]) {
+        const root = match p.root {
+            .Local(r) => r,
+            .Static(_) => return,
+        }
+        if self.bw_local_kind(root) is .Ref(_) || self.owned_storage_root(src, p) is None {
+            return
+        }
+        for u in live {
+            if u is .Local(id) && id != root && self.bw_local_kind(id) is .Ref(true) && self.bw.alias_places[id as usize] is Some(ap) && self.place_overlaps(ap, p) {
+                const owner = self.owned_storage_root(src, p).unwrap()
+                const view = "`{self.body.locals[id as usize].name}`"
+                return self.report_live_conflict(Conflict { owner, use_: u, view }, "E0602", span, "read")
+            }
+        }
+    }
+
+    pub fn check_live_store(mut self, src: Sources, p: Place, span: Span, live: [LiveUse]) {
+        if self.live_borrow_of(src, p, live) is Some(c) {
+            self.report_live_conflict(c, "E0603", span, "assign")
+        }
+    }
+
+    pub fn check_live_mut_args(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
+        const args = match self.call_args_of(e) {
+            Some(a) => a,
+            None => return,
+        }
+        for a in args {
+            const (p, span) = match a {
+                .Mut(p, s) | .MutView(_, p, s) => (copy_place(p), s),
+                _ => continue,
+            }
+            if self.live_borrow_of(src, p, live) is Some(c) {
+                return self.report_live_conflict(c, "E0601", span, "mut")
+            }
+        }
+    }
+}

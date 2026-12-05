@@ -1,0 +1,19 @@
+// spec: own.excl, expr.index
+// since: v0.09
+// expect-error: E0603 at 17:15
+// no-other-diagnostics
+// A borrow through an index covers the whole element: assigning to another
+// field of the element selected by the same index expression still changes
+// what the view borrows.
+struct Pair {
+    a: String
+    b: i32
+}
+
+fn main() {
+    var xs = [Pair { a: String.from("x"), b: 1 }, Pair { a: String.from("y"), b: 2 }]
+    const i: usize = 0
+    const view = xs[i].a.as_str()
+    xs[i].b = 5
+    println(view)
+}

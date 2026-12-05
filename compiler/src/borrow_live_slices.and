@@ -1,0 +1,231 @@
+// Slice bounds and the consumers of views in the live-borrow scan
+// (stage0/src/borrow/live/slices.rs): a view keeps its owner borrowed
+// while the bounds and the index that consume it run.
+
+import self.types.{Ty}
+import self.ir.{Place, Proj, Expr, CallArg, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, live_add, live_remove}
+
+impl Globals {
+    pub fn scan_view_index(mut self, src: Sources, e: Id[Expr], base: Id[Expr], index: Id[Expr], mut live: List[LiveUse]) {
+        if self.scan_referenced_view(src, e, base, Some(index), mut live) {
+            return
+        }
+        if self.retained_view_local(src, base) is Some(id) {
+            live_add(mut live, LiveUse.Local(id))
+            if self.bw.reported {
+                return
+            }
+            self.scan_live_result(src, index, mut live)
+            if !self.bw.reported {
+                self.scan_live_result(src, base, mut live)
+            }
+            return
+        }
+        if self.direct_slice_chain(src, base) is Some(c) {
+            // The first slice captures the array pointer; later bounds
+            // and the final index still need that storage.
+            const (owner, source) = (c.0, c.2)
+            const usage = LiveUse.IndexedSlice(self.bw.capture_slots, owner, self.espan(source), None)
+            const slot = self.reserve_slice_capture(src, owner, c.1)
+            live_add(mut live, usage)
+            self.scan_live_result(src, index, mut live)
+            self.scan_slice_chain(src, usage, c.1, base, source, mut live)
+            return self.release_slice_capture(slot)
+        }
+        self.scan_linear_result(src, e, mut live)
+    }
+
+    /// A view of storage reached through a reference whose target is
+    /// known; true if `slice` is one (and was scanned).
+    fn scan_referenced_view(mut self, src: Sources, consumer: Id[Expr], slice: Id[Expr], index: Id[Expr]?, mut live: List[LiveUse]) -> bool {
+        const b = match self.referenced_view_backing(src, slice) {
+            Some(b) => b,
+            None => return false,
+        }
+        const owner = b.0
+        const slot = self.reserve_slice_capture(src, owner, b.1)
+        const creation = self.espan(slice)
+        const usage = if index is Some(_) {
+            LiveUse.IndexedSlice(slot, owner, creation, None)
+        } else if self.ety(slice) == Ty.Str {
+            LiveUse.StringSlice(slot, owner, creation, None)
+        } else {
+            LiveUse.ArraySubview(slot, owner, creation, None)
+        }
+        live_add(mut live, usage)
+        if index is Some(i) {
+            self.scan_live_result(src, i, mut live)
+        } else {
+            self.scan_slice_bounds(src, consumer, mut live)
+        }
+        const _ = live_remove(mut live, usage)
+        self.release_slice_capture(slot)
+        // Only forming the base view needs the broader reference.
+        self.scan_live_result(src, slice, mut live)
+        true
+    }
+
+    /// The owned place a view of an array or string reached through a
+    /// stable reference is backed by.
+    pub fn referenced_view_backing(self, src: Sources, view0: Id[Expr]) -> (u32, Place)? {
+        var view = view0
+        while self.slice_base(view) is Some(base) {
+            const bt = self.ety(base)
+            if !(bt is .Slice(_) || bt is .Str) {
+                break
+            }
+            view = base
+        }
+        const base = match self.slice_base(view) {
+            Some(b) if self.ety(b) is .Array(_) || self.ety(b) == Ty.String => b,
+            Some(_) => return None,
+            None => self.as_str_base(view)?,
+        }
+        const p = self.place_of(base)?
+        if p.path.len() < 2 || !(p.path[0] is .Deref) {
+            return None
+        }
+        const target = self.direct_ref_target(src, p)?
+        const owner = self.owned_storage_root(src, target)?
+        Some((owner, target))
+    }
+
+    pub fn scan_local_subview(mut self, src: Sources, view: Id[Expr], base: Id[Expr], mut live: List[LiveUse]) {
+        if self.scan_referenced_view(src, view, base, None, mut live) {
+            return
+        }
+        const id = match self.subview_local(src, view) {
+            Some(id) => id,
+            None => return self.scan_unbound_subview(src, view, mut live),
+        }
+        // The saved base still points into its owner while the bounds run.
+        live_add(mut live, LiveUse.Local(id))
+        self.scan_slice_bounds(src, view, mut live)
+        if !self.bw.reported {
+            self.scan_live_result(src, base, mut live)
+        }
+    }
+
+    fn scan_unbound_subview(mut self, src: Sources, view: Id[Expr], mut live: List[LiveUse]) {
+        const c = match self.direct_slice_chain(src, view) {
+            Some(c) => c,
+            None => return self.scan_linear_result(src, view, mut live),
+        }
+        // The source view has captured its pointer before the subview bounds.
+        const (owner, source) = (c.0, c.2)
+        const creation = self.espan(source)
+        const slot0 = self.bw.capture_slots
+        const usage = if self.ety(view) == Ty.Str {
+            LiveUse.StringSlice(slot0, owner, creation, None)
+        } else {
+            LiveUse.ArraySubview(slot0, owner, creation, None)
+        }
+        const slot = self.reserve_slice_capture(src, owner, c.1)
+        live_add(mut live, usage)
+        self.scan_slice_chain(src, usage, c.1, view, source, mut live)
+        self.release_slice_capture(slot)
+    }
+
+    pub fn scan_string_slice(mut self, src: Sources, view: Id[Expr], mut live: List[LiveUse]) {
+        const base = self.slice_base(view).unwrap()
+        var bp = self.place_of(base)
+        if bp is Some(p) {
+            var q = bp.take_out().unwrap()
+            if self.scan_referenced_string_bounds(src, view, q, mut live) {
+                return
+            }
+            if self.borrowed_place_local(src, q) is Some(id) {
+                live_add(mut live, LiveUse.Local(id))
+                return self.scan_inline_view(src, view, q, mut live)
+            }
+        }
+        const d = match self.direct_borrow_source(src, view) {
+            Some(d) => d,
+            None => return self.scan_linear_result(src, view, mut live),
+        }
+        const usage = LiveUse.StringSlice(self.bw.capture_slots, d.0, self.espan(view), None)
+        const slot = self.reserve_slice_capture(src, d.0, d.1)
+        live_add(mut live, usage)
+        self.scan_direct_borrow(src, usage, d.1, Some(view), mut live)
+        self.release_slice_capture(slot)
+    }
+
+    fn scan_referenced_string_bounds(mut self, src: Sources, view: Id[Expr], source: Place, mut live: List[LiveUse]) -> bool {
+        if source.path.len() < 2 || !(source.path[0] is .Deref) {
+            return false
+        }
+        const backing = match self.direct_ref_target(src, source) {
+            Some(b) => b,
+            None => return false,
+        }
+        const owner = match self.owned_storage_root(src, backing) {
+            Some(o) => o,
+            None => return false,
+        }
+        const slot = self.reserve_slice_capture(src, owner, backing)
+        const usage = LiveUse.StringSlice(slot, owner, self.espan(view), None)
+        live_add(mut live, usage)
+        self.scan_slice_bounds(src, view, mut live)
+        const _ = live_remove(mut live, usage)
+        self.release_slice_capture(slot)
+        self.scan_place_use(src, source, mut live)
+        true
+    }
+
+    fn reserve_slice_capture(mut self, src: Sources, owner: u32, p: Place) -> usize {
+        const slot = self.bw.capture_slots
+        self.bw.capture_slots += 1
+        if self.owned_storage_root(src, p) == Some(owner) {
+            self.cap_insert(slot, copy_place(p))
+        }
+        slot
+    }
+
+    fn release_slice_capture(mut self, slot: usize) {
+        self.cap_remove(slot)
+        self.bw.capture_slots = slot
+    }
+
+    /// Records the owned place captured in `slot`.
+    pub fn cap_insert(mut self, slot: usize, take p: Place) {
+        var i: usize = 0
+        while i < self.bw.owned_capture_places.len() && self.bw.owned_capture_places[i].0 < slot {
+            i += 1
+        }
+        if i < self.bw.owned_capture_places.len() && self.bw.owned_capture_places[i].0 == slot {
+            self.bw.owned_capture_places[i] = (slot, p)
+        } else {
+            self.bw.owned_capture_places.insert(i, (slot, p))
+        }
+    }
+
+    pub fn cap_remove(mut self, slot: usize) {
+        for i in 0..self.bw.owned_capture_places.len() {
+            if self.bw.owned_capture_places[i].0 == slot {
+                const _ = self.bw.owned_capture_places.remove(i)
+                return
+            }
+        }
+    }
+
+    /// Forgets the places captured in slots from `start` on.
+    pub fn cap_split_off(mut self, start: usize) {
+        var n = self.bw.owned_capture_places.len()
+        while n > 0 && self.bw.owned_capture_places[n - 1].0 >= start {
+            n -= 1
+        }
+        self.bw.owned_capture_places.truncate(n)
+    }
+
+    /// The owned place captured in `slot`, if any.
+    pub fn cap_get(self, slot: usize) -> Place? {
+        for c in self.bw.owned_capture_places {
+            if c.0 == slot {
+                return Some(copy_place(c.1))
+            }
+        }
+        None
+    }
+}
