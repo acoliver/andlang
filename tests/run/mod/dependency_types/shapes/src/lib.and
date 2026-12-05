@@ -1,0 +1,14 @@
+import self.geo.plane.{Point}
+
+/// A shape made of points from a nested module.
+pub enum Shape {
+    Dot(Point),
+    Segment(Point, Point),
+}
+
+pub fn length2(s: Shape) -> i32 {
+    match s {
+        .Dot(_) => 0,
+        .Segment(a, b) => (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y),
+    }
+}

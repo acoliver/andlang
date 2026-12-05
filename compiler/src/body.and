@@ -83,9 +83,6 @@ pub struct Body {
     /// lets holding the `mut ref` results it goes through (stage0's
     /// `assign_lets`).
     pub assign_lets: List[Stmt]?
-    /// A place for `mutable_place` is being found: a static names a place
-    /// (reported as immutable) instead of being not ported.
-    pub static_places: bool
     /// In an invariant: the struct whose fields it names bare.
     pub invariant_of: u32?
     /// Checking pure code: effects are E1101.
@@ -123,7 +120,6 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         ret_loop: None,
         contract: None,
         assign_lets: None,
-        static_places: false,
         invariant_of: None,
         purity: None,
         uninferred: List.new(),

@@ -1,0 +1,43 @@
+// spec: types.fn, abi.closure, items.static, items.struct
+// since: v0.09
+// stdout: 7 7 7\n6\n7\n0 0\n2 640\n
+// Function values whose parameters are passed by pointer or by value
+// depending on their modes: a `mut` slice view by value, a borrowed array
+// by pointer, and every borrowed parameter of a function whose result
+// borrows from them. Statics with no stored elements or fields, an array
+// of `()` (which has no C type), and an array field default.
+struct Marker {}
+
+struct Window {
+    size: [i32; 2] = [640, 480],
+}
+
+static NOTHING: [i32; 0] = []
+static MARK: Marker = Marker {}
+
+fn fill(mut xs: [i32], v: i32) {
+    for i in 0..xs.len() {
+        xs[i] = v
+    }
+}
+
+fn sum(xs: [i32; 3]) -> i32 { xs[0] + xs[1] + xs[2] }
+
+fn tail(xs: [i32]) -> [i32] { xs[1..] }
+
+fn main() {
+    var a = [1, 2, 3]
+    const f = fill
+    f(mut a[..], 7)
+    println("{a[0]} {a[1]} {a[2]}")
+    const s = sum
+    println("{s([1, 2, 3])}")
+    const t = tail
+    const b = [5, 7]
+    println("{t(b[..])[0]}")
+    const _ = MARK
+    println("{NOTHING.len()} 0")
+    const units = [(), ()]
+    const w = Window {}
+    println("{units.len()} {w.size[0]}")
+}

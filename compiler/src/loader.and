@@ -129,7 +129,19 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         aliases.push(a)
     }
     const package = pkgs[0].name.clone()
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, warnings: m.warnings, derived: generated })
+    const file_name = if src_dir is Some(_) { "src/main.and".to_string() } else { base_name(file) }
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, warnings: m.warnings, derived: generated, file_name })
+}
+
+/// The last component of a path.
+fn base_name(p: str) -> String {
+    var start: usize = 0
+    for i in 0..p.len() {
+        if p.byte_at(i) == 47 {
+            start = i + 1
+        }
+    }
+    p[start..p.len()].to_string()
 }
 
 /// The user's modules, in view order: each one's tree, text, label and

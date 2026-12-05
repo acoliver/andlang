@@ -1,0 +1,17 @@
+// spec: items.struct, items.const, ct.const
+// since: v0.09
+// expect-error: E0105 at 9:16
+// no-other-diagnostics
+// An erroneous field default is reported once, where it is declared, even
+// when a constant's initializer needs it: the struct literal in the
+// constant is not also missing the field.
+struct Limits {
+    soft: u8 = 300,
+    hard: u8 = 20,
+}
+
+const DEFAULTS: Limits = Limits {}
+
+fn main() {
+    println("{DEFAULTS.hard}")
+}

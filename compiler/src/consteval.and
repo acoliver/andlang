@@ -8,6 +8,7 @@ import self.types.{Ty, IntTy}
 import self.value.{Value, Wide, wide, small, int_max}
 import self.globals.{Globals, Sources, item_of, struct_decl, enum_decl}
 import self.const_ops.{Stop}
+import self.body.{new_body}
 
 /// Evaluation state of a constant or static.
 pub enum ConstState {
@@ -63,7 +64,16 @@ impl Globals {
         }
     }
 
+    /// Evaluating a constant reports its diagnostics even when a muted
+    /// check of another initializer names it.
     fn eval_named(mut self, src: Sources, is_static: bool, i: usize, file: u32, name: Ident, ty: Id[TypeExpr]?, value: Id[Expr]) -> (Ty, Value)? {
+        const muted = std.mem.replace(mut self.muted, 0)
+        const r = self.eval_named_unmuted(src, is_static, i, file, name, ty, value)
+        self.muted = muted
+        r
+    }
+
+    fn eval_named_unmuted(mut self, src: Sources, is_static: bool, i: usize, file: u32, name: Ident, ty: Id[TypeExpr]?, value: Id[Expr]) -> (Ty, Value)? {
         const what = if is_static { "the static `{name.name}`" } else { "the constant `{name.name}`" }
         match self.state_of(is_static, i) {
             .Done(t, v) => return Some((t, v.clone())),
@@ -84,6 +94,7 @@ impl Globals {
                 Ty.Error
             },
         }
+        self.check_initializer(src, file, value, t)
         const v = self.const_value(src, file, what.as_str(), value, t)
         self.set_view(prev)
         if self.state_of(is_static, i) is .Failed || v is None {
@@ -93,6 +104,24 @@ impl Globals {
         const val = v.unwrap()
         self.set_state(is_static, i, ConstState.Done(t, val.clone()))
         Some((t, val))
+    }
+
+    /// Stage0 type-checks an initializer with the body checker before it
+    /// evaluates it, and checking adds the types of its literals (`[?0; 2]`
+    /// for an array literal, say) to the type tables, whose numbering the
+    /// C names show. The initializer is checked here for those entries;
+    /// the evaluator reports the diagnostics, so the check's are muted.
+    /// Constants it names are evaluated as stage0 evaluates them: while it
+    /// is checked, and reporting their own diagnostics.
+    fn check_initializer(mut self, src: Sources, file: u32, value: Id[Expr], t: Ty) {
+        self.muted += 1
+        const outer = std.mem.replace(mut self.body, new_body(file, Ty.Unit, None))
+        self.push_scope()
+        const e = self.expr(src, value)
+        const _ = self.coerce(src, self.ty_of(e), t, src.files[file as usize].exprs.get(value).span)
+        self.zonk(src, e)
+        self.body = outer
+        self.muted -= 1
     }
 
     /// Checks and evaluates `value` at type `t`, reporting why it is not a
@@ -128,25 +157,44 @@ impl Globals {
 
     /// The default of field `k` of a non-generic struct, if it has one.
     pub fn field_default(mut self, src: Sources, s: u32, k: usize) -> (Ty, Value)? {
+        const muted = std.mem.replace(mut self.muted, 0)
+        const r = self.field_default_unmuted(src, s, k)
+        self.muted = muted
+        r
+    }
+
+    fn field_default_unmuted(mut self, src: Sources, s: u32, k: usize) -> (Ty, Value)? {
         if !self.structs[s as usize].params.is_empty() || self.structs[s as usize].generic is Some(_) {
             return None
         }
         const d = self.structs[s as usize].decl
         const value = self.structs[s as usize].fields[k].default?
         const name = Ident { name: self.structs[s as usize].fields[k].name.clone(), span: self.structs[s as usize].fields[k].span }
-        for (rs, rk) in self.default_running {
-            if rs == s && rk == k {
+        // Evaluated once, as constants are (stage0's `ConstKind::Default`).
+        const key = (s, k as! u64)
+        match self.default_state.get(key) {
+            Some(.Done(t, v)) => return Some((t, v.clone())),
+            Some(.Failed) => return None,
+            Some(.Running) => {
                 self.error("E1003", d.file, name.span, "the default of the field `{name.name}` depends on itself")
+                self.default_state.insert(key, ConstState.Failed)
                 return None
-            }
+            },
+            _ => {},
         }
-        self.default_running.push((s, k))
+        self.default_state.insert(key, ConstState.Running)
         const prev = self.view_for(d.file)
         const t = self.structs[s as usize].fields[k].ty
+        self.check_initializer(src, d.file, value, t)
         const v = self.const_value(src, d.file, "the default of the field `{name.name}`".as_str(), value, t)
         self.set_view(prev)
-        const _ = self.default_running.pop()
-        Some((t, v?))
+        if self.default_state.get(key) is Some(.Failed) || v is None {
+            self.default_state.insert(key, ConstState.Failed)
+            return None
+        }
+        const val = v.unwrap()
+        self.default_state.insert(key, ConstState.Done(t, val.clone()))
+        Some((t, val))
     }
 
     /// Constants, statics, field defaults and enum tags, in stage0's order.

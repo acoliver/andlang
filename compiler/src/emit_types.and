@@ -1,0 +1,327 @@
+// The C type definitions of a program and the calling convention of its
+// functions (stage0/src/emit_c/program.rs `emit_types`, `type_def`;
+// mod.rs `is_concrete`, `is_aggregate`, `fn_c_parts`, `param_by_pointer`,
+// `holds_ref`).
+
+import self.types.{Ty, FnTy}
+import self.ir.{LocalKind}
+import self.globals.{Globals, Sources}
+
+/// Whether a parameter is passed as a C pointer: `mut` parameters (the
+/// callee writes the caller's place) other than slice views (which are
+/// passed by value: writing through one writes the elements, and its length
+/// cannot change), borrowed arrays (no copy), and every borrowed parameter
+/// of a function whose result may borrow from its parameters, so that the
+/// borrow points at the caller's value rather than at a copy.
+pub fn param_by_pointer(kind: LocalKind, ty: Ty, ret_borrows: bool) -> bool {
+    match kind {
+        .Param(.Mut) => !(ty is .Slice(_)),
+        .Param(.Borrow) => ty is .Array(_) || ret_borrows,
+        _ => false,
+    }
+}
+
+impl Globals {
+    /// Whether struct `s` is a template: generic, or holding types not yet
+    /// known (as the `ir` dump marks it).
+    pub fn struct_template(self, s: u32) -> bool {
+        const t = Ty.Struct(s)
+        !self.structs[s as usize].params.is_empty() || !self.concrete(t) || self.has_params(t)
+    }
+
+    pub fn enum_template(self, e: u32) -> bool {
+        const t = Ty.Enum(e)
+        !self.enums[e as usize].params.is_empty() || !self.concrete(t) || self.has_params(t)
+    }
+
+    /// Whether a type has no generic parameters, inference variables or
+    /// errors in it (entries of the type tables created during inference
+    /// may).
+    pub fn c_concrete(self, t: Ty) -> bool {
+        match t {
+            .Param(_) | .Infer(_) | .Error => false,
+            .Struct(s) => !self.struct_template(s),
+            .Enum(e) => !self.enum_template(e) && self.generic_args_concrete(e),
+            .Tuple(id) => {
+                for x in self.tables.tuples[id as usize] {
+                    if !self.c_concrete(x) {
+                        return false
+                    }
+                }
+                true
+            },
+            .Array(a) => self.c_concrete(self.tables.arrays[a as usize].0),
+            .Slice(s) => self.c_concrete(self.tables.slices[s as usize]),
+            .Boxed(b) => self.c_concrete(self.tables.boxes[b as usize]),
+            .Ref(r) | .Ptr(r) => self.c_concrete(self.tables.refs[r as usize].0),
+            .Fn(f) => {
+                ref ft = self.tables.fn_types[f as usize]
+                for p in ft.params {
+                    if !self.c_concrete(p.ty) {
+                        return false
+                    }
+                }
+                self.c_concrete(ft.ret)
+            },
+            _ => true,
+        }
+    }
+
+    fn generic_args_concrete(self, e: u32) -> bool {
+        if self.enums[e as usize].generic is Some((_, args)) {
+            for a in args {
+                if !self.c_concrete(a) {
+                    return false
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether a type is defined as a C struct by `emit_types`.
+    pub fn is_aggregate(self, src: Sources, t: Ty) -> bool {
+        match t {
+            .Struct(_) | .Tuple(_) | .Enum(_) | .Fn(_) => self.c_concrete(t),
+            .Array(_) | .Slice(_) => self.c_concrete(t) && self.c_type(src, t) is Some(_),
+            _ => false,
+        }
+    }
+
+    /// A C function pointer type (`extern "C" fn`).
+    fn is_c_fn(self, t: Ty) -> bool { t is .Fn(f) && self.tables.fn_types[f as usize].c_abi }
+
+    /// Whether values of `t` may point into a parameter's storage: a `ref`
+    /// borrow or a slice view (of an array field, say). As in stage0, a
+    /// type is looked at once, wherever it recurs.
+    pub fn holds_ref(self, t: Ty) -> bool {
+        var seen = List[Ty].new()
+        self.holds_ref_in(t, mut seen)
+    }
+
+    fn holds_ref_in(self, t: Ty, mut seen: List[Ty]) -> bool {
+        if seen.contains(t) {
+            return false
+        }
+        seen.push(t)
+        match t {
+            .Ref(_) | .Slice(_) => true,
+            .Tuple(id) => {
+                for x in self.tables.tuples[id as usize] {
+                    if self.holds_ref_in(x, mut seen) {
+                        return true
+                    }
+                }
+                false
+            },
+            .Array(a) => self.holds_ref_in(self.tables.arrays[a as usize].0, mut seen),
+            .Struct(s) => {
+                for f in self.structs[s as usize].fields {
+                    if self.holds_ref_in(f.ty, mut seen) {
+                        return true
+                    }
+                }
+                false
+            },
+            .Enum(e) => {
+                for v in self.enums[e as usize].variants {
+                    for f in v.fields {
+                        if self.holds_ref_in(f.ty, mut seen) {
+                            return true
+                        }
+                    }
+                }
+                false
+            },
+            _ => false,
+        }
+    }
+
+    /// The C return type and parameter list (after the environment) of a
+    /// function type, with the calling convention of user functions;
+    /// `names` gives each parameter a name.
+    pub fn fn_c_parts(self, src: Sources, ft: FnTy, names: [String]?) -> (String, List[String]) {
+        const ret = if ft.ret is .Never { "void".to_string() } else { self.c_type_or_void(src, ft.ret) }
+        const ret_ref = self.holds_ref(ft.ret)
+        var params = List[String].new()
+        for (k, p) in ft.params.enumerate() {
+            if self.c_type(src, p.ty) is Some(ct) {
+                const star = if param_by_pointer(LocalKind.Param(p.mode), p.ty, ret_ref) { " *" } else { " " }
+                const name = if names is Some(ns) { ns[k].clone() } else { String.new() }
+                const full = "{ct}{star}{name}"
+                params.push(full.as_str().trim_end().to_string())
+            }
+        }
+        (ret, params)
+    }
+
+    /// The C type, or `void` for a type without storage.
+    pub fn c_type_or_void(self, src: Sources, t: Ty) -> String {
+        if self.c_type(src, t) is Some(ct) { ct.clone() } else { "void".to_string() }
+    }
+
+    /// Type definitions: a typedef of every aggregate, then each definition
+    /// after the types it contains by value (table order otherwise, so the
+    /// output is deterministic). Boxes and slices hold pointers, which need
+    /// only the typedef.
+    pub fn emit_types(self, src: Sources, mut out: String) {
+        var all = List[Ty].new()
+        for s in 0..self.structs.len() {
+            all.push(Ty.Struct(s as! u32))
+        }
+        for e in 0..self.enums.len() {
+            all.push(Ty.Enum(e as! u32))
+        }
+        for t in 0..self.tables.tuples.len() {
+            all.push(Ty.Tuple(t as! u32))
+        }
+        for a in 0..self.tables.arrays.len() {
+            all.push(Ty.Array(a as! u32))
+        }
+        for s in 0..self.tables.slices.len() {
+            all.push(Ty.Slice(s as! u32))
+        }
+        for f in 0..self.tables.fn_types.len() {
+            all.push(Ty.Fn(f as! u32))
+        }
+        var aggregates = List[Ty].new()
+        for t in all {
+            if self.is_aggregate(src, t) {
+                aggregates.push(t)
+            }
+        }
+        for t in aggregates {
+            if !self.is_c_fn(t) {
+                const ct = self.c_type(src, t).unwrap()
+                out.push_str("typedef struct {ct} {ct};\n")
+            }
+        }
+        var done = List[Ty].new()
+        for t in aggregates {
+            self.type_def(src, t, mut done, mut out)
+        }
+        if !done.is_empty() {
+            out.push_str("\n")
+        }
+    }
+
+    /// The definition of aggregate `t`, after those of the types it holds
+    /// by value; `done` lists the types already defined.
+    fn type_def(self, src: Sources, t: Ty, mut done: List[Ty], mut out: String) {
+        if done.contains(t) || !self.is_aggregate(src, t) {
+            return
+        }
+        done.push(t)
+        const ct = self.c_type(src, t).unwrap()
+        match t {
+            .Fn(f) => self.fn_type_def(src, f, ct.as_str(), mut done, mut out),
+            .Enum(e) => self.enum_def(src, e, ct.as_str(), mut done, mut out),
+            .Array(a) => {
+                const (et, n) = self.tables.arrays[a as usize]
+                self.type_def(src, et, mut done, mut out)
+                // C has no zero-length arrays.
+                const len = if n == 0 { 1 } else { n }
+                out.push_str("struct {ct} {{ {self.c_type(src, et).unwrap()} a[{len}]; }};\n")
+            },
+            .Slice(s) => {
+                const et = self.c_type(src, self.tables.slices[s as usize]).unwrap()
+                out.push_str("struct {ct} {{ {et} *ptr; size_t len; }};\n")
+            },
+            _ => self.fields_def(src, t, ct.as_str(), mut done, mut out),
+        }
+    }
+
+    /// A function value: code taking the environment first, and the
+    /// environment ([abi.closure]). A C function pointer ([ffi.fnptr]) is
+    /// defined after the pointer types it takes or returns.
+    fn fn_type_def(self, src: Sources, f: u32, ct: str, mut done: List[Ty], mut out: String) {
+        ref ft = self.tables.fn_types[f as usize]
+        const (ret, params) = self.fn_c_parts(src, ft, None)
+        const sep = ", "
+        if ft.c_abi {
+            for p in ft.params {
+                self.type_def(src, p.ty, mut done, mut out)
+            }
+            self.type_def(src, ft.ret, mut done, mut out)
+            const ps = if params.is_empty() { "void".to_string() } else { params.join(sep) }
+            out.push_str("typedef {ret} (*{ct})({ps});\n")
+            return
+        }
+        var ps = List[String].new()
+        ps.push("void *".to_string())
+        for p in params {
+            ps.push(p.clone())
+        }
+        out.push_str("struct {ct} {{ {ret} (*code)({ps.join(sep)}); void *env; }};\n")
+    }
+
+    /// An enum as a tagged union: the tag, and a struct per variant with a
+    /// payload ([items.enum]).
+    fn enum_def(self, src: Sources, e: u32, ct: str, mut done: List[Ty], mut out: String) {
+        for v in self.enums[e as usize].variants {
+            for f in v.fields {
+                self.type_def(src, f.ty, mut done, mut out)
+            }
+        }
+        out.push_str("struct {ct} {{\n")
+        out.push_str("    {self.tag_c_type(e)} tag;\n")
+        var payloads = List[u32].new()
+        for v in 0..self.enums[e as usize].variants.len() {
+            if self.has_payload(src, e, v as! u32) {
+                payloads.push(v as! u32)
+            }
+        }
+        if !payloads.is_empty() {
+            out.push_str("    union {{\n")
+            for v in payloads {
+                out.push_str("        struct {{\n")
+                for (i, f) in self.enums[e as usize].variants[v as usize].fields.enumerate() {
+                    if self.c_type(src, f.ty) is Some(fc) {
+                        out.push_str("            {fc} f{i};\n")
+                    }
+                }
+                out.push_str("        }} v{v};\n")
+            }
+            out.push_str("    }} u;\n")
+        }
+        out.push_str("}};\n")
+    }
+
+    /// A struct or tuple: its fields that have storage, or one placeholder
+    /// byte, since C has no empty structs.
+    fn fields_def(self, src: Sources, t: Ty, ct: str, mut done: List[Ty], mut out: String) {
+        const n = match t {
+            .Struct(s) => self.structs[s as usize].fields.len(),
+            .Tuple(id) => self.tables.tuples[id as usize].len(),
+            _ => panic("`type_def` sends only structs and tuples here"),
+        }
+        for i in 0..n {
+            self.type_def(src, self.ir_field_ty(t, i as! u32), mut done, mut out)
+        }
+        out.push_str("struct {ct} {{\n")
+        var any = false
+        for i in 0..n {
+            const ft = self.ir_field_ty(t, i as! u32)
+            if self.c_type(src, ft) is Some(fc) {
+                out.push_str("    {fc} {self.field_c_name(src, t, i as! u32)};\n")
+                any = true
+            }
+        }
+        if !any {
+            out.push_str("    char unused;\n")
+        }
+        out.push_str("}};\n")
+    }
+}
+
+impl Globals {
+    /// The statics with storage, as C constants.
+    pub fn emit_statics(self, src: Sources, mut out: String) {
+        for i in 0..self.statics.len() {
+            if self.static_state[i] is .Done(t, v) {
+                if self.c_type(src, t) is Some(ct) && self.c_init(src, t, v) is Some(init) {
+                    out.push_str("static const {ct} {self.static_c_name(src, i)} = {init};\n")
+                }
+            }
+        }
+    }
+}

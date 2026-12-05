@@ -1,0 +1,198 @@
+// What the C emitter collects from the checked bodies before emitting
+// them: the functions reachable from `main` (stage0/src/emit_c/program.rs
+// `live_fns`) and the string constants they use, numbered in order of
+// first use (`emit_strings`, mod.rs `collect_strings`).
+
+import self.ir.{Expr, ExprKind, Block, Stmt, Pat, FmtPart}
+import self.body.{Body}
+import self.globals.{Globals, Sources, fn_decl}
+import self.finish_body.{children, place_kids}
+import self.emit_names.{c_string}
+
+/// The expressions of a body in stage0's evaluation order: each before its
+/// sub-expressions; a block's statements, then its tail.
+pub fn preorder(b: Body) -> List[Id[Expr]] {
+    var out = List[Id[Expr]].new()
+    if b.root is Some(r) {
+        pre_block(b, r, mut out)
+    }
+    out
+}
+
+fn pre_block(b: Body, blk: Id[Block], mut out: List[Id[Expr]]) {
+    ref x = b.blocks.get(blk)
+    for s in x.stmts {
+        match s {
+            .Let(_, Some(e)) | .Expr(e) => pre_expr(b, e, mut out),
+            .Let(_, None) => {},
+            .LetRef(_, p) => {
+                var kids = List[Id[Expr]].new()
+                place_kids(p, mut kids)
+                for k in kids {
+                    pre_expr(b, k, mut out)
+                }
+            },
+            .Assign(p, e) | .CompoundAssign(p, _, e, _) => {
+                pre_expr(b, e, mut out)
+                var kids = List[Id[Expr]].new()
+                place_kids(p, mut kids)
+                for k in kids {
+                    pre_expr(b, k, mut out)
+                }
+            },
+            .Defer(d) => pre_block(b, d, mut out),
+        }
+    }
+    if x.tail is Some(t) {
+        pre_expr(b, t, mut out)
+    }
+}
+
+fn pre_expr(b: Body, e: Id[Expr], mut out: List[Id[Expr]]) {
+    out.push(e)
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    ref x = b.exprs.get(e)
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        pre_expr(b, k, mut out)
+    }
+    for blk in blocks {
+        pre_block(b, blk, mut out)
+    }
+}
+
+/// The functions an expression calls or names, directly.
+fn callees(k: ExprKind, mut out: List[u32]) {
+    match k {
+        .Call(t, _) | .FnRef(t) => out.push(t),
+        .Print(_, parts) | .Panic(parts) | .Format(parts) => {
+            for p in parts {
+                if p is .User(_, f, _) {
+                    out.push(f)
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The strings a pattern compares against, in order.
+fn pat_strings(b: Body, p: Pat, mut out: List[String]) {
+    match p {
+        .Str(s) => out.push(s.clone()),
+        .Bind(_, Some(sub)) | .Deref(sub) => pat_strings(b, b.pats.get(sub), mut out),
+        .Tuple(ps) | .Or(ps) => {
+            for sp in ps {
+                pat_strings(b, sp, mut out)
+            }
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                pat_strings(b, f.1, mut out)
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The string constants an expression itself uses.
+fn expr_strings(b: Body, k: ExprKind, mut out: List[String]) {
+    match k {
+        .Str(s) => out.push(s.clone()),
+        .Print(_, parts) | .Panic(parts) | .Format(parts) => {
+            for p in parts {
+                if p is .Text(s) {
+                    out.push(s.clone())
+                }
+            }
+        },
+        .Is(_, p, _) => pat_strings(b, p, mut out),
+        .Match(_, arms, _) => {
+            for a in arms {
+                pat_strings(b, a.pat, mut out)
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The string constants and their numbers (`and_str_N`), in order of first
+/// use.
+pub struct Strings {
+    pub list: List[String]
+    pub index: Map[String, usize]
+}
+
+impl Strings {
+    /// The C name of a string constant.
+    pub fn name(self, s: str) -> String {
+        const k = s.to_string()
+        "and_str_{self.index.get(k).unwrap()}"
+    }
+}
+
+impl Globals {
+    /// The functions to emit: those reachable from `main`, the exported
+    /// ones (called from C) and the `Drop` implementations. Templates are
+    /// never reachable: calls in emitted code go to instances.
+    pub fn live_fns(self, src: Sources, bodies: [Body?], main: u32) -> List[bool] {
+        var live = List[bool].new()
+        var work = List[u32].new()
+        work.push(main)
+        for i in 0..self.fns.len() {
+            live.push(false)
+            ref f = fn_decl(src, self.fns[i].decl, self.fns[i].member)
+            if f.export is Some(_) {
+                work.push(i as! u32)
+            }
+        }
+        for s in self.structs {
+            if s.drop_fn is Some(f) {
+                work.push(f)
+            }
+        }
+        for e in self.enums {
+            if e.drop_fn is Some(f) {
+                work.push(f)
+            }
+        }
+        while work.pop() is Some(i) {
+            const k = i as usize
+            if live[k] || self.fn_kind(src, k) == "template" {
+                continue
+            }
+            live[k] = true
+            if bodies[k] is Some(b) {
+                for e in preorder(b) {
+                    ref x = b.exprs.get(e)
+                    callees(x.kind, mut work)
+                }
+            }
+        }
+        live
+    }
+
+    /// The string constants of the live functions, declared in `head`.
+    pub fn emit_strings(self, bodies: [Body?], live: [bool], mut head: String) -> Strings {
+        var all = List[String].new()
+        for i in 0..bodies.len() {
+            if live[i] && bodies[i] is Some(b) {
+                for e in preorder(b) {
+                    ref x = b.exprs.get(e)
+                    expr_strings(b, x.kind, mut all)
+                }
+            }
+        }
+        var strings = Strings { list: List.new(), index: Map.new() }
+        for s in all {
+            if !strings.index.contains_key(s) {
+                const n = strings.list.len()
+                strings.index.insert(s.clone(), n)
+                strings.list.push(s.clone())
+                head.push_str("static const and_str and_str_{n} = {{ (const uint8_t *){c_string(s.as_str())}, {s.len()} }};\n")
+            }
+        }
+        strings
+    }
+}

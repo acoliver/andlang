@@ -120,11 +120,10 @@ impl Globals {
                     None => {
                         // stage0's `name_place`.
                         match self.lookup(id.name.as_str()) {
-                            Some(.Static(i)) if self.body.static_places => {
+                            Some(.Static(i)) => {
                                 const ty = if self.eval_static(src, i as usize) is Some((t, _)) { t } else { Ty.Error }
                                 return Some((Place { root: .Static(i), path: List.new() }, ty))
                             },
-                            Some(.Static(_)) => self.unported("assigning to a static"),
                             Some(_) => self.error("E0503", self.body.file, x.span, "`{id.name}` is not a variable"),
                             None => self.unknown_name(src, id.clone()),
                         }
@@ -150,9 +149,7 @@ impl Globals {
             },
             .Index(base, index) if !self.is_range(src, index) => self.index_place(src, base, index, x.span),
             .Call(_, _) => {
-                const statics = std.mem.replace(mut self.body.static_places, false)
                 const v = self.expr(src, e)
-                self.body.static_places = statics
                 self.mut_ref_place(v, x.span)
             },
             _ => {
@@ -181,11 +178,7 @@ impl Globals {
         }
         var (p, t0) = self.assign_place(src, base)?
         const t = self.deref_place(mut p, t0)
-        // The index is a value, not part of the place being found.
-        const statics = std.mem.replace(mut self.body.static_places, false)
-        const r = self.element(src, t, index, span)
-        self.body.static_places = statics
-        const (i, et) = r?
+        const (i, et) = self.element(src, t, index, span)?
         p.path.push(Proj.Index(i, span))
         Some((p, et))
     }

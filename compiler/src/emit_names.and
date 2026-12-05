@@ -1,0 +1,362 @@
+// The C names and literals of the C emitter (stage0/src/emit_c/mod.rs):
+// the names of types and statics, C types, and constants.
+
+import self.types.{Ty, IntTy, FloatTy}
+import self.globals.{Globals, Sources, struct_decl}
+import self.value.{Wide, Value, small}
+import self.decls_dump.{static_name}
+
+/// Turns an arbitrary name into a C identifier fragment.
+pub fn sanitize(name: str) -> String {
+    var s = String.new()
+    for c in name.chars() {
+        if c.is_ascii_alphabetic() || c.is_ascii_digit() {
+            s.push(c)
+        } else {
+            s.push('_')
+        }
+    }
+    if s.is_empty() { "_".to_string() } else { s }
+}
+
+/// `and_<package>_<module>`: the prefix of every generated name.
+pub fn c_prefix(src: Sources) -> String {
+    "and_{sanitize(src.package.as_str())}_{sanitize(src.module.as_str())}"
+}
+
+/// A module name with its segment lengths, so that dotted names and names
+/// with underscores cannot collide.
+fn encode_module(name: str) -> String {
+    var module = String.new()
+    var start: usize = 0
+    for i in 0..name.len() + 1 {
+        if i == name.len() || name.byte_at(i) == 46 {
+            if start > 0 {
+                module.push_str("_")
+            }
+            const seg = name[start..i]
+            module.push_str("{seg.len()}{seg}")
+            start = i + 1
+        }
+    }
+    "{module.len()}_{module}"
+}
+
+/// A C string literal for arbitrary bytes. Other than printable ASCII,
+/// bytes use three-digit octal escapes, so a following digit is never
+/// absorbed; `?` is escaped to avoid trigraphs.
+pub fn c_string(s: str) -> String {
+    var out = "\"".to_string()
+    for i in 0..s.len() {
+        const b = s.byte_at(i)
+        if b == 34 {
+            out.push_str("\\\"")
+        } else if b == 92 {
+            out.push_str("\\\\")
+        } else if b == 63 {
+            out.push_str("\\?")
+        } else if b >= 32 && b <= 126 {
+            out.push_str(s[i..i + 1])
+        } else {
+            out.push_str("\\{b >> 6}{(b >> 3) & 7}{b & 7}")
+        }
+    }
+    out.push_str("\"")
+    out
+}
+
+pub fn c_int_type(t: IntTy) -> str {
+    match t {
+        .I8 => "int8_t",
+        .I16 => "int16_t",
+        .I32 => "int32_t",
+        .I64 => "int64_t",
+        .Isize => "ptrdiff_t",
+        .U8 => "uint8_t",
+        .U16 => "uint16_t",
+        .U32 => "uint32_t",
+        .U64 => "uint64_t",
+        .Usize => "size_t",
+    }
+}
+
+pub fn c_float_type(t: FloatTy) -> str {
+    match t {
+        .F32 => "float",
+        .F64 => "double",
+    }
+}
+
+/// A C expression for an integer constant of type `t`. The most negative
+/// 64-bit value is not a valid C literal (the literal is parsed before
+/// the minus), so it is built from a representable one.
+pub fn c_int_literal(v: Wide, t: IntTy) -> String {
+    const ty = c_int_type(t)
+    if !v.neg {
+        "(({ty}){v.mag}ULL)"
+    } else if v.mag < 9223372036854775808 {
+        "(({ty})-{v.mag}LL)"
+    } else {
+        "(({ty})(-{v.mag - 1}LL - 1))"
+    }
+}
+
+/// A C expression for a float constant, in the shortest decimal that
+/// converts back to the same value (C compilers round decimal literals
+/// correctly, so the C value is bit-identical).
+pub fn c_float_literal(v: f64, t: FloatTy) -> String {
+    const ct = c_float_type(t)
+    if v.is_nan() {
+        return "(({ct})NAN)"
+    }
+    const inf = if t is .F32 { "HUGE_VALF" } else { "HUGE_VAL" }
+    if !v.is_finite() {
+        return if v > 0.0 { inf.to_string() } else { "(-{inf})" }
+    }
+    const shown = match t {
+        .F32 => {
+            const x = v as! f32
+            "{x}"
+        },
+        .F64 => "{v}",
+    }
+    // `-0e0` parses as -(0e0) = -0.0, as wanted.
+    const digits = exp_form(shown.as_str())
+    const suffix = if t is .F32 { "f" } else { "" }
+    "({digits}{suffix})"
+}
+
+/// A decimal without an exponent (`12.5`, `0.001`) in Rust's `{:e}` form:
+/// `1.25e1`, `1e-3`.
+fn exp_form(s: str) -> String {
+    const neg = s.starts_with("-")
+    const body = if neg { s[1..s.len()] } else { s }
+    var digits = String.new()
+    var point = body.len()
+    for i in 0..body.len() {
+        if body.byte_at(i) == 46 {
+            point = i
+        } else {
+            digits.push_str(body[i..i + 1])
+        }
+    }
+    const sign = if neg { "-" } else { "" }
+    var lead: usize = 0
+    while lead < digits.len() && digits.byte_at(lead) == 48 {
+        lead += 1
+    }
+    if lead == digits.len() {
+        return "{sign}0e0"
+    }
+    var end = digits.len()
+    while digits.byte_at(end - 1) == 48 {
+        end -= 1
+    }
+    const exp = point as! i64 - lead as! i64 - 1
+    const first = digits.as_str()[lead..lead + 1]
+    if end - lead == 1 {
+        return "{sign}{first}e{exp}"
+    }
+    const rest = digits.as_str()[lead + 1..end]
+    "{sign}{first}.{rest}e{exp}"
+}
+
+impl Globals {
+    /// The module label of declaration file `file` split into its package
+    /// (`std`, `u0`, ...) and module name, as `qualified` needs them.
+    fn label_parts(self, src: Sources, file: u32) -> (String, String) {
+        const label = self.module_label(src, file)
+        var colon: usize = 0
+        while label.byte_at(colon) != 58 {
+            colon += 1
+        }
+        (label.as_str()[0..colon].to_string(), label.as_str()[colon + 1..label.len()].to_string())
+    }
+
+    /// `and_<package>_<module>_<local>`, qualified by the declaring module
+    /// unless it is the entry module (whose names stay unqualified).
+    pub fn qualified(self, src: Sources, file: u32?, local: str) -> String {
+        const prefix = c_prefix(src)
+        const (owner, name) = match file {
+            Some(f) => self.label_parts(src, f),
+            None => ("std".to_string(), "std".to_string()),
+        }
+        if owner.as_str() == "std" {
+            if name.as_str() == "std" {
+                return "{prefix}_0s_{local}"
+            }
+            return "{prefix}_0b_{encode_module(name.as_str())}_{local}"
+        }
+        if owner.as_str() == "u0" {
+            if name == src.module {
+                return "{prefix}_{local}"
+            }
+            return "{prefix}_0m_{encode_module(name.as_str())}_{local}"
+        }
+        const id = owner.as_str()[1..owner.len()]
+        "{prefix}_0d_{id}_{encode_module(name.as_str())}_{local}"
+    }
+
+    /// Struct instances are numbered: their names contain type arguments.
+    pub fn struct_c_name(self, src: Sources, s: u32) -> String {
+        ref info = self.structs[s as usize]
+        if info.generic is Some(_) {
+            return "{c_prefix(src)}_struct{s}"
+        }
+        ref decl = struct_decl(src, info.decl)
+        const name = decl.name.name.clone()
+        const local = "T{name.len()}{sanitize(name.as_str())}"
+        self.qualified(src, Some(info.decl.file), local.as_str())
+    }
+
+    /// Instances of `Option`, `Result` and generic enums are numbered.
+    pub fn enum_c_name(self, src: Sources, e: u32) -> String {
+        ref info = self.enums[e as usize]
+        if info.generic is Some(_) {
+            return "{c_prefix(src)}_enum{e}"
+        }
+        const local = "E{info.name.len()}{sanitize(info.name.as_str())}"
+        const file = if info.decl is Some(d) { Some(d.file) } else { None }
+        self.qualified(src, file, local.as_str())
+    }
+
+    pub fn static_c_name(self, src: Sources, i: usize) -> String {
+        "{c_prefix(src)}_S_{sanitize(static_name(src, self.statics[i]).as_str())}"
+    }
+
+    /// The C member name of field `i` of a struct or tuple type (an enum's
+    /// payload fields come with the function bodies). The index
+    /// prefix keeps C keywords (`int`, `double`) usable as field names.
+    pub fn field_c_name(self, src: Sources, t: Ty, i: u32) -> String {
+        match t {
+            .Struct(s) if !self.is_tuple_struct(src, s) => {
+                "f{i}_{sanitize(self.structs[s as usize].fields[i as usize].name.as_str())}"
+            },
+            _ => "f{i}",
+        }
+    }
+
+    /// The C type of a value, or None for a type with no run-time
+    /// representation.
+    pub fn c_type(self, src: Sources, t: Ty) -> String? {
+        const prefix = c_prefix(src)
+        Some(match t {
+            .Int(i) => c_int_type(i).to_string(),
+            .Float(f) => c_float_type(f).to_string(),
+            .Bool => "bool".to_string(),
+            .Str => "and_str".to_string(),
+            .Char => "uint32_t".to_string(),
+            .String => "and_string".to_string(),
+            .Formatter => "and_out".to_string(),
+            .Struct(s) => self.struct_c_name(src, s),
+            .Tuple(id) => "{prefix}_tuple{id}",
+            .Array(a) => {
+                const _ = self.c_type(src, self.tables.arrays[a as usize].0)?
+                "{prefix}_arr{a}"
+            },
+            .Slice(s) => {
+                const _ = self.c_type(src, self.tables.slices[s as usize])?
+                "{prefix}_slice{s}"
+            },
+            .Boxed(b) => "{self.c_type_or_char(src, self.tables.boxes[b as usize])} *",
+            .Enum(e) => self.enum_c_name(src, e),
+            .Fn(f) => "{prefix}_fn{f}",
+            .Ref(r) | .Ptr(r) => "{self.c_type_or_char(src, self.tables.refs[r as usize].0)} *",
+            .Unit | .Never => return None,
+            .Param(_) | .Infer(_) | .Error => panic("unresolved type reached the C emitter"),
+        })
+    }
+
+    /// The C type, or `char` for a type without storage (what a pointer
+    /// to it points to).
+    pub fn c_type_or_char(self, src: Sources, t: Ty) -> String {
+        if self.c_type(src, t) is Some(ct) { ct.clone() } else { "char".to_string() }
+    }
+
+    /// The C type of an enum's tag.
+    pub fn tag_c_type(self, e: u32) -> str { c_int_type(self.enums[e as usize].tag_ty) }
+
+    /// The tag of variant `v` of enum `e` as a C constant.
+    pub fn tag_literal(self, e: u32, v: u32) -> String {
+        ref info = self.enums[e as usize]
+        c_int_literal(small(info.variants[v as usize].tag), info.tag_ty)
+    }
+
+    /// Whether variant `v` of enum `e` has a payload member in the C union.
+    pub fn has_payload(self, src: Sources, e: u32, v: u32) -> bool {
+        for f in self.enums[e as usize].variants[v as usize].fields {
+            if self.c_type(src, f.ty) is Some(_) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// A C constant initializer for a value computed at compile time (a
+    /// static's), or None for a type without storage.
+    pub fn c_init(self, src: Sources, t: Ty, v: Value) -> String? {
+        Some(match t {
+            .Unit | .Never => return None,
+            .Int(i) => if v is .Int(x) { c_int_literal(x, i) } else { panic("constant type") },
+            .Char => if v is .Int(x) { "((uint32_t){x.mag}U)" } else { panic("constant type") },
+            .Float(f) => if v is .Float(x) { c_float_literal(x, f) } else { panic("constant type") },
+            .Bool => if v is .Bool(b) { "{b}" } else { panic("constant type") },
+            .Str => if v is .Str(s) { "{{ (const uint8_t *){c_string(s.as_str())}, {s.len()} }}" } else { panic("constant type") },
+            .Array(a) => self.array_init(src, self.tables.arrays[a as usize].0, v),
+            .Struct(_) | .Tuple(_) => self.fields_init(src, t, v),
+            .Enum(e) => match v {
+                .Variant(k, xs) => self.variant_init(src, e, k, xs[..]),
+                _ => panic("constant type"),
+            },
+            _ => panic("a constant of a type without a C initializer"),
+        })
+    }
+
+    fn array_init(self, src: Sources, et: Ty, v: Value) -> String {
+        var parts = List[String].new()
+        if v is .Agg(vals) {
+            for x in vals {
+                if self.c_init(src, et, x) is Some(c) {
+                    parts.push(c.clone())
+                }
+            }
+        }
+        if parts.is_empty() {
+            return "{{ {{ 0 }} }}".to_string()
+        }
+        const sep = ", "
+        "{{ {{ {parts.join(sep)} }} }}"
+    }
+
+    fn fields_init(self, src: Sources, t: Ty, v: Value) -> String {
+        var parts = List[String].new()
+        if v is .Agg(vals) {
+            for (i, x) in vals.enumerate() {
+                if self.c_init(src, self.ir_field_ty(t, i as! u32), x) is Some(c) {
+                    parts.push(c.clone())
+                }
+            }
+        }
+        if parts.is_empty() {
+            return "{{ 0 }}".to_string()
+        }
+        const sep = ", "
+        "{{ {parts.join(sep)} }}"
+    }
+
+    fn variant_init(self, src: Sources, e: u32, var_: u32, vals: [Value]) -> String {
+        const tag = self.tag_literal(e, var_)
+        var fields = List[String].new()
+        for (i, x) in vals.enumerate() {
+            const ft = self.enums[e as usize].variants[var_ as usize].fields[i].ty
+            if self.c_init(src, ft, x) is Some(c) {
+                fields.push(".f{i} = {c}")
+            }
+        }
+        if fields.is_empty() {
+            return "{{ .tag = {tag} }}"
+        }
+        const sep = ", "
+        "{{ .tag = {tag}, .u.v{var_} = {{ {fields.join(sep)} }} }}"
+    }
+}

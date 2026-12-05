@@ -91,9 +91,12 @@ import self.flow_walk
 import self.flow_branch
 import self.flow_show
 import self.ir_types
-import self.check_main.{types_command, decls_command, ir_command, flow_command}
+import self.emit_names
+import self.emit_types
+import self.emit_walk
+import self.check_main.{types_command, decls_command, ir_command, flow_command, emit_c_command}
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir|flow FILE"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir|flow|emit-c FILE"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -158,6 +161,9 @@ fn main() {
     }
     if args.len() == 3 && args[1].as_str() == "ir" {
         process.exit(ir_command(args[2].as_str()))
+    }
+    if args.len() == 3 && args[1].as_str() == "emit-c" {
+        process.exit(emit_c_command(args[2].as_str()))
     }
     if args.len() == 3 && args[1].as_str() == "flow" {
         process.exit(flow_command(args[2].as_str()))

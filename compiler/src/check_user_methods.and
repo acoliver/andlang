@@ -132,7 +132,7 @@ impl Globals {
                 if self.resolve(t) is .Slice(_) {
                     const l = match p0.root {
                         .Local(l) => l,
-                        .Static(_) => return self.error_expr(span),
+                        .Static(_) => panic("a slice static"),
                     }
                     if !p0.path.is_empty() || !self.is_mut_view(l) {
                         ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)

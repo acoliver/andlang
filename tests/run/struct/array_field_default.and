@@ -1,0 +1,15 @@
+// spec: items.struct, types.array
+// since: v0.09
+// stdout: 640 3\n
+// A field default is checked as an expression before it is evaluated, as
+// constants are: its array literal's type is made then, before the arrays
+// of the function bodies, which fixes the order of the generated C types.
+struct Window {
+    size: [i64; 2] = [640, 480],
+}
+
+fn main() {
+    const w = Window {}
+    const later = [1u8, 2u8, 3u8]
+    println("{w.size[0]} {later[2]}")
+}

@@ -73,7 +73,7 @@ impl Globals {
         Some(elems[index as usize])
     }
 
-    fn is_tuple_struct(self, src: Sources, sid: u32) -> bool {
+    pub fn is_tuple_struct(self, src: Sources, sid: u32) -> bool {
         ref d = struct_decl(src, self.structs[sid as usize].decl)
         d.kind is .Tuple(_)
     }

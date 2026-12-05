@@ -52,6 +52,9 @@ pub struct Sources {
     pub paths: List[String]
     /// The syntax warnings of the user's files, rendered.
     pub warnings: String
+    /// How panic locations in the entry file name it: a standalone file
+    /// by its name, a package's by its path from the package root.
+    pub file_name: String
 }
 
 /// The source number stage0 gives file `f`.
@@ -334,7 +337,11 @@ pub struct Globals {
     pub const_state: List[ConstState]
     pub static_state: List[ConstState]
     /// The field defaults being evaluated, to detect a cycle.
-    pub default_running: List[(u32, usize)]
+    /// The evaluation of each field default, by struct and field.
+    pub default_state: Map[(u32, u64), ConstState]
+    /// Inside a check whose diagnostics are not reported (see
+    /// `check_initializer`).
+    pub muted: u32
     /// The function body being checked.
     pub body: Body
     /// Move checking's state for the body it analyzes.
@@ -377,7 +384,8 @@ pub fn new_globals(src: Sources) -> Globals {
         sigs: List.new(),
         const_state: List.new(),
         static_state: List.new(),
-        default_running: List.new(),
+        default_state: Map.new(),
+        muted: 0,
         body: new_body(0, Ty.Unit, None),
         flow: new_flow_ctx(),
     }
@@ -430,6 +438,9 @@ fn is_lang_name(name: str) -> bool {
 
 impl Globals {
     pub fn error(mut self, code: str, file: u32, span: Span, take message: String) {
+        if self.muted > 0 {
+            return
+        }
         self.problems.push(Problem { code: code.to_string(), file, span, message })
     }
 

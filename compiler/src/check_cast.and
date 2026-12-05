@@ -220,9 +220,7 @@ impl Globals {
     /// a borrowed parameter or a `ref` binding, E0503 for another
     /// immutable binding.
     pub fn take_expr(mut self, src: Sources, inner: Id[AstExpr], span: Span) -> Id[Expr] {
-        const statics = std.mem.replace(mut self.body.static_places, true)
         var r = self.assign_place(src, inner)
-        self.body.static_places = statics
         const (p, ty) = match take r {
             Some(x) => x,
             None => return self.error_expr(span),

@@ -168,6 +168,8 @@ impl Globals {
         }
         match self.field_default(src, s, k) {
             Some((_, v)) => Ok(v),
+            // An erroneous default, reported where it is declared.
+            None if self.structs[s as usize].fields[k].default is Some(_) => Err(Stop.Reported),
             None => {
                 self.error("E0420", file, span, "missing field `{name}`")
                 Err(Stop.Reported)

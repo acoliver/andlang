@@ -1,0 +1,41 @@
+// spec: abi.closure, ffi.extern, own.drop, gen.decl
+// since: v0.09
+// stdout: hi value\nmatched\ngone\n
+// The string constants of the generated C are those of the functions that
+// can run: those named only as values, exported to C, or dropping an
+// enum, and not a generic function that is never instantiated; with the
+// strings that patterns compare against.
+enum Token {
+    Word(i32),
+    Blank,
+}
+
+impl Drop for Token {
+    fn drop(mut self) {
+        println("gone")
+    }
+}
+
+fn greet() -> str { "hi value" }
+
+@export("andlang_reachable_strings_answer")
+pub extern "C" fn answer() -> i32 {
+    eprintln("exported")
+    42
+}
+
+fn never_instantiated[T](take x: T) -> T {
+    println("never")
+    x
+}
+
+fn main() {
+    const g = greet
+    println(g())
+    const word = g()
+    if word is "elsewhere" {
+        return
+    }
+    println("matched")
+    const t = Token.Blank
+}

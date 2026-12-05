@@ -88,6 +88,42 @@ impl Globals {
         }
     }
 
+    /// The type of a tuple literal whose field `i` is read at type `want`
+    /// and whose other elements may be unsuffixed literals: checked with
+    /// no expected type, as stage0 checks the base, field `i` takes `want`
+    /// and the others their default types.
+    fn literal_tuple_ty(mut self, src: Sources, file: u32, base: Id[Expr], i: u32, want: Ty) -> Ty? {
+        const x = cexpr(src, file, base)
+        match x.kind {
+            .Paren(y) => self.literal_tuple_ty(src, file, y, i, want),
+            .Tuple(xs) => {
+                var ts = List[Ty].new()
+                for (k, el) in xs.enumerate() {
+                    const t = match self.const_ty(src, file, el) {
+                        Some(t) => t,
+                        None if k == i as usize => want,
+                        None => self.unconstrained_ty(src, file, el)?,
+                    }
+                    ts.push(t)
+                }
+                Some(self.tables.tuple(ts[..]))
+            },
+            _ => None,
+        }
+    }
+
+    /// The type the checker gives an unsuffixed literal that nothing
+    /// constrains (`i64`, `f64`), as its inference variables are zonked.
+    fn unconstrained_ty(mut self, src: Sources, file: u32, e: Id[Expr]) -> Ty? {
+        const x = cexpr(src, file, e)
+        match x.kind {
+            .Int(_, _) => Some(Ty.Int(IntTy.I64)),
+            .Float(_, _) => Some(Ty.Float(FloatTy.F64)),
+            .Paren(y) | .Unary(_, y) => self.unconstrained_ty(src, file, y),
+            _ => None,
+        }
+    }
+
     fn tuple_ty(mut self, src: Sources, file: u32, xs: [Id[Expr]]) -> Ty? {
         var ts = List[Ty].new()
         for x in xs {
@@ -191,13 +227,19 @@ impl Globals {
             .Name(id) => self.named(src, file, id, want),
             .Field(base, name) => self.field(src, file, span, base, name, want),
             .TupleField(base, i, _) => {
-                const bt = self.const_ty(src, file, base)
-                const t = self.tuple_field_ty(src, file, base, i)
-                if !(bt is Some(_)) || !(t is Some(_)) {
-                    return Err(Stop.NotConstant(span))
+                const bt = match self.const_ty(src, file, base) {
+                    Some(t) => t,
+                    None => match self.literal_tuple_ty(src, file, base, i, want) {
+                        Some(t) => t,
+                        None => return Err(Stop.NotConstant(span)),
+                    },
                 }
-                self.expect_ty(src, file, span, t.unwrap(), want)?
-                const v = self.eval_at(src, file, base, bt.unwrap())?
+                const t = match bt {
+                    .Tuple(tt) if (i as usize) < self.tables.tuples[tt as usize].len() => self.tables.tuples[tt as usize][i as usize],
+                    _ => return Err(Stop.NotConstant(span)),
+                }
+                self.expect_ty(src, file, span, t, want)?
+                const v = self.eval_at(src, file, base, bt)?
                 Ok(part(v, i as usize))
             },
             .Call(callee, args) => self.variant_call(src, file, span, callee, args[..], want),

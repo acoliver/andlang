@@ -1,0 +1,19 @@
+// spec: items.const, ct.const, items.struct
+// since: v0.09
+// stdout: 7 8 9 3 5\n
+// A constant or field default may read a field of a tuple literal: the
+// field read takes the constant's type, and an unsuffixed element that is
+// not read gets the default type (`i64`, `f64`).
+const FIRST: i64 = (7, 8u8).0
+const SECOND: u8 = (7, 8u8).1
+const THIRD: u8 = (7.5, 9u8).1
+const NARROW: i16 = (3, 9u8).0
+
+struct Grid {
+    corner: u8 = (300i16, 5u8).1,
+}
+
+fn main() {
+    const g = Grid {}
+    println("{FIRST} {SECOND} {THIRD} {NARROW} {g.corner}")
+}

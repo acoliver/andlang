@@ -252,11 +252,8 @@ impl Globals {
     /// place is then checked again for mutability, as stage0 does).
     fn intrinsic_method(mut self, src: Sources, base: Id[AstExpr], p: Place, rspan: Span, mname: str, m: MethodSig, args: [Arg], span: Span) -> Id[Expr] {
         var out = List[CallArg].new()
-        const l = match p.root {
-            .Local(l) => l,
-            .Static(_) => return self.error_expr(span),
-        }
-        if m.mutates && self.body.locals[l as usize].hidden {
+        const hidden = if p.root is .Local(hl) { self.body.locals[hl as usize].hidden } else { false }
+        if m.mutates && hidden {
             // Reached through a hidden `mut ref` local.
             out.push(CallArg.Mut(copy_place(p), rspan))
         } else if m.mutates {
@@ -290,7 +287,8 @@ impl Globals {
                 None => return self.error_expr(span),
             }
         }
-        self.finish_intrinsic(src, mname, m, if m.mutates { Some(l) } else { None }, take out, args, span)
+        const l = if m.mutates && p.root is .Local(pl) { Some(pl) } else { None }
+        self.finish_intrinsic(src, mname, m, l, take out, args, span)
     }
 
     /// The other arguments of a built-in method, after the receiver in
@@ -372,15 +370,12 @@ impl Globals {
 
     /// The expression reading place `p` (every node at `span`).
     pub fn place_expr(mut self, p: Place, span: Span) -> Id[Expr]? {
-        const l = match p.root {
-            .Local(l) => l,
-            .Static(_) => {
-                self.unported("reading a static")
-                return None
-            },
+        // A static's type was evaluated when the place was found.
+        var (t, root) = match p.root {
+            .Local(l) => (self.body.locals[l as usize].ty, ExprKind.Local(l)),
+            .Static(i) => (if self.static_state[i as usize] is .Done(st, _) { st } else { Ty.Error }, ExprKind.Static(i)),
         }
-        var t = self.body.locals[l as usize].ty
-        var e = self.add_expr(ExprKind.Local(l), t, span)
+        var e = self.add_expr(take root, t, span)
         for pr in p.path {
             match pr {
                 .Field(i) => {

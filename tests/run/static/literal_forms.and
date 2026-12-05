@@ -1,0 +1,21 @@
+// spec: items.static
+// since: v0.09
+// stdout: -7 -9223372036854775808 255\n0.1 123.25 -0.000015\ninf -inf NaN -0\n
+// Statics of every literal form: negative and extreme integers, float
+// fractions and exponents in both widths, infinities, NaN and -0.
+static NEG: i32 = -7
+static MIN: i64 = -9223372036854775807 - 1
+static TOP: u8 = 255
+static TENTH: f32 = 0.1
+static QUARTER: f64 = 123.25
+static SMALL: f64 = -0.000015
+static INF: f64 = 1.0 / 0.0
+static NEG_INF: f32 = -1.0 / 0.0
+static NOT_A_NUMBER: f64 = 0.0 / 0.0
+static NEG_ZERO: f64 = -0.0
+
+fn main() {
+    println("{NEG} {MIN} {TOP}")
+    println("{TENTH} {QUARTER} {SMALL}")
+    println("{INF} {NEG_INF} {NOT_A_NUMBER} {NEG_ZERO}")
+}

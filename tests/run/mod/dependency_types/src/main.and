@@ -1,0 +1,12 @@
+// spec: pkg.manifest, mod.import, abi.layout
+// since: v0.09
+// stdout: 0 25\n
+// Types declared in a dependency, in its root and in a nested module, are
+// named after the dependency's package and module in the generated C.
+import shapes.{Shape, length2}
+import shapes.geo.plane.{Point}
+
+fn main() {
+    const o = Point { x: 0, y: 0 }
+    println("{length2(Shape.Dot(o))} {length2(Shape.Segment(o, Point { x: 3, y: 4 }))}")
+}

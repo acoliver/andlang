@@ -15,6 +15,7 @@ import self.types.{Ty}
 import self.ast.{Span}
 import self.loader.{sources}
 import self.diag.{short}
+import self.emit_names.{c_string}
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
 /// An unsupported declaration (E0200) among the modules stops it there.
@@ -169,38 +170,56 @@ pub fn flow_command(file: str) -> i32 {
         Ok(s) => s,
         Err(status) => return status,
     }
-    var g = check_types(src)
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    var fns = String.new()
+    const main = match flowed(mut g, src, mut bodies, true, mut fns) {
+        Ok(m) => m,
+        Err(status) => return status,
+    }
+    print(g.dump_head(src, main))
+    print(fns)
+    0
+}
+
+/// Checks the program and runs move checking on every body, keeping the
+/// bodies, and with `dump` adds each function's IR to `fns`. Returns
+/// `main`, or the exit status after reporting why not.
+fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut fns: String) -> Result[u32, i32] {
+    g = check_types(src)
     if g.stopped || g.has_code("X0001") {
-        return report(g, src)
+        return Err(report(g, src))
     }
     const main = check_decls(mut g, src)
     if g.has_code("X0001") {
-        return report(g, src)
+        return Err(report(g, src))
     }
-    var fns = String.new()
-    var bodies = List[Body?].new()
     if check_bodies(mut g, src, true, mut bodies, mut fns) is Some(status) {
-        return status
+        return Err(status)
     }
     if main is None || g.has_errors() {
-        return report(g, src)
+        return Err(report(g, src))
     }
     // As in stage0, after every body is checked: the drops of the
     // instances bodies add are known.
     for i in 0..bodies.len() {
         var b = bodies[i].take_out()
-        if b is Some(_) {
+        const has = b is Some(_)
+        if has {
             g.body = b.unwrap()
             g.flow_fn(src, i)
         }
-        fns.push_str(g.dump_fn_ir(src, i).as_str())
+        if dump {
+            fns.push_str(g.dump_fn_ir(src, i).as_str())
+        }
+        if has {
+            bodies[i] = Some(std.mem.replace(mut g.body, new_body(0, Ty.Unit, None)))
+        }
     }
     if g.has_errors() {
-        return report(g, src)
+        return Err(report(g, src))
     }
-    print(g.dump_head(src, main.unwrap()))
-    print(fns)
-    0
+    Ok(main.unwrap())
 }
 
 /// Prints the diagnostics as stage0's short format does (the syntax
@@ -278,4 +297,33 @@ fn explained(g: Globals, src: Sources, k: usize) -> bool {
         }
     }
     false
+}
+
+/// Runs `andlang emit-c FILE`: the C translation unit. The function bodies
+/// are not yet ported: it prints the declarations that precede them (from
+/// the program's file name to the statics) and exits with status 3.
+pub fn emit_c_command(file: str) -> i32 {
+    const src = match program_sources(file) {
+        Ok(s) => s,
+        Err(status) => return status,
+    }
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    var fns = String.new()
+    const main = match flowed(mut g, src, mut bodies, false, mut fns) {
+        Ok(m) => m,
+        Err(status) => return status,
+    }
+    const live = g.live_fns(src, bodies[..], main)
+    var head = "static const char AND_FILE[] = {c_string(src.file_name.as_str())};\n"
+    head.push_str("static AND_UNUSED and_location and_caller;\n")
+    const strings = g.emit_strings(bodies[..], live[..], mut head)
+    head.push_str("\n")
+    g.emit_types(src, mut head)
+    g.emit_statics(src, mut head)
+    head.push_str("\n")
+    print(head)
+    const _ = strings
+    eprintln("not yet ported: function bodies")
+    3
 }

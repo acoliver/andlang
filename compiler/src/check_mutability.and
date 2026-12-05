@@ -15,9 +15,7 @@ import self.decls_dump.{static_name}
 impl Globals {
     /// The place `e` names, if it may be modified.
     pub fn mutable_place(mut self, src: Sources, e: Id[AstExpr], verb: str, code: str) -> (Place, Ty)? {
-        const statics = std.mem.replace(mut self.body.static_places, true)
         var r = self.assign_place(src, e)
-        self.body.static_places = statics
         var (p, t) = r?
         const span = cexpr(src, self.body.file, e).span
         const file = self.body.file

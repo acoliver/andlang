@@ -195,7 +195,7 @@ impl Globals {
     }
 
     /// Final types for `e` and its children, in evaluation order.
-    fn zonk(mut self, src: Sources, e: Id[Expr]) {
+    pub fn zonk(mut self, src: Sources, e: Id[Expr]) {
         const t = self.final_ty(src, self.ty_of(e))
         self.body.exprs.get_mut(e).ty = t
         ref v = self.body.exprs.get(e)
@@ -424,7 +424,7 @@ fn loop_children(k: ExprKind, mut kids: List[Id[Expr]], mut blocks: List[Id[Bloc
     }
 }
 
-fn place_kids(p: Place, mut kids: List[Id[Expr]]) {
+pub fn place_kids(p: Place, mut kids: List[Id[Expr]]) {
     for pr in p.path {
         if pr is .Index(i, _) {
             kids.push(i)
