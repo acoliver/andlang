@@ -20,76 +20,69 @@ import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse, live_add, live_remove, live_extend, live_copy}
 import self.borrow_shape.{Shape, LoopHead, scalar, scalar_call_result, copy_iter_src}
 import self.borrow_ir.{copy_proj}
-import self.borrow_cleanup.{Scope, Jump, Part}
+import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupPath}
 
 impl Globals {
     pub fn check_live_borrows(mut self, src: Sources, body: Id[Block]) {
         if self.bw.reported {
             return
         }
-        if self.fn_needs_paths(src, body) {
-            return self.live_unported("many branching members")
-        }
         var live = List[LiveUse].new()
         self.scan_live_block(src, body, mut live)
-    }
-
-    /// A path stage0 plans separately: the function is not checked here,
-    /// unless an error already decided its outcome.
-    pub fn live_unported(mut self, what: str) {
-        if !self.bw.reported {
-            self.unported("the live-borrow check of {what}")
-            self.bw.reported = true
+        if self.bw.aggregate_limit is Some(span) {
+            const msg = "borrow checking exceeded its branch limit for this aggregate".to_string()
+            self.bw_error("E0605", span, msg)
         }
     }
 
+    /// A block: along a planned path if stage0 has one for it (a jump
+    /// across `defer`, a conditional with cleanup, statements that may
+    /// exit, a borrowed result forwarded out of nested blocks), else its
+    /// tail, its deferred blocks if it falls through, and its statements.
     pub fn scan_live_block(mut self, src: Sources, b: Id[Block], mut live: List[LiveUse]) {
-        // A chain of trailing blocks ending in a jump across `defer`.
-        var scopes = List[Scope].new()
-        var path = self.cleanup_path(src, b, mut scopes)
-        if self.bw.reported {
+        if self.cleanup_path(src, b, None) is Some(path) {
+            return self.scan_cleanup_path(src, path, mut live)
+        }
+        if self.scan_conditional_cleanup(src, b, mut live) || self.scan_statement_exits(src, b, mut live) {
             return
         }
-        if path is Some(_) {
-            var p = path.take_out().unwrap()
-            const jump = p.0
-            return self.scan_cleanup_path(src, scopes[..], jump, take p.1, mut live)
+        if self.scan_forwarded_block(src, b, mut live) {
+            return
         }
-        if self.block_needs_paths(src, b) {
-            return self.live_unported("statements that may jump")
-        }
-        if self.defer_block_needs_paths(src, b) {
-            return self.live_unported("`defer` in a block that may jump or carries a branching result")
-        }
-        self.scan_live_block_body(src, b, mut live)
-    }
-
-    /// The tail, with the block's deferred blocks after it when the block
-    /// falls through, then the statements.
-    fn scan_live_block_body(mut self, src: Sources, b: Id[Block], mut live: List[LiveUse]) {
-        const tail = self.body.blocks.get(b).tail
+        const tail = self.block_tail(b)
         var cleanup: List[Part]? = None
-        if !self.scope_defers(self.whole(b)).is_empty() && self.block_falls_through(b, true) {
+        if self.has_defers(self.whole(b)) && self.falls_through_with(self.whole(b), tail) {
             cleanup = self.cleanup_result(src, tail)
         }
         const skip_defers = cleanup is Some(_)
         if cleanup is Some(_) {
-            var parts = cleanup.take_out().unwrap()
             const scopes = [self.whole(b)]
-            self.scan_result_and_cleanup(src, take parts, scopes[..], None, mut live)
+            self.scan_result_and_cleanup(src, cleanup.take_out().unwrap(), scopes[..], None, mut live)
         } else if tail is Some(t) {
             self.scan_tail_with_registered_defers(src, b, t, mut live)
         }
         self.scan_statements(src, self.whole(b), skip_defers, mut live)
     }
 
-    /// The parts of a block's result (stage0's `cleanup_result`).
-    pub fn cleanup_result(self, src: Sources, value: Id[Expr]?) -> List[Part]? {
-        var parts = List[Part].new()
-        if value is Some(v) && !self.collect_result_parts(src, v, mut parts) {
-            return None
+    /// A borrowed result carried out of a nested block in the tail.
+    fn scan_forwarded_block(mut self, src: Sources, b: Id[Block], mut live: List[LiveUse]) -> bool {
+        const tail_block = match self.block_tail(b) {
+            Some(t) => self.nested_block(t) is Some(_),
+            None => false,
         }
-        Some(parts)
+        if !self.scoped_block(src, b) || !tail_block {
+            return false
+        }
+        const none = List[Scope].new()
+        if self.borrowed_sequence(src, b, none[..]) is Some(seq) {
+            self.scan_jump_result(src, JumpResult.BorrowedSequence(Box.new(seq)), none[..], mut live)
+            return true
+        }
+        if self.forwarded_result(src, b, none[..]) is Some(f) {
+            self.scan_jump_result(src, JumpResult.Forwarded(f), none[..], mut live)
+            return true
+        }
+        false
     }
 
     pub fn scan_live_stmt(mut self, src: Sources, s: Stmt, mut live: List[LiveUse]) {
@@ -102,10 +95,9 @@ impl Globals {
                 }
             },
             .Assign(p, value) => {
-                if self.view_store_needs_paths(src, s, p, value) {
-                    return self.live_unported("a view stored at an index")
+                if !self.scan_fallthrough_view_store(src, s, p, value, mut live) {
+                    self.scan_live_assignment(src, p, value, self.espan(value), mut live)
                 }
-                self.scan_live_assignment(src, p, value, self.espan(value), mut live)
             },
             .CompoundAssign(p, _, value, span) => self.scan_live_assignment(src, p, value, span, mut live),
             .LetRef(id, p) => {
@@ -245,14 +237,9 @@ impl Globals {
     fn scan_live_jump(mut self, src: Sources, jump: Jump, operand: Id[Expr]?, mut live: List[LiveUse]) {
         // A borrowed payload stays live while the crossed defers run.
         if operand is Some(v) && self.bw_scoped(src, self.ety(v)) && self.crosses_registered_defer(jump) {
-            var parts = self.jump_result(src, operand)
-            if self.bw.reported {
-                return
-            }
-            if parts is Some(_) {
-                var ps = parts.take_out().unwrap()
-                const none = List[Scope].new()
-                return self.scan_cleanup_path(src, none[..], jump, take ps, mut live)
+            const none = List[Scope].new()
+            if self.jump_result(src, operand, none[..]) is Some(result) {
+                return self.scan_cleanup_path(src, CleanupPath { scopes: List.new(), result, jump }, mut live)
             }
         }
         const no_uses = List[LiveUse].new()

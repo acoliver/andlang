@@ -305,50 +305,7 @@ impl Globals {
         List.new()
     }
 
-    /// Whether stage0 could plan a call's arguments or an aggregate's
-    /// members separately: a call whose every argument is one it can
-    /// split (`split_call_arguments`), or any aggregate.
-    pub fn split_possible(self, src: Sources, e: Id[Expr]) -> bool {
-        ref x = self.body.exprs.get(e)
-        match x.kind {
-            .Call(_, args) | .GenericCall(_, _, args) => self.splittable_args(src, args[..]),
-            .CallValue(c, args) => self.splittable_callee(c) && self.splittable_args(src, args[..]),
-            _ => true,
-        }
-    }
-
-    fn splittable_callee(self, c: Id[Expr]) -> bool {
-        ref x = self.body.exprs.get(c)
-        match x.kind {
-            .Local(id) => !self.bw.alias[id as usize] && (self.bw_local_kind(id) is .Const || self.bw_local_kind(id) is .Param(.Borrow) || self.bw_local_kind(id) is .Param(.Take)),
-            .FnRef(_) => true,
-            _ => false,
-        }
-    }
-
-    fn splittable_args(self, src: Sources, args: [CallArg]) -> bool {
-        for a in args {
-            const ok = match a {
-                .Borrow(v) | .Take(v) if self.inline_call_value(src, v) => true,
-                .Borrow(v) if self.ety(v) is .Array(_) && self.normal(v) && self.direct_argument_borrow(src, a) is Some(_) => true,
-                .Mut(p, _) => self.owned_mut_place(src, p) || self.projected_mut_address(src, p),
-                _ => false,
-            }
-            if !ok {
-                return false
-            }
-        }
-        true
-    }
-
-    fn owned_mut_place(self, src: Sources, p: Place) -> bool {
-        match self.storage_root(src, p, false) {
-            Some(id) => !self.bw.alias[id as usize],
-            None => false,
-        }
-    }
-
-    fn inline_call_value(self, src: Sources, v: Id[Expr]) -> bool {
+    pub fn inline_call_value(self, src: Sources, v: Id[Expr]) -> bool {
         ref x = self.body.exprs.get(v)
         if scalar(x.ty) {
             return true
@@ -359,27 +316,6 @@ impl Globals {
         const built = x.kind is .Tuple(_) || x.kind is .Struct(_, _) || x.kind is .Variant(_, _, _)
         const branching = x.kind is .If(_, _, _) || x.kind is .Match(_, _, _) || x.kind is .Block(_)
         built || ((x.ty is .Str || x.ty is .Slice(_)) && branching)
-    }
-
-    fn projected_mut_address(self, src: Sources, p: Place) -> bool {
-        if self.definite_alias(src, p) is Some(_) {
-            return true
-        }
-        if self.inline_alias_root(src, p) is Some(id) && self.bw.alias_box_owner[id as usize] is Some(_) {
-            return true
-        }
-        if self.box_address_owner(src, p) is Some(_) {
-            return true
-        }
-        if p.path.is_empty() || !(p.path[0] is .Deref) {
-            return false
-        }
-        for k in 1..p.path.len() {
-            if p.path[k] is .Deref {
-                return false
-            }
-        }
-        self.stable_ref_projection(src, p) is Some(_)
     }
 }
 

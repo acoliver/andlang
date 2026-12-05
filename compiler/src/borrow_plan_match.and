@@ -1,0 +1,333 @@
+// Planning `match` and `if` results and assignments that retain a
+// borrow through branches (stage0/src/borrow/live/blocks/results.rs
+// `retained_match_assignment` through `retained_forwarded_assignment`,
+// `match_jump_result` through `conditional_jump_result`, and the free
+// functions `retained_arm_capture`, `supports_store_branches`,
+// `retained_store_arm`).
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Proj, Root, Expr, Block, LocalKind, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_plan.{Scope, Part, JumpResult, CleanupArm, ForwardedResult, BorrowedSequence, SequencePrefix, MixedArm, ConditionalExit, AssignmentExit, AssignmentValue, CapturePrefix, AssignmentMatchArm, AssignmentMatchTransfer, AssignmentStoreBranch, MatchJumpArm, MatchArmTransfer, GuardPlan, JumpArm, copy_scopes}
+import self.borrow_plan_exits.{localize_forwarded, drop_front}
+import self.borrow_shape.{scalar}
+
+impl Globals {
+    /// The arms of a `match` result, each planned (stage0's
+    /// `match_jump_result`).
+    pub fn match_jump_result(mut self, src: Sources, scrutinee: Id[Expr], m: Id[Expr], scopes: [Scope]) -> JumpResult? {
+        if !self.normal(scrutinee) {
+            return None
+        }
+        const guard_supported = self.supports_match_guard(src, scrutinee)
+        const n = (self.match_parts(m)?).1
+        var arms = List[MatchJumpArm].new()
+        for k in 0..n {
+            const (_, guard, body) = self.arm_of(m, k)
+            var guard_plan = GuardPlan.Plain
+            if guard is Some(g) {
+                if !guard_supported {
+                    return None
+                }
+                if self.match_terminal_jump(src, g, scopes) is Some(j) {
+                    arms.push(MatchJumpArm { arm: (m, k), transfer: MatchArmTransfer.GuardExit(j) })
+                    continue
+                }
+                guard_plan = self.plan_match_guard(src, g, scopes)?
+            }
+            const result = self.match_arm_result(src, body, scopes)?
+            arms.push(MatchJumpArm { arm: (m, k), transfer: MatchArmTransfer.Body(result, guard_plan) })
+        }
+        Some(JumpResult.Match(scrutinee, List.new(), arms))
+    }
+
+    /// Whether later patterns can be tested again after a guard without
+    /// tracking a borrow of the scrutinee.
+    pub fn supports_match_guard(self, src: Sources, scrutinee: Id[Expr]) -> bool {
+        const t = self.ety(scrutinee)
+        if scalar(t) {
+            return true
+        }
+        if !self.ir_is_copy(src, t) || self.bw_scoped(src, t) {
+            return false
+        }
+        const p = match self.place_of(scrutinee) {
+            Some(p) => p,
+            None => return true,
+        }
+        if p.root is .Local(id) {
+            const k = self.bw_local_kind(id)
+            if !(k is .Const || k is .Param(.Take)) || self.body.locals[id as usize].pattern || self.bw.alias[id as usize] {
+                return false
+            }
+        }
+        const rt = self.root_ty(p.root)
+        self.ir_is_copy(src, rt) && !self.bw_scoped(src, rt) && self.inline_match_path(rt, p.path[..])
+    }
+
+    fn inline_match_path(self, t0: Ty, path: [Proj]) -> bool {
+        var t = t0
+        for pr in path {
+            const ok = match pr {
+                .Field(_) => true,
+                .Index(_, _) => t is .Array(_),
+                .Deref => false,
+            }
+            if !ok {
+                return false
+            }
+            t = self.proj_ty(t, pr)
+        }
+        true
+    }
+
+    fn plan_match_guard(mut self, src: Sources, guard: Id[Expr], scopes: [Scope]) -> GuardPlan? {
+        if self.normal(guard) {
+            return Some(GuardPlan.Plain)
+        }
+        if self.if_parts(guard) is Some(i) {
+            if !self.normal(i.0) {
+                return None
+            }
+            const ta = self.mixed_branch(src, Some(i.1), scopes)
+            const ea = self.mixed_branch(src, i.2, scopes)
+            if ta is Some(_) && ea is Some(_) {
+                const arm = MixedArm { prefixes: List.new(), suffix: self.empty_scope(i.1), tail: None, cond: i.0, then_arm: ta.unwrap(), else_arm: ea.unwrap() }
+                return Some(GuardPlan.Conditional(Box.new(arm)))
+            }
+            return Some(GuardPlan.Structured(Box.new(self.structured_statement_result(src, guard, scopes)?)))
+        }
+        if self.match_parts(guard) is Some(_) {
+            return Some(GuardPlan.Structured(Box.new(self.structured_statement_result(src, guard, scopes)?)))
+        }
+        const b = self.nested_block(guard)?
+        // Even without active defers, a jump from the guard can skip later
+        // registrations in the enclosing block. Guard completion unwinds
+        // only its own scopes.
+        const plan = self.forwarded_result_plan(src, b, scopes, false)?
+        Some(GuardPlan.Block(localize_forwarded(plan, scopes.len())?))
+    }
+
+    pub fn match_terminal_jump(mut self, src: Sources, e: Id[Expr], scopes: [Scope]) -> JumpArm? {
+        match self.nested_block(e) {
+            Some(b) => self.jump_arm(src, b, scopes),
+            None => self.terminal_jump(src, e, scopes, scopes.len()),
+        }
+    }
+
+    fn match_arm_result(mut self, src: Sources, body: Id[Expr], scopes: [Scope]) -> JumpResult? {
+        if self.match_terminal_jump(src, body, scopes) is Some(j) {
+            return Some(JumpResult.Exit(Box.new(j)))
+        }
+        if self.nested_block(body) is Some(b) && !self.scoped_expr(src, body) && !self.normal(body) {
+            return match self.forwarded_result_plan(src, b, scopes, false) {
+                Some(f) => Some(JumpResult.Forwarded(f)),
+                None => None,
+            }
+        }
+        self.forwardable_result(src, body, scopes)
+    }
+
+    pub fn conditional_jump_result(mut self, src: Sources, value: Id[Expr], scopes: [Scope]) -> JumpResult? {
+        const (cond, then_b, else_b) = self.if_parts(value)?
+        if !self.normal(cond) {
+            return None
+        }
+        const exit = ConditionalExit { prefix: self.empty_scope(then_b), test: value, suffix: self.empty_scope(then_b), tail: None, returns_arm: true }
+        const ta = self.cleanup_arm(src, exit, Some(then_b), scopes)?
+        const ea = self.cleanup_arm(src, exit, else_b, scopes)?
+        Some(JumpResult.Conditional(exit, cond, List.new(), Box.new(ta), Box.new(ea)))
+    }
+
+    pub fn retained_match_assignment(mut self, src: Sources, scrutinee: Id[Expr], m: Id[Expr], place: Place, span: Span, scopes: [Scope]) -> List[AssignmentMatchArm]? {
+        var plan = self.match_jump_result(src, scrutinee, m, scopes)?
+        match take plan {
+            .Match(_, _, arms) => self.retained_match_arms(src, scrutinee, arms, place, span, scopes),
+            _ => None,
+        }
+    }
+
+    fn retained_match_arms(mut self, src: Sources, scrutinee: Id[Expr], take arms: List[MatchJumpArm], place: Place, span: Span, scopes: [Scope]) -> List[AssignmentMatchArm]? {
+        // A retained match must be able to revisit later patterns without
+        // tracking a borrow of its scrutinee across arm evaluation.
+        if !self.supports_match_guard(src, scrutinee) {
+            return None
+        }
+        var out = List[AssignmentMatchArm].new()
+        var arms_v = arms
+        for a0 in take arms_v {
+            var a = a0
+            match take a.transfer {
+                .GuardExit(j) => out.push(AssignmentMatchArm { arm: a.arm, guard_plan: None, transfer: AssignmentMatchTransfer.Exit(Box.new(j)) }),
+                .Body(result, guard) => {
+                    const t = self.retained_assignment_transfer(src, result, place, span, scopes)?
+                    out.push(AssignmentMatchArm { arm: a.arm, guard_plan: Some(guard), transfer: t })
+                },
+            }
+        }
+        Some(out)
+    }
+
+    fn retained_store(mut self, src: Sources, take parts: List[Part], take prefix: CapturePrefix, place: Place, span: Span, scopes: [Scope]) -> AssignmentExit? {
+        const indices = self.plan_index_inputs(src, place, scopes)?
+        var reaches = true
+        for ix in indices {
+            reaches = reaches && self.input_completes(ix.index)
+        }
+        Some(AssignmentExit { place: copy_place(place), span, value: AssignmentValue.Retained(parts, prefix), indices, reaches_store: reaches })
+    }
+
+    fn branch_store(place: Place, span: Span, take value: AssignmentValue) -> AssignmentMatchTransfer {
+        AssignmentMatchTransfer.Store(AssignmentExit { place: copy_place(place), span, value, indices: List.new(), reaches_store: false })
+    }
+
+    pub fn retained_assignment_transfer(mut self, src: Sources, take result_in: JumpResult, place: Place, span: Span, scopes: [Scope]) -> AssignmentMatchTransfer? {
+        var result = result_in
+        match take result {
+            .Exit(j) => Some(AssignmentMatchTransfer.Exit(j)),
+            .Match(s, leading, arms) => {
+                const ams = self.retained_match_arms(src, s, arms, place, span, scopes)?
+                Some(Globals.branch_store(place, span, AssignmentValue.Match(s, leading, ams)))
+            },
+            .Forwarded(p) if p.result.get() is .Match(_, _, _) || p.result.get() is .Conditional(_, _, _, _, _) => {
+                self.retained_forwarded_assignment(src, p, place, span, scopes, List.new())
+            },
+            .Conditional(_, cond, leading, a, b) if supports_store_branches(a.get(), b.get()) => {
+                const none = List[Scope].new()
+                const ta = self.retained_store_branch(src, Box.into_inner(a), place, span, scopes, none[..])?
+                const tb = self.retained_store_branch(src, Box.into_inner(b), place, span, scopes, none[..])?
+                const br = AssignmentStoreBranch { cond, leading, prefixes: List.new(), then_arm: ta, else_arm: tb }
+                Some(Globals.branch_store(place, span, AssignmentValue.Branch(Box.new(br))))
+            },
+            .BorrowedSequence(p) if sequence_supports_store(p.get()) => {
+                self.retained_sequence_transfer(src, Box.into_inner(p), place, span, scopes)
+            },
+            other => {
+                const (parts, prefix) = retained_arm_capture(other)?
+                Some(AssignmentMatchTransfer.Store(self.retained_store(src, parts, prefix, place, span, scopes)?))
+            },
+        }
+    }
+
+    fn retained_sequence_transfer(mut self, src: Sources, take seq: BorrowedSequence, place: Place, span: Span, scopes: [Scope]) -> AssignmentMatchTransfer? {
+        var s = seq
+        var local = drop_front(s.scopes[..], s.scopes.len() - s.wrappers.len())
+        local.push(s.prefix)
+        var wrappers = std.mem.replace(mut s.wrappers, List.new())
+        wrappers.push(SequencePrefix { stmts: s.prefix, exits: std.mem.replace(mut s.exits, List.new()) })
+        const ta = self.retained_store_branch(src, std.mem.replace(mut s.terminal.then_arm, CleanupArm.Fallthrough(None, List.new())), place, span, scopes, local[..])?
+        const tb = self.retained_store_branch(src, std.mem.replace(mut s.terminal.else_arm, CleanupArm.Fallthrough(None, List.new())), place, span, scopes, local[..])?
+        const br = AssignmentStoreBranch { cond: s.terminal.cond, leading: List.new(), prefixes: wrappers, then_arm: ta, else_arm: tb }
+        Some(Globals.branch_store(place, span, AssignmentValue.Branch(Box.new(br))))
+    }
+
+    fn retained_store_branch(mut self, src: Sources, take arm_in: CleanupArm, place: Place, span: Span, scopes: [Scope], local: [Scope]) -> AssignmentMatchTransfer? {
+        var arm = arm_in
+        const plan = match take arm {
+            .Jump(j) => return Some(AssignmentMatchTransfer.Exit(Box.new(j))),
+            .ConditionalResult(prefix, result) => {
+                var ss = List[Scope].new()
+                ss.push(prefix)
+                var ps = List[SequencePrefix].new()
+                ps.push(SequencePrefix { stmts: prefix, exits: List.new() })
+                ForwardedResult { scopes: ss, prefixes: ps, result: Box.new(result), tail: None }
+            },
+            .BorrowedSequence(p) => ForwardedResult { scopes: List.new(), prefixes: List.new(), result: Box.new(JumpResult.BorrowedSequence(p)), tail: None },
+            .ForwardedResult(p) if p.result.get() is .Match(_, _, _) || p.result.get() is .Conditional(_, _, _, _, _) => p,
+            other => {
+                const (parts, prefix) = self.retained_store_arm(other, copy_scopes(local))?
+                return Some(AssignmentMatchTransfer.Store(self.retained_store(src, parts, prefix, place, span, scopes)?))
+            },
+        }
+        self.retained_forwarded_assignment(src, plan, place, span, scopes, copy_scopes(local))
+    }
+
+    fn retained_forwarded_assignment(mut self, src: Sources, take plan: ForwardedResult, place: Place, span: Span, scopes: [Scope], take local: List[Scope]) -> AssignmentMatchTransfer? {
+        var p = plan
+        const r = std.mem.replace(mut p.result, Box.new(JumpResult.Parts(List.new())))
+        const inner = match self.retained_assignment_transfer(src, Box.into_inner(r), place, span, scopes)? {
+            .Store(a) => a,
+            .Exit(_) => return None,
+        }
+        var l = local
+        for s in drop_front(p.scopes[..], p.scopes.len() - p.prefixes.len()) {
+            l.push(s)
+        }
+        const v = AssignmentValue.Forwarded(l, std.mem.replace(mut p.prefixes, List.new()), Box.new(inner))
+        Some(Globals.branch_store(place, span, v))
+    }
+}
+
+/// The parts of an arm's result and the prefix that captures them
+/// (stage0's `retained_arm_capture`).
+fn retained_arm_capture(take result_in: JumpResult) -> (List[Part], CapturePrefix)? {
+    var result = result_in
+    match take result {
+        .Parts(ps) => Some((ps, CapturePrefix.None)),
+        .Forwarded(plan) => {
+            var p = plan
+            const r = std.mem.replace(mut p.result, Box.new(JumpResult.Parts(List.new())))
+            match Box.into_inner(r) {
+                .Parts(ps) => {
+                    // Only the arm-local scopes unwind before the target.
+                    const scopes = drop_front(p.scopes[..], p.scopes.len() - p.prefixes.len())
+                    Some((ps, CapturePrefix.Forwarded(scopes, std.mem.replace(mut p.prefixes, List.new()), p.tail)))
+                },
+                _ => None,
+            }
+        },
+        _ => None,
+    }
+}
+
+fn supports_store_branch(a: CleanupArm) -> bool {
+    match a {
+        .Jump(_) | .ArmResult(_, _) | .ConditionalResult(_, _) | .BorrowedSequence(_) | .MixedResult(_, _) => true,
+        .ForwardedResult(p) => p.result.get() is .Parts(_) || p.result.get() is .Match(_, _, _) || p.result.get() is .Conditional(_, _, _, _, _),
+        _ => false,
+    }
+}
+
+fn sequence_supports_store(s: BorrowedSequence) -> bool {
+    supports_store_branches(s.terminal.then_arm, s.terminal.else_arm)
+}
+
+fn supports_store_branches(a: CleanupArm, b: CleanupArm) -> bool {
+    supports_store_branch(a) && supports_store_branch(b)
+}
+
+impl Globals {
+    /// The parts and capture prefix of an arm that stores a retained
+    /// result (stage0's `retained_store_arm`).
+    fn retained_store_arm(self, take arm_in: CleanupArm, take scopes0: List[Scope]) -> (List[Part], CapturePrefix)? {
+        var arm = arm_in
+        var scopes = scopes0
+        match take arm {
+            .ArmResult(b, parts) => {
+                const whole = self.whole(b)
+                scopes.push(whole)
+                var prefixes = List[SequencePrefix].new()
+                prefixes.push(SequencePrefix { stmts: whole, exits: List.new() })
+                Some((parts, CapturePrefix.Forwarded(scopes, prefixes, self.block_tail(b))))
+            },
+            .ForwardedResult(plan) => {
+                var p = plan
+                const r = std.mem.replace(mut p.result, Box.new(JumpResult.Parts(List.new())))
+                match Box.into_inner(r) {
+                    .Parts(parts) => {
+                        // The caller supplies enclosing RHS cleanup; add
+                        // only this arm's scopes.
+                        for s in drop_front(p.scopes[..], p.scopes.len() - p.prefixes.len()) {
+                            scopes.push(s)
+                        }
+                        Some((parts, CapturePrefix.Forwarded(scopes, std.mem.replace(mut p.prefixes, List.new()), p.tail)))
+                    },
+                    _ => None,
+                }
+            },
+            .MixedResult(plan, parts) => Some((parts, CapturePrefix.Mixed(plan, scopes))),
+            _ => None,
+        }
+    }
+}

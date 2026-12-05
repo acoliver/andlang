@@ -1,61 +1,25 @@
-// `defer` cleanup in the live-borrow scan (stage0/src/borrow/live/
-// blocks.rs `scan_cleanup_path` through `cleanup_result`, and
-// blocks/cleanup.rs): deferred blocks run when their scope ends, after
-// the value it produces, so a borrow in that value stays live while they
-// run. Scanning backwards, the uses of the result come first, then the
-// deferred blocks in registration order (outer scopes first), then the
-// result's own parts. A jump crosses the deferred blocks registered
-// since its destination.
-//
-// Ported: blocks whose statements fall through, with or without a
-// `return`, `break` or `continue` at the end whose operand is a plain
-// value. Results that branch or exit are planned by stage0 (the paths in
-// borrow_guard.and) and are not ported yet.
+// Results carried out of scopes with `defer` cleanup (stage0/src/borrow/
+// live/blocks.rs `cleanup_path` through `cleanup_result`, and
+// blocks/results.rs `collect_result_parts` through `jump_result`):
+// deferred blocks run when their scope ends, after the value it
+// produces, so a borrow in that value stays live while they run.
 
 import self.types.{Ty}
 import self.ir.{Place, Proj, Root, Expr, ExprKind, Block, Stmt, LocalKind, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add, live_remove}
-
-/// The statements of a block up to `end` (stage0's `&[Stmt]` of a scope).
-pub copy struct Scope {
-    pub block: Id[Block]
-    pub end: usize
-}
-
-/// Where a jump goes (stage0's `CleanupJump`).
-pub copy enum Jump {
-    Return,
-    /// The loop, and whether it continues it.
-    Loop(u32, bool),
-}
-
-/// A part of a result carried out of a scope (stage0's `ResultPart`,
-/// without the parts that exit, which only stage0's planners make).
-pub enum Part {
-    Plain(Id[Expr]),
-    Stable(u32, Id[Expr]),
-    /// The owner, its place, and the view.
-    ReferencedView(u32, Place, Id[Expr]),
-    /// The owner, the place borrowed, the value, and the slice it comes from.
-    Captured(u32, Place, Id[Expr], Id[Expr]?),
-    /// A block's statements, which run before its tail.
-    Prefix(Id[Block], Id[Expr]),
-    /// A block's deferred blocks, which run after its tail.
-    Cleanup(Id[Block]),
-}
+import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupPath, SequencePrefix, with_scope, copy_scopes}
 
 impl Globals {
     /// The whole of block `b` as a scope.
     pub fn whole(self, b: Id[Block]) -> Scope {
-        Scope { block: b, end: self.body.blocks.get(b).stmts.len() }
+        Scope { block: b, start: 0, end: self.body.blocks.get(b).stmts.len() }
     }
 
     /// The blocks deferred in a scope, in registration order.
     pub fn scope_defers(self, s: Scope) -> List[Id[Block]] {
         var out = List[Id[Block]].new()
         ref blk = self.body.blocks.get(s.block)
-        for k in 0..s.end {
+        for k in s.start..s.end {
             if blk.stmts[k] is .Defer(d) {
                 out.push(d)
             }
@@ -63,9 +27,15 @@ impl Globals {
         out
     }
 
+    pub fn has_defers(self, s: Scope) -> bool {
+        !self.scope_defers(s).is_empty()
+    }
+
+    /// Whether every statement of a scope finishes normally (stage0's
+    /// `falls_through(stmts, None)`).
     pub fn scope_falls_through(self, s: Scope) -> bool {
         ref blk = self.body.blocks.get(s.block)
-        for k in 0..s.end {
+        for k in s.start..s.end {
             if !self.stmt_falls_through(blk.stmts[k]) {
                 return false
             }
@@ -73,20 +43,25 @@ impl Globals {
         true
     }
 
+    /// `scope_falls_through`, and the tail finishes normally.
+    pub fn falls_through_with(self, s: Scope, tail: Id[Expr]?) -> bool {
+        self.scope_falls_through(s) && (tail is None || self.normal(tail.unwrap()))
+    }
+
     /// A block's statements before its last expression, and that
     /// expression: the tail, or a final expression statement
     /// (stage0's `block_end`).
     pub fn block_end(self, b: Id[Block]) -> (Scope, Id[Expr])? {
         ref blk = self.body.blocks.get(b)
-        if blk.tail is Some(t) {
-            return Some((Scope { block: b, end: blk.stmts.len() }, t))
-        }
         const n = blk.stmts.len()
+        if blk.tail is Some(t) {
+            return Some((Scope { block: b, start: 0, end: n }, t))
+        }
         if n == 0 {
             return None
         }
         match blk.stmts[n - 1] {
-            .Expr(e) => Some((Scope { block: b, end: n - 1 }, e)),
+            .Expr(e) => Some((Scope { block: b, start: 0, end: n - 1 }, e)),
             _ => None,
         }
     }
@@ -102,225 +77,123 @@ impl Globals {
         }
     }
 
-    /// A chain of blocks ending, through their last expressions, in a
-    /// jump that crosses deferred blocks: its scopes, jump, operand and
-    /// result (stage0's `cleanup_path`). None if there is none here.
-    pub fn cleanup_path(mut self, src: Sources, body: Id[Block], mut scopes: List[Scope]) -> (Jump, List[Part])? {
-        var b = body
-        const e = loop {
-            const (prefix, end) = self.block_end(b)?
-            scopes.push(prefix)
-            match self.nested_block(end) {
-                Some(nb) => { b = nb },
-                None => break end,
-            }
-        }
-        const (jump, operand) = self.cleanup_jump(e)?
-        var any_defer = false
-        for s in scopes {
-            any_defer = any_defer || !self.scope_defers(s).is_empty()
-        }
-        const borrowed = operand is Some(v) && self.bw_scoped(src, self.ety(v))
-        if !any_defer && !(borrowed && self.crosses_registered_defer(jump)) {
-            return None
-        }
-        for s in scopes {
-            if !self.scope_falls_through(s) {
-                return None
-            }
-        }
-        const parts = self.jump_result(src, operand)?
-        Some((jump, parts))
-    }
-
     pub fn nested_block(self, e: Id[Expr]) -> Id[Block]? {
         ref x = self.body.exprs.get(e)
         if x.kind is .Block(b) { Some(b) } else { None }
     }
 
-    /// The parts of a jump's operand (stage0's `jump_result`), where they
-    /// fall through; an operand stage0 plans is reported as not ported.
-    pub fn jump_result(mut self, src: Sources, operand: Id[Expr]?) -> List[Part]? {
-        const v = match operand {
-            Some(v) => v,
-            None => return Some(List.new()),
+    /// A chain of trailing blocks ending in a jump, when only that chain
+    /// can share the cleanup transfer: earlier jumps might skip some
+    /// `defer` registrations (stage0's `cleanup_path`).
+    pub fn cleanup_path(mut self, src: Sources, body: Id[Block], enclosing: Scope?) -> CleanupPath? {
+        var scopes = List[Scope].new()
+        if enclosing is Some(e) {
+            scopes.push(e)
         }
-        const scoped = self.bw_scoped(src, self.ety(v))
-        ref x = self.body.exprs.get(v)
-        const branching = x.kind is .Block(_) || x.kind is .If(_, _, _) || x.kind is .Match(_, _, _)
-        if (branching && (scoped || !self.normal(v))) || ((self.is_constructor(v) || self.is_call(v)) && !self.normal(v)) {
-            self.live_unported("a borrowed or exiting result crossing `defer`")
-            return None
-        }
-        if !self.normal(v) {
-            return None
-        }
-        var parts = List[Part].new()
-        if !self.collect_result_parts(src, v, mut parts) {
-            // stage0 then splits an aggregate's members.
-            if self.is_constructor(v) {
-                self.live_unported("the members of a result crossing `defer`")
+        const inherited = scopes.len()
+        var b = body
+        while true {
+            const (prefix, end) = self.block_end(b)?
+            scopes.push(prefix)
+            match self.nested_block(end) {
+                Some(nb) => { b = nb },
+                None => return self.finish_cleanup_path(src, take scopes, inherited, end),
             }
+        }
+        None
+    }
+
+    pub fn finish_cleanup_path(mut self, src: Sources, take scopes: List[Scope], enclosing: usize, end: Id[Expr]) -> CleanupPath? {
+        const (jump, operand) = self.cleanup_jump(end)?
+        const borrowed = operand is Some(v) && self.bw_scoped(src, self.ety(v))
+        var any_defer = false
+        for s in scopes {
+            any_defer = any_defer || self.has_defers(s)
+        }
+        if enclosing == 0 && !any_defer && !(borrowed && self.crosses_registered_defer(jump)) {
+            return None
+        }
+        for k in enclosing..scopes.len() {
+            if !self.scope_falls_through(scopes[k]) {
+                return None
+            }
+        }
+        const result = self.jump_result(src, operand, scopes[..])?
+        Some(CleanupPath { scopes, result, jump })
+    }
+
+    /// The parts of a block's result (stage0's `cleanup_result`).
+    pub fn cleanup_result(mut self, src: Sources, value: Id[Expr]?) -> List[Part]? {
+        var parts = List[Part].new()
+        const none = List[Scope].new()
+        if value is Some(v) && !self.collect_result_parts(src, v, mut parts, false, none[..]) {
             return None
         }
         Some(parts)
     }
 
-    /// The parts of a value that falls through (stage0's
-    /// `collect_result_parts` with no active scopes).
-    pub fn collect_result_parts(self, src: Sources, v: Id[Expr], mut parts: List[Part]) -> bool {
-        const t = self.ety(v)
-        ref x = self.body.exprs.get(v)
-        if !self.bw_scoped(src, t) || x.kind is .Str(_) || x.kind is .FnRef(_) || self.is_inline_static_projection(v) {
-            parts.push(Part.Plain(v))
-            return true
+    /// The plan of a jump's operand (stage0's `jump_result`).
+    pub fn jump_result(mut self, src: Sources, operand: Id[Expr]?, scopes: [Scope]) -> JumpResult? {
+        const v = match operand {
+            Some(v) => v,
+            None => return Some(JumpResult.Parts(List.new())),
         }
-        if self.referenced_view_backing(src, v) is Some(r) {
-            parts.push(Part.ReferencedView(r.0, copy_place(r.1), v))
-            return true
-        }
-        if !(t is .Fn(_)) && self.retained_result_local(src, v) is Some(id) {
-            parts.push(Part.Stable(id, v))
-            return true
-        }
-        if self.direct_value_borrow(src, v) is Some(d) {
-            parts.push(Part.Captured(d.owner, copy_place(d.place), d.value, d.source))
-            return true
-        }
-        self.collect_member_parts(src, v, mut parts)
-    }
-
-    /// Constructors evaluate their members in written order.
-    fn collect_member_parts(self, src: Sources, v: Id[Expr], mut parts: List[Part]) -> bool {
-        ref x = self.body.exprs.get(v)
-        match x.kind {
-            .Block(b) => self.collect_member_block(src, b, mut parts),
-            .Tuple(xs) | .Array(xs) => {
-                for y in xs {
-                    if !self.collect_result_parts(src, y, mut parts) {
-                        return false
-                    }
-                }
-                true
-            },
-            .Struct(_, fs) | .Variant(_, _, fs) => {
-                for f in fs {
-                    if !self.collect_result_parts(src, f.1, mut parts) {
-                        return false
-                    }
-                }
-                true
-            },
-            .Repeat(y, 0) => {
-                parts.push(Part.Plain(y))
-                true
-            },
-            .Repeat(y, _) => self.collect_result_parts(src, y, mut parts),
-            _ => false,
-        }
-    }
-
-    fn collect_member_block(self, src: Sources, b: Id[Block], mut parts: List[Part]) -> bool {
-        const tail = match self.body.blocks.get(b).tail {
-            Some(t) => t,
-            None => return false,
-        }
-        const prefix = self.whole(b)
-        if !self.scope_falls_through(prefix) {
-            return false
-        }
-        if prefix.end > 0 {
-            parts.push(Part.Prefix(b, tail))
-        }
-        if !self.collect_result_parts(src, tail, mut parts) {
-            return false
-        }
-        if !self.scope_defers(prefix).is_empty() {
-            parts.push(Part.Cleanup(b))
-        }
-        true
-    }
-
-    pub fn is_inline_static_projection(self, v0: Id[Expr]) -> bool {
-        var v = v0
-        while true {
-            ref x = self.body.exprs.get(v)
-            v = match x.kind {
-                .Field(base, f) => {
-                    if self.bw_static_ref(self.ety(base), f) {
-                        return true
-                    }
-                    base
-                },
-                .Index(base, _) if self.ety(base) is .Array(_) || self.ety(base) is .Slice(_) => base,
-                .Slice(base, _, _, _) if self.ety(base) is .Array(_) || self.ety(base) is .Slice(_) || self.ety(base) is .Str => base,
-                .Static(_) | .Str(_) => return true,
-                _ => return false,
+        const scoped = self.bw_scoped(src, self.ety(v))
+        const normal = self.normal(v)
+        if self.nested_block(v) is Some(b) && (scoped || !normal) {
+            if scoped && self.borrowed_sequence(src, b, scopes) is Some(plan) {
+                return Some(JumpResult.BorrowedSequence(Box.new(plan)))
+            }
+            return match self.forwarded_result(src, b, scopes) {
+                Some(f) => Some(JumpResult.Forwarded(f)),
+                None => None,
             }
         }
-        false
-    }
-
-    pub fn retained_result_local(self, src: Sources, v: Id[Expr]) -> u32? {
-        if self.retained_view_local(src, v) is Some(id) {
-            return Some(id)
+        if self.if_parts(v) is Some(_) && (scoped || !normal) {
+            return self.conditional_jump_result(src, v, scopes)
         }
-        const p = self.place_of(v)?
-        const id = match p.root {
-            .Local(id) if !p.path.is_empty() => id,
-            _ => return None,
+        if self.match_parts(v) is Some(m) && (scoped || !normal) {
+            return self.match_jump_result(src, m.0, v, scopes)
         }
-        const lt = self.bw_local_ty(id)
-        if self.bw.alias[id as usize] || !(self.bw_local_kind(id) is .Const) || !self.ir_is_copy(src, lt) {
+        if self.is_constructor(v) {
+            var parts = List[Part].new()
+            if self.collect_result_parts(src, v, mut parts, true, scopes) {
+                return Some(JumpResult.Parts(take parts))
+            }
+            return self.split_aggregate_result(src, v, scopes)
+        }
+        if self.is_call(v) && !normal {
+            // The invocation consumes its argument loans before the
+            // scalar result unwinds.
+            const call = self.split_call_arguments(src, v, scopes)?
+            var parts = List[Part].new()
+            parts.push(Part.Discard(Box.new(call)))
+            return Some(JumpResult.Parts(take parts))
+        }
+        if !normal {
             return None
         }
-        // Aggregate origins are not field-sensitive: each step must follow
-        // the only member that can carry borrows.
-        var t = lt
-        for pr in p.path {
-            const ok = match pr {
-                .Field(f) => self.is_sole_borrowing_field(src, t, f as usize),
-                .Index(i, _) => match t {
-                    .Array(a) => self.is_zero_literal(i) && self.tables.arrays[a as usize].1 == 1,
-                    _ => false,
-                },
-                .Deref => false,
-            }
-            if !ok {
-                return None
-            }
-            t = self.proj_ty(t, pr)
+        match self.cleanup_result(src, operand) {
+            Some(p) => Some(JumpResult.Parts(p)),
+            None => None,
         }
-        Some(id)
     }
 
-    fn is_zero_literal(self, e: Id[Expr]) -> bool {
+    /// The condition and the blocks of an `if`.
+    pub fn if_parts(self, e: Id[Expr]) -> (Id[Expr], Id[Block], Id[Block]?)? {
         ref x = self.body.exprs.get(e)
         match x.kind {
-            .Int(w) => w.is_zero() && !w.neg,
-            _ => false,
+            .If(c, t, el) => Some((c, t, el)),
+            _ => None,
         }
     }
 
-    fn is_sole_borrowing_field(self, src: Sources, t: Ty, field: usize) -> bool {
-        var borrowed = List[usize].new()
-        match t {
-            .Struct(s) => {
-                for (i, f) in self.structs[s as usize].fields.enumerate() {
-                    if !f.static_ref && self.bw_scoped(src, f.ty) {
-                        borrowed.push(i)
-                    }
-                }
-            },
-            .Tuple(tu) => {
-                for (i, ft) in self.tables.tuples[tu as usize].enumerate() {
-                    if self.bw_scoped(src, ft) {
-                        borrowed.push(i)
-                    }
-                }
-            },
-            _ => return false,
+    /// The scrutinee and the number of arms of a `match`.
+    pub fn match_parts(self, e: Id[Expr]) -> (Id[Expr], usize)? {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Match(s, arms, _) => Some((s, arms.len())),
+            _ => None,
         }
-        borrowed.len() == 1 && borrowed[0] == field
     }
 }

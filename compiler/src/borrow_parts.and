@@ -1,0 +1,244 @@
+// The parts of a result carried out of a scope (stage0/src/borrow/live/
+// blocks/results.rs `collect_result_parts` through
+// `is_sole_borrowing_field`): which borrows stay live while cleanup
+// runs, and, with active scopes, the exits of members that may jump.
+
+import self.types.{Ty}
+import self.ir.{Place, Proj, Root, Expr, ExprKind, Block, LocalKind, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_plan.{Scope, Part, JumpResult, SequencePrefix, with_scope}
+
+impl Globals {
+    /// The parts of `v` (stage0's `collect_result_parts`). With `active`,
+    /// `scopes` are the scopes active where it is evaluated, and members
+    /// that may exit are planned. False if it cannot be split.
+    pub fn collect_result_parts(mut self, src: Sources, v: Id[Expr], mut parts: List[Part], active: bool, scopes: [Scope]) -> bool {
+        const t = self.ety(v)
+        const scoped = self.bw_scoped(src, t)
+        const normal = self.normal(v)
+        if active && scoped && !normal {
+            if self.if_parts(v) is Some(i) && i.2 is Some(o) {
+                return self.collect_scoped_member_if(src, i.0, i.1, o, mut parts, scopes)
+            }
+            if self.match_parts(v) is Some(m) {
+                return self.collect_scoped_member_match(src, m.0, v, mut parts, scopes)
+            }
+        }
+        const branching = self.if_parts(v) is Some(_) || self.match_parts(v) is Some(_)
+        if active && branching && !scoped && !normal {
+            // An unscoped member contributes no loan to the aggregate, but
+            // its exit still needs to unwind the enclosing scopes.
+            const plan = match self.exiting_input_result(src, v, scopes) {
+                Some(p) => p,
+                None => return false,
+            }
+            parts.push(Part.Discard(Box.new(plan)))
+            return true
+        }
+        if active && !normal && self.nested_block(v) is None && !self.is_constructor(v) {
+            return false
+        }
+        if self.plain_result(src, v, scoped, active, normal) {
+            parts.push(Part.Plain(v))
+            return true
+        }
+        if self.view_part(src, v, mut parts) {
+            return true
+        }
+        self.collect_member_parts(src, v, mut parts, active, scopes)
+    }
+
+    fn plain_result(self, src: Sources, v: Id[Expr], scoped: bool, active: bool, normal: bool) -> bool {
+        ref x = self.body.exprs.get(v)
+        (!scoped && (!active || normal)) || x.kind is .Str(_) || x.kind is .FnRef(_) || self.is_inline_static_projection(v)
+    }
+
+    /// A view through a reference, a stable local, or a captured borrow.
+    fn view_part(self, src: Sources, v: Id[Expr], mut parts: List[Part]) -> bool {
+        if self.referenced_view_backing(src, v) is Some(r) {
+            parts.push(Part.ReferencedView(r.0, copy_place(r.1), v))
+            return true
+        }
+        if !(self.ety(v) is .Fn(_)) && self.retained_result_local(src, v) is Some(id) {
+            parts.push(Part.Stable(id, v))
+            return true
+        }
+        if self.direct_value_borrow(src, v) is Some(d) {
+            parts.push(Part.Captured(d.owner, copy_place(d.place), d.value, d.source))
+            return true
+        }
+        false
+    }
+
+    /// Constructors evaluate their members in written order.
+    fn collect_member_parts(mut self, src: Sources, v: Id[Expr], mut parts: List[Part], active: bool, scopes: [Scope]) -> bool {
+        if self.nested_block(v) is Some(b) {
+            return self.collect_member_block(src, b, mut parts, active, scopes)
+        }
+        if self.repeat_parts(v) is Some(r) {
+            if r.1 != 0 {
+                return self.collect_result_parts(src, r.0, mut parts, active, scopes)
+            }
+            if active && !self.normal(r.0) {
+                // Keep the operand live through its own cleanup, not through the store.
+                const plan = match self.exiting_input_result(src, r.0, scopes) {
+                    Some(p) => p,
+                    None => return false,
+                }
+                parts.push(Part.Discard(Box.new(plan)))
+            } else {
+                parts.push(Part.Plain(r.0))
+            }
+            return true
+        }
+        if !self.is_constructor(v) {
+            return false
+        }
+        for y in self.member_values(v) {
+            if !self.collect_result_parts(src, y, mut parts, active, scopes) {
+                return false
+            }
+        }
+        true
+    }
+
+    /// The operand and count of a repeat.
+    pub fn repeat_parts(self, e: Id[Expr]) -> (Id[Expr], u64)? {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Repeat(y, n) => Some((y, n)),
+            _ => None,
+        }
+    }
+
+    /// The members of a tuple, array, struct or variant, in order.
+    pub fn member_values(self, e: Id[Expr]) -> List[Id[Expr]] {
+        var out = List[Id[Expr]].new()
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Tuple(xs) | .Array(xs) => {
+                for y in xs {
+                    out.push(y)
+                }
+            },
+            .Struct(_, fs) | .Variant(_, _, fs) => {
+                for f in fs {
+                    out.push(f.1)
+                }
+            },
+            _ => {},
+        }
+        out
+    }
+
+    pub fn collect_member_block(mut self, src: Sources, b: Id[Block], mut parts: List[Part], active: bool, scopes: [Scope]) -> bool {
+        const tail = match self.body.blocks.get(b).tail {
+            Some(t) => t,
+            None => return false,
+        }
+        const prefix = self.whole(b)
+        if !self.scope_falls_through(prefix) {
+            if !active {
+                return false
+            }
+            const exits = match self.statement_exits(src, prefix, scopes) {
+                Some(e) => e,
+                None => return false,
+            }
+            parts.push(Part.ExitingPrefix(SequencePrefix { stmts: prefix, exits }))
+        } else if prefix.end > 0 {
+            parts.push(Part.Prefix(prefix))
+        }
+        const inner = with_scope(scopes, prefix)
+        if !self.collect_result_parts(src, tail, mut parts, active, inner[..]) {
+            return false
+        }
+        if self.has_defers(prefix) {
+            parts.push(Part.Cleanup(prefix))
+        }
+        true
+    }
+
+    pub fn is_inline_static_projection(self, v0: Id[Expr]) -> bool {
+        var v = v0
+        while true {
+            ref x = self.body.exprs.get(v)
+            v = match x.kind {
+                .Field(base, f) => {
+                    if self.bw_static_ref(self.ety(base), f) {
+                        return true
+                    }
+                    base
+                },
+                .Index(base, _) if self.ety(base) is .Array(_) || self.ety(base) is .Slice(_) => base,
+                .Slice(base, _, _, _) if self.ety(base) is .Array(_) || self.ety(base) is .Slice(_) || self.ety(base) is .Str => base,
+                .Static(_) | .Str(_) => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    pub fn retained_result_local(self, src: Sources, v: Id[Expr]) -> u32? {
+        if self.retained_view_local(src, v) is Some(id) {
+            return Some(id)
+        }
+        const p = self.place_of(v)?
+        const id = match p.root {
+            .Local(id) if !p.path.is_empty() => id,
+            _ => return None,
+        }
+        const lt = self.bw_local_ty(id)
+        if self.bw.alias[id as usize] || !(self.bw_local_kind(id) is .Const) || !self.ir_is_copy(src, lt) {
+            return None
+        }
+        // Aggregate origins are not field-sensitive: each step must follow
+        // the only member that can carry borrows.
+        var t = lt
+        for pr in p.path {
+            const ok = match pr {
+                .Field(f) => self.is_sole_borrowing_field(src, t, f as usize),
+                .Index(i, _) => match t {
+                    .Array(a) => self.is_zero_literal(i) && self.tables.arrays[a as usize].1 == 1,
+                    _ => false,
+                },
+                .Deref => false,
+            }
+            if !ok {
+                return None
+            }
+            t = self.proj_ty(t, pr)
+        }
+        Some(id)
+    }
+
+    fn is_zero_literal(self, e: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Int(w) => w.is_zero() && !w.neg,
+            _ => false,
+        }
+    }
+
+    fn is_sole_borrowing_field(self, src: Sources, t: Ty, field: usize) -> bool {
+        var borrowed = List[usize].new()
+        match t {
+            .Struct(s) => {
+                for (i, f) in self.structs[s as usize].fields.enumerate() {
+                    if !f.static_ref && self.bw_scoped(src, f.ty) {
+                        borrowed.push(i)
+                    }
+                }
+            },
+            .Tuple(tu) => {
+                for (i, ft) in self.tables.tuples[tu as usize].enumerate() {
+                    if self.bw_scoped(src, ft) {
+                        borrowed.push(i)
+                    }
+                }
+            },
+            _ => return false,
+        }
+        borrowed.len() == 1 && borrowed[0] == field
+    }
+}

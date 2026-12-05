@@ -1,0 +1,333 @@
+// Lowering plans into an acyclic graph (stage0/src/borrow/live/blocks/
+// results/cfg.rs `Cfg`): every edge points to an earlier node, so one
+// backward pass in node order computes the uses live at each node, joins
+// included. Loop destinations enter as the facts already computed for
+// them. A node that scans opaquely (an expression, a block, statements,
+// a capture) records the scopes whose deferred blocks are registered at
+// that point, in case it finds a jump of its own.
+
+import self.ast.{Span}
+import self.ir.{Place, Expr, Block, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, live_add}
+import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupArm, ForwardedResult, BorrowedSequence, SequencePrefix, MixedPlan, MixedArm, MixedBranch, JumpArm, StatementExit, ExitKind, ConditionalExit, MatchJumpArm, MatchArmTransfer, GuardPlan, IndexedInput, AssignmentExit, AssignmentValue, CapturePrefix, AssignmentMatchArm, AssignmentMatchTransfer, AssignmentStoreBranch, CleanupPath, with_scope, copy_scopes}
+
+pub enum Op {
+    Join,
+    Eval(Id[Expr]),
+    Block(Id[Block]),
+    Cleanup(Id[Block]),
+    /// A match arm's pattern: the locals it binds.
+    Bind(List[u32]),
+    Initialize(u32),
+    Assign(Place, Span, List[LiveUse]),
+    BindReference(u32, Place),
+    Statements(Scope),
+    /// Statements from index `k` of the scope, with the blocks deferred
+    /// before `k` registered.
+    StatementSuffix(Scope, usize),
+    Destination(Jump),
+    JumpCleanup(Jump, List[LiveUse]),
+    ResultUse(List[LiveUse]),
+    Capture(Part, usize),
+    Continuation,
+}
+
+pub struct Node {
+    pub op: Op
+    pub succ: List[usize]
+    pub registered: List[Scope]
+}
+
+pub struct Cfg {
+    pub nodes: List[Node]
+    pub registered: List[Scope]
+    pub next_capture: usize
+}
+
+/// What a mixed plan's fallthrough leads to (stage0's closure argument
+/// of `mixed_result_entry`).
+pub enum MixedTail {
+    /// The result's parts and the destination.
+    Result(List[Part], usize),
+    /// The parts, their first slot, their uses, and the store's target.
+    Capture(List[Part], usize, List[LiveUse], usize),
+}
+
+pub fn new_cfg(next_capture: usize) -> Cfg {
+    Cfg { nodes: List.new(), registered: List.new(), next_capture }
+}
+
+pub fn edges(a: usize) -> List[usize] {
+    var out = List[usize].new()
+    out.push(a)
+    out
+}
+
+pub fn edges2(a: usize, b: usize) -> List[usize] {
+    var out = edges(a)
+    out.push(b)
+    out
+}
+
+pub fn no_edges() -> List[usize] { List.new() }
+
+fn add_uses(mut to: List[LiveUse], from: [LiveUse]) {
+    for u in from {
+        live_add(mut to, u)
+    }
+}
+
+impl Globals {
+    pub fn cfg_node(self, mut cfg: Cfg, take op: Op, take succ: List[usize]) -> usize {
+        const id = cfg.nodes.len()
+        // Explicit jump edges already lower their local cleanup.
+        const opaque = op is .Eval(_) || op is .Block(_) || op is .Statements(_) || op is .StatementSuffix(_, _) || op is .Capture(_, _)
+        const registered = if opaque { copy_scopes(cfg.registered[..]) } else { List.new() }
+        cfg.nodes.push(Node { op, succ, registered })
+        id
+    }
+
+    pub fn cfg_reserve(self, mut cfg: Cfg, parts: [Part]) -> (usize, List[LiveUse]) {
+        const slot = cfg.next_capture
+        cfg.next_capture += parts.len()
+        var uses = List[LiveUse].new()
+        for i in 0..parts.len() {
+            if self.cleanup_use(parts[i], slot + i) is Some(u) {
+                live_add(mut uses, u)
+            }
+        }
+        (slot, uses)
+    }
+
+    pub fn cfg_result(self, src: Sources, mut cfg: Cfg, take parts: List[Part], scopes: [Scope], dest: usize) -> usize {
+        const (slot, uses) = self.cfg_reserve(mut cfg, parts[..])
+        var next = self.cfg_result_destination(mut cfg, dest, uses)
+        // Forward: evaluate the operand, then unwind inner scopes first.
+        next = self.cfg_cleanup(mut cfg, scopes, next)
+        self.cfg_capture_parts(src, mut cfg, parts, slot, next)
+    }
+
+    /// Leading aggregate members also survive crossed cleanup: gathered
+    /// before the destination is scanned, not after its defers.
+    fn cfg_result_destination(self, mut cfg: Cfg, dest0: usize, take uses0: List[LiveUse]) -> usize {
+        var uses = uses0
+        var dest = dest0
+        while cfg.nodes[dest].op is .ResultUse(_) {
+            dest = cfg.nodes[dest].succ[0]
+        }
+        if cfg.nodes[dest].op is .Destination(jump) {
+            var leading = dest0
+            while cfg.nodes[leading].op is .ResultUse(_) {
+                match cfg.nodes[leading].op {
+                    .ResultUse(c) => add_uses(mut uses, c[..]),
+                    _ => {},
+                }
+                leading = cfg.nodes[leading].succ[0]
+            }
+            return self.cfg_node(mut cfg, Op.JumpCleanup(jump, uses), no_edges())
+        }
+        self.cfg_node(mut cfg, Op.ResultUse(uses), edges(dest0))
+    }
+
+    pub fn cfg_capture_parts(self, src: Sources, mut cfg: Cfg, take parts: List[Part], slot: usize, next0: usize) -> usize {
+        var ps = parts
+        var next = next0
+        while !ps.is_empty() {
+            const i = ps.len() - 1
+            var part = ps.pop().unwrap()
+            next = match take part {
+                .Discard(plan) => {
+                    const none = List[Scope].new()
+                    self.cfg_lower_result(src, mut cfg, Box.into_inner(plan), none[..], next)
+                },
+                .ConditionalExit(cond, jump, on_true) => {
+                    const exit = self.cfg_jump(src, mut cfg, Box.into_inner(jump))
+                    const succ = if on_true { edges2(exit, next) } else { edges2(next, exit) }
+                    self.cfg_node(mut cfg, Op.Eval(cond), succ)
+                },
+                .ExitingPrefix(p) => self.cfg_prefix_with_tail(src, mut cfg, p.stmts, p.exits, next),
+                other => self.cfg_node(mut cfg, Op.Capture(other, slot + i), edges(next)),
+            }
+        }
+        next
+    }
+
+    /// Each scope's deferred blocks, outer scopes first, in registration
+    /// order backwards.
+    pub fn cfg_cleanup(self, mut cfg: Cfg, scopes: [Scope], next0: usize) -> usize {
+        var next = next0
+        for s in scopes {
+            for d in self.scope_defers(s) {
+                next = self.cfg_node(mut cfg, Op.Cleanup(d), edges(next))
+            }
+        }
+        next
+    }
+
+    /// Registers a scope's deferred blocks while lowering inside it; the
+    /// caller pops them with `cfg_unregister`.
+    pub fn cfg_register(self, mut cfg: Cfg, s: Scope) -> bool {
+        if !self.has_defers(s) {
+            return false
+        }
+        cfg.registered.push(s)
+        true
+    }
+
+    pub fn cfg_scoped_statement_exit(self, src: Sources, mut cfg: Cfg, stmts: Scope, take exit: StatementExit, next: usize) -> usize {
+        const before = Scope { block: stmts.block, start: stmts.start, end: stmts.start + exit.index }
+        const pushed = self.cfg_register(mut cfg, before)
+        const r = self.cfg_statement_exit(src, mut cfg, exit, next)
+        if pushed {
+            const _ = cfg.registered.pop()
+        }
+        r
+    }
+
+    pub fn cfg_statement_exit(self, src: Sources, mut cfg: Cfg, take exit_in: StatementExit, next: usize) -> usize {
+        var exit = exit_in
+        const none = List[Scope].new()
+        match take exit.kind {
+            .Conditional(cs) => {
+                var c = Box.into_inner(cs)
+                const ta = self.cfg_statement_arm(src, mut cfg, std.mem.replace(mut c.then_arm, CleanupArm.Fallthrough(None, List.new())), next)
+                const ea = self.cfg_statement_arm(src, mut cfg, std.mem.replace(mut c.else_arm, CleanupArm.Fallthrough(None, List.new())), next)
+                self.cfg_node(mut cfg, Op.Eval(c.cond), edges2(ta, ea))
+            },
+            // The planner attached enclosing scopes to the jump arms;
+            // fallthrough cleans up only the statement's local scopes.
+            .Structured(plan) => self.cfg_lower_result(src, mut cfg, Box.into_inner(plan), none[..], next),
+            .Initialize(id, plan) => {
+                const bind = self.cfg_node(mut cfg, Op.Initialize(id), edges(next))
+                self.cfg_lower_result(src, mut cfg, Box.into_inner(plan), none[..], bind)
+            },
+            .Assign(plan) => {
+                const no_uses = List[LiveUse].new()
+                self.cfg_assignment(src, mut cfg, Box.into_inner(plan), next, none[..], no_uses[..])
+            },
+            .Reference(r) => {
+                var rr = Box.into_inner(r)
+                const bind = self.cfg_node(mut cfg, Op.BindReference(rr.id, copy_place(rr.place)), edges(next))
+                self.cfg_index_inputs(src, mut cfg, std.mem.replace(mut rr.indices, List.new()), bind)
+            },
+        }
+    }
+
+    pub fn cfg_index_inputs(self, src: Sources, mut cfg: Cfg, take indices: List[IndexedInput], next0: usize) -> usize {
+        var ixs = indices
+        var next = next0
+        const none = List[Scope].new()
+        while !ixs.is_empty() {
+            var ix = ixs.pop().unwrap()
+            next = match ix.result.take_out() {
+                Some(r) => self.cfg_lower_result(src, mut cfg, r, none[..], next),
+                None => self.cfg_node(mut cfg, Op.Eval(ix.index), edges(next)),
+            }
+        }
+        next
+    }
+
+    /// A scope's statements with exits: each exit, then the statements
+    /// after it with the blocks deferred before them registered.
+    pub fn cfg_prefix_with_tail(self, src: Sources, mut cfg: Cfg, stmts: Scope, take exits: List[StatementExit], next0: usize) -> usize {
+        var es = exits
+        var next = next0
+        var end = stmts.end
+        while !es.is_empty() {
+            const exit = es.pop().unwrap()
+            const upto = Scope { block: stmts.block, start: stmts.start, end }
+            next = self.cfg_node(mut cfg, Op.StatementSuffix(upto, stmts.start + exit.index + 1), edges(next))
+            end = stmts.start + exit.index
+            next = self.cfg_scoped_statement_exit(src, mut cfg, stmts, exit, next)
+        }
+        self.cfg_node(mut cfg, Op.Statements(Scope { block: stmts.block, start: stmts.start, end }), edges(next))
+    }
+
+    fn cfg_statement_arm(self, src: Sources, mut cfg: Cfg, take arm_in: CleanupArm, next: usize) -> usize {
+        var arm = arm_in
+        match take arm {
+            .Jump(j) => self.cfg_jump(src, mut cfg, j),
+            .Mixed(plan, _) => self.cfg_mixed(src, mut cfg, Box.into_inner(plan), next),
+            .Fallthrough(Some(b), _) => self.cfg_node(mut cfg, Op.Block(b), edges(next)),
+            _ => next,
+        }
+    }
+
+    pub fn cfg_forwarded(self, src: Sources, mut cfg: Cfg, take plan: ForwardedResult, dest: usize) -> usize {
+        var p = plan
+        const base = cfg.registered.len()
+        self.cfg_register_prefixes(mut cfg, p.prefixes[..])
+        const r = std.mem.replace(mut p.result, Box.new(JumpResult.Parts(List.new())))
+        const next = self.cfg_lower_result(src, mut cfg, Box.into_inner(r), p.scopes[..], dest)
+        cfg.registered.truncate(base)
+        self.cfg_forwarded_prefixes(src, mut cfg, std.mem.replace(mut p.prefixes, List.new()), next)
+    }
+
+    /// A flattened tail prefix runs after all preceding prefixes, but its
+    /// own statements still see registrations one at a time.
+    pub fn cfg_forwarded_prefixes(self, src: Sources, mut cfg: Cfg, take prefixes: List[SequencePrefix], next0: usize) -> usize {
+        self.cfg_register_prefixes(mut cfg, prefixes[..])
+        var ps = prefixes
+        var next = next0
+        while !ps.is_empty() {
+            const p = ps.pop().unwrap()
+            if self.has_defers(p.stmts) {
+                const _ = cfg.registered.pop()
+            }
+            next = self.cfg_prefix_with_tail(src, mut cfg, p.stmts, p.exits, next)
+        }
+        next
+    }
+
+    pub fn cfg_register_prefixes(self, mut cfg: Cfg, prefixes: [SequencePrefix]) {
+        for p in prefixes {
+            if self.has_defers(p.stmts) {
+                cfg.registered.push(p.stmts)
+            }
+        }
+    }
+
+    pub fn cfg_jump(self, src: Sources, mut cfg: Cfg, take jump_in: JumpArm) -> usize {
+        var jump = jump_in
+        match take jump {
+            .Direct(path, inherited) => {
+                var p = Box.into_inner(path)
+                const dest = self.cfg_node(mut cfg, Op.Destination(p.jump), no_edges())
+                const r = std.mem.replace(mut p.result, JumpResult.Parts(List.new()))
+                const next = self.cfg_lower_result(src, mut cfg, r, p.scopes[..], dest)
+                self.cfg_prepend_scopes(mut cfg, p.scopes[inherited..], next)
+            },
+            .Conditional(b) => {
+                var c = Box.into_inner(b)
+                const ta = self.cfg_jump(src, mut cfg, std.mem.replace(mut c.then_arm, JumpArm.Direct(Box.new(dummy_path()), 0)))
+                const ea = self.cfg_jump(src, mut cfg, std.mem.replace(mut c.else_arm, JumpArm.Direct(Box.new(dummy_path()), 0)))
+                const next = self.cfg_node(mut cfg, Op.Eval(c.cond), edges2(ta, ea))
+                self.cfg_prepend_scopes(mut cfg, c.prefixes[..], next)
+            },
+            .Sequence(s) => {
+                // The sequence owns the prefix; the terminal jump treats it
+                // as inherited.
+                var q = Box.into_inner(s)
+                var next = self.cfg_jump(src, mut cfg, std.mem.replace(mut q.terminal, JumpArm.Direct(Box.new(dummy_path()), 0)))
+                next = self.cfg_prefix_with_tail(src, mut cfg, q.prefix, std.mem.replace(mut q.exits, List.new()), next)
+                self.cfg_prepend_scopes(mut cfg, q.wrappers[..], next)
+            },
+        }
+    }
+
+    pub fn cfg_prepend_scopes(self, mut cfg: Cfg, scopes: [Scope], next0: usize) -> usize {
+        var next = next0
+        var k = scopes.len()
+        while k > 0 {
+            k -= 1
+            next = self.cfg_node(mut cfg, Op.Statements(scopes[k]), edges(next))
+        }
+        next
+    }
+}
+
+/// A placeholder left where a plan was moved out.
+pub fn dummy_path() -> CleanupPath {
+    CleanupPath { scopes: List.new(), result: JumpResult.Parts(List.new()), jump: Jump.Return }
+}

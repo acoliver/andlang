@@ -1,0 +1,304 @@
+// Scanning planned paths (stage0/src/borrow/live/blocks/results/cfg.rs
+// `scan_result_cfg` through `scan_cfg_op`; blocks.rs
+// `scan_conditional_cleanup`; results.rs `scan_jump_result`): the graph
+// is scanned backwards once, in node order, each node from the union of
+// the uses live at its successors.
+
+import self.ast.{Span}
+import self.ir.{Place, Expr, Block, Stmt}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, live_add, live_remove, live_copy}
+import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupArm, StatementEnd, StatementExit, ConditionalExit, JumpArm, parts_have_exits}
+import self.borrow_cfg.{Cfg, Op, new_cfg, edges, no_edges}
+import self.borrow_live.{kill_binds}
+import self.borrow_ir.{place_indices}
+
+impl Globals {
+    /// Lowers `result` with `scopes` active, after the statements of
+    /// `prefix`, and scans it.
+    pub fn scan_result_cfg(mut self, src: Sources, take result: JumpResult, scopes: [Scope], prefix: Scope?, mut live: List[LiveUse]) {
+        var cfg = new_cfg(self.bw.capture_slots)
+        const dest = self.cfg_node(mut cfg, Op.Continuation, no_edges())
+        var entry = self.cfg_lower_result(src, mut cfg, result, scopes, dest)
+        if prefix is Some(p) && p.end > p.start {
+            const ps = [p]
+            entry = self.cfg_prepend_scopes(mut cfg, ps[..], entry)
+        }
+        self.scan_cfg(src, take cfg, entry, mut live)
+    }
+
+    pub fn scan_jump_result(mut self, src: Sources, take result: JumpResult, scopes: [Scope], mut live: List[LiveUse]) {
+        var r = result
+        if r is .Parts(ps) && !parts_have_exits(ps[..]) {
+            const parts = match take r {
+                .Parts(ps) => ps,
+                _ => List.new(),
+            }
+            return self.scan_result_and_cleanup(src, parts, scopes, None, mut live)
+        }
+        self.scan_result_cfg(src, take r, scopes, None, mut live)
+    }
+
+    fn scan_cfg(mut self, src: Sources, take cfg: Cfg, entry: usize, mut live: List[LiveUse]) {
+        if self.bw.reported {
+            return
+        }
+        const saved = self.bw.capture_slots
+        self.bw.capture_slots = cfg.next_capture
+        // A consumer is visited before its capture in the backward scan:
+        // register exact owned places up front.
+        for n in cfg.nodes {
+            if n.op is .Capture(part, slot) {
+                self.register_result_place(src, part, slot)
+            }
+        }
+        var facts = List[List[LiveUse]].with_capacity(cfg.nodes.len())
+        var g = cfg
+        for n in take g.nodes {
+            var input = List[LiveUse].new()
+            for s in n.succ {
+                for u in facts[s] {
+                    live_add(mut input, u)
+                }
+            }
+            const base = self.bw.enclosing_defers.len()
+            for sc in n.registered {
+                for d in self.scope_defers(sc) {
+                    self.bw.enclosing_defers.push(d)
+                }
+            }
+            self.scan_cfg_op(src, n.op, live[..], mut input)
+            self.bw.enclosing_defers.truncate(base)
+            if self.bw.reported {
+                break
+            }
+            facts.push(input)
+        }
+        self.cap_split_off(saved)
+        self.bw.capture_slots = saved
+        if !self.bw.reported {
+            live = std.mem.replace(mut facts[entry], List.new())
+        }
+    }
+
+    fn scan_cfg_op(mut self, src: Sources, take op_in: Op, continuation: [LiveUse], mut live: List[LiveUse]) {
+        var op = op_in
+        match take op {
+            .Join | .Destination(_) => {},
+            .Eval(e) => self.scan_live_result(src, e, mut live),
+            .Block(b) | .Cleanup(b) => self.scan_live_block(src, b, mut live),
+            .Bind(binds) => kill_binds(binds[..], mut live),
+            .Initialize(id) => {
+                const _ = live_remove(mut live, LiveUse.Local(id))
+            },
+            .Assign(p, span, uses) => {
+                for u in uses {
+                    live_add(mut live, u)
+                }
+                self.scan_live_store(src, p, span, mut live)
+            },
+            .BindReference(id, p) => self.bind_live_reference(src, id, p, mut live),
+            .Statements(s) => self.scan_statements(src, s, true, mut live),
+            .StatementSuffix(s, k) => {
+                const base = self.bw.enclosing_defers.len()
+                for d in self.scope_defers(Scope { block: s.block, start: s.start, end: k }) {
+                    self.bw.enclosing_defers.push(d)
+                }
+                self.scan_statements(src, Scope { block: s.block, start: k, end: s.end }, true, mut live)
+                self.bw.enclosing_defers.truncate(base)
+            },
+            .JumpCleanup(j, uses) => self.seed_cleanup_jump(src, j, uses[..], mut live),
+            .ResultUse(uses) => {
+                for u in uses {
+                    live_add(mut live, u)
+                }
+            },
+            .Capture(part, slot) => self.scan_result_part(src, part, slot, mut live),
+            .Continuation => {
+                for u in continuation {
+                    live_add(mut live, u)
+                }
+            },
+        }
+    }
+
+    /// Cleanup scanned separately on each edge before joining at the test
+    /// (stage0's `scan_conditional_cleanup`).
+    pub fn scan_conditional_cleanup(mut self, src: Sources, body: Id[Block], mut live: List[LiveUse]) -> bool {
+        const exit = match self.conditional_exit(src, body) {
+            Some(e) => e,
+            None => return false,
+        }
+        const (cond, then_b, else_b) = match self.if_parts(exit.test) {
+            Some(i) => i,
+            None => return false,
+        }
+        if !self.has_defers(exit.prefix) || !self.normal(cond) || !self.scope_falls_through(exit.prefix) {
+            return false
+        }
+        const none = List[Scope].new()
+        const ta = match self.cleanup_arm(src, exit, Some(then_b), none[..]) {
+            Some(a) => a,
+            None => return false,
+        }
+        const ea = match self.cleanup_arm(src, exit, else_b, none[..]) {
+            Some(a) => a,
+            None => return false,
+        }
+        const borrowed_tail = exit.returns_arm && self.scoped_expr(src, exit.test)
+        if !(arm_jumps(ta) || arm_jumps(ea) || borrowed_tail) {
+            return false
+        }
+        const result = JumpResult.Conditional(exit, cond, List.new(), Box.new(ta), Box.new(ea))
+        self.scan_result_cfg(src, result, none[..], Some(exit.prefix), mut live)
+        true
+    }
+
+    /// A block whose statements may exit, or whose end needs a planned
+    /// result (stage0's `scan_statement_exits`).
+    pub fn scan_statement_exits(mut self, src: Sources, body: Id[Block], mut live: List[LiveUse]) -> bool {
+        const (stmts, terminal) = self.statement_end(src, body)
+        const exiting_input_tail = match terminal {
+            .Result(_, Some(op)) => self.is_exiting_aggregate(op) || self.is_exiting_call(op),
+            _ => false,
+        }
+        // An aggregate initializer or assignment can need separate paths
+        // even without cleanup.
+        if !exiting_input_tail && !self.has_defers(stmts) && !self.has_exiting_input_stmt(stmts) {
+            return false
+        }
+        const none = List[Scope].new()
+        var exits = match self.statement_exits(src, stmts, none[..]) {
+            Some(e) => e,
+            None => return false,
+        }
+        const structured_tail = match terminal {
+            .Result(None, Some(t)) => (self.match_parts(t) is Some(_) && self.scoped_expr(src, t)) || ((self.match_parts(t) is Some(_) || self.nested_block(t) is Some(_)) && !self.normal(t)) || (self.is_constructor(t) && self.scoped_expr(src, t) && self.has_defers(stmts)),
+            _ => false,
+        }
+        // Even one exit can bypass defer registration; a structured tail
+        // can itself carry a borrow or exit before fallthrough.
+        const terminal_jump = terminal is .Result(Some(_), _)
+        if exits.is_empty() && !structured_tail && !exiting_input_tail && !terminal_jump {
+            return false
+        }
+        var cfg = new_cfg(self.bw.capture_slots)
+        const dest = self.cfg_node(mut cfg, Op.Continuation, no_edges())
+        const pushed = self.cfg_register(mut cfg, stmts)
+        const end = self.lower_statement_end(src, mut cfg, terminal, stmts, dest)
+        if pushed {
+            const _ = cfg.registered.pop()
+        }
+        const node = match end {
+            Some(n) => n,
+            None => return false,
+        }
+        const entry = self.cfg_prefix_with_tail(src, mut cfg, stmts, take exits, node)
+        self.scan_cfg(src, take cfg, entry, mut live)
+        true
+    }
+
+    fn has_exiting_input_stmt(self, s: Scope) -> bool {
+        for k in s.start..s.end {
+            const one = Scope { block: s.block, start: k, end: k + 1 }
+            const candidate = match self.stmt_view(s.block, k) {
+                .Assign(_, _, _, _) => true,
+                .Expr(e) => self.is_exiting_aggregate(e) || self.is_exiting_call(e),
+                .Init(_, e) => self.is_constructor(e) || self.is_exiting_call(e),
+                _ => false,
+            }
+            if candidate && !self.scope_falls_through(one) {
+                return true
+            }
+        }
+        false
+    }
+
+    fn lower_statement_end(mut self, src: Sources, mut cfg: Cfg, take terminal_in: StatementEnd, stmts: Scope, dest: usize) -> usize? {
+        var terminal = terminal_in
+        const own = [stmts]
+        match take terminal {
+            .Conditional(exit) => Some(self.cfg_statement_exit(src, mut cfg, exit, dest)),
+            .BorrowedTail(tail) => {
+                const r = self.borrowed_tail(src, stmts, tail)?
+                const none = List[Scope].new()
+                Some(self.cfg_lower_result(src, mut cfg, r, none[..], dest))
+            },
+            .Nested(path) => Some(self.cfg_jump(src, mut cfg, JumpArm.Direct(Box.new(path), 1))),
+            .Result(Some(jump), operand) => {
+                const r = self.jump_result(src, operand, own[..])?
+                const d = self.cfg_node(mut cfg, Op.Destination(jump), no_edges())
+                Some(self.cfg_lower_result(src, mut cfg, r, own[..], d))
+            },
+            .Result(None, operand) => {
+                // The result planner separates supported nested exits from
+                // fallthrough and rejects operands it cannot lower.
+                const r = self.jump_result(src, operand, own[..])?
+                Some(self.cfg_lower_result(src, mut cfg, r, own[..], dest))
+            },
+        }
+    }
+
+    /// A call whose arguments branch: one continuation per arm.
+    pub fn scan_branching_call_arguments(mut self, src: Sources, call: Id[Expr], mut live: List[LiveUse]) -> bool {
+        if !self.normal(call) {
+            return false
+        }
+        const none = List[Scope].new()
+        match self.split_call_arguments(src, call, none[..]) {
+            Some(r) => {
+                self.scan_result_cfg(src, r, none[..], None, mut live)
+                true
+            },
+            None => false,
+        }
+    }
+
+    pub fn scan_fallthrough_aggregate(mut self, src: Sources, v: Id[Expr], mut live: List[LiveUse]) -> bool {
+        if !self.is_constructor(v) || !self.normal(v) {
+            return false
+        }
+        const none = List[Scope].new()
+        var result: JumpResult? = None
+        if self.repeat_parts(v) is Some(r) && r.1 == 0 && self.scoped_expr(src, r.0) {
+            // Keep the operand live through its own cleanup, then discard it.
+            result = self.structured_statement_result(src, r.0, none[..])
+        } else if self.repeat_parts(v) is Some(r) && r.1 == 0 {
+            result = None
+        } else if self.scoped_expr(src, v) {
+            result = self.split_aggregate_result(src, v, none[..])
+        }
+        match take result {
+            Some(r) => {
+                self.scan_result_cfg(src, r, none[..], None, mut live)
+                true
+            },
+            None => false,
+        }
+    }
+
+    /// A view stored at an index whose statement falls through: the
+    /// store waits for the index inputs.
+    pub fn scan_fallthrough_view_store(mut self, src: Sources, s: Stmt, p: Place, value: Id[Expr], mut live: List[LiveUse]) -> bool {
+        var ixs = List[Id[Expr]].new()
+        place_indices(p, mut ixs)
+        if !self.scoped_expr(src, value) || ixs.is_empty() || !self.stmt_falls_through(s) {
+            return false
+        }
+        const empty = self.empty_scope(self.body.root.unwrap())
+        const none = List[Scope].new()
+        const exit = match self.assignment_statement_exit(src, empty, p, value, self.espan(value), false, none[..]) {
+            Some(e) => e,
+            None => return false,
+        }
+        var cfg = new_cfg(self.bw.capture_slots)
+        const dest = self.cfg_node(mut cfg, Op.Continuation, no_edges())
+        const entry = self.cfg_statement_exit(src, mut cfg, exit, dest)
+        self.scan_cfg(src, take cfg, entry, mut live)
+        true
+    }
+}
+
+fn arm_jumps(a: CleanupArm) -> bool {
+    a is .Jump(_) || a is .Mixed(_, _) || a is .MixedResult(_, _) || a is .BorrowedSequence(_) || a is .ForwardedResult(_)
+}

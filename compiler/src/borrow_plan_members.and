@@ -1,0 +1,401 @@
+// Branching members of calls and aggregates (stage0/src/borrow/live/
+// blocks/results/members.rs): the members are evaluated in written
+// order, and a borrowed `if` or `match` among them splits the rest into
+// one continuation per arm, so that only the selected arm's borrow is
+// live. At most 64 continuations are planned (E0605 beyond).
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Proj, Expr, Block, CallArg, LocalKind}
+import self.globals.{Globals, Sources}
+import self.borrow_plan.{Scope, Part, JumpResult, CleanupArm, SequencePrefix, ConditionalExit, MatchJumpArm, MatchArmTransfer, Member, copy_scopes}
+import self.borrow_ir.{place_indices}
+import self.borrow_shape.{scalar_call_result}
+
+impl Globals {
+    /// Inline constructors introduce no cleanup boundary: their captures
+    /// survive through the outer constructor's remaining members.
+    pub fn append_members(self, v: Id[Expr], mut out: List[Member]) {
+        if self.repeat_parts(v) is Some(r) && r.1 >= 1 {
+            // A nonempty repeat evaluates its operand once.
+            return self.append_members(r.0, mut out)
+        }
+        if self.is_constructor(v) && self.repeat_parts(v) is None {
+            for y in self.member_values(v) {
+                self.append_members(y, mut out)
+            }
+            return
+        }
+        if self.nested_block(v) is Some(b) && self.block_tail(b) is Some(t) {
+            return self.append_block_members(b, t, mut out)
+        }
+        out.push(Member.Expr(v))
+    }
+
+    fn append_block_members(self, b: Id[Block], tail: Id[Expr], mut out: List[Member]) {
+        const s = self.whole(b)
+        if s.end > 0 {
+            out.push(Member.Enter(s))
+        }
+        self.append_members(tail, mut out)
+        if s.end > 0 {
+            out.push(Member.Leave(s))
+        }
+    }
+
+    /// A borrowed `if` member where one arm jumps: only the other feeds
+    /// the aggregate.
+    pub fn collect_scoped_member_if(mut self, src: Sources, cond: Id[Expr], then_b: Id[Block], else_b: Id[Block], mut parts: List[Part], scopes: [Scope]) -> bool {
+        if !self.normal(cond) {
+            return false
+        }
+        var survivor = else_b
+        var on_true = true
+        var jump = self.jump_arm(src, then_b, scopes)
+        if jump is None {
+            jump = self.jump_arm(src, else_b, scopes)
+            survivor = then_b
+            on_true = false
+        }
+        if jump is None {
+            return false
+        }
+        parts.push(Part.ConditionalExit(cond, Box.new(jump.take_out().unwrap()), on_true))
+        self.collect_member_block(src, survivor, mut parts, true, scopes)
+    }
+
+    pub fn collect_scoped_member_match(mut self, src: Sources, scrutinee: Id[Expr], m: Id[Expr], mut parts: List[Part], scopes: [Scope]) -> bool {
+        if !self.supports_match_guard(src, scrutinee) {
+            return false
+        }
+        var plan = match self.match_jump_result(src, scrutinee, m, scopes) {
+            Some(p) => p,
+            None => return false,
+        }
+        const (s, leading, arms) = match take plan {
+            .Match(s, l, a) => (s, l, a),
+            _ => return false,
+        }
+        var survivor: Id[Expr]? = None
+        var out = List[MatchJumpArm].new()
+        var arms_v = arms
+        for a0 in take arms_v {
+            var a = a0
+            match take a.transfer {
+                .Body(result, guard) if !(result is .Exit(_)) => {
+                    if survivor is Some(_) {
+                        return false
+                    }
+                    survivor = Some(self.arm_of(a.arm.0, a.arm.1).2)
+                    // The selected arm enters the capture sequence below,
+                    // which retains its result until the aggregate is used.
+                    out.push(MatchJumpArm { arm: a.arm, transfer: MatchArmTransfer.Body(JumpResult.Parts(List.new()), guard) })
+                },
+                t => out.push(MatchJumpArm { arm: a.arm, transfer: t }),
+            }
+        }
+        parts.push(Part.Discard(Box.new(JumpResult.Match(s, leading, out))))
+        match survivor {
+            Some(v) => self.collect_result_parts(src, v, mut parts, true, scopes),
+            None => false,
+        }
+    }
+
+    pub fn split_aggregate_result(mut self, src: Sources, v: Id[Expr], scopes: [Scope]) -> JumpResult? {
+        var members = List[Member].new()
+        self.append_members(v, mut members)
+        self.split_members(src, self.espan(v), members[..], scopes)
+    }
+
+    pub fn split_call_arguments(mut self, src: Sources, call: Id[Expr], scopes: [Scope]) -> JumpResult? {
+        var members = List[Member].new()
+        const ret = self.call_member_ret(call, mut members)?
+        if !scalar_call_result(ret) {
+            return None
+        }
+        const args = self.call_args_of(call)?
+        var invokes = false
+        for (k, a) in args.enumerate() {
+            match a {
+                .Borrow(v) | .Take(v) if self.inline_call_value(src, v) => self.append_members(v, mut members),
+                .Borrow(v) if self.ety(v) is .Array(_) && self.normal(v) && self.direct_argument_borrow(src, a) is Some(_) => members.push(Member.AddressArg(call, k)),
+                .Mut(p, sp) => {
+                    const owned = match self.storage_root(src, p, false) {
+                        Some(id) => !self.bw.alias[id as usize],
+                        None => false,
+                    }
+                    // Evaluate indices in argument order, but check the
+                    // exclusive use only at invocation.
+                    var address: Member? = None
+                    if !owned {
+                        address = Some(self.mut_address_member(src, p, sp)?)
+                    }
+                    var ixs = List[Id[Expr]].new()
+                    place_indices(p, mut ixs)
+                    for ix in ixs {
+                        self.append_members(ix, mut members)
+                    }
+                    if address is Some(m) {
+                        members.push(m)
+                    }
+                    invokes = true
+                },
+                _ => return None,
+            }
+        }
+        if invokes {
+            members.push(Member.Invoke(call))
+        }
+        self.split_members(src, self.espan(call), members[..], scopes)
+    }
+
+    /// The return type of a call, with its callee as the first member of
+    /// a call through a value.
+    fn call_member_ret(self, call: Id[Expr], mut members: List[Member]) -> Ty? {
+        ref x = self.body.exprs.get(call)
+        match x.kind {
+            .Call(f, _) | .GenericCall(f, _, _) => Some(self.sigs[f as usize].ret),
+            .CallValue(c, _) => {
+                const id = match self.ety(c) {
+                    .Fn(id) => id,
+                    _ => return None,
+                }
+                members.push(self.call_callee(c)?)
+                Some(self.tables.fn_types[id as usize].ret)
+            },
+            _ => None,
+        }
+    }
+
+    fn call_callee(self, c: Id[Expr]) -> Member? {
+        ref x = self.body.exprs.get(c)
+        match x.kind {
+            // An immutable function value may retain loans from its environment.
+            .Local(id) if !self.bw.alias[id as usize] && (self.bw_local_kind(id) is .Const || self.bw_local_kind(id) is .Param(.Borrow) || self.bw_local_kind(id) is .Param(.Take)) => Some(Member.Callee(id, c)),
+            .FnRef(_) => Some(Member.Expr(c)),
+            _ => None,
+        }
+    }
+
+    /// The address a `mut` argument through a reference or box is taken
+    /// from (stage0's `projected_mut_address`).
+    fn mut_address_member(self, src: Sources, p: Place, span: Span) -> Member? {
+        if self.definite_alias(src, p) is Some(a) {
+            return Some(Member.RefAddress(a))
+        }
+        if self.inline_alias_root(src, p) is Some(id) && self.bw.alias_box_owner[id as usize] is Some(_) {
+            return Some(Member.RefAddress(id))
+        }
+        if self.box_address_owner(src, p) is Some(owner) {
+            return Some(Member.BoxAddress(owner, span))
+        }
+        if p.path.is_empty() || !(p.path[0] is .Deref) {
+            return None
+        }
+        for k in 1..p.path.len() {
+            if p.path[k] is .Deref {
+                return None
+            }
+        }
+        match self.stable_ref_projection(src, p) {
+            Some(id) => Some(Member.RefAddress(id)),
+            None => None,
+        }
+    }
+
+    /// Bounds the graph when several members branch independently. A
+    /// failed plan may fall back to a less precise scan, so exhaustion is
+    /// reported (E0605) rather than allowed to succeed.
+    fn split_members(mut self, src: Sources, span: Span, members: [Member], scopes: [Scope]) -> JumpResult? {
+        var budget: usize? = Some(64)
+        const r = self.split_member(src, members, 0, List.new(), scopes, mut budget)
+        if budget is None && self.bw.aggregate_limit is None {
+            self.bw.aggregate_limit = Some(span)
+        }
+        r
+    }
+
+    fn split_member(mut self, src: Sources, members: [Member], start: usize, take leading0: List[Part], scopes0: [Scope], mut budget: usize?) -> JumpResult? {
+        var leading = leading0
+        var scopes = copy_scopes(scopes0)
+        var i = start
+        var first: Id[Expr]? = None
+        while first is None {
+            if i >= members.len() {
+                return None
+            }
+            const member = members[i]
+            i += 1
+            if self.terminal_member(src, member, scopes[..]) is Some(exit) {
+                leading.push(exit)
+                return Some(JumpResult.Parts(leading))
+            }
+            if member is .Expr(e) && self.scoped_expr(src, e) && (self.if_parts(e) is Some(_) || self.match_parts(e) is Some(_)) {
+                first = Some(e)
+            } else if !self.collect_member(src, member, mut leading, mut scopes) {
+                return None
+            }
+        }
+        const f = first.unwrap()
+        if self.match_parts(f) is Some(mp) {
+            return self.split_member_match(src, mp.0, f, members, i, take leading, scopes[..], mut budget)
+        }
+        const (cond, then_b, else_b) = self.if_parts(f)?
+        const otherwise = else_b?
+        if !self.normal(cond) {
+            return None
+        }
+        // Specialize the aggregate suffix for each arm so only the
+        // selected borrow is live; leading members are shared.
+        const ta = self.member_arm(src, then_b, members, i, scopes[..], mut budget)?
+        const ea = self.member_arm(src, otherwise, members, i, scopes[..], mut budget)?
+        const empty = self.empty_scope(then_b)
+        const exit = ConditionalExit { prefix: empty, test: f, suffix: empty, tail: None, returns_arm: true }
+        Some(JumpResult.Conditional(exit, cond, leading, Box.new(ta), Box.new(ea)))
+    }
+
+    fn member_arm(mut self, src: Sources, b: Id[Block], members: [Member], rest: usize, scopes: [Scope], mut budget: usize?) -> CleanupArm? {
+        if self.jump_arm(src, b, scopes) is Some(j) {
+            return Some(CleanupArm.Jump(j))
+        }
+        var ms = List[Member].new()
+        self.append_block_members(b, self.block_tail(b)?, mut ms)
+        for k in rest..members.len() {
+            ms.push(members[k])
+        }
+        const result = self.plan_member_suffix(src, ms[..], List.new(), scopes, mut budget)?
+        Some(CleanupArm.ConditionalResult(self.empty_scope(b), result))
+    }
+
+    fn split_member_match(mut self, src: Sources, scrutinee: Id[Expr], m: Id[Expr], members: [Member], rest: usize, take leading: List[Part], scopes: [Scope], mut budget: usize?) -> JumpResult? {
+        if !self.supports_match_guard(src, scrutinee) {
+            return None
+        }
+        var plan = self.match_jump_result(src, scrutinee, m, scopes)?
+        const arms = match take plan {
+            .Match(_, _, a) => a,
+            _ => return None,
+        }
+        var out = List[MatchJumpArm].new()
+        var arms_v = arms
+        for a0 in take arms_v {
+            var a = a0
+            const t = match take a.transfer {
+                // A terminal guard bypasses both the arm and the suffix.
+                .GuardExit(j) => MatchArmTransfer.GuardExit(j),
+                .Body(result, guard) => {
+                    if result is .Exit(_) {
+                        MatchArmTransfer.Body(result, guard)
+                    } else {
+                        var ms = List[Member].new()
+                        self.append_members(self.arm_of(a.arm.0, a.arm.1).2, mut ms)
+                        for k in rest..members.len() {
+                            ms.push(members[k])
+                        }
+                        MatchArmTransfer.Body(self.plan_member_suffix(src, ms[..], List.new(), scopes, mut budget)?, guard)
+                    }
+                },
+            }
+            out.push(MatchJumpArm { arm: a.arm, transfer: t })
+        }
+        Some(JumpResult.Match(scrutinee, leading, out))
+    }
+
+    fn plan_member_suffix(mut self, src: Sources, members: [Member], take parts0: List[Part], scopes0: [Scope], mut budget: usize?) -> JumpResult? {
+        budget = match budget {
+            Some(n) if n > 0 => Some(n - 1),
+            _ => None,
+        }
+        if budget is None {
+            return None
+        }
+        var parts = parts0
+        var scopes = copy_scopes(scopes0)
+        for i in 0..members.len() {
+            const member = members[i]
+            if self.terminal_member(src, member, scopes[..]) is Some(exit) {
+                parts.push(exit)
+                return Some(JumpResult.Parts(parts))
+            }
+            const len = parts.len()
+            if !self.collect_member(src, member, mut parts, mut scopes) {
+                parts.truncate(len)
+                // This member needs its own continuations. Captures already
+                // made by the selected outer arm lead the new split.
+                return self.split_member(src, members, i, take parts, scopes[..], mut budget)
+            }
+        }
+        Some(JumpResult.Parts(parts))
+    }
+
+    fn terminal_member(mut self, src: Sources, member: Member, scopes: [Scope]) -> Part? {
+        const e = match member {
+            .Expr(e) => e,
+            _ => return None,
+        }
+        if self.match_parts(e) is Some(mp) {
+            if self.normal(e) {
+                return None
+            }
+            var plan = self.match_jump_result(src, mp.0, e, scopes)?
+            var all_exit = true
+            if plan is .Match(_, _, arms) {
+                for a in arms {
+                    all_exit = all_exit && match a.transfer {
+                        .GuardExit(_) => true,
+                        .Body(r, _) => r is .Exit(_),
+                    }
+                }
+            } else {
+                return None
+            }
+            return if all_exit { Some(Part.Discard(Box.new(take plan))) } else { None }
+        }
+        const jump = if self.nested_block(e) is Some(b) {
+            self.jump_arm(src, b, scopes)?
+        } else if self.cleanup_jump(e) is Some(_) || (self.if_parts(e) is Some(_) && !self.normal(e)) {
+            self.terminal_jump(src, e, scopes, scopes.len())?
+        } else {
+            return None
+        }
+        // The jump uses its destination's loans, not the unfinished aggregate.
+        Some(Part.Discard(Box.new(JumpResult.Exit(Box.new(jump)))))
+    }
+
+    fn collect_member(mut self, src: Sources, member: Member, mut parts: List[Part], mut scopes: List[Scope]) -> bool {
+        match member {
+            .Expr(e) => return self.collect_result_parts(src, e, mut parts, true, scopes[..]),
+            .AddressArg(call, k) => {
+                const args = self.call_args_of(call).unwrap()
+                const d = match self.direct_argument_borrow(src, args[k]) {
+                    Some(d) => d,
+                    None => return false,
+                }
+                parts.push(Part.Captured(d.owner, d.place, d.value, d.source))
+            },
+            .Callee(id, e) => parts.push(Part.Stable(id, e)),
+            .BoxAddress(owner, span) => parts.push(Part.BoxAddress(owner, span)),
+            .RefAddress(id) => parts.push(Part.RefAddress(id)),
+            .Invoke(call) => parts.push(Part.Invoke(call)),
+            .Enter(s) => {
+                if self.scope_falls_through(s) {
+                    parts.push(Part.Prefix(s))
+                } else {
+                    const exits = match self.statement_exits(src, s, scopes[..]) {
+                        Some(e) => e,
+                        None => return false,
+                    }
+                    parts.push(Part.ExitingPrefix(SequencePrefix { stmts: s, exits }))
+                }
+                scopes.push(s)
+            },
+            .Leave(s) => {
+                const _ = scopes.pop()
+                if self.has_defers(s) {
+                    parts.push(Part.Cleanup(s))
+                }
+            },
+        }
+        true
+    }
+}

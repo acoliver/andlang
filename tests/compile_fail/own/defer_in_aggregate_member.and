@@ -1,0 +1,16 @@
+// spec: stmt.defer, own.excl
+// since: v0.09
+// expect-error: E0601 at 11:21
+// no-other-diagnostics
+// A block member of a tuple keeps the members before it borrowed while
+// its deferred blocks run: the `defer` may not change what they borrow.
+fn main() {
+    var s = "abc".to_string()
+    for n in 0..3 {
+        const t = (s.as_str(), {
+            defer { s.push_str("x") }
+            if n == 0 { "y" } else { "z" }
+        })
+        println(t.0)
+    }
+}

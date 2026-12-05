@@ -1,0 +1,348 @@
+// Lowering results, conditionals, `match`, mixed plans and assignments
+// into the graph (stage0/src/borrow/live/blocks/results/cfg.rs
+// `assignment` through `single_assignment`, `lower_result` through
+// `lower_match`).
+
+import self.ir.{Expr, Block, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, live_add, live_copy}
+import self.borrow_plan.{Scope, Part, JumpResult, CleanupArm, ForwardedResult, BorrowedSequence, MixedPlan, MixedArm, MixedBranch, JumpArm, ConditionalExit, MatchJumpArm, MatchArmTransfer, GuardPlan, AssignmentExit, AssignmentValue, CapturePrefix, AssignmentMatchArm, AssignmentMatchTransfer, AssignmentStoreBranch, with_scope, copy_scopes}
+import self.borrow_cfg.{Cfg, Op, MixedTail, edges, edges2, no_edges, dummy_path}
+
+fn joined(a: [Scope], b: [Scope]) -> List[Scope] {
+    var out = copy_scopes(a)
+    for s in b {
+        out.push(s)
+    }
+    out
+}
+
+fn placeholder_arm() -> CleanupArm { CleanupArm.Fallthrough(None, List.new()) }
+
+impl Globals {
+    pub fn cfg_lower_result(self, src: Sources, mut cfg: Cfg, take result_in: JumpResult, scopes: [Scope], dest: usize) -> usize {
+        var result = result_in
+        match take result {
+            .Parts(parts) => self.cfg_result(src, mut cfg, parts, scopes, dest),
+            .Exit(j) => self.cfg_jump(src, mut cfg, Box.into_inner(j)),
+            .Forwarded(p) => self.cfg_forwarded(src, mut cfg, p, dest),
+            .Match(s, leading, arms) => {
+                const (slot, d) = self.cfg_retain_leading(mut cfg, leading[..], dest)
+                const entry = self.cfg_lower_match(src, mut cfg, s, arms, scopes, d)
+                self.cfg_capture_parts(src, mut cfg, leading, slot, entry)
+            },
+            .Conditional(exit, cond, leading, a, b) => {
+                const (slot, d) = self.cfg_retain_leading(mut cfg, leading[..], dest)
+                const entry = self.cfg_conditional_result(src, mut cfg, exit, cond, Box.into_inner(a), Box.into_inner(b), scopes, d)
+                self.cfg_capture_parts(src, mut cfg, leading, slot, entry)
+            },
+            .BorrowedSequence(p) => self.cfg_borrowed_sequence(src, mut cfg, Box.into_inner(p), dest),
+        }
+    }
+
+    /// Jump edges bypass the normal consumer and do not use these captures.
+    fn cfg_retain_leading(self, mut cfg: Cfg, parts: [Part], dest: usize) -> (usize, usize) {
+        const slot = cfg.next_capture
+        cfg.next_capture += parts.len()
+        var uses = List[LiveUse].new()
+        for i in 0..parts.len() {
+            if self.cleanup_use(parts[i], slot + i) is Some(u) {
+                live_add(mut uses, u)
+            }
+        }
+        if uses.is_empty() {
+            return (slot, dest)
+        }
+        (slot, self.cfg_node(mut cfg, Op.ResultUse(uses), edges(dest)))
+    }
+
+    fn cfg_conditional_result(self, src: Sources, mut cfg: Cfg, exit: ConditionalExit, cond: Id[Expr], take a: CleanupArm, take b: CleanupArm, inherited: [Scope], dest: usize) -> usize {
+        const scopes = with_scope(inherited, exit.prefix)
+        const ta = self.cfg_result_arm(src, mut cfg, a, scopes[..], exit, dest)
+        const ea = self.cfg_result_arm(src, mut cfg, b, scopes[..], exit, dest)
+        self.cfg_node(mut cfg, Op.Eval(cond), edges2(ta, ea))
+    }
+
+    fn cfg_borrowed_sequence(self, src: Sources, mut cfg: Cfg, take plan: BorrowedSequence, dest: usize) -> usize {
+        var p = plan
+        const exit = ConditionalExit { prefix: p.prefix, test: p.tail, suffix: self.empty_scope(p.prefix.block), tail: None, returns_arm: true }
+        const base = cfg.registered.len()
+        self.cfg_register_prefixes(mut cfg, p.wrappers[..])
+        const pushed = self.cfg_register(mut cfg, p.prefix)
+        const a = std.mem.replace(mut p.terminal.then_arm, placeholder_arm())
+        const b = std.mem.replace(mut p.terminal.else_arm, placeholder_arm())
+        var entry = self.cfg_conditional_result(src, mut cfg, exit, p.terminal.cond, a, b, p.scopes[..], dest)
+        if pushed {
+            const _ = cfg.registered.pop()
+        }
+        entry = self.cfg_prefix_with_tail(src, mut cfg, p.prefix, std.mem.replace(mut p.exits, List.new()), entry)
+        cfg.registered.truncate(base)
+        self.cfg_forwarded_prefixes(src, mut cfg, std.mem.replace(mut p.wrappers, List.new()), entry)
+    }
+
+    fn cfg_result_arm(self, src: Sources, mut cfg: Cfg, take arm_in: CleanupArm, scopes: [Scope], exit: ConditionalExit, dest: usize) -> usize {
+        var arm = arm_in
+        match take arm {
+            .Jump(j) => self.cfg_jump(src, mut cfg, j),
+            .BorrowedSequence(p) => self.cfg_borrowed_sequence(src, mut cfg, Box.into_inner(p), dest),
+            .ForwardedResult(p) => self.cfg_forwarded(src, mut cfg, p, dest),
+            .ConditionalResult(prefix, result) => {
+                const inner = with_scope(scopes, prefix)
+                const next = self.cfg_lower_result(src, mut cfg, result, inner[..], dest)
+                self.cfg_node(mut cfg, Op.Statements(prefix), edges(next))
+            },
+            .ArmResult(b, result) => self.cfg_result_suffix(src, mut cfg, result, scopes, self.whole(b), dest),
+            .Fallthrough(block, result) => {
+                const next = self.cfg_result_suffix(src, mut cfg, result, scopes, exit.suffix, dest)
+                match block {
+                    Some(b) => self.cfg_node(mut cfg, Op.Block(b), edges(next)),
+                    None => next,
+                }
+            },
+            .Mixed(plan, result) => {
+                const next = self.cfg_result_suffix(src, mut cfg, result, scopes, exit.suffix, dest)
+                self.cfg_mixed(src, mut cfg, Box.into_inner(plan), next)
+            },
+            .MixedResult(plan, result) => self.cfg_mixed_result_entry(src, mut cfg, Box.into_inner(plan), scopes, MixedTail.Result(result, dest)),
+        }
+    }
+
+    fn cfg_result_suffix(self, src: Sources, mut cfg: Cfg, take result: List[Part], scopes: [Scope], suffix: Scope, dest: usize) -> usize {
+        const inner = with_scope(scopes, suffix)
+        const next = self.cfg_result(src, mut cfg, result, inner[..], dest)
+        self.cfg_node(mut cfg, Op.Statements(suffix), edges(next))
+    }
+
+    fn cfg_mixed_tail(self, src: Sources, mut cfg: Cfg, take tail_in: MixedTail, scopes: [Scope]) -> usize {
+        var tail = tail_in
+        match take tail {
+            .Result(parts, dest) => self.cfg_result(src, mut cfg, parts, scopes, dest),
+            .Capture(parts, slot, uses, target) => self.cfg_capture_assignment(src, mut cfg, parts, slot, uses, scopes, target),
+        }
+    }
+
+    pub fn cfg_mixed_result_entry(self, src: Sources, mut cfg: Cfg, take plan_in: MixedPlan, scopes: [Scope], take tail: MixedTail) -> usize {
+        var plan = plan_in
+        match take plan {
+            .Conditional(arm) => {
+                var a = Box.into_inner(arm)
+                const inner = with_scope(joined(scopes, a.prefixes[..])[..], a.suffix)
+                var next = self.cfg_mixed_tail(src, mut cfg, tail, inner[..])
+                next = self.cfg_node(mut cfg, Op.Statements(a.suffix), edges(next))
+                self.cfg_mixed_edges(src, mut cfg, a, next)
+            },
+            .Sequence(b, exits, _) => {
+                const inner = with_scope(scopes, self.whole(b))
+                const next = self.cfg_mixed_tail(src, mut cfg, tail, inner[..])
+                self.cfg_prefix_with_tail(src, mut cfg, self.whole(b), exits, next)
+            },
+        }
+    }
+
+    pub fn cfg_mixed(self, src: Sources, mut cfg: Cfg, take plan_in: MixedPlan, next0: usize) -> usize {
+        var plan = plan_in
+        match take plan {
+            .Conditional(arm) => {
+                var a = Box.into_inner(arm)
+                // Only fallthrough reaches the suffix and its cleanup.
+                const cleaned = with_scope(a.prefixes[..], a.suffix)
+                var next = self.cfg_cleanup(mut cfg, cleaned[..], next0)
+                if a.tail is Some(t) {
+                    next = self.cfg_node(mut cfg, Op.Eval(t), edges(next))
+                }
+                next = self.cfg_node(mut cfg, Op.Statements(a.suffix), edges(next))
+                self.cfg_mixed_edges(src, mut cfg, a, next)
+            },
+            .Sequence(b, exits, tail_exit) => {
+                const whole = [self.whole(b)]
+                var next = self.cfg_cleanup(mut cfg, whole[..], next0)
+                var te = tail_exit
+                if te is Some(_) {
+                    next = self.cfg_scoped_statement_exit(src, mut cfg, self.whole(b), te.take_out().unwrap(), next)
+                } else if self.block_tail(b) is Some(t) {
+                    next = self.cfg_node(mut cfg, Op.Eval(t), edges(next))
+                }
+                self.cfg_prefix_with_tail(src, mut cfg, self.whole(b), exits, next)
+            },
+        }
+    }
+
+    fn cfg_mixed_edges(self, src: Sources, mut cfg: Cfg, take arm: MixedArm, next: usize) -> usize {
+        var a = arm
+        const ta = self.cfg_mixed_branch(src, mut cfg, std.mem.replace(mut a.then_arm, MixedBranch.Fallthrough(None)), next)
+        const ea = self.cfg_mixed_branch(src, mut cfg, std.mem.replace(mut a.else_arm, MixedBranch.Fallthrough(None)), next)
+        const n = self.cfg_node(mut cfg, Op.Eval(a.cond), edges2(ta, ea))
+        self.cfg_prepend_scopes(mut cfg, a.prefixes[..], n)
+    }
+
+    fn cfg_mixed_branch(self, src: Sources, mut cfg: Cfg, take branch_in: MixedBranch, next: usize) -> usize {
+        var branch = branch_in
+        match take branch {
+            .Jump(j) => self.cfg_jump(src, mut cfg, j),
+            .Fallthrough(Some(b)) => self.cfg_node(mut cfg, Op.Block(b), edges(next)),
+            .Fallthrough(None) => next,
+            .Mixed(p) => self.cfg_mixed(src, mut cfg, Box.into_inner(p), next),
+        }
+    }
+
+    fn cfg_guard(self, src: Sources, mut cfg: Cfg, guard: Id[Expr], take plan_in: GuardPlan, yes: usize, no: usize) -> usize {
+        var plan = plan_in
+        const next = self.cfg_node(mut cfg, Op.Join, edges2(yes, no))
+        match take plan {
+            .Plain => self.cfg_node(mut cfg, Op.Eval(guard), edges(next)),
+            .Conditional(p) => {
+                var a = Box.into_inner(p)
+                const ta = self.cfg_mixed_branch(src, mut cfg, std.mem.replace(mut a.then_arm, MixedBranch.Fallthrough(None)), next)
+                const ea = self.cfg_mixed_branch(src, mut cfg, std.mem.replace(mut a.else_arm, MixedBranch.Fallthrough(None)), next)
+                self.cfg_node(mut cfg, Op.Eval(a.cond), edges2(ta, ea))
+            },
+            .Block(p) => self.cfg_forwarded(src, mut cfg, p, next),
+            .Structured(p) => {
+                const none = List[Scope].new()
+                self.cfg_lower_result(src, mut cfg, Box.into_inner(p), none[..], next)
+            },
+        }
+    }
+
+    fn cfg_lower_match(self, src: Sources, mut cfg: Cfg, scrutinee: Id[Expr], take arms: List[MatchJumpArm], scopes: [Scope], dest: usize) -> usize {
+        var later = self.cfg_node(mut cfg, Op.Join, no_edges())
+        var as_ = arms
+        while !as_.is_empty() {
+            var a = as_.pop().unwrap()
+            const (binds, guard, _) = self.arm_of(a.arm.0, a.arm.1)
+            const next = match take a.transfer {
+                .GuardExit(j) => self.cfg_jump(src, mut cfg, j),
+                .Body(result, gp) => {
+                    const body = self.cfg_lower_result(src, mut cfg, result, scopes, dest)
+                    match guard {
+                        Some(g) => self.cfg_guard(src, mut cfg, g, gp, body, later),
+                        None => body,
+                    }
+                },
+            }
+            const matched = self.cfg_node(mut cfg, Op.Bind(binds), edges(next))
+            later = self.cfg_node(mut cfg, Op.Join, edges2(matched, later))
+        }
+        self.cfg_node(mut cfg, Op.Eval(scrutinee), edges(later))
+    }
+
+    pub fn cfg_assignment(self, src: Sources, mut cfg: Cfg, take plan: AssignmentExit, next: usize, scopes: [Scope], inherited: [LiveUse]) -> usize {
+        var a = plan
+        var v = std.mem.replace(mut a.value, AssignmentValue.Result(JumpResult.Parts(List.new())))
+        match take v {
+            .Match(s, leading, arms) => {
+                const (slot, uses0) = self.cfg_reserve(mut cfg, leading[..])
+                var uses = uses0
+                for u in inherited {
+                    live_add(mut uses, u)
+                }
+                const entry = self.cfg_match_assignment(src, mut cfg, s, arms, next, scopes, uses[..])
+                self.cfg_capture_parts(src, mut cfg, leading, slot, entry)
+            },
+            .Branch(br) => self.cfg_store_branch(src, mut cfg, Box.into_inner(br), next, scopes, inherited),
+            .Forwarded(local, prefixes, result) => {
+                const all = joined(scopes, local[..])
+                const base = cfg.registered.len()
+                self.cfg_register_prefixes(mut cfg, prefixes[..])
+                const entry = self.cfg_assignment(src, mut cfg, Box.into_inner(result), next, all[..], inherited)
+                cfg.registered.truncate(base)
+                self.cfg_forwarded_prefixes(src, mut cfg, prefixes, entry)
+            },
+            other => self.cfg_single_assignment(src, mut cfg, a, other, next, scopes, inherited),
+        }
+    }
+
+    fn cfg_match_assignment(self, src: Sources, mut cfg: Cfg, scrutinee: Id[Expr], take arms: List[AssignmentMatchArm], dest: usize, scopes: [Scope], inherited: [LiveUse]) -> usize {
+        var later = self.cfg_node(mut cfg, Op.Join, no_edges())
+        var as_ = arms
+        while !as_.is_empty() {
+            var a = as_.pop().unwrap()
+            const (binds, guard, _) = self.arm_of(a.arm.0, a.arm.1)
+            const body = self.cfg_assignment_transfer(src, mut cfg, std.mem.replace(mut a.transfer, AssignmentMatchTransfer.Exit(Box.new(JumpArm.Direct(Box.new(dummy_path()), 0)))), dest, scopes, inherited)
+            var gp = a.guard_plan.take_out()
+            const next = if guard is Some(g) && gp is Some(_) {
+                self.cfg_guard(src, mut cfg, g, gp.take_out().unwrap(), body, later)
+            } else {
+                body
+            }
+            const matched = self.cfg_node(mut cfg, Op.Bind(binds), edges(next))
+            later = self.cfg_node(mut cfg, Op.Join, edges2(matched, later))
+        }
+        self.cfg_node(mut cfg, Op.Eval(scrutinee), edges(later))
+    }
+
+    fn cfg_assignment_transfer(self, src: Sources, mut cfg: Cfg, take t_in: AssignmentMatchTransfer, dest: usize, scopes: [Scope], inherited: [LiveUse]) -> usize {
+        var t = t_in
+        match take t {
+            .Exit(j) => self.cfg_jump(src, mut cfg, Box.into_inner(j)),
+            .Store(plan) => self.cfg_assignment(src, mut cfg, plan, dest, scopes, inherited),
+        }
+    }
+
+    fn cfg_store_branch(self, src: Sources, mut cfg: Cfg, take branch: AssignmentStoreBranch, dest: usize, scopes: [Scope], inherited: [LiveUse]) -> usize {
+        var br = branch
+        const leading = std.mem.replace(mut br.leading, List.new())
+        const (slot, uses0) = self.cfg_reserve(mut cfg, leading[..])
+        var uses = uses0
+        for u in inherited {
+            live_add(mut uses, u)
+        }
+        const base = cfg.registered.len()
+        self.cfg_register_prefixes(mut cfg, br.prefixes[..])
+        const ta = self.cfg_assignment_transfer(src, mut cfg, std.mem.replace(mut br.then_arm, AssignmentMatchTransfer.Exit(Box.new(JumpArm.Direct(Box.new(dummy_path()), 0)))), dest, scopes, uses[..])
+        const ea = self.cfg_assignment_transfer(src, mut cfg, std.mem.replace(mut br.else_arm, AssignmentMatchTransfer.Exit(Box.new(JumpArm.Direct(Box.new(dummy_path()), 0)))), dest, scopes, uses[..])
+        var entry = self.cfg_node(mut cfg, Op.Eval(br.cond), edges2(ta, ea))
+        entry = self.cfg_capture_parts(src, mut cfg, leading, slot, entry)
+        cfg.registered.truncate(base)
+        self.cfg_forwarded_prefixes(src, mut cfg, std.mem.replace(mut br.prefixes, List.new()), entry)
+    }
+
+    fn cfg_single_assignment(self, src: Sources, mut cfg: Cfg, take plan: AssignmentExit, take value_in: AssignmentValue, next: usize, scopes: [Scope], inherited: [LiveUse]) -> usize {
+        var value = value_in
+        var a = plan
+        var slot = cfg.next_capture
+        var uses = List[LiveUse].new()
+        if value is .Retained(parts, _) {
+            const r = self.cfg_reserve(mut cfg, parts[..])
+            slot = r.0
+            uses = r.1
+        }
+        for u in inherited {
+            live_add(mut uses, u)
+        }
+        const store = if a.reaches_store {
+            self.cfg_node(mut cfg, Op.Assign(copy_place(a.place), a.span, live_copy(uses[..])), edges(next))
+        } else {
+            self.cfg_node(mut cfg, Op.Join, no_edges())
+        }
+        const target = self.cfg_index_inputs(src, mut cfg, std.mem.replace(mut a.indices, List.new()), store)
+        match take value {
+            .Result(r) => self.cfg_lower_result(src, mut cfg, r, scopes, target),
+            .Retained(parts, .None) => self.cfg_capture_assignment(src, mut cfg, parts, slot, uses, scopes, target),
+            .Retained(parts, .Forwarded(local, prefixes, _)) => {
+                const all = joined(scopes, local[..])
+                const base = cfg.registered.len()
+                self.cfg_register_prefixes(mut cfg, prefixes[..])
+                const entry = self.cfg_capture_assignment(src, mut cfg, parts, slot, uses, all[..], target)
+                cfg.registered.truncate(base)
+                self.cfg_forwarded_prefixes(src, mut cfg, prefixes, entry)
+            },
+            .Retained(parts, .Mixed(plan, local)) => {
+                const all = joined(scopes, local[..])
+                self.cfg_mixed_result_entry(src, mut cfg, Box.into_inner(plan), all[..], MixedTail.Capture(parts, slot, uses, target))
+            },
+            _ => target,
+        }
+    }
+
+    /// Only the store needs the value while the target is evaluated, but
+    /// the RHS's cleanup needs it even when an index later exits.
+    fn cfg_capture_assignment(self, src: Sources, mut cfg: Cfg, take parts: List[Part], slot: usize, take uses: List[LiveUse], scopes: [Scope], target: usize) -> usize {
+        var next = target
+        if !scopes.is_empty() {
+            const r = self.cfg_node(mut cfg, Op.ResultUse(uses), edges(target))
+            next = self.cfg_cleanup(mut cfg, scopes, r)
+        }
+        self.cfg_capture_parts(src, mut cfg, parts, slot, next)
+    }
+}

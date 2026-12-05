@@ -1,0 +1,287 @@
+// The paths the live-borrow scan follows separately, planned before they
+// are scanned (stage0/src/borrow/live/blocks.rs, blocks/results.rs and
+// blocks/results/members.rs): statements that may jump while they
+// assign, initialize or call; jumps that carry results across `defer`;
+// branching members of calls and aggregates. A plan is lowered into an
+// acyclic graph (borrow_cfg.and) that is scanned backwards once.
+//
+// stage0 borrows its plans' statements and expressions from the IR
+// (`&'b [Stmt]`, `&'b Expr`); here a statement slice is a range of a
+// block's statements (`Scope`) and an expression its arena id. stage0
+// also records, for its notes, the expression where each path is entered
+// (`input`, `result_input`, `first_entry_input`); the port's diagnostics
+// have no notes, so it does not.
+
+import self.ast.{Span}
+import self.ir.{Place, Expr, Block}
+
+/// The statements `start..end` of a block (stage0's `&[Stmt]`).
+pub copy struct Scope {
+    pub block: Id[Block]
+    pub start: usize
+    pub end: usize
+}
+
+/// Where a jump goes (stage0's `CleanupJump`).
+pub copy enum Jump {
+    Return,
+    /// The loop, and whether it continues it.
+    Loop(u32, bool),
+}
+
+pub enum CleanupArm {
+    Jump(JumpArm),
+    Mixed(Box[MixedPlan], List[Part]),
+    MixedResult(Box[MixedPlan], List[Part]),
+    BorrowedSequence(Box[BorrowedSequence]),
+    ForwardedResult(ForwardedResult),
+    ConditionalResult(Scope, JumpResult),
+    ArmResult(Id[Block], List[Part]),
+    Fallthrough(Id[Block]?, List[Part]),
+}
+
+pub struct ForwardedResult {
+    pub scopes: List[Scope]
+    pub prefixes: List[SequencePrefix]
+    pub result: Box[JumpResult]
+    pub tail: Id[Expr]?
+}
+
+pub struct BorrowedSequence {
+    pub scopes: List[Scope]
+    pub wrappers: List[SequencePrefix]
+    pub prefix: Scope
+    pub tail: Id[Expr]
+    pub terminal: ConditionalStatement
+    pub exits: List[StatementExit]
+}
+
+pub struct SequencePrefix {
+    pub stmts: Scope
+    pub exits: List[StatementExit]
+}
+
+pub enum MixedPlan {
+    Conditional(Box[MixedArm]),
+    /// The block, the exits of its statements, and its tail's exit.
+    Sequence(Id[Block], List[StatementExit], StatementExit?),
+}
+
+pub struct MixedArm {
+    pub prefixes: List[Scope]
+    pub suffix: Scope
+    pub tail: Id[Expr]?
+    pub cond: Id[Expr]
+    pub then_arm: MixedBranch
+    pub else_arm: MixedBranch
+}
+
+pub enum MixedBranch {
+    Jump(JumpArm),
+    Mixed(Box[MixedPlan]),
+    Fallthrough(Id[Block]?),
+}
+
+pub enum JumpArm {
+    /// The path, and how many of its scopes are inherited.
+    Direct(Box[CleanupPath], usize),
+    Conditional(Box[JumpConditional]),
+    Sequence(Box[JumpSequence]),
+}
+
+pub struct JumpSequence {
+    pub terminal: JumpArm
+    pub prefix: Scope
+    pub wrappers: List[Scope]
+    pub exits: List[StatementExit]
+}
+
+pub struct JumpConditional {
+    pub prefixes: List[Scope]
+    pub cond: Id[Expr]
+    pub then_arm: JumpArm
+    pub else_arm: JumpArm
+}
+
+pub enum StatementEnd {
+    /// A jump at the end, or none, and the operand or tail.
+    Result(Jump?, Id[Expr]?),
+    Conditional(StatementExit),
+    BorrowedTail(Id[Expr]),
+    Nested(CleanupPath),
+}
+
+pub struct StatementExit {
+    pub index: usize
+    pub kind: ExitKind
+}
+
+pub enum ExitKind {
+    Conditional(Box[ConditionalStatement]),
+    Structured(Box[JumpResult]),
+    Initialize(u32, Box[JumpResult]),
+    Assign(Box[AssignmentExit]),
+    Reference(Box[ReferenceExit]),
+}
+
+pub struct ConditionalStatement {
+    pub cond: Id[Expr]
+    pub then_arm: CleanupArm
+    pub else_arm: CleanupArm
+}
+
+pub copy struct ConditionalExit {
+    pub prefix: Scope
+    pub test: Id[Expr]
+    pub suffix: Scope
+    pub tail: Id[Expr]?
+    pub returns_arm: bool
+}
+
+/// A part of a result carried out of a scope (stage0's `ResultPart`).
+pub enum Part {
+    Plain(Id[Expr]),
+    Invoke(Id[Expr]),
+    BoxAddress(u32, Span),
+    RefAddress(u32),
+    Cleanup(Scope),
+    Prefix(Scope),
+    Discard(Box[JumpResult]),
+    /// The condition, the jump, and whether it exits when true.
+    ConditionalExit(Id[Expr], Box[JumpArm], bool),
+    ExitingPrefix(SequencePrefix),
+    Stable(u32, Id[Expr]),
+    /// The owner, its place, and the view.
+    ReferencedView(u32, Place, Id[Expr]),
+    /// The owner, the place borrowed, the value, and the slice it comes from.
+    Captured(u32, Place, Id[Expr], Id[Expr]?),
+}
+
+pub enum JumpResult {
+    Exit(Box[JumpArm]),
+    BorrowedSequence(Box[BorrowedSequence]),
+    Parts(List[Part]),
+    Forwarded(ForwardedResult),
+    /// The exit, its condition, the leading members, and the two arms.
+    Conditional(ConditionalExit, Id[Expr], List[Part], Box[CleanupArm], Box[CleanupArm]),
+    /// The scrutinee, the leading members, and the arms.
+    Match(Id[Expr], List[Part], List[MatchJumpArm]),
+}
+
+pub struct CleanupPath {
+    pub scopes: List[Scope]
+    pub result: JumpResult
+    pub jump: Jump
+}
+
+pub struct MatchJumpArm {
+    /// The `match` and the arm's index in it.
+    pub arm: (Id[Expr], usize)
+    pub transfer: MatchArmTransfer
+}
+
+pub enum MatchArmTransfer {
+    Body(JumpResult, GuardPlan),
+    GuardExit(JumpArm),
+}
+
+pub enum GuardPlan {
+    Plain,
+    Block(ForwardedResult),
+    Conditional(Box[MixedArm]),
+    Structured(Box[JumpResult]),
+}
+
+/// An index of a place, and the plan of its exits if it may exit.
+pub struct IndexedInput {
+    pub index: Id[Expr]
+    pub result: JumpResult?
+}
+
+pub struct AssignmentExit {
+    pub place: Place
+    pub span: Span
+    pub value: AssignmentValue
+    pub indices: List[IndexedInput]
+    pub reaches_store: bool
+}
+
+pub enum AssignmentValue {
+    Result(JumpResult),
+    Match(Id[Expr], List[Part], List[AssignmentMatchArm]),
+    Branch(Box[AssignmentStoreBranch]),
+    /// Local scopes, prefixes, and the assignment they lead to.
+    Forwarded(List[Scope], List[SequencePrefix], Box[AssignmentExit]),
+    Retained(List[Part], CapturePrefix),
+}
+
+pub enum CapturePrefix {
+    None,
+    Mixed(Box[MixedPlan], List[Scope]),
+    /// Local scopes, prefixes, and the tail.
+    Forwarded(List[Scope], List[SequencePrefix], Id[Expr]?),
+}
+
+pub struct AssignmentMatchArm {
+    pub arm: (Id[Expr], usize)
+    pub guard_plan: GuardPlan?
+    pub transfer: AssignmentMatchTransfer
+}
+
+pub enum AssignmentMatchTransfer {
+    Exit(Box[JumpArm]),
+    Store(AssignmentExit),
+}
+
+pub struct AssignmentStoreBranch {
+    pub cond: Id[Expr]
+    pub leading: List[Part]
+    pub prefixes: List[SequencePrefix]
+    pub then_arm: AssignmentMatchTransfer
+    pub else_arm: AssignmentMatchTransfer
+}
+
+pub struct ReferenceExit {
+    pub id: u32
+    pub place: Place
+    pub indices: List[IndexedInput]
+}
+
+/// A member of a call or aggregate split along branches (stage0's
+/// `Member`).
+pub copy enum Member {
+    Expr(Id[Expr]),
+    /// A borrowed array argument: the call and the argument's index.
+    AddressArg(Id[Expr], usize),
+    Callee(u32, Id[Expr]),
+    Invoke(Id[Expr]),
+    BoxAddress(u32, Span),
+    RefAddress(u32),
+    /// Entering a block's statements before its tail.
+    Enter(Scope),
+    Leave(Scope),
+}
+
+pub fn copy_scopes(s: [Scope]) -> List[Scope] {
+    var out = List[Scope].new()
+    for x in s {
+        out.push(x)
+    }
+    out
+}
+
+/// `s` followed by `x`.
+pub fn with_scope(s: [Scope], x: Scope) -> List[Scope] {
+    var out = copy_scopes(s)
+    out.push(x)
+    out
+}
+
+pub fn parts_have_exits(parts: [Part]) -> bool {
+    for p in parts {
+        if p is .Discard(_) || p is .ExitingPrefix(_) || p is .ConditionalExit(_, _, _) {
+            return true
+        }
+    }
+    false
+}

@@ -1,0 +1,282 @@
+// The statements of a scope that may exit, and their plans (stage0/src/
+// borrow/live/blocks/results.rs `statement_exits` through
+// `localize_forwarded_fallthrough`): an `if` with an arm that jumps, an
+// initializer, assignment or `ref` binding whose inputs may exit, and
+// structured statements (`match`, blocks, calls, constructors).
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Proj, Root, Expr, Block, Stmt, LocalKind, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_plan.{Scope, Part, JumpResult, CleanupArm, ForwardedResult, BorrowedSequence, StatementExit, ExitKind, AssignmentExit, AssignmentValue, CapturePrefix, AssignmentMatchTransfer, ReferenceExit, IndexedInput, MatchJumpArm, MatchArmTransfer, with_scope}
+import self.borrow_ir.{place_indices}
+
+/// What the planners need of a statement, copied out of its block.
+pub enum StmtView {
+    Expr(Id[Expr]),
+    Init(u32, Id[Expr]),
+    Ref(u32, Place),
+    /// The place, the value, the span of the store, and whether it is a
+    /// compound assignment.
+    Assign(Place, Id[Expr], Span, bool),
+    Other,
+}
+
+impl Globals {
+    pub fn stmt_view(self, b: Id[Block], k: usize) -> StmtView {
+        ref blk = self.body.blocks.get(b)
+        match blk.stmts[k] {
+            .Expr(e) => StmtView.Expr(e),
+            .Let(id, Some(e)) => StmtView.Init(id, e),
+            .LetRef(id, p) => StmtView.Ref(id, copy_place(p)),
+            .Assign(p, v) => StmtView.Assign(copy_place(p), v, self.espan(v), false),
+            .CompoundAssign(p, _, v, sp) => StmtView.Assign(copy_place(p), v, sp, true),
+            _ => StmtView.Other,
+        }
+    }
+
+    fn is_loop_expr(self, e: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(e)
+        x.kind is .Loop(_, _) || x.kind is .While(_, _, _) || x.kind is .For(_, _, _, _, _, _) || x.kind is .ForEach(_, _, _, _, _)
+    }
+
+    /// The exits of a scope's statements, each prefix checked before it
+    /// is used as an enclosing cleanup scope (stage0's `statement_exits`).
+    pub fn statement_exits(mut self, src: Sources, s: Scope, inherited: [Scope]) -> List[StatementExit]? {
+        var exits = List[StatementExit].new()
+        for k in s.start..s.end {
+            const one = Scope { block: s.block, start: k, end: k + 1 }
+            const view = self.stmt_view(s.block, k)
+            // A loop handles its jumps in the loop scan.
+            const looped = match view {
+                .Expr(e) | .Init(_, e) => self.is_loop_expr(e),
+                _ => false,
+            }
+            if looped || self.scope_falls_through(one) {
+                continue
+            }
+            const prefix = Scope { block: s.block, start: s.start, end: k }
+            const exit = match view {
+                .Expr(test) => self.nonterminal_statement_exit(src, prefix, test, inherited)?,
+                .Init(id, init) => self.initializer_statement_exit(src, prefix, id, init, inherited)?,
+                .Ref(id, p) => self.reference_statement_exit(src, prefix, id, p, inherited)?,
+                .Assign(p, v, sp, compound) => self.assignment_statement_exit(src, prefix, p, v, sp, compound, inherited)?,
+                .Other => return None,
+            }
+            exits.push(exit)
+        }
+        Some(exits)
+    }
+
+    pub fn assignment_statement_exit(mut self, src: Sources, prefix: Scope, place: Place, value: Id[Expr], span: Span, compound: bool, inherited: [Scope]) -> StatementExit? {
+        // Inline fields have no target expressions between RHS cleanup and the store.
+        var immediate = true
+        for pr in place.path {
+            immediate = immediate && pr is .Field(_)
+        }
+        const vt = self.ety(value)
+        const scoped = self.bw_scoped(src, vt)
+        if scoped && !self.supports_retained_store(src, compound, place, vt) {
+            return None
+        }
+        const scopes = with_scope(inherited, prefix)
+        const index = prefix.end - prefix.start
+        const split_rhs = !immediate && scoped && (self.nested_block(value) is Some(_) || self.if_parts(value) is Some(_) || self.match_parts(value) is Some(_))
+        var parts: List[Part]? = None
+        if self.normal(value) && !split_rhs {
+            parts = self.cleanup_result(src, Some(value))
+        }
+        var plan: AssignmentValue? = None
+        if parts is Some(_) {
+            const ps = parts.take_out().unwrap()
+            plan = Some(if scoped { AssignmentValue.Retained(ps, CapturePrefix.None) } else { AssignmentValue.Result(JumpResult.Parts(ps)) })
+        } else if scoped && (!immediate || self.is_constructor(value)) {
+            if self.match_parts(value) is Some(m) {
+                const arms = self.retained_match_assignment(src, m.0, value, place, span, scopes[..])?
+                plan = Some(AssignmentValue.Match(m.0, List.new(), arms))
+            } else {
+                const result = self.forwardable_result(src, value, scopes[..])?
+                return match self.retained_assignment_transfer(src, result, place, span, scopes[..])? {
+                    .Store(a) => Some(StatementExit { index, kind: ExitKind.Assign(Box.new(a)) }),
+                    .Exit(_) => None,
+                }
+            }
+        } else if self.is_constructor(value) {
+            plan = Some(AssignmentValue.Retained(self.aggregate_exit_parts(src, value, scopes[..])?, CapturePrefix.None))
+        } else {
+            plan = Some(AssignmentValue.Result(self.exiting_input_result(src, value, scopes[..])?))
+        }
+        const v = plan.take_out().unwrap()
+        var indices = List[IndexedInput].new()
+        if self.input_completes(value) && !(v is .Match(_, _, _)) {
+            indices = self.plan_index_inputs(src, place, scopes[..])?
+        }
+        var reaches = self.input_completes(value)
+        for ix in indices {
+            reaches = reaches && self.input_completes(ix.index)
+        }
+        const a = AssignmentExit { place: copy_place(place), span, value: v, indices, reaches_store: reaches }
+        Some(StatementExit { index, kind: ExitKind.Assign(Box.new(a)) })
+    }
+
+    fn supports_retained_store(self, src: Sources, compound: bool, place: Place, t: Ty) -> bool {
+        const view_ty = t is .Str || t is .Slice(_) || t is .Ref(_) || t is .Tuple(_) || t is .Struct(_) || t is .Array(_) || t is .Enum(_)
+        const view_rhs = view_ty && self.ir_is_copy(src, t) && !compound
+        if !view_rhs {
+            return false
+        }
+        if place.root is .Local(id) && self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] {
+            return true
+        }
+        match self.inline_alias_root(src, place) {
+            Some(id) => self.bw_local_kind(id) is .Ref(true) && self.bw.alias_storage[id as usize] is Some(_),
+            None => false,
+        }
+    }
+
+    pub fn forwardable_result(mut self, src: Sources, value: Id[Expr], scopes: [Scope]) -> JumpResult? {
+        if self.jump_result(src, Some(value), scopes) is Some(r) {
+            return Some(r)
+        }
+        // An exit can skip a later registration even when no defer is
+        // active while the RHS is evaluated.
+        const b = self.nested_block(value)?
+        match self.forwarded_result_plan(src, b, scopes, false) {
+            Some(f) => Some(JumpResult.Forwarded(f)),
+            None => None,
+        }
+    }
+
+    pub fn aggregate_exit_parts(mut self, src: Sources, value: Id[Expr], scopes: [Scope]) -> List[Part]? {
+        var parts = List[Part].new()
+        if !self.collect_result_parts(src, value, mut parts, true, scopes) {
+            return None
+        }
+        Some(parts)
+    }
+
+    fn initializer_statement_exit(mut self, src: Sources, prefix: Scope, id: u32, init: Id[Expr], inherited: [Scope]) -> StatementExit? {
+        const scopes = with_scope(inherited, prefix)
+        const plan = self.exiting_input_result(src, init, scopes[..])?
+        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Initialize(id, Box.new(plan)) })
+    }
+
+    pub fn exiting_input_result(mut self, src: Sources, input: Id[Expr], scopes: [Scope]) -> JumpResult? {
+        if self.cleanup_jump(input) is Some(_) {
+            return Some(JumpResult.Exit(Box.new(self.terminal_jump(src, input, scopes, scopes.len())?)))
+        }
+        self.structured_statement_result(src, input, scopes)
+    }
+
+    fn reference_statement_exit(mut self, src: Sources, prefix: Scope, id: u32, place: Place, inherited: [Scope]) -> StatementExit? {
+        const scopes = with_scope(inherited, prefix)
+        const indices = self.plan_index_inputs(src, place, scopes[..])?
+        const r = ReferenceExit { id, place: copy_place(place), indices }
+        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Reference(Box.new(r)) })
+    }
+
+    pub fn plan_index_inputs(mut self, src: Sources, place: Place, scopes: [Scope]) -> List[IndexedInput]? {
+        var out = List[IndexedInput].new()
+        var ixs = List[Id[Expr]].new()
+        place_indices(place, mut ixs)
+        for index in ixs {
+            var result: JumpResult? = None
+            if !self.normal(index) {
+                result = Some(self.exiting_input_result(src, index, scopes)?)
+            }
+            out.push(IndexedInput { index, result })
+            // An unreachable index must not prevent analysis of an earlier jump.
+            if !self.input_completes(index) {
+                break
+            }
+        }
+        Some(out)
+    }
+
+    pub fn input_completes(self, e: Id[Expr]) -> bool {
+        !(self.ety(e) is .Never) && self.cleanup_jump(e) is None
+    }
+
+    pub fn structured_statement_result(mut self, src: Sources, test: Id[Expr], scopes: [Scope]) -> JumpResult? {
+        const plan = match self.nested_block(test) {
+            // Exits can bypass defers registered after this statement,
+            // even when the block itself has no active cleanup.
+            Some(b) => JumpResult.Forwarded(self.forwarded_result_plan(src, b, scopes, false)?),
+            None => self.jump_result(src, Some(test), scopes)?,
+        }
+        localize_arm_result(plan, scopes.len())
+    }
+}
+
+/// Trimming fallthrough cleanup to the statement's own scopes; jumps
+/// keep their active scopes (stage0's `localize_statement_arm_result`
+/// and the functions it calls, which change the plan in place).
+pub fn localize_arm_result(take r0: JumpResult, inherited: usize) -> JumpResult? {
+    var r = r0
+    match take r {
+        // A directly nested match adds no cleanup scope of its own.
+        .Match(s, leading, arms) => {
+            var out = List[MatchJumpArm].new()
+            var arms_v = arms
+            for a0 in take arms_v {
+                var a = a0
+                const t = match take a.transfer {
+                    .GuardExit(j) => MatchArmTransfer.GuardExit(j),
+                    .Body(result, guard) => MatchArmTransfer.Body(localize_arm_result(result, inherited)?, guard),
+                }
+                out.push(MatchJumpArm { arm: a.arm, transfer: t })
+            }
+            Some(JumpResult.Match(s, leading, out))
+        },
+        .Conditional(exit, cond, leading, a, b) => {
+            const ta = localize_arm(Box.into_inner(a), inherited + 1)?
+            const tb = localize_arm(Box.into_inner(b), inherited + 1)?
+            Some(JumpResult.Conditional(exit, cond, leading, Box.new(ta), Box.new(tb)))
+        },
+        .BorrowedSequence(p) => Some(JumpResult.BorrowedSequence(Box.new(localize_sequence(Box.into_inner(p), inherited)?))),
+        .Forwarded(p) => Some(JumpResult.Forwarded(localize_forwarded(p, inherited)?)),
+        other => Some(other),
+    }
+}
+
+pub fn localize_sequence(take p: BorrowedSequence, inherited: usize) -> BorrowedSequence? {
+    const arm_scopes = p.scopes.len() + 1
+    var seq = p
+    var term = std.mem.replace(mut seq.terminal.then_arm, CleanupArm.Fallthrough(None, List.new()))
+    seq.terminal.then_arm = localize_arm(term, arm_scopes)?
+    term = std.mem.replace(mut seq.terminal.else_arm, CleanupArm.Fallthrough(None, List.new()))
+    seq.terminal.else_arm = localize_arm(term, arm_scopes)?
+    // Exit plans still retain the enclosing scopes active at their jump.
+    seq.scopes = drop_front(seq.scopes[..], inherited)
+    Some(seq)
+}
+
+pub fn localize_arm(take a0: CleanupArm, inherited: usize) -> CleanupArm? {
+    var a = a0
+    match take a {
+        .ForwardedResult(p) => Some(CleanupArm.ForwardedResult(localize_forwarded(p, inherited)?)),
+        .BorrowedSequence(p) => Some(CleanupArm.BorrowedSequence(Box.new(localize_sequence(Box.into_inner(p), inherited)?))),
+        .ConditionalResult(prefix, r) => Some(CleanupArm.ConditionalResult(prefix, localize_arm_result(r, inherited + 1)?)),
+        other => Some(other),
+    }
+}
+
+/// Nested plans were built with the full scope list. Trim only
+/// fallthrough cleanup; jumps must retain their active scopes.
+pub fn localize_forwarded(take p: ForwardedResult, inherited: usize) -> ForwardedResult? {
+    var f = p
+    const n = f.scopes.len()
+    const r = std.mem.replace(mut f.result, Box.new(JumpResult.Parts(List.new())))
+    f.result = Box.new(localize_arm_result(Box.into_inner(r), n)?)
+    f.scopes = drop_front(f.scopes[..], inherited)
+    Some(f)
+}
+
+/// The scopes after the first `n`.
+pub fn drop_front(s: [Scope], n: usize) -> List[Scope] {
+    var out = List[Scope].new()
+    for k in n..s.len() {
+        out.push(s[k])
+    }
+    out
+}

@@ -257,15 +257,22 @@ pub fn check_command(o: Options) -> i32 {
     }
     var g = new_globals(src)
     var bodies = List[Body?].new()
+    match owned(mut g, src, mut bodies) {
+        Ok(_) => 0,
+        Err(status) => status,
+    }
+}
+
+/// The checker, move checking and the borrow check, as every command but
+/// `ir` and `flow` runs them (stage0's `check_ownership`): the main
+/// function, or the exit status after reporting errors.
+fn owned(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> Result[u32, i32] {
     var fns = String.new()
-    const _ = match flowed(mut g, src, mut bodies, false, mut fns) {
-        Ok(m) => m,
-        Err(status) => return status,
+    const main = flowed(mut g, src, mut bodies, false, mut fns)?
+    match borrow_checked(mut g, src, mut bodies) {
+        Some(status) => Err(status),
+        None => Ok(main),
     }
-    if borrow_checked(mut g, src, mut bodies) is Some(status) {
-        return status
-    }
-    0
 }
 
 /// The borrow check of every function, after move checking found no
@@ -432,9 +439,7 @@ fn explained(g: Globals, src: Sources, k: usize) -> bool {
     false
 }
 
-/// Runs `andlang emit-c FILE`: the C translation unit. The function bodies
-/// are not yet ported: it prints the declarations that precede them (from
-/// the program's file name to the statics) and exits with status 3.
+/// Runs `andlang emit-c FILE`: the C translation unit.
 pub fn emit_c_command(o: Options) -> i32 {
     const unit = match compile_c(o) {
         Ok(u) => u,
@@ -466,8 +471,7 @@ pub fn compile_c(o: Options) -> Result[CUnit, i32] {
     const src = program_sources(o)?
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    var fns = String.new()
-    const main = flowed(mut g, src, mut bodies, false, mut fns)?
+    const main = owned(mut g, src, mut bodies)?
     const live = g.live_fns(src, bodies[..], main)
     one_unit(mut g, src, mut bodies, live[..], main)
 }
@@ -479,8 +483,7 @@ fn build_c(o: Options) -> Result[BuildC, i32] {
     const src = program_sources(o)?
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    var fns = String.new()
-    const main = flowed(mut g, src, mut bodies, false, mut fns)?
+    const main = owned(mut g, src, mut bodies)?
     const live = g.live_fns(src, bodies[..], main)
     var n: usize = 0
     for l in live {

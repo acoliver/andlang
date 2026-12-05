@@ -2,23 +2,36 @@
 // borrow/live/blocks.rs `scan_cleanup_path`, `scan_result_and_cleanup`,
 // `scan_result_part`, `scan_statements`; blocks/cleanup.rs
 // `scan_tail_with_registered_defers`, `seed_cleanup_jump`,
-// `crosses_registered_defer`, `scan_crossed_loop_defers`).
+// `crosses_registered_defer`, `scan_crossed_loop_defers`; cfg.rs
+// `register_result_place`, `cleanup_use`).
 
 import self.ir.{Expr, Block, Stmt, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse, live_add, live_remove}
-import self.borrow_cleanup.{Scope, Jump, Part}
+import self.borrow_plan.{Scope, Jump, Part, JumpResult, JumpArm, CleanupPath, parts_have_exits}
 
 impl Globals {
-    /// A jump with a result whose parts fall through: the result is live
-    /// during the cleanup of every scope, then each scope's statements.
-    pub fn scan_cleanup_path(mut self, src: Sources, scopes: [Scope], jump: Jump, take parts: List[Part], mut live: List[LiveUse]) {
-        self.scan_result_and_cleanup(src, parts, scopes, Some(jump), mut live)
-        var k = scopes.len()
-        while k > 0 {
-            k -= 1
-            self.scan_statements(src, scopes[k], true, mut live)
+    /// A jump whose result's parts fall through: the result is live
+    /// during the cleanup of every scope, then each scope's statements;
+    /// otherwise the path is lowered into a graph.
+    pub fn scan_cleanup_path(mut self, src: Sources, take path: CleanupPath, mut live: List[LiveUse]) {
+        var p = path
+        if p.result is .Parts(ps) && !parts_have_exits(ps[..]) {
+            const parts = match std.mem.replace(mut p.result, JumpResult.Parts(List.new())) {
+                .Parts(ps) => ps,
+                _ => List.new(),
+            }
+            self.scan_result_and_cleanup(src, parts, p.scopes[..], Some(p.jump), mut live)
+            var k = p.scopes.len()
+            while k > 0 {
+                k -= 1
+                self.scan_statements(src, p.scopes[k], true, mut live)
+            }
+            return
         }
+        const none = List[Scope].new()
+        const exit = JumpResult.Exit(Box.new(JumpArm.Direct(Box.new(p), 0)))
+        self.scan_result_cfg(src, exit, none[..], None, mut live)
     }
 
     /// The complete result is live during cleanup; each fresh borrow stops
@@ -50,16 +63,16 @@ impl Globals {
                 self.scan_live_block(src, d, mut live)
             }
         }
-        var k = parts.len()
-        while k > 0 && !self.bw.reported {
-            k -= 1
-            self.scan_result_part(src, parts[k], slot + k, mut live)
+        var ps = parts
+        while !ps.is_empty() && !self.bw.reported {
+            const i = ps.len() - 1
+            self.scan_result_part(src, ps.pop().unwrap(), slot + i, mut live)
         }
         self.cap_split_off(slot)
         self.bw.capture_slots = slot
     }
 
-    fn register_result_place(mut self, src: Sources, part: Part, slot: usize) {
+    pub fn register_result_place(mut self, src: Sources, part: Part, slot: usize) {
         match part {
             .Captured(owner, p, _, _) | .ReferencedView(owner, p, _) => {
                 if self.owned_storage_root(src, p) == Some(owner) {
@@ -75,25 +88,33 @@ impl Globals {
         match part {
             .Captured(owner, _, value, source) => Some(LiveUse.CleanupResult(slot, owner, self.espan(source.unwrap_or(value)))),
             .ReferencedView(owner, _, value) => Some(LiveUse.CleanupResult(slot, owner, self.espan(value))),
-            .Stable(id, _) => Some(LiveUse.Local(id)),
+            .BoxAddress(owner, creation) => Some(LiveUse.CleanupResult(slot, owner, creation)),
+            .Stable(id, _) | .RefAddress(id) => Some(LiveUse.Local(id)),
             _ => None,
         }
     }
 
-    fn scan_result_part(mut self, src: Sources, part: Part, slot: usize, mut live: List[LiveUse]) {
+    pub fn scan_result_part(mut self, src: Sources, take part_in: Part, slot: usize, mut live: List[LiveUse]) {
+        var part = part_in
         const usage = self.cleanup_use(part, slot)
-        match part {
+        match take part {
             .Captured(_, p, value, source) => self.scan_captured_value(src, usage.unwrap(), p, value, source, mut live),
             .ReferencedView(_, _, value) => {
                 const _ = live_remove(mut live, usage.unwrap())
                 self.scan_live_result(src, value, mut live)
             },
             .Plain(value) | .Stable(_, value) => self.scan_live_result(src, value, mut live),
-            .Cleanup(b) => {
-                const scopes = [self.whole(b)]
+            .BoxAddress(_, _) => {
+                const _ = live_remove(mut live, usage.unwrap())
+            },
+            .RefAddress(id) => live_add(mut live, LiveUse.Local(id)),
+            .Invoke(call) => self.check_live_mut_args(src, call, live[..]),
+            .Cleanup(s) => {
+                const scopes = [s]
                 self.scan_result_and_cleanup(src, List.new(), scopes[..], None, mut live)
             },
-            .Prefix(b, _) => self.scan_statements(src, self.whole(b), true, mut live),
+            .Prefix(s) => self.scan_statements(src, s, true, mut live),
+            _ => {},
         }
     }
 
@@ -107,7 +128,7 @@ impl Globals {
         }
         var stmts = self.take_stmts(s.block)
         var k = s.end
-        while k > 0 && !self.bw.reported {
+        while k > s.start && !self.bw.reported {
             k -= 1
             if stmts[k] is .Defer(_) {
                 const _ = self.bw.enclosing_defers.pop()

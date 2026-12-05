@@ -375,7 +375,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1251);
+    whole_dumps_match(IR, 1252);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -384,7 +384,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1233);
+    whole_dumps_match(FLOW, 1234);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -471,14 +471,20 @@ fn flow_diagnostics_match_stage0() {
     rejections_match(FLOW, 208);
 }
 
-/// Diagnostics parity ([`docs/roadmap/v0.1-mvp.md`], criterion 3): the
-/// programs stage0's `check` rejects, by the end of the borrow check. The
-/// live-borrow check is ported except for the paths stage0 plans
-/// separately (statements that may jump while they assign or call, and
-/// `defer` cleanup on jumps); a program that needs one is not yet ported.
+/// Diagnostics parity ([`docs/roadmap/v0.1-mvp.md`], criterion 3): every
+/// program stage0's `check` rejects, by the end of the borrow check
+/// (including the paths it plans through `defer` cleanup, statements that
+/// may exit and branching members), gets the same diagnostics.
 #[test]
 fn check_diagnostics_match_stage0() {
-    rejections_match(CHECK, 494);
+    rejections_match(CHECK, 899);
+}
+
+/// Building runs the same checks: `emit-c` rejects every program stage0's
+/// rejects, with its diagnostics.
+#[test]
+fn emit_c_diagnostics_match_stage0() {
+    rejections_match(EMIT_C, 899);
 }
 
 /// Whether stage0's `check` accepts a program: no errors after the
@@ -499,12 +505,13 @@ fn stage0_accepts(path: &Path) -> bool {
 }
 
 /// The other half of diagnostics parity: every program stage0's `check`
-/// accepts is accepted, or (status 3) needs a path not yet ported; none
-/// is rejected. `at_least` are accepted.
+/// accepts, and the self-hosted compiler itself, is accepted.
 #[test]
 fn check_accepts_as_stage0() {
     let _ = compiler();
-    let results = par_map(&programs(), |p| {
+    let mut programs = programs();
+    programs.push(repo_root().join("compiler"));
+    let results = par_map(&programs, |p| {
         if !stage0_accepts(p) {
             return None;
         }
@@ -531,7 +538,7 @@ fn check_accepts_as_stage0() {
         results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
     eprintln!("check: {same} programs accepted, {not_ported} not yet ported, {} rejected", differ.len());
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert!(same >= 251, "only {same} programs accepted (at least 251 expected)");
+    assert_eq!((same, not_ported), (543, 0), "programs accepted, and not yet ported");
 }
 
 /// Every program stage0 rejects in `phase` gets its diagnostics; at least

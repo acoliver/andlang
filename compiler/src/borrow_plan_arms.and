@@ -1,0 +1,269 @@
+// The arms of conditional exits (stage0/src/borrow/live/blocks.rs
+// `cleanup_arm` through `terminal_jump`): an arm jumps, falls through,
+// forwards a borrowed result, or mixes exits and fallthrough.
+
+import self.ir.{Expr, Block}
+import self.globals.{Globals, Sources}
+import self.borrow_plan.{Scope, Part, JumpResult, CleanupArm, BorrowedSequence, SequencePrefix, MixedPlan, MixedArm, MixedBranch, JumpArm, JumpSequence, JumpConditional, ExitKind, ConditionalStatement, ConditionalExit, StatementExit, with_scope, copy_scopes}
+
+impl Globals {
+    /// Whether a tail forwards a borrowed result (stage0's
+    /// `is_forwarded_scoped_tail`).
+    pub fn is_forwarded_scoped_tail(self, e: Id[Expr]) -> bool {
+        self.nested_block(e) is Some(_) || self.match_parts(e) is Some(_) || self.is_constructor(e)
+    }
+
+    pub fn is_exiting_aggregate(self, e: Id[Expr]) -> bool {
+        self.is_constructor(e) && !self.normal(e)
+    }
+
+    pub fn is_exiting_call(self, e: Id[Expr]) -> bool {
+        self.is_call(e) && !self.normal(e)
+    }
+
+    /// One arm of a conditional exit (stage0's `cleanup_arm`).
+    pub fn cleanup_arm(mut self, src: Sources, exit: ConditionalExit, block: Id[Block]?, inherited: [Scope]) -> CleanupArm? {
+        const b = match block {
+            Some(b) => b,
+            None => return Some(CleanupArm.Fallthrough(None, self.cleanup_result(src, exit.tail)?)),
+        }
+        var scopes = with_scope(inherited, exit.prefix)
+        if self.jump_arm(src, b, scopes[..]) is Some(arm) {
+            return Some(CleanupArm.Jump(arm))
+        }
+        const tail = self.block_tail(b)
+        const scoped = self.scoped_block(src, b)
+        if scoped && !exit.returns_arm {
+            return None
+        }
+        const exiting_result_tail = exit.returns_arm && tail is Some(t) && ((self.match_parts(t) is Some(_) && !self.normal(t)) || self.is_exiting_aggregate(t))
+        const exiting_block_tail = exit.returns_arm && tail is Some(t) && self.nested_block(t) is Some(_) && !self.normal(t) && !self.scope_falls_through(self.whole(b))
+        if exiting_result_tail || exiting_block_tail || (scoped && tail is Some(t) && self.is_forwarded_scoped_tail(t)) {
+            // A forwarded borrow or an exiting result can affect later
+            // defer registrations even when no cleanup is active here.
+            const require = !scoped && !exiting_result_tail
+            if self.forwarded_result_plan(src, b, scopes[..], require) is Some(plan) {
+                return Some(CleanupArm.ForwardedResult(plan))
+            }
+        }
+        if !self.falls_through_with(self.whole(b), tail) {
+            return self.exiting_cleanup_arm(src, exit, b, scopes[..])
+        }
+        if scoped && tail is Some(t) && (self.if_parts(t) is Some(_) || self.match_parts(t) is Some(_)) {
+            const prefix = self.whole(b)
+            scopes.push(prefix)
+            return Some(CleanupArm.ConditionalResult(prefix, self.jump_result(src, tail, scopes[..])?))
+        }
+        if scoped {
+            return Some(CleanupArm.ArmResult(b, self.cleanup_result(src, Some(tail?))?))
+        }
+        Some(CleanupArm.Fallthrough(Some(b), self.cleanup_result(src, exit.tail)?))
+    }
+
+    /// An arm whose statements or tail may exit.
+    fn exiting_cleanup_arm(mut self, src: Sources, exit: ConditionalExit, b: Id[Block], scopes: [Scope]) -> CleanupArm? {
+        if self.borrowed_sequence(src, b, scopes) is Some(seq) {
+            return Some(CleanupArm.BorrowedSequence(Box.new(seq)))
+        }
+        const tail = self.block_tail(b)
+        const scoped = self.scoped_block(src, b)
+        var plan = match self.mixed_plan(src, b, scopes) {
+            Some(p) => p,
+            None => {
+                // A borrowed tail stays live while this branch unwinds its
+                // defers; its earlier exits carry no fallthrough result.
+                if scoped && tail is Some(t) && self.normal(t) {
+                    return match self.forwarded_result(src, b, scopes) {
+                        Some(f) => Some(CleanupArm.ForwardedResult(f)),
+                        None => None,
+                    }
+                }
+                // A statement exit can bypass later registration even when
+                // the branch has no active cleanup.
+                const tail_ok = match tail {
+                    None => true,
+                    Some(t) => self.normal(t) || self.nested_block(t) is Some(_) || self.if_parts(t) is Some(_),
+                }
+                if exit.returns_arm && !scoped && tail_ok {
+                    return match self.forwarded_result_plan(src, b, scopes, false) {
+                        Some(f) => Some(CleanupArm.ForwardedResult(f)),
+                        None => None,
+                    }
+                }
+                return None
+            },
+        }
+        if scoped {
+            const t = self.mixed_plan_tail(plan)?
+            const parts = self.cleanup_result(src, Some(t))?
+            return Some(CleanupArm.MixedResult(Box.new(plan), parts))
+        }
+        const parts = self.cleanup_result(src, exit.tail)?
+        Some(CleanupArm.Mixed(Box.new(plan), parts))
+    }
+
+    fn mixed_plan_tail(self, plan: MixedPlan) -> Id[Expr]? {
+        match plan {
+            .Conditional(arm) => arm.get().tail,
+            .Sequence(b, _, _) => self.block_tail(b),
+        }
+    }
+
+    /// A borrowed `if` at the end of nested blocks with exits in their
+    /// statements (stage0's `borrowed_sequence`).
+    pub fn borrowed_sequence(mut self, src: Sources, block0: Id[Block], inherited: [Scope]) -> BorrowedSequence? {
+        var scopes = copy_scopes(inherited)
+        var wrappers = List[SequencePrefix].new()
+        var b = block0
+        while self.block_tail(b) is Some(t) && self.nested_block(t) is Some(nested) {
+            if !self.scoped_block(src, nested) {
+                return None
+            }
+            const stmts = self.whole(b)
+            const exits = self.statement_exits(src, stmts, scopes[..])?
+            wrappers.push(SequencePrefix { stmts, exits })
+            scopes.push(stmts)
+            b = nested
+        }
+        const tail = self.block_tail(b)?
+        const (cond, then_b, else_b) = self.if_parts(tail)?
+        const otherwise = else_b?
+        if !self.scoped_expr(src, tail) || !self.normal(cond) {
+            return None
+        }
+        const prefix = self.whole(b)
+        const exits = self.statement_exits(src, prefix, scopes[..])?
+        if inherited.is_empty() && !self.any_defers(scopes[..]) && !self.has_defers(prefix) {
+            return None
+        }
+        if inherited.is_empty() && exits.is_empty() && wrappers.is_empty() {
+            return None
+        }
+        const exit = ConditionalExit { prefix, test: tail, suffix: self.empty_scope(b), tail: None, returns_arm: true }
+        const then_arm = self.cleanup_arm(src, exit, Some(then_b), scopes[..])?
+        const else_arm = self.cleanup_arm(src, exit, Some(otherwise), scopes[..])?
+        const terminal = ConditionalStatement { cond, then_arm, else_arm }
+        Some(BorrowedSequence { scopes, wrappers, prefix, tail, terminal, exits })
+    }
+
+    /// An `if` in a block where one arm jumps and the other falls through
+    /// (stage0's `mixed_arm`).
+    pub fn mixed_arm(mut self, src: Sources, block0: Id[Block], inherited: [Scope]) -> MixedArm? {
+        var scopes = copy_scopes(inherited)
+        var b = block0
+        while self.block_end(b) is Some(be) && self.nested_block(be.1) is Some(nested) {
+            // A scoped result can cross this scope only if its tail
+            // forwards it.
+            const scoped = self.scoped_block(src, b)
+            if scoped != self.scoped_block(src, nested) || (scoped && self.block_tail(b) is None) || !self.scope_falls_through(be.0) {
+                return None
+            }
+            scopes.push(be.0)
+            b = nested
+        }
+        const exit = self.conditional_exit(src, b)?
+        const (cond, then_b, else_b) = self.if_parts(exit.test)?
+        if !self.normal(cond) || !self.scope_falls_through(exit.prefix) {
+            return None
+        }
+        scopes.push(exit.prefix)
+        const then_arm = self.mixed_branch(src, Some(then_b), scopes[..])?
+        const else_arm = self.mixed_branch(src, else_b, scopes[..])?
+        if (then_arm is .Jump(_) && else_arm is .Jump(_)) || (then_arm is .Fallthrough(_) && else_arm is .Fallthrough(_)) {
+            return None
+        }
+        var prefixes = List[Scope].new()
+        for k in inherited.len()..scopes.len() {
+            prefixes.push(scopes[k])
+        }
+        Some(MixedArm { prefixes, suffix: exit.suffix, tail: exit.tail, cond, then_arm, else_arm })
+    }
+
+    pub fn mixed_branch(mut self, src: Sources, block: Id[Block]?, inherited: [Scope]) -> MixedBranch? {
+        const b = match block {
+            Some(b) => b,
+            None => return Some(MixedBranch.Fallthrough(None)),
+        }
+        if self.jump_arm(src, b, inherited) is Some(j) {
+            return Some(MixedBranch.Jump(j))
+        }
+        if self.scoped_block(src, b) {
+            return None
+        }
+        if self.falls_through_with(self.whole(b), self.block_tail(b)) {
+            return Some(MixedBranch.Fallthrough(block))
+        }
+        match self.mixed_plan(src, b, inherited) {
+            Some(p) => Some(MixedBranch.Mixed(Box.new(p))),
+            None => None,
+        }
+    }
+
+    pub fn mixed_plan(mut self, src: Sources, b: Id[Block], inherited: [Scope]) -> MixedPlan? {
+        if self.mixed_arm(src, b, inherited) is Some(arm) {
+            return Some(MixedPlan.Conditional(Box.new(arm)))
+        }
+        var tail_exit: StatementExit? = None
+        if self.block_tail(b) is Some(t) && !self.normal(t) {
+            if self.scoped_block(src, b) {
+                return None
+            }
+            tail_exit = Some(self.nonterminal_statement_exit(src, self.whole(b), t, inherited)?)
+        }
+        const exits = self.statement_exits(src, self.whole(b), inherited)?
+        var structured = false
+        for e in exits {
+            structured = structured || !(e.kind is .Conditional(_))
+        }
+        if tail_exit is Some(te) {
+            structured = structured || !(te.kind is .Conditional(_))
+        }
+        const count = exits.len() + if tail_exit is Some(_) { 1 } else { 0 }
+        if structured || count > 1 {
+            return Some(MixedPlan.Sequence(b, exits, tail_exit))
+        }
+        None
+    }
+
+    /// A block that always ends in a jump (stage0's `jump_arm`).
+    pub fn jump_arm(mut self, src: Sources, block0: Id[Block], inherited: [Scope]) -> JumpArm? {
+        var scopes = copy_scopes(inherited)
+        var b = block0
+        while true {
+            const (prefix, end) = self.block_end(b)?
+            if !self.scope_falls_through(prefix) {
+                const exits = self.statement_exits(src, prefix, scopes[..])?
+                scopes.push(prefix)
+                const terminal = self.terminal_jump(src, end, scopes[..], scopes.len())?
+                var wrappers = List[Scope].new()
+                for k in inherited.len()..scopes.len() - 1 {
+                    wrappers.push(scopes[k])
+                }
+                return Some(JumpArm.Sequence(Box.new(JumpSequence { terminal, prefix, wrappers, exits })))
+            }
+            scopes.push(prefix)
+            match self.nested_block(end) {
+                Some(nb) => { b = nb },
+                None => return self.terminal_jump(src, end, scopes[..], inherited.len()),
+            }
+        }
+        None
+    }
+
+    pub fn terminal_jump(mut self, src: Sources, end: Id[Expr], scopes: [Scope], inherited: usize) -> JumpArm? {
+        if self.if_parts(end) is Some(i) && i.2 is Some(otherwise) {
+            if !self.normal(i.0) {
+                return None
+            }
+            var prefixes = List[Scope].new()
+            for k in inherited..scopes.len() {
+                prefixes.push(scopes[k])
+            }
+            const then_arm = self.jump_arm(src, i.1, scopes)?
+            const else_arm = self.jump_arm(src, otherwise, scopes)?
+            return Some(JumpArm.Conditional(Box.new(JumpConditional { prefixes, cond: i.0, then_arm, else_arm })))
+        }
+        const path = self.finish_cleanup_path(src, copy_scopes(scopes), inherited, end)?
+        Some(JumpArm.Direct(Box.new(path), inherited))
+    }
+}

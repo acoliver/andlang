@@ -105,6 +105,16 @@ import self.borrow_live_slices
 import self.borrow_conflict
 import self.borrow_cleanup
 import self.borrow_cleanup_scan
+import self.borrow_plan
+import self.borrow_parts
+import self.borrow_plan_blocks
+import self.borrow_plan_arms
+import self.borrow_plan_exits
+import self.borrow_plan_match
+import self.borrow_plan_members
+import self.borrow_cfg
+import self.borrow_cfg_lower
+import self.borrow_cfg_scan
 import self.flow_branch
 import self.flow_show
 import self.ir_types

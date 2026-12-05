@@ -1,0 +1,220 @@
+// Planning the paths through blocks that may jump (stage0/src/borrow/
+// live/blocks.rs `forwarded_result_plan` through `terminal_jump`):
+// conditional exits, arms that jump or fall through, sequences of
+// statements with exits, and borrowed results forwarded out of nested
+// blocks.
+
+import self.types.{Ty}
+import self.ir.{Expr, Block, Stmt}
+import self.globals.{Globals, Sources}
+import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupArm, ForwardedResult, BorrowedSequence, SequencePrefix, MixedPlan, MixedArm, MixedBranch, JumpArm, JumpSequence, JumpConditional, StatementEnd, StatementExit, ExitKind, ConditionalStatement, ConditionalExit, CleanupPath, with_scope, copy_scopes}
+
+impl Globals {
+    pub fn block_tail(self, b: Id[Block]) -> Id[Expr]? { self.body.blocks.get(b).tail }
+
+    /// No statements of block `b`.
+    pub fn empty_scope(self, b: Id[Block]) -> Scope { Scope { block: b, start: 0, end: 0 } }
+
+    pub fn scoped_block(self, src: Sources, b: Id[Block]) -> bool { self.bw_scoped(src, self.block_ty(b)) }
+
+    pub fn scoped_expr(self, src: Sources, e: Id[Expr]) -> bool { self.bw_scoped(src, self.ety(e)) }
+
+    pub fn forwarded_result(mut self, src: Sources, body: Id[Block], inherited: [Scope]) -> ForwardedResult? {
+        self.forwarded_result_plan(src, body, inherited, true)
+    }
+
+    /// Where a block may end inside the forwarded chain: a tail, a jump,
+    /// or an unscoped branch that may jump.
+    fn forwarded_end(self, src: Sources, body: Id[Block]) -> (Scope, Id[Expr])? {
+        const (prefix, end) = self.block_end(body)?
+        const branching = self.if_parts(end) is Some(_) || self.match_parts(end) is Some(_) || self.nested_block(end) is Some(_)
+        const ok = self.block_tail(body) is Some(_) || self.cleanup_jump(end) is Some(_) || (branching && !self.scoped_expr(src, end) && !self.normal(end))
+        if ok { Some((prefix, end)) } else { None }
+    }
+
+    /// A borrowed result forwarded out of a chain of nested blocks, each
+    /// prefix with its exits (stage0's `forwarded_result_plan`).
+    pub fn forwarded_result_plan(mut self, src: Sources, body0: Id[Block], inherited: [Scope], require_active_defer: bool) -> ForwardedResult? {
+        var scopes = copy_scopes(inherited)
+        var prefixes = List[SequencePrefix].new()
+        var body = body0
+        while true {
+            // There may be no result to carry; the prefix still owns its
+            // exit edges and any cleanup registered on fallthrough.
+            const (stmts, tail) = match self.forwarded_end(src, body) {
+                Some(e) => (e.0, Some(e.1)),
+                None => (self.whole(body), None),
+            }
+            const exits = self.statement_exits(src, stmts, scopes[..])?
+            prefixes.push(SequencePrefix { stmts, exits })
+            scopes.push(stmts)
+            if tail is Some(t) && self.nested_block(t) is Some(nb) {
+                body = nb
+                continue
+            }
+            if require_active_defer && !self.any_defers(scopes[..]) {
+                return None
+            }
+            const result = match tail {
+                None => JumpResult.Parts(List.new()),
+                Some(t) => self.forwarded_tail(src, t, scopes[..])?,
+            }
+            return Some(ForwardedResult { scopes, prefixes, result: Box.new(result), tail })
+        }
+        None
+    }
+
+    fn forwarded_tail(mut self, src: Sources, t: Id[Expr], scopes: [Scope]) -> JumpResult? {
+        if self.cleanup_jump(t) is Some(_) {
+            // The forwarded prefixes lower their own statements. The
+            // terminal jump uses those scopes only for cleanup.
+            return Some(JumpResult.Exit(Box.new(self.terminal_jump(src, t, scopes, scopes.len())?)))
+        }
+        const branching_if = self.if_parts(t) is Some(_) && (self.scoped_expr(src, t) || !self.normal(t))
+        if self.match_parts(t) is Some(_) || branching_if || self.is_constructor(t) || (self.is_call(t) && !self.normal(t)) {
+            return self.jump_result(src, Some(t), scopes)
+        }
+        if self.normal(t) {
+            return Some(JumpResult.Parts(self.cleanup_result(src, Some(t))?))
+        }
+        None
+    }
+
+    pub fn any_defers(self, scopes: [Scope]) -> bool {
+        for s in scopes {
+            if self.has_defers(s) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// A borrowed `if` at the end of a block, each arm planned.
+    pub fn borrowed_tail(mut self, src: Sources, prefix: Scope, tail: Id[Expr]) -> JumpResult? {
+        const (cond, then_b, else_b) = self.if_parts(tail)?
+        if !self.normal(cond) {
+            return None
+        }
+        const exit = ConditionalExit { prefix, test: tail, suffix: self.empty_scope(prefix.block), tail: None, returns_arm: true }
+        const none = List[Scope].new()
+        const then_arm = self.cleanup_arm(src, exit, Some(then_b), none[..])?
+        const else_arm = self.cleanup_arm(src, exit, else_b, none[..])?
+        Some(JumpResult.Conditional(exit, cond, List.new(), Box.new(then_arm), Box.new(else_arm)))
+    }
+
+    /// How a block's statements end (stage0's `statement_end`).
+    pub fn statement_end(mut self, src: Sources, body: Id[Block]) -> (Scope, StatementEnd) {
+        const tail = self.block_tail(body)
+        if self.block_end(body) is Some(be) {
+            const (prefix, end) = be
+            if self.cleanup_jump(end) is Some(j) {
+                return (prefix, StatementEnd.Result(Some(j.0), j.1))
+            }
+            if self.nested_block(end) is Some(nested) {
+                if self.cleanup_path(src, nested, Some(prefix)) is Some(path) {
+                    return (prefix, StatementEnd.Nested(path))
+                }
+            }
+            const none = List[Scope].new()
+            if self.statement_exit(src, prefix, end, true, none[..]) is Some(exit) {
+                return (prefix, StatementEnd.Conditional(exit))
+            }
+            const scoped = self.scoped_expr(src, end)
+            if tail is Some(_) && scoped && self.if_parts(end) is Some(_) {
+                return (prefix, StatementEnd.BorrowedTail(end))
+            }
+            // A discarded non-borrowed value can share tail lowering: it
+            // adds no result borrow to the cleanup edges.
+            const structured = self.match_parts(end) is Some(_) || self.nested_block(end) is Some(_)
+            if tail is None && structured && !scoped && !self.normal(end) {
+                return (prefix, StatementEnd.Result(None, Some(end)))
+            }
+        }
+        (self.whole(body), StatementEnd.Result(None, tail))
+    }
+
+    pub fn nonterminal_statement_exit(mut self, src: Sources, prefix: Scope, test: Id[Expr], inherited: [Scope]) -> StatementExit? {
+        if self.match_parts(test) is Some(_) || self.nested_block(test) is Some(_) {
+            return self.structured_statement_exit(src, prefix, test, inherited)
+        }
+        if (self.is_constructor(test) || self.is_call(test)) && !self.normal(test) {
+            return self.structured_statement_exit(src, prefix, test, inherited)
+        }
+        if self.if_parts(test) is None {
+            return None
+        }
+        match self.statement_exit(src, prefix, test, false, inherited) {
+            Some(e) => Some(e),
+            None => self.structured_statement_exit(src, prefix, test, inherited),
+        }
+    }
+
+    fn structured_statement_exit(mut self, src: Sources, prefix: Scope, test: Id[Expr], inherited: [Scope]) -> StatementExit? {
+        const exiting_aggregate = self.is_constructor(test) && !self.normal(test)
+        if self.scoped_expr(src, test) && !exiting_aggregate {
+            return None
+        }
+        const scopes = with_scope(inherited, prefix)
+        const plan = self.structured_statement_result(src, test, scopes[..])?
+        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Structured(Box.new(plan)) })
+    }
+
+    /// An `if` statement with an arm that jumps (stage0's `statement_exit`).
+    pub fn statement_exit(mut self, src: Sources, prefix: Scope, test: Id[Expr], terminal: bool, inherited: [Scope]) -> StatementExit? {
+        const (cond, then_b, else_b) = self.if_parts(test)?
+        if !self.normal(cond) {
+            return None
+        }
+        const context = ConditionalExit { prefix, test, suffix: self.empty_scope(prefix.block), tail: None, returns_arm: false }
+        const then_arm = self.cleanup_arm(src, context, Some(then_b), inherited)?
+        const else_arm = self.cleanup_arm(src, context, else_b, inherited)?
+        var jumps: usize = 0
+        if then_arm is .Jump(_) {
+            jumps += 1
+        }
+        if else_arm is .Jump(_) {
+            jumps += 1
+        }
+        const mixed = then_arm is .Mixed(_, _) || else_arm is .Mixed(_, _)
+        const supported = if terminal { jumps == 2 } else { jumps < 2 && (jumps == 1 || mixed) }
+        if !supported {
+            return None
+        }
+        const kind = ExitKind.Conditional(Box.new(ConditionalStatement { cond, then_arm, else_arm }))
+        Some(StatementExit { index: prefix.end - prefix.start, kind })
+    }
+
+    /// The `if` where a block may leave early (stage0's `conditional_exit`).
+    pub fn conditional_exit(self, src: Sources, body: Id[Block]) -> ConditionalExit? {
+        const tail = self.block_tail(body)
+        if self.block_end(body) is Some(be) {
+            const (prefix, test) = be
+            const borrowed_tail = tail is Some(_) && self.scoped_expr(src, test)
+            if self.if_parts(test) is Some(_) && (borrowed_tail || !self.normal(test)) {
+                return Some(ConditionalExit { prefix, test, suffix: self.empty_scope(body), tail: None, returns_arm: tail is Some(_) })
+            }
+        }
+        if tail is Some(t) && !self.normal(t) {
+            return None
+        }
+        const n = self.body.blocks.get(body).stmts.len()
+        var i = n
+        while i > 0 && self.scope_falls_through(Scope { block: body, start: i - 1, end: i }) {
+            i -= 1
+        }
+        if i == 0 {
+            return None
+        }
+        const test = self.expr_stmt(body, i - 1)?
+        Some(ConditionalExit { prefix: Scope { block: body, start: 0, end: i - 1 }, test, suffix: Scope { block: body, start: i, end: n }, tail, returns_arm: false })
+    }
+
+    /// The expression of statement `k` of a block, if it is one.
+    pub fn expr_stmt(self, b: Id[Block], k: usize) -> Id[Expr]? {
+        ref blk = self.body.blocks.get(b)
+        match blk.stmts[k] {
+            .Expr(e) => Some(e),
+            _ => None,
+        }
+    }
+}

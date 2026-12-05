@@ -51,10 +51,9 @@ impl Globals {
                 self.scan_retained_values(src, reversed(vals[..])[..], false, mut live)
             },
             _ => {
-                if self.members_need_paths(src, e) && self.split_possible(src, e) {
-                    return self.live_unported("a call or aggregate with branching members")
+                if !self.scan_branching_call_arguments(src, e, mut live) && !self.scan_fallthrough_aggregate(src, e, mut live) {
+                    self.scan_linear_result(src, e, mut live)
                 }
-                self.scan_linear_result(src, e, mut live)
             },
         }
     }
