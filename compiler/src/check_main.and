@@ -18,9 +18,9 @@ import self.diag.{short}
 import self.emit_names.{c_string}
 import self.emit_unit.{runtime_header}
 import self.driver.{Options, build_executable, unit_name}
-import self.host.{write_file, copy_file}
 import std.process.{Command, ExitStatus}
 import std.path
+import std.fs
 import self.token.{clone_opt}
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
@@ -111,7 +111,7 @@ pub fn exec_command(o: Options) -> i32 {
             Some(p) => p.clone(),
             None => unit_name(source.as_str()),
         }
-        return match copy_file(exe.as_str(), out.as_str()) {
+        return match fs.copy_file(exe.as_str(), out.as_str()) {
             Ok(_) => 0,
             Err(e) => driver_error("E0003", "cannot write `{out}`: {e}".as_str()),
         }
@@ -392,7 +392,7 @@ pub fn emit_c_command(o: Options) -> i32 {
         Err(status) => return status,
     }
     match o.out {
-        Some(p) => match write_file(p.as_str(), unit.c.as_str()) {
+        Some(p) => match fs.write_file(p.as_str(), unit.c.as_str()) {
             Ok(_) => 0,
             Err(e) => driver_error("E0003", "cannot write `{p}`: {e}".as_str()),
         },

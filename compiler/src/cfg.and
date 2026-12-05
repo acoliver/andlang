@@ -1,22 +1,12 @@
 // Conditional compilation ([ct.cfg]), as stage0/src/cfg.rs: the items whose
 // `@cfg(...)` predicates do not hold are removed before names are bound.
 
+import std.env
 import self.ast.{Ast, CfgPred, Item}
 
-// The compiler targets the machine it runs on, as stage0 does; it learns
-// which one from its own configuration.
-@cfg(target_os = "macos")
-const HOST_OS: str = "macos"
-@cfg(target_os = "linux")
-const HOST_OS: str = "linux"
-@cfg(target_arch = "aarch64")
-const HOST_ARCH: str = "aarch64"
-@cfg(target_arch = "x86_64")
-const HOST_ARCH: str = "x86_64"
-@cfg(target_family = "unix")
-const HOST_FAMILY: str = "unix"
-@cfg(target_family = "windows")
-const HOST_FAMILY: str = "windows"
+// The compiler targets the machine it runs on, as stage0 does. It asks the
+// library which machine it was compiled for rather than configuring its own
+// source, so that its C (bootstrap/andlang.c) builds on any host.
 
 /// The facts `@cfg` predicates are evaluated against.
 pub struct Config {
@@ -31,9 +21,9 @@ pub struct Config {
 
 pub fn host(debug_assertions: bool) -> Config {
     Config {
-        target_os: HOST_OS.to_string(),
-        target_arch: HOST_ARCH.to_string(),
-        target_family: HOST_FAMILY.to_string(),
+        target_os: env.target_os(),
+        target_arch: env.target_arch(),
+        target_family: env.target_family(),
         debug_assertions,
         test: false,
     }

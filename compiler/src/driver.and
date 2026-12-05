@@ -5,7 +5,8 @@
 import std.env
 import std.path
 import std.process.{Command}
-import self.host.{write_file, copy_file, create_dirs, exists, rename_file, remove_file, process_id}
+import std.fs
+import std.process
 import self.emit_names.{sanitize}
 
 /// The command line, as stage0 reads it.
@@ -171,21 +172,21 @@ pub fn build_executable(source: str, c: str, libraries: [String], release: bool,
     const name = sanitize(unit_name(source).as_str())
     const dir = path.join(cache_root(source).as_str(), "{name}-{key:016x}")
     const exe = path.join(dir.as_str(), name.as_str())
-    if exists(exe.as_str()) {
+    if fs.exists(exe.as_str()).unwrap_or(false) {
         return Ok(exe)
     }
-    match create_dirs(dir.as_str()) {
+    match fs.create_dir_all(dir.as_str()) {
         Ok(_) => {},
         Err(e) => return Err("cannot create cache directory `{dir}`: {e}"),
     }
     const c_path = path.join(dir.as_str(), "{name}.c")
-    const pid = process_id()
+    const pid = process.id()
     const tmp_c = path.join(dir.as_str(), "{name}.tmp{pid}")
-    match write_file(tmp_c.as_str(), c) {
+    match fs.write_file(tmp_c.as_str(), c) {
         Ok(_) => {},
         Err(e) => return Err("cannot write `{c_path}`: {e}"),
     }
-    match rename_file(tmp_c.as_str(), c_path.as_str()) {
+    match fs.rename(tmp_c.as_str(), c_path.as_str()) {
         Ok(_) => {},
         Err(e) => return Err("cannot write `{c_path}`: {e}"),
     }
@@ -206,10 +207,10 @@ pub fn build_executable(source: str, c: str, libraries: [String], release: bool,
         Err(e) => return Err("C compiler `{cc[0]}` could not be run: {e} (set CC to choose another)"),
     }
     if !out.status.success() {
-        remove_file(tmp_exe.as_str())
+        const _ = fs.remove_file(tmp_exe.as_str())
         return Err("C compiler `{cc_line}` failed on generated code (this is a compiler bug):\n{out.stderr}")
     }
-    match rename_file(tmp_exe.as_str(), exe.as_str()) {
+    match fs.rename(tmp_exe.as_str(), exe.as_str()) {
         Ok(_) => {},
         Err(e) => return Err("cannot write `{exe}`: {e}"),
     }

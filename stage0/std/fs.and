@@ -1,9 +1,22 @@
-// Whole-file operations on the host filesystem.
+// Whole-file operations on the host filesystem, and files and directories
+// by name. Each failure carries the operating system's error code; a path
+// with a NUL byte in it is `EINVAL`.
 
 import std.io.{Error}
 
 extern "C" {
     fn and_rt_fs_read_utf8(path: *u8, length: usize, out: *mut String) -> i32
+    fn and_rt_fs_write(path: *u8, length: usize, data: *u8, data_length: usize) -> i32
+    fn and_rt_fs_copy(from: *u8, from_length: usize, to: *u8, to_length: usize) -> i32
+    fn and_rt_fs_op(op: i32, path: *u8, length: usize, to: *u8, to_length: usize) -> i32
+    fn and_rt_fs_exists(path: *u8, length: usize, exists: *mut bool) -> i32
+}
+
+fn result(code: i32) -> Result[(), Error] {
+    if code != 0 {
+        return Err(Error.from_code(code))
+    }
+    Ok(())
 }
 
 /// Reads the whole file at `path` as UTF-8. Failure to open, read or close
@@ -15,4 +28,44 @@ pub fn read_to_string(path: str) -> Result[String, Error] {
         return Err(Error.from_code(code))
     }
     Ok(text)
+}
+
+/// Writes `contents` to the file at `path`, creating it or replacing what
+/// it held.
+pub fn write_file(path: str, contents: str) -> Result[(), Error] {
+    result(unsafe { and_rt_fs_write(path.as_ptr(), path.len(), contents.as_ptr(), contents.len()) })
+}
+
+/// Copies the file at `from` to `to`, with its permissions, replacing `to`.
+pub fn copy_file(from: str, to: str) -> Result[(), Error] {
+    result(unsafe { and_rt_fs_copy(from.as_ptr(), from.len(), to.as_ptr(), to.len()) })
+}
+
+/// Renames `from` to `to`, replacing a file at `to`.
+pub fn rename(from: str, to: str) -> Result[(), Error] {
+    result(unsafe { and_rt_fs_op(3, from.as_ptr(), from.len(), to.as_ptr(), to.len()) })
+}
+
+/// Removes the file at `path`.
+pub fn remove_file(path: str) -> Result[(), Error] {
+    result(unsafe { and_rt_fs_op(0, path.as_ptr(), path.len(), path.as_ptr(), 0) })
+}
+
+/// Removes the empty directory at `path`.
+pub fn remove_dir(path: str) -> Result[(), Error] {
+    result(unsafe { and_rt_fs_op(1, path.as_ptr(), path.len(), path.as_ptr(), 0) })
+}
+
+/// Creates the directory `path` and every missing directory above it; a
+/// directory that is already there is not an error.
+pub fn create_dir_all(path: str) -> Result[(), Error] {
+    result(unsafe { and_rt_fs_op(2, path.as_ptr(), path.len(), path.as_ptr(), 0) })
+}
+
+/// Whether a file or directory is at `path` (following symbolic links).
+/// An error is one that makes it impossible to tell, such as `EACCES`.
+pub fn exists(path: str) -> Result[bool, Error] {
+    var found = false
+    result(unsafe { and_rt_fs_exists(path.as_ptr(), path.len(), std.ptr.addr_of_mut(mut found)) })?
+    Ok(found)
 }

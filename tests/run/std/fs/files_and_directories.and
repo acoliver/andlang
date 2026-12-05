@@ -1,0 +1,49 @@
+// spec: std.modules, err.result
+// since: v0.09
+// stdout: exists true true\nread hello\ncopied hello\nrenamed false true\nremoved false\nmissing true\nnested error true\nfacts unix true true\ndone\n
+// `std.fs` writes, copies, renames and removes files, creates directories
+// with their parents and tells whether a path exists; a failure is an
+// `Error` with the system's code. `std.env` names the target as `@cfg`
+// does, and `std.process.id` is this process's id.
+import std.env
+import std.fs
+import std.process
+import std.io.{Error}
+
+fn show(r: Result[(), Error]) -> bool { r.is_ok() }
+
+fn main() {
+    const dir = "/tmp/andlang-fs-{process.id()}"
+    const sub = "{dir}/a/b"
+    const made = show(fs.create_dir_all(sub.as_str())) && show(fs.create_dir_all(sub.as_str()))
+    const f = "{sub}/f.txt"
+    const wrote = show(fs.write_file(f.as_str(), "hello"))
+    println("exists {made && wrote} {fs.exists(f.as_str()).unwrap()}")
+    println("read {fs.read_to_string(f.as_str()).unwrap()}")
+    const g = "{sub}/g.txt"
+    const _ = fs.copy_file(f.as_str(), g.as_str()).unwrap()
+    println("copied {fs.read_to_string(g.as_str()).unwrap()}")
+    const h = "{sub}/h.txt"
+    const _ = fs.rename(g.as_str(), h.as_str()).unwrap()
+    println("renamed {fs.exists(g.as_str()).unwrap()} {fs.exists(h.as_str()).unwrap()}")
+    const _ = fs.remove_file(f.as_str()).unwrap()
+    const _ = fs.remove_file(h.as_str()).unwrap()
+    println("removed {fs.exists(f.as_str()).unwrap()}")
+    println("missing {fs.remove_file(f.as_str()).is_err()}")
+    // A file where a directory is wanted.
+    const blocked = "{dir}/file"
+    const _ = fs.write_file(blocked.as_str(), "x").unwrap()
+    const nested = "{blocked}/c"
+    println("nested error {fs.create_dir_all(nested.as_str()).is_err()}")
+    const _ = fs.remove_file(blocked.as_str()).unwrap()
+    for d in ["/a/b", "/a", ""] {
+        const p = "{dir}{d}"
+        const _ = fs.remove_dir(p.as_str()).unwrap()
+    }
+    const os = env.target_os()
+    const arch = env.target_arch()
+    const known_os = os == "macos" || os == "linux"
+    const known_arch = arch == "aarch64" || arch == "x86_64"
+    println("facts {env.target_family()} {known_os} {known_arch}")
+    println("done")
+}

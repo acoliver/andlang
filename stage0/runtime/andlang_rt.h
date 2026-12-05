@@ -851,6 +851,156 @@ int32_t and_rt_command_run(uint8_t *program, size_t program_length, and_string *
 }
 #endif
 
+/* Private ABI for std.fs and std.process: files, directories and the
+ * process id. Each fs function returns 0 or an errno value; a path that
+ * contains a NUL byte is EINVAL. */
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/stat.h>
+
+int32_t and_rt_fs_write(uint8_t *path, size_t length, const uint8_t *data, size_t data_length) {
+    char *c_path = and_c_string(path, length);
+    if (c_path == NULL) return EINVAL;
+    errno = 0;
+    FILE *file = fopen(c_path, "wb");
+    int error = errno != 0 ? errno : EIO;
+    and_free(c_path);
+    if (file == NULL) return error;
+    int32_t result = 0;
+    if (data_length != 0 && fwrite(data, 1, data_length, file) != data_length) {
+        result = errno != 0 ? errno : EIO;
+    }
+    errno = 0;
+    if (fclose(file) != 0 && result == 0) result = errno != 0 ? errno : EIO;
+    return result;
+}
+
+/* Copies the bytes and the permission bits of `from` to `to`. */
+int32_t and_rt_fs_copy(uint8_t *from, size_t from_length, uint8_t *to, size_t to_length) {
+    char *c_from = and_c_string(from, from_length);
+    char *c_to = and_c_string(to, to_length);
+    int32_t result = 0;
+    int in = -1, out = -1;
+    struct stat st;
+    if (c_from == NULL || c_to == NULL) {
+        result = EINVAL;
+    } else if ((in = open(c_from, O_RDONLY)) < 0 || fstat(in, &st) != 0) {
+        result = errno;
+    } else if ((out = open(c_to, O_WRONLY | O_CREAT | O_TRUNC, st.st_mode & 07777)) < 0) {
+        result = errno;
+    } else {
+        uint8_t buffer[65536];
+        for (;;) {
+            ssize_t n = read(in, buffer, sizeof buffer);
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) {
+                result = errno;
+                break;
+            }
+            if (n == 0) break;
+            for (ssize_t done = 0; done < n;) {
+                ssize_t w = write(out, buffer + done, (size_t)(n - done));
+                if (w < 0 && errno == EINTR) continue;
+                if (w < 0) {
+                    result = errno;
+                    break;
+                }
+                done += w;
+            }
+            if (result != 0) break;
+        }
+        if (result == 0 && fchmod(out, st.st_mode & 07777) != 0) result = errno;
+    }
+    if (in >= 0) close(in);
+    if (out >= 0 && close(out) != 0 && result == 0) result = errno;
+    if (c_from != NULL) and_free(c_from);
+    if (c_to != NULL) and_free(c_to);
+    return result;
+}
+
+/* `op`: 0 removes a file, 1 removes an empty directory, 2 creates a
+ * directory and every missing one above it, 3 renames `path` to `to`. */
+int32_t and_rt_fs_op(int32_t op, uint8_t *path, size_t length, uint8_t *to, size_t to_length) {
+    char *c_path = and_c_string(path, length);
+    if (c_path == NULL) return EINVAL;
+    int32_t result = 0;
+    if (op == 0) {
+        if (unlink(c_path) != 0) result = errno;
+    } else if (op == 1) {
+        if (rmdir(c_path) != 0) result = errno;
+    } else if (op == 2) {
+        for (size_t i = 1; i <= length && result == 0; i++) {
+            if (i < length && c_path[i] != '/') continue;
+            char saved = c_path[i];
+            c_path[i] = '\0';
+            struct stat st;
+            if (mkdir(c_path, 0777) != 0) {
+                if (errno != EEXIST) {
+                    result = errno;
+                } else if (stat(c_path, &st) != 0 || !S_ISDIR(st.st_mode)) {
+                    result = EEXIST;
+                }
+            }
+            c_path[i] = saved;
+        }
+    } else {
+        char *c_to = and_c_string(to, to_length);
+        if (c_to == NULL) {
+            result = EINVAL;
+        } else {
+            if (rename(c_path, c_to) != 0) result = errno;
+            and_free(c_to);
+        }
+    }
+    and_free(c_path);
+    return result;
+}
+
+/* Sets `*exists`: whether something is at `path` (following links). */
+int32_t and_rt_fs_exists(uint8_t *path, size_t length, bool *exists) {
+    char *c_path = and_c_string(path, length);
+    if (c_path == NULL) return EINVAL;
+    struct stat st;
+    int32_t result = 0;
+    *exists = stat(c_path, &st) == 0;
+    if (!*exists && errno != ENOENT && errno != ENOTDIR) result = errno;
+    and_free(c_path);
+    return result;
+}
+
+uint32_t and_rt_process_id(void) { return (uint32_t)getpid(); }
+#endif
+
+/* Private ABI for std.env: the target's operating system (0), architecture
+ * (1) and family (2), as `@cfg` names them; the C compiler decides. */
+void and_rt_target_fact(int32_t which, and_string *out) {
+#if defined(__APPLE__)
+    const char *os = "macos";
+#elif defined(__linux__)
+    const char *os = "linux";
+#elif defined(_WIN32)
+    const char *os = "windows";
+#else
+    const char *os = "unknown";
+#endif
+#if defined(__aarch64__)
+    const char *arch = "aarch64";
+#elif defined(__x86_64__)
+    const char *arch = "x86_64";
+#else
+    const char *arch = "unknown";
+#endif
+#if defined(_WIN32)
+    const char *family = "windows";
+#else
+    const char *family = "unix";
+#endif
+    const char *fact = which == 0 ? os : which == 1 ? arch : family;
+    and_string_drop(out);
+    *out = and_string_new();
+    and_string_push_str(out, (and_str){(const uint8_t *)fact, strlen(fact)});
+}
+
 /* Replaces *out with `length` bytes at `bytes` and returns true, if they are
  * UTF-8; else leaves it and returns false. For C strings ([ffi.cstr]). */
 size_t and_rt_cstr_len(uint8_t *p) { return strlen((const char *)p); }

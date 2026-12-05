@@ -33,3 +33,30 @@ jobs:
         run: cargo test --release --test compile_speed -- --nocapture
       - name: Hello world
         run: ./target/debug/andlang run tests/run/hello.and
+
+  bootstrap:
+    # v0.1 criterion 4: the checked-in C builds the compiler with only a C
+    # compiler (no Rust on the path), and the compiler it builds reaches a
+    # fixed point.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PATH: /usr/local/bin:/usr/bin:/bin
+    steps:
+      - uses: actions/checkout@v5
+      - name: No Rust
+        run: "! command -v cargo && ! command -v rustc && cc --version"
+      - name: Compile bootstrap/andlang.c
+        run: cc -std=c11 -O1 -fno-strict-aliasing -fwrapv -ffp-contract=off -w -o andlang0 bootstrap/andlang.c -lm
+      - name: Build the compiler from source with it (stage2), and stage2 with itself (stage3)
+        run: |
+          ./andlang0 build --release --error-format=short compiler -o andlang2
+          ./andlang2 build --release --error-format=short compiler -o andlang3
+          ./andlang2 emit-c compiler -o stage2.c
+          ./andlang3 emit-c compiler -o stage3.c
+          cmp stage2.c stage3.c
+      - name: Hello world
+        run: ./andlang3 run --error-format=short tests/run/hello.and

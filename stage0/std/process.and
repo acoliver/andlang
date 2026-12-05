@@ -5,6 +5,7 @@
 import std.io.{Error}
 
 extern "C" {
+    fn and_rt_process_id() -> u32
     fn and_rt_command_run(
         program: *u8,
         program_length: usize,
@@ -22,6 +23,9 @@ extern "C" {
 pub fn exit(code: i32) -> Never {
     std.process.exit(code)
 }
+
+/// This process's id.
+pub fn id() -> u32 { unsafe { and_rt_process_id() } }
 
 pub struct Command {
     program: String,

@@ -1,0 +1,39 @@
+# Bootstrapping without Rust
+
+`andlang.c` is the self-hosted compiler (`compiler/`) compiled to C. It
+needs only a C11 compiler; Rust and stage0 are not involved
+([v0.1 criterion 4](../docs/roadmap/v0.1-mvp.md)).
+
+From the repository root:
+
+```sh
+cc -std=c11 -O1 -fno-strict-aliasing -fwrapv -ffp-contract=off -w \
+   -o andlang0 bootstrap/andlang.c -lm
+./andlang0 build --release --error-format=short compiler -o andlang
+./andlang run --error-format=short tests/run/hello.and
+```
+
+`andlang0` is a working compiler. Building `compiler/` with it gives the
+compiler of the current source. The flags are the ones the compiler
+itself passes to the C compiler. `-fwrapv` and `-fno-strict-aliasing` are
+required, and `-ffp-contract=off` keeps float results exact. The compiler
+reads the standard library from `stage0/std` and the runtime from
+`stage0/runtime` (or `ANDLANG_STD_DIR` and `ANDLANG_RUNTIME_DIR`), so run
+it from the repository root.
+
+The C is the same on every host. The compiler asks the standard library
+which machine it was compiled for (`std.env.target_os` and the like),
+and the runtime answers through the C preprocessor, so one file serves
+macOS and Linux on aarch64 and x86_64.
+
+## Keeping it current
+
+The file is regenerated with `andlang emit-c compiler -o
+bootstrap/andlang.c`, by either compiler. It does not have to match the
+current source exactly; it only has to build a compiler that matches.
+`stage0/tests/self_host.rs` (`bootstrap_c_builds_the_compiler`) checks
+that: the file compiled with `cc` builds `compiler/`, and that build
+compiles the compiler to the same C as stage0. CI also builds from the
+file on Linux and macOS with only a C compiler on the path. Regenerate
+it when that test fails, which happens when the source uses something an
+older compiler cannot compile.

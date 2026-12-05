@@ -363,7 +363,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1240);
+    whole_dumps_match(IR, 1241);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -372,7 +372,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1222);
+    whole_dumps_match(FLOW, 1223);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -482,7 +482,7 @@ fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize)
 /// `emit-c` prints exactly stage0's translation unit.
 #[test]
 fn c_matches_stage0() {
-    whole_dumps_match(EMIT_C, 539);
+    whole_dumps_match(EMIT_C, 540);
 }
 
 /// The fixed point ([`docs/roadmap/v0.1-mvp.md`], criterion 1): the
@@ -529,5 +529,45 @@ fn stage2_passes_the_run_fixtures() {
     let failed: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     eprintln!("stage2: {passed} run fixtures passed, {} failed", failed.len());
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(passed, 535, "run fixtures");
+    assert_eq!(passed, 536, "run fixtures");
+}
+
+/// No Rust after bootstrap ([`docs/roadmap/v0.1-mvp.md`], criterion 4):
+/// `bootstrap/andlang.c`, compiled with only the C compiler, builds
+/// `compiler/` with its own `build`, and that compiler compiles the
+/// compiler to the same C as stage0 does (the file may be older than the
+/// source; it must still build a current compiler).
+#[test]
+fn bootstrap_c_builds_the_compiler() {
+    let root = repo_root();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (b0, b1) = (dir.join("andlang-bootstrap0"), dir.join("andlang-bootstrap1"));
+    let cc = stage0::driver::cc_command();
+    let status = Command::new(&cc[0])
+        .args(&cc[1..])
+        .args(["-std=c11", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w", "-O0", "-o"])
+        .arg(&b0)
+        .arg(root.join("bootstrap/andlang.c"))
+        .arg("-lm")
+        .status()
+        .unwrap();
+    assert!(status.success(), "compiling bootstrap/andlang.c failed");
+    let out = Command::new(&b0)
+        .args(["build", "--error-format=short", "compiler", "-o"])
+        .arg(&b1)
+        .env("ANDLANG_CACHE_DIR", dir.join("andlang-bootstrap-cache"))
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "the bootstrap compiler failed to build compiler/: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let c = Command::new(&b1).args(["emit-c", "compiler"]).current_dir(&root).output().unwrap();
+    let want = stage0_dump(&root.join("compiler"), stage0::driver::CompileMode::EmitC).unwrap();
+    assert!(
+        c.status.success() && c.stdout == want.as_bytes(),
+        "the compiler built from bootstrap/andlang.c emits different C"
+    );
 }

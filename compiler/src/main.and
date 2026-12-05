@@ -111,7 +111,6 @@ import self.emit_closure
 import self.emit_unit
 import self.check_main.{types_command, decls_command, ir_command, flow_command, emit_c_command, exec_command}
 import self.driver.{parse_options}
-import self.host
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang run|build|emit-c|ir|flow|decls|types [OPTIONS] FILE [-- ARGS]"
 
