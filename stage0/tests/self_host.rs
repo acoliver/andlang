@@ -589,6 +589,11 @@ fn bootstrap_c_builds_the_compiler() {
     let want = stage0_dump(&root.join("compiler"), stage0::driver::CompileMode::EmitC).unwrap();
     let compilers = distinct_c_compilers();
     assert!(!compilers.is_empty(), "no C compiler");
+    // Diverse double-compiling needs two C compilers; the Linux CI runner
+    // has GCC and Clang.
+    if cfg!(target_os = "linux") {
+        assert!(compilers.len() >= 2, "only {compilers:?}: diverse double-compiling needs GCC and Clang");
+    }
     for cc in &compilers {
         let build = |c: &Path, exe: &Path| {
             let status = Command::new(cc)
