@@ -542,27 +542,40 @@ impl Globals {
         self.call_known(src, i, [][..], None, span, args, span)
     }
 
-    /// One argument for a parameter of mode `pmode` and type `pty`.
-    pub fn call_arg(mut self, src: Sources, a: Arg, pmode: ParamMode, pty: Ty, std_callee: bool) -> CallArg? {
+    /// One argument for parameter `pname` of `callee`, of mode `pmode` and
+    /// type `pty` (stage0's `check_arg`); None if an error was reported.
+    /// An empty `callee` is a function value, whose errors are not ported.
+    pub fn call_arg(mut self, src: Sources, a: Arg, pmode: ParamMode, pty: Ty, std_callee: bool, callee: str, pname: str) -> CallArg? {
         const x = cexpr(src, self.body.file, a.value)
+        if (pmode is .Mut) != (a.mode is .Mut) && callee.is_empty() {
+            self.unported("E0504 for a `mut` marker on a function value's argument")
+            return None
+        }
         match (pmode, a.mode) {
             (.Mut, .Mut) => {
-                if x.kind is .Index(b, r) && self.is_range(src, r) {
-                    if self.elem_of(pty) is None {
-                        self.unported("E0401 for a mutable view argument")
-                        return None
-                    }
+                if x.kind is .Index(b, r) && self.is_range(src, r) && self.elem_of(pty) is Some(_) {
                     return self.mut_view(src, b, r, pty, x.span)
                 }
                 const (p, lt) = self.mutable_place(src, a.value, "pass as `mut`", "E0503")?
                 if !self.unify(lt, pty) {
-                    self.unported("E0401 for a `mut` argument")
+                    if callee.is_empty() {
+                        self.unported("E0401 for a function value's `mut` argument")
+                        return None
+                    }
+                    const msg = "mismatched types: the parameter `{pname}` is `mut {self.show_ty(src, pty)}`, but the argument is `{self.show_ty(src, lt)}`"
+                    self.error("E0401", self.body.file, x.span, msg)
                     return None
                 }
                 Some(CallArg.Mut(p, x.span))
             },
-            (.Mut, _) | (_, .Mut) => {
-                self.unported("E0504 for a `mut` marker")
+            (.Mut, _) => {
+                const _ = self.expr(src, a.value)
+                self.error("E0504", self.body.file, x.span, "`{callee}` takes `{pname}` as `mut`; the argument needs the `mut` marker")
+                None
+            },
+            (_, .Mut) => {
+                const _ = self.expr(src, a.value)
+                self.error("E0504", self.body.file, x.span, "unexpected `mut` marker: the parameter `{pname}` of `{callee}` is not `mut`")
                 None
             },
             _ => {

@@ -55,7 +55,8 @@ impl Globals {
             .Expr(x, _) => {
                 const e = self.expr(src, x)
                 if self.is_result(self.ty_of(e)) {
-                    self.unported("the W1001 warning")
+                    const span = cexpr(src, self.body.file, x).span
+                    self.error("W1001", self.body.file, span, "this `Result` is ignored; its error is lost".to_string())
                 }
                 out.push(Stmt.Expr(e))
             },

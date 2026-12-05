@@ -114,7 +114,9 @@ impl Globals {
                 self.error("E0430", self.body.file, l.span, msg)
                 ok = false
             }
-            match self.call_arg(src, args[k], pmode, pty, std_callee) {
+            ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
+            const pname = self.sigs[f as usize].params[first + k].name.clone()
+            match self.call_arg(src, args[k], pmode, pty, std_callee, d.name.name.as_str(), pname.as_str()) {
                 Some(a) => out.push(a),
                 None => { ok = false },
             }

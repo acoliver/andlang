@@ -116,7 +116,7 @@ impl Globals {
                 return self.error_expr(span)
             }
             const p = self.tables.fn_types[fid as usize].params[k]
-            match self.call_arg(src, args[k], p.mode, p.ty, false) {
+            match self.call_arg(src, args[k], p.mode, p.ty, false, "", "") {
                 Some(a) => out.push(a),
                 None => return self.error_expr(span),
             }

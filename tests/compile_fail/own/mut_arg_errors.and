@@ -1,0 +1,20 @@
+// spec: own.param, expr.call
+// since: v0.09
+// expect-error: E0401 at 16:14
+// expect-error: E0305 at 17:14
+// expect-error: E0503 at 18:14
+// no-other-diagnostics
+// A `mut` argument is a mutable place of the parameter's exact type; a
+// slice is a place only for a parameter that takes elements.
+fn bump(mut n: i64) {
+    n += 1
+}
+
+fn main() {
+    var small: i32 = 1
+    var xs = [1, 2, 3]
+    bump(mut small)
+    bump(mut missing)
+    bump(mut xs[0..1])
+    println("{small} {xs[0]}")
+}

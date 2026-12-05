@@ -118,7 +118,12 @@ impl Globals {
                 const l = match self.lookup_local(id.name.as_str()) {
                     Some(l) => l,
                     None => {
-                        self.unported("assigning to a static or an unknown name")
+                        // stage0's `name_place`.
+                        match self.lookup(id.name.as_str()) {
+                            Some(.Static(_)) => self.unported("assigning to a static"),
+                            Some(_) => self.error("E0503", self.body.file, x.span, "`{id.name}` is not a variable"),
+                            None => self.unknown_name(src, id.clone()),
+                        }
                         return None
                     },
                 }
