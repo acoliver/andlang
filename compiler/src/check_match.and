@@ -5,7 +5,7 @@
 // through borrows are not ported yet. Exhaustiveness is not checked here:
 // a program stage0 rejects is not compared.
 
-import self.ast.{Expr as AstExpr, Pat as AstPat, FieldPat, MatchArm, Ident, Span, StructKind}
+import self.ast.{Expr as AstExpr, Pat as AstPat, FieldPat, MatchArm, Ident, Span, StructKind, Ast}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind, Stmt}
 import self.globals.{Globals, Sources, Entry, struct_decl}
@@ -84,13 +84,61 @@ impl Globals {
     /// Pattern `p` against a value of type `t`, declaring its bindings in
     /// the current scope. In an alternative after the first (`in_or`), a
     /// name is the same local as in `first`. None if not ported.
+    /// Pattern `p` against a value of type `t` (stage0's `pat`). A
+    /// compound pattern with an error may stop before declaring its names;
+    /// they are still declared, with the error type, so that uses of them
+    /// do not report unknown names.
     pub fn pat(mut self, src: Sources, p: Id[AstPat], t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+        const start = b.len()
+        const errors = self.error_count()
+        const out = self.pat_inner(src, p, t, kind, mut b, first, in_or)?
+        const x = src.files[self.body.file as usize].pats.get(p)
+        const compound = x is .Variant(_, _, _, _, _, _) || x is .Struct(_, _, _, _) || x is .Tuple(_, _)
+        if compound && (self.error_count() != errors || self.resolve(t) is .Error) {
+            self.declare_pat_names(src, p, start, kind, mut b, first, in_or)
+        }
+        Some(out)
+    }
+
+    /// The names of `p` not yet bound, declared with the error type.
+    fn declare_pat_names(mut self, src: Sources, p: Id[AstPat], start: usize, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) {
+        var names = List[Ident].new()
+        ast_pat_names(src.files[self.body.file as usize], p, mut names)
+        for name in names {
+            const n = name.name.as_str()
+            // A name that is a constant or unit variant binds nothing.
+            var skip = self.prelude_variant(n) is Some(_) || self.lookup(n) is Some(.Const(_)) || self.lookup(n) is Some(.Struct(_))
+            for k in start..b.len() {
+                skip = skip || b[k].name == name.name
+            }
+            if skip {
+                continue
+            }
+            var id: u32? = None
+            if in_or {
+                for f in first {
+                    if f.name == name.name {
+                        id = Some(f.id)
+                    }
+                }
+            } else {
+                const l = self.declare_local(n, name.span, Ty.Error, kind)
+                self.body.locals[l as usize].pattern = true
+                id = Some(l)
+            }
+            if id is Some(i) {
+                b.push(Bind { name: name.name.clone(), id: i, ty: Ty.Error })
+            }
+        }
+    }
+
+    fn pat_inner(mut self, src: Sources, p: Id[AstPat], t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
         const x = src.files[self.body.file as usize].pats.get(p)
         // A pattern that tests the value matches, on a borrow, what the
-        // borrow points to (stage0's `pat_inner`).
+        // borrow points to.
         if self.resolve(t) is .Ref(r) && self.tests_value(src, p) {
             const inner = self.tables.refs[r as usize].0
-            const sub = self.pat(src, p, inner, kind, mut b, first, in_or)?
+            const sub = self.pat_inner(src, p, inner, kind, mut b, first, in_or)?
             return Some(Pat.Deref(self.body.pats.add(sub)))
         }
         match x {
@@ -107,12 +155,12 @@ impl Globals {
             .Range(lo, hi, inclusive, rspan) => self.range_pat(src, lo, hi, inclusive, t, rspan),
             .Tuple(ps, _) => self.tuple_pat(src, ps[..], t, kind, mut b, first, in_or),
             .Or(alts, _) => self.or_pat(src, alts[..], t, kind, mut b, first, in_or),
-            .Struct(path, fields, rest, _) => self.struct_pat(src, path[..], fields[..], rest, t, kind, mut b, first, in_or),
-            .Variant(path, dot, name, fields, rest, _) => {
+            .Struct(path, fields, rest, span) => self.struct_pat(src, path[..], fields[..], rest, span, t, kind, mut b, first, in_or),
+            .Variant(path, dot, name, fields, rest, span) => {
                 if fields is Some(fs) {
-                    self.variant_pat(src, path[..], dot, name.clone(), fs[..], true, rest, t, kind, mut b, first, in_or)
+                    self.variant_pat(src, path[..], dot, name.clone(), fs[..], true, rest, span, t, kind, mut b, first, in_or)
                 } else {
-                    self.variant_pat(src, path[..], dot, name.clone(), [][..], false, rest, t, kind, mut b, first, in_or)
+                    self.variant_pat(src, path[..], dot, name.clone(), [][..], false, rest, span, t, kind, mut b, first, in_or)
                 }
             },
         }
@@ -137,16 +185,17 @@ impl Globals {
     fn bind_pat(mut self, src: Sources, name: Ident, is_var: bool, sub: Id[AstPat]?, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
         const n = name.name.as_str()
         if !is_var && sub is None {
-            if self.prelude_variant(n) is Some((g, v)) {
-                return self.prelude_pat(src, g, v, name, [][..], false, false, t, kind, mut b, first, in_or)
+            if self.prelude_variant(n) is Some(_) {
+                // stage0's `name_pat`: a variant pattern of its own.
+                var nb = List[Bind].new()
+                return self.variant_pat(src, [][..], false, name.clone(), [][..], false, false, name.span, t, LocalKind.Const, mut nb, [][..], false)
             }
             if self.lookup(n) is Some(.Const(i)) {
                 return self.const_pat(src, i, t)
             }
             if self.lookup(n) is Some(.Struct(sid)) && self.is_unit_struct(src, sid) {
                 if !self.unify(t, Ty.Struct(sid)) {
-                    self.unported("E0401 for a pattern")
-                    return None
+                    self.pat_mismatch(src, name.span, "`{n}`".as_str(), t)
                 }
                 return Some(Pat.Struct(sid, List.new()))
             }
@@ -159,7 +208,7 @@ impl Globals {
             None => None,
         }
         const k = if is_var { LocalKind.Var } else { kind }
-        const id = self.bind_name(name, t, k, mut b, first, in_or)?
+        const id = self.bind_name(src, name, t, k, mut b, first, in_or)?
         Some(Pat.Bind(id, s))
     }
 
@@ -168,25 +217,31 @@ impl Globals {
         d.kind is .Unit
     }
 
-    fn bind_name(mut self, name: Ident, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> u32? {
+    /// Declares binding `name` (stage0's `bind_name`): in a later
+    /// alternative of `|`, the first alternative's local (E0810 if its type
+    /// differs or it has none); otherwise a new one (E0301 if the pattern
+    /// binds the name twice).
+    fn bind_name(mut self, src: Sources, name: Ident, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> u32? {
+        const file = self.body.file
         if in_or {
             for f in first {
                 if f.name == name.name {
                     if !self.unify(f.ty, t) {
-                        self.unported("E0810 for an alternative")
-                        return None
+                        const msg = "`{name.name}` has type `{self.show_ty(src, f.ty)}` in the first alternative and `{self.show_ty(src, t)}` in this one"
+                        self.error("E0810", file, name.span, msg)
                     }
                     b.push(Bind { name: name.name.clone(), id: f.id, ty: t })
                     return Some(f.id)
                 }
             }
-            self.unported("E0810 for an alternative")
-            return None
-        }
-        for x in b {
-            if x.name == name.name {
-                self.unported("E0301 for a name bound twice")
-                return None
+            self.error("E0810", file, name.span, "`{name.name}` is not bound in the first alternative of the pattern")
+        } else {
+            var twice = false
+            for x in b {
+                twice = twice || x.name == name.name
+            }
+            if twice {
+                self.error("E0301", file, name.span, "the name `{name.name}` is bound more than once in this pattern")
             }
         }
         const id = self.declare_local(name.name.as_str(), name.span, t, kind)
@@ -215,7 +270,7 @@ impl Globals {
             return Some(Pat.Wild)
         }
         if !self.unify(vt, t) {
-            self.pat_mismatch(src, espan, vt, t)
+            self.pat_mismatch(src, espan, "`{self.show_ty(src, vt)}`".as_str(), t)
             return Some(Pat.Wild)
         }
         if kind is Some(.Int(w)) {
@@ -224,9 +279,9 @@ impl Globals {
         if kind is None { Some(Pat.Wild) } else { kind }
     }
 
-    /// E0401 for a pattern of type `pt` where the value has type `t`.
-    fn pat_mismatch(mut self, src: Sources, span: Span, pt: Ty, t: Ty) {
-        const msg = "mismatched types: this pattern matches `{self.show_ty(src, pt)}`, but the value has type `{self.show_ty(src, t)}`"
+    /// E0401 for a pattern matching `what` where the value has type `t`.
+    pub fn pat_mismatch(mut self, src: Sources, span: Span, what: str, t: Ty) {
+        const msg = "mismatched types: this pattern matches {what}, but the value has type `{self.show_ty(src, t)}`"
         self.error("E0401", self.body.file, span, msg)
     }
 
@@ -263,7 +318,7 @@ impl Globals {
         }
         const vt = self.ty_of(v)
         if !self.unify(vt, t) {
-            self.pat_mismatch(src, espan, vt, t)
+            self.pat_mismatch(src, espan, "`{self.show_ty(src, vt)}`".as_str(), t)
             return None
         }
         self.pat_fits(v, w, t, espan)
@@ -342,14 +397,15 @@ impl Globals {
         for k in 1..alts.len() {
             var bs = List[Bind].new()
             out.push(self.pat(src, alts[k], t, kind, mut bs, names[..], true)?)
+            // stage0's `same_binds`.
             for n in names {
                 var found = false
                 for x in bs {
                     found = found || x.name == n.name
                 }
                 if !found {
-                    self.unported("E0810 for an alternative")
-                    return None
+                    const aspan = pat_span(src.files[self.body.file as usize], src.files[self.body.file as usize].pats.get(alts[k]))
+                    self.error("E0810", self.body.file, aspan, "`{n.name}` is bound in the first alternative but not in this one")
                 }
             }
         }
@@ -419,5 +475,34 @@ impl Globals {
                 _ => Some(Pat.Wild),
             },
         }
+    }
+}
+
+/// The names pattern `p` binds, as written (stage0's `ast_pat_names`):
+/// an alternative's are its first one's.
+fn ast_pat_names(ast: Ast, p: Id[AstPat], mut out: List[Ident]) {
+    match ast.pats.get(p) {
+        .Bind(name, _, sub, _) => {
+            out.push(name.clone())
+            if sub is Some(s) {
+                ast_pat_names(ast, s, mut out)
+            }
+        },
+        .Tuple(ps, _) => {
+            for q in ps {
+                ast_pat_names(ast, q, mut out)
+            }
+        },
+        .Variant(_, _, _, Some(fs), _, _) | .Struct(_, fs, _, _) => {
+            for f in fs {
+                ast_pat_names(ast, f.pat, mut out)
+            }
+        },
+        .Or(alts, _) => {
+            if !alts.is_empty() {
+                ast_pat_names(ast, alts[0], mut out)
+            }
+        },
+        _ => {},
     }
 }

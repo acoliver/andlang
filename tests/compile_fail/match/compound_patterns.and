@@ -1,0 +1,95 @@
+// spec: pat.forms, pat.bind
+// since: v0.09
+// expect-error: E0412 at 37:22
+// expect-error: E0301 at 40:22
+// expect-error: E0305 at 43:9
+// expect-error: E0403 at 46:9
+// expect-error: E0403 at 49:9
+// expect-error: E0401 at 52:9
+// expect-error: E0401 at 55:9
+// expect-error: E0813 at 58:9
+// expect-error: E0401 at 63:9
+// expect-error: E0401 at 67:9
+// expect-error: E0810 at 70:42
+// expect-error: E0810 at 70:28
+// expect-error: E0402 at 74:30
+// expect-error: E0401 at 75:28
+// expect-error: E0401 at 81:9
+// expect-error: E0305 at 85:9
+// expect-error: E0404 at 91:13
+// expect-error: E0404 at 88:11
+// expect-error: E0404 at 89:9
+// no-other-diagnostics
+// Struct, tuple-struct and variant patterns name a type of the matched
+// value, each field once, every name once; names in a pattern with an
+// error are still bound, so later uses report nothing more.
+const LIMIT: i32 = 5
+
+struct P { x: i32, y: i32 }
+struct Meters(i32)
+enum Shape { Dot, Line(i32, i32) }
+
+fn main() {
+    const p = P { x: 1, y: 2 }
+    const m = Meters(3)
+    const s = Shape.Line(1, 2)
+    match p {
+        P { x: a, x: b, .. } => println("{a}"),
+    }
+    match p {
+        P { x: a, y: a } => println("{a}"),
+    }
+    match p {
+        Q { x: a, .. } => println("{a}"),
+    }
+    match m {
+        Meters { x: a } => println("{a}"),
+    }
+    match p {
+        P(a, b) => println("{a} {b}"),
+    }
+    match m {
+        P { x: a, .. } => println("{a}"),
+    }
+    match p {
+        Meters(a) => println("{a}"),
+    }
+    match s {
+        Shape.Line(a) => println("{a}"),
+        Shape.Line(a, b) => println("{a} {b}"),
+        Shape.Dot => println("dot"),
+    }
+    match 3 {
+        None => println("none"),
+        _ => println("other"),
+    }
+    match p {
+        Shape.Line(a, b) => println("{a} {b}"),
+    }
+    match s {
+        Shape.Line(a, 0) | Shape.Line(0, b) => println("{a}"),
+        _ => println("other"),
+    }
+    match s {
+        Shape.Line(LIMIT, c, d) => {
+            const k: str = LIMIT
+            println("{k} {c} {d}")
+        },
+        _ => println("other"),
+    }
+    match 4 {
+        Ok(v) => println("{v}"),
+        _ => println("other"),
+    }
+    match s {
+        geo.Shapes.Dot => println("dot"),
+        _ => println("other"),
+    }
+    const q = []
+    for x in q {
+        match x {
+            .Dot => println("dot"),
+            _ => println("other"),
+        }
+    }
+}

@@ -77,7 +77,7 @@ impl Globals {
     }
 
     /// `Enum.Variant`, or the bare variant of a generic enum.
-    fn variant_name(self, eid: u32, v: u32) -> String {
+    pub fn variant_name(self, eid: u32, v: u32) -> String {
         ref e = self.enums[eid as usize]
         const vn = e.variants[v as usize].name.clone()
         if e.generic is Some(_) { vn } else { "{e.name}.{vn}" }
