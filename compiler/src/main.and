@@ -105,6 +105,7 @@ import self.borrow_live_slices
 import self.borrow_conflict
 import self.borrow_cleanup
 import self.borrow_cleanup_scan
+import self.testgen
 import self.borrow_plan
 import self.borrow_parts
 import self.borrow_plan_blocks

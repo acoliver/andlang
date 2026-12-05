@@ -9,6 +9,7 @@
 // Programs that need them exit with status 3 and a `not yet ported`
 // message, so a comparison can tell them apart from real differences.
 
+import self.testgen.{run_tests}
 import self.globals.{Globals, Sources, Problem, new_globals, fn_decl}
 import self.body.{Body, new_body}
 import self.types.{Ty}
@@ -58,7 +59,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 
 /// The sources of `file`, or the exit status after reporting why not.
 fn program_sources(o: Options) -> Result[Sources, i32] {
-    match sources(o.file.as_str(), !o.release) {
+    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test") {
         Ok(s) => {
             var s = s
             s.human = !o.short
@@ -90,10 +91,6 @@ fn driver_error(code: str, msg: str) -> i32 {
 /// the cache; `build` copies it to `-o` (or the program's name), `run`
 /// runs it with the arguments after the file and exits with its status.
 pub fn exec_command(o: Options) -> i32 {
-    if o.command.as_str() == "test" {
-        eprintln("not yet ported: andlang {o.command}")
-        return 3
-    }
     var built = match build_c(o) {
         Ok(b) => b,
         Err(status) => return status,
@@ -119,6 +116,13 @@ pub fn exec_command(o: Options) -> i32 {
         return match fs.copy_file(exe.as_str(), out.as_str()) {
             Ok(_) => 0,
             Err(e) => driver_error("E0003", "cannot write `{out}`: {e}".as_str()),
+        }
+    }
+    if o.command.as_str() == "test" {
+        const filter = if o.run_args.is_empty() { "" } else { o.run_args[0].as_str() }
+        return match run_tests(exe.as_str(), filter) {
+            Ok(status) => status,
+            Err(msg) => driver_error("E0002", msg.as_str()),
         }
     }
     var cmd = Command.new(exe.as_str())

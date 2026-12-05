@@ -375,7 +375,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1252);
+    whole_dumps_match(IR, 1254);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -384,7 +384,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1234);
+    whole_dumps_match(FLOW, 1236);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -538,7 +538,7 @@ fn check_accepts_as_stage0() {
         results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
     eprintln!("check: {same} programs accepted, {not_ported} not yet ported, {} rejected", differ.len());
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!((same, not_ported), (543, 0), "programs accepted, and not yet ported");
+    assert_eq!((same, not_ported), (545, 0), "programs accepted, and not yet ported");
 }
 
 /// Every program stage0 rejects in `phase` gets its diagnostics; at least
@@ -564,7 +564,7 @@ fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize)
 /// `emit-c` prints exactly stage0's translation unit.
 #[test]
 fn c_matches_stage0() {
-    whole_dumps_match(EMIT_C, 543);
+    whole_dumps_match(EMIT_C, 545);
 }
 
 /// The fixed point ([`docs/roadmap/v0.1-mvp.md`], criterion 1): the
@@ -592,8 +592,7 @@ fn self_hosted_c_is_a_fixed_point() {
 /// every call between units, shared runtime state and unit-local string,
 /// drop function and closure is exercised; every eighth is also built as
 /// one unit, which is stage0's C exactly (`c_matches_stage0`). The
-/// fixtures that use `andlang test` are not counted: that command is not
-/// ported yet.
+/// fixtures that use `andlang test` run that command.
 #[test]
 fn stage2_passes_the_run_fixtures() {
     let root = fixtures::root();
@@ -611,7 +610,7 @@ fn stage2_passes_the_run_fixtures() {
     let results = par_map_items(&modes, |&(i, split)| {
         let p = &programs[i];
         let h = fixtures::headers(p).ok()?;
-        if !fixtures::applies(&h) || h.test_command {
+        if !fixtures::applies(&h) {
             return None;
         }
         let mut c = Command::new(stage2());
@@ -624,7 +623,7 @@ fn stage2_passes_the_run_fixtures() {
     let failed: Vec<&String> = results.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
     eprintln!("stage2: {passed} run fixtures passed as units, {} builds failed", failed.len());
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(passed, 539, "run fixtures");
+    assert_eq!(passed, 542, "run fixtures");
     let objects = std::fs::read_dir(cache.join("objects")).unwrap();
     let units = objects.filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "o")).count();
     assert!(units > 536, "only {units} units compiled: the programs were not split");
@@ -802,4 +801,40 @@ fn stage2_rebuilds_one_unit_after_a_body_edit() {
     let want = stage0_dump(&root.join("compiler"), stage0::driver::CompileMode::EmitC).unwrap();
     assert!(c.status.success() && c.stdout == want.as_bytes(), "the rebuilt compiler emits different C");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `andlang test` ([items.test]): for every fixture that uses it, the
+/// self-hosted compiler's harness, runner and diagnostics give stage0's
+/// output and exit status, with the same filter argument.
+#[test]
+fn test_command_matches_stage0() {
+    let root = fixtures::root();
+    let mut programs = Vec::new();
+    for kind in ["run", "compile_fail"] {
+        fixtures::collect(&root.join("tests").join(kind), &mut programs);
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let results = par_map(&programs, |p| {
+        let h = fixtures::headers(p).ok()?;
+        if !h.test_command {
+            return None;
+        }
+        let run = |exe: &Path, cache: &str| {
+            Command::new(exe)
+                .args(["test", "--error-format=short", &fixtures::rel(p)])
+                .args(&h.args)
+                .env("ANDLANG_CACHE_DIR", dir.join(cache))
+                .current_dir(&root)
+                .output()
+                .unwrap()
+        };
+        let (want, got) =
+            (run(Path::new(env!("CARGO_BIN_EXE_andlang")), "test-s0"), run(compiler(), "test-s1"));
+        let same =
+            (want.status.code(), &want.stdout, &want.stderr) == (got.status.code(), &got.stdout, &got.stderr);
+        Some(if same { Ok(()) } else { Err(format!("{}: {want:?}\n{got:?}", fixtures::rel(p))) })
+    });
+    let differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+    assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
+    assert_eq!(results.len(), 6, "fixtures that use `andlang test`");
 }

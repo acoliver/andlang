@@ -1,0 +1,11 @@
+// spec: items.test
+// since: v0.09
+// command: test
+// expect-error: E0921 at 11:4
+// no-other-diagnostics
+// A test returning another generic type of two arguments is not one that
+// returns `Result[(), E]`.
+fn main() {}
+
+@test
+fn returns_map() -> Map[(), i32] { Map.new() }

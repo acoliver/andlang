@@ -1,0 +1,11 @@
+// spec: items.test
+// since: v0.09
+// command: test
+// stdout: running 1 test\ntest only ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 filtered out\n
+// One test is counted in the singular.
+fn main() {}
+
+@test
+fn only() {
+    assert(1 + 1 == 2)
+}

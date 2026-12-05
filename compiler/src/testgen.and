@@ -1,0 +1,217 @@
+// `andlang test` ([items.test]), as stage0/src/testgen.rs and
+// test_runner.rs: with the `test` configuration, the entry module's
+// `@test` functions are kept, its `main` is replaced, and a generated
+// `main` runs the test named by the first program argument, or without
+// one lists the tests, one per line, as `name` or `name should_panic`.
+// The harness is Andlang source compiled with the derived impls; a
+// diagnostic in a test's dispatch code is reported at the test. The
+// runner runs each test in its own process, so a panic ends only that
+// test.
+
+import std.process.{Command, Output, ExitStatus}
+import self.ast.{Ast, Item, ItemKind, FnDecl, TestKind, TypeExpr, Span}
+import self.derive.{Derived}
+
+/// One `@test` function.
+pub struct Test {
+    name: String
+    span: Span
+    should_panic: bool
+    /// Returns `Result[(), E]`: an `Err` fails the test.
+    returns_result: bool
+}
+
+/// A diagnostic found before checking: its code, span and message.
+pub struct Problem {
+    /// The module, by its index among the program's files.
+    pub file: usize
+    pub code: String
+    pub span: Span
+    pub message: String
+}
+
+/// The entry module's tests, with E0921 for each whose signature is not
+/// `fn name()` or `fn name() -> Result[(), E]`.
+pub fn collect(ast: Ast, mut problems: List[Problem]) -> List[Test] {
+    var tests = List[Test].new()
+    for item in ast.items {
+        if item.kind is .Fn(f) && f.test is Some(kind) {
+            match signature_problem(ast, f) {
+                Some(problem) => {
+                    const message = "the test `{f.name.name}` {problem}"
+                    problems.push(Problem { file: 0, code: "E0921".to_string(), span: f.name.span, message })
+                },
+                None => {
+                    const returns_result = match f.ret {
+                        None => false,
+                        Some(t) => !(ast.types.get(t) is .Unit(_)),
+                    }
+                    tests.push(Test { name: f.name.name.clone(), span: f.name.span, should_panic: kind is .ShouldPanic, returns_result })
+                },
+            }
+        }
+    }
+    tests
+}
+
+fn signature_problem(ast: Ast, f: FnDecl) -> str? {
+    if !f.params.is_empty() || f.self_param is Some(_) {
+        return Some("takes parameters")
+    }
+    if !f.generics.is_empty() {
+        return Some("is generic")
+    }
+    if f.unsafe_ || f.c_abi {
+        return Some("is `unsafe` or `extern \"C\"`")
+    }
+    const t = match f.ret {
+        None => return None,
+        Some(t) => t,
+    }
+    ref ret = ast.types.get(t)
+    match ret {
+        .Unit(_) => None,
+        .Generic(path, args, _) if path.len() == 1 && path[0].name.as_str() == "Result" && args.len() == 2 && ast.types.get(args[0]) is .Unit(_) => None,
+        _ => Some("must return `()` or `Result[(), E]`"),
+    }
+}
+
+/// E0200 for the `@test` functions of a module other than the entry
+/// module, which stage0 does not run.
+pub fn foreign_tests(ast: Ast, file: usize, mut problems: List[Problem]) {
+    for item in ast.items {
+        if item.kind is .Fn(f) && f.test is Some(_) {
+            const message = "stage0 runs only the `@test` functions of the entry module".to_string()
+            problems.push(Problem { file, code: "E0200".to_string(), span: f.name.span, message })
+        }
+    }
+}
+
+/// Removes the entry module's `main`, which the harness replaces.
+pub fn remove_main(mut ast: Ast) {
+    var kept = List[Item].new()
+    var items = std.mem.replace(mut ast.items, List.new())
+    for item in take items {
+        const is_main = item.kind is .Fn(f) && f.name.name.as_str() == "main"
+        if !is_main {
+            kept.push(item)
+        }
+    }
+    ast.items = kept
+}
+
+const HARNESS_HEAD: str = "\nextern \"C\" {{\n    fn and_rt_arg_count() -> i32\n    fn and_rt_arg(i: i32, out: *mut String)\n}}\n\nfn main() {{\n    var selected = String.new()\n    if unsafe {{ and_rt_arg_count() }} > 1 {{\n        unsafe {{ and_rt_arg(1, std.ptr.addr_of_mut(mut selected)) }}\n    }}\n    const name = selected.as_str()\n"
+
+/// Appends the harness to `out` (the entry module's generated source),
+/// recording each test's dispatch code in `generated`.
+pub fn harness(tests: [Test], mut out: String, mut generated: List[Derived]) {
+    out.push_str(HARNESS_HEAD)
+    for t in tests {
+        const start = out.len()
+        out.push_str("    if name == \"{t.name}\" {{\n")
+        if t.returns_result {
+            out.push_str("        match {t.name}() {{\n            Ok(_) => {{}},\n            Err(e) => {{\n                eprintln(\"error: {{e}}\")\n                std.process.exit(1)\n            }},\n        }}\n")
+        } else {
+            out.push_str("        {t.name}()\n")
+        }
+        out.push_str("        return\n    }}\n")
+        const context = "the test harness for `{t.name}`"
+        generated.push(Derived { start, end: out.len(), attr: t.span, context })
+    }
+    for t in tests {
+        const suffix = if t.should_panic { " should_panic" } else { "" }
+        out.push_str("    println(\"{t.name}{suffix}\")\n")
+    }
+    out.push_str("}}\n")
+}
+
+/// The exit status of a panic ([err.panic]).
+const PANIC_STATUS: i32 = 101
+
+const SHOULD_PANIC: str = " should_panic"
+
+struct Listed {
+    name: String
+    should_panic: bool
+}
+
+/// Runs the tests of `exe` whose names contain `filter` (all if it is
+/// empty), printing a line per test and a summary; the exit status, or
+/// why the tests could not be run.
+pub fn run_tests(exe: str, filter: str) -> Result[i32, String] {
+    const listing = match Command.new(exe).output() {
+        Ok(o) => o,
+        Err(e) => return Err("cannot run `{exe}`: {e}"),
+    }
+    if !listing.status.success() {
+        return Err("cannot list the tests: `{exe}` failed")
+    }
+    var selected = List[Listed].new()
+    var total: usize = 0
+    for line in listing.stdout.as_str().lines() {
+        total += 1
+        const marked = line.ends_with(SHOULD_PANIC)
+        const name = if marked { line[0..line.len() - SHOULD_PANIC.len()] } else { line }
+        const t = Listed { name: name.to_string(), should_panic: marked }
+        if t.name.as_str().contains(filter) {
+            selected.push(t)
+        }
+    }
+    const plural = if selected.len() == 1 { "" } else { "s" }
+    println("running {selected.len()} test{plural}")
+    var failed = List[(usize, Output)].new()
+    for (k, t) in selected.enumerate() {
+        const output = match Command.new(exe).arg(t.name.as_str()).output() {
+            Ok(o) => o,
+            Err(e) => return Err("cannot run `{exe}`: {e}"),
+        }
+        const passed = if t.should_panic { output.status.code() == Some(PANIC_STATUS) } else { output.status.success() }
+        const verdict = if passed { "ok" } else { "FAILED" }
+        println("test {t.name} ... {verdict}")
+        if !passed {
+            failed.push((k, output))
+        }
+    }
+    for f in failed {
+        report_failure(selected[f.0], f.1)
+    }
+    const passed = selected.len() - failed.len()
+    const verdict = if failed.is_empty() { "ok" } else { "FAILED" }
+    const filtered_out = total - selected.len()
+    println("\ntest result: {verdict}. {passed} passed; {failed.len()} failed; {filtered_out} filtered out")
+    Ok(if failed.is_empty() { 0 } else { 1 })
+}
+
+fn report_failure(t: Listed, output: Output) {
+    println("\n---- {t.name} ----")
+    if t.should_panic && output.status.success() {
+        println("note: the test was expected to panic, but it returned")
+    } else if t.should_panic {
+        println("note: the test was expected to panic, but it ended with {status_text(output.status)}")
+    }
+    print(output.stdout)
+    print(output.stderr)
+}
+
+/// An exit status as Rust's `ExitStatus` shows it on Unix.
+fn status_text(st: ExitStatus) -> String {
+    if st.code() is Some(c) {
+        return "exit status: {c}"
+    }
+    const shown = "{st}"
+    var n: i32 = 0
+    for k in 8..shown.len() {
+        n = n * 10 + (shown.as_str().byte_at(k) as i32 - 48)
+    }
+    const name = match n {
+        4 => " (SIGILL)",
+        5 => " (SIGTRAP)",
+        6 => " (SIGABRT)",
+        8 => " (SIGFPE)",
+        9 => " (SIGKILL)",
+        11 => " (SIGSEGV)",
+        15 => " (SIGTERM)",
+        _ => "",
+    }
+    "signal: {n}{name}"
+}
