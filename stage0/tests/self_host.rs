@@ -259,36 +259,42 @@ fn ir_functions(dump: &str) -> Vec<String> {
     out
 }
 
-/// Compares the functions `compiler/ ir FILE` prints (those it checked
-/// before meeting a form not yet ported) with stage0's first functions.
-/// Returns how many are identical, or the first difference.
-fn compare_bodies(path: &Path) -> Option<Result<usize, String>> {
+/// Compares `compiler/ ir FILE` with stage0's whole `ir` dump (type
+/// tables, statics and every function's typed IR) for a program stage0
+/// accepts. Returns the number of functions, or the first difference.
+fn compare_program(path: &Path) -> Option<Result<usize, String>> {
     let want = stage0_dump(path, stage0::driver::CompileMode::Ir(stage0::ir::Depth::Bodies))?;
     let rel = path.strip_prefix(repo_root()).unwrap();
     let out = Command::new(compiler()).arg("ir").arg(rel).current_dir(repo_root()).output().unwrap();
-    if !matches!(out.status.code(), Some(0 | 3)) {
-        return Some(Err(format!("{}: {}", rel.display(), String::from_utf8_lossy(&out.stderr))));
+    let got = String::from_utf8_lossy(&out.stdout);
+    if out.status.code() != Some(0) {
+        return Some(Err(format!(
+            "{}: status {:?}: {}",
+            rel.display(),
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        )));
     }
-    let (want, got) = (ir_functions(&want), ir_functions(&String::from_utf8_lossy(&out.stdout)));
-    for (i, g) in got.iter().enumerate() {
-        if want.get(i) != Some(g) {
-            let w = want.get(i).map_or("<none>", |s| s.as_str());
-            return Some(Err(format!("{}: function {i}\nstage0:\n{w}compiler:\n{g}", rel.display())));
-        }
+    if got != want {
+        let line = want
+            .lines()
+            .zip(got.lines())
+            .position(|(w, g)| w != g)
+            .unwrap_or(want.lines().count().min(got.lines().count()));
+        let (w, g) = (want.lines().nth(line).unwrap_or("<end>"), got.lines().nth(line).unwrap_or("<end>"));
+        return Some(Err(format!("{}: line {}\n  stage0:   {w}\n  compiler: {g}", rel.display(), line + 1)));
     }
-    Some(Ok(got.len()))
+    Some(Ok(ir_functions(&want).len()))
 }
 
-/// The functions checked so far ([`docs/roadmap/v0.1-mvp.md`], Bodies):
-/// the self-hosted checker checks a program's functions in stage0's order
-/// until one needs a form it does not handle yet; every function it does
-/// check must be identical to stage0's. The count only grows as forms are
-/// ported (the floor is raised with it).
+/// The checker ([`docs/roadmap/v0.1-mvp.md`], Bodies): for every program
+/// stage0 accepts, and for the self-hosted compiler itself, the
+/// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
-fn ir_functions_match_stage0() {
-    const AT_LEAST: usize = 461056;
+fn ir_matches_stage0() {
     let _ = compiler();
-    let programs = programs();
+    let mut programs = programs();
+    programs.push(repo_root().join("compiler"));
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::new());
@@ -297,18 +303,19 @@ fn ir_functions_match_stage0() {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(p) = programs.get(i) else { break };
-                if let Some(r) = compare_bodies(p) {
+                if let Some(r) = compare_program(p) {
                     results.lock().unwrap().push(r);
                 }
             });
         }
     });
     let results = results.into_inner().unwrap();
-    let same: usize = results.iter().filter_map(|r| r.as_ref().ok()).sum();
+    let same = results.iter().filter(|r| r.is_ok()).count();
+    let fns: usize = results.iter().filter_map(|r| r.as_ref().ok()).sum();
     let differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
-    eprintln!("ir: {same} functions identical, {} programs different", differ.len());
+    eprintln!("ir: {same} programs ({fns} functions) identical, {} different", differ.len());
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert!(same >= AT_LEAST, "only {same} functions identical (at least {AT_LEAST} expected)");
+    assert!(same > 1200, "only {same} programs compared");
 }
 
 /// Stage0's diagnostics for a program it rejects, as `andlang ir

@@ -110,6 +110,7 @@ pub fn ir_command(file: str) -> i32 {
     if g.has_code("X0001") {
         return report(g, src)
     }
+    var fns = String.new()
     var next_struct: usize = 0
     var i: usize = 0
     while true {
@@ -118,6 +119,8 @@ pub fn ir_command(file: str) -> i32 {
             break
         }
         if !g.is_stub(src, i) && !g.check_fn(src, i) && !explained_fn(g, src, i) {
+            // The functions checked so far, for comparison.
+            print(fns)
             const what = if g.body.unported is Some(w) { w.clone() } else { "errors".to_string() }
             eprintln("not yet ported: {what} (in function {i})")
             return 3
@@ -126,15 +129,19 @@ pub fn ir_command(file: str) -> i32 {
             return report(g, src)
         }
         if !g.has_errors() {
-            print(g.dump_fn_ir(src, i))
+            fns.push_str(g.dump_fn_ir(src, i).as_str())
         }
         i += 1
     }
-    if main is None || g.has_errors() {
-        return report(g, src)
+    match main {
+        Some(m) if !g.has_errors() => {
+            // The tables last: checking bodies adds instances.
+            print(g.dump_head(src, m))
+            print(fns)
+            0
+        },
+        _ => report(g, src),
     }
-    eprintln("not yet ported: the whole program")
-    3
 }
 
 /// Prints the diagnostics as stage0's short format does (the syntax

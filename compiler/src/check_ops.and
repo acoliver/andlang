@@ -66,7 +66,7 @@ impl Globals {
         match x.kind {
             .Is(_, _) => true,
             .Paren(y) => self.is_chain(src, y),
-            .Binary(.And, _, l, _) => self.is_chain(src, l),
+            .Binary(.And, _, l, r) => self.is_chain(src, l) || self.is_chain(src, r),
             _ => false,
         }
     }

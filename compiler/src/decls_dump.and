@@ -9,6 +9,16 @@ import self.value.{show_value}
 
 impl Globals {
     pub fn dump_decls(self, src: Sources, main: u32) -> String {
+        var out = self.dump_head(src, main)
+        for i in 0..self.fns.len() {
+            self.dump_fn(src, i, mut out)
+        }
+        out
+    }
+
+    /// The program line, the type tables and the statics: what precedes
+    /// the functions in the `decls` and `ir` dumps.
+    pub fn dump_head(self, src: Sources, main: u32) -> String {
         var out = "program {src.package} {src.module} main={main} link={self.link_libraries(src)}\n"
         self.dump_tables(src, mut out)
         for i in 0..self.statics.len() {
@@ -16,9 +26,6 @@ impl Globals {
                 const name = static_name(src, self.statics[i])
                 out.push_str("  static {i} {name} {self.dump_ty(src, t)} = {show_value(v)}\n")
             }
-        }
-        for i in 0..self.fns.len() {
-            self.dump_fn(src, i, mut out)
         }
         out
     }

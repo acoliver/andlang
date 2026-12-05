@@ -49,10 +49,6 @@ impl Globals {
         } else {
             self.match_through_ref(v0, espan, mut held)
         }
-        if self.resolve(self.ty_of(v)) is .Ref(_) {
-            self.unported("`is` on a borrowed temporary in a condition")
-            return self.error_expr(span)
-        }
         if !in_cond {
             self.push_scope()
         }
