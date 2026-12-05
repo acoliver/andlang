@@ -1,0 +1,198 @@
+// Queries on the types of the checked IR (stage0/src/ir/walk.rs): which
+// types are copied and which need dropping, the type of a place, and
+// places as messages show them.
+
+import self.types.{Ty}
+import self.ir.{Place, Root, Proj, copy_place}
+import self.globals.{Globals, Sources}
+import self.consteval.{ConstState}
+
+/// The path step of field `f` of variant `v` of an enum.
+pub fn variant_field(v: u32, f: u32) -> u32 { 0x80000000 | (v << 16) | f }
+
+/// The variant and the field of a path step made by `variant_field`.
+pub fn decode_variant_field(i: u32) -> (u32, u32) { ((i >> 16) & 0x7fff, i & 0xffff) }
+
+/// The fields at the start of a place's path, up to its first index or
+/// dereference.
+pub fn field_prefix(p: Place) -> List[u32] {
+    var out = List[u32].new()
+    for pr in p.path {
+        match pr {
+            .Field(i) => out.push(i),
+            _ => return out,
+        }
+    }
+    out
+}
+
+/// Whether every step of a place is a field.
+pub fn fields_only(p: Place) -> bool {
+    for pr in p.path {
+        if !(pr is .Field(_)) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn copy_root(r: Root) -> Root {
+    match r {
+        .Local(l) => Root.Local(l),
+        .Static(s) => Root.Static(s),
+    }
+}
+
+/// The place `root.a.b` for a path of fields.
+pub fn path_place(root: Root, path: [u32]) -> Place {
+    var steps = List[Proj].new()
+    for i in path {
+        steps.push(Proj.Field(i))
+    }
+    Place { root: copy_root(root), path: steps }
+}
+
+impl Globals {
+    /// [own.copy] as the checked program has it: primitives, `copy`
+    /// structs and enums, shared borrows, and tuples and arrays of copy
+    /// types; a generic parameter is not copy (stage0's `Program::is_copy`).
+    pub fn ir_is_copy(self, src: Sources, t: Ty) -> bool {
+        match t {
+            .Struct(_) => self.is_copy(src, t),
+            .Enum(_) => self.concrete(t) && self.is_copy(src, t),
+            .Tuple(id) => {
+                for e in self.tables.tuples[id as usize] {
+                    if !self.ir_is_copy(src, e) {
+                        return false
+                    }
+                }
+                true
+            },
+            .Array(a) => self.ir_is_copy(src, self.tables.arrays[a as usize].0),
+            .Ref(r) => !self.tables.refs[r as usize].1,
+            .String | .Boxed(_) | .Param(_) => false,
+            _ => true,
+        }
+    }
+
+    /// Whether destroying a value of type `t` does anything ([own.drop]):
+    /// it owns heap memory or has a `Drop` implementation inside.
+    pub fn needs_drop(self, t: Ty) -> bool {
+        var seen = List[Ty].new()
+        self.needs_drop_in(t, mut seen)
+    }
+
+    fn needs_drop_in(self, t: Ty, mut seen: List[Ty]) -> bool {
+        for x in seen {
+            if x == t {
+                return false
+            }
+        }
+        match t {
+            .String | .Boxed(_) => true,
+            .Array(a) => self.needs_drop_in(self.tables.arrays[a as usize].0, mut seen),
+            .Tuple(id) => {
+                seen.push(t)
+                var r = false
+                for e in self.tables.tuples[id as usize] {
+                    r = r || self.needs_drop_in(e, mut seen)
+                }
+                const _ = seen.pop()
+                r
+            },
+            .Struct(s) => {
+                if self.structs[s as usize].drop_fn is Some(_) {
+                    return true
+                }
+                seen.push(t)
+                var r = false
+                for f in self.structs[s as usize].fields {
+                    r = r || self.needs_drop_in(f.ty, mut seen)
+                }
+                const _ = seen.pop()
+                r
+            },
+            .Enum(e) => self.enum_needs_drop(e, mut seen),
+            _ => false,
+        }
+    }
+
+    fn enum_needs_drop(self, e: u32, mut seen: List[Ty]) -> bool {
+        if self.enums[e as usize].drop_fn is Some(_) {
+            return true
+        }
+        seen.push(Ty.Enum(e))
+        var r = false
+        for v in self.enums[e as usize].variants {
+            for f in v.fields {
+                r = r || self.needs_drop_in(f.ty, mut seen)
+            }
+        }
+        const _ = seen.pop()
+        r
+    }
+
+    /// Whether the type implements `Drop` itself.
+    pub fn has_drop_impl(self, t: Ty) -> bool {
+        match t {
+            .Struct(s) => self.structs[s as usize].drop_fn is Some(_),
+            .Enum(e) => self.enums[e as usize].drop_fn is Some(_),
+            _ => false,
+        }
+    }
+
+    /// The type of field `i` of a struct or tuple, or of the variant
+    /// field encoded by `variant_field`.
+    pub fn ir_field_ty(self, t: Ty, i: u32) -> Ty {
+        match t {
+            .Enum(e) => {
+                const (v, f) = decode_variant_field(i)
+                self.enums[e as usize].variants[v as usize].fields[f as usize].ty
+            },
+            .Struct(s) => self.structs[s as usize].fields[i as usize].ty,
+            .Tuple(id) => self.tables.tuples[id as usize][i as usize],
+            _ => Ty.Error,
+        }
+    }
+
+    /// The type one projection reaches from a value of type `t`.
+    pub fn proj_ty(self, t: Ty, p: Proj) -> Ty {
+        match p {
+            .Field(i) => self.ir_field_ty(t, i),
+            .Index(_, _) => match t {
+                .Array(a) => self.tables.arrays[a as usize].0,
+                .Slice(s) => self.tables.slices[s as usize],
+                .Struct(s) => match self.structs[s as usize].fields[0].ty {
+                    .Ptr(r) => self.tables.refs[r as usize].0,
+                    _ => Ty.Error,
+                },
+                _ => Ty.Error,
+            },
+            .Deref => match t {
+                .Boxed(b) => self.tables.boxes[b as usize],
+                .Ref(r) | .Ptr(r) => self.tables.refs[r as usize].0,
+                _ => Ty.Error,
+            },
+        }
+    }
+
+    /// The type of a local or static.
+    pub fn root_ty(self, r: Root) -> Ty {
+        match r {
+            .Local(l) => self.body.locals[l as usize].ty,
+            .Static(s) => match self.static_state[s as usize] {
+                .Done(t, _) => t,
+                _ => Ty.Error,
+            },
+        }
+    }
+
+    /// The type of a place in the current body.
+    pub fn place_ty(self, p: Place) -> Ty {
+        var t = self.root_ty(p.root)
+        for pr in p.path {
+            t = self.proj_ty(t, pr)
+        }
+        t
+    }
+}

@@ -253,6 +253,11 @@ pub enum ExprKind {
     Index(Id[Expr], Id[Expr]),
     Struct(u32, List[(u32, Id[Expr])]),
     Variant(u32, u32, List[(u32, Id[Expr])]),
+    /// A read of a place that moves it (set by move checking).
+    Move(Place),
+    /// A borrowed temporary destroyed at the end of its statement (set by
+    /// move checking).
+    Temp(Id[Expr]),
 }
 
 pub struct Expr {

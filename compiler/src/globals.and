@@ -8,6 +8,7 @@
 
 import self.consteval.{ConstState}
 import self.body.{Body, new_body}
+import self.flow.{FlowCtx, new_flow_ctx}
 import self.derive.{Derived}
 import self.ast.{
     Ast, Ident, Item as AstItem, ItemKind, StructDecl, EnumDecl, TraitDecl, AliasDecl, FnDecl, ImplDecl, GenericParam,
@@ -336,6 +337,8 @@ pub struct Globals {
     pub default_running: List[(u32, usize)]
     /// The function body being checked.
     pub body: Body
+    /// Move checking's state for the body it analyzes.
+    pub flow: FlowCtx
 }
 
 pub fn new_globals(src: Sources) -> Globals {
@@ -376,6 +379,7 @@ pub fn new_globals(src: Sources) -> Globals {
         static_state: List.new(),
         default_running: List.new(),
         body: new_body(0, Ty.Unit, None),
+        flow: new_flow_ctx(),
     }
 }
 

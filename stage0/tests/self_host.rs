@@ -259,13 +259,41 @@ fn ir_functions(dump: &str) -> Vec<String> {
     out
 }
 
-/// Compares `compiler/ ir FILE` with stage0's whole `ir` dump (type
-/// tables, statics and every function's typed IR) for a program stage0
+/// The phases whose whole dump the self-hosted compiler reproduces: the
+/// command and stage0's mode.
+const IR: (&str, stage0::driver::CompileMode) =
+    ("ir", stage0::driver::CompileMode::Ir(stage0::ir::Depth::Bodies));
+const FLOW: (&str, stage0::driver::CompileMode) = ("flow", stage0::driver::CompileMode::Flow);
+
+/// Runs `f` on every program, on all cores, keeping its results.
+fn par_map<R: Send>(programs: &[PathBuf], f: impl Fn(&Path) -> Option<R> + Sync) -> Vec<R> {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(p) = programs.get(i) else { break };
+                if let Some(r) = f(p) {
+                    results.lock().unwrap().push(r);
+                }
+            });
+        }
+    });
+    results.into_inner().unwrap()
+}
+
+/// Compares `compiler/ PHASE FILE` with stage0's whole dump of that phase
+/// (type tables, statics and every function's IR) for a program stage0
 /// accepts. Returns the number of functions, or the first difference.
-fn compare_program(path: &Path) -> Option<Result<usize, String>> {
-    let want = stage0_dump(path, stage0::driver::CompileMode::Ir(stage0::ir::Depth::Bodies))?;
+fn compare_program(
+    path: &Path,
+    (phase, mode): (&str, stage0::driver::CompileMode),
+) -> Option<Result<usize, String>> {
+    let want = stage0_dump(path, mode)?;
     let rel = path.strip_prefix(repo_root()).unwrap();
-    let out = Command::new(compiler()).arg("ir").arg(rel).current_dir(repo_root()).output().unwrap();
+    let out = Command::new(compiler()).arg(phase).arg(rel).current_dir(repo_root()).output().unwrap();
     let got = String::from_utf8_lossy(&out.stdout);
     if out.status.code() != Some(0) {
         return Some(Err(format!(
@@ -292,42 +320,42 @@ fn compare_program(path: &Path) -> Option<Result<usize, String>> {
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
+    whole_dumps_match(IR, 1221);
+}
+
+/// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
+/// stage0's move checking accepts, and for the self-hosted compiler, the
+/// self-hosted `flow` command prints exactly stage0's dump, with the same
+/// reads marked as moves and the same temporaries.
+#[test]
+fn flow_matches_stage0() {
+    whole_dumps_match(FLOW, 1203);
+}
+
+/// Every program stage0 accepts in `phase`, and the compiler itself, has
+/// stage0's whole dump; `count` is how many there are.
+fn whole_dumps_match(phase: (&str, stage0::driver::CompileMode), count: usize) {
     let _ = compiler();
     let mut programs = programs();
     programs.push(repo_root().join("compiler"));
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let results = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(p) = programs.get(i) else { break };
-                if let Some(r) = compare_program(p) {
-                    results.lock().unwrap().push(r);
-                }
-            });
-        }
-    });
-    let results = results.into_inner().unwrap();
+    let results = par_map(&programs, |p| compare_program(p, phase));
     let same = results.iter().filter(|r| r.is_ok()).count();
     let fns: usize = results.iter().filter_map(|r| r.as_ref().ok()).sum();
     let differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
-    eprintln!("ir: {same} programs ({fns} functions) identical, {} different", differ.len());
+    eprintln!("{}: {same} programs ({fns} functions) identical, {} different", phase.0, differ.len());
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert!(same > 1200, "only {same} programs compared");
+    assert_eq!(same, count, "programs compared");
 }
 
 /// Stage0's diagnostics for a program it rejects, as `andlang ir
 /// --error-format=short` prints them (files named by their path relative
 /// to the repository, package files from the package root).
-fn stage0_rejection(path: &Path) -> Option<String> {
+fn stage0_rejection(path: &Path, mode: stage0::driver::CompileMode) -> Option<String> {
     use stage0::diag::Format;
-    use stage0::driver::{self, CompileMode, Timings};
+    use stage0::driver::{self, Timings};
     use stage0::package::{DependencyGraph, ModuleGraph};
     let config = stage0::cfg::Config::host(true);
     let mut timings = Timings::new(false);
-    let mode = CompileMode::Ir(stage0::ir::Depth::Bodies);
     if path.is_dir() {
         let deps = match DependencyGraph::load(path) {
             Ok(d) => d,
@@ -349,10 +377,10 @@ fn stage0_rejection(path: &Path) -> Option<String> {
 /// The self-hosted compiler's diagnostics for a program stage0 rejects:
 /// None if stage0 accepts it, NotPorted if the port stops at a form or
 /// error it does not handle yet (exit status 3).
-fn compare_rejection(path: &Path) -> Option<Outcome> {
-    let want = stage0_rejection(path)?;
+fn compare_rejection(path: &Path, (phase, mode): (&str, stage0::driver::CompileMode)) -> Option<Outcome> {
+    let want = stage0_rejection(path, mode)?;
     let rel = path.strip_prefix(repo_root()).unwrap();
-    let out = Command::new(compiler()).arg("ir").arg(rel).current_dir(repo_root()).output().unwrap();
+    let out = Command::new(compiler()).arg(phase).arg(rel).current_dir(repo_root()).output().unwrap();
     if out.status.code() == Some(3) {
         return Some(Outcome::NotPorted);
     }
@@ -369,32 +397,34 @@ fn compare_rejection(path: &Path) -> Option<Outcome> {
 
 /// For the programs stage0 rejects, the diagnostics the self-hosted
 /// compiler reports are stage0's, in its short format, unless it stops at
-/// something not yet ported. `AT_LEAST` is raised as the port proceeds.
+/// something not yet ported.
 #[test]
 fn diagnostics_match_stage0() {
-    const AT_LEAST: usize = 189;
+    rejections_match(IR, 189);
+}
+
+/// The programs stage0 rejects by the end of move checking: those the
+/// checker rejects, and the use of moved or unassigned values and the
+/// moves out of borrows, statics and indexed places it then finds.
+#[test]
+fn flow_diagnostics_match_stage0() {
+    rejections_match(FLOW, 207);
+}
+
+/// Every program stage0 rejects in `phase` gets its diagnostics; at least
+/// `at_least` are identical (none differ).
+fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize) {
     let _ = compiler();
-    let programs = programs();
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let results = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(p) = programs.get(i) else { break };
-                if let Some(o) = compare_rejection(p) {
-                    results.lock().unwrap().push(o);
-                }
-            });
-        }
-    });
-    let results = results.into_inner().unwrap();
+    let results = par_map(&programs(), |p| compare_rejection(p, phase));
     let same = results.iter().filter(|o| matches!(o, Outcome::Same)).count();
     let not_ported = results.iter().filter(|o| matches!(o, Outcome::NotPorted)).count();
     let differ: Vec<&String> =
         results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
-    eprintln!("diagnostics: {same} identical, {not_ported} not yet ported, {} different", differ.len());
+    eprintln!(
+        "{} diagnostics: {same} identical, {not_ported} not yet ported, {} different",
+        phase.0,
+        differ.len()
+    );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert!(same >= AT_LEAST, "only {same} programs' diagnostics identical (at least {AT_LEAST} expected)");
+    assert!(same >= at_least, "only {same} programs' diagnostics identical (at least {at_least} expected)");
 }

@@ -478,6 +478,8 @@ impl Globals {
             .Tag(x, tags) => self.labeled(src, f, "tag [{tag_list(tags[..])}] {at}".as_str(), x, mut d),
             .Closure(ps, b, caps, lo, hi) => self.labeled(src, f, closure_head(ps[..], caps[..], lo, hi, at).as_str(), b, mut d),
             .Take(p) => self.place_node(src, f, "take {at}".as_str(), p, mut d),
+            .Move(p) => self.place_node(src, f, "move {at}".as_str(), p, mut d),
+            .Temp(x) => self.dump_exprs(src, f, "temp {at}".as_str(), [x][..], mut d),
             .AddrOf(p, m) => {
                 const mm = if m { " mut" } else { "" }
                 self.place_node(src, f, "addrof{mm} {at}".as_str(), p, mut d)

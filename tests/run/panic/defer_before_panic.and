@@ -1,0 +1,16 @@
+// spec: stmt.defer, err.panic, own.move
+// since: v0.09
+// exit: 101
+// stdout: before\n
+// stderr: panic: stop\n  at defer_before_panic.and:15:5\n
+// A block that ends in a panic never reaches its end, but its `defer` is
+// still checked, and its moves marked, with the state where it was
+// registered. Panics abort: the deferred block does not run.
+fn eat(take s: String) { println("{s}") }
+
+fn main() {
+    const s = "kept".to_string()
+    defer { eat(s) }
+    println("before")
+    panic("stop")
+}

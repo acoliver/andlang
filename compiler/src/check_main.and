@@ -10,6 +10,8 @@
 // message, so a comparison can tell them apart from real differences.
 
 import self.globals.{Globals, Sources, Problem, new_globals, fn_decl}
+import self.body.{Body, new_body}
+import self.types.{Ty}
 import self.ast.{Span}
 import self.loader.{sources}
 import self.diag.{short}
@@ -111,27 +113,9 @@ pub fn ir_command(file: str) -> i32 {
         return report(g, src)
     }
     var fns = String.new()
-    var next_struct: usize = 0
-    var i: usize = 0
-    while true {
-        g.instance_drops(src, mut next_struct)
-        if i >= g.fns.len() {
-            break
-        }
-        if !g.is_stub(src, i) && !g.check_fn(src, i) && !explained_fn(g, src, i) {
-            // The functions checked so far, for comparison.
-            print(fns)
-            const what = if g.body.unported is Some(w) { w.clone() } else { "errors".to_string() }
-            eprintln("not yet ported: {what} (in function {i})")
-            return 3
-        }
-        if g.has_code("X0001") {
-            return report(g, src)
-        }
-        if !g.has_errors() {
-            fns.push_str(g.dump_fn_ir(src, i).as_str())
-        }
-        i += 1
+    var bodies = List[Body?].new()
+    if check_bodies(mut g, src, false, mut bodies, mut fns) is Some(status) {
+        return status
     }
     match main {
         Some(m) if !g.has_errors() => {
@@ -142,6 +126,81 @@ pub fn ir_command(file: str) -> i32 {
         },
         _ => report(g, src),
     }
+}
+
+/// Checks every function's body in stage0's order. With `keep`, each
+/// body is kept in `bodies` (none for a stub); otherwise its IR is added
+/// to `fns`. Returns the status to exit with if checking stops early: a
+/// form not yet ported (3), or an unsupported declaration.
+fn check_bodies(mut g: Globals, src: Sources, keep: bool, mut bodies: List[Body?], mut fns: String) -> i32? {
+    var next_struct: usize = 0
+    var i: usize = 0
+    while true {
+        g.instance_drops(src, mut next_struct)
+        if i >= g.fns.len() {
+            break
+        }
+        const stub = g.is_stub(src, i)
+        if !stub && !g.check_fn(src, i) && !explained_fn(g, src, i) {
+            // The functions checked so far, for comparison.
+            print(fns)
+            const what = if g.body.unported is Some(w) { w.clone() } else { "errors".to_string() }
+            eprintln("not yet ported: {what} (in function {i})")
+            return Some(3)
+        }
+        if g.has_code("X0001") {
+            return Some(report(g, src))
+        }
+        if keep {
+            bodies.push(if stub { None } else { Some(std.mem.replace(mut g.body, new_body(0, Ty.Unit, None))) })
+        } else if !g.has_errors() {
+            fns.push_str(g.dump_fn_ir(src, i).as_str())
+        }
+        i += 1
+    }
+    None
+}
+
+/// Runs `andlang flow FILE`: the typed IR after definite initialization
+/// and move checking ([own.init], [own.move]), which mark the reads that
+/// move and the temporaries destroyed at the end of their statement.
+pub fn flow_command(file: str) -> i32 {
+    const src = match program_sources(file) {
+        Ok(s) => s,
+        Err(status) => return status,
+    }
+    var g = check_types(src)
+    if g.stopped || g.has_code("X0001") {
+        return report(g, src)
+    }
+    const main = check_decls(mut g, src)
+    if g.has_code("X0001") {
+        return report(g, src)
+    }
+    var fns = String.new()
+    var bodies = List[Body?].new()
+    if check_bodies(mut g, src, true, mut bodies, mut fns) is Some(status) {
+        return status
+    }
+    if main is None || g.has_errors() {
+        return report(g, src)
+    }
+    // As in stage0, after every body is checked: the drops of the
+    // instances bodies add are known.
+    for i in 0..bodies.len() {
+        var b = bodies[i].take_out()
+        if b is Some(_) {
+            g.body = b.unwrap()
+            g.flow_fn(src, i)
+        }
+        fns.push_str(g.dump_fn_ir(src, i).as_str())
+    }
+    if g.has_errors() {
+        return report(g, src)
+    }
+    print(g.dump_head(src, main.unwrap()))
+    print(fns)
+    0
 }
 
 /// Prints the diagnostics as stage0's short format does (the syntax

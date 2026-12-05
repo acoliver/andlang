@@ -86,9 +86,14 @@ import self.check_try
 import self.check_format
 import self.check_cast
 import self.check_closure
-import self.check_main.{types_command, decls_command, ir_command}
+import self.flow
+import self.flow_walk
+import self.flow_branch
+import self.flow_show
+import self.ir_types
+import self.check_main.{types_command, decls_command, ir_command, flow_command}
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir FILE"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir|flow FILE"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -153,6 +158,9 @@ fn main() {
     }
     if args.len() == 3 && args[1].as_str() == "ir" {
         process.exit(ir_command(args[2].as_str()))
+    }
+    if args.len() == 3 && args[1].as_str() == "flow" {
+        process.exit(flow_command(args[2].as_str()))
     }
     if args.len() == 3 && args[1].as_str() == "decls" {
         process.exit(decls_command(args[2].as_str()))

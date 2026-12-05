@@ -1,0 +1,365 @@
+// Move checking of branches, jumps, loops and patterns
+// (stage0/src/flow/walk.rs `branch_flow`, `jump_flow`, `loop_flow`,
+// `iterate`, `cond_states`, `scrutinee`, `bind`; flow/mod.rs
+// `pat_binds_ref`).
+
+import self.ast.{Span}
+import self.ir.{Expr, ExprKind, Place, Proj, Block, Pat, LocalKind, IterSrc, copy_place}
+import self.globals.{Globals, Sources}
+import self.flow.{St, FlowState, LoopAcc, clone_state, clone_path, join, kill, dead, new_acc, state_eq}
+import self.ir_types.{variant_field}
+
+/// One iteration of a loop, from its head.
+copy enum LoopStep {
+    /// `for x in ...`: the variable, the counter of `enumerate()` if any,
+    /// and the body.
+    Each(u32, u32?, Id[Block]),
+    Loop(Id[Block]),
+    While(Id[Expr], Id[Block]),
+    /// `for i in a..b`: the variable and the body.
+    Range(u32, Id[Block]),
+}
+
+impl Globals {
+    /// `if`, blocks, `is` and `match`: the states of the branches join.
+    pub fn branch_flow(mut self, src: Sources, k: ExprKind, mut s: FlowState) {
+        match k {
+            .If(c, t, el) => {
+                var (ts, es) = self.cond_states(src, c, s)
+                self.flow_block(src, t, mut ts, true)
+                if el is Some(b) {
+                    self.flow_block(src, b, mut es, true)
+                }
+                s = join(ts, es)
+            },
+            .Block(b) => self.flow_block(src, b, mut s, true),
+            .Is(x, pat, moves) => {
+                const from = self.scrutinee(src, x, moves, mut s)
+                self.flow_bind(src, pat, from, moves, mut s)
+            },
+            .Match(scrutinee, arms, moves) => {
+                // A moving match (`?`, `unwrap`, `expect`) consumes the
+                // whole value, like a method taking `self`.
+                var from: Place? = None
+                if moves {
+                    self.flow_expr(src, scrutinee, mut s, true)
+                } else {
+                    from = self.scrutinee(src, scrutinee, false, mut s)
+                }
+                var out = dead()
+                for arm in arms {
+                    var st = clone_state(s)
+                    self.flow_bind(src, arm.pat, from, moves, mut st)
+                    if arm.guard is Some(g) {
+                        self.flow_expr(src, g, mut st, false)
+                    }
+                    // An arm's value is the match's value.
+                    self.flow_expr(src, arm.body, mut st, true)
+                    out = join(out, st)
+                }
+                s = out
+            },
+            _ => {},
+        }
+    }
+
+    /// `return`, `break` and `continue`: the state flows to their target.
+    pub fn jump_flow(mut self, src: Sources, k: ExprKind, mut s: FlowState) {
+        match k {
+            .Return(v) => {
+                if v is Some(x) {
+                    self.flow_expr(src, x, mut s, true)
+                }
+                self.flow_run_defers(src, 0, s)
+            },
+            .Break(id, v) => {
+                if v is Some(x) {
+                    self.flow_expr(src, x, mut s, true)
+                }
+                const l = id as usize
+                const from = self.flow.loop_defers[l]
+                self.flow_run_defers(src, from, s)
+                const breaks = join(self.flow.loops[l].breaks, s)
+                self.flow.loops[l].breaks = breaks
+            },
+            .Continue(id) => {
+                const l = id as usize
+                const from = self.flow.loop_defers[l]
+                self.flow_run_defers(src, from, s)
+                const continues = join(self.flow.loops[l].continues, s)
+                self.flow.loops[l].continues = continues
+            },
+            _ => return,
+        }
+        kill(mut s)
+    }
+
+    /// Loops: the body runs until the state at its head is stable.
+    pub fn loop_flow(mut self, src: Sources, k: ExprKind, span: Span, mut s: FlowState) {
+        match k {
+            .ForEach(id, index, var_, it, body) => {
+                match it {
+                    .Elems(place, _, _) => {
+                        self.flow_indices(src, place, mut s)
+                        const _ = self.flow_use(src, place, span, false, false, mut s)
+                    },
+                    .Chars(x) | .Bytes(x) | .CharIndices(x) | .Lines(x) => self.flow_expr(src, x, mut s, false),
+                    .Split(a, b) => {
+                        self.flow_expr(src, a, mut s, false)
+                        self.flow_expr(src, b, mut s, false)
+                    },
+                }
+                s = self.iterate(src, id, s, LoopStep.Each(var_, index, body))
+            },
+            .Loop(id, body) => { s = self.iterate(src, id, s, LoopStep.Loop(body)) },
+            .While(id, cond, body) => { s = self.iterate(src, id, s, LoopStep.While(cond, body)) },
+            .For(id, var_, start, end, _, body) => {
+                self.flow_expr(src, start, mut s, false)
+                self.flow_expr(src, end, mut s, false)
+                s = self.iterate(src, id, s, LoopStep.Range(var_, body))
+            },
+            _ => {},
+        }
+    }
+
+    /// Runs a loop to its fixpoint and returns the state after it.
+    fn iterate(mut self, src: Sources, id: u32, entry: FlowState, step: LoopStep) -> FlowState {
+        const l = id as usize
+        const saved = std.mem.replace(mut self.flow.loops[l], new_acc())
+        self.flow.loop_defers[l] = self.flow.defers.len()
+        var head = clone_state(entry)
+        self.flow.quiet += 1
+        // States only move down a finite lattice, so this terminates; the
+        // bound guards against a bug, not a semantic limit.
+        for _ in 0..64 {
+            self.flow.loops[l] = new_acc()
+            const (end, _) = self.loop_step(src, step, head)
+            const back = join(end, self.flow.loops[l].continues)
+            const next = join(entry, back)
+            if state_eq(next, head) {
+                break
+            }
+            head = next
+        }
+        self.flow.quiet -= 1
+        self.flow.loops[l] = new_acc()
+        const (_, normal) = self.loop_step(src, step, head)
+        const exit = join(normal, self.flow.loops[l].breaks)
+        self.flow.loops[l] = saved
+        exit
+    }
+
+    /// One iteration from the loop head: the state at the end of the body,
+    /// and the state on the normal exit path, if any.
+    fn loop_step(mut self, src: Sources, step: LoopStep, head: FlowState) -> (FlowState, FlowState) {
+        match step {
+            .Each(var_, index, body) => {
+                var st = clone_state(head)
+                if st.live {
+                    st.st[var_ as usize] = St.Init
+                    if index is Some(c) {
+                        st.st[c as usize] = St.Init
+                    }
+                }
+                self.flow_block(src, body, mut st, false)
+                (st, clone_state(head))
+            },
+            .Loop(body) => {
+                var st = clone_state(head)
+                self.flow_block(src, body, mut st, false)
+                (st, dead())
+            },
+            .While(cond, body) => {
+                var (st, after) = self.cond_states(src, cond, head)
+                self.flow_block(src, body, mut st, false)
+                (st, after)
+            },
+            .Range(var_, body) => {
+                var st = clone_state(head)
+                if st.live {
+                    st.st[var_ as usize] = St.Init
+                }
+                self.flow_block(src, body, mut st, false)
+                // Zero iterations are possible: the head state exits too.
+                (st, clone_state(head))
+            },
+        }
+    }
+
+    /// A condition's states when it is true and when it is false: the
+    /// bindings of an `is` hold on the true path through `&&`, and after
+    /// the left side of `||` is false ([expr.is]).
+    pub fn cond_states(mut self, src: Sources, c: Id[Expr], s: FlowState) -> (FlowState, FlowState) {
+        var and_or: (bool, Id[Expr], Id[Expr])? = None
+        ref x = self.body.exprs.get(c)
+        match x.kind {
+            .Binary(.And, l, r) => { and_or = Some((true, l, r)) },
+            .Binary(.Or, l, r) => { and_or = Some((false, l, r)) },
+            _ => {},
+        }
+        match and_or {
+            Some((true, l, r)) => {
+                const (lt, lf) = self.cond_states(src, l, s)
+                const (rt, rf) = self.cond_states(src, r, lt)
+                (rt, join(lf, rf))
+            },
+            Some((false, l, r)) => {
+                const (lt, lf) = self.cond_states(src, l, s)
+                const (rt, rf) = self.cond_states(src, r, lf)
+                (join(lt, rt), rf)
+            },
+            None => {
+                var st = clone_state(s)
+                self.flow_expr(src, c, mut st, false)
+                (clone_state(st), st)
+            },
+        }
+    }
+
+    /// Evaluates the value a pattern matches. Returns its place if it is
+    /// one (its parts are then bound in place); a temporary is consumed.
+    fn scrutinee(mut self, src: Sources, x: Id[Expr], moves: bool, mut s: FlowState) -> Place? {
+        var p = self.place_of(x)
+        match take p {
+            Some(place) => {
+                self.flow_expr_indices(src, x, mut s)
+                // Moving bindings check the parts they move; reading checks
+                // that the value is there.
+                if !moves {
+                    const span = self.body.exprs.get(x).span
+                    const _ = self.flow_use(src, place, span, false, false, mut s)
+                }
+                Some(place)
+            },
+            None => {
+                self.flow_expr(src, x, mut s, true)
+                None
+            },
+        }
+    }
+
+    /// Initializes the bindings of `pat`, which matches `from` (a place)
+    /// or a temporary.
+    fn flow_bind(mut self, src: Sources, pat: Pat, from: Place?, moves: bool, mut s: FlowState) {
+        var binds = List[(u32, List[u32], bool)].new()
+        var path = List[u32].new()
+        self.pat_binds_ref(pat, mut path, false, mut binds)
+        for bind in binds {
+            const (id, through) = (bind.0, bind.2)
+            ref bpath = bind.1
+            const ty = self.body.locals[id as usize].ty
+            // Beneath a borrow nothing moves ([pat.bind]).
+            const mv = moves && !through
+            if through && !self.ir_is_copy(src, ty) {
+                self.through_borrow(src, id, from)
+            }
+            if from is Some(place) {
+                var part = copy_place(place)
+                for i in bpath {
+                    part.path.push(Proj.Field(i))
+                }
+                const span = self.body.locals[id as usize].decl
+                const _ = self.flow_use(src, part, span, mv, false, mut s)
+                if !mv && !self.ir_is_copy(src, ty) {
+                    self.borrowing_bind(src, id, part, place)
+                }
+            }
+            if s.live {
+                s.st[id as usize] = St.Init
+            }
+        }
+    }
+
+    /// The bindings of a pattern: their paths relative to the matched
+    /// value, and whether they are reached through a borrow (their path
+    /// then ends at the borrow).
+    fn pat_binds_ref(self, p: Pat, mut path: List[u32], through: bool, mut out: List[(u32, List[u32], bool)]) {
+        match p {
+            .Bind(id, sub) => {
+                out.push((id, clone_path(path[..]), through))
+                if sub is Some(sp) {
+                    self.pat_binds_ref(self.body.pats.get(sp), mut path, through, mut out)
+                }
+            },
+            .Tuple(ps) => {
+                for (i, sp) in ps.enumerate() {
+                    self.sub_binds(sp, i as! u32, mut path, through, mut out)
+                }
+            },
+            .Struct(_, fs) => {
+                for f in fs {
+                    self.sub_binds(f.1, f.0, mut path, through, mut out)
+                }
+            },
+            .Variant(_, v, fs) => {
+                for f in fs {
+                    self.sub_binds(f.1, variant_field(v, f.0), mut path, through, mut out)
+                }
+            },
+            .Or(ps) => {
+                for sp in ps {
+                    self.pat_binds_ref(sp, mut path, through, mut out)
+                }
+            },
+            .Deref(sp) => self.pat_binds_ref(self.body.pats.get(sp), mut path, true, mut out),
+            _ => {},
+        }
+    }
+
+    /// A sub-pattern at `step`; past a borrow the path stays at the borrow.
+    fn sub_binds(self, p: Pat, step: u32, mut path: List[u32], through: bool, mut out: List[(u32, List[u32], bool)]) {
+        if !through {
+            path.push(step)
+        }
+        self.pat_binds_ref(p, mut path, through, mut out)
+        if !through {
+            const _ = path.pop()
+        }
+    }
+
+    /// A non-copy binding that borrows `part` of the matched place
+    /// `whole`: `var` would move it out (E0531).
+    fn borrowing_bind(mut self, src: Sources, id: u32, part: Place, whole: Place) {
+        const of = self.show_place(src, part)
+        const take_ = self.take_hint(src, whole)
+        if self.body.locals[id as usize].kind is .Var {
+            const name = self.body.locals[id as usize].name.clone()
+            const msg = "cannot bind `{name}` with `var`: it would move `{of}` out of a borrowed place"
+            const span = self.body.locals[id as usize].decl
+            self.flow_report(.Local(id), "E0531", span, msg)
+        }
+        self.flow.borrowed[id as usize] = Some((of, take_))
+    }
+
+    /// How to move out of the matched place: `take` needs a `var` root
+    /// ([own.move.explicit]), so an immutable owner is rebound first.
+    fn take_hint(self, src: Sources, whole: Place) -> String {
+        const shown = self.show_place(src, whole)
+        match whole.root {
+            .Local(r) if !(self.body.locals[r as usize].kind is .Var) => {
+                const name = self.body.locals[r as usize].name.clone()
+                "rebind it with `var {name} = {name}`, then match on `take {shown}`"
+            },
+            _ => "match on `take {shown}`",
+        }
+    }
+
+    /// A binding beneath a `Deref` pattern borrows what the matched borrow
+    /// points to: `var` cannot bind a non-copy part of it (E0531).
+    fn through_borrow(mut self, src: Sources, id: u32, from: Place?) {
+        if !(self.body.locals[id as usize].kind is .Var) {
+            return
+        }
+        const of = match from {
+            Some(place) => {
+                const shown = self.show_place(src, place)
+                "a value borrowed by `{shown}`"
+            },
+            None => "a borrowed value".to_string(),
+        }
+        const name = self.body.locals[id as usize].name.clone()
+        const msg = "cannot bind `{name}` with `var`: it would move out of {of}"
+        const span = self.body.locals[id as usize].decl
+        self.flow_report(.Local(id), "E0531", span, msg)
+    }
+}

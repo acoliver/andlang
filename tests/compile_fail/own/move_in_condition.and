@@ -1,0 +1,23 @@
+// spec: own.move, expr.op
+// since: v0.09
+// expect-error: E0505 at 18:19
+// expect-error: E0505 at 21:19
+// no-other-diagnostics
+// A `take` argument on the right of `&&` or `||` runs only on some paths:
+// the value may be moved on the false path of `&&` and on the true path
+// of `||`, so it cannot be used there.
+fn eat(take s: String) -> bool { s.len() > 5 }
+
+fn main() {
+    const s = "a".to_string()
+    const t = "b".to_string()
+    const ok = s.len() == 1
+    if ok && eat(s) {
+        println("eaten")
+    } else {
+        println("{s}")
+    }
+    if ok || eat(t) {
+        println("{t}")
+    }
+}

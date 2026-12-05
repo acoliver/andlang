@@ -1,0 +1,17 @@
+// spec: own.move, stmt.defer
+// since: v0.09
+// expect-error: E0505 at 11:23
+// no-other-diagnostics
+// A deferred block runs at every exit of its scope, including a `return`
+// on a path where the value it uses was moved ([stmt.defer]).
+fn eat(take s: String) -> bool { s.len() > 5 }
+
+fn main() {
+    const s = "a".to_string()
+    defer { println("{s}") }
+    if s.len() == 1 {
+        const _ = eat(s)
+        return
+    }
+    println("kept")
+}

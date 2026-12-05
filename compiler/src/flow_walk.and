@@ -1,0 +1,382 @@
+// Move checking of blocks, statements and expressions
+// (stage0/src/flow/walk.rs `block`, `stmt`, `expr`, `expr_kind` and the
+// flows of calls, values and places).
+
+import self.ast.{Span, BinOp}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Place, Block, Stmt, CallArg, FmtPart, copy_place, local_place}
+import self.globals.{Globals, Sources}
+import self.flow.{St, FlowState, clone_state, join, kill}
+
+/// A copy of a statement (index expressions are shared).
+fn clone_stmt(s: Stmt) -> Stmt {
+    match s {
+        .Let(id, e) => Stmt.Let(id, e),
+        .LetRef(id, p) => Stmt.LetRef(id, copy_place(p)),
+        .Defer(b) => Stmt.Defer(b),
+        .Assign(p, e) => Stmt.Assign(copy_place(p), e),
+        .CompoundAssign(p, op, e, span) => Stmt.CompoundAssign(copy_place(p), op, e, span),
+        .Expr(e) => Stmt.Expr(e),
+    }
+}
+
+impl Globals {
+    pub fn flow_block(mut self, src: Sources, b: Id[Block], mut s: FlowState, consume_tail: bool) {
+        const base = self.flow.defers.len()
+        // The state when each `defer` was registered, for analyzing its
+        // body if the end of the block is unreachable.
+        var registered = List[(Id[Block], FlowState)].new()
+        const n = self.body.blocks.get(b).stmts.len()
+        for i in 0..n {
+            ref blk = self.body.blocks.get(b)
+            const stmt = clone_stmt(blk.stmts[i])
+            if stmt is .Defer(d) {
+                self.flow.defers.push(d)
+                registered.push((d, clone_state(s)))
+                continue
+            }
+            self.flow_stmt(src, stmt, mut s)
+        }
+        const tail = self.body.blocks.get(b).tail
+        if tail is Some(t) {
+            self.flow_expr(src, t, mut s, consume_tail)
+        }
+        // The deferred blocks run at the end, in reverse order.
+        self.flow.defers.truncate(base)
+        var k = registered.len()
+        while k > 0 {
+            k -= 1
+            const d = registered[k].0
+            if s.live {
+                self.flow_block(src, d, mut s, false)
+            } else {
+                var at = clone_state(registered[k].1)
+                self.flow_block(src, d, mut at, false)
+            }
+        }
+    }
+
+    /// Checks the deferred blocks registered since `from` against the state
+    /// at an early exit (`return`, `break`, `continue`).
+    pub fn flow_run_defers(mut self, src: Sources, from: usize, s: FlowState) {
+        if !s.live {
+            return
+        }
+        var st = clone_state(s)
+        var i = self.flow.defers.len()
+        while i > from {
+            i -= 1
+            const d = self.flow.defers[i]
+            self.flow_block(src, d, mut st, false)
+        }
+    }
+
+    fn flow_stmt(mut self, src: Sources, stmt: Stmt, mut s: FlowState) {
+        match stmt {
+            .Let(id, Some(e)) => {
+                self.flow_expr(src, e, mut s, true)
+                self.freeze_captures(id, e)
+                if s.live {
+                    s.st[id as usize] = St.Init
+                }
+            },
+            // A declaration in a loop starts unassigned on every iteration.
+            .Let(id, None) => {
+                if s.live {
+                    s.st[id as usize] = St.Uninit
+                }
+            },
+            .Assign(place, e) => {
+                self.flow_expr(src, e, mut s, true)
+                self.flow_indices(src, place, mut s)
+                const span = self.body.exprs.get(e).span
+                self.flow_assign(src, place, span, mut s)
+            },
+            .CompoundAssign(place, _, e, span) => {
+                self.flow_expr(src, e, mut s, false)
+                self.flow_indices(src, place, mut s)
+                const _ = self.flow_use(src, place, span, false, false, mut s)
+                self.flow_assign(src, place, span, mut s)
+            },
+            .Expr(e) => self.flow_expr(src, e, mut s, false),
+            .LetRef(id, place) => {
+                self.flow_indices(src, place, mut s)
+                const span = self.body.locals[id as usize].decl
+                const _ = self.flow_use(src, place, span, false, false, mut s)
+                if s.live {
+                    s.st[id as usize] = St.Init
+                }
+            },
+            .Defer(_) => {},
+        }
+    }
+
+    /// The locals captured by a closure bound to `id` cannot be moved
+    /// while it may be called.
+    fn freeze_captures(mut self, id: u32, e: Id[Expr]) {
+        var caps = List[u32].new()
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Closure(_, _, cs, _, _) {
+            for (c, _) in cs {
+                caps.push(c)
+            }
+        }
+        const decl = self.body.locals[id as usize].decl
+        for c in caps {
+            const name = self.body.locals[id as usize].name.clone()
+            self.flow.frozen[c as usize] = Some((name, decl))
+        }
+    }
+
+    /// The index expressions of a place, in order.
+    pub fn flow_indices(mut self, src: Sources, place: Place, mut s: FlowState) {
+        for pr in place.path {
+            if pr is .Index(i, _) {
+                self.flow_expr(src, i, mut s, false)
+            }
+        }
+    }
+
+    /// The index expressions inside a place expression.
+    pub fn flow_expr_indices(mut self, src: Sources, e: Id[Expr], mut s: FlowState) {
+        var base: Id[Expr]? = None
+        var index: Id[Expr]? = None
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Field(b, _) | .Deref(b) => { base = Some(b) },
+            .Index(b, i) => {
+                base = Some(b)
+                index = Some(i)
+            },
+            _ => {},
+        }
+        if base is Some(b) {
+            self.flow_expr_indices(src, b, mut s)
+        }
+        if index is Some(i) {
+            self.flow_expr(src, i, mut s, false)
+        }
+    }
+
+    /// An expression, consumed (its value is used) or only read.
+    pub fn flow_expr(mut self, src: Sources, e: Id[Expr], mut s: FlowState, consume: bool) {
+        var p = self.place_of(e)
+        if p is Some(place) {
+            self.flow_expr_indices(src, e, mut s)
+            const span = self.body.exprs.get(e).span
+            if self.flow_use(src, place, span, consume, false, mut s) {
+                self.body.exprs.get_mut(e).kind = ExprKind.Move(copy_place(place))
+            }
+            return
+        }
+        self.flow_kind(src, e, mut s, consume)
+        // A borrowed temporary with a destructor is destroyed at the end of
+        // its statement.
+        const (ty, span) = (self.ty_of(e), self.body.exprs.get(e).span)
+        ref x = self.body.exprs.get(e)
+        const marked = x.kind is .Temp(_) || x.kind is .Move(_) || x.kind is .Take(_)
+        if !consume && ty != Ty.Never && !marked && self.needs_drop(ty) {
+            var inner = ExprKind.Unit
+            self.swap_kind(e, mut inner)
+            const x = self.add_expr(inner, ty, span)
+            self.body.exprs.get_mut(e).kind = ExprKind.Temp(x)
+        }
+    }
+
+    fn swap_kind(mut self, e: Id[Expr], mut k: ExprKind) {
+        mut ref x = self.body.exprs.get_mut(e)
+        std.mem.swap(mut k, mut x.kind)
+    }
+
+    /// What an expression moves, borrows and initializes, by its kind
+    /// (stage0's `expr_kind`). Its kind is held aside meanwhile: its
+    /// children are other nodes.
+    pub fn flow_kind(mut self, src: Sources, e: Id[Expr], mut s: FlowState, consume: bool) {
+        var k = ExprKind.Unit
+        self.swap_kind(e, mut k)
+        const (ty, span) = (self.ty_of(e), self.body.exprs.get(e).span)
+        match k {
+            .Closure(_, _, _, _, _) | .CallValue(_, _) | .Format(_) | .Intrinsic(_, _) | .FloatCall(_, _) | .StrCall(_, _) | .Call(_, _) | .GenericCall(_, _, _) | .Print(_, _) | .Panic(_) | .Exit(_) => self.call_flow(src, k, span, mut s),
+            .Array(_) | .Repeat(_, _) | .Slice(_, _, _, _) | .Struct(_, _) | .Tuple(_) | .Unary(_, _) | .Convert(_, _) | .Binary(_, _, _) | .Variant(_, _, _) | .Tag(_, _) | .FromTag(_, _) => self.value_flow(src, k, mut s),
+            .Take(_) | .Move(_) | .AddrOf(_, _) | .Temp(_) | .PtrCast(_) | .SizeOf(_, _) | .Field(_, _) | .Index(_, _) | .Deref(_) => self.place_flow(src, k, ty, span, mut s, consume),
+            .If(_, _, _) | .Block(_) | .Is(_, _, _) | .Match(_, _, _) => self.branch_flow(src, k, mut s),
+            .Return(_) | .Break(_, _) | .Continue(_) => self.jump_flow(src, k, mut s),
+            .ForEach(_, _, _, _, _) | .Loop(_, _) | .While(_, _, _) | .For(_, _, _, _, _, _) => self.loop_flow(src, k, span, mut s),
+            _ => {},
+        }
+        self.swap_kind(e, mut k)
+        // Code after an expression of type `Never` is unreachable.
+        if ty == Ty.Never {
+            kill(mut s)
+        }
+    }
+
+    /// Calls, closures and formatting: arguments are evaluated in order.
+    fn call_flow(mut self, src: Sources, k: ExprKind, span: Span, mut s: FlowState) {
+        match k {
+            // The body runs zero or more times, wherever the closure is
+            // called: it sees the captures as they are now.
+            .Closure(params, body, captures, _, _) => {
+                var ids = List[u32].new()
+                for (c, _) in captures {
+                    const _ = self.flow_use(src, local_place(c), span, false, false, mut s)
+                    ids.push(c)
+                }
+                var bs = clone_state(s)
+                if bs.live {
+                    for p in params {
+                        bs.st[p as usize] = St.Init
+                    }
+                }
+                const saved = std.mem.replace(mut self.flow.defers, List.new())
+                self.flow.captured.push(ids)
+                self.flow_expr(src, body, mut bs, true)
+                const _ = self.flow.captured.pop()
+                self.flow.defers = saved
+            },
+            .CallValue(c, args) => {
+                self.flow_expr(src, c, mut s, false)
+                self.flow_args(src, args[..], mut s)
+            },
+            .Format(parts) | .Print(_, parts) | .Panic(parts) => self.flow_parts(src, parts[..], mut s),
+            .Intrinsic(_, args) | .Call(_, args) | .GenericCall(_, _, args) => self.flow_args(src, args[..], mut s),
+            .FloatCall(_, xs) | .StrCall(_, xs) => {
+                for x in xs {
+                    self.flow_expr(src, x, mut s, false)
+                }
+            },
+            .Exit(x) => self.flow_expr(src, x, mut s, false),
+            _ => {},
+        }
+    }
+
+    fn flow_parts(mut self, src: Sources, parts: [FmtPart], mut s: FlowState) {
+        for p in parts {
+            match p {
+                .Value(x) | .Debug(x) | .User(x, _, _) | .Spec(x, _) => self.flow_expr(src, x, mut s, false),
+                .Text(_) => {},
+            }
+        }
+    }
+
+    pub fn flow_args(mut self, src: Sources, args: [CallArg], mut s: FlowState) {
+        for a in args {
+            match a {
+                .Borrow(v) => self.flow_expr(src, v, mut s, false),
+                .Take(v) => self.flow_expr(src, v, mut s, true),
+                .Mut(place, span) => {
+                    self.flow_indices(src, place, mut s)
+                    const _ = self.flow_use(src, place, span, false, false, mut s)
+                },
+                .MutView(view, _, _) => self.flow_expr(src, view, mut s, false),
+            }
+        }
+    }
+
+    /// Aggregates and operators: their operands are evaluated in order.
+    fn value_flow(mut self, src: Sources, k: ExprKind, mut s: FlowState) {
+        match k {
+            .Array(xs) | .Tuple(xs) => {
+                for x in xs {
+                    self.flow_expr(src, x, mut s, true)
+                }
+            },
+            .Repeat(x, _) => self.flow_expr(src, x, mut s, true),
+            // A view borrows its base; a temporary base lives to the end
+            // of the statement.
+            .Slice(base, lo, hi, _) => {
+                self.flow_expr(src, base, mut s, false)
+                for b in [lo, hi] {
+                    if b is Some(x) {
+                        self.flow_expr(src, x, mut s, false)
+                    }
+                }
+            },
+            .Struct(_, fields) | .Variant(_, _, fields) => {
+                for (_, f) in fields {
+                    self.flow_expr(src, f, mut s, true)
+                }
+            },
+            .Unary(_, x) | .Convert(_, x) | .Tag(x, _) | .FromTag(_, x) => self.flow_expr(src, x, mut s, false),
+            .Binary(.And, l, r) | .Binary(.Or, l, r) => self.logic_flow(src, k, l, r, mut s),
+            .Binary(_, l, r) => {
+                self.flow_expr(src, l, mut s, false)
+                self.flow_expr(src, r, mut s, false)
+            },
+            _ => {},
+        }
+    }
+
+    /// `&&` and `||` as in a condition, so that `is` bindings are assigned
+    /// in the rest of the chain ([expr.is]); afterwards either path.
+    fn logic_flow(mut self, src: Sources, k: ExprKind, l: Id[Expr], r: Id[Expr], mut s: FlowState) {
+        const (lt, lf) = self.cond_states(src, l, s)
+        if k is .Binary(.And, _, _) {
+            const (rt, rf) = self.cond_states(src, r, lt)
+            s = join(join(rt, rf), lf)
+        } else {
+            const (rt, rf) = self.cond_states(src, r, lf)
+            s = join(lt, join(rt, rf))
+        }
+    }
+
+    /// Moves, borrows and reads of places and of parts of temporaries.
+    fn place_flow(mut self, src: Sources, k: ExprKind, ety: Ty, span: Span, mut s: FlowState, consume: bool) {
+        match k {
+            .Take(place) => {
+                self.flow_indices(src, place, mut s)
+                const _ = self.flow_use(src, place, span, true, true, mut s)
+            },
+            .Move(place) => {
+                const _ = self.flow_use(src, place, span, true, false, mut s)
+            },
+            // A borrow reads the place (it must be initialized).
+            .AddrOf(place, _) => {
+                self.flow_indices(src, place, mut s)
+                const _ = self.flow_use(src, place, span, false, false, mut s)
+            },
+            .Temp(x) => self.flow_kind(src, x, mut s, false),
+            .PtrCast(x) => self.flow_expr(src, x, mut s, false),
+            .Field(base, _) => {
+                // A field of an element or of what a temporary points to:
+                // only the field is used.
+                ref bx = self.body.exprs.get(base)
+                const part = bx.kind is .Index(_, _) || bx.kind is .Deref(_)
+                if part {
+                    self.flow_kind(src, base, mut s, false)
+                    self.temp_part_move(src, consume, ety, span, "a part of a temporary")
+                } else {
+                    self.flow_expr(src, base, mut s, true)
+                }
+            },
+            // An element of a temporary (`make()[i]`): the temporary is
+            // consumed, the index read.
+            .Index(base, idx) => {
+                self.flow_expr(src, base, mut s, true)
+                self.flow_expr(src, idx, mut s, false)
+                self.temp_part_move(src, consume, ety, span, "an element of a temporary array")
+            },
+            .Deref(base) => {
+                const bt = self.ty_of(base)
+                const what = if bt is .Ref(_) {
+                    "a value reached through a borrow"
+                } else if bt is .Ptr(_) {
+                    "a value reached through a raw pointer (use `std.ptr.read`)"
+                } else {
+                    "the contents of a temporary `Box`"
+                }
+                self.flow_expr(src, base, mut s, true)
+                self.temp_part_move(src, consume, ety, span, what)
+            },
+            _ => {},
+        }
+    }
+
+    /// E0530 for moving a non-copy part out of an indexed or boxed
+    /// temporary (the rest of it could not be destroyed separately).
+    fn temp_part_move(mut self, src: Sources, consume: bool, ty: Ty, span: Span, what: str) {
+        if consume && !self.ir_is_copy(src, ty) && ty != Ty.Never && self.flow.quiet == 0 {
+            self.flow_error("E0530", span, "cannot move out of {what}")
+        }
+    }
+}

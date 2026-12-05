@@ -1,0 +1,496 @@
+// Definite initialization ([own.init]) and move checking ([own.move]) on
+// the checked IR (stage0/src/flow/mod.rs). A forward dataflow analysis over
+// the structured IR: each local is initialized, not assigned on some path,
+// or moved (with the moved field paths); loops run to a fixpoint with
+// diagnostics off, then once more with them on. The pass also rewrites the
+// IR for code generation: a read that moves becomes `Move`, and a borrowed
+// temporary whose type needs dropping becomes `Temp`.
+
+import self.ast.{Span}
+import self.ir.{Place, Root, Block, copy_place}
+import self.globals.{Globals, Sources}
+import self.ir_types.{field_prefix, fields_only, copy_root}
+
+/// The state of a local on a path.
+pub enum St {
+    Init,
+    Uninit,
+    /// Moved paths, sorted, none a prefix of another, each with the span
+    /// of (one of) the moves.
+    Moved(List[(List[u32], Span)]),
+}
+
+/// The state of every local; `live` is false where the code is
+/// unreachable (stage0's `None`).
+pub struct FlowState {
+    pub live: bool
+    pub st: List[St]
+}
+
+pub struct LoopAcc {
+    pub breaks: FlowState
+    pub continues: FlowState
+}
+
+/// What move checking keeps while it analyzes one function.
+pub struct FlowCtx {
+    /// Nonzero while a loop is iterated to its fixpoint.
+    pub quiet: u32
+    /// An instance repeats its template's checks: its diagnostics are
+    /// dropped, though it is still analyzed for the moves it makes.
+    pub discard: bool
+    pub reported: List[bool]
+    pub reported_static: List[bool]
+    pub loops: List[LoopAcc]
+    /// For a binding that borrows part of a matched place: that part, and
+    /// how to move the whole place instead.
+    pub borrowed: List[(String, String)?]
+    /// The `defer` blocks registered in the enclosing scopes: they run at
+    /// every exit ([stmt.defer]).
+    pub defers: List[Id[Block]]
+    /// For each loop: the number of registered defers when it was entered.
+    pub loop_defers: List[usize]
+    /// The captures of the closures being analyzed, innermost last.
+    pub captured: List[List[u32]]
+    /// Locals captured by a closure bound to a local: the closure's name
+    /// and where it was bound.
+    pub frozen: List[(String, Span)?]
+}
+
+pub fn new_flow_ctx() -> FlowCtx {
+    FlowCtx {
+        quiet: 0,
+        discard: false,
+        reported: List.new(),
+        reported_static: List.new(),
+        loops: List.new(),
+        borrowed: List.new(),
+        defers: List.new(),
+        loop_defers: List.new(),
+        captured: List.new(),
+        frozen: List.new(),
+    }
+}
+
+pub fn dead() -> FlowState { FlowState { live: false, st: List.new() } }
+
+pub fn new_acc() -> LoopAcc { LoopAcc { breaks: dead(), continues: dead() } }
+
+/// Makes `s` unreachable.
+pub fn kill(mut s: FlowState) {
+    s.live = false
+    s.st.clear()
+}
+
+pub fn clone_path(p: [u32]) -> List[u32] {
+    var out = List[u32].with_capacity(p.len())
+    for x in p {
+        out.push(x)
+    }
+    out
+}
+
+fn clone_moved(m: [(List[u32], Span)]) -> List[(List[u32], Span)] {
+    var out = List[(List[u32], Span)].with_capacity(m.len())
+    for mv in m {
+        out.push((clone_path(mv.0[..]), mv.1))
+    }
+    out
+}
+
+fn clone_st(s: St) -> St {
+    match s {
+        .Init => St.Init,
+        .Uninit => St.Uninit,
+        .Moved(m) => St.Moved(clone_moved(m[..])),
+    }
+}
+
+pub fn clone_state(s: FlowState) -> FlowState {
+    var st = List[St].with_capacity(s.st.len())
+    for x in s.st {
+        st.push(clone_st(x))
+    }
+    FlowState { live: s.live, st }
+}
+
+pub fn is_prefix(a: [u32], b: [u32]) -> bool {
+    if a.len() > b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// Paths in lexicographic order: -1, 0 or 1.
+fn path_cmp(a: [u32], b: [u32]) -> i32 {
+    const n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        if a[i] != b[i] {
+            return if a[i] < b[i] { -1 } else { 1 }
+        }
+    }
+    if a.len() < b.len() { -1 } else if a.len() > b.len() { 1 } else { 0 }
+}
+
+/// Sorts moves by path and then by where they happen, keeps one per path,
+/// and drops the paths inside another moved path.
+fn normalize(take m: List[(List[u32], Span)]) -> List[(List[u32], Span)] {
+    var sorted = List[(List[u32], Span)].with_capacity(m.len())
+    for mv in m {
+        var k = sorted.len()
+        while k > 0 && moved_after(sorted[k - 1].0[..], sorted[k - 1].1, mv.0[..], mv.1) {
+            k -= 1
+        }
+        sorted.insert(k, (clone_path(mv.0[..]), mv.1))
+    }
+    var dedup = List[(List[u32], Span)].with_capacity(sorted.len())
+    for mv in sorted {
+        if dedup.len() > 0 && path_cmp(dedup[dedup.len() - 1].0[..], mv.0[..]) == 0 {
+            continue
+        }
+        dedup.push((clone_path(mv.0[..]), mv.1))
+    }
+    var out = List[(List[u32], Span)].with_capacity(dedup.len())
+    for mv in dedup {
+        var inside = false
+        for mq in dedup {
+            inside = inside || (mq.0.len() < mv.0.len() && is_prefix(mq.0[..], mv.0[..]))
+        }
+        if !inside {
+            out.push((clone_path(mv.0[..]), mv.1))
+        }
+    }
+    out
+}
+
+fn moved_after(a: [u32], at: Span, b: [u32], bt: Span) -> bool {
+    const c = path_cmp(a, b)
+    c > 0 || (c == 0 && at.start > bt.start)
+}
+
+fn join_st(a: St, b: St) -> St {
+    if a is .Uninit || b is .Uninit {
+        return St.Uninit
+    }
+    match a {
+        .Moved(x) => match b {
+            .Moved(y) => {
+                var all = clone_moved(x[..])
+                for mv in y {
+                    all.push((clone_path(mv.0[..]), mv.1))
+                }
+                St.Moved(normalize(take all))
+            },
+            _ => St.Moved(clone_moved(x[..])),
+        },
+        _ => clone_st(b),
+    }
+}
+
+/// The state where two paths meet.
+pub fn join(a: FlowState, b: FlowState) -> FlowState {
+    if !a.live {
+        return clone_state(b)
+    }
+    if !b.live {
+        return clone_state(a)
+    }
+    var st = List[St].with_capacity(a.st.len())
+    for i in 0..a.st.len() {
+        st.push(join_st(a.st[i], b.st[i]))
+    }
+    FlowState { live: true, st }
+}
+
+fn st_eq(a: St, b: St) -> bool {
+    match a {
+        .Init => b is .Init,
+        .Uninit => b is .Uninit,
+        .Moved(x) => match b {
+            .Moved(y) => {
+                if x.len() != y.len() {
+                    return false
+                }
+                for i in 0..x.len() {
+                    if path_cmp(x[i].0[..], y[i].0[..]) != 0 || x[i].1.start != y[i].1.start || x[i].1.end != y[i].1.end {
+                        return false
+                    }
+                }
+                true
+            },
+            _ => false,
+        },
+    }
+}
+
+pub fn state_eq(a: FlowState, b: FlowState) -> bool {
+    if a.live != b.live {
+        return false
+    }
+    for i in 0..a.st.len() {
+        if !st_eq(a.st[i], b.st[i]) {
+            return false
+        }
+    }
+    true
+}
+
+impl Globals {
+    /// Checks and annotates the current body, of function `i`.
+    pub fn flow_fn(mut self, src: Sources, i: usize) {
+        const n = self.body.locals.len()
+        self.flow = new_flow_ctx()
+        self.flow.discard = self.fns[i].inst is Some(_)
+        var st = List[St].with_capacity(n)
+        for k in 0..n {
+            self.flow.reported.push(false)
+            self.flow.borrowed.push(None)
+            self.flow.frozen.push(None)
+            st.push(if k < self.sigs[i].params.len() { St.Init } else { St.Uninit })
+        }
+        for _ in 0..self.statics.len() {
+            self.flow.reported_static.push(false)
+        }
+        for _ in 0..self.body.n_loops {
+            self.flow.loops.push(new_acc())
+            self.flow.loop_defers.push(0)
+        }
+        var s = FlowState { live: true, st }
+        const root = self.body.root
+        if root is Some(b) {
+            self.flow_block(src, b, mut s, true)
+        }
+    }
+
+    /// Reports an error once per local or static (later errors on the same
+    /// variable are usually consequences of the first).
+    pub fn flow_report(mut self, root: Root, code: str, span: Span, take msg: String) {
+        if self.flow.quiet > 0 {
+            return
+        }
+        match root {
+            .Local(l) => {
+                if self.flow.reported[l as usize] {
+                    return
+                }
+                self.flow.reported[l as usize] = true
+            },
+            .Static(k) => {
+                if self.flow.reported_static[k as usize] {
+                    return
+                }
+                self.flow.reported_static[k as usize] = true
+            },
+        }
+        self.flow_error(code, span, msg)
+    }
+
+    pub fn flow_error(mut self, code: str, span: Span, take msg: String) {
+        if !self.flow.discard {
+            const file = self.body.file
+            self.error(code, file, span, msg)
+        }
+    }
+
+    /// A use of `place`: consumed (moved if not copy) or only read;
+    /// `explicit` is `take place`, which moves even copy values. Returns
+    /// whether the use moved the value (stage0's `use_place`).
+    pub fn flow_use(mut self, src: Sources, place: Place, span: Span, consume: bool, explicit: bool, mut s: FlowState) -> bool {
+        if !s.live {
+            return false
+        }
+        const ty = self.place_ty(place)
+        const moves = explicit || (consume && !self.ir_is_copy(src, ty))
+        const id = match place.root {
+            .Local(l) => l as usize,
+            .Static(k) => {
+                if moves {
+                    const name = self.show_place(src, place)
+                    const msg = "cannot move out of `{name}`, which is a static"
+                    self.flow_report(Root.Static(k), "E0530", span, msg)
+                }
+                return false
+            },
+        }
+        const path = field_prefix(place)
+        if !self.flow_readable(src, place, id, path[..], s, span) || !moves {
+            return false
+        }
+        if self.flow_move_error(src, place, id, path[..], span, explicit) {
+            return false
+        }
+        var moved = List[(List[u32], Span)].new()
+        if s.st[id] is .Moved(m) {
+            for mv in m {
+                if !is_prefix(path[..], mv.0[..]) {
+                    moved.push((clone_path(mv.0[..]), mv.1))
+                }
+            }
+        }
+        moved.push((path, span))
+        s.st[id] = St.Moved(normalize(take moved))
+        true
+    }
+
+    /// Whether `place` can be read: E0510 if unassigned, E0505 or E0506 if
+    /// it or a part of it was moved.
+    fn flow_readable(mut self, src: Sources, place: Place, id: usize, path: [u32], s: FlowState, span: Span) -> bool {
+        var code = ""
+        match s.st[id] {
+            .Init => return true,
+            .Uninit => { code = "E0510" },
+            .Moved(m) => {
+                for mv in m {
+                    if code == "" && is_prefix(mv.0[..], path) {
+                        code = "E0505"
+                    }
+                }
+                for mv in m {
+                    if code == "" && is_prefix(path, mv.0[..]) {
+                        code = "E0506"
+                    }
+                }
+                if code == "" {
+                    return true
+                }
+            },
+        }
+        const msg = if code == "E0510" {
+            const name = self.body.locals[id].name.clone()
+            "`{name}` is used before it is definitely assigned"
+        } else {
+            const shown = self.show_place(src, place)
+            if code == "E0505" { "use of moved value `{shown}`" } else { "use of partially moved value `{shown}`" }
+        }
+        self.flow_report(copy_root(place.root), code, span, msg)
+        false
+    }
+
+    /// Reports why `place` cannot be moved from, if it cannot; true if so
+    /// ([own.move]).
+    fn flow_move_error(mut self, src: Sources, place: Place, id: usize, path: [u32], span: Span, explicit: bool) -> bool {
+        var captured = false
+        for c in self.flow.captured {
+            for x in c {
+                captured = captured || x as usize == id
+            }
+        }
+        const name = self.show_place(src, place)
+        if captured {
+            const msg = "cannot move `{name}` out of the closure's environment"
+            self.flow_report(copy_root(place.root), "E0530", span, msg)
+            return true
+        }
+        if self.flow.frozen[id] is Some((f, _)) {
+            const msg = "cannot move `{name}` while the closure `{f}` borrows it"
+            self.flow_report(copy_root(place.root), "E0603", span, msg)
+            return true
+        }
+        if !fields_only(place) {
+            const msg = self.move_through_message(src, place)
+            self.flow_report(copy_root(place.root), "E0530", span, msg)
+            return true
+        }
+        var found = self.local_move_error(id, path, name.as_str(), explicit)
+        match take found {
+            Some((drop, msg)) => {
+                const code = if drop { "E0532" } else { "E0530" }
+                self.flow_report(copy_root(place.root), code, span, msg)
+                true
+            },
+            None => false,
+        }
+    }
+
+    /// Why a path of fields into local `id` cannot be moved from: a `ref`
+    /// binding, a binding that borrows a matched place, a borrowed
+    /// parameter, or a type with a destructor on the way (true: E0532).
+    fn local_move_error(self, id: usize, path: [u32], name: str, explicit: bool) -> (bool, String)? {
+        const local = self.body.locals[id].name.clone()
+        const kind = self.body.locals[id].kind
+        if kind is .Ref(_) {
+            return Some((false, "cannot move out of `{name}`: `{local}` is a `ref` binding"))
+        }
+        if self.flow.borrowed[id] is Some((part, _)) {
+            return Some((false, "cannot move out of `{name}`, which borrows `{part}`"))
+        }
+        if !explicit && kind is .Param(mode) && !(mode is .Take) {
+            if local.as_str() == "self" {
+                return Some((false, "cannot move out of `{name}`: `self` is borrowed"))
+            }
+            const how = if mode is .Mut { "mutably borrowed" } else { "borrowed" }
+            return Some((false, "cannot move out of `{name}`, which is {how} from the caller"))
+        }
+        var t = self.body.locals[id].ty
+        for i in path {
+            if self.has_drop_impl(t) {
+                return Some((true, "cannot move `{name}` out of `{local}`, whose type implements `Drop`"))
+            }
+            t = self.ir_field_ty(t, i)
+        }
+        None
+    }
+
+    /// An assignment to `place`, after its value is evaluated.
+    pub fn flow_assign(mut self, src: Sources, place: Place, span: Span, mut s: FlowState) {
+        if !s.live {
+            return
+        }
+        const id = match place.root {
+            .Local(l) => l as usize,
+            .Static(_) => return,
+        }
+        // Assigning an element or a boxed value needs the container.
+        if !fields_only(place) {
+            var prefix = copy_place(place)
+            prefix.path.truncate(field_prefix(place).len())
+            const _ = self.flow_use(src, prefix, span, false, false, mut s)
+            return
+        }
+        const path = field_prefix(place)
+        if path.is_empty() {
+            s.st[id] = St.Init
+            return
+        }
+        var uninit = false
+        var blocked: List[u32]? = None
+        var rest = List[(List[u32], Span)].new()
+        match s.st[id] {
+            .Init => return,
+            .Uninit => { uninit = true },
+            .Moved(m) => {
+                for mv in m {
+                    if blocked is None && mv.0.len() < path.len() && is_prefix(mv.0[..], path[..]) {
+                        blocked = Some(clone_path(mv.0[..]))
+                    }
+                    if !is_prefix(path[..], mv.0[..]) {
+                        rest.push((clone_path(mv.0[..]), mv.1))
+                    }
+                }
+            },
+        }
+        self.flow_assign_part(src, place, id, span, uninit, blocked, take rest, mut s)
+    }
+
+    fn flow_assign_part(mut self, src: Sources, place: Place, id: usize, span: Span, uninit: bool, blocked: List[u32]?, take rest: List[(List[u32], Span)], mut s: FlowState) {
+        if uninit {
+            const name = self.body.locals[id].name.clone()
+            const msg = "cannot assign to a field of `{name}` before `{name}` is initialized"
+            self.flow_report(copy_root(place.root), "E0510", span, msg)
+            return
+        }
+        if blocked is Some(p) {
+            const shown = self.show_place(src, place)
+            const what = self.show_path(src, place.root, p[..])
+            const msg = "cannot assign to `{shown}`: `{what}` was moved"
+            self.flow_report(copy_root(place.root), "E0505", span, msg)
+            return
+        }
+        s.st[id] = if rest.is_empty() { St.Init } else { St.Moved(rest) }
+    }
+}

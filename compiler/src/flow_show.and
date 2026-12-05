@@ -1,0 +1,102 @@
+// Places as move checking's messages show them (stage0/src/flow/mod.rs
+// `show_place`, `show_field`, `move_through_projection`).
+
+import self.types.{Ty}
+import self.ir.{Place, Root}
+import self.globals.{Globals, Sources}
+import self.decls_dump.{static_name}
+import self.ir_types.{decode_variant_field, path_place}
+
+impl Globals {
+    /// `x`, `x.name`, `self.pos.0`, `xs[_].v`, `*p`, `b.get()`.
+    pub fn show_place(self, src: Sources, place: Place) -> String {
+        var s = match place.root {
+            .Local(l) => self.body.locals[l as usize].name.clone(),
+            .Static(i) => static_name(src, self.statics[i as usize]),
+        }
+        var t = self.root_ty(place.root)
+        for pr in place.path {
+            match pr {
+                .Field(i) => { s = self.show_field(s.as_str(), t, i) },
+                .Index(_, _) => { s = "{s}[_]" },
+                .Deref => {
+                    if t is .Ptr(_) {
+                        s = "(*{s})"
+                    } else if !(t is .Ref(_)) {
+                        s = "{s}.get()"
+                    }
+                },
+            }
+            t = self.proj_ty(t, pr)
+        }
+        strip_deref_parens(s)
+    }
+
+    fn show_field(self, base: str, t: Ty, i: u32) -> String {
+        match t {
+            .Struct(sid) => {
+                const name = self.structs[sid as usize].fields[i as usize].name.clone()
+                "{base}.{name}"
+            },
+            .Enum(e) => {
+                const (v, f) = decode_variant_field(i)
+                ref field = self.enums[e as usize].variants[v as usize].fields[f as usize]
+                const name = if field.name is Some(n) { n.clone() } else { "{f}" }
+                "{base}.{name}"
+            },
+            _ => "{base}.{i}",
+        }
+    }
+
+    /// `x.a.b` for a root and a path of fields.
+    pub fn show_path(self, src: Sources, root: Root, path: [u32]) -> String {
+        self.show_place(src, path_place(root, path))
+    }
+
+    /// E0530's message for moving out through a pointer, a borrow, a box
+    /// or an index.
+    pub fn move_through_message(self, src: Sources, place: Place) -> String {
+        const name = self.show_place(src, place)
+        var (through_ref, through_ptr, through_box) = (false, false, false)
+        var t = self.root_ty(place.root)
+        for pr in place.path {
+            if pr is .Deref {
+                through_box = true
+                if t is .Ref(_) {
+                    through_ref = true
+                } else if t is .Ptr(_) {
+                    through_ptr = true
+                }
+            }
+            t = self.proj_ty(t, pr)
+        }
+        if through_ptr {
+            "cannot move out of `{name}`, which is reached through a raw pointer"
+        } else if through_ref {
+            "cannot move out of `{name}`, which is reached through a borrow"
+        } else if through_box {
+            "cannot move out of `{name}`, the contents of a `Box`"
+        } else {
+            "cannot move out of `{name}`, an element reached through an index"
+        }
+    }
+}
+
+/// `*p` rather than `(*p)` when nothing follows the dereference.
+fn strip_deref_parens(take s: String) -> String {
+    const n = s.len()
+    if n < 3 || s.byte_at(0) != 40 || s.byte_at(1) != 42 || s.byte_at(n - 1) != 41 {
+        return s
+    }
+    // The first parenthesis after the opening one must be the last byte.
+    for k in 1..n {
+        const b = s.byte_at(k)
+        if b == 40 || b == 41 {
+            if k == n - 1 {
+                return s.as_str()[1..n - 1].to_string()
+            }
+            return s
+        }
+    }
+    s
+}

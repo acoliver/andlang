@@ -1,0 +1,21 @@
+// spec: own.move, own.init
+// since: v0.09
+// expect-error: E0505 at 20:9
+// no-other-diagnostics
+// Assigning one moved field makes it usable again, but not the other
+// fields moved before it.
+struct Pair {
+    a: String,
+    b: String,
+}
+
+fn eat(take s: String) { println("{s}") }
+
+fn main() {
+    var p = Pair { a: "a".to_string(), b: "b".to_string() }
+    eat(p.a)
+    eat(p.b)
+    p.a = "c".to_string()
+    eat(p.a)
+    eat(p.b)
+}
