@@ -550,11 +550,14 @@ section of the rule it enforces; a unit test checks that every code in
 1,367 fixtures without the C compiler, in parallel, and requires under 10
 seconds: 1.3 s on a 12-core M2 Max.
 
-The LLM criterion is open. The repair pilot runs end to end on a local
-model ([`../evals/results/repair-pilot-llama31-8b.md`](../evals/results/repair-pilot-llama31-8b.md)),
-but that is a tooling smoke test: the baseline needs the MultiPL-E
-translator, the Rust arm, and runs of two frontier models and one
-open-weight model, none of which exist yet.
+The LLM criterion holds. The MultiPL-E translator and the Rust arm are in
+[`tools/llm_eval/`](../../tools/llm_eval/build_prompts.py), and the
+baseline is recorded for the project's local open-weight model (the
+project does not use hosted frontier models): on HumanEval, Andlang
+73.8% zero-shot and 93.7% with compiler feedback, Rust 91.6% and 94.8%
+([`../evals/results/v0.1.md`](../evals/results/v0.1.md#llm-eval)). The
+repair pilot ([`../evals/results/repair-pilot-llama31-8b.md`](../evals/results/repair-pilot-llama31-8b.md))
+was the earlier tooling smoke test.
 
 Diagnostics carry secondary spans (`related` in JSON, `note:` lines) for
 moves, unassigned locals, duplicate items and borrow conflicts, and the one

@@ -1,0 +1,115 @@
+{
+ "andlang_all": {
+  "problems": 154,
+  "samples": 462,
+  "zero_shot_pass_at_1": 0.7380952380952381,
+  "agent_pass_at_1": 0.9372294372294373,
+  "zero_shot_compile_rate": 0.7835497835497836,
+  "agent_compile_rate": 0.9956709956709957,
+  "repaired": 92,
+  "first_answer_compile_errors": 100,
+  "first_error_codes": {
+   "E0401": 34,
+   "E0200": 21,
+   "E0420": 13,
+   "E0403": 10,
+   "E0305": 5,
+   "E0504": 4,
+   "E0402": 4,
+   "E0201": 3,
+   "E0530": 3,
+   "E0108": 2,
+   "E0203": 2,
+   "E0503": 2,
+   "E0405": 2,
+   "E0614": 1
+  },
+  "mean_completion_tokens_first_answer": 2166.504329004329,
+  "mean_completion_tokens_all_rounds": 2968.183982683983,
+  "answers_cut_off_at_max_tokens": 0,
+  "port_gaps": [
+   "not yet ported: E0504 for a `mut` marker on a function value's argument (in function 1)"
+  ]
+ },
+ "rust_all": {
+  "problems": 155,
+  "samples": 465,
+  "zero_shot_pass_at_1": 0.9096774193548387,
+  "agent_pass_at_1": 0.9419354838709677,
+  "zero_shot_compile_rate": 0.9634408602150538,
+  "agent_compile_rate": 1.0,
+  "repaired": 15,
+  "first_answer_compile_errors": 17,
+  "first_error_codes": {
+   "E0308": 7,
+   "E0277": 5,
+   "E0599": 2,
+   "E0606": 2,
+   "E0614": 1,
+   "error": 1,
+   "E0658": 1
+  },
+  "mean_completion_tokens_first_answer": 875.8795698924731,
+  "mean_completion_tokens_all_rounds": 939.058064516129,
+  "answers_cut_off_at_max_tokens": 0,
+  "port_gaps": []
+ },
+ "andlang_shared": {
+  "problems": 154,
+  "samples": 462,
+  "zero_shot_pass_at_1": 0.7380952380952381,
+  "agent_pass_at_1": 0.9372294372294373,
+  "zero_shot_compile_rate": 0.7835497835497836,
+  "agent_compile_rate": 0.9956709956709957,
+  "repaired": 92,
+  "first_answer_compile_errors": 100,
+  "first_error_codes": {
+   "E0401": 34,
+   "E0200": 21,
+   "E0420": 13,
+   "E0403": 10,
+   "E0305": 5,
+   "E0504": 4,
+   "E0402": 4,
+   "E0201": 3,
+   "E0530": 3,
+   "E0108": 2,
+   "E0203": 2,
+   "E0503": 2,
+   "E0405": 2,
+   "E0614": 1
+  },
+  "mean_completion_tokens_first_answer": 2166.504329004329,
+  "mean_completion_tokens_all_rounds": 2968.183982683983,
+  "answers_cut_off_at_max_tokens": 0,
+  "port_gaps": [
+   "not yet ported: E0504 for a `mut` marker on a function value's argument (in function 1)"
+  ]
+ },
+ "rust_shared": {
+  "problems": 154,
+  "samples": 462,
+  "zero_shot_pass_at_1": 0.9155844155844156,
+  "agent_pass_at_1": 0.948051948051948,
+  "zero_shot_compile_rate": 0.9632034632034632,
+  "agent_compile_rate": 1.0,
+  "repaired": 15,
+  "first_answer_compile_errors": 17,
+  "first_error_codes": {
+   "E0308": 7,
+   "E0277": 5,
+   "E0599": 2,
+   "E0606": 2,
+   "E0614": 1,
+   "error": 1,
+   "E0658": 1
+  },
+  "mean_completion_tokens_first_answer": 874.443722943723,
+  "mean_completion_tokens_all_rounds": 938.0324675324675,
+  "answers_cut_off_at_max_tokens": 0,
+  "port_gaps": []
+ },
+ "zero_shot_ratio_vs_rust": 0.806146572104019,
+ "agent_ratio_vs_rust": 0.9885844748858449,
+ "andlang_agent_vs_rust_zero_shot": 1.0236406619385343
+}

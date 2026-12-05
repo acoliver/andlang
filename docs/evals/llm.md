@@ -17,23 +17,46 @@ is, and tracks whether language and documentation changes help.
 | Repair | 50 programs with seeded compile errors | how well models use diagnostics |
 
 MultiPL-E translates benchmarks by implementing a small per-language
-translator (function signature, doctests to assertions, test harness). We
-write that translator for Andlang; problems whose types cannot be expressed
-are excluded and counted.
+translator (function signature, doctests to assertions, test harness). Ours
+is [`tools/llm_eval/humaneval_to_andlang.py`](../../tools/llm_eval/humaneval_to_andlang.py),
+run by MultiPL-E's own driver alongside its Rust translator. It translates
+test values against the expected type, because Andlang has no list
+literal and does not infer the element type of an empty list. Problems
+whose types cannot be expressed are excluded and counted. Of MultiPL-E's
+161 HumanEval problems, 154 translate. Excluded: a `Union`, `Any` or
+untyped signature (5); tests that contradict each other (1, also excluded
+for Rust); and a dictionary test with keys of the wrong type (1, kept for
+Rust, where it cannot compile). Every translated test suite type-checks
+against a stub body.
 
 ## Conditions
 
-Each model is run under:
+Models are open-weight and run locally; the project does not use hosted
+frontier models through API keys (owner's decision, 2026-12-05). Each
+model is run under:
 
-1. **Zero-shot with spec**: `docs/spec/core/language.md` plus the problem.
+1. **Zero-shot with spec**: `docs/spec/core/language.md` (as the system
+   message) plus the problem.
 2. **Agent loop**: as (1), plus up to 3 rounds of compiler feedback
-   (`andlang check --format=json`) before the final answer.
+   (`andlang check --format=json`) before the final answer. The feedback
+   checks the answer with an empty `main` that only names the function,
+   so the tests are never shown.
 3. **Rust baseline**: the same problems in Rust from MultiPL-E, same model,
-   no extra context.
+   no extra context, under the same two conditions (rustc's short
+   diagnostics as feedback).
+
+The first answer of an agent-loop sample is a zero-shot answer, so one
+agent-loop run records both conditions. Andlang answers are built and run
+by the self-hosted compiler. If it reports "not yet ported", stage0
+builds the sample instead (the output is the same by construction) and
+the gap is recorded.
 
 ## Metrics
 
-- pass@1 (temperature 0.2, 10 samples per problem, unbiased estimator).
+- pass@1 (unbiased estimator, several samples per problem). Sampling uses
+  the model's recommended settings, recorded with the results: thinking
+  models are sampled at the temperature their authors recommend rather
+  than 0.2.
 - Compile rate (fraction that compiles before tests).
 - Error-code histogram of failing first attempts. This shows which rules
   models get wrong and guides spec, diagnostics and syntax decisions.
@@ -323,9 +346,26 @@ prompts a model saw.
 
 | Milestone | Target |
 |---|---|
-| v0.09 | harness and translator ready; baseline recorded for at least two frontier models and one open-weight model |
+| v0.09 | harness and translator ready; baseline recorded for the project's local open-weight models |
 | v0.2 | agent-loop pass@1 ≥ 80% of the same model's Rust pass@1 |
 | 0.9 (first public release) | agent-loop pass@1 ≥ 95% of Rust; zero-shot ≥ 85% of Rust; core spec ≤ 30k tokens |
+
+## Running
+
+```sh
+git clone https://github.com/nuprl/MultiPL-E /tmp/MultiPL-E
+python3 tools/llm_eval/build_prompts.py --multipl-e /tmp/MultiPL-E --out /tmp/he
+python3 tools/llm_eval/run_eval.py --profile PROFILE.json --prompts /tmp/he \
+    --lang and --condition agent --samples 3 --out OUT/and --andlang STAGE2
+python3 tools/llm_eval/run_eval.py --profile PROFILE.json --prompts /tmp/he \
+    --lang rs --condition agent --samples 3 --out OUT/rs
+python3 tools/llm_eval/summarize.py --and OUT/and --rs OUT/rs --json OUT/summary.json
+```
+
+`PROFILE.json` is an llxprt profile for an OpenAI-compatible endpoint:
+its base URL, model, key and sampling parameters. MultiPL-E's license
+forbids using its contents as training data, so the generated prompts
+are not committed. The runner resumes an interrupted run.
 
 ## How results feed back
 
