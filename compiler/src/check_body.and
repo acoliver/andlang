@@ -250,7 +250,7 @@ impl Globals {
             .InferredVariant(name) => self.inferred_variant(src, name, None, None, span),
             .For(label, pat, mode, iter, body) => self.for_loop(src, clone_label(label), pat, mode, iter, body, span),
             .Repeat(v, c) => self.repeat_lit(src, v, c, None, span),
-            .TupleField(b, i, _) => self.tuple_field_expr(src, b, i, span),
+            .TupleField(b, i, ispan) => self.tuple_field_expr(src, b, i, ispan, span),
             .StructLit(path, fields, base) => self.struct_lit(src, path[..], fields[..], base, span),
             .Field(b, name) => self.field_expr(src, b, name.clone(), span),
             .Loop(label, body) => self.loop_expr(src, clone_label(label), body, span),

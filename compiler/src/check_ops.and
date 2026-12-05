@@ -437,14 +437,13 @@ impl Globals {
                 return self.error_expr(span)
             },
         }
-        if args.len() != sig.params.len() {
-            self.unported("E0402 for a path call")
+        if !self.path_arity(src, base, name, sig.params.len(), args, span) {
             return self.error_expr(span)
         }
         var out = List[CallArg].new()
         for k in 0..args.len() {
             if args[k].mode is .Mut {
-                self.unported("E0504 for a path call")
+                self.mut_marker(src, args[k])
                 return self.error_expr(span)
             }
             const v = self.expr_hint(src, args[k].value, Some(sig.params[k]))
@@ -652,11 +651,36 @@ impl Globals {
     /// `Box.new(v)` and `Box.into_inner(b)` (stage0's `path_args` and
     /// `path_ret`): an expected `Box[T]` gives `Box.new`'s argument the
     /// type `T`. E0402, E0504, E0404, E0611 and E0401 are not ported.
+    /// E0402 unless a standard path call has `n` arguments (stage0's
+    /// `path_args`); the arguments are checked anyway.
+    fn path_arity(mut self, src: Sources, base: str, name: str, n: usize, args: [Arg], span: Span) -> bool {
+        if args.len() == n {
+            return true
+        }
+        for a in args {
+            const _ = self.expr(src, a.value)
+        }
+        const s = if n == 1 { "" } else { "s" }
+        const w = if args.len() == 1 { "was" } else { "were" }
+        self.error("E0402", self.body.file, span, "`{base}.{name}` takes {n} argument{s} but {args.len()} {w} given")
+        false
+    }
+
+    /// E0504 for a `mut` marker on an argument of a standard path call.
+    fn mut_marker(mut self, src: Sources, a: Arg) {
+        const aspan = cexpr(src, self.body.file, a.value).span
+        self.error("E0504", self.body.file, aspan, "unexpected `mut` marker on an argument".to_string())
+    }
+
     fn box_call(mut self, src: Sources, new: bool, args: [Arg], hint: Ty?, span: Span) -> Id[Expr] {
-        if args.len() != 1 || args[0].mode is .Mut {
-            self.unported("E0402 and E0504 for a `Box` call")
+        if !self.path_arity(src, "Box", if new { "new" } else { "into_inner" }, 1, args, span) {
             return self.error_expr(span)
         }
+        if args[0].mode is .Mut {
+            self.mut_marker(src, args[0])
+            return self.error_expr(span)
+        }
+        const aspan = cexpr(src, self.body.file, args[0].value).span
         const arg_hint = if new && hint is Some(h) { self.boxed_of(h) } else { None }
         const v = self.expr_hint(src, args[0].value, arg_hint)
         if arg_hint is Some(h) {
@@ -668,25 +692,28 @@ impl Globals {
         var out = List[CallArg].new()
         out.push(CallArg.Take(v))
         const t = self.resolve(self.ty_of(v))
-        if t is .Error {
-            return self.error_expr(span)
-        }
+        // stage0's `path_ret`.
         if !new {
             return match self.boxed_of(t) {
                 Some(inner) => self.add_expr(ExprKind.Intrinsic("BoxIntoInner", out), inner, span),
                 None => {
-                    self.unported("E0401 for `Box.into_inner`")
+                    const msg = "`Box.into_inner` takes a `Box`, found `{self.show_ty(src, t)}`"
+                    self.error("E0401", self.body.file, aspan, msg)
                     self.error_expr(span)
                 },
             }
         }
+        if t is .Error {
+            return self.error_expr(span)
+        }
         if t is .Infer(_) && self.class_of(t) is Some(.Any) {
-            self.unported("E0404 for `Box.new`")
+            self.error("E0404", self.body.file, aspan, "the type of the boxed value must be known".to_string())
             return self.error_expr(span)
         }
         const ft = self.final_ty(src, self.ty_of(v))
         if self.is_scoped_in(src, ft) {
-            self.unported("E0611 for `Box.new`")
+            const msg = "`Box` cannot hold `{self.show_ty(src, ft)}`, which borrows"
+            self.error("E0611", self.body.file, aspan, msg)
             return self.error_expr(span)
         }
         const ret = self.tables.boxed(ft)

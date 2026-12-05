@@ -23,7 +23,7 @@ impl Globals {
             Some(.Trait(id)) => id,
             _ => return None,
         }
-        const (f, known) = self.trait_method_for(src, t, name)?
+        const (f, known) = self.trait_method_for(src, t, name, None)?
         if self.fns[f as usize].trait_id is Some(x) && x == tid { Some((f, known)) } else { None }
     }
 

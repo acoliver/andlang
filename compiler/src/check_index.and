@@ -130,10 +130,10 @@ impl Globals {
                 Some((local_place(l), self.body.locals[l as usize].ty))
             },
             .Unary(.Deref, y) => self.deref_place_of(src, y, x.span),
-            .TupleField(base, index, _) => {
+            .TupleField(base, index, ispan) => {
                 var (p, t0) = self.assign_place(src, base)?
                 const t = self.deref_place(mut p, t0)
-                const ft = self.elem_field_ty(src, t, index)?
+                const ft = self.elem_field_ty(src, t, index, ispan)?
                 p.path.push(Proj.Field(index))
                 Some((p, ft))
             },

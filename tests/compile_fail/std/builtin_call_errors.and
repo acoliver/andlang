@@ -1,0 +1,88 @@
+// spec: expr.call, expr.method, trait.decl
+// since: v0.09
+// expect-error: E0402 at 57:16
+// expect-error: E0402 at 58:16
+// expect-error: E0504 at 59:35
+// expect-error: E0504 at 60:28
+// expect-error: E0402 at 61:16
+// expect-error: E0430 at 62:21
+// expect-error: E0504 at 62:31
+// expect-error: E0401 at 62:31
+// expect-error: E0401 at 63:16
+// expect-error: E0403 at 64:18
+// expect-error: E0403 at 65:23
+// expect-error: E0402 at 66:16
+// expect-error: E0402 at 67:16
+// expect-error: E0402 at 68:16
+// expect-error: E0720 at 69:18
+// expect-error: E0601 at 70:5
+// expect-error: E0402 at 71:5
+// expect-error: E0611 at 72:23
+// expect-error: E0401 at 73:30
+// expect-error: E0405 at 76:15
+// expect-error: E0501 at 78:5
+// expect-error: E0503 at 79:15
+// expect-error: E0503 at 80:15
+// expect-error: E0614 at 81:15
+// expect-error: E0401 at 82:11
+// expect-error: E0401 at 83:11
+// expect-error: E0305 at 84:28
+// expect-error: E0402 at 84:16
+// expect-error: E0720 at 85:18
+// expect-error: E0305 at 85:24
+// expect-error: E0404 at 86:24
+// expect-error: E0404 at 74:11
+// no-other-diagnostics
+// Built-in functions and methods take their own number of plain
+// arguments; tuple structs and fields are counted; a method two traits
+// provide must be called through one of them.
+struct Pair(i32, i32)
+struct Named { x: i32 }
+struct Unit
+
+fn make[T]() -> T {
+    panic("never")
+}
+
+trait Loud { fn speak(self) -> i32 }
+trait Quiet { fn speak(self) -> i32 }
+impl Loud for Named { fn speak(self) -> i32 { 1 } }
+impl Quiet for Named { fn speak(self) -> i32 { 2 } }
+
+fn main() {
+    var s = String.from("ab")
+    const n = Named { x: 1 }
+    const b = Box.new(5)
+    var xs = [1, 2, 3]
+    const x1 = String.from()
+    const x2 = Box.new(1, 2)
+    const x3 = Box.into_inner(mut b)
+    const x4 = Box.new(mut s)
+    const p1 = Pair(1)
+    const p2 = Pair(a: 1, mut s)
+    const p3 = Unit(1)
+    const f1 = n.0
+    const f2 = (1, 2).5
+    const m1 = s.starts_with()
+    const m2 = s.len(1)
+    const m3 = b.get(1)
+    const m4 = n.speak()
+    s.push_str(s.as_str())
+    xs.fill(1, 2)
+    const r = Box.new(xs[..])
+    const q = Box.into_inner(4)
+    const e = Box.new([])
+    const ns = [Named { x: 1 }]
+    const c = ns.contains(Named { x: 1 })
+    var ss = [String.new()]
+    ss.fill(String.new())
+    const g = b.get_mut()
+    const h = Box.new(1).get_mut()
+    const k = Box.new(1).get()
+    const (t1, t2) = 5
+    const (u1, u2) = (1, 2, 3)
+    const v1 = String.from(nope, 1)
+    const v2 = n.speak(missing)
+    const v3 = Box.new(make())
+    println("{n.x}")
+}

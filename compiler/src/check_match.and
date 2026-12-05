@@ -153,7 +153,7 @@ impl Globals {
             .Bind(name, is_var, sub, _) => self.bind_pat(src, name.clone(), is_var, sub, t, kind, mut b, first, in_or),
             .Lit(e) => self.lit_pat(src, e, t),
             .Range(lo, hi, inclusive, rspan) => self.range_pat(src, lo, hi, inclusive, t, rspan),
-            .Tuple(ps, _) => self.tuple_pat(src, ps[..], t, kind, mut b, first, in_or),
+            .Tuple(ps, tspan) => self.tuple_pat(src, ps[..], tspan, t, kind, mut b, first, in_or),
             .Or(alts, _) => self.or_pat(src, alts[..], t, kind, mut b, first, in_or),
             .Struct(path, fields, rest, span) => self.struct_pat(src, path[..], fields[..], rest, span, t, kind, mut b, first, in_or),
             .Variant(path, dot, name, fields, rest, span) => {
@@ -358,7 +358,7 @@ impl Globals {
         Some(Pat.Range(lo_v, hi_v))
     }
 
-    fn tuple_pat(mut self, src: Sources, ps: [Id[AstPat]], t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
+    fn tuple_pat(mut self, src: Sources, ps: [Id[AstPat]], span: Span, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
         var tys = List[Ty].new()
         match self.resolve(t) {
             .Tuple(id) => {
@@ -373,14 +373,19 @@ impl Globals {
                 const tt = self.tables.tuple(tys[..])
                 const _ = self.unify(t, tt)
             },
-            _ => {
-                self.unported("E0401 for a tuple pattern")
-                return None
+            r => {
+                if !(r is .Error) {
+                    self.pat_mismatch(src, span, "a tuple", t)
+                }
+                for _ in ps {
+                    tys.push(Ty.Error)
+                }
             },
         }
         if tys.len() != ps.len() {
-            self.unported("E0401 for a tuple pattern")
-            return None
+            const msg = "this pattern has {ps.len()} elements, but the tuple `{self.show_ty(src, t)}` has {tys.len()}"
+            self.error("E0401", self.body.file, span, msg)
+            return Some(Pat.Wild)
         }
         var out = List[Pat].new()
         for k in 0..ps.len() {

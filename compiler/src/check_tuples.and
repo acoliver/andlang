@@ -40,28 +40,34 @@ impl Globals {
         self.add_expr(ExprKind.Tuple(vals), ty, span)
     }
 
-    /// The type of field `index` of a tuple or tuple struct; None if not
-    /// ported (through borrows and boxes) or an error.
-    pub fn elem_field_ty(mut self, src: Sources, t: Ty, index: u32) -> Ty? {
+    /// The type of field `index` of a tuple or tuple struct (stage0's
+    /// `tuple_field`): E0403 for another type or no such field.
+    pub fn elem_field_ty(mut self, src: Sources, t: Ty, index: u32, span: Span) -> Ty? {
         var elems = List[Ty].new()
-        match self.resolve(t) {
+        const r = self.resolve(t)
+        const what = match r {
+            .Error => return None,
             .Tuple(id) => {
                 for k in 0..self.tables.tuples[id as usize].len() {
                     elems.push(self.tables.tuples[id as usize][k])
                 }
+                self.show_ty(src, t)
             },
             .Struct(sid) if self.is_tuple_struct(src, sid) => {
                 for f in self.structs[sid as usize].fields {
                     elems.push(f.ty)
                 }
+                self.struct_name(src, sid)
             },
             _ => {
-                self.unported("tuple fields of this type")
+                const msg = "the type `{self.show_ty(src, r)}` has no field `{index}`"
+                self.error("E0403", self.body.file, span, msg)
                 return None
             },
         }
         if index as usize >= elems.len() {
-            self.unported("E0403 for a tuple field")
+            const s = if elems.len() == 1 { "" } else { "s" }
+            self.error("E0403", self.body.file, span, "`{what}` has {elems.len()} field{s}; there is no field `{index}`")
             return None
         }
         Some(elems[index as usize])
@@ -72,10 +78,10 @@ impl Globals {
         d.kind is .Tuple(_)
     }
 
-    pub fn tuple_field_expr(mut self, src: Sources, base: Id[AstExpr], index: u32, span: Span) -> Id[Expr] {
+    pub fn tuple_field_expr(mut self, src: Sources, base: Id[AstExpr], index: u32, index_span: Span, span: Span) -> Id[Expr] {
         const b0v = self.expr(src, base)
         const b = self.auto_deref(b0v)
-        match self.elem_field_ty(src, self.ty_of(b), index) {
+        match self.elem_field_ty(src, self.ty_of(b), index, index_span) {
             Some(t) => self.add_expr(ExprKind.Field(b, index), t, span),
             None => self.error_expr(span),
         }

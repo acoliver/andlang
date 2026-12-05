@@ -148,19 +148,20 @@ impl Globals {
     }
 
     /// `fill` needs a copy element type (E0501) and `contains` one with
-    /// `==` (E0405); neither error is ported.
-    pub fn slice_elem_ok(mut self, src: Sources, m: MethodSig) -> bool {
+    /// `==` (E0405).
+    pub fn slice_elem_ok(mut self, src: Sources, m: MethodSig, span: Span) -> bool {
         const fill = m.name == "SliceFill"
         if !fill && m.name != "SliceContains" {
             return true
         }
         const et = self.resolve(m.params[0])
         if fill && !self.is_copy(src, et) {
-            self.unported("E0501 for `fill`")
+            self.error("E0501", self.body.file, span, "`fill` copies the value, so it needs a copy element type".to_string())
             return false
         }
         if !fill && !(et is .Int(_) || et is .Float(_) || et is .Bool || et is .Char || et is .Str || et is .Infer(_) || et is .Error) {
-            self.unported("E0405 for `contains`")
+            const msg = "`contains` compares elements with `==`, which is not defined for `{self.show_ty(src, et)}`"
+            self.error("E0405", self.body.file, span, msg)
             return false
         }
         true

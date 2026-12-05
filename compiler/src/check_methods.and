@@ -95,7 +95,7 @@ impl Globals {
         }
         if (rt is .String || rt is .Str) && self.str_method_sig(src, m) is Some(sig) {
             return match self.place_expr(p, rspan) {
-                Some(v) => self.str_method(src, v, rt is .String, sig, args, span),
+                Some(v) => self.str_method(src, v, rt is .String, m, sig, args, span),
                 None => self.error_expr(span),
             }
         }
@@ -103,7 +103,7 @@ impl Globals {
             return self.intrinsic_method(src, base, p, rspan, m, self.pop_sig(src), args, span)
         }
         if rt is .Boxed(_) && (m == "get" || m == "get_mut") {
-            return self.box_get(p, rt, m == "get_mut", args, span)
+            return self.box_get(src, p, rt, m == "get_mut", rspan, args, span)
         }
         if self.builtin_method_unported(rt, m) {
             self.unported("this built-in method")
@@ -134,12 +134,12 @@ impl Globals {
             return self.str_call(src, v, m, args, span)
         }
         if (rt is .String || rt is .Str) && self.str_method_sig(src, m) is Some(sig) {
-            return self.str_method(src, v, rt is .String, sig, args, span)
+            return self.str_method(src, v, rt is .String, m, sig, args, span)
         }
         if (rt is .String || rt is .Str) && m == "as_ptr" {
             var out0 = List[CallArg].new()
             out0.push(CallArg.Borrow(v))
-            return self.finish_intrinsic(src, self.as_ptr_sig(), None, take out0, args, span)
+            return self.finish_intrinsic(src, m, self.as_ptr_sig(), None, take out0, args, span)
         }
         if rt is .String && (string_sig(m) is Some(_) || m == "pop") {
             const sig = if m == "pop" { self.pop_sig(src) } else { string_sig(m).unwrap() }
@@ -149,7 +149,7 @@ impl Globals {
             }
             var out1 = List[CallArg].new()
             out1.push(CallArg.Borrow(v))
-            return self.finish_intrinsic(src, sig, None, take out1, args, span)
+            return self.finish_intrinsic(src, m, sig, None, take out1, args, span)
         }
         if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt, name.span) is Some(sig) {
             if sig.mutates {
@@ -158,13 +158,10 @@ impl Globals {
             }
             var out = List[CallArg].new()
             out.push(CallArg.Borrow(v))
-            return self.finish_intrinsic(src, sig, None, take out, args, span)
+            return self.finish_intrinsic(src, m, sig, None, take out, args, span)
         }
-        if rt is .Boxed(_) && m == "get" && args.is_empty() {
-            // A shared borrow of a box borrowed by an earlier `get`.
-            if self.reborrowed_box(v) is Some(q) {
-                return self.box_get(q, rt, false, args, span)
-            }
+        if rt is .Boxed(_) && (m == "get" || m == "get_mut") {
+            return self.value_box_get(src, v, base, rt, m, args, span)
         }
         if self.builtin_method_unported(rt, m) {
             self.unported("this built-in method")
@@ -231,7 +228,10 @@ impl Globals {
             _ => ("ByteAt", 1, Ty.Int(IntTy.U8)),
         }
         if args.len() != arity {
-            self.unported("E0402 for a `str` method")
+            self.skip_args(src, Some(args))
+            const s = if arity == 1 { "" } else { "s" }
+            const w = if args.len() == 1 { "was" } else { "were" }
+            self.error("E0402", self.body.file, span, "`{m}` takes {arity} argument{s} but {args.len()} {w} given")
             return self.error_expr(span)
         }
         var xs = List[Id[Expr]].new()
@@ -290,20 +290,25 @@ impl Globals {
                 None => return self.error_expr(span),
             }
         }
-        self.finish_intrinsic(src, m, if m.mutates { Some(l) } else { None }, take out, args, span)
+        self.finish_intrinsic(src, mname, m, if m.mutates { Some(l) } else { None }, take out, args, span)
     }
 
     /// The other arguments of a built-in method, after the receiver in
     /// `out`; `l` is the local a modified receiver belongs to.
-    fn finish_intrinsic(mut self, src: Sources, m: MethodSig, l: u32?, take out: List[CallArg], args: [Arg], span: Span) -> Id[Expr] {
+    fn finish_intrinsic(mut self, src: Sources, mname: str, m: MethodSig, l: u32?, take out: List[CallArg], args: [Arg], span: Span) -> Id[Expr] {
         var all = out
         if args.len() != m.params.len() {
-            self.unported("E0402 for a built-in method")
+            self.skip_args(src, Some(args))
+            const n = m.params.len()
+            const s = if n == 1 { "" } else { "s" }
+            const w = if args.len() == 1 { "was" } else { "were" }
+            self.error("E0402", self.body.file, span, "`{mname}` takes {n} argument{s} but {args.len()} {w} given")
             return self.error_expr(span)
         }
         for k in 0..args.len() {
             if args[k].mode is .Mut || args[k].label is Some(_) {
-                self.unported("E0504 for a built-in method")
+                const aspan = cexpr(src, self.body.file, args[k].value).span
+                self.error("E0504", self.body.file, aspan, "unexpected marker or label on an argument of a built-in method".to_string())
                 return self.error_expr(span)
             }
             const v = self.expr_hint(src, args[k].value, Some(m.params[k]))
@@ -314,31 +319,32 @@ impl Globals {
             }
             all.push(CallArg.Borrow(cv))
         }
-        if !self.receiver_unused_by_args(all[..]) {
-            self.unported("E0601 for a receiver used by an argument")
-            return self.error_expr(span)
-        }
-        if !self.slice_elem_ok(src, m) {
+        if !self.slice_elem_ok(src, m, span) || !self.receiver_unused_by_args(src, all[..], mname) {
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Intrinsic(m.name, all), m.ret, span)
     }
 
     /// A receiver passed `mut` is not also used by the other arguments.
-    fn receiver_unused_by_args(mut self, out: [CallArg]) -> bool {
+    /// E0601 for a receiver modified by a built-in method that its
+    /// arguments use (stage0's `receiver_unused_by_args`).
+    fn receiver_unused_by_args(mut self, src: Sources, out: [CallArg], mname: str) -> bool {
         if out.is_empty() {
             return true
         }
-        const place = match out[0] {
-            .Mut(p, _) => copy_place(p),
+        const (place, mspan) = match out[0] {
+            .Mut(p, sp) => (copy_place(p), sp),
             _ => return true,
         }
         for k in 1..out.len() {
-            match out[k] {
-                .Borrow(v) | .Take(v) => if self.mentions(v, copy_place(place)) {
-                    return false
-                },
-                _ => {},
+            const used = match out[k] {
+                .Borrow(v) | .Take(v) => self.mentions(v, copy_place(place)),
+                _ => false,
+            }
+            if used {
+                const n = self.place_name(src, place)
+                self.error("E0601", self.body.file, mspan, "`{n}` is modified by `{mname}` and also used by its argument")
+                return false
             }
         }
         true
@@ -414,21 +420,16 @@ impl Globals {
     }
 
     /// `b.get()` and `b.get_mut()` on box place `p`: a borrow of the
-    /// boxed value (stage0's `box_get`). E0402 and E0503 are not ported.
-    fn box_get(mut self, take p: Place, rt: Ty, mutable: bool, args: [Arg], span: Span) -> Id[Expr] {
+    /// boxed value (stage0's `box_get`).
+    fn box_get(mut self, src: Sources, take p: Place, rt: Ty, mutable: bool, bspan: Span, args: [Arg], span: Span) -> Id[Expr] {
         if !args.is_empty() {
-            self.unported("E0402 for `get`")
+            const m = if mutable { "get_mut" } else { "get" }
+            self.error("E0402", self.body.file, span, "`{m}` takes no arguments")
             return self.error_expr(span)
         }
         var q = p
-        if mutable {
-            if q.root is .Local(l) {
-                self.capture(l, true)
-            }
-            if !self.place_is_mutable(copy_place(q)) {
-                self.unported("E0503 for `get_mut`")
-                return self.error_expr(span)
-            }
+        if mutable && !self.box_receiver_mutable(src, copy_place(q), bspan) {
+            return self.error_expr(span)
         }
         q.path.push(Proj.Deref)
         const inner = match rt {
@@ -440,6 +441,27 @@ impl Globals {
     }
 
     /// The box place `v` derefs a borrow of (`*&b`), if it does.
+    /// `get` or `get_mut` on a box that is not a place (stage0's
+    /// `box_get`): only a shared borrow of a box an earlier `get` borrowed.
+    fn value_box_get(mut self, src: Sources, v: Id[Expr], base: Id[AstExpr], rt: Ty, m: str, args: [Arg], span: Span) -> Id[Expr] {
+        if !args.is_empty() {
+            self.error("E0402", self.body.file, span, "`{m}` takes no arguments")
+            return self.error_expr(span)
+        }
+        const bspan = cexpr(src, self.body.file, base).span
+        if m == "get_mut" {
+            self.error("E0503", self.body.file, bspan, "`get_mut` needs a mutable box place".to_string())
+            return self.error_expr(span)
+        }
+        match self.reborrowed_box(v) {
+            Some(q) => self.box_get(src, q, rt, false, bspan, args, span),
+            None => {
+                self.error("E0614", self.body.file, bspan, "bind the box to a local before borrowing its contents".to_string())
+                self.error_expr(span)
+            },
+        }
+    }
+
     fn reborrowed_box(self, v: Id[Expr]) -> Place? {
         ref x = self.body.exprs.get(v)
         const inner = match x.kind {
@@ -495,11 +517,11 @@ impl Globals {
     }
 
     /// A `str` method on value `v`, viewed as a `str` if it is a `String`.
-    fn str_method(mut self, src: Sources, v: Id[Expr], string: bool, sig: MethodSig, args: [Arg], span: Span) -> Id[Expr] {
+    fn str_method(mut self, src: Sources, v: Id[Expr], string: bool, mname: str, sig: MethodSig, args: [Arg], span: Span) -> Id[Expr] {
         const r = if string { self.as_str(v) } else { v }
         var out = List[CallArg].new()
         out.push(CallArg.Borrow(r))
-        self.finish_intrinsic(src, sig, None, take out, args, span)
+        self.finish_intrinsic(src, mname, sig, None, take out, args, span)
     }
 }
 

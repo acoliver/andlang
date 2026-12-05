@@ -18,7 +18,13 @@ impl Globals {
         const tpl = self.nominal_template(r)
         const own = self.method_named(tpl, m)
         if own is None {
-            var tm = self.trait_method_for(src, r, m)
+            const before = self.error_count()
+            var tm = self.trait_method_for(src, r, m, Some(name.span))
+            if tm is None && self.error_count() > before {
+                // Ambiguous (E0720): reported.
+                self.skip_args(src, Some(args))
+                return self.error_expr(span)
+            }
             return match take tm {
                 Some((f, known)) => {
                     var r0 = recv
@@ -162,8 +168,8 @@ impl Globals {
     /// A trait method for a receiver of type `rt`: from the bounds of a
     /// type parameter, or from an impl that applies to the type. The
     /// method and the known generic arguments (`Self`, the trait's
-    /// parameters). An ambiguity (E0720) is not ported.
-    pub fn trait_method_for(mut self, src: Sources, rt0: Ty, name: str) -> (u32, List[(u32, Ty)])? {
+    /// parameters). An ambiguity is None, and E0720 at `span` if given.
+    pub fn trait_method_for(mut self, src: Sources, rt0: Ty, name: str, span: Span?) -> (u32, List[(u32, Ty)])? {
         const rt = self.resolve(rt0)
         var cands = List[Bound].new()
         match rt {
@@ -185,7 +191,17 @@ impl Globals {
             }
         }
         if found.len() > 1 {
-            self.unported("E0720 for an ambiguous method")
+            if span is Some(s) {
+                var names = String.new()
+                for k in 0..found.len() {
+                    if k > 0 {
+                        names.push_str(" and ")
+                    }
+                    const tn = self.trait_name(src, found[k].1.clone())
+                    names.push_str("`{tn}`")
+                }
+                self.error("E0720", self.body.file, s, "the method `{name}` is ambiguous: it is provided by {names}")
+            }
             return None
         }
         if found.is_empty() {

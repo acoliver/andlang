@@ -385,33 +385,47 @@ fn given(out: [(u32, Id[Expr])], i: usize) -> bool {
 
 impl Globals {
     /// `Name(a, b)`: a tuple struct's fields in order (stage0's
-    /// `tuple_struct`). E0401 for a struct that is not a tuple struct,
-    /// E0402, E0430 and E0504 are not ported.
+    /// `tuple_struct`): E0401 for another kind of struct, E0402 for the
+    /// wrong number of fields, E0430 and E0504 for labels and markers,
+    /// every field checked.
     pub fn tuple_struct(mut self, src: Sources, sid: u32, args: [Arg], span: Span) -> Id[Expr] {
-        ref d = struct_decl(src, self.structs[sid as usize].decl)
-        if !(d.kind is .Tuple(_)) {
-            self.unported("E0401 for calling a struct that is not a tuple struct")
-            return self.error_expr(span)
-        }
+        const name = self.struct_name(src, sid)
         const n = self.structs[sid as usize].fields.len()
-        if args.len() != n {
-            self.unported("E0402 for a tuple struct")
+        ref d = struct_decl(src, self.structs[sid as usize].decl)
+        const tuple = d.kind is .Tuple(_)
+        if !tuple {
+            self.error("E0401", self.body.file, span, "`{name}` is a struct type, not a function")
+        }
+        if !tuple || args.len() != n {
+            for a in args {
+                const _ = self.expr(src, a.value)
+            }
+            if tuple {
+                const s = if n == 1 { "" } else { "s" }
+                const w = if args.len() == 1 { "was" } else { "were" }
+                self.error("E0402", self.body.file, span, "`{name}` has {n} field{s} but {args.len()} {w} given")
+            }
             return self.error_expr(span)
         }
         var fields = List[(u32, Id[Expr])].new()
+        var ok = true
         for k in 0..n {
-            if args[k].label is Some(_) || args[k].mode is .Mut {
-                self.unported("E0430 and E0504 for a tuple struct")
-                return self.error_expr(span)
+            const aspan = cexpr(src, self.body.file, args[k].value).span
+            if args[k].label is Some(l) {
+                self.error("E0430", self.body.file, l.span, "the fields of a tuple struct have no names; remove the label".to_string())
+                ok = false
+            }
+            if args[k].mode is .Mut {
+                self.error("E0504", self.body.file, aspan, "unexpected `mut` marker: constructors take their fields by value".to_string())
+                ok = false
             }
             const t = self.structs[sid as usize].fields[k].ty
             const v = self.expr(src, args[k].value)
-            const before = self.problems.len()
-            const ok = self.coerce(src, self.ty_of(v), t, cexpr(src, self.body.file, args[k].value).span)
-            if !ok || self.problems.len() != before {
-                return self.error_expr(span)
-            }
+            ok = self.coerce(src, self.ty_of(v), t, aspan) && ok
             fields.push((k as! u32, v))
+        }
+        if !ok {
+            return self.error_expr(span)
         }
         self.add_expr(ExprKind.Struct(sid, fields), Ty.Struct(sid), span)
     }

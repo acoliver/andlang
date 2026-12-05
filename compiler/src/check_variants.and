@@ -262,7 +262,7 @@ impl Globals {
         const method = self.method_named(tpl, name.name.as_str())
         var has_trait_fn = false
         if method is None {
-            var tm = self.trait_method_for(src, Ty.Enum(eid), name.name.as_str())
+            var tm = self.trait_method_for(src, Ty.Enum(eid), name.name.as_str(), None)
             has_trait_fn = tm is Some(_)
         }
         if args is Some(xs) && (method is Some(_) || has_trait_fn) {

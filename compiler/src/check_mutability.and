@@ -7,7 +7,7 @@
 
 import self.ast.{Expr as AstExpr, Span}
 import self.types.{Ty}
-import self.ir.{Place, Proj, LocalKind}
+import self.ir.{Place, Proj, LocalKind, copy_place}
 import self.globals.{Globals, Sources}
 import self.const_expr.{cexpr}
 import self.decls_dump.{static_name}
@@ -95,6 +95,25 @@ impl Globals {
             }
         }
         Some(false)
+    }
+
+    /// A `mut self` box receiver must be mutable through its entire path
+    /// (stage0's `box_receiver_mutable`).
+    pub fn box_receiver_mutable(mut self, src: Sources, p: Place, span: Span) -> bool {
+        const verb = "call `get_mut` on"
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(_) => {
+                self.unported("E0503 for `get_mut` on a static")
+                return false
+            },
+        }
+        self.capture(l, true)
+        match self.path_mutability(src, copy_place(p), l, verb, "E0503", span) {
+            Some(true) => true,
+            Some(false) => self.binding_mutable(src, p, l, verb, "E0503", span),
+            None => false,
+        }
     }
 
     /// Whether the binding `l` lets `p` be modified (an error otherwise,

@@ -259,7 +259,7 @@ impl Globals {
             }
             return self.call_known(src, f, binds[..], None, span, args, span)
         }
-        var tm = self.trait_method_for(src, tr, name.name.as_str())
+        var tm = self.trait_method_for(src, tr, name.name.as_str(), Some(name.span))
         match take tm {
             Some((f, known)) => self.call_known(src, f, known[..], None, span, args, span),
             None => {
