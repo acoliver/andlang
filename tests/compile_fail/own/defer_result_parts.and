@@ -1,0 +1,62 @@
+// spec: stmt.defer, own.excl, own.ref.where
+// since: v0.09
+// expect-error: E0601 at 41:17
+// expect-error: E0601 at 51:17
+// no-other-diagnostics
+// A block's result is kept while its deferred blocks run, so they cannot
+// change what it borrows: a member of a borrowed tuple and a slice of a
+// `ref` binding keep their owners; a static field and a member borrowed
+// from another string do not.
+struct Holder {
+    name: ref(static) str
+    n: i32
+}
+
+const H: Holder = Holder { name: "fixed", n: 1 }
+
+fn static_field() {
+    var s = String.from("a")
+    const r = {
+        defer { s.push_str("x") }
+        H.name
+    }
+    println("{r} {s}")
+}
+
+fn pair_field() {
+    var s = String.from("a")
+    var t = String.from("b")
+    const pair = (s.as_str(), t.as_str())
+    const r = {
+        defer { t.push_str("x") }
+        pair.0
+    }
+    println(r)
+}
+
+fn single_field() {
+    var s = String.from("a")
+    const pair = (s.as_str(), 1)
+    const r = {
+        defer { s.push_str("x") }
+        pair.0
+    }
+    println(r)
+}
+
+fn through_ref() {
+    var data = [String.from("ab"), String.from("cd")]
+    ref first = data[0]
+    const r = {
+        defer { data[1].push_str("x") }
+        first[0..1]
+    }
+    println(r)
+}
+
+fn main() {
+    static_field()
+    pair_field()
+    single_field()
+    through_ref()
+}

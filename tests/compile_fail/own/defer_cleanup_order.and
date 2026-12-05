@@ -1,0 +1,25 @@
+// spec: stmt.defer, own.excl
+// since: v0.09
+// expect-error: E0601 at 12:13
+// no-other-diagnostics
+// Deferred blocks run in reverse order of registration: a view read by an
+// earlier `defer` is still live when a later one changes what it borrows,
+// but not the other way round.
+fn order_matters() {
+    var s = String.from("a")
+    const v = s.as_str()
+    defer { println(v) }
+    defer { s.push_str("x") }
+}
+
+fn order_fine() {
+    var s = String.from("a")
+    const v = s.as_str()
+    defer { s.push_str("x") }
+    defer { println(v) }
+}
+
+fn main() {
+    order_matters()
+    order_fine()
+}

@@ -117,6 +117,41 @@ impl Globals {
         false
     }
 
+    /// Whether stage0 may plan a block with `defer` (`scan_conditional_
+    /// cleanup`, `scan_statement_exits`, `borrowed_sequence`,
+    /// `forwarded_result`): a statement that may jump, a tail that may
+    /// jump or is a borrowed `if`, `match` or constructor, or a borrowed
+    /// result carried out of nested blocks in a function with `defer`.
+    pub fn defer_block_needs_paths(self, src: Sources, b: Id[Block]) -> bool {
+        ref blk = self.body.blocks.get(b)
+        if blk.tail is Some(t) && self.is_block_expr(t) && self.bw_scoped(src, blk.ty) && self.has_any_defer() {
+            return true
+        }
+        if !self.has_defer_stmt(b) {
+            return false
+        }
+        if !self.block_falls_through(b, false) {
+            return true
+        }
+        const t = match blk.tail {
+            Some(t) => t,
+            None => return false,
+        }
+        ref x = self.body.exprs.get(t)
+        const structured = x.kind is .If(_, _, _) || x.kind is .Match(_, _, _) || self.is_constructor(t)
+        !self.normal(t) || (structured && self.bw_scoped(src, x.ty))
+    }
+
+    fn has_defer_stmt(self, b: Id[Block]) -> bool {
+        ref blk = self.body.blocks.get(b)
+        for s in blk.stmts {
+            if s is .Defer(_) {
+                return true
+            }
+        }
+        false
+    }
+
     /// The value a block ends with: its tail, or a final expression
     /// statement, or the operand of the jump either is.
     fn block_end_value(self, b: Id[Block]) -> Id[Expr]? {
@@ -178,9 +213,6 @@ impl Globals {
     }
 
     pub fn fn_needs_paths(self, src: Sources, body: Id[Block]) -> bool {
-        if self.has_any_defer() {
-            return true
-        }
         var top = List[Id[Expr]].new()
         self.walk_block_exprs(body, mut top)
         for e in top {

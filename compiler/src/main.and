@@ -103,6 +103,8 @@ import self.borrow_live_query
 import self.borrow_live_loops
 import self.borrow_live_slices
 import self.borrow_conflict
+import self.borrow_cleanup
+import self.borrow_cleanup_scan
 import self.flow_branch
 import self.flow_show
 import self.ir_types

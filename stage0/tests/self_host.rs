@@ -375,7 +375,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1248);
+    whole_dumps_match(IR, 1251);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -384,7 +384,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1230);
+    whole_dumps_match(FLOW, 1233);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -474,11 +474,11 @@ fn flow_diagnostics_match_stage0() {
 /// Diagnostics parity ([`docs/roadmap/v0.1-mvp.md`], criterion 3): the
 /// programs stage0's `check` rejects, by the end of the borrow check. The
 /// live-borrow check is ported except for the paths stage0 plans
-/// separately (`defer` cleanup and statements that may jump while they
-/// assign or call); a program that needs one is not yet ported.
+/// separately (statements that may jump while they assign or call, and
+/// `defer` cleanup on jumps); a program that needs one is not yet ported.
 #[test]
 fn check_diagnostics_match_stage0() {
-    rejections_match(CHECK, 455);
+    rejections_match(CHECK, 494);
 }
 
 /// Whether stage0's `check` accepts a program: no errors after the
@@ -531,7 +531,7 @@ fn check_accepts_as_stage0() {
         results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
     eprintln!("check: {same} programs accepted, {not_ported} not yet ported, {} rejected", differ.len());
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert!(same >= 242, "only {same} programs accepted (at least 242 expected)");
+    assert!(same >= 251, "only {same} programs accepted (at least 251 expected)");
 }
 
 /// Every program stage0 rejects in `phase` gets its diagnostics; at least

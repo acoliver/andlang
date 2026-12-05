@@ -134,9 +134,12 @@ impl Globals {
     }
 
     pub fn scan_range_inputs(mut self, src: Sources, start: Id[Expr], end: Id[Expr], mut live: List[LiveUse]) {
-        // Range bounds run once, in source order, before the loop.
+        // Range bounds run once, in source order, before the loop; jumps
+        // from them still cross the registered outer defers.
+        const saved = std.mem.replace(mut self.bw.loop_input_defer_base, self.bw.enclosing_defers.len())
         self.scan_live_result(src, end, mut live)
         self.scan_live_result(src, start, mut live)
+        self.bw.loop_input_defer_base = saved
     }
 
     pub fn scan_foreach_input(mut self, src: Sources, id: u32, it: IterSrc, mut live: List[LiveUse]) {
@@ -145,6 +148,12 @@ impl Globals {
         if self.bw.reported {
             return
         }
+        const saved = std.mem.replace(mut self.bw.loop_input_defer_base, self.bw.enclosing_defers.len())
+        self.scan_iteration_source(src, id, it, mut live)
+        self.bw.loop_input_defer_base = saved
+    }
+
+    fn scan_iteration_source(mut self, src: Sources, id: u32, it: IterSrc, mut live: List[LiveUse]) {
         match it {
             .Elems(p, _, _) => {
                 for r in self.element_source_reads(src, p) {
@@ -195,7 +204,7 @@ impl Globals {
         const report = self.bw.report
         self.bw.report = false
         const source = self.iteration_borrow(src, kind)
-        self.bw.live_loops.push(LoopTargets { id, span, head: List.new(), exit: live_copy(live[..]), defer_base: 0, source, captures: [None, None] })
+        self.bw.live_loops.push(LoopTargets { id, span, head: List.new(), exit: live_copy(live[..]), defer_base: self.bw.enclosing_defers.len(), source, captures: [None, None] })
         // At the fixpoint, every `continue` sees the same set as the
         // back edge; `break`s use the loop's exit.
         var head = List[LiveUse].new()

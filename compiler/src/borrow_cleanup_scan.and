@@ -1,0 +1,192 @@
+// Scanning `defer` cleanup and the jumps that cross it (stage0/src/
+// borrow/live/blocks.rs `scan_cleanup_path`, `scan_result_and_cleanup`,
+// `scan_result_part`, `scan_statements`; blocks/cleanup.rs
+// `scan_tail_with_registered_defers`, `seed_cleanup_jump`,
+// `crosses_registered_defer`, `scan_crossed_loop_defers`).
+
+import self.ir.{Expr, Block, Stmt, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, live_add, live_remove}
+import self.borrow_cleanup.{Scope, Jump, Part}
+
+impl Globals {
+    /// A jump with a result whose parts fall through: the result is live
+    /// during the cleanup of every scope, then each scope's statements.
+    pub fn scan_cleanup_path(mut self, src: Sources, scopes: [Scope], jump: Jump, take parts: List[Part], mut live: List[LiveUse]) {
+        self.scan_result_and_cleanup(src, parts, scopes, Some(jump), mut live)
+        var k = scopes.len()
+        while k > 0 {
+            k -= 1
+            self.scan_statements(src, scopes[k], true, mut live)
+        }
+    }
+
+    /// The complete result is live during cleanup; each fresh borrow stops
+    /// contributing where the operand captures it.
+    pub fn scan_result_and_cleanup(mut self, src: Sources, take parts: List[Part], scopes: [Scope], jump: Jump?, mut live: List[LiveUse]) {
+        const slot = self.bw.capture_slots
+        self.bw.capture_slots += parts.len()
+        var uses = List[LiveUse].new()
+        for i in 0..parts.len() {
+            self.register_result_place(src, parts[i], slot + i)
+            if self.cleanup_use(parts[i], slot + i) is Some(u) {
+                uses.push(u)
+            }
+        }
+        match jump {
+            Some(j) => self.seed_cleanup_jump(src, j, uses[..], mut live),
+            None => {
+                for u in uses {
+                    live_add(mut live, u)
+                }
+            },
+        }
+        // Backwards, outer scopes come first, and defers in registration order.
+        for s in scopes {
+            for d in self.scope_defers(s) {
+                if self.bw.reported {
+                    break
+                }
+                self.scan_live_block(src, d, mut live)
+            }
+        }
+        var k = parts.len()
+        while k > 0 && !self.bw.reported {
+            k -= 1
+            self.scan_result_part(src, parts[k], slot + k, mut live)
+        }
+        self.cap_split_off(slot)
+        self.bw.capture_slots = slot
+    }
+
+    fn register_result_place(mut self, src: Sources, part: Part, slot: usize) {
+        match part {
+            .Captured(owner, p, _, _) | .ReferencedView(owner, p, _) => {
+                if self.owned_storage_root(src, p) == Some(owner) {
+                    self.cap_insert(slot, copy_place(p))
+                }
+            },
+            _ => {},
+        }
+    }
+
+    /// The use of a result part during cleanup (stage0's `cleanup_use`).
+    pub fn cleanup_use(self, part: Part, slot: usize) -> LiveUse? {
+        match part {
+            .Captured(owner, _, value, source) => Some(LiveUse.CleanupResult(slot, owner, self.espan(source.unwrap_or(value)))),
+            .ReferencedView(owner, _, value) => Some(LiveUse.CleanupResult(slot, owner, self.espan(value))),
+            .Stable(id, _) => Some(LiveUse.Local(id)),
+            _ => None,
+        }
+    }
+
+    fn scan_result_part(mut self, src: Sources, part: Part, slot: usize, mut live: List[LiveUse]) {
+        const usage = self.cleanup_use(part, slot)
+        match part {
+            .Captured(_, p, value, source) => self.scan_captured_value(src, usage.unwrap(), p, value, source, mut live),
+            .ReferencedView(_, _, value) => {
+                const _ = live_remove(mut live, usage.unwrap())
+                self.scan_live_result(src, value, mut live)
+            },
+            .Plain(value) | .Stable(_, value) => self.scan_live_result(src, value, mut live),
+            .Cleanup(b) => {
+                const scopes = [self.whole(b)]
+                self.scan_result_and_cleanup(src, List.new(), scopes[..], None, mut live)
+            },
+            .Prefix(b, _) => self.scan_statements(src, self.whole(b), true, mut live),
+        }
+    }
+
+    /// A scope's statements, backwards, with the blocks deferred before
+    /// each registered while it is scanned. Registering a `defer` reads
+    /// nothing; unless `skip_defers`, scanning one ends every borrow.
+    pub fn scan_statements(mut self, src: Sources, s: Scope, skip_defers: bool, mut live: List[LiveUse]) {
+        const base = self.bw.enclosing_defers.len()
+        for d in self.scope_defers(s) {
+            self.bw.enclosing_defers.push(d)
+        }
+        var stmts = self.take_stmts(s.block)
+        var k = s.end
+        while k > 0 && !self.bw.reported {
+            k -= 1
+            if stmts[k] is .Defer(_) {
+                const _ = self.bw.enclosing_defers.pop()
+                if skip_defers {
+                    continue
+                }
+            }
+            self.scan_live_stmt(src, stmts[k], mut live)
+        }
+        self.put_stmts(s.block, take stmts)
+        self.bw.enclosing_defers.truncate(base)
+    }
+
+    pub fn scan_tail_with_registered_defers(mut self, src: Sources, b: Id[Block], tail: Id[Expr], mut live: List[LiveUse]) {
+        const base = self.bw.enclosing_defers.len()
+        for d in self.scope_defers(self.whole(b)) {
+            self.bw.enclosing_defers.push(d)
+        }
+        self.scan_live_result(src, tail, mut live)
+        self.bw.enclosing_defers.truncate(base)
+    }
+
+    /// The uses at a jump's destination, the payload's uses, then the
+    /// blocks deferred since the destination, which run before it.
+    pub fn seed_cleanup_jump(mut self, src: Sources, jump: Jump, result_uses: [LiveUse], mut live: List[LiveUse]) {
+        const start: usize? = match jump {
+            .Return => {
+                live.clear()
+                Some(0)
+            },
+            .Loop(id, continuing) => {
+                live = self.loop_target(id, continuing)
+                self.loop_defer_base(id)
+            },
+        }
+        // The payload must survive both the crossed and the local defers.
+        for u in result_uses {
+            live_add(mut live, u)
+        }
+        if start is Some(st) {
+            self.scan_crossed_loop_defers(src, st, mut live)
+        }
+    }
+
+    fn loop_defer_base(self, id: u32) -> usize? {
+        var k = self.bw.live_loops.len()
+        while k > 0 {
+            k -= 1
+            if self.bw.live_loops[k].id == id {
+                return Some(self.bw.live_loops[k].defer_base)
+            }
+        }
+        None
+    }
+
+    pub fn crosses_registered_defer(self, jump: Jump) -> bool {
+        const start = match jump {
+            .Return => Some(0),
+            .Loop(id, _) => self.loop_defer_base(id),
+        }
+        start is Some(st) && st < self.crossed_defer_end()
+    }
+
+    fn crossed_defer_end(self) -> usize {
+        const inner = match self.bw.live_loops.last() {
+            Some(t) => t.defer_base,
+            None => 0,
+        }
+        if inner > self.bw.loop_input_defer_base { inner } else { self.bw.loop_input_defer_base }
+    }
+
+    fn scan_crossed_loop_defers(mut self, src: Sources, start: usize, mut live: List[LiveUse]) {
+        const end = self.crossed_defer_end()
+        var crossed = List[Id[Block]].new()
+        for k in start..end {
+            crossed.push(self.bw.enclosing_defers[k])
+        }
+        for d in crossed {
+            self.scan_live_block(src, d, mut live)
+        }
+    }
+}

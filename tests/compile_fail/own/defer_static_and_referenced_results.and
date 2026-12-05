@@ -1,0 +1,44 @@
+// spec: stmt.defer, own.excl, own.ref.where
+// since: v0.09
+// expect-error: E0601 at 24:17
+// no-other-diagnostics
+// A static field as a block's result borrows nothing, so its deferred block
+// is checked against the views live after the block. A slice reached
+// through a `ref` binding keeps its owner only until the slice is made,
+// not before the binding, where the owner may still be reassigned.
+struct Holder {
+    name: ref(static) str
+    n: i32
+}
+
+struct Doc {
+    text: String
+}
+
+const H: Holder = Holder { name: "fixed", n: 1 }
+
+fn static_field_while_viewed() {
+    var s = String.from("a")
+    const v = s.as_str()
+    const r = {
+        defer { s.push_str("x") }
+        H.name
+    }
+    println("{r} {v}")
+}
+
+fn referenced_view_after_reassignment() {
+    var doc = Doc { text: String.from("abc") }
+    doc = Doc { text: String.from("def") }
+    ref d = doc
+    const r = {
+        defer { println("cleanup") }
+        d.text[0..1]
+    }
+    println(r)
+}
+
+fn main() {
+    static_field_while_viewed()
+    referenced_view_after_reassignment()
+}
