@@ -3,11 +3,53 @@
 // of its local path dependencies, found depth-first in manifest order;
 // each package is numbered by reverse postorder, the root first. Only
 // `[package] name` and `alias = { path = "dir" }` dependencies are read;
-// other manifest entries, dependency cycles and the manifest errors are
-// not ported.
+// other manifest entries and the manifest errors are not ported. A cycle
+// is E0304, reported with canonical paths as stage0 does.
 
 import std.fs
 import std.path
+
+extern "C" {
+    fn realpath(p: *u8, resolved: *mut u8) -> *mut u8
+    fn free(p: *mut u8)
+}
+
+/// `dir` as an absolute path without symbolic links (stage0's
+/// `fs::canonicalize`); `dir` itself if it cannot be resolved.
+fn canonical(dir: str) -> String {
+    const c = match CString.new(dir) {
+        Some(c) => c,
+        None => return dir.to_string(),
+    }
+    unsafe {
+        const r = realpath(c.as_ptr(), std.ptr.null[u8]())
+        if r.is_null() {
+            return dir.to_string()
+        }
+        var s = CStr.from_ptr(r).to_string()
+        free(r)
+        match take s {
+            Some(text) => text,
+            None => dir.to_string(),
+        }
+    }
+}
+
+/// E0304 for the cycle that reaching `target` from `stack` closes.
+fn cycle_error(stack: [Frame], target: str) -> String {
+    var chain = List[String].new()
+    var on = false
+    for f in stack {
+        on = on || f.dir.as_str() == target
+        if on {
+            chain.push(canonical(f.dir.as_str()))
+        }
+    }
+    chain.push(canonical(target))
+    const arrow = " -> "
+    const joined = chain.join(arrow)
+    "error[E0304]: cyclic package dependency: {joined}\n"
+}
 
 /// A package: its directory, its name and its direct dependencies (alias
 /// and package number).
@@ -131,7 +173,7 @@ pub fn packages(root: str) -> Result[List[Package], String] {
         }
         for f in stack {
             if f.dir == target {
-                return Err("not yet ported: dependency cycles".to_string())
+                return Err(cycle_error(stack[..], target.as_str()))
             }
         }
         stack.push(Frame { dir: target.clone(), m: manifest(target.as_str())?, next: 0 })

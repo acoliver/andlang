@@ -8,6 +8,8 @@ import self.ir.{Expr, ExprKind}
 import self.globals.{Globals, Sources}
 import self.body.{Class}
 import self.value.{Wide, wide, int_min, int_max}
+import self.const_expr.{cexpr}
+import self.decls_dump.{static_name}
 
 /// The range of `t` on the widest supported target.
 fn widest(t: IntTy) -> (Wide, Wide) {
@@ -214,22 +216,34 @@ impl Globals {
 }
 
 impl Globals {
-    /// `take x` of a `var` place (stage0's `take`); E0503 and E0530 are
-    /// not ported.
+    /// `take x` of a `var` place (stage0's `take`): E0530 for a static,
+    /// a borrowed parameter or a `ref` binding, E0503 for another
+    /// immutable binding.
     pub fn take_expr(mut self, src: Sources, inner: Id[AstExpr], span: Span) -> Id[Expr] {
+        const statics = std.mem.replace(mut self.body.static_places, true)
         var r = self.assign_place(src, inner)
+        self.body.static_places = statics
         const (p, ty) = match take r {
             Some(x) => x,
             None => return self.error_expr(span),
         }
-        const ok = match p.root {
-            .Local(l) => self.body.locals[l as usize].kind is .Var,
-            .Static(_) => false,
+        const ispan = cexpr(src, self.body.file, inner).span
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(i) => {
+                const msg = "cannot move out of the static `{static_name(src, self.statics[i as usize])}`"
+                self.error("E0530", self.body.file, ispan, msg)
+                return self.error_expr(span)
+            },
         }
-        if !ok {
-            self.unported("E0503 and E0530 for `take`")
-            return self.error_expr(span)
+        const name = self.body.locals[l as usize].name.clone()
+        const (code, msg) = match self.body.locals[l as usize].kind {
+            .Var => return self.add_expr(ExprKind.Take(p), ty, span),
+            .Const | .Param(.Take) => ("E0503", "`take` needs a `var` binding, and `{name}` is immutable"),
+            .Param(_) => ("E0530", "cannot move out of `{name}`, which is borrowed from the caller"),
+            .Ref(_) => ("E0530", "cannot move out of `{name}`, which is a `ref` binding"),
         }
-        self.add_expr(ExprKind.Take(p), ty, span)
+        self.error(code, self.body.file, ispan, msg)
+        self.error_expr(span)
     }
 }

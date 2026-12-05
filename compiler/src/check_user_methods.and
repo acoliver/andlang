@@ -3,6 +3,7 @@
 // `receiver_binds`, `user_method`; bounds.rs `trait_method`; gen.rs
 // `match_ty`).
 
+import self.const_expr.{cexpr}
 import self.ast.{Expr as AstExpr, Arg, Ident, Span, ParamMode}
 import self.types.{Ty}
 import self.ir.{Expr, Place, Proj}
@@ -134,7 +135,10 @@ impl Globals {
                         .Static(_) => return self.error_expr(span),
                     }
                     if !p0.path.is_empty() || !self.is_mut_view(l) {
-                        self.unported("E0503 and mutable views for a slice method")
+                        ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
+                        const msg = "cannot call `{d.name.name}` on `{self.place_name(src, p0)}`: slice views are read-only"
+                        self.error("E0503", self.body.file, cexpr(src, self.body.file, base).span, msg)
+                        self.skip_args(src, Some(args))
                         return self.error_expr(span)
                     }
                     self.capture(l, true)

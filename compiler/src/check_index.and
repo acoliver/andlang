@@ -120,6 +120,10 @@ impl Globals {
                     None => {
                         // stage0's `name_place`.
                         match self.lookup(id.name.as_str()) {
+                            Some(.Static(i)) if self.body.static_places => {
+                                const ty = if self.eval_static(src, i as usize) is Some((t, _)) { t } else { Ty.Error }
+                                return Some((Place { root: .Static(i), path: List.new() }, ty))
+                            },
                             Some(.Static(_)) => self.unported("assigning to a static"),
                             Some(_) => self.error("E0503", self.body.file, x.span, "`{id.name}` is not a variable"),
                             None => self.unknown_name(src, id.clone()),
@@ -146,7 +150,9 @@ impl Globals {
             },
             .Index(base, index) if !self.is_range(src, index) => self.index_place(src, base, index, x.span),
             .Call(_, _) => {
+                const statics = std.mem.replace(mut self.body.static_places, false)
                 const v = self.expr(src, e)
+                self.body.static_places = statics
                 self.mut_ref_place(v, x.span)
             },
             _ => {
@@ -175,7 +181,11 @@ impl Globals {
         }
         var (p, t0) = self.assign_place(src, base)?
         const t = self.deref_place(mut p, t0)
-        const (i, et) = self.element(src, t, index, span)?
+        // The index is a value, not part of the place being found.
+        const statics = std.mem.replace(mut self.body.static_places, false)
+        const r = self.element(src, t, index, span)
+        self.body.static_places = statics
+        const (i, et) = r?
         p.path.push(Proj.Index(i, span))
         Some((p, et))
     }
@@ -259,14 +269,16 @@ impl Globals {
     }
 
     /// `m[k]` through the method of lang trait `role` (`index` or
-    /// `index_mut`; stage0's `index_method_named`). E0503 for a type
-    /// without it is not ported.
+    /// `index_mut`; stage0's `index_method_named`): E0503 for a type
+    /// without it.
     fn index_method_named(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], role: str, span: Span) -> Id[Expr]? {
-        const has = if self.simple_type(src, base) is Some(t) { self.has_lang_impl(t, role) } else { false }
+        const st = self.simple_type(src, base)
+        const has = if st is Some(t) { self.has_lang_impl(t, role) } else { false }
         const tid = match self.lang.get(role.to_string()) {
             Some(.Trait(x)) if has => x,
             _ => {
-                self.unported("E0503 for assigning through indexing")
+                const tname = if st is Some(t) { self.show_ty(src, self.resolve(t)) } else { String.new() }
+                self.error("E0503", self.body.file, span, "an element of `{tname}` cannot be assigned through indexing")
                 return None
             },
         }

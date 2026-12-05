@@ -180,7 +180,7 @@ impl Globals {
 
     pub fn expr_hint(mut self, src: Sources, x: Id[AstExpr], hint: Ty?) -> Id[Expr] {
         const v = self.expr_hint_inner(src, x, hint)
-        self.borrow_hint(v, hint)
+        self.borrow_hint(src, v, hint)
     }
 
     fn expr_hint_inner(mut self, src: Sources, x: Id[AstExpr], hint: Ty?) -> Id[Expr] {

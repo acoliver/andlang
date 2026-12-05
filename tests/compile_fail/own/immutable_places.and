@@ -1,0 +1,91 @@
+// spec: own.ref, stmt.assign, types.slice, expr.loop
+// since: v0.09
+// expect-error: E0530 at 39:21
+// expect-error: E0503 at 40:21
+// expect-error: E0530 at 42:21
+// expect-error: E0503 at 44:21
+// expect-error: E0530 at 45:20
+// expect-error: E0604 at 54:5
+// expect-error: E0503 at 58:5
+// expect-error: E0503 at 59:5
+// expect-error: E0503 at 60:14
+// expect-error: E0503 at 62:5
+// expect-error: E0503 at 65:5
+// expect-error: E0503 at 66:5
+// expect-error: E0503 at 68:5
+// expect-error: E0503 at 69:5
+// expect-error: E0305 at 70:24
+// expect-error: E0200 at 70:18
+// expect-error: E0503 at 73:18
+// expect-error: E0200 at 77:18
+// expect-error: E0200 at 80:19
+// expect-error: E0200 at 84:19
+// expect-error: E0200 at 87:16
+// expect-error: E0614 at 88:27
+// expect-error: E0604 at 90:28
+// no-other-diagnostics
+// Places that cannot be modified or moved out of: statics, immutable and
+// borrowed bindings, elements reached through a type without `index_mut`,
+// read-only slice views, and `for ... in mut` over a value.
+struct P { x: i32 }
+
+static A: P = P { x: 1 }
+
+fn bump(mut p: P) {
+    p.x += 1
+}
+
+fn moves(xs: List[i32], take ys: List[i32]) {
+    const zs = take xs
+    const ws = take ys
+    ref r = zs
+    const vs = take r
+    const k = List[i32].new()
+    const us = take k
+    const a = take A
+}
+
+fn shared(x: i32) -> mut ref i32 {
+    x
+}
+
+fn local_mut() -> mut ref i32 {
+    const y = 1
+    y
+}
+
+fn main() {
+    A = P { x: 2 }
+    A.x += 1
+    bump(mut A)
+    var m: Map[str, i32] = Map.new()
+    m["a"] = 1
+    var xs = [3, 1, 2]
+    const view = xs[..]
+    view.reverse()
+    view.fill(0)
+    var vw = xs[..]
+    vw.reverse()
+    vw.sort()
+    for x in mut xs[0..nope] {
+        x += 1
+    }
+    for y in mut [1, 2] {
+        y += 1
+    }
+    var ps = [P { x: 1 }]
+    for p in mut ps[..] {
+        p.x += 1
+    }
+    for z in take [1, 2] {
+        println("{z}")
+    }
+    var text = String.from("ab")
+    for c in take text {
+        println("{c}")
+    }
+    const cs = text.chars()
+    const t: ref String = String.from("x")
+    const fixed = [1, 2]
+    const m: mut ref i32 = fixed[0]
+}

@@ -105,8 +105,7 @@ impl Globals {
         if rt is .Boxed(_) && (m == "get" || m == "get_mut") {
             return self.box_get(src, p, rt, m == "get_mut", rspan, args, span)
         }
-        if self.builtin_method_unported(rt, m) {
-            self.unported("this built-in method")
+        if self.builtin_unavailable(rt, m, span) {
             return self.error_expr(span)
         }
         // Methods of the boxed value.
@@ -163,8 +162,7 @@ impl Globals {
         if rt is .Boxed(_) && (m == "get" || m == "get_mut") {
             return self.value_box_get(src, v, base, rt, m, args, span)
         }
-        if self.builtin_method_unported(rt, m) {
-            self.unported("this built-in method")
+        if self.builtin_unavailable(rt, m, span) {
             return self.error_expr(span)
         }
         const bv = self.auto_deref(v)
@@ -279,8 +277,10 @@ impl Globals {
             }
             const vt = self.deref_place(mut mp, mt)
             // Modifying the elements of a slice view needs a mutable view.
-            if self.resolve(vt) is .Slice(_) && !(mp.path.is_empty() && self.is_mut_view(l)) {
-                self.unported("E0503 for a slice view")
+            if self.resolve(vt) is .Slice(_) && mp.root is .Local(ml) && !(mp.path.is_empty() && self.is_mut_view(ml)) {
+                const msg = "cannot call `{mname}` on `{self.place_name(src, mp)}`: slice views are read-only"
+                self.error("E0503", self.body.file, cexpr(src, self.body.file, base).span, msg)
+                self.skip_args(src, Some(args))
                 return self.error_expr(span)
             }
             out.push(CallArg.Mut(mp, rspan))
@@ -609,4 +609,26 @@ impl Globals {
             _ => None,
         }
     }
+}
+
+impl Globals {
+    /// A built-in method that cannot be called here: a string piece
+    /// outside `for` (E0200, stage0's `str_method_on`), or one not yet
+    /// ported. True if so (reported).
+    fn builtin_unavailable(mut self, rt: Ty, m: str, span: Span) -> bool {
+        if (rt is .String || rt is .Str) && is_str_pieces(m) {
+            self.error("E0200", self.body.file, span, "`{m}()` can only be used as the iterable of `for` in stage0")
+            return true
+        }
+        if self.builtin_method_unported(rt, m) {
+            self.unported("this built-in method")
+            return true
+        }
+        false
+    }
+}
+
+/// The string pieces `for` iterates (`for c in s.chars()`).
+fn is_str_pieces(m: str) -> bool {
+    m == "chars" || m == "bytes" || m == "char_indices" || m == "split" || m == "lines"
 }

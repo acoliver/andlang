@@ -208,7 +208,12 @@ impl Globals {
             return Some(.Builtin(Source { src: IterSrc.Elems(p, mode is .Mut, Some(x.span)), elem: et, is_ref: true, held: None }))
         }
         if mode is .Mut {
-            self.unported("E0503 and mutable views in `for`")
+            if x.kind is .Index(_, _) {
+                const _ = self.expr(src, e)
+                self.error("E0200", self.body.file, x.span, "`for x in mut xs[a..b]` is not yet supported by stage0; loop over the indices".to_string())
+                return None
+            }
+            self.error("E0503", self.body.file, x.span, "`for ... in mut` needs a place that can be modified".to_string())
             return None
         }
         const v = self.expr(src, e)
@@ -290,7 +295,6 @@ impl Globals {
     /// `for x in take coll`: the collection is moved into the loop, by an
     /// explicit `take` for a `var` (which stays usable after a new
     /// assignment), simply moved otherwise (stage0's `take_source`).
-    /// E0200 for an array, slice or string is not ported.
     fn take_source(mut self, src: Sources, e: Id[AstExpr]) -> ForSource? {
         ref x = cexpr(src, self.body.file, e)
         var is_var = false
@@ -304,7 +308,7 @@ impl Globals {
             return None
         }
         if rt is .Array(_) || rt is .Slice(_) || rt is .Str || rt is .String {
-            self.unported("E0200 for `for ... in take` over an array, slice or string")
+            self.error("E0200", self.body.file, span, "`for ... in take` over an array, slice or string is not yet supported by stage0".to_string())
             return None
         }
         Some(ForSource.Proto(Recv.Value(v)))

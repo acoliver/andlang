@@ -6,7 +6,7 @@
 import self.ast.{Span, Ident, Expr as AstExpr}
 import self.const_expr.{cexpr}
 import self.types.{Ty}
-import self.ir.{Expr, ExprKind, Place, Proj, Root, LocalKind, Stmt}
+import self.ir.{Expr, ExprKind, Place, Proj, Root, LocalKind, Stmt, copy_place}
 import self.globals.{Globals, Sources}
 
 impl Globals {
@@ -33,6 +33,24 @@ impl Globals {
             },
             _ => None,
         }
+    }
+
+    /// A shared (borrowed) parameter or a path into it that does not
+    /// pass through a dereference.
+    fn shared_param_place(self, p: Place) -> bool {
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(_) => return false,
+        }
+        if !(self.body.locals[l as usize].kind is .Param(.Borrow)) {
+            return false
+        }
+        for pr in p.path {
+            if pr is .Deref {
+                return false
+            }
+        }
+        true
     }
 
     /// Whether `p` may be borrowed as `mut ref` (no diagnostics).
@@ -80,7 +98,7 @@ impl Globals {
 
     /// A place where a borrow of its type is expected is borrowed
     /// (stage0's `borrow_hint`).
-    pub fn borrow_hint(mut self, v: Id[Expr], hint: Ty?) -> Id[Expr] {
+    pub fn borrow_hint(mut self, src: Sources, v: Id[Expr], hint: Ty?) -> Id[Expr] {
         const h = match hint {
             Some(t) => t,
             None => return v,
@@ -97,11 +115,13 @@ impl Globals {
         var place = self.place_of(v)
         match take place {
             Some(p) if self.unify(self.ty_of(v), inner) => {
-                if mutable && !self.place_is_mutable(p) {
-                    self.unported("E0604 and E0612 for a `mut ref`")
-                    return v
-                }
                 const span = self.body.exprs.get(v).span
+                // A shared parameter: the returned borrow's derivation is
+                // the borrow check's (E0612), which `ir` does not run.
+                if mutable && !self.place_is_mutable(copy_place(p)) && !self.shared_param_place(p) {
+                    const msg = "cannot borrow `{self.place_name(src, p)}` as `mut ref`: it is not mutable"
+                    self.error("E0604", self.body.file, span, msg)
+                }
                 self.add_expr(ExprKind.AddrOf(p, mutable), h, span)
             },
             _ => if self.coerce_pointer(v, h) is Some(c) { c } else { v },
@@ -169,7 +189,7 @@ impl Globals {
         if et is .Ref(r) && !(at is .Ref(_) || at is .Never || at is .Error) {
             const (inner, mutable) = self.tables.refs[r as usize]
             if self.unify(at, inner) {
-                return self.borrow_for(e, t, mutable)
+                return self.borrow_for(src, e, t, mutable, span)
             }
         }
         if at is .Ref(r) && !(et is .Ref(_) || et is .Infer(_)) {
@@ -183,20 +203,22 @@ impl Globals {
     }
 
     /// `e`, of the borrowed type, where a borrow is wanted: a place is
-    /// borrowed (a temporary is E0614, not ported).
-    fn borrow_for(mut self, e: Id[Expr], expected: Ty, mutable: bool) -> Id[Expr] {
+    /// borrowed; a temporary cannot be (E0614), nor an immutable place
+    /// mutably (E0604) (stage0's `borrow_for`).
+    fn borrow_for(mut self, src: Sources, e: Id[Expr], expected: Ty, mutable: bool, span: Span) -> Id[Expr] {
         var place = self.place_of(e)
         match take place {
             Some(p) => {
-                if mutable && !self.place_is_mutable(p) {
-                    self.unported("E0604 for a `mut ref`")
+                if mutable && !self.place_is_mutable(copy_place(p)) {
+                    const msg = "cannot borrow `{self.place_name(src, p)}` as `mut ref`: it is not mutable"
+                    self.error("E0604", self.body.file, span, msg)
                     return e
                 }
-                const span = self.body.exprs.get(e).span
-                self.add_expr(ExprKind.AddrOf(p, mutable), expected, span)
+                const espan = self.body.exprs.get(e).span
+                self.add_expr(ExprKind.AddrOf(p, mutable), expected, espan)
             },
             None => {
-                self.unported("E0614 for a borrow of a temporary")
+                self.error("E0614", self.body.file, span, "a borrow of a temporary value cannot be kept".to_string())
                 e
             },
         }

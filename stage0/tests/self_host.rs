@@ -286,7 +286,7 @@ fn compare_bodies(path: &Path) -> Option<Result<usize, String>> {
 /// ported (the floor is raised with it).
 #[test]
 fn ir_functions_match_stage0() {
-    const AT_LEAST: usize = 460677;
+    const AT_LEAST: usize = 461056;
     let _ = compiler();
     let programs = programs();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -322,7 +322,11 @@ fn stage0_rejection(path: &Path) -> Option<String> {
     let mut timings = Timings::new(false);
     let mode = CompileMode::Ir(stage0::ir::Depth::Bodies);
     if path.is_dir() {
-        let deps = DependencyGraph::load(path).ok()?;
+        let deps = match DependencyGraph::load(path) {
+            Ok(d) => d,
+            // A dependency cycle (E0304) renders as the driver prints it.
+            Err(e) => return e.code().map(|_| format!("{e}\n")),
+        };
         let name = deps.get(deps.root())?.manifest.package.name.clone();
         let graph = ModuleGraph::load_with_dependencies(&deps, "main", config).ok()?;
         let c = driver::compile_package(&graph, &name, mode, &mut timings);
@@ -361,7 +365,7 @@ fn compare_rejection(path: &Path) -> Option<Outcome> {
 /// something not yet ported. `AT_LEAST` is raised as the port proceeds.
 #[test]
 fn diagnostics_match_stage0() {
-    const AT_LEAST: usize = 179;
+    const AT_LEAST: usize = 189;
     let _ = compiler();
     let programs = programs();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
