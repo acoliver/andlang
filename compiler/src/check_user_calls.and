@@ -28,7 +28,7 @@ impl Globals {
         const name = d.name.name.clone()
         if d.unsafe_ || (d.extern_c && !d.safe) {
             const what = if d.extern_c { "foreign" } else { "unsafe" }
-            self.require_unsafe("calling the {what} function `{name}`".as_str())
+            self.require_unsafe(span, "calling the {what} function `{name}`".as_str())
         } else if !d.pure_ {
             self.require_pure(span, "calling `{name}`, which is not a `pure fn`,".as_str())
         }
@@ -261,7 +261,11 @@ impl Globals {
         match take tm {
             Some((f, known)) => self.call_known(src, f, known[..], None, span, args, span),
             None => {
-                self.unported("E0403 for an associated function")
+                const msg = "`{self.show_ty(src, tr)}` has no associated function `{name.name}`"
+                self.error("E0403", self.body.file, name.span, msg)
+                for a in args {
+                    const _ = self.expr(src, a.value)
+                }
                 self.error_expr(span)
             },
         }

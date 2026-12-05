@@ -134,10 +134,12 @@ impl Globals {
 impl Globals {
     /// Function `i` named as a value: a reference of its function type,
     /// a C function pointer for one defined with the C ABI (stage0's
-    /// `fn_value`). Generic functions as values (E0200) are not ported.
+    /// `fn_value`); E0200 for a generic one.
     pub fn fn_value(mut self, src: Sources, i: u32, span: Span) -> Id[Expr] {
         if !self.fns[i as usize].generics.is_empty() {
-            self.unported("E0200 for a generic function as a value")
+            ref d = fn_decl(src, self.fns[i as usize].decl, self.fns[i as usize].member)
+            const msg = "using the generic function `{d.name.name}` as a value is not yet supported by stage0"
+            self.error("E0200", self.body.file, span, msg)
             return self.error_expr(span)
         }
         var params = List[FnParam].new()

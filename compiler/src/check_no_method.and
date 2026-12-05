@@ -77,7 +77,7 @@ impl Globals {
         self.error("E0403", self.body.file, name.span, msg)
     }
 
-    fn struct_name(self, src: Sources, sid: u32) -> String {
+    pub fn struct_name(self, src: Sources, sid: u32) -> String {
         ref d = struct_decl(src, self.structs[sid as usize].decl)
         d.name.name.clone()
     }

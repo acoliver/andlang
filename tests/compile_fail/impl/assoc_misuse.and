@@ -1,0 +1,39 @@
+// spec: items.impl, gen.explicit, expr.index
+// since: v0.09
+// expect-error: E0403 at 31:17
+// expect-error: E0403 at 32:20
+// expect-error: E0200 at 33:15
+// expect-error: E0405 at 35:15
+// expect-error: E0405 at 36:15
+// expect-error: E0403 at 38:17
+// no-other-diagnostics
+// Associated functions are called through their type, not on a value; a
+// generic function given type arguments is not yet a value; several
+// indices are not an index.
+enum Mode { On, Off }
+
+impl Mode {
+    fn default_mode() -> Mode { Mode.On }
+}
+
+struct Grid { cells: [i32; 4] }
+
+struct Slot[T] { v: T }
+
+impl[T] Slot[T] {
+    fn empty_count() -> i32 { 0 }
+}
+
+fn first[T](xs: [T]) -> T? { if xs.is_empty() { None } else { Some(xs[0]) } }
+
+fn main() {
+    const m = Mode.Off
+    const a = m.default_mode()
+    const b = Mode.parse("on")
+    const f = first[i32]
+    const g = Grid { cells: [1, 2, 3, 4] }
+    const c = g[0, 1]
+    const d = 5[1, 2]
+    const s = Slot { v: 1 }
+    const e = s.empty_count()
+}

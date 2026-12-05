@@ -36,7 +36,18 @@ impl Globals {
         }
         const f = own.unwrap()
         if !self.has_self(f) {
-            self.unported("E0403 for an associated function called as a method")
+            if r is .Slice(_) {
+                self.unported("E0403 for a slice function called as a method")
+                return self.error_expr(span)
+            }
+            // stage0's `struct_method` names a struct by its declaration,
+            // `enum_method` an enum by its type.
+            const tname = match r {
+                .Struct(sid) => self.struct_name(src, sid),
+                _ => self.show_ty(src, rt),
+            }
+            self.error("E0403", self.body.file, name.span, "`{m}` is an associated function of `{tname}`, not a method")
+            self.skip_args(src, Some(args))
             return self.error_expr(span)
         }
         if !self.method_accessible(src, f) {
@@ -139,7 +150,10 @@ impl Globals {
                 self.call_known(src, f, known, Some(Recv.Place(p, t)), rspan, args, span)
             },
             .Value(_) => {
-                self.unported("E0503 for a temporary `mut self` receiver")
+                ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
+                const msg = "`{d.name.name}` takes `mut self`, but this receiver is a temporary value"
+                self.error("E0503", self.body.file, rspan, msg)
+                self.skip_args(src, Some(args))
                 self.error_expr(span)
             },
         }

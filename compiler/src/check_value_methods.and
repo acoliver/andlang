@@ -30,9 +30,9 @@ fn two_(a: Ty, b: Ty) -> List[Ty] {
 
 impl Globals {
     /// The built-in method `m` of a value of type `rt` (resolved), or None.
-    pub fn value_sig(mut self, src: Sources, m: str, rt: Ty) -> MethodSig? {
+    pub fn value_sig(mut self, src: Sources, m: str, rt: Ty, span: Span) -> MethodSig? {
         match rt {
-            .Ptr(_) => self.ptr_sig(m, rt),
+            .Ptr(_) => self.ptr_sig(m, rt, span),
             .Formatter if m == "write_str" => {
                 const fe = if self.lang_struct("fmt_error") is Some(s) { Ty.Struct(s) } else { Ty.Error }
                 const r = self.instance(src, Generic.Result, two_(Ty.Unit, fe))

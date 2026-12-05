@@ -190,16 +190,16 @@ impl Globals {
                 (m || !n) && self.unify(x, y)
             },
             .Ptr(_) if tt is .Int(.Usize) || tt is .Int(.Isize) => {
-                self.require_unsafe("converting a pointer to an integer")
+                self.require_unsafe(span, "converting a pointer to an integer")
                 true
             },
             .Int(.Usize) | .Int(.Isize) if tt is .Ptr(_) => {
-                self.require_unsafe("converting an integer to a pointer")
+                self.require_unsafe(span, "converting an integer to a pointer")
                 true
             },
             .Infer(_) if tt is .Ptr(_) && self.class_of(s) is Some(.Int) => {
                 const _ = self.unify(s, Ty.Int(IntTy.Usize))
-                self.require_unsafe("converting an integer to a pointer")
+                self.require_unsafe(span, "converting an integer to a pointer")
                 true
             },
             .Error => return self.error_expr(span),

@@ -14,14 +14,12 @@ import self.const_expr.{cexpr}
 import self.check_type_exprs.{is_type_expr}
 
 impl Globals {
-    /// An operation only allowed in `unsafe` code; E0901 outside it is not
-    /// ported.
-    pub fn require_unsafe(mut self, what: str) {
-        if self.body.purity is Some(_) {
-            self.unported("E1101 for {what}")
-        }
+    /// An operation only allowed in `unsafe` code (E0901 outside it), and
+    /// never in pure code.
+    pub fn require_unsafe(mut self, span: Span, what: str) {
+        self.require_pure(span, what)
         if self.body.unsafe_depth == 0 {
-            self.unported("E0901 for {what}")
+            self.error("E0901", self.body.file, span, "{what} requires an `unsafe` block")
         }
     }
 
@@ -60,7 +58,7 @@ impl Globals {
     /// `*operand` as a value.
     pub fn deref_expr(mut self, src: Sources, operand: Id[AstExpr], span: Span) -> Id[Expr] {
         if self.is_place_expr(src, operand) {
-            var place = self.deref_place_of(src, operand)
+            var place = self.deref_place_of(src, operand, span)
             return match take place {
                 Some((p, _)) => if self.place_expr(p, span) is Some(e) { e } else { self.error_expr(span) },
                 None => self.error_expr(span),
@@ -69,7 +67,7 @@ impl Globals {
         const v = self.expr(src, operand)
         match self.ptr_parts(self.ty_of(v)) {
             Some((inner, _)) => {
-                self.require_unsafe("dereferencing a raw pointer")
+                self.require_unsafe(span, "dereferencing a raw pointer")
                 self.add_expr(ExprKind.Deref(v), inner, span)
             },
             None => {
@@ -80,11 +78,11 @@ impl Globals {
     }
 
     /// `*operand` as a place.
-    pub fn deref_place_of(mut self, src: Sources, operand: Id[AstExpr]) -> (Place, Ty)? {
+    pub fn deref_place_of(mut self, src: Sources, operand: Id[AstExpr], span: Span) -> (Place, Ty)? {
         var (p, t) = self.assign_place(src, operand)?
         match self.ptr_parts(t) {
             Some((inner, _)) => {
-                self.require_unsafe("dereferencing a raw pointer")
+                self.require_unsafe(span, "dereferencing a raw pointer")
                 p.path.push(Proj.Deref)
                 Some((p, inner))
             },
@@ -164,7 +162,7 @@ impl Globals {
         if f == "null" {
             return Some(self.add_expr(ExprKind.Intrinsic("PtrNull", List.new()), ptr, span))
         }
-        self.require_unsafe("calling `std.mem.alloc`")
+        self.require_unsafe(span, "calling `std.mem.alloc`")
         const usize = Ty.Int(IntTy.Usize)
         const v = self.expr_hint(src, args[0].value, Some(usize))
         const n = self.coerce_expr(src, v, usize, cexpr(src, self.body.file, args[0].value).span)
@@ -229,7 +227,7 @@ impl Globals {
         const sig = ptr_fn_sig(m, f)?
         const name = sig.name
         ref ps = sig.params
-        self.require_unsafe("calling `std.{m}.{f}`")
+        self.require_unsafe(span, "calling `std.{m}.{f}`")
         if args.len() != ps.len() {
             self.unported("E0402 for `std.{m}.{f}`")
             return Some(self.error_expr(span))

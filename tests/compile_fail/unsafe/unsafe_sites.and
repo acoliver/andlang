@@ -1,0 +1,25 @@
+// spec: unsafe.ops, unsafe.ptr, contract.pure
+// since: v0.09
+// expect-error: E1101 at 13:14
+// expect-error: E0901 at 20:15
+// expect-error: E0901 at 21:17
+// expect-error: E0901 at 22:15
+// expect-error: E0901 at 23:16
+// no-other-diagnostics
+// The remaining operations that need `unsafe`: an integer converted to a
+// pointer, `offset`, `std.mem.alloc` and a dereferenced place read; and
+// in a `pure fn` they are effects as well.
+pure fn peek(p: *i32) -> i32 {
+    unsafe { *p }
+}
+
+fn main() {
+    var x: i32 = 5
+    const p = std.ptr.addr_of_mut(mut x)
+    const a = 8 as usize
+    const q = a as *i32
+    const r = p.offset(1)
+    const m = std.mem.alloc[i64](4)
+    const b = (*p) + 1
+    println("{peek(p)}")
+}

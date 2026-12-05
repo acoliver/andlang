@@ -261,12 +261,9 @@ impl Globals {
             .Cast(k, inner, t) => self.cast_expr(src, k, inner, t, span),
             .Take(inner) => self.take_expr(src, inner, span),
             .Closure(ps, r, b) => self.closure(src, ps[..], r, b, None, span),
+            .Instantiate(base, args) => self.instantiate_expr(src, base, args[..], span),
             .Range(_, _, _) => {
                 self.error("E0200", self.body.file, span, "ranges are only supported in `for` and in slicing in stage0".to_string())
-                self.error_expr(span)
-            },
-            _ => {
-                self.unported("expression form {expr_form(e.kind)}")
                 self.error_expr(span)
             },
         }
@@ -439,11 +436,12 @@ impl Globals {
         const value = match v {
             Some(x) => {
                 const e = self.expr_hint(src, x, Some(ret))
-                Some(self.coerce_expr(src, e, ret, cexpr(src, self.body.file, x).span))
+                Some(self.coerce_expr_as(src, e, ret, cexpr(src, self.body.file, x).span, "the function returns"))
             },
             None => {
-                if !self.unify(ret, Ty.Unit) {
-                    self.unported("E0401 for a bare `return`")
+                if !self.unify(Ty.Unit, ret) {
+                    const msg = "`return` needs a value: the function returns `{self.show_ty(src, ret)}`"
+                    self.error("E0401", self.body.file, span, msg)
                 }
                 None
             },
@@ -454,15 +452,4 @@ impl Globals {
 
 fn clone_label(l: Ident?) -> Ident? {
     if l is Some(x) { Some(x.clone()) } else { None }
-}
-
-fn expr_form(k: A) -> str {
-    match k {
-        .Field(_, _) => "field", .TupleField(_, _, _) => "tuple field", .Index(_, _) => "index",
-        .Cast(_, _, _) => "cast", .For(_, _, _, _, _) => "for", .Range(_, _, _) => "range",
-        .Array(_) => "array", .Repeat(_, _) => "repeat", .Take(_) => "take", .StructLit(_, _, _) => "struct literal",
-        .Tuple(_) => "tuple", .InferredVariant(_) => "variant", .Match(_, _) => "match", .Is(_, _) => "is",
-        .Try(_) => "try", .Closure(_, _, _) => "closure", .Instantiate(_, _) => "instantiate",
-        .Unsafe(_) => "unsafe", .Unchecked(_) => "unchecked", .CStr(_) => "cstr", _ => "other",
-    }
 }

@@ -1,0 +1,24 @@
+// spec: expr.jump, items.fn
+// since: v0.09
+// expect-error: E0401 at 13:1
+// expect-error: E0401 at 17:9
+// no-other-diagnostics
+// A function with a result must produce one: a bare `return` and a body
+// without a final value are rejected (the latter names only the kind of
+// a user type).
+struct Point { x: i32 }
+
+fn origin() -> Point {
+    const p = Point { x: 0 }
+}
+
+fn count(n: i32) -> i32 {
+    if n > 0 {
+        return
+    }
+    n
+}
+
+fn main() {
+    const _ = count(origin().x)
+}

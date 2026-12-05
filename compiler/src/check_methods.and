@@ -78,7 +78,7 @@ impl Globals {
         const rt = self.resolve(t)
         const m = name.name.as_str()
         self.str_method_instances(src, rt, m)
-        if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt) is Some(sig) {
+        if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt, name.span) is Some(sig) {
             return self.intrinsic_method(src, base, p, rspan, m, sig, args, span)
         }
         if (rt is .String || rt is .Str) && m == "as_ptr" {
@@ -151,7 +151,7 @@ impl Globals {
             out1.push(CallArg.Borrow(v))
             return self.finish_intrinsic(src, sig, None, take out1, args, span)
         }
-        if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt) is Some(sig) {
+        if !(rt is .String || rt is .Str || rt is .Boxed(_)) && self.value_sig(src, m, rt, name.span) is Some(sig) {
             if sig.mutates {
                 self.unported("E0503 for a temporary receiver")
                 return self.error_expr(span)
@@ -351,7 +351,7 @@ impl Globals {
     }
 
     /// The methods of raw pointers (stage0's `ptr_sig`).
-    pub fn ptr_sig(mut self, m: str, rt: Ty) -> MethodSig? {
+    pub fn ptr_sig(mut self, m: str, rt: Ty, span: Span) -> MethodSig? {
         var params = List[Ty].new()
         const name = match m {
             "is_null" => return Some(MethodSig { name: "PtrIsNull", mutates: false, params, ret: Ty.Bool }),
@@ -359,7 +359,7 @@ impl Globals {
             "offset" => "PtrOffset",
             _ => return None,
         }
-        self.require_unsafe("pointer arithmetic")
+        self.require_unsafe(span, "pointer arithmetic")
         params.push(Ty.Int(if m == "add" { IntTy.Usize } else { IntTy.Isize }))
         Some(MethodSig { name, mutates: false, params, ret: rt })
     }
