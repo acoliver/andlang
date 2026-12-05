@@ -532,42 +532,126 @@ fn stage2_passes_the_run_fixtures() {
     assert_eq!(passed, 536, "run fixtures");
 }
 
-/// No Rust after bootstrap ([`docs/roadmap/v0.1-mvp.md`], criterion 4):
-/// `bootstrap/andlang.c`, compiled with only the C compiler, builds
-/// `compiler/` with its own `build`, and that compiler compiles the
-/// compiler to the same C as stage0 does (the file may be older than the
-/// source; it must still build a current compiler).
+/// The C compilers on this machine that differ from one another: `cc`,
+/// and `gcc` and `clang` when they are different compilers (on macOS all
+/// three are Clang).
+fn distinct_c_compilers() -> Vec<String> {
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut out = Vec::new();
+    for cc in ["cc", "gcc", "clang"] {
+        let Ok(v) = Command::new(cc).arg("--version").output() else { continue };
+        if v.status.success() && !seen.contains(&v.stdout) {
+            seen.push(v.stdout);
+            out.push(cc.to_string());
+        }
+    }
+    out
+}
+
+/// No Rust after bootstrap, and diverse double-compiling
+/// ([`docs/roadmap/v0.1-mvp.md`], criteria 4 and 7): `bootstrap/andlang.c`,
+/// compiled by each distinct C compiler here (GCC and Clang on Linux),
+/// compiles `compiler/` to C, that C compiled by the same C compiler is a
+/// compiler of the current source, and its C for the compiler is exactly
+/// stage0's. So the Rust chain and each C chain agree. The file may be
+/// older than the source; it must still build a current compiler.
 #[test]
 fn bootstrap_c_builds_the_compiler() {
     let root = repo_root();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let (b0, b1) = (dir.join("andlang-bootstrap0"), dir.join("andlang-bootstrap1"));
-    let cc = stage0::driver::cc_command();
-    let status = Command::new(&cc[0])
-        .args(&cc[1..])
-        .args(["-std=c11", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w", "-O0", "-o"])
-        .arg(&b0)
-        .arg(root.join("bootstrap/andlang.c"))
-        .arg("-lm")
-        .status()
-        .unwrap();
-    assert!(status.success(), "compiling bootstrap/andlang.c failed");
-    let out = Command::new(&b0)
-        .args(["build", "--error-format=short", "compiler", "-o"])
-        .arg(&b1)
-        .env("ANDLANG_CACHE_DIR", dir.join("andlang-bootstrap-cache"))
-        .current_dir(&root)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "the bootstrap compiler failed to build compiler/: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let c = Command::new(&b1).args(["emit-c", "compiler"]).current_dir(&root).output().unwrap();
     let want = stage0_dump(&root.join("compiler"), stage0::driver::CompileMode::EmitC).unwrap();
-    assert!(
-        c.status.success() && c.stdout == want.as_bytes(),
-        "the compiler built from bootstrap/andlang.c emits different C"
-    );
+    let compilers = distinct_c_compilers();
+    assert!(!compilers.is_empty(), "no C compiler");
+    for cc in &compilers {
+        let build = |c: &Path, exe: &Path| {
+            let status = Command::new(cc)
+                .args(["-std=c11", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w", "-O0", "-o"])
+                .arg(exe)
+                .arg(c)
+                .arg("-lm")
+                .status()
+                .unwrap();
+            assert!(status.success(), "{cc} failed on {}", c.display());
+        };
+        let emit = |exe: &Path, c: &Path| {
+            let out = Command::new(exe)
+                .args(["emit-c", "compiler", "-o"])
+                .arg(c)
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}: {}", exe.display(), String::from_utf8_lossy(&out.stderr));
+        };
+        let (b0, b1) =
+            (dir.join(format!("andlang-bootstrap0-{cc}")), dir.join(format!("andlang-bootstrap1-{cc}")));
+        let (c0, c1) =
+            (dir.join(format!("andlang-bootstrap0-{cc}.c")), dir.join(format!("andlang-bootstrap1-{cc}.c")));
+        build(&root.join("bootstrap/andlang.c"), &b0);
+        emit(&b0, &c0);
+        build(&c0, &b1);
+        emit(&b1, &c1);
+        assert!(
+            std::fs::read(&c1).unwrap() == want.as_bytes(),
+            "the compiler built from bootstrap/andlang.c by {cc} emits different C"
+        );
+    }
+    eprintln!("bootstrap: built with {}", compilers.join(", "));
+}
+
+/// Copies the directory `from` to `to`, recursively.
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let p = e.unwrap().path();
+        let dest = to.join(p.file_name().unwrap());
+        if p.is_dir() {
+            copy_dir(&p, &dest);
+        } else {
+            std::fs::copy(&p, &dest).unwrap();
+        }
+    }
+}
+
+/// Deterministic output ([`docs/roadmap/v0.1-mvp.md`], criterion 6):
+/// stage2 compiles the compiler, from a copy in another directory, and
+/// every run and maturity fixture, from its own directory, with other
+/// environment variables and another hash seed, to the same C as from the
+/// repository root, and the C names no absolute path.
+#[test]
+fn stage2_c_is_deterministic() {
+    let root = repo_root();
+    let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-elsewhere");
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    copy_dir(&root.join("compiler"), &elsewhere.join("compiler"));
+    let emit = |dir: &Path, file: &Path, moved: bool| {
+        let mut c = Command::new(stage2());
+        c.current_dir(dir).args(["emit-c", "--error-format=short"]).arg(file);
+        if moved {
+            c.env("ANDLANG_STD_DIR", root.join("stage0/std"))
+                .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+                .env("ANDLANG_HASH_SEED", "different")
+                .env("LC_ALL", "C")
+                .env("TZ", "Pacific/Kiritimati")
+                .env("HOME", &elsewhere);
+        }
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{}: {}", file.display(), String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    let (a, b) = (emit(&root, Path::new("compiler"), false), emit(&elsewhere, Path::new("compiler"), true));
+    assert!(a == b, "the compiler's C differs when compiled from another directory");
+    let mut programs = Vec::new();
+    for kind in ["run", "maturity"] {
+        fixtures::collect(&root.join("tests").join(kind), &mut programs);
+    }
+    let differ = par_map(&programs, |p| {
+        let rel = p.strip_prefix(&root).unwrap();
+        let a = emit(&root, rel, false);
+        let b = emit(p.parent().unwrap(), Path::new(p.file_name().unwrap()), true);
+        let absolute = String::from_utf8_lossy(&a).contains(&*root.to_string_lossy());
+        (a != b || absolute).then(|| rel.display().to_string())
+    });
+    assert!(differ.is_empty(), "C differs between directories or names an absolute path: {differ:?}");
+    let text = String::from_utf8_lossy(&a);
+    assert!(!text.contains(&*root.to_string_lossy()), "the compiler's C names an absolute path");
 }
