@@ -78,7 +78,9 @@ impl Globals {
             const (ip, ep) = match src.files[self.body.file as usize].pats.get(pat) {
                 .Tuple(ps, _) if ps.len() == 2 => (ps[0], ps[1]),
                 _ => {
-                    self.unported("E0401 for an indexed loop pattern")
+                    self.pairs_expected(src, pat)
+                    self.pop_scope()
+                    const _ = self.body.loops.pop()
                     return self.error_expr(span)
                 },
             }
@@ -140,7 +142,8 @@ impl Globals {
             return Some(self.call_known(src, f, known[..], Some(take r), span, [][..], span))
         }
         if !is_iterator {
-            self.unported("E0401 for a type `for` cannot iterate")
+            const msg = "cannot iterate over `{self.show_ty(src, rt)}` with `for`"
+            self.error("E0401", self.body.file, span, msg)
             return None
         }
         match take r {

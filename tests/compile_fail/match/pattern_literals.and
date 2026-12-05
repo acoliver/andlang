@@ -1,0 +1,67 @@
+// spec: pat.forms, expr.loop
+// since: v0.09
+// expect-error: E0105 at 26:9
+// expect-error: E0401 at 27:9
+// expect-error: E0812 at 28:9
+// expect-error: E0811 at 29:9
+// expect-error: E0401 at 30:9
+// expect-error: E0401 at 31:9
+// expect-error: E0105 at 32:14
+// expect-error: E0105 at 33:9
+// expect-error: E0105 at 34:9
+// expect-error: E0812 at 34:9
+// expect-error: E0811 at 38:9
+// expect-error: E0402 at 41:14
+// expect-error: E0402 at 44:14
+// expect-error: E0504 at 47:18
+// expect-error: E0311 at 54:23
+// expect-error: E0520 at 60:5
+// no-other-diagnostics
+// Literal and range patterns are integer, char, bool or string literals of
+// the matched type that fit it, ranges are not empty; a loop label is
+// not also a variable; string pieces take their own arguments only; the
+// `else` of `const ... else` leaves the scope.
+fn classify(n: u8, x: f64, s: str) -> i32 {
+    const a = match n {
+        300 => 1,
+        "one" => 2,
+        5..2 => 3,
+        1.5..2.5 => 4,
+        'a'..'z' => 6,
+        true..false => 7,
+        250..300 => 8,
+        18446744073709551616 => 9,
+        300..250 => 10,
+        _ => 0,
+    }
+    const b = match x {
+        1.5 => 1,
+        _ => 0,
+    }
+    for c in s.chars(1) {
+        println("{c}")
+    }
+    for c in s.split() {
+        println("{c}")
+    }
+    for c in mut s.lines() {
+        println("{c}")
+    }
+    const count = 3
+    count: for i in 0..3 {
+        for j in 0..3 {
+            if j == 1 {
+                break count
+            }
+        }
+    }
+    const Some(v) = s.find("x") else {
+        println("none")
+    }
+    a + b
+}
+
+fn main() {
+    const word = "a"
+    println("{classify(1, 1.0, word)}")
+}

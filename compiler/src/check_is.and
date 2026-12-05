@@ -117,7 +117,8 @@ impl Globals {
     /// destructuring, or `const pattern = value else { ... }` (stage0's
     /// `pattern_binding`). The `else` block is checked before the pattern
     /// declares its names; without one, the pattern must match every
-    /// value (E0802). E0520 is not ported.
+    /// value (E0802), and the `else` block must not finish normally
+    /// (E0520).
     pub fn pattern_binding(mut self, src: Sources, pat: Id[AstPat], init: Id[Expr], kind: LocalKind, else_: AstBlock?, mut out: List[Stmt]) {
         const span = self.body.exprs.get(init).span
         const ty = self.ty_of(init)
@@ -125,7 +126,8 @@ impl Globals {
         if else_ is Some(eb) {
             const blk = self.block(src, eb)
             if !(self.resolve(self.body.blocks.get(blk).ty) is .Never) {
-                self.unported("E0520 for a `const ... else` block")
+                const end = Span { start: if eb.span.end > 0 { eb.span.end - 1 } else { 0 }, end: eb.span.end }
+                self.error("E0520", self.body.file, end, "the `else` block of `const ... else` must not finish normally".to_string())
             }
             else_b = Some(blk)
         }

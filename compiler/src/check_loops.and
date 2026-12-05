@@ -83,7 +83,7 @@ impl Globals {
             },
         }
         if self.lookup_local(l.name.as_str()) is Some(_) {
-            self.unported("E0311 for a label that is also a variable")
+            self.error("E0311", self.body.file, l.span, "`{l.name}` names both a loop label and a variable in scope")
             return None
         }
         var i = self.body.loops.len()
@@ -117,7 +117,7 @@ impl Globals {
                 (Some(e), Some(x)) => (self.ty_of(e), cexpr(src, self.body.file, x).span),
                 _ => (Ty.Unit, span),
             }
-            const _ = self.coerce(src, vt, bt, vspan)
+            const _ = self.coerce_as(src, vt, bt, vspan, "`break` values of this `loop` have type")
         } else if v is Some(_) {
             self.error("E0441", self.body.file, span, "`break` with a value is only allowed in `loop`".to_string())
         }

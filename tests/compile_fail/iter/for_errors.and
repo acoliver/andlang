@@ -1,0 +1,42 @@
+// spec: expr.loop, trait.iter
+// since: v0.09
+// expect-error: E0401 at 18:14
+// expect-error: E0401 at 21:14
+// expect-error: E0401 at 24:14
+// expect-error: E0401 at 27:14
+// expect-error: E0401 at 30:9
+// expect-error: E0401 at 33:9
+// expect-error: E0401 at 36:20
+// no-other-diagnostics
+// `for` needs integer range bounds, iterates a string only through its
+// pieces, binds `(index, value)` for `enumerate()` and `char_indices()`,
+// and a bare `break` gives a `loop` the value `()`.
+fn main() {
+    const s = "abc"
+    const word = String.from("hi")
+    const xs = [1, 2, 3]
+    for b in true..false {
+        println("{b}")
+    }
+    for c in s {
+        println("{c}")
+    }
+    for c in word {
+        println("{c}")
+    }
+    for c in String.from("x") {
+        println("{c}")
+    }
+    for c in s.char_indices() {
+        println("{c}")
+    }
+    for x in xs.enumerate() {
+        println("{x}")
+    }
+    const n: i32 = loop {
+        break
+    }
+    for i in 0..3 {
+        println("{i}")
+    }
+}

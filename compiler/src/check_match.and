@@ -104,7 +104,7 @@ impl Globals {
             },
             .Bind(name, is_var, sub, _) => self.bind_pat(src, name.clone(), is_var, sub, t, kind, mut b, first, in_or),
             .Lit(e) => self.lit_pat(src, e, t),
-            .Range(lo, hi, inclusive, _) => self.range_pat(src, lo, hi, inclusive, t),
+            .Range(lo, hi, inclusive, rspan) => self.range_pat(src, lo, hi, inclusive, t, rspan),
             .Tuple(ps, _) => self.tuple_pat(src, ps[..], t, kind, mut b, first, in_or),
             .Or(alts, _) => self.or_pat(src, alts[..], t, kind, mut b, first, in_or),
             .Struct(path, fields, rest, _) => self.struct_pat(src, path[..], fields[..], rest, t, kind, mut b, first, in_or),
@@ -209,51 +209,77 @@ impl Globals {
             .Char(c) => Some(Pat.Int(small(c as i64))),
             _ => None,
         }
-        if kind is None || !self.unify(vt, t) {
-            self.unported("E0401 and E0811 for a literal pattern")
-            return None
+        const espan = cexpr(src, self.body.file, e).span
+        if ve.kind is .Float(_) || ve.kind is .FloatLit(_) {
+            self.error("E0811", self.body.file, espan, "float literals cannot be used as patterns".to_string())
+            return Some(Pat.Wild)
         }
-        if kind is Some(.Int(w)) && !self.pat_fits(w, t) {
-            return None
+        if !self.unify(vt, t) {
+            self.pat_mismatch(src, espan, vt, t)
+            return Some(Pat.Wild)
         }
-        kind
+        if kind is Some(.Int(w)) {
+            self.pat_fits(v, w, t, espan)
+        }
+        if kind is None { Some(Pat.Wild) } else { kind }
     }
 
-    /// E0105 (not ported) unless `w` fits the matched integer type.
-    fn pat_fits(mut self, w: Wide, t: Ty) -> bool {
-        if self.resolve(t) is .Int(it) && !w.fits(it) {
-            self.unported("E0105 for a pattern")
-            return false
+    /// E0401 for a pattern of type `pt` where the value has type `t`.
+    fn pat_mismatch(mut self, src: Sources, span: Span, pt: Ty, t: Ty) {
+        const msg = "mismatched types: this pattern matches `{self.show_ty(src, pt)}`, but the value has type `{self.show_ty(src, t)}`"
+        self.error("E0401", self.body.file, span, msg)
+    }
+
+    /// E0105 unless the value of literal `v` fits the matched integer
+    /// type (stage0's `pat_int_fits`).
+    fn pat_fits(mut self, v: Id[Expr], w: Wide, t: Ty, span: Span) {
+        if self.resolve(t) is .Int(it) {
+            const huge = self.body.huge_literals.contains(v)
+            if huge || !w.fits(it) {
+                const text = if huge { if w.neg { "-18446744073709551616".to_string() } else { "18446744073709551616".to_string() } } else { w.to_string() }
+                self.error("E0105", self.body.file, span, "the literal `{text}` does not fit in `{it.name()}`")
+            }
         }
-        true
     }
 
     /// One end of a range pattern: an integer or char literal.
+    /// One end of a range pattern: an integer or char literal of type `t`
+    /// (E0811 for floats, E0401 otherwise); None if it is not one.
     fn range_end(mut self, src: Sources, e: Id[AstExpr], t: Ty) -> Wide? {
         const v = self.expr(src, e)
+        const espan = cexpr(src, self.body.file, e).span
         ref ve = self.body.exprs.get(v)
         const w = match ve.kind {
             .Int(w) => w,
             .Char(c) => small(c as i64),
+            .Float(_) | .FloatLit(_) => {
+                self.error("E0811", self.body.file, espan, "float ranges cannot be used as patterns; use a guard".to_string())
+                return None
+            },
             _ => {
-                self.unported("E0401 and E0811 for a range pattern")
+                self.error("E0401", self.body.file, espan, "range patterns need integer bounds".to_string())
                 return None
             },
         }
-        if !self.unify(self.ty_of(v), t) {
-            self.unported("E0401 for a range pattern")
+        const vt = self.ty_of(v)
+        if !self.unify(vt, t) {
+            self.pat_mismatch(src, espan, vt, t)
             return None
         }
-        if !self.pat_fits(w, t) {
-            return None
-        }
+        self.pat_fits(v, w, t, espan)
         Some(w)
     }
 
-    fn range_pat(mut self, src: Sources, lo: Id[AstExpr], hi: Id[AstExpr]?, inclusive: bool, t: Ty) -> Pat? {
-        const lo_v = self.range_end(src, lo, t)?
+    fn range_pat(mut self, src: Sources, lo: Id[AstExpr], hi: Id[AstExpr]?, inclusive: bool, t: Ty, span: Span) -> Pat? {
+        const lo_v = match self.range_end(src, lo, t) {
+            Some(w) => w,
+            None => return Some(Pat.Wild),
+        }
         const hi_end = match hi {
-            Some(h) => Some(self.range_end(src, h, t)?),
+            Some(h) => match self.range_end(src, h, t) {
+                Some(w) => Some(w),
+                None => return Some(Pat.Wild),
+            },
             None => None,
         }
         const max = match self.resolve(t) {
@@ -271,8 +297,8 @@ impl Globals {
             None => max,
         }
         if lo_v.cmp(hi_v) > 0 {
-            self.unported("E0812 for an empty range")
-            return None
+            self.error("E0812", self.body.file, span, "this range pattern is empty: no value is in it".to_string())
+            return Some(Pat.Wild)
         }
         Some(Pat.Range(lo_v, hi_v))
     }
