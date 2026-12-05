@@ -44,7 +44,7 @@ impl Globals {
 
     /// Whether `file` belongs to the standard library: the prelude or a
     /// bundled standard module.
-    fn std_package(self, src: Sources, file: u32) -> bool {
+    pub fn std_package(self, src: Sources, file: u32) -> bool {
         self.is_std(file) || ((file as usize) < src.labels.len() && src.labels[file as usize].as_str().starts_with("std:"))
     }
 

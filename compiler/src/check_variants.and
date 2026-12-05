@@ -198,14 +198,21 @@ impl Globals {
                 return self.error_expr(span)
             },
             _ => {
-                self.unported("E0404 for an inferred variant")
+                const msg = match h {
+                    Some(t) if !(t is .Infer(_)) => "`.{name.name}` needs an enum here, but the expected type is `{self.show_ty(src, t)}`",
+                    _ => "the enum of `.{name.name}` cannot be inferred here",
+                }
+                self.error("E0404", self.body.file, span, msg)
+                self.skip_args(src, args)
                 return self.error_expr(span)
             },
         }
         match self.variant_number(eid, name.name.as_str()) {
             Some(v) => self.variant_expr(src, eid, v, args, span),
             None => {
-                self.unported("E0403 for a variant")
+                const msg = "`{self.show_ty(src, Ty.Enum(eid))}` has no variant `{name.name}`"
+                self.error("E0403", self.body.file, name.span, msg)
+                self.skip_args(src, args)
                 self.error_expr(span)
             },
         }

@@ -44,6 +44,9 @@ impl Globals {
         // themselves ([gen.decl]); an instance with its types.
         const mark = self.push_fn_env(i)
         self.body.invariant_of = self.fns[i].invariant_of
+        if self.fns[i].inst is None {
+            self.check_safety_contract(src, f)
+        }
         const clauses = self.contract_clauses(src, i)
         const plan = self.invariant_plan(src, i)
         if f.c_abi || (f.extern_c && f.body is None) {

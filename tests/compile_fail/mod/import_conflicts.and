@@ -1,0 +1,16 @@
+// spec: mod.import
+// since: v0.09
+// expect-error: E0303 at 8:12
+// expect-error: E0303 at 9:20
+// expect-error: E0303 at 10:16
+// no-other-diagnostics
+// An imported name must not be one the module defines or already imports.
+import std.fs
+import std.path as fs
+import std.fs.{read_to_string as fs}
+
+fn fs() -> i32 { 1 }
+
+fn main() {
+    println("{fs()}")
+}

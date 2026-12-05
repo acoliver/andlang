@@ -1,9 +1,8 @@
 // Contracts (stage0/src/check/contracts.rs `contract_body`,
 // `contract_check`, `when_contracts_on`, `contract_fn_name`, `old_call`,
-// `source_text`). Ported: a function's own `requires`,
-// `requires(safety)` and `ensures` clauses, with `result` and `old`.
-// Invariants and contracts inherited from a trait are not ported yet,
-// nor E1103.
+// `source_text`, `inherited_contracts`, `check_safety_contract`): a
+// function's own `requires`, `requires(safety)` and `ensures` clauses,
+// with `result` and `old`, and those it inherits from a trait method.
 
 import self.check_purity.{Purity}
 import self.ast.{Block as AstBlock, Contract, ContractKind, FnDecl, Span, UnOp, Arg, Expr as AstExpr}
@@ -28,12 +27,14 @@ impl Globals {
                 .Ensures => {
                     has_ensures = true
                 },
-                .RequiresSafety if !f.unsafe_ => self.unported("E1103 for `requires(safety)`"),
                 _ => {},
             }
         }
         for c in clauses {
             if !(c.kind is .Ensures) {
+                if c.kind is .RequiresSafety && !f.unsafe_ {
+                    self.error("E1103", c.file, c.span, "`requires(safety)` applies only to an `unsafe fn`".to_string())
+                }
                 self.body.contract = Some(ContractCtx { result: None, olds: List.new() })
                 stmts.push(self.contract_check(src, c, name.as_str()))
                 self.body.contract = None
@@ -104,9 +105,9 @@ impl Globals {
     }
 
     /// `old(e)` in an `ensures` clause: `e` evaluated on entry when
-    /// contracts are checked, a zero otherwise (stage0's `old_call`).
-    /// E1105, E0402 and E0200 (an `old` that is not a number or `bool`)
-    /// are not ported.
+    /// contracts are checked, a zero otherwise (stage0's `old_call`):
+    /// E1105 elsewhere, E0402 unless one value, E0200 unless a number or
+    /// `bool`.
     pub fn old_call(mut self, src: Sources, args: [Arg], span: Span) -> Id[Expr] {
         var result: u32? = None
         if self.body.contract is Some(c) {
@@ -115,12 +116,12 @@ impl Globals {
         const r = match result {
             Some(r) => r,
             None => {
-                self.unported("E1105 for `old` outside `ensures`")
+                self.error("E1105", self.body.file, span, "`old` is only valid in an `ensures` clause".to_string())
                 return self.error_expr(span)
             },
         }
         if args.len() != 1 {
-            self.unported("E0402 for `old`")
+            self.error("E0402", self.body.file, span, "`old` takes one value".to_string())
             return self.error_expr(span)
         }
         // The value is taken before the function runs: it cannot see
@@ -135,7 +136,8 @@ impl Globals {
             .Bool => ExprKind.Bool(false),
             .Error => return self.error_expr(span),
             _ => {
-                self.unported("E0200 for `old` of this type")
+                const msg = "stage0 supports `old` of integers, floats and `bool`, not `{self.show_ty(src, ty)}`"
+                self.error("E0200", self.body.file, cexpr(src, self.body.file, args[0].value).span, msg)
                 return self.error_expr(span)
             },
         }
@@ -167,7 +169,7 @@ impl Globals {
         const purity = std.mem.replace(mut self.body.purity, Some(Purity.Contract))
         const v = self.expr_hint(src, c.expr, Some(Ty.Bool))
         self.body.purity = purity
-        const cond = self.coerce_expr(src, v, Ty.Bool, cspan)
+        const cond = self.coerce_expr_as(src, v, Ty.Bool, cspan, "a contract clause must be")
         const text = self.source_text(src, cspan)
         self.body.file = saved
         const fail = self.add_expr(ExprKind.ContractFail(if c.kind is .Ensures { ContractSide.Postcondition } else { ContractSide.Precondition }, text, function.to_string()), Ty.Never, c.span)
@@ -177,6 +179,21 @@ impl Globals {
         const on = self.add_expr(ExprKind.ContractsOn(c.kind is .RequiresSafety), Ty.Bool, c.span)
         const block = self.add_block(Block { stmts: List.new(), tail: Some(test), ty: Ty.Unit })
         Stmt.Expr(self.add_expr(ExprKind.If(on, block, None), Ty.Unit, c.span))
+    }
+
+    /// A public `unsafe fn` states its safety condition (stage0's
+    /// `check_safety_contract`): E1102 in the library, W1102 elsewhere.
+    pub fn check_safety_contract(mut self, src: Sources, f: FnDecl) {
+        var stated = f.safety_doc_only is Some(_)
+        for c in f.contracts {
+            stated = stated || c.kind is .RequiresSafety
+        }
+        if !f.unsafe_ || f.extern_c || !(f.vis is .Pub) || stated {
+            return
+        }
+        const file = self.body.file
+        const code = if self.std_package(src, file) { "E1102" } else { "W1102" }
+        self.error(code, file, f.name.span, "the public `unsafe fn {f.name.name}` does not state its safety condition")
     }
 
     /// The function's name in a failure message: `Type.method` or `name`.
@@ -195,8 +212,8 @@ impl Globals {
     /// The contract clauses of function `i`: those of the trait method it
     /// implements, then its own that are not the same text (stage0's
     /// `inherited_contracts` and `contract_body`). An impl whose
-    /// parameters are named differently inherits none. E1104 and E0200
-    /// for those cases are not ported (None).
+    /// parameters are named differently inherits none (E0200 for a
+    /// template); a `requires` clause the trait does not have is E1104.
     pub fn contract_clauses(mut self, src: Sources, i: usize) -> List[Clause]? {
         ref f = fn_decl(src, self.fns[i].decl, self.fns[i].member)
         const file = self.fns[i].decl.file
@@ -214,14 +231,12 @@ impl Globals {
             }
             for c in f.contracts {
                 if generic && !(c.kind is .Ensures) && !requires.contains(text_in(src, file, c.span)) {
-                    self.unported("E1104 for a strengthened precondition")
-                    return None
+                    self.error("E1104", file, c.span, "`{f.name.name}` adds a precondition that the trait method does not have: an impl may weaken `requires`, not strengthen it")
                 }
             }
             const renamed = !tr.contracts.is_empty() && !same_param_names(f, tr)
             if renamed && generic {
-                self.unported("E0200 for an impl renaming a trait method's parameters")
-                return None
+                self.error("E0200", file, f.name.span, "stage0 needs an impl of a method with contracts to use the trait's parameter names".to_string())
             }
             if !renamed {
                 for c in tr.contracts {

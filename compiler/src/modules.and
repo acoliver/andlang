@@ -1,8 +1,8 @@
 // Imports between the modules of a compilation (stage0/src/resolve.rs and
 // check/modules.rs): a module import binds a module name, a selective
 // import binds the declarations it names. Only the standard modules
-// bundled with the compiler are loaded so far; the resolver's errors
-// (E0303, E0305, E0306) and the importable kinds (E0200) are not ported.
+// bundled with the compiler are loaded so far; the resolver's E0305,
+// E0306 and E0200 for an imported name are not ported.
 
 import self.ast.{Item as AstItem, Expr as AstExpr, ImportDecl, Span, Visibility, Ident}
 import self.globals.{Globals, Sources, Entry, declared_name, struct_decl}
@@ -25,8 +25,8 @@ impl Globals {
                 }
                 match d.kind {
                     .Module(alias) => {
-                        const local = if alias is Some(a) { a.name.clone() } else { d.path[d.path.len() - 1].name.clone() }
-                        self.bind_import_name(v, d.span, local, Entry.Module(target as! u32))
+                        const id = if alias is Some(a) { a.clone() } else { d.path[d.path.len() - 1].clone() }
+                        self.bind_import_name(v, id.span, id.name, Entry.Module(target as! u32))
                     },
                     .Selective(items) => {
                         for it in items {
@@ -43,11 +43,11 @@ impl Globals {
         self.set_view(0)
     }
 
-    /// An imported name in the current view; E0303 for one already bound
-    /// is not ported.
+    /// An imported name in the current view (stage0's `bind`): E0303 if
+    /// the module already defines or imports it.
     fn bind_import_name(mut self, file: u32, span: Span, take local: String, e: Entry) {
         if self.lookup(local.as_str()) is Some(_) {
-            self.error("X0001", file, span, "E0303 for a conflicting import".to_string())
+            self.error("E0303", file, span, "the imported name `{local}` conflicts with another name in this module")
             return
         }
         self.declare(local, e)
