@@ -374,7 +374,7 @@ impl Globals {
         const c = cexpr(src, self.body.file, callee)
         if c.kind is .Name(id) && self.lookup_local(id.name.as_str()) is Some(_) {
             const v = self.expr(src, callee)
-            return self.call_value(src, v, args, span)
+            return self.call_value(src, v, id.name.as_str(), args, span)
         }
         const name = match c.kind {
             .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),

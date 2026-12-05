@@ -574,9 +574,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// The IR expression for a compile-time value of type `ty` (constants
-    /// are inlined where they are used).
+    /// are inlined where they are used). A `char` is held as its scalar
+    /// value, and is a `char` literal again here.
     pub(super) fn value_expr(&mut self, ty: Ty, v: Value, loc: Loc) -> ir::Expr {
         let kind = match v {
+            Value::Int(i) if ty == Ty::Char => ir::ExprKind::Char(i as u32),
             Value::Int(i) => ir::ExprKind::Int(i),
             Value::Float(f) => ir::ExprKind::Float(f),
             Value::Bool(b) => ir::ExprKind::Bool(b),

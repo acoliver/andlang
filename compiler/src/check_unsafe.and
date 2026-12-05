@@ -93,28 +93,49 @@ impl Globals {
         }
     }
 
-    /// A call of a local of a function type.
-    pub fn call_value(mut self, src: Sources, callee: Id[Expr], args: [Arg], span: Span) -> Id[Expr] {
+    /// A call of a local of a function type, named `name` (stage0's
+    /// `call_value`): the arguments of anything else are checked, and E0401
+    /// unless its type is already an error.
+    pub fn call_value(mut self, src: Sources, callee: Id[Expr], name: str, args: [Arg], span: Span) -> Id[Expr] {
         // Any function could be behind the value.
         self.require_pure(span, "calling a function value")
-        const fid = match self.resolve(self.ty_of(callee)) {
+        const t = self.resolve(self.ty_of(callee))
+        const fid = match t {
             .Fn(f) => f,
             _ => {
-                self.unported("E0401 for calling a value that is not a function")
+                for a in args {
+                    const _ = self.expr(src, a.value)
+                }
+                if !(t is .Error) {
+                    const msg = "`{name}` is not a function: its type is `{self.show_ty(src, t)}`"
+                    const at = self.body.exprs.get(callee).span
+                    self.error("E0401", self.body.file, at, msg)
+                }
                 return self.error_expr(span)
             },
         }
+        for a in args {
+            if a.label is Some(l) {
+                for b in args {
+                    const _ = self.expr(src, b.value)
+                }
+                self.error("E0430", self.body.file, l.span, "arguments of a function value have no labels".to_string())
+                return self.error_expr(span)
+            }
+        }
         const n = self.tables.fn_types[fid as usize].params.len()
         if args.len() != n {
-            self.unported("E0402 for a function value")
+            // stage0's `arity_ok`.
+            for a in args {
+                const _ = self.expr(src, a.value)
+            }
+            const s = if n == 1 { "" } else { "s" }
+            const w = if args.len() == 1 { "was" } else { "were" }
+            self.error("E0402", self.body.file, span, "`{name}` takes {n} argument{s} but {args.len()} {w} given")
             return self.error_expr(span)
         }
         var out = List[CallArg].new()
         for k in 0..n {
-            if args[k].label is Some(_) {
-                self.unported("E0430 for a function value")
-                return self.error_expr(span)
-            }
             const p = self.tables.fn_types[fid as usize].params[k]
             match self.call_arg(src, args[k], p.mode, p.ty, false, "", "") {
                 Some(a) => out.push(a),

@@ -1,0 +1,40 @@
+// spec: expr.call
+// since: v0.09
+// expect-error: E0401 at 17:15
+// expect-error: E0305 at 21:15
+// expect-error: E0430 at 27:17
+// expect-error: E0402 at 32:15
+// expect-error: E0402 at 33:15
+// expect-error: E0402 at 35:15
+// no-other-diagnostics
+// Calling a local that holds no function (E0401, but not again for one
+// whose name is already unknown), labels on the arguments of a function
+// value (E0430), and the wrong number of them (E0402).
+fn f(x: i64) -> i64 { x }
+
+fn not_a_function() {
+    const a = 5
+    const _ = a(1, 2)
+}
+
+fn unknown_callee() {
+    const g = unknown_thing
+    const _ = g("x")
+}
+
+fn labelled() {
+    const h = f
+    const _ = h(x: 3)
+}
+
+fn wrong_count() {
+    const h = f
+    const _ = h(1, 2)
+    const _ = h()
+    const k = g2
+    const _ = k(1)
+}
+
+fn g2(a: i64, b: i64) -> i64 { a + b }
+
+fn main() {}

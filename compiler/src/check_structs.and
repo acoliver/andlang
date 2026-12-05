@@ -242,6 +242,8 @@ impl Globals {
     /// The IR of a compile-time value of type `ty`.
     pub fn value_expr(mut self, ty: Ty, v: Value, span: Span) -> Id[Expr] {
         match v {
+            // A `char` is held as its scalar value.
+            .Int(w) if ty is .Char => self.add_expr(ExprKind.Char(w.mag as! u32), ty, span),
             .Int(w) => self.add_expr(ExprKind.Int(w), ty, span),
             .Float(f) => self.add_expr(ExprKind.Float(f), ty, span),
             .Bool(b) => self.add_expr(ExprKind.Bool(b), ty, span),

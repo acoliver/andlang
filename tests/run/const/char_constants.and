@@ -1,0 +1,21 @@
+// spec: items.const, types.char
+// since: v0.09
+// stdout: x\nb\n2\nTrue\n
+// A constant of type `char`, alone or in an array or a tuple, is a `char`
+// wherever it is used.
+const SEP: char = 'x'
+const LETTERS: [char; 3] = ['a', 'b', 'c']
+const PAIR: (char, i32) = ('T', 2)
+
+fn main() {
+    println("{SEP}")
+    println("{LETTERS[1]}")
+    const letters = LETTERS
+    var n = 0
+    for c in letters[..] {
+        if c != 'a' { n += 1 }
+    }
+    println("{n}")
+    const first = PAIR.0
+    println(if first == 'T' { "True" } else { "False" })
+}
