@@ -1,0 +1,331 @@
+// Pattern tests and bindings in C: `match`, `is` and destructuring
+// (stage0/src/emit_c/pat.rs `pat_code`, `match_code` and their helpers;
+// control.rs `is_code`; block.rs `destructure`).
+
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Pat, Arm, Place, Proj, LocalKind, copy_place}
+import self.globals.{Globals, Sources}
+import self.emit_names.{c_pat_literal}
+import self.emit_fn.{Val, TempDrop, Except}
+import self.emit_block.{int_of}
+import self.check_is.{clone_pat}
+import self.value.{Wide, small, int_min, int_max}
+
+/// The matched value of a `match` or `is`: a C expression, its type, and
+/// the place it is if it is one.
+pub struct Scrut {
+    pub val: String
+    pub ty: Ty
+    pub place: Place?
+}
+
+impl Globals {
+    /// An internal error: a match no arm matched (matches are checked to be
+    /// exhaustive).
+    pub fn em_internal_panic(mut self, src: Sources, e: Id[Expr]) -> String {
+        const at = self.em_loc(src, self.body.exprs.get(e).span)
+        "and_panic(\"internal compiler error: no match arm matched\", {at});"
+    }
+
+    /// Tests `val` (a C expression without side effects, of type `ty`)
+    /// against `pat`, jumping to `fail` if it does not match and assigning
+    /// the bindings otherwise. Whether a jump to `fail` was emitted.
+    pub fn em_pat_code(mut self, src: Sources, pat: Pat, val: str, ty: Ty, fail: str) -> bool {
+        match pat {
+            .Wild => false,
+            .Bind(id, sub) => {
+                var f = false
+                if sub is Some(sp) {
+                    const p = clone_pat(self.body.pats.get(sp))
+                    f = self.em_pat_code(src, p, val, ty, fail)
+                }
+                self.em_bind_local(src, id, val, ty)
+                f
+            },
+            .Int(i) => self.em_pat_test("{val} == {c_pat_literal(i, ty)}", fail),
+            .Range(lo, hi) => self.em_range_pat(lo, hi, val, ty, fail),
+            .Bool(b) => self.em_pat_test(if b { val.to_string() } else { "!{val}" }, fail),
+            .Str(st) => {
+                const name = self.em.strings.name(st.as_str())
+                self.em_pat_test("and_str_eq({val}, {name})", fail)
+            },
+            .Tuple(ps) => {
+                var f = false
+                for (i, sp) in ps.enumerate() {
+                    const et = self.ir_field_ty(ty, i as! u32)
+                    f = self.em_pat_code(src, sp, "{val}.f{i}".as_str(), et, fail) || f
+                }
+                f
+            },
+            .Struct(sid, fs) => {
+                var f = false
+                for fp in fs {
+                    const ft = self.structs[sid as usize].fields[fp.0 as usize].ty
+                    const name = self.field_c_name(src, Ty.Struct(sid), fp.0)
+                    f = self.em_pat_code(src, fp.1, "{val}.{name}".as_str(), ft, fail) || f
+                }
+                f
+            },
+            .Variant(e, v, fs) => self.em_variant_pat(src, e, v, fs[..], val, fail),
+            .Deref(sp) => {
+                const inner = match ty {
+                    .Ref(r) => self.tables.refs[r as usize].0,
+                    _ => panic("a deref pattern on another type"),
+                }
+                const outer = std.mem.replace(mut self.em.alias_binds, true)
+                const p = clone_pat(self.body.pats.get(sp))
+                const f = self.em_pat_code(src, p, "(*{val})".as_str(), inner, fail)
+                self.em.alias_binds = outer
+                f
+            },
+            .Or(alts) => self.em_or_pat(src, alts[..], val, ty, fail),
+        }
+    }
+
+    /// Assigns binding `id` the matched part `val`. A binding that borrows
+    /// holds a pointer to the part; a copy-type binding, or one that owns
+    /// its part, holds the value.
+    fn em_bind_local(mut self, src: Sources, id: u32, val: str, ty: Ty) {
+        const ct = match self.c_type(src, ty) {
+            Some(c) => c,
+            None => return,
+        }
+        const borrows = self.em.alias_binds && self.body.locals[id as usize].kind is .Const && !self.ir_is_copy(src, ty)
+        if !borrows {
+            self.em_line("{self.em_local_name(id)} = {val};".as_str())
+            return
+        }
+        const ptr = "a{id}"
+        var known = false
+        for a in self.em.aliases {
+            if a.0 == id {
+                known = true
+            }
+        }
+        if !known {
+            self.em.aliases.push((id, ptr.clone()))
+            self.em.top.push_str("    {ct} *{ptr} = NULL;\n")
+        }
+        self.em_line("{ptr} = &{val};".as_str())
+    }
+
+    /// `if (!(cond)) goto fail;`; true (a jump was emitted).
+    fn em_pat_test(mut self, take cond: String, fail: str) -> bool {
+        self.em_line("if (!({cond})) goto {fail};".as_str())
+        true
+    }
+
+    /// `lo..=hi`: a bound at the type's limit needs no test.
+    fn em_range_pat(mut self, lo: Wide, hi: Wide, val: str, ty: Ty, fail: str) -> bool {
+        const (min, max) = match ty {
+            .Char => (small(0), small(0x10FFFF)),
+            _ => (int_min(int_of(ty)), int_max(int_of(ty))),
+        }
+        var conds = List[String].new()
+        if lo.cmp(min) > 0 {
+            conds.push("{val} >= {c_pat_literal(lo, ty)}")
+        }
+        if hi.cmp(max) < 0 {
+            conds.push("{val} <= {c_pat_literal(hi, ty)}")
+        }
+        if conds.is_empty() {
+            return false
+        }
+        const sep = " && "
+        self.em_pat_test(conds.join(sep), fail)
+    }
+
+    /// The tag test (unless the enum has one variant), then the fields.
+    fn em_variant_pat(mut self, src: Sources, e: u32, v: u32, fs: [(u32, Pat)], val: str, fail: str) -> bool {
+        var f = false
+        if self.enums[e as usize].variants.len() > 1 {
+            const tag = self.tag_literal(e, v)
+            f = self.em_pat_test("{val}.tag == {tag}", fail)
+        }
+        for fp in fs {
+            const ft = self.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
+            f = self.em_pat_code(src, fp.1, "{val}.u.v{v}.f{fp.0}".as_str(), ft, fail) || f
+        }
+        f
+    }
+
+    /// `a | b`: each alternative in a block that jumps to the next one on
+    /// failure and past the rest on success.
+    fn em_or_pat(mut self, src: Sources, alts: [Pat], val: str, ty: Ty, fail: str) -> bool {
+        const ok = self.em_label()
+        var f = false
+        var jumped = false
+        for (k, alt) in alts.enumerate() {
+            const last = k + 1 == alts.len()
+            const next = if last { fail.to_string() } else { self.em_label() }
+            self.em_line("{{")
+            self.em.indent += 1
+            const alt_fails = self.em_pat_code(src, alt, val, ty, next.as_str())
+            if !last {
+                self.em_line("goto {ok};".as_str())
+                jumped = true
+            }
+            self.em.indent -= 1
+            self.em_line("}}")
+            if last {
+                f = alt_fails
+            } else if alt_fails {
+                self.em_line("{next}: ;".as_str())
+            } else {
+                // This alternative always matches; the rest are unreachable.
+                break
+            }
+        }
+        if jumped {
+            self.em_line("{ok}: ;".as_str())
+        }
+        f
+    }
+
+    /// The owned, needs-drop bindings of a pattern and their paths.
+    pub fn em_owned_binds(self, pat: Pat) -> List[(u32, List[u32])] {
+        var out = List[(u32, List[u32])].new()
+        for b in self.pat_binds(pat) {
+            if self.em_owned(b.0) {
+                out.push((b.0, b.1.clone()))
+            }
+        }
+        out
+    }
+
+    /// After a pattern matched an owned value: the bindings own their parts.
+    pub fn em_bound(mut self, binds: [(u32, List[u32])]) {
+        for b in binds {
+            self.em_line("{self.em_flag(b.0)} = true;".as_str())
+            self.em_scope_add(b.0)
+        }
+    }
+
+    /// After a pattern matched a place and moved parts out of it.
+    pub fn em_moved_parts(mut self, place: Place, binds: [(u32, List[u32])]) {
+        for b in binds {
+            var part = copy_place(place)
+            for i in b.1 {
+                part.path.push(Proj.Field(i))
+            }
+            self.em_moved(part)
+        }
+    }
+
+    /// The matched value: a place is matched in place; another value is
+    /// held in a variable if it needs dropping. None if it diverges.
+    pub fn em_scrutinee(mut self, src: Sources, x: Id[Expr]) -> Scrut? {
+        if self.place_of(x) is Some(p) {
+            const (lv, t) = self.em_lvalue(src, copy_place(p))?
+            return Some(Scrut { val: lv, ty: t, place: Some(p) })
+        }
+        const xt = self.ty_of(x)
+        match self.em_expr(src, x) {
+            .C(c) => {
+                if self.needs_drop(xt) {
+                    const t = self.em_temp()
+                    self.em_line("{self.c_type(src, xt).unwrap()} {t} = {c};".as_str())
+                    return Some(Scrut { val: t, ty: xt, place: None })
+                }
+                Some(Scrut { val: c, ty: xt, place: None })
+            },
+            .Unit => Some(Scrut { val: String.new(), ty: xt, place: None }),
+            .Never => None,
+        }
+    }
+
+    /// `val is pat` as a bool temporary.
+    pub fn em_is_code(mut self, src: Sources, s: Scrut, pat: Pat, binds: [(u32, List[u32])], moves: bool) -> String {
+        const t = self.em_temp()
+        const fail = self.em_label()
+        self.em_line("bool {t} = false;".as_str())
+        self.em_line("{{")
+        self.em.indent += 1
+        const outer = std.mem.replace(mut self.em.alias_binds, s.place is Some(_) && !moves)
+        const may_fail = self.em_pat_code(src, pat, s.val.as_str(), s.ty, fail.as_str())
+        self.em.alias_binds = outer
+        self.em_line("{t} = true;".as_str())
+        self.em_bound(binds)
+        if moves && s.place is Some(p) {
+            self.em_moved_parts(copy_place(p), binds)
+        }
+        self.em.indent -= 1
+        self.em_line("}}")
+        if may_fail {
+            self.em_line("{fail}: ;".as_str())
+        }
+        t
+    }
+
+    /// `x is pat` as a value.
+    pub fn em_is(mut self, src: Sources, x: Id[Expr], pat: Pat, moves: bool) -> Val {
+        const s = match self.em_scrutinee(src, x) {
+            Some(s) => s,
+            None => return Val.Never,
+        }
+        const owned = s.place is None || moves
+        const binds = if owned { self.em_owned_binds(pat) } else { List.new() }
+        if s.place is None && self.needs_drop(s.ty) {
+            var paths = List[List[u32]].new()
+            for b in binds {
+                paths.push(b.1.clone())
+            }
+            var arms = List[List[List[u32]]].new()
+            arms.push(paths)
+            const t0 = self.em_temp()
+            self.em_line("int {t0} = -1;".as_str())
+            self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Dynamic(t0.clone(), arms) })
+            const t = self.em_is_code(src, s, pat, binds[..], moves)
+            self.em_line("if ({t}) {t0} = 0;".as_str())
+            return Val.C(t)
+        }
+        Val.C(self.em_is_code(src, s, pat, binds[..], moves))
+    }
+
+    /// A destructuring binding (`const (a, b) = t`): the pattern always
+    /// matches, so a failed test is an internal error. The bound parts
+    /// move out of the scrutinee; the rest of a temporary is dropped.
+    pub fn em_destructure(mut self, src: Sources, e: Id[Expr]) -> Val {
+        var k = ExprKind.Unit
+        self.swap_kind(e, mut k)
+        const v = match k {
+            .Is(x, pat, moves) => self.em_destructure_is(src, e, x, pat, moves),
+            _ => panic("a destructuring binding of another kind"),
+        }
+        self.swap_kind(e, mut k)
+        v
+    }
+
+    fn em_destructure_is(mut self, src: Sources, e: Id[Expr], x: Id[Expr], pat: Pat, moves: bool) -> Val {
+        const s = match self.em_scrutinee(src, x) {
+            Some(s) => s,
+            None => return Val.Never,
+        }
+        const owned = s.place is None || moves
+        const binds = if owned { self.em_owned_binds(pat) } else { List.new() }
+        const fail = self.em_label()
+        self.em_line("{{")
+        self.em.indent += 1
+        const may_fail = self.em_pat_code(src, pat, s.val.as_str(), s.ty, fail.as_str())
+        self.em.indent -= 1
+        self.em_line("}}")
+        if may_fail {
+            const ok = self.em_label()
+            self.em_line("goto {ok};".as_str())
+            self.em_line("{fail}: {self.em_internal_panic(src, e)}".as_str())
+            self.em_line("{ok}: ;".as_str())
+        }
+        self.em_bound(binds[..])
+        match s.place {
+            Some(p) => self.em_moved_parts(copy_place(p), binds[..]),
+            None => {
+                var paths = List[List[u32]].new()
+                for b in binds {
+                    paths.push(b.1.clone())
+                }
+                self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Static(paths) })
+            },
+        }
+        Val.Unit
+    }
+}

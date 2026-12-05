@@ -1,0 +1,12 @@
+// spec: types.enum, pat.forms
+// since: v0.09
+// stdout: 4\n5\n
+// Matching an enum with a single variant tests no tag.
+enum One { A(i32) }
+
+fn main() {
+    const o = One.A(4)
+    match o { .A(n) => println("{n}") }
+    const p = One.A(5)
+    if p is .A(m) { println("{m}") }
+}

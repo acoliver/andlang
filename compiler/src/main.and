@@ -94,6 +94,21 @@ import self.ir_types
 import self.emit_names
 import self.emit_types
 import self.emit_walk
+import self.emit_fn
+import self.emit_def
+import self.emit_frames
+import self.emit_block
+import self.emit_expr
+import self.emit_control
+import self.emit_call
+import self.emit_misc
+import self.emit_intrinsic
+import self.emit_text
+import self.emit_pat
+import self.emit_match
+import self.emit_for
+import self.emit_closure
+import self.emit_unit
 import self.check_main.{types_command, decls_command, ir_command, flow_command, emit_c_command}
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang types|decls|ir|flow|emit-c FILE"

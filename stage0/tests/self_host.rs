@@ -264,6 +264,7 @@ fn ir_functions(dump: &str) -> Vec<String> {
 const IR: (&str, stage0::driver::CompileMode) =
     ("ir", stage0::driver::CompileMode::Ir(stage0::ir::Depth::Bodies));
 const FLOW: (&str, stage0::driver::CompileMode) = ("flow", stage0::driver::CompileMode::Flow);
+const EMIT_C: (&str, stage0::driver::CompileMode) = ("emit-c", stage0::driver::CompileMode::EmitC);
 
 /// Runs `f` on every program, on all cores, keeping its results.
 fn par_map<R: Send>(programs: &[PathBuf], f: impl Fn(&Path) -> Option<R> + Sync) -> Vec<R> {
@@ -282,6 +283,13 @@ fn par_map<R: Send>(programs: &[PathBuf], f: impl Fn(&Path) -> Option<R> + Sync)
         }
     });
     results.into_inner().unwrap()
+}
+
+/// The C functions a translation unit defines for the program (after the
+/// runtime): its functions, drop functions, closures, thunks and `main`.
+fn c_definitions(c: &str) -> usize {
+    let program = c.find("static const char AND_FILE[]").map_or("", |i| &c[i..]);
+    program.lines().filter(|l| l.ends_with(") {") && !l.starts_with(' ') && !l.starts_with("struct ")).count()
 }
 
 /// Compares `compiler/ PHASE FILE` with stage0's whole dump of that phase
@@ -312,7 +320,7 @@ fn compare_program(
         let (w, g) = (want.lines().nth(line).unwrap_or("<end>"), got.lines().nth(line).unwrap_or("<end>"));
         return Some(Err(format!("{}: line {}\n  stage0:   {w}\n  compiler: {g}", rel.display(), line + 1)));
     }
-    Some(Ok(ir_functions(&want).len()))
+    Some(Ok(if phase == "emit-c" { c_definitions(&want) } else { ir_functions(&want).len() }))
 }
 
 /// The checker ([`docs/roadmap/v0.1-mvp.md`], Bodies): for every program
@@ -320,7 +328,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1227);
+    whole_dumps_match(IR, 1239);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -329,7 +337,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1209);
+    whole_dumps_match(FLOW, 1221);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -429,70 +437,43 @@ fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize)
     assert!(same >= at_least, "only {same} programs' diagnostics identical (at least {at_least} expected)");
 }
 
-/// The declarations stage0's C starts with after the runtime (`emit` in
-/// `emit_c/program.rs`): the file name and the caller's location, the
-/// string constants and a blank line, the type definitions (and a blank
-/// line if there are any), then the statics and a blank line.
-fn c_head(c: &str) -> &str {
-    let start = c.find("static const char AND_FILE[] = ").expect("the C head");
-    let rest = &c[start..];
-    let lines: Vec<&str> = rest.split_inclusive('\n').collect();
-    let mut n = 2;
-    while lines[n].starts_with("static const and_str and_str_") {
-        n += 1;
-    }
-    n += 1;
-    let types = n;
-    let type_line =
-        |l: &str| l.starts_with("typedef ") || l.starts_with("struct ") || l.starts_with([' ', '}']);
-    while type_line(lines[n]) {
-        n += 1;
-    }
-    if n > types {
-        n += 1;
-    }
-    while lines[n].starts_with("static const ") {
-        n += 1;
-    }
-    n += 1;
-    &rest[..lines[..n].iter().map(|l| l.len()).sum::<usize>()]
-}
-
-/// Compares `compiler/ emit-c FILE`, which prints the C head and stops
-/// (status 3) before the function bodies, with stage0's head.
-fn compare_c_head(path: &Path) -> Option<Result<(), String>> {
-    let want = stage0_dump(path, stage0::driver::CompileMode::EmitC)?;
-    let want = c_head(&want);
-    let rel = path.strip_prefix(repo_root()).unwrap();
-    let out = Command::new(compiler()).arg("emit-c").arg(rel).current_dir(repo_root()).output().unwrap();
-    let got = String::from_utf8_lossy(&out.stdout);
-    if out.status.code() != Some(3) || got != want {
-        let line = want.lines().zip(got.lines()).position(|(w, g)| w != g).unwrap_or(0);
-        let (w, g) = (want.lines().nth(line).unwrap_or("<end>"), got.lines().nth(line).unwrap_or("<end>"));
-        let status = out.status.code();
-        return Some(Err(format!(
-            "{}: status {status:?}, line {}\n  stage0:   {w}\n  compiler: {g}",
-            rel.display(),
-            line + 1
-        )));
-    }
-    Some(Ok(()))
-}
-
-/// C emission, so far ([`docs/roadmap/v0.1-mvp.md`], C): for every
-/// program stage0 compiles to C, and for the self-hosted compiler, the
-/// self-hosted `emit-c` prints stage0's string constants, type
-/// definitions and statics: the names, numbering and layout of every C
-/// type the functions will use.
+/// C emission ([`docs/roadmap/v0.1-mvp.md`], C): for every program stage0
+/// compiles to C, and for the self-hosted compiler, the self-hosted
+/// `emit-c` prints exactly stage0's translation unit.
 #[test]
-fn c_heads_match_stage0() {
-    let _ = compiler();
-    let mut programs = programs();
-    programs.push(repo_root().join("compiler"));
-    let results = par_map(&programs, compare_c_head);
-    let same = results.iter().filter(|r| r.is_ok()).count();
-    let differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
-    eprintln!("emit-c heads: {same} identical, {} different", differ.len());
-    assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(same, 526, "programs compared");
+fn c_matches_stage0() {
+    whole_dumps_match(EMIT_C, 538);
+}
+
+/// The fixed point ([`docs/roadmap/v0.1-mvp.md`], criterion 1): the
+/// self-hosted compiler (stage1, built by stage0) compiles itself to C
+/// identical to stage0's; that C, compiled (stage2), compiles the compiler
+/// to the same C again, so every later stage is the same program.
+#[test]
+fn self_hosted_c_is_a_fixed_point() {
+    let root = repo_root();
+    let emit = |exe: &Path| {
+        let out = Command::new(exe).args(["emit-c", "compiler"]).current_dir(&root).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let c1 = emit(compiler());
+    let want = stage0_dump(&root.join("compiler"), stage0::driver::CompileMode::EmitC).unwrap();
+    assert!(c1 == want, "the self-hosted compiler's C for itself differs from stage0's");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (c_path, stage2) = (dir.join("andlang-stage1.c"), dir.join("andlang-stage2"));
+    std::fs::write(&c_path, &c1).unwrap();
+    // No optimization: the C text, not the code, is what must be fixed.
+    let cc = stage0::driver::cc_command();
+    let status = Command::new(&cc[0])
+        .args(&cc[1..])
+        .args(["-std=c11", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w", "-O0"])
+        .arg("-o")
+        .arg(&stage2)
+        .arg(&c_path)
+        .arg("-lm")
+        .status()
+        .unwrap();
+    assert!(status.success(), "compiling the self-hosted compiler's C failed");
+    assert!(emit(&stage2) == c1, "stage2's C differs from stage1's");
 }

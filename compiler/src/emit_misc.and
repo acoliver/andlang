@@ -1,0 +1,249 @@
+// Built-in calls, enum values, function values and contract failures in C
+// (stage0/src/emit_c/expr.rs `builtin_expr`, `enum_expr`, `closure_expr`,
+// `expr`'s `ContractFail`; pat.rs `opt`).
+
+import self.types.{Ty, FloatTy}
+import self.ir.{Expr, ExprKind, CallArg, ContractSide, copy_place}
+import self.globals.{Globals, Sources}
+import self.emit_names.{c_prefix, c_string}
+import self.emit_fn.{Val}
+import self.emit_def.{em_file_c}
+
+impl Globals {
+    /// String and float methods, `process.exit` and `size_of`.
+    pub fn em_builtin(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        const span = self.body.exprs.get(e).span
+        match k {
+            .SizeOf(t, align) => Val.C(match self.c_type(src, t) {
+                Some(ct) => if align { "((size_t)_Alignof({ct}))" } else { "((size_t)sizeof({ct}))" },
+                None => if align { "((size_t)1)".to_string() } else { "((size_t)0)".to_string() },
+            }),
+            .StrCall(f, xs) => {
+                const vs = match self.em_values(src, xs[..]) {
+                    Some(v) => v,
+                    None => return Val.Never,
+                }
+                const c = match f {
+                    "Len" => "{vs[0]}.len",
+                    "IsEmpty" => "({vs[0]}.len == 0)",
+                    _ => "and_str_byte_at({vs[0]}, {vs[1]}, {self.em_loc(src, span)})",
+                }
+                self.em_bind(src, ty, c.as_str())
+            },
+            .FloatCall(f, xs) => {
+                const vs = match self.em_values(src, xs[..]) {
+                    Some(v) => v,
+                    None => return Val.Never,
+                }
+                const f32 = self.ty_of(xs[0]) == Ty.Float(FloatTy.F32)
+                const (sfx, tn) = if f32 { ("f", "f32") } else { ("", "f64") }
+                const c = match f {
+                    "Sqrt" => "sqrt{sfx}({vs[0]})",
+                    "Abs" => "fabs{sfx}({vs[0]})",
+                    "Floor" => "floor{sfx}({vs[0]})",
+                    "Ceil" => "ceil{sfx}({vs[0]})",
+                    "Round" => "round{sfx}({vs[0]})",
+                    "Trunc" => "trunc{sfx}({vs[0]})",
+                    "Min" => "and_min_{tn}({vs[0]}, {vs[1]})",
+                    "Max" => "and_max_{tn}({vs[0]}, {vs[1]})",
+                    "IsNan" => "(bool)isnan({vs[0]})",
+                    _ => "(bool)isfinite({vs[0]})",
+                }
+                self.em_bind(src, ty, c.as_str())
+            },
+            .Exit(code) => {
+                match self.em_expr(src, code) {
+                    .C(c) => self.em_line("and_exit({c});".as_str()),
+                    .Unit => self.em_line("and_exit();"),
+                    .Never => {},
+                }
+                Val.Never
+            },
+            _ => panic("em_builtin"),
+        }
+    }
+
+    /// The values of expressions, in order; None if one diverges.
+    fn em_values(mut self, src: Sources, xs: [Id[Expr]]) -> List[String]? {
+        var vs = List[String].new()
+        for x in xs {
+            match self.em_expr(src, x) {
+                .C(c) => vs.push(c),
+                .Unit => vs.push(String.new()),
+                .Never => return None,
+            }
+        }
+        Some(vs)
+    }
+
+    /// Variant values and tags.
+    pub fn em_enum(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        match k {
+            .Variant(eid, v, fields) => {
+                var vals = List[(u32, String)].new()
+                for f in fields {
+                    match self.em_expr(src, f.1) {
+                        .C(c) => vals.push((f.0, c)),
+                        .Never => return Val.Never,
+                        .Unit => {},
+                    }
+                }
+                sort_vals(mut vals)
+                const tag = self.tag_literal(eid, v)
+                const ct = self.c_type(src, ty).unwrap()
+                if vals.is_empty() {
+                    return self.em_bind(src, ty, "({ct}){{ .tag = {tag} }}".as_str())
+                }
+                var fs = List[String].new()
+                for x in vals {
+                    fs.push(".f{x.0} = {x.1}")
+                }
+                const sep = ", "
+                self.em_bind(src, ty, "({ct}){{ .tag = {tag}, .u.v{v} = {{ {fs.join(sep)} }} }}".as_str())
+            },
+            .Tag(x, _) => {
+                const v = match self.em_expr(src, x) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                self.em_bind(src, ty, "{v}.tag".as_str())
+            },
+            .FromTag(eid, x) => {
+                const v = match self.em_expr(src, x) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                var conds = List[String].new()
+                for k in 0..self.enums[eid as usize].variants.len() {
+                    conds.push("{v} == {self.tag_literal(eid, k as! u32)}")
+                }
+                const et = self.c_type(src, Ty.Enum(eid)).unwrap()
+                const sep = " || "
+                const cond = if conds.is_empty() { "false".to_string() } else { conds.join(sep) }
+                const some = self.em_opt(src, ty, Some("({et}){{ .tag = {v} }}"))
+                const none = self.em_opt(src, ty, None)
+                self.em_bind(src, ty, "({cond}) ? {some} : {none}".as_str())
+            },
+            _ => panic("em_enum"),
+        }
+    }
+
+    /// `Some(v)` or `None` of an `Option` type.
+    pub fn em_opt(self, src: Sources, t: Ty, v: String?) -> String {
+        const e = match t {
+            .Enum(e) => e,
+            _ => panic("an option of a non-enum type"),
+        }
+        const ct = self.c_type(src, t).unwrap()
+        match v {
+            None => "({ct}){{ .tag = {self.tag_literal(e, 0)} }}",
+            Some(x) => "({ct}){{ .tag = {self.tag_literal(e, 1)}, .u.v1 = {{ .f0 = {x} }} }}",
+        }
+    }
+
+    /// Function values, calls through them, borrows and pointer casts.
+    pub fn em_fn_value(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        match k {
+            .PtrCast(x) => {
+                const v = match self.em_expr(src, x) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                const ct = self.c_type(src, ty).unwrap()
+                self.em_bind(src, ty, "(({ct}){v})".as_str())
+            },
+            .AddrOf(pl, _) => {
+                if self.c_type(src, self.place_ty(copy_place(pl))) is None {
+                    return self.em_bind(src, ty, "(char *)\"\"")
+                }
+                match self.em_pointer(src, copy_place(pl)) {
+                    Some(ptr) => self.em_bind(src, ty, ptr.as_str()),
+                    None => Val.Never,
+                }
+            },
+            .FnRef(f) => {
+                if ty is .Fn(t) && self.tables.fn_types[t as usize].c_abi {
+                    // A function defined with the C ABI is its own pointer.
+                    return self.em_bind(src, ty, self.mangle(src, f as usize).as_str())
+                }
+                if !self.em.thunks.contains(f) {
+                    self.em.thunks.push(f)
+                }
+                const ct = self.c_type(src, ty).unwrap()
+                self.em_bind(src, ty, "({ct}){{ .code = {c_prefix(src)}_thunk{f}, .env = NULL }}".as_str())
+            },
+            .CallValue(c, args) => self.em_call_value(src, ty, c, args[..]),
+            _ => panic("em_fn_value"),
+        }
+    }
+
+    fn em_call_value(mut self, src: Sources, ty: Ty, c: Id[Expr], args: [CallArg]) -> Val {
+        const cv = match self.em_expr(src, c) {
+            .C(x) => x,
+            .Unit => String.new(),
+            .Never => return Val.Never,
+        }
+        const f = match self.ty_of(c) {
+            .Fn(f) => f as usize,
+            _ => panic("a call of a non-function value"),
+        }
+        const c_abi = self.tables.fn_types[f].c_abi
+        // A C function pointer takes no environment.
+        var cargs = List[String].new()
+        if !c_abi {
+            cargs.push("{cv}.env")
+        }
+        const ret = self.tables.fn_types[f].ret
+        const ret_ref = self.holds_ref(ret)
+        for (k, a) in args.enumerate() {
+            const (mode, pty) = (self.tables.fn_types[f].params[k].mode, self.tables.fn_types[f].params[k].ty)
+            if self.em_call_arg(src, a, mode, pty, ret_ref, mut cargs) is .Never {
+                return Val.Never
+            }
+        }
+        const sep = ", "
+        const call = if c_abi { "{cv}({cargs.join(sep)})" } else { "{cv}.code({cargs.join(sep)})" }
+        const v = self.em_bind(src, ty, call.as_str())
+        if ret == Ty.Never {
+            self.em_line("for (;;) {{}}")
+            return Val.Never
+        }
+        v
+    }
+
+    /// A failed contract clause. A precondition names the caller's call
+    /// site; the others the clause, since the function or type broke it.
+    pub fn em_contract_fail(mut self, src: Sources, e: Id[Expr], side: ContractSide, text: str, function: str) -> Val {
+        const (what, how) = match side {
+            .Precondition => ("precondition", "called at"),
+            .Postcondition => ("postcondition", "at"),
+            .InvariantOnEntry => ("invariant", "on entry, at"),
+            .InvariantOnExit => ("invariant", "on exit, at"),
+        }
+        var at = "and_caller".to_string()
+        if !(side is .Precondition) {
+            const (line, col) = self.em_line_col(src, self.body.file, self.body.exprs.get(e).span.start)
+            at = "(and_location){{ {em_file_c(src, self.body.file)}, {line}, {col} }}"
+        }
+        const args = "{c_string(what)}, {c_string(how)}, {c_string(text)}, {c_string(function)}"
+        self.em_line("and_contract_failed({args}, {at});".as_str())
+        Val.Never
+    }
+}
+
+/// Sorts values by their field index (each index appears once).
+pub fn sort_vals(mut vals: List[(u32, String)]) {
+    for i in 1..vals.len() {
+        var j = i
+        while j > 0 && vals[j - 1].0 > vals[j].0 {
+            vals.swap(j - 1, j)
+            j -= 1
+        }
+    }
+}

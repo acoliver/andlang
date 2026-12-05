@@ -9,6 +9,7 @@
 import self.consteval.{ConstState}
 import self.body.{Body, new_body}
 import self.flow.{FlowCtx, new_flow_ctx}
+import self.emit_fn.{Emit, new_emit}
 import self.derive.{Derived}
 import self.ast.{
     Ast, Ident, Item as AstItem, ItemKind, StructDecl, EnumDecl, TraitDecl, AliasDecl, FnDecl, ImplDecl, GenericParam,
@@ -55,6 +56,8 @@ pub struct Sources {
     /// How panic locations in the entry file name it: a standalone file
     /// by its name, a package's by its path from the package root.
     pub file_name: String
+    /// The name of each user package, by package number.
+    pub pkg_names: List[String]
 }
 
 /// The source number stage0 gives file `f`.
@@ -346,6 +349,8 @@ pub struct Globals {
     pub body: Body
     /// Move checking's state for the body it analyzes.
     pub flow: FlowCtx
+    /// The C emitter's state.
+    pub em: Emit
 }
 
 pub fn new_globals(src: Sources) -> Globals {
@@ -388,6 +393,7 @@ pub fn new_globals(src: Sources) -> Globals {
         muted: 0,
         body: new_body(0, Ty.Unit, None),
         flow: new_flow_ctx(),
+        em: new_emit(),
     }
 }
 

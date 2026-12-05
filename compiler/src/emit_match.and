@@ -1,0 +1,130 @@
+// `match` in C (stage0/src/emit_c/pat.rs `match_code`, `drop_selector`,
+// `guard_code`, `arm_body_code`): each arm in a block that jumps to the
+// next arm's label when its pattern or guard fails, and to the end after
+// its body.
+
+import self.types.{Ty}
+import self.ir.{Expr, Arm, copy_place}
+import self.globals.{Globals, Sources}
+import self.emit_fn.{Val, TempDrop, Except}
+import self.emit_pat.{Scrut}
+import self.token.{clone_opt}
+
+impl Globals {
+    pub fn em_match(mut self, src: Sources, e: Id[Expr], scrut: Id[Expr], arms: [Arm], moves: bool) -> Val {
+        const s = match self.em_scrutinee(src, scrut) {
+            Some(s) => s,
+            None => return Val.Never,
+        }
+        const owned = s.place is None || moves
+        var binds = List[List[(u32, List[u32])]].new()
+        for a in arms {
+            binds.push(if owned { self.em_owned_binds(a.pat) } else { List.new() })
+        }
+        var sel: String? = None
+        if s.place is None && self.needs_drop(s.ty) {
+            sel = Some(self.em_drop_selector(s, binds[..]))
+        }
+        const result = self.em_result_var(src, self.ty_of(e))
+        const end = self.em_label()
+        var reaches_end = false
+        for (k, arm) in arms.enumerate() {
+            const fail = self.em_label()
+            self.em_line("{{")
+            self.em.indent += 1
+            const depth = self.em_push_scope()
+            const outer = std.mem.replace(mut self.em.alias_binds, !owned)
+            var may_fail = self.em_pat_code(src, arm.pat, s.val.as_str(), s.ty, fail.as_str())
+            self.em.alias_binds = outer
+            const guard = self.em_guard(src, arm.guard, fail.as_str())
+            may_fail = may_fail || guard == Some(true)
+            if guard is Some(_) {
+                if sel is Some(x) {
+                    self.em_line("{x} = {k};".as_str())
+                }
+                self.em_bound(binds[k][..])
+                if moves && s.place is Some(p) {
+                    self.em_moved_parts(copy_place(p), binds[k][..])
+                }
+                reaches_end = self.em_arm_body(src, arm.body, clone_opt(result), depth, end.as_str()) || reaches_end
+            }
+            self.em.frames.truncate(depth)
+            self.em.indent -= 1
+            self.em_line("}}")
+            if !may_fail {
+                // Later arms are unreachable.
+                break
+            }
+            if k + 1 == arms.len() {
+                self.em_line("{fail}: {self.em_internal_panic(src, e)}".as_str())
+            } else {
+                self.em_line("{fail}: ;".as_str())
+            }
+        }
+        if !reaches_end {
+            return Val.Never
+        }
+        self.em_line("{end}: ;".as_str())
+        match clone_opt(result) {
+            Some(r) => Val.C(r),
+            None => Val.Unit,
+        }
+    }
+
+    /// For a temporary scrutinee that needs dropping: a variable recording
+    /// which arm matched, so that the drop skips what that arm moved out.
+    fn em_drop_selector(mut self, s: Scrut, binds: [List[(u32, List[u32])]]) -> String {
+        const x = self.em_temp()
+        self.em_line("int {x} = -1;".as_str())
+        var arms = List[List[List[u32]]].new()
+        for b in binds {
+            var paths = List[List[u32]].new()
+            for p in b {
+                paths.push(p.1.clone())
+            }
+            arms.push(paths)
+        }
+        self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Dynamic(x.clone(), arms) })
+        x
+    }
+
+    /// An arm's guard, jumping to `fail` when it is false: whether it can
+    /// fail, or None if evaluating it diverges.
+    fn em_guard(mut self, src: Sources, guard: Id[Expr]?, fail: str) -> bool? {
+        const g = match guard {
+            Some(g) => g,
+            None => return Some(false),
+        }
+        const td = self.em_push_temps()
+        match self.em_expr(src, g) {
+            .C(c) => {
+                self.em_close(src, td)
+                self.em_line("if (!{c}) goto {fail};".as_str())
+                Some(true)
+            },
+            _ => None,
+        }
+    }
+
+    /// An arm's body: stores its value in `result`, closes the arm's scope
+    /// from `depth` and jumps to `end`. Whether it reaches `end`.
+    fn em_arm_body(mut self, src: Sources, body: Id[Expr], take result: String?, depth: usize, end: str) -> bool {
+        const _ = self.em_push_temps()
+        match self.em_expr(src, body) {
+            .C(c) => {
+                if result is Some(r) {
+                    self.em_line("{r} = {c};".as_str())
+                }
+                self.em_close(src, depth)
+                self.em_line("goto {end};".as_str())
+                true
+            },
+            .Unit => {
+                self.em_close(src, depth)
+                self.em_line("goto {end};".as_str())
+                true
+            },
+            .Never => false,
+        }
+    }
+}

@@ -2,6 +2,7 @@
 // the names of types and statics, C types, and constants.
 
 import self.types.{Ty, IntTy, FloatTy}
+import self.ir.{FmtSpec}
 import self.globals.{Globals, Sources, struct_decl}
 import self.value.{Wide, Value, small}
 import self.decls_dump.{static_name}
@@ -77,6 +78,18 @@ pub fn c_int_type(t: IntTy) -> str {
         .U32 => "uint32_t",
         .U64 => "uint64_t",
         .Usize => "size_t",
+    }
+}
+
+/// The unsigned C type of the same width.
+pub fn c_uint_type(t: IntTy) -> str {
+    match t {
+        .I8 => "uint8_t",
+        .I16 => "uint16_t",
+        .I32 => "uint32_t",
+        .I64 => "uint64_t",
+        .Isize => "size_t",
+        _ => c_int_type(t),
     }
 }
 
@@ -159,6 +172,24 @@ fn exp_form(s: str) -> String {
     }
     const rest = digits.as_str()[lead + 1..end]
     "{sign}{first}.{rest}e{exp}"
+}
+
+/// A C literal for a pattern constant of an integer or `char` type.
+pub fn c_pat_literal(v: Wide, t: Ty) -> String {
+    match t {
+        .Char => "((uint32_t){v.mag}U)",
+        .Int(i) => c_int_literal(v, i),
+        _ => panic("a pattern constant of a type other than an integer or char"),
+    }
+}
+
+/// The C initializer of a format specification.
+pub fn c_fmt(s: FmtSpec) -> String {
+    const align = if s.align is Some(c) { "'{c}'" } else { "0".to_string() }
+    const width: i64 = if s.width is Some(w) { w as i64 } else { -1 }
+    const precision: i64 = if s.precision is Some(p) { p as i64 } else { -1 }
+    const kind = if s.kind == 'E' { 'e' } else { s.kind }
+    "(and_fmt){{ {s.fill as u32}U, {align}, {s.plus}, {s.alt}, {s.zero}, {width}, {precision}, '{kind}' }}"
 }
 
 impl Globals {

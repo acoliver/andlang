@@ -1,0 +1,12 @@
+// spec: own.init, stmt.bind
+// since: v0.09
+// stdout: many\n
+// A `var` declared without a value owns nothing until a branch assigns it:
+// its drop flag starts false.
+fn pick(n: i32) -> i32 { n * 2 }
+
+fn main() {
+    var s: String
+    if pick(3) > 5 { s = "many".to_string() } else { s = "few".to_string() }
+    println("{s}")
+}

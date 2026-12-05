@@ -1,0 +1,9 @@
+// spec: types.float, expr.op
+// since: v0.09
+// stdout: 1.5\n
+// `%` of `f32` values: C `fmodf`, not the `double` `fmod`.
+fn main() {
+    const a: f32 = 7.5
+    const b: f32 = 2.0
+    println("{a % b}")
+}

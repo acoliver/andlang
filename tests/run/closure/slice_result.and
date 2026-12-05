@@ -1,0 +1,19 @@
+// spec: expr.closure, abi.closure
+// since: v0.09
+// stdout: 3\n2\n
+// A closure returning a view takes its borrowed parameters by pointer,
+// like a function; a captured `()` has no storage and is not captured.
+struct Wrap { a: [i32; 4] }
+
+fn main() {
+    const w = Wrap { a: [1, 2, 3, 4] }
+    const tail = (x: Wrap) => x.a[1..]
+    const t = tail(w)
+    println("{t.len()}")
+    const u = ()
+    const f = (x: i32) => {
+        const v = u
+        x + 1
+    }
+    println("{f(1)}")
+}

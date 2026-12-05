@@ -1,0 +1,329 @@
+// Calls of compiler-provided operations in C (stage0/src/emit_c/control.rs
+// `intrinsic`, `arg`, `as_ptr`, `slice_query`, `slice_update`, `checked`,
+// `ptr_intrinsic`, `boxed_intrinsic`, `slice`): one family per function,
+// each claiming its own operations.
+
+import self.types.{Ty, FloatTy}
+import self.ir.{Expr, ExprKind, CallArg, copy_place}
+import self.globals.{Globals, Sources}
+import self.emit_fn.{Val}
+
+impl Globals {
+    /// The value of an argument of a built-in, or a pointer for `mut`.
+    pub fn em_arg(mut self, src: Sources, a: CallArg) -> String? {
+        match a {
+            .Borrow(v) | .Take(v) => match self.em_expr(src, v) {
+                .C(c) => Some(c),
+                .Unit => Some(String.new()),
+                .Never => None,
+            },
+            .Mut(p, _) => self.em_pointer(src, copy_place(p)),
+            .MutView(_, _, _) => panic("mutable views are only passed to user functions"),
+        }
+    }
+
+    /// The element type of an array, slice or list.
+    pub fn em_elem_ty(self, t: Ty) -> Ty {
+        match t {
+            .Array(a) => self.tables.arrays[a as usize].0,
+            .Slice(s) => self.tables.slices[s as usize],
+            .Struct(_) => match self.ir_field_ty(t, 0) {
+                .Ptr(r) => self.tables.refs[r as usize].0,
+                _ => panic("list data of another type"),
+            },
+            _ => panic("elements of another type"),
+        }
+    }
+
+    /// The type of an intrinsic's receiver (its first argument).
+    pub fn em_recv_ty(self, args: [CallArg]) -> Ty {
+        if args.is_empty() {
+            return Ty.Unit
+        }
+        match args[0] {
+            .Borrow(v) | .Take(v) | .MutView(v, _, _) => self.ty_of(v),
+            .Mut(p, _) => self.place_ty(copy_place(p)),
+        }
+    }
+
+    pub fn em_intrinsic(mut self, src: Sources, e: Id[Expr], f: str, args: [CallArg]) -> Val {
+        if f == "AsPtr" {
+            return self.em_as_ptr(src, e, args)
+        }
+        // Sequence receivers are viewed in place.
+        if f == "SliceLen" || f == "SliceIsEmpty" || f == "SliceContains" {
+            return self.em_slice_query(src, e, f, args)
+        }
+        if f == "SliceSwap" || f == "SliceReverse" || f == "SliceFill" {
+            return self.em_slice_update(src, e, f, args)
+        }
+        var vs = List[String].new()
+        for a in args {
+            match self.em_arg(src, a) {
+                Some(v) => vs.push(v),
+                None => return Val.Never,
+            }
+        }
+        if f == "IsAlphabetic" || f == "IsNumeric" || f == "IsAlphanumeric" || f == "ToUpper" || f == "ToLower" {
+            self.em.unicode = true
+        }
+        if self.em_ptr_intrinsic(src, e, f, args, vs[..]) is Some(v) {
+            return v
+        }
+        if self.em_int_intrinsic(src, e, f, args, vs[..]) is Some(v) {
+            return v
+        }
+        if self.em_text_intrinsic(src, e, f, vs[..]) is Some(v) {
+            return v
+        }
+        if self.em_char_intrinsic(src, e, f, vs[..]) is Some(v) {
+            return v
+        }
+        match self.em_boxed_intrinsic(src, e, f, vs[..]) {
+            Some(v) => v,
+            None => panic("an intrinsic with no emitter"),
+        }
+    }
+
+    /// `as_ptr`: the data pointer of the receiver itself, not of a copy.
+    fn em_as_ptr(mut self, src: Sources, e: Id[Expr], args: [CallArg]) -> Val {
+        const ty = self.ty_of(e)
+        const ct = self.c_type(src, ty).unwrap()
+        const ptr = match args[0] {
+            .Borrow(recv) if self.ty_of(recv) is .Str || self.ty_of(recv) is .String => match self.em_expr(src, recv) {
+                .C(c) => "{c}.ptr",
+                .Unit => ".ptr".to_string(),
+                .Never => return Val.Never,
+            },
+            .Borrow(recv) => match self.em_seq_view(src, recv) {
+                Some(x) => x.0.clone(),
+                None => return Val.Never,
+            },
+            .Mut(pl, _) => match self.em_lvalue(src, copy_place(pl)) {
+                Some((lv, t)) => self.em_seq_parts(src, lv.as_str(), t).0,
+                None => return Val.Never,
+            },
+            _ => panic("as_ptr of another argument"),
+        }
+        self.em_bind(src, ty, "(({ct}){ptr})".as_str())
+    }
+
+    /// `len`, `is_empty` and `contains` of a sequence, viewed in place.
+    fn em_slice_query(mut self, src: Sources, e: Id[Expr], f: str, args: [CallArg]) -> Val {
+        const ty = self.ty_of(e)
+        const recv = match args[0] {
+            .Borrow(r) => r,
+            _ => panic("a sequence query of another argument"),
+        }
+        const (ptr, len) = match self.em_seq_view(src, recv) {
+            Some(x) => x,
+            None => return Val.Never,
+        }
+        if f == "SliceLen" {
+            return self.em_bind(src, ty, len.as_str())
+        }
+        if f == "SliceIsEmpty" {
+            return self.em_bind(src, ty, "({len} == 0)".as_str())
+        }
+        const x = match args[1] {
+            .Borrow(x) => x,
+            _ => panic("contains of another argument"),
+        }
+        const v = match self.em_expr(src, x) {
+            .C(c) => c,
+            .Unit => String.new(),
+            .Never => return Val.Never,
+        }
+        const r = self.em_temp()
+        const i = self.em_temp()
+        const eq = if self.ty_of(x) is .Str { "and_str_eq({ptr}[{i}], {v})" } else { "{ptr}[{i}] == {v}" }
+        self.em_line("bool {r} = false;".as_str())
+        self.em_line("for (size_t {i} = 0; {i} < {len}; {i}++) if ({eq}) {{ {r} = true; break; }}".as_str())
+        Val.C(r)
+    }
+
+    /// `swap`, `reverse` and `fill` of a sequence, in place.
+    fn em_slice_update(mut self, src: Sources, e: Id[Expr], f: str, args: [CallArg]) -> Val {
+        const la = self.em_loc(src, self.body.exprs.get(e).span)
+        const p = match args[0] {
+            .Mut(p, _) => copy_place(p),
+            _ => panic("a sequence update of another argument"),
+        }
+        const (lv, t) = match self.em_lvalue(src, p) {
+            Some(x) => x,
+            None => return Val.Never,
+        }
+        const (ptr, len) = self.em_seq_parts(src, lv.as_str(), t)
+        const et = self.c_type(src, self.em_elem_ty(t)).unwrap()
+        var rest = List[String].new()
+        for k in 1..args.len() {
+            match self.em_arg(src, args[k]) {
+                Some(v) => rest.push(v),
+                None => return Val.Never,
+            }
+        }
+        const pt = self.em_temp()
+        const n = self.em_temp()
+        self.em_line("{et} *{pt} = {ptr};".as_str())
+        self.em_line("const size_t {n} = {len};".as_str())
+        if f == "SliceSwap" {
+            const a = self.em_temp()
+            const b = self.em_temp()
+            const x = self.em_temp()
+            self.em_line("const size_t {a} = and_index({rest[0]}, {n}, {la});".as_str())
+            self.em_line("const size_t {b} = and_index({rest[1]}, {n}, {la});".as_str())
+            self.em_line("const {et} {x} = {pt}[{a}]; {pt}[{a}] = {pt}[{b}]; {pt}[{b}] = {x};".as_str())
+        } else if f == "SliceReverse" {
+            const i = self.em_temp()
+            const x = self.em_temp()
+            self.em_line("for (size_t {i} = 0; {i} < {n} / 2; {i}++) {{ const {et} {x} = {pt}[{i}]; {pt}[{i}] = {pt}[{n} - 1 - {i}]; {pt}[{n} - 1 - {i}] = {x}; }}".as_str())
+        } else {
+            const i = self.em_temp()
+            self.em_line("for (size_t {i} = 0; {i} < {n}; {i}++) {pt}[{i}] = {rest[0]};".as_str())
+        }
+        Val.Unit
+    }
+
+    /// `checked_*` arithmetic: the C helper writes the result and reports
+    /// overflow; the value is an option.
+    pub fn em_checked(mut self, src: Sources, ty: Ty, recv_ty: Ty, name: str, args: str) -> Val {
+        const r = self.em_temp()
+        self.em_line("{self.c_type(src, recv_ty).unwrap()} {r};".as_str())
+        const ok = self.em_temp()
+        const sfx = match recv_ty {
+            .Int(t) => t.name(),
+            _ => panic("checked arithmetic of another type"),
+        }
+        self.em_line("const bool {ok} = and_{name}_{sfx}({args}, &{r});".as_str())
+        const some = self.em_opt(src, ty, Some(r))
+        const none = self.em_opt(src, ty, None)
+        self.em_bind(src, ty, "{ok} ? {some} : {none}".as_str())
+    }
+
+    /// The C type a raw pointer type points to.
+    pub fn em_pointee(self, src: Sources, t: Ty) -> String? {
+        match t {
+            .Ptr(r) => self.c_type(src, self.tables.refs[r as usize].0),
+            _ => None,
+        }
+    }
+
+    /// Raw pointers and `std.mem`. None if `f` is not one of them.
+    fn em_ptr_intrinsic(mut self, src: Sources, e: Id[Expr], f: str, args: [CallArg], vs: [String]) -> Val? {
+        const ty = self.ty_of(e)
+        const recv_ty = self.em_recv_ty(args)
+        const la = self.em_loc(src, self.body.exprs.get(e).span)
+        const c = match f {
+            "PtrNull" => "(({self.c_type(src, ty).unwrap()})NULL)",
+            "PtrIsNull" => "({vs[0]} == NULL)",
+            "PtrAdd" | "PtrOffset" => "({vs[0]} + {vs[1]})",
+            "PtrAddrOf" => vs[0].clone(),
+            "PtrRead" => {
+                if self.c_type(src, ty) is None {
+                    return Some(Val.Unit)
+                }
+                "*{vs[0]}"
+            },
+            "PtrWrite" => {
+                if self.em_pointee(src, recv_ty) is Some(_) {
+                    self.em_line("*{vs[0]} = {vs[1]};".as_str())
+                }
+                return Some(Val.Unit)
+            },
+            "PtrCopy" | "PtrCopyNonoverlapping" => {
+                if self.em_pointee(src, recv_ty) is Some(ct) {
+                    const func = if f == "PtrCopy" { "memmove" } else { "memcpy" }
+                    self.em_line("{func}({vs[1]}, {vs[0]}, {vs[2]} * sizeof({ct}));".as_str())
+                }
+                return Some(Val.Unit)
+            },
+            "MemSwap" | "MemReplace" | "MemAlloc" | "MemRealloc" | "MemFree" | "MemForget" => {
+                return Some(self.em_mem_intrinsic(src, ty, recv_ty, la.as_str(), f, vs))
+            },
+            _ => return None,
+        }
+        Some(self.em_bind(src, ty, c.as_str()))
+    }
+
+    /// `std.mem` operations on values and allocations.
+    fn em_mem_intrinsic(mut self, src: Sources, ty: Ty, recv_ty: Ty, la: str, f: str, vs: [String]) -> Val {
+        const c = match f {
+            "MemSwap" => {
+                if self.c_type(src, recv_ty) is Some(ct) {
+                    const t = self.em_temp()
+                    self.em_line("{{ {ct} {t} = *{vs[0]}; *{vs[0]} = *{vs[1]}; *{vs[1]} = {t}; }}".as_str())
+                }
+                return Val.Unit
+            },
+            "MemReplace" => {
+                const ct = match self.c_type(src, recv_ty) {
+                    Some(c) => c,
+                    None => return Val.Unit,
+                }
+                const t = self.em_temp()
+                self.em_line("{ct} {t} = *{vs[0]};".as_str())
+                self.em_line("*{vs[0]} = {vs[1]};".as_str())
+                return Val.C(t)
+            },
+            "MemAlloc" | "MemRealloc" => {
+                const ct = self.c_type(src, ty).unwrap()
+                const size = match self.em_pointee(src, ty) {
+                    Some(t) => "sizeof({t})",
+                    None => "0".to_string(),
+                }
+                if f == "MemAlloc" {
+                    "({ct})and_mem_realloc(NULL, {vs[0]}, {size}, {la})"
+                } else {
+                    "({ct})and_mem_realloc({vs[0]}, {vs[1]}, {size}, {la})"
+                }
+            },
+            "MemFree" => {
+                self.em_line("and_free({vs[0]});".as_str())
+                return Val.Unit
+            },
+            "MemForget" => {
+                if !vs[0].is_empty() {
+                    self.em_line("(void){vs[0]};".as_str())
+                }
+                return Val.Unit
+            },
+            _ => panic("em_mem_intrinsic"),
+        }
+        self.em_bind(src, ty, c.as_str())
+    }
+
+    /// `Box.new` and `Box.into_inner`. None if `f` is not one of them.
+    fn em_boxed_intrinsic(mut self, src: Sources, e: Id[Expr], f: str, vs: [String]) -> Val? {
+        const ty = self.ty_of(e)
+        if f == "BoxNew" {
+            const inner = match ty {
+                .Boxed(b) => self.tables.boxes[b as usize],
+                _ => panic("Box.new of another type"),
+            }
+            const bt = self.c_type(src, ty).unwrap()
+            const t = self.em_temp()
+            match self.c_type(src, inner) {
+                Some(ict) => {
+                    self.em_line("{bt} {t} = ({bt})and_alloc(sizeof({ict}));".as_str())
+                    self.em_line("*{t} = {vs[0]};".as_str())
+                },
+                None => self.em_line("{bt} {t} = ({bt})and_alloc(1);".as_str()),
+            }
+            return Some(Val.C(t))
+        }
+        if f == "BoxIntoInner" {
+            const ct = match self.c_type(src, ty) {
+                Some(c) => c,
+                None => {
+                    self.em_line("and_free({vs[0]});".as_str())
+                    return Some(Val.Unit)
+                },
+            }
+            const t = self.em_temp()
+            self.em_line("{ct} {t} = *{vs[0]};".as_str())
+            self.em_line("and_free({vs[0]});".as_str())
+            return Some(Val.C(t))
+        }
+        None
+    }
+}

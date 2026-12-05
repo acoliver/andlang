@@ -1,0 +1,160 @@
+// `for` over the elements of an array or slice, or the pieces of a string
+// (stage0/src/emit_c/control.rs `for_each`, `seq_head`, `split_head`,
+// `piece_head`): a C `for (;;)` whose head steps the source and binds the
+// variable.
+
+import self.ir.{Block, IterSrc, copy_place}
+import self.globals.{Globals, Sources}
+import self.emit_fn.{Val}
+
+/// The source of a `for` loop: the element pointer, count and C type of a
+/// sequence, or a string (and a separator to split it at).
+struct ForSource {
+    seq: (String, String, String)?
+    text: String
+    sep: String?
+}
+
+impl Globals {
+    pub fn em_for_each(mut self, src: Sources, id: u32, index: u32?, var_: u32, it: IterSrc, body: Id[Block]) -> Val {
+        const s = match self.em_iter_source(src, it, var_) {
+            Some(s) => s,
+            None => return Val.Never,
+        }
+        const l = self.em_enter_loop(id)
+        const pos = self.em_temp()
+        const count = self.em_temp()
+        self.em_line("{{")
+        self.em.indent += 1
+        var head = match s.seq {
+            Some(q) => self.em_seq_head(src, q.0.as_str(), q.1.as_str(), q.2.as_str(), pos.as_str(), var_, l),
+            None => match s.sep {
+                Some(x) => self.em_split_head(s.text.as_str(), x.as_str(), pos.as_str(), var_, l),
+                None => self.em_piece_head(it, s.text.as_str(), pos.as_str(), var_, index, l),
+            },
+        }
+        const enumerate = index is Some(_) && !(it is .CharIndices(_))
+        if enumerate {
+            self.em_line("size_t {count} = 0;".as_str())
+            head.push("const size_t {self.em_local_name(index.unwrap())} = {count};")
+        }
+        self.em_line("for (;;) {{")
+        self.em.indent += 1
+        for h in head {
+            self.em_line(h.as_str())
+        }
+        self.em.indent -= 1
+        const _ = self.em_branch(src, body, None)
+        self.em.indent += 1
+        self.em_line("cont{l}: ;".as_str())
+        if s.seq is Some(_) {
+            self.em_line("{pos}++;".as_str())
+        }
+        if enumerate {
+            self.em_line("{count}++;".as_str())
+        }
+        self.em.indent -= 1
+        self.em_line("}}")
+        self.em.indent -= 1
+        self.em_line("}}")
+        self.em_line("brk{l}: ;".as_str())
+        const _ = self.em.frames.pop()
+        Val.Unit
+    }
+
+    /// The source, evaluated once before the loop; None if it diverges.
+    fn em_iter_source(mut self, src: Sources, it: IterSrc, var_: u32) -> ForSource? {
+        var seq: (String, String, String)? = None
+        var text = String.new()
+        var sep: String? = None
+        match it {
+            .Elems(p, _, _) => {
+                const (lv, t) = match self.em_lvalue(src, copy_place(p)) {
+                    Some(x) => x,
+                    None => return None,
+                }
+                const (ptr, len) = self.em_seq_parts(src, lv.as_str(), t)
+                const et = self.c_type_or_char(src, self.body.locals[var_ as usize].ty)
+                seq = Some((ptr, len, et))
+            },
+            .Split(x, s) => {
+                text = match self.em_expr(src, x) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return None,
+                }
+                sep = match self.em_expr(src, s) {
+                    .C(c) => Some(c),
+                    .Unit => Some(String.new()),
+                    .Never => return None,
+                }
+            },
+            .Chars(x) | .Bytes(x) | .CharIndices(x) | .Lines(x) => {
+                text = match self.em_expr(src, x) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return None,
+                }
+            },
+        }
+        Some(ForSource { seq, text, sep })
+    }
+
+    /// A pointer to the elements and their count; the head stops at the
+    /// end and points the variable at the element.
+    fn em_seq_head(mut self, src: Sources, ptr: str, len: str, et: str, pos: str, var_: u32, l: u32) -> List[String] {
+        const b = self.em_temp()
+        const n = self.em_temp()
+        self.em_line("{et} *{b} = ({et} *){ptr};".as_str())
+        self.em_line("const size_t {n} = {len};".as_str())
+        self.em_line("size_t {pos} = 0;".as_str())
+        var head = List[String].new()
+        head.push("if ({pos} >= {n}) goto brk{l};")
+        if self.c_type(src, self.body.locals[var_ as usize].ty) is Some(_) {
+            head.push("{et} *{self.em_local_name(var_)} = &{b}[{pos}];")
+        }
+        head
+    }
+
+    /// `s.split(sep)`: the head finds the next piece or stops.
+    fn em_split_head(mut self, v: str, sep: str, pos: str, var_: u32, l: u32) -> List[String] {
+        const st = self.em_temp()
+        const sp = self.em_temp()
+        self.em_line("const and_str {st} = {v};".as_str())
+        self.em_line("const and_str {sp} = {sep};".as_str())
+        self.em_line("size_t {pos} = 0;".as_str())
+        const name = self.em_local_name(var_)
+        var head = List[String].new()
+        head.push("and_str {name};")
+        head.push("if (!and_str_next_split({st}, {sp}, &{pos}, &{name})) goto brk{l};")
+        head
+    }
+
+    /// `chars()`, `char_indices()`, `bytes()` and `lines()`: the head
+    /// decodes the next character, byte or line, or stops.
+    fn em_piece_head(mut self, it: IterSrc, v: str, pos: str, var_: u32, index: u32?, l: u32) -> List[String] {
+        const st = self.em_temp()
+        self.em_line("const and_str {st} = {v};".as_str())
+        self.em_line("size_t {pos} = 0;".as_str())
+        const name = self.em_local_name(var_)
+        var head = List[String].new()
+        match it {
+            .Chars(_) | .CharIndices(_) => {
+                head.push("if ({pos} >= {st}.len) goto brk{l};")
+                if it is .CharIndices(_) && index is Some(i) {
+                    head.push("const size_t {self.em_local_name(i)} = {pos};")
+                }
+                head.push("const uint32_t {name} = and_utf8_next({st}.ptr, &{pos});")
+            },
+            .Bytes(_) => {
+                head.push("if ({pos} >= {st}.len) goto brk{l};")
+                head.push("const uint8_t {name} = {st}.ptr[{pos}++];")
+            },
+            _ => {
+                head.push("and_str {name};")
+                head.push("if (!and_str_next_line({st}, &{pos}, &{name})) goto brk{l};")
+            },
+        }
+        head
+    }
+}

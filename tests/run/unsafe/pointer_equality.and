@@ -1,0 +1,10 @@
+// spec: unsafe.ptr, expr.op
+// since: v0.09
+// stdout: false true\n
+// `==` and `!=` of raw pointers compare addresses, with no integer helper.
+fn main() {
+    const xs = [1, 2, 3]
+    const p = std.ptr.addr_of(xs[0])
+    const q = std.ptr.addr_of(xs[1])
+    println("{p == q} {p != q}")
+}

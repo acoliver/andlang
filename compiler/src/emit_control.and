@@ -1,0 +1,215 @@
+// Branches, loops and jumps in C (stage0/src/emit_c/expr.rs
+// `branch_expr`, `loop_expr`, `jump_expr`).
+
+import self.ast.{UnOp}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Block}
+import self.globals.{Globals, Sources}
+import self.token.{clone_opt}
+import self.emit_names.{c_int_type}
+import self.emit_fn.{Val}
+import self.emit_block.{int_of}
+
+/// The value of a control-flow expression: its result variable, if it
+/// has one.
+fn result_val(take r: String?) -> Val {
+    var r = r
+    match take r {
+        Some(x) => Val.C(x),
+        None => Val.Unit,
+    }
+}
+
+impl Globals {
+    /// `if`, blocks and `loop`.
+    pub fn em_branching(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        match k {
+            .If(cond, then, els) => self.em_if(src, ty, cond, then, els),
+            .Block(b) => {
+                const result = self.em_result_var(src, ty)
+                self.em_line("{{")
+                const diverges = self.em_branch(src, b, clone_opt(result))
+                self.em_line("}}")
+                if diverges {
+                    return Val.Never
+                }
+                result_val(result)
+            },
+            .Loop(id, body) => {
+                const l = self.em_enter_loop(id)
+                const result = self.em_result_var(src, ty)
+                self.em.loop_result[id as usize] = clone_opt(result)
+                self.em_line("for (;;) {{")
+                const _ = self.em_branch(src, body, None)
+                self.em_line("    cont{l}: ;".as_str())
+                self.em_line("}}")
+                self.em_line("brk{l}: ;".as_str())
+                const _ = self.em.frames.pop()
+                if ty == Ty.Never {
+                    return Val.Never
+                }
+                result_val(result)
+            },
+            _ => panic("em_branching"),
+        }
+    }
+
+    /// `if`: a `const P = x else { ... }` binds after the `if` (its
+    /// condition is negated); other `is` bindings end with it.
+    fn em_if(mut self, src: Sources, ty: Ty, cond: Id[Expr], then: Id[Block], els: Id[Block]?) -> Val {
+        ref cx = self.body.exprs.get(cond)
+        const negated = cx.kind is .Unary(.Not, _)
+        const depth = self.em.frames.len()
+        if !negated {
+            const _ = self.em_push_scope()
+        }
+        const td = self.em_push_temps()
+        const c = match self.em_expr(src, cond) {
+            .C(c) => c,
+            _ => {
+                self.em.frames.truncate(depth)
+                return Val.Never
+            },
+        }
+        self.em_close(src, td)
+        const result = self.em_result_var(src, ty)
+        self.em_line("if ({c}) {{".as_str())
+        const then_diverges = self.em_branch(src, then, clone_opt(result))
+        var else_diverges = false
+        if els is Some(b) {
+            self.em_line("}} else {{")
+            else_diverges = self.em_branch(src, b, clone_opt(result))
+        }
+        self.em_line("}}")
+        if then_diverges && else_diverges {
+            self.em.frames.truncate(depth)
+            return Val.Never
+        }
+        self.em_close(src, depth)
+        result_val(result)
+    }
+
+    /// `while` and counted `for` loops.
+    pub fn em_loop(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        match k {
+            .While(id, cond, body) => {
+                const l = self.em_enter_loop(id)
+                self.em_line("for (;;) {{")
+                self.em.indent += 1
+                const depth = self.em_push_scope()
+                const td = self.em_push_temps()
+                if self.em_expr(src, cond) is .C(c) {
+                    self.em_close(src, td)
+                    self.em_line("if (!{c}) {{".as_str())
+                    self.em.indent += 1
+                    const steps = self.em_steps(depth)
+                    self.em_run_steps(src, steps)
+                    self.em_line("goto brk{l};".as_str())
+                    self.em.indent -= 1
+                    self.em_line("}}")
+                    self.em.indent -= 1
+                    const _ = self.em_branch(src, body, None)
+                    self.em.indent += 1
+                    self.em_line("cont{l}: ;".as_str())
+                    self.em_close(src, depth)
+                }
+                self.em.frames.truncate(depth)
+                self.em.indent -= 1
+                self.em_line("}}")
+                self.em_line("brk{l}: ;".as_str())
+                const _ = self.em.frames.pop()
+                Val.Unit
+            },
+            .For(id, var_, start, end, inclusive, body) => self.em_for(src, id, var_, start, end, inclusive, body),
+            _ => panic("em_loop"),
+        }
+    }
+
+    /// `for i in a..b`: the counter is advanced only while it is below the
+    /// last value, so it never overflows, even for `0..=255u8`.
+    fn em_for(mut self, src: Sources, id: u32, var_: u32, start: Id[Expr], end: Id[Expr], inclusive: bool, body: Id[Block]) -> Val {
+        const s = match self.em_expr(src, start) {
+            .C(c) => c,
+            .Unit => String.new(),
+            .Never => return Val.Never,
+        }
+        const en = match self.em_expr(src, end) {
+            .C(c) => c,
+            .Unit => String.new(),
+            .Never => return Val.Never,
+        }
+        const l = self.em_enter_loop(id)
+        const ct = c_int_type(int_of(self.ty_of(start)))
+        const it = self.em_temp()
+        const last = self.em_temp()
+        self.em_line("{{")
+        self.em.indent += 1
+        self.em_line("{ct} {it} = {s};".as_str())
+        self.em_line("const {ct} {last} = {en};".as_str())
+        const cmp = if inclusive { "<=" } else { "<" }
+        self.em_line("if ({it} {cmp} {last}) for (;;) {{".as_str())
+        self.em.indent += 1
+        self.em_line("const {ct} {self.em_local_name(var_)} = {it};".as_str())
+        self.em.indent -= 1
+        const _ = self.em_branch(src, body, None)
+        self.em.indent += 1
+        self.em_line("cont{l}: ;".as_str())
+        if inclusive {
+            self.em_line("if ({it} == {last}) goto brk{l};".as_str())
+            self.em_line("{it} = ({ct})({it} + 1);".as_str())
+        } else {
+            self.em_line("{it} = ({ct})({it} + 1);".as_str())
+            self.em_line("if (!({it} < {last})) goto brk{l};".as_str())
+        }
+        self.em.indent -= 1
+        self.em_line("}}")
+        self.em.indent -= 1
+        self.em_line("}}")
+        self.em_line("brk{l}: ;".as_str())
+        const _ = self.em.frames.pop()
+        Val.Unit
+    }
+
+    /// `break`, `continue` and `return`, running the frames they leave.
+    pub fn em_jump(mut self, src: Sources, k: ExprKind) -> Val {
+        match k {
+            .Break(id, value) => {
+                if value is Some(x) {
+                    const v = match self.em_expr(src, x) {
+                        .C(c) => c,
+                        .Unit => String.new(),
+                        .Never => return Val.Never,
+                    }
+                    if self.em.loop_result[id as usize] is Some(r) && !v.is_empty() {
+                        self.em_line("{r} = {v};".as_str())
+                    }
+                }
+                self.em_unwind(src, Some(id))
+                self.em_line("goto brk{self.em.loop_label[id as usize]};".as_str())
+                Val.Never
+            },
+            .Continue(id) => {
+                self.em_unwind(src, Some(id))
+                self.em_line("goto cont{self.em.loop_label[id as usize]};".as_str())
+                Val.Never
+            },
+            .Return(value) => {
+                var v = Val.Unit
+                if value is Some(x) {
+                    v = self.em_expr(src, x)
+                    if v is .Never {
+                        return Val.Never
+                    }
+                }
+                self.em_unwind(src, None)
+                match v {
+                    .C(c) => self.em_line("return {c};".as_str()),
+                    _ => self.em_line("return;"),
+                }
+                Val.Never
+            },
+            _ => panic("em_jump"),
+        }
+    }
+}

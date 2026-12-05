@@ -273,7 +273,7 @@ impl Globals {
     /// The bindings of a pattern: their paths relative to the matched
     /// value, and whether they are reached through a borrow (their path
     /// then ends at the borrow).
-    fn pat_binds_ref(self, p: Pat, mut path: List[u32], through: bool, mut out: List[(u32, List[u32], bool)]) {
+    pub fn pat_binds_ref(self, p: Pat, mut path: List[u32], through: bool, mut out: List[(u32, List[u32], bool)]) {
         match p {
             .Bind(id, sub) => {
                 out.push((id, clone_path(path[..]), through))

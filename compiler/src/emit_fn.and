@@ -1,0 +1,345 @@
+// The C definition of a function (stage0/src/emit_c/mod.rs `FnEmitter`
+// and its helpers, program.rs `fn_definition`): the emitter's state, how
+// locals and places are named in C, and the definition's frame.
+
+import self.ast.{Span}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, ExprKind, Block, Place, Root, Proj, LocalKind, copy_place, local_place}
+import self.globals.{Globals, Sources, fn_decl}
+import self.emit_names.{sanitize, c_string}
+import self.emit_types.{param_by_pointer}
+import self.emit_walk.{Strings, preorder}
+import self.ir_types.{field_prefix, fields_only}
+
+/// The result of emitting an expression: a C expression holding its value
+/// (a temporary, local or constant), nothing for `()`, or divergence
+/// (the code after it is unreachable).
+pub enum Val {
+    C(String),
+    Unit,
+    Never,
+}
+
+/// The parts of a temporary not destroyed with it: those moved into
+/// pattern bindings, fixed or (`Dynamic`) chosen by the arm that matched,
+/// whose index is in the named C variable (-1 if none did).
+pub enum Except {
+    None,
+    Static(List[List[u32]]),
+    Dynamic(String, List[List[List[u32]]]),
+}
+
+pub struct TempDrop {
+    pub val: String
+    pub ty: Ty
+    pub except: Except
+}
+
+pub copy enum FrameKind {
+    /// A block (or the bindings of an `if`, an iteration or an arm): its
+    /// owned locals in declaration order and its `defer` blocks.
+    Scope,
+    /// The temporaries of the current statement.
+    Temps,
+    Loop,
+}
+
+/// What a jump out of part of a function must clean up.
+pub struct Frame {
+    pub kind: FrameKind
+    pub locals: List[u32]
+    pub defers: List[Id[Block]]
+    pub temps: List[TempDrop]
+    pub loop_id: u32
+}
+
+pub enum Step {
+    Defer(Id[Block]),
+    Local(u32),
+    Temp(TempDrop),
+}
+
+/// The state of the C emitter: the function being emitted, and what the
+/// whole program collects (drop functions, lifted closures and thunks).
+pub struct Emit {
+    pub fn_index: usize
+    /// The function is in the standard library: its panic sites name
+    /// their caller.
+    pub std_fn: bool
+    pub out: String
+    /// Declarations at the top of the C function (closure environments,
+    /// aliases).
+    pub top: String
+    pub indent: u32
+    pub tmp: u32
+    /// The result temporary of each `loop` whose `break` has a value.
+    pub loop_result: List[String?]
+    /// The label number of each loop's current emission.
+    pub loop_label: List[u32]
+    pub frames: List[Frame]
+    /// The drop flags of parts of locals that may be moved: local, path,
+    /// flag.
+    pub path_flags: List[(u32, List[u32], String)]
+    /// In a closure's C function: captured locals and their slots.
+    pub captures: List[(u32, u32)]
+    /// The result may borrow from the parameters, so borrowed parameters
+    /// are pointers.
+    pub ret_borrows: bool
+    pub alias_binds: bool
+    /// Bindings held as pointers to the part they borrow.
+    pub aliases: List[(u32, String)]
+    /// The types that need drop functions, numbered in order of first use.
+    pub glue: List[Ty]
+    pub unicode: bool
+    pub lifted_protos: String
+    pub lifted_defs: String
+    pub lifted_count: u32
+    /// Functions used as values: each gets a thunk.
+    pub thunks: List[u32]
+    pub strings: Strings
+    /// The start of each line of each source file, once needed.
+    pub line_starts: List[List[usize]]
+}
+
+/// The state of emitting one C function, saved while a closure's lifted
+/// function is emitted.
+pub struct FnState {
+    pub out: String
+    pub top: String
+    pub indent: u32
+    pub tmp: u32
+    pub loop_result: List[String?]
+    pub loop_label: List[u32]
+    pub frames: List[Frame]
+    pub path_flags: List[(u32, List[u32], String)]
+    pub captures: List[(u32, u32)]
+    pub ret_borrows: bool
+    pub alias_binds: bool
+    pub aliases: List[(u32, String)]
+}
+
+/// A fresh function state, for a body with `loops` loops.
+pub fn new_fn_state(loops: u32, ret_borrows: bool) -> FnState {
+    var s = FnState {
+        out: String.new(), top: String.new(), indent: 1, tmp: 0, loop_result: List.new(),
+        loop_label: List.new(), frames: List.new(), path_flags: List.new(), captures: List.new(),
+        ret_borrows, alias_binds: false, aliases: List.new(),
+    }
+    for _ in 0..loops {
+        s.loop_result.push(None)
+        s.loop_label.push(0)
+    }
+    s
+}
+
+pub fn new_emit() -> Emit {
+    Emit {
+        fn_index: 0, std_fn: false, out: String.new(), top: String.new(), indent: 1, tmp: 0,
+        loop_result: List.new(), loop_label: List.new(), frames: List.new(), path_flags: List.new(),
+        captures: List.new(), ret_borrows: false, alias_binds: false, aliases: List.new(),
+        glue: List.new(), unicode: false, lifted_protos: String.new(), lifted_defs: String.new(),
+        lifted_count: 0, thunks: List.new(), strings: Strings { list: List.new(), index: Map.new() },
+        line_starts: List.new(),
+    }
+}
+
+impl Globals {
+    /// Exchanges the current function's state with `s`.
+    pub fn em_swap_state(mut self, mut s: FnState) {
+        std.mem.swap(mut self.em.out, mut s.out)
+        std.mem.swap(mut self.em.top, mut s.top)
+        std.mem.swap(mut self.em.indent, mut s.indent)
+        std.mem.swap(mut self.em.tmp, mut s.tmp)
+        std.mem.swap(mut self.em.loop_result, mut s.loop_result)
+        std.mem.swap(mut self.em.loop_label, mut s.loop_label)
+        std.mem.swap(mut self.em.frames, mut s.frames)
+        std.mem.swap(mut self.em.path_flags, mut s.path_flags)
+        std.mem.swap(mut self.em.captures, mut s.captures)
+        std.mem.swap(mut self.em.ret_borrows, mut s.ret_borrows)
+        std.mem.swap(mut self.em.alias_binds, mut s.alias_binds)
+        std.mem.swap(mut self.em.aliases, mut s.aliases)
+    }
+
+    pub fn em_line(mut self, s: str) {
+        for _ in 0..self.em.indent {
+            self.em.out.push_str("    ")
+        }
+        self.em.out.push_str(s)
+        self.em.out.push_str("\n")
+    }
+
+    pub fn em_temp(mut self) -> String {
+        self.em.tmp += 1
+        "t{self.em.tmp}"
+    }
+
+    pub fn em_label(mut self) -> String {
+        self.em.tmp += 1
+        "m{self.em.tmp}"
+    }
+
+    /// Declares a temporary initialized with `init`: `const` unless it is
+    /// destroyed or addressed (arrays).
+    pub fn em_bind(mut self, src: Sources, ty: Ty, init: str) -> Val {
+        match self.c_type(src, ty) {
+            Some(ct) => {
+                const t = self.em_temp()
+                const constant = !self.needs_drop(ty) && !(ty is .Array(_))
+                if constant && ct.as_str().ends_with("*") {
+                    // A constant pointer, not a pointer to constant data.
+                    self.em_line("{ct}const {t} = {init};".as_str())
+                } else {
+                    const q = if constant { "const " } else { "" }
+                    self.em_line("{q}{ct} {t} = {init};".as_str())
+                }
+                Val.C(t)
+            },
+            None => {
+                if !init.is_empty() {
+                    self.em_line("{init};".as_str())
+                }
+                if ty == Ty.Never { Val.Never } else { Val.Unit }
+            },
+        }
+    }
+
+    pub fn em_local_name(self, id: u32) -> String {
+        "l{id}_{sanitize(self.body.locals[id as usize].name.as_str())}"
+    }
+
+    /// Locals held as C pointers: `ref` bindings, `mut` parameters and
+    /// borrowed array parameters.
+    pub fn em_is_ptr_local(self, id: u32) -> bool {
+        ref l = self.body.locals[id as usize]
+        l.kind is .Ref(_) || param_by_pointer(l.kind, l.ty, self.em.ret_borrows)
+    }
+
+    pub fn em_capture_slot(self, id: u32) -> u32? {
+        for c in self.em.captures {
+            if c.0 == id {
+                return Some(c.1)
+            }
+        }
+        None
+    }
+
+    /// Whether the local owns its value (and has a drop flag).
+    pub fn em_owned(self, id: u32) -> bool {
+        if self.em_capture_slot(id) is Some(_) {
+            return false
+        }
+        ref l = self.body.locals[id as usize]
+        const owning = l.kind is .Const || l.kind is .Var || l.kind is .Param(.Take)
+        owning && self.needs_drop(l.ty)
+    }
+
+    pub fn em_flag(self, id: u32) -> String { "d{id}" }
+
+    /// The C lvalue of a local.
+    pub fn em_root(self, src: Sources, id: u32) -> String {
+        if self.em_capture_slot(id) is Some(k) {
+            const ct = self.c_type(src, self.body.locals[id as usize].ty).unwrap()
+            return "(*({ct} *)envp[{k}])"
+        }
+        for a in self.em.aliases {
+            if a.0 == id {
+                return "(*{a.1})"
+            }
+        }
+        if self.em_is_ptr_local(id) { "(*{self.em_local_name(id)})" } else { self.em_local_name(id) }
+    }
+
+    /// The C lvalue of a place and its type, with the bounds checks of its
+    /// indices; None if an index diverges.
+    pub fn em_lvalue(mut self, src: Sources, p: Place) -> (String, Ty)? {
+        var (s, t) = match p.root {
+            .Local(id) => (self.em_root(src, id), self.body.locals[id as usize].ty),
+            .Static(i) => (self.static_c_name(src, i as usize), self.root_ty(Root.Static(i))),
+        }
+        for pr in p.path {
+            match pr {
+                .Field(i) => {
+                    s = "{s}.{self.field_c_name(src, t, i)}"
+                    t = self.ir_field_ty(t, i)
+                },
+                .Index(idx, span) => {
+                    const i = match self.em_expr(src, idx) {
+                        .C(c) => c,
+                        _ => return None,
+                    }
+                    const (ptr, len) = self.em_seq_parts(src, s.as_str(), t)
+                    const k = self.em_temp()
+                    const at = self.em_loc(src, span)
+                    self.em_line("const size_t {k} = and_index({i}, {len}, {at});".as_str())
+                    s = "{ptr}[{k}]"
+                    t = self.proj_ty(t, Proj.Index(idx, span))
+                },
+                .Deref => {
+                    s = "(*{s})"
+                    t = self.proj_ty(t, Proj.Deref)
+                },
+            }
+        }
+        Some((s, t))
+    }
+
+    /// The element pointer and length of an array, slice or list lvalue.
+    pub fn em_seq_parts(self, src: Sources, lv: str, t: Ty) -> (String, String) {
+        match t {
+            .Array(a) => ("{lv}.a", "(size_t){self.tables.arrays[a as usize].1}"),
+            .Slice(_) => ("{lv}.ptr", "{lv}.len"),
+            .Struct(_) => ("{lv}.{self.field_c_name(src, t, 0)}", "{lv}.{self.field_c_name(src, t, 1)}"),
+            _ => panic("a sequence of another type"),
+        }
+    }
+
+    /// A pointer to a place, for a `mut` argument or a `ref` binding.
+    pub fn em_pointer(mut self, src: Sources, p: Place) -> String? {
+        if p.root is .Local(id) && p.path.is_empty() && self.em_is_ptr_local(id) && self.em_capture_slot(id) is None {
+            return Some(self.em_local_name(id))
+        }
+        const (lv, t) = self.em_lvalue(src, p)?
+        match self.c_type(src, t) {
+            Some(ct) => Some("({ct} *)&{lv}"),
+            // A `()` place has no storage; nothing reads the pointer.
+            None => Some("NULL".to_string()),
+        }
+    }
+
+    /// A pointer to a value: the place itself, or a copy of a temporary.
+    pub fn em_addr_of(mut self, src: Sources, e: Id[Expr]) -> Val {
+        if self.place_of(e) is Some(p) {
+            return match self.em_pointer(src, p) {
+                Some(s) => Val.C(s),
+                None => Val.Never,
+            }
+        }
+        const v = match self.em_expr(src, e) {
+            .C(c) => c,
+            .Unit => String.new(),
+            .Never => return Val.Never,
+        }
+        const ct = self.c_type(src, self.ty_of(e)).unwrap()
+        const t = self.em_temp()
+        self.em_line("{ct} {t} = {v};".as_str())
+        Val.C("&{t}")
+    }
+
+    /// The element pointer and length of an array or slice value, without
+    /// copying an array place.
+    pub fn em_seq_view(mut self, src: Sources, e: Id[Expr]) -> (String, String)? {
+        if self.place_of(e) is Some(p) {
+            const (lv, t) = self.em_lvalue(src, p)?
+            return Some(self.em_seq_parts(src, lv.as_str(), t))
+        }
+        const v = match self.em_expr(src, e) {
+            .C(c) => c,
+            _ => return None,
+        }
+        const ty = self.ty_of(e)
+        const ct = self.c_type(src, ty).unwrap()
+        const t = self.em_temp()
+        self.em_line("{ct} {t} = {v};".as_str())
+        Some(self.em_seq_parts(src, t.as_str(), ty))
+    }
+}

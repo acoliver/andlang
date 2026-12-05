@@ -1,0 +1,266 @@
+// A function's C definition and signature (stage0/src/emit_c/program.rs
+// `fn_definition`, mod.rs `signature`, `mangle`, `collect_moved_paths`)
+// and the source locations panics report (pat.rs `loc_c`, `file_c`).
+
+import self.ast.{Span, InlineHint}
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Place, Pat, Root, LocalKind, copy_place, local_place}
+import self.globals.{Globals, Sources, fn_decl, source_id}
+import self.emit_names.{sanitize, c_string}
+import self.emit_types.{param_by_pointer}
+import self.emit_fn.{Val, Frame, new_fn_state}
+import self.emit_walk.{preorder}
+import self.ir_types.{field_prefix, fields_only}
+import self.loader.{label_package}
+
+impl Globals {
+    /// Free functions are `and_<pkg>_<module>_<name>`; methods (`Type.m`)
+    /// `..._<len><Type>_<m>`, whose length prefix starts with a digit, which
+    /// no free function's name does. A foreign function keeps its C name
+    /// under a prefix; the C allocator goes through the runtime.
+    pub fn mangle(self, src: Sources, i: usize) -> String {
+        const name = self.fn_ir_name(src, i)
+        if name.as_str().starts_with("@") {
+            const c = name.as_str()[1..name.len()]
+            if c == "malloc" || c == "calloc" || c == "realloc" || c == "free" {
+                return "and_c_{c}"
+            }
+            return "and_ext_{sanitize(c)}"
+        }
+        var local = sanitize(name.as_str())
+        if name.as_str().find(".") is Some(dot) {
+            const ty = name.as_str()[0..dot]
+            const m = name.as_str()[dot + 1..name.len()]
+            local = "{ty.len()}{sanitize(ty)}_{sanitize(m)}"
+        }
+        self.qualified(src, Some(self.fns[i].decl.file), local.as_str())
+    }
+
+    /// The C signature of function `i`, whose parameters are the first
+    /// locals of the body being emitted.
+    pub fn signature(self, src: Sources, i: usize) -> String {
+        ref sig = self.sigs[i]
+        const ret = if sig.ret == Ty.Never { "AND_NORETURN void".to_string() } else { self.c_type_or_void(src, sig.ret) }
+        const ret_ref = self.holds_ref(sig.ret)
+        var params = List[String].new()
+        for k in 0..sig.params.len() {
+            ref l = self.body.locals[k]
+            if self.c_type(src, l.ty) is Some(ct) {
+                const star = if param_by_pointer(l.kind, l.ty, ret_ref) { " *" } else { " " }
+                params.push("{ct}{star}l{k}_{sanitize(l.name.as_str())}")
+            }
+        }
+        const sep = ", "
+        const ps = if params.is_empty() { "void".to_string() } else { params.join(sep) }
+        ref f = fn_decl(src, self.fns[i].decl, self.fns[i].member)
+        // Hints from `@inline`, `@inline(never)` and `@cold`; C99 `inline`
+        // on an external definition would not emit it.
+        const hints = match f.inline {
+            Some(.Cold) => "AND_COLD ",
+            Some(.Never) => "AND_NOINLINE ",
+            Some(.Inline) if f.export is None => "inline ",
+            _ => "",
+        }
+        if f.export is Some(_) {
+            return "{hints}{ret} {self.mangle(src, i)}({ps})"
+        }
+        "static AND_UNUSED {hints}{ret} {self.mangle(src, i)}({ps})"
+    }
+
+    /// The C definition of function `i`, whose body is `self.body`; None if
+    /// it needs a form not yet ported (`self.body.unported`).
+    pub fn fn_definition(mut self, src: Sources, i: usize) -> String? {
+        self.em_start(src, i)
+        const n = self.sigs[i].params.len()
+        // An unused parameter (`self` of a method that ignores it) is not a
+        // C warning.
+        for k in 0..n {
+            if self.c_type(src, self.body.locals[k].ty) is Some(_) {
+                self.em_line("(void){self.em_local_name(k as! u32)};".as_str())
+            }
+        }
+        // Pattern bindings are assigned where they match, so they are
+        // declared up front, visible wherever their names are.
+        for k in 0..self.body.locals.len() {
+            if self.body.locals[k].pattern && self.c_type(src, self.body.locals[k].ty) is Some(ct) {
+                self.em_line("{ct} {self.em_local_name(k as! u32)};".as_str())
+            }
+        }
+        self.em_drop_flags(src)
+        // The `take` parameters are owned by the function.
+        const depth = self.em_push_scope()
+        for k in 0..n {
+            self.em_scope_add(k as! u32)
+        }
+        const v = self.em_block(src, self.body.root.unwrap())
+        if !(v is .Never) {
+            self.em_close(src, depth)
+        }
+        if v is .C(c) {
+            self.em_line("return {c};".as_str())
+        }
+        if self.body.unported is Some(_) {
+            return None
+        }
+        var out = "{self.signature(src, i)} {{\n"
+        out.push_str(self.em.top.as_str())
+        out.push_str(self.em.out.as_str())
+        out.push_str("}}\n\n")
+        Some(out)
+    }
+
+    fn em_start(mut self, src: Sources, i: usize) {
+        self.em.fn_index = i
+        self.em.std_fn = self.module_label(src, self.fns[i].decl.file).as_str().starts_with("std:")
+        var fresh = new_fn_state(self.body.n_loops, self.holds_ref(self.sigs[i].ret))
+        self.em_swap_state(mut fresh)
+    }
+
+    /// The drop flags of the owned locals (set for parameters), then of
+    /// the parts of locals that may be moved out.
+    fn em_drop_flags(mut self, src: Sources) {
+        var moved = List[(u32, List[u32])].new()
+        for e in preorder(self.body) {
+            self.moved_paths(src, e, mut moved)
+        }
+        for k in 0..self.body.locals.len() {
+            const id = k as! u32
+            if self.em_owned(id) {
+                const init = self.body.locals[k].kind is .Param(_)
+                self.em_line("bool {self.em_flag(id)} = {init};".as_str())
+            }
+        }
+        for (k, m) in moved.enumerate() {
+            if self.em_owned(m.0) {
+                const name = "d{m.0}_{k}"
+                const init = self.body.locals[m.0 as usize].kind is .Param(_)
+                self.em_line("bool {name} = {init};".as_str())
+                self.em.path_flags.push((m.0, m.1.clone(), name))
+            }
+        }
+    }
+
+    /// The parts of locals that expression `e` may move out (stage0's
+    /// `collect_moved_paths` for one expression).
+    pub fn moved_paths(self, src: Sources, e: Id[Expr], mut out: List[(u32, List[u32])]) {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Move(p) | .Take(p) => self.add_moved_path(p, [][..], x.ty, mut out),
+            .Is(s, pat, true) => {
+                if self.place_of(s) is Some(pl) {
+                    for b in self.pat_binds(pat) {
+                        // The type of the part is the binding's type.
+                        self.add_moved_path(pl, b.1[..], self.body.locals[b.0 as usize].ty, mut out)
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+
+    /// The bindings of a pattern that own their part, and its path
+    /// (stage0's `pat_binds`).
+    pub fn pat_binds(self, p: Pat) -> List[(u32, List[u32])] {
+        var all = List[(u32, List[u32], bool)].new()
+        var path = List[u32].new()
+        self.pat_binds_ref(p, mut path, false, mut all)
+        var out = List[(u32, List[u32])].new()
+        for b in all {
+            if !b.2 {
+                out.push((b.0, b.1.clone()))
+            }
+        }
+        out
+    }
+
+    fn add_moved_path(self, p: Place, extra: [u32], ty: Ty, mut out: List[(u32, List[u32])]) {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return,
+        }
+        if !fields_only(p) || !self.needs_drop(ty) {
+            return
+        }
+        var path = field_prefix(p)
+        for x in extra {
+            path.push(x)
+        }
+        if path.is_empty() {
+            return
+        }
+        for o in out {
+            if o.0 == id && o.1 == path {
+                return
+            }
+        }
+        out.push((id, path))
+    }
+
+    /// The panic site of a check at `span`: a library function's names its
+    /// caller as well.
+    pub fn em_loc(mut self, src: Sources, span: Span) -> String {
+        const file = self.body.file
+        const (line, col) = self.em_line_col(src, file, span.start)
+        if self.em.std_fn {
+            return "(and_panic_site){{ and_caller, {{ {c_string(runtime_path(src, file).as_str())}, {line}, {col} }} }}"
+        }
+        "(and_panic_site){{ {{ {em_file_c(src, file)}, {line}, {col} }}, {{0}} }}"
+    }
+
+    /// The line and column of byte `offset` of `file` (stage0's
+    /// `SourceFile.line_col`: the column counts characters).
+    pub fn em_line_col(mut self, src: Sources, file: u32, offset: usize) -> (u32, u32) {
+        while self.em.line_starts.len() <= file as usize {
+            self.em.line_starts.push(List.new())
+        }
+        ref text = src.texts[file as usize]
+        if self.em.line_starts[file as usize].is_empty() {
+            var starts = List[usize].new()
+            starts.push(0)
+            for k in 0..text.len() {
+                if text.as_str().byte_at(k) == 10 {
+                    starts.push(k + 1)
+                }
+            }
+            self.em.line_starts[file as usize] = starts
+        }
+        const at = if offset < text.len() { offset } else { text.len() }
+        ref starts = self.em.line_starts[file as usize]
+        // The last line starting at or before `at`.
+        var lo: usize = 0
+        var hi = starts.len()
+        while hi - lo > 1 {
+            const mid = (lo + hi) / 2
+            if starts[mid] <= at { lo = mid } else { hi = mid }
+        }
+        var col: u32 = 1
+        for k in starts[lo]..at {
+            if (text.as_str().byte_at(k) & 192) != 128 {
+                col += 1
+            }
+        }
+        ((lo + 1) as! u32, col)
+    }
+}
+
+/// The C name of the file of a location: `AND_FILE` for the entry file.
+pub fn em_file_c(src: Sources, file: u32) -> String {
+    if source_id(src, file) != 0 { c_string(runtime_path(src, file).as_str()) } else { "AND_FILE".to_string() }
+}
+
+/// How a generated panic site names a file: a dependency's files under
+/// `deps/N/NAME/`, others by their path (stage0's `runtime_path`).
+pub fn runtime_path(src: Sources, file: u32) -> String {
+    ref path = src.paths[file as usize]
+    if (file as usize) < src.labels.len() {
+        const n = label_package(src.labels[file as usize].as_str())
+        if n > 0 {
+            var name = String.new()
+            for c in src.pkg_names[n as usize].chars() {
+                if c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_' { name.push(c) } else { name.push('_') }
+            }
+            return "deps/{n}/{name}/{path}"
+        }
+    }
+    path.clone()
+}

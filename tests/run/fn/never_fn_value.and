@@ -1,0 +1,12 @@
+// spec: types.fn, err.exit
+// since: v0.09
+// stdout: before\n
+// exit: 3
+// Calling a function value whose result is `Never` does not return.
+fn die() -> Never { std.process.exit(3) }
+
+fn main() {
+    const f: fn() -> Never = die
+    println("before")
+    f()
+}

@@ -1,0 +1,11 @@
+// spec: pat.forms, expr.match
+// since: v0.09
+// stdout: any\n
+// An or-pattern whose first alternative always matches: the others are
+// never tested.
+fn main() {
+    const n = 3
+    match n {
+        _ | 1 => println("any"),
+    }
+}

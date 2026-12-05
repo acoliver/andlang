@@ -1,0 +1,12 @@
+// spec: err.panic, expr.index
+// since: v0.09
+// exit: 101
+// stdout: é 1\né 2\né 3\n
+// stderr: panic: index out of bounds: the len is 3 but the index is 3\n  at column_after_multibyte.and:11:48\n
+// A panic site is a column of characters, not bytes: the `é` before the
+// index on its line counts once.
+fn main() {
+    const xs = [1, 2, 3]
+    var i: usize = 0
+    while i < 4 { const s = "é"; println("{s} {xs[i]}"); i += 1 }
+}

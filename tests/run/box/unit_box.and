@@ -1,0 +1,10 @@
+// spec: mem.box, types.unit
+// since: v0.09
+// stdout: done\n
+// `Box.new(())` allocates one byte (a unique address for no data), and
+// `std.mem.forget(())` forgets nothing.
+fn main() {
+    const b = Box.new(())
+    std.mem.forget(())
+    println("done")
+}

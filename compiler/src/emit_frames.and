@@ -1,0 +1,405 @@
+// Frames for breaks, early returns and `defer`, and the destruction of
+// locals and temporaries (stage0/src/emit_c/frames.rs).
+
+import self.types.{Ty}
+import self.ir.{Block, Place, Root}
+import self.globals.{Globals, Sources}
+import self.token.{clone_opt}
+import self.emit_names.{c_prefix}
+import self.emit_fn.{Frame, FrameKind, Step, TempDrop, Except}
+import self.ir_types.{field_prefix, fields_only, variant_field, decode_variant_field}
+
+fn frame(kind: FrameKind, loop_id: u32) -> Frame {
+    Frame { kind, locals: List.new(), defers: List.new(), temps: List.new(), loop_id }
+}
+
+pub fn clone_temp(t: TempDrop) -> TempDrop {
+    TempDrop { val: t.val.clone(), ty: t.ty, except: clone_except(t.except) }
+}
+
+fn clone_except(e: Except) -> Except {
+    match e {
+        .None => Except.None,
+        .Static(ps) => Except.Static(ps.clone()),
+        .Dynamic(sel, arms) => Except.Dynamic(sel.clone(), arms.clone()),
+    }
+}
+
+/// Whether `p` starts with `prefix` and is longer.
+fn deeper(p: [u32], prefix: [u32]) -> bool {
+    p.len() > prefix.len() && p[0..prefix.len()] == prefix
+}
+
+impl Globals {
+    pub fn em_push_scope(mut self) -> usize {
+        const d = self.em.frames.len()
+        self.em.frames.push(frame(FrameKind.Scope, 0))
+        d
+    }
+
+    pub fn em_push_temps(mut self) -> usize {
+        const d = self.em.frames.len()
+        self.em.frames.push(frame(FrameKind.Temps, 0))
+        d
+    }
+
+    pub fn em_push_loop(mut self, id: u32) {
+        self.em.frames.push(frame(FrameKind.Loop, id))
+    }
+
+    /// Adds an owned local to the innermost scope.
+    pub fn em_scope_add(mut self, id: u32) {
+        if !self.em_owned(id) {
+            return
+        }
+        var k = self.em.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.em.frames[k].kind is .Scope {
+                self.em.frames[k].locals.push(id)
+                return
+            }
+        }
+        panic("no scope frame")
+    }
+
+    /// Registers a `defer` block with the innermost scope.
+    pub fn em_add_defer(mut self, b: Id[Block]) {
+        var k = self.em.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.em.frames[k].kind is .Scope {
+                self.em.frames[k].defers.push(b)
+                return
+            }
+        }
+    }
+
+    pub fn em_register_temp(mut self, take t: TempDrop) {
+        if !self.needs_drop(t.ty) {
+            return
+        }
+        var k = self.em.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.em.frames[k].kind is .Temps {
+                self.em.frames[k].temps.push(t)
+                return
+            }
+        }
+        panic("no temporaries frame")
+    }
+
+    /// The cleanup of the frames from `from` up, innermost first.
+    pub fn em_steps(self, from: usize) -> List[Step] {
+        var out = List[Step].new()
+        var k = self.em.frames.len()
+        while k > from {
+            k -= 1
+            ref f = self.em.frames[k]
+            match f.kind {
+                .Scope => {
+                    var d = f.defers.len()
+                    while d > 0 {
+                        d -= 1
+                        out.push(Step.Defer(f.defers[d]))
+                    }
+                    var l = f.locals.len()
+                    while l > 0 {
+                        l -= 1
+                        out.push(Step.Local(f.locals[l]))
+                    }
+                },
+                .Temps => {
+                    var t = f.temps.len()
+                    while t > 0 {
+                        t -= 1
+                        out.push(Step.Temp(clone_temp(f.temps[t])))
+                    }
+                },
+                .Loop => {},
+            }
+        }
+        out
+    }
+
+    pub fn em_run_steps(mut self, src: Sources, take steps: List[Step]) {
+        for s in steps {
+            match s {
+                .Defer(b) => {
+                    self.em_line("{{")
+                    self.em.indent += 1
+                    const _ = self.em_block(src, b)
+                    self.em.indent -= 1
+                    self.em_line("}}")
+                },
+                .Local(id) => self.em_drop_local(src, id),
+                .Temp(t) => self.em_drop_temp(src, t),
+            }
+        }
+    }
+
+    /// Leaves the frames from `depth` up normally. A `defer` body may
+    /// register its own frames; it sees the frames being closed.
+    pub fn em_close(mut self, src: Sources, depth: usize) {
+        const steps = self.em_steps(depth)
+        self.em_run_steps(src, steps)
+        self.em.frames.truncate(depth)
+    }
+
+    /// The cleanup for a jump out of the frames above loop `target` (all
+    /// frames for `return`).
+    pub fn em_unwind(mut self, src: Sources, target: u32?) {
+        var from: usize = 0
+        if target is Some(id) {
+            var k = self.em.frames.len()
+            while k > 0 {
+                k -= 1
+                if self.em.frames[k].kind is .Loop && self.em.frames[k].loop_id == id {
+                    from = k + 1
+                    break
+                }
+            }
+        }
+        const steps = self.em_steps(from)
+        self.em_run_steps(src, steps)
+    }
+
+    /// The drop function of a type, numbered in order of first use.
+    pub fn em_glue_name(mut self, src: Sources, t: Ty) -> String {
+        var i = self.em.glue.len()
+        for (k, g) in self.em.glue.enumerate() {
+            if g == t {
+                i = k
+                break
+            }
+        }
+        if i == self.em.glue.len() {
+            self.em.glue.push(t)
+        }
+        "{c_prefix(src)}_drop{i}"
+    }
+
+    pub fn em_drop_value(mut self, src: Sources, lv: str, ty: Ty) {
+        if !self.needs_drop(ty) {
+            return
+        }
+        const g = self.em_glue_name(src, ty)
+        self.em_line("{g}(&{lv});".as_str())
+    }
+
+    /// Destroys the value at `lv` (the part at `path` of a value), except
+    /// the parts in `rules` with no flag, and those with a flag only if it
+    /// is set.
+    pub fn em_drop_at(mut self, src: Sources, lv: str, ty: Ty, mut path: List[u32], rules: [(List[u32], String?)]) {
+        if !self.needs_drop(ty) {
+            return
+        }
+        for r in rules {
+            if r.0 == path {
+                match r.1 {
+                    None => return,
+                    Some(flag) => {
+                        self.em_line("if ({flag}) {{".as_str())
+                        self.em.indent += 1
+                        var rest = List[(List[u32], String?)].new()
+                        for q in rules {
+                            if q.0 != path {
+                                rest.push((q.0.clone(), clone_opt(q.1)))
+                            }
+                        }
+                        self.em_drop_parts(src, lv, ty, mut path, rest[..])
+                        self.em.indent -= 1
+                        self.em_line("}}")
+                        return
+                    },
+                }
+            }
+        }
+        self.em_drop_parts(src, lv, ty, mut path, rules)
+    }
+
+    fn em_drop_parts(mut self, src: Sources, lv: str, ty: Ty, mut path: List[u32], rules: [(List[u32], String?)]) {
+        var below = false
+        for r in rules {
+            if deeper(r.0[..], path[..]) {
+                below = true
+            }
+        }
+        if !below {
+            self.em_drop_value(src, lv, ty)
+            return
+        }
+        match ty {
+            .Struct(_) | .Tuple(_) => {
+                const n = match ty {
+                    .Struct(s) => self.structs[s as usize].fields.len(),
+                    .Tuple(t) => self.tables.tuples[t as usize].len(),
+                    _ => 0,
+                }
+                for i in 0..n {
+                    const k = i as! u32
+                    const flv = "{lv}.{self.field_c_name(src, ty, k)}"
+                    path.push(k)
+                    self.em_drop_at(src, flv.as_str(), self.ir_field_ty(ty, k), mut path, rules)
+                    const _ = path.pop()
+                }
+            },
+            .Enum(e) => self.em_drop_variants(src, lv, e, mut path, rules),
+            _ => self.em_drop_value(src, lv, ty),
+        }
+    }
+
+    /// Moved payload fields belong to one variant, the one the pattern
+    /// matched: the others are destroyed whole.
+    fn em_drop_variants(mut self, src: Sources, lv: str, e: u32, mut path: List[u32], rules: [(List[u32], String?)]) {
+        var variants = List[u32].new()
+        for r in rules {
+            if deeper(r.0[..], path[..]) {
+                const (v, _) = decode_variant_field(r.0[path.len()])
+                if !variants.contains(v) {
+                    variants.push(v)
+                }
+            }
+        }
+        variants.sort()
+        for (k, v) in variants.enumerate() {
+            const tag = self.tag_literal(e, v)
+            const kw = if k == 0 { "if" } else { "}} else if" }
+            self.em_line("{kw} ({lv}.tag == {tag}) {{".as_str())
+            self.em.indent += 1
+            const nf = self.enums[e as usize].variants[v as usize].fields.len()
+            for f in 0..nf {
+                const fk = f as! u32
+                const ft = self.enums[e as usize].variants[v as usize].fields[f].ty
+                const flv = "{lv}.u.v{v}.f{fk}"
+                path.push(variant_field(v, fk))
+                self.em_drop_at(src, flv.as_str(), ft, mut path, rules)
+                const _ = path.pop()
+            }
+            self.em.indent -= 1
+        }
+        self.em_line("}} else {{")
+        self.em.indent += 1
+        self.em_drop_value(src, lv, Ty.Enum(e))
+        self.em.indent -= 1
+        self.em_line("}}")
+    }
+
+    /// The rules for destroying a local: each moved part under its flag.
+    fn em_flag_rules(self, id: u32) -> List[(List[u32], String?)] {
+        var rules = List[(List[u32], String?)].new()
+        for pf in self.em.path_flags {
+            if pf.0 == id {
+                rules.push((pf.1.clone(), Some(pf.2.clone())))
+            }
+        }
+        rules
+    }
+
+    pub fn em_drop_local(mut self, src: Sources, id: u32) {
+        const ty = self.body.locals[id as usize].ty
+        const flag = self.em_flag(id)
+        const rules = self.em_flag_rules(id)
+        const lv = self.em_root(src, id)
+        self.em_line("if ({flag}) {{".as_str())
+        self.em.indent += 1
+        self.em_line("{flag} = false;".as_str())
+        var root = List[u32].new()
+        self.em_drop_at(src, lv.as_str(), ty, mut root, rules[..])
+        self.em.indent -= 1
+        self.em_line("}}")
+    }
+
+    pub fn em_drop_temp(mut self, src: Sources, t: TempDrop) {
+        match t.except {
+            .None => self.em_drop_value(src, t.val.as_str(), t.ty),
+            .Static(paths) => {
+                var rules = List[(List[u32], String?)].new()
+                for p in paths {
+                    rules.push((p.clone(), None))
+                }
+                var root = List[u32].new()
+                self.em_drop_at(src, t.val.as_str(), t.ty, mut root, rules[..])
+            },
+            .Dynamic(sel, arms) => {
+                var first = true
+                for (k, paths) in arms.enumerate() {
+                    if paths.is_empty() {
+                        continue
+                    }
+                    const kw = if first { "if" } else { "}} else if" }
+                    first = false
+                    self.em_line("{kw} ({sel} == {k}) {{".as_str())
+                    self.em.indent += 1
+                    var rules = List[(List[u32], String?)].new()
+                    for p in paths {
+                        rules.push((p.clone(), None))
+                    }
+                    var root = List[u32].new()
+                    self.em_drop_at(src, t.val.as_str(), t.ty, mut root, rules[..])
+                    self.em.indent -= 1
+                }
+                if first {
+                    self.em_drop_value(src, t.val.as_str(), t.ty)
+                } else {
+                    self.em_line("}} else {{")
+                    self.em.indent += 1
+                    self.em_drop_value(src, t.val.as_str(), t.ty)
+                    self.em.indent -= 1
+                    self.em_line("}}")
+                }
+            },
+        }
+    }
+
+    /// A local, or part of one, was initialized.
+    pub fn em_init_place(mut self, p: Place) {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return,
+        }
+        if !self.em_owned(id) || !fields_only(p) {
+            return
+        }
+        const path = field_prefix(p)
+        if path.is_empty() {
+            self.em_line("{self.em_flag(id)} = true;".as_str())
+        }
+        var flags = List[String].new()
+        for pf in self.em.path_flags {
+            if pf.0 == id && pf.1.len() >= path.len() && pf.1[0..path.len()] == path[..] {
+                flags.push(pf.2.clone())
+            }
+        }
+        for f in flags {
+            self.em_line("{f} = true;".as_str())
+        }
+    }
+
+    /// A local, or part of one, was moved out of.
+    pub fn em_moved(mut self, p: Place) {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return,
+        }
+        if !self.em_owned(id) {
+            return
+        }
+        const path = field_prefix(p)
+        if path.is_empty() {
+            self.em_line("{self.em_flag(id)} = false;".as_str())
+            return
+        }
+        var flag: String? = None
+        for pf in self.em.path_flags {
+            if pf.0 == id && pf.1 == path {
+                flag = Some(pf.2.clone())
+                break
+            }
+        }
+        if flag is Some(f) {
+            self.em_line("{f} = false;".as_str())
+        }
+    }
+}

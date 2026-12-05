@@ -183,7 +183,7 @@ impl Globals {
         }
     }
 
-    fn swap_kind(mut self, e: Id[Expr], mut k: ExprKind) {
+    pub fn swap_kind(mut self, e: Id[Expr], mut k: ExprKind) {
         mut ref x = self.body.exprs.get_mut(e)
         std.mem.swap(mut k, mut x.kind)
     }

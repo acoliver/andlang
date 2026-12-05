@@ -1,0 +1,10 @@
+// spec: ffi.extern
+// since: v0.09
+// stdout: 42\n
+// An `@inline` function exported to C is defined without the C `inline`
+// hint: an inline definition would not provide the exported symbol.
+@export("andlang_inline_export_twice")
+@inline
+extern "C" fn twice(x: i32) -> i32 { x * 2 }
+
+fn main() { println("{twice(21)}") }

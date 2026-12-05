@@ -1,0 +1,262 @@
+// Integer, float, string and `char` operations in C, and slicing
+// (stage0/src/emit_c/control.rs `int_intrinsic`, `text_intrinsic`,
+// `char_intrinsic`, `slice`).
+
+import self.types.{Ty, FloatTy}
+import self.ir.{Expr, CallArg}
+import self.globals.{Globals, Sources}
+import self.emit_fn.{Val}
+import self.emit_block.{int_of}
+import self.value.{signed}
+
+/// The checked operation of an intrinsic and its arity, if it is one.
+fn checked_op(f: str) -> (str, bool)? {
+    match f {
+        "CheckedAdd" => Some(("checked_add", true)),
+        "CheckedSub" => Some(("checked_sub", true)),
+        "CheckedMul" => Some(("checked_mul", true)),
+        "CheckedDiv" => Some(("checked_div", true)),
+        "CheckedRem" => Some(("checked_rem", true)),
+        "CheckedNeg" => Some(("checked_neg", false)),
+        "CheckedShl" => Some(("checked_shl", true)),
+        _ => None,
+    }
+}
+
+/// The C helper of a two-operand integer method, if it is one.
+fn int_binary_helper(f: str) -> str? {
+    match f {
+        "WrappingAdd" => Some("wrapping_add"),
+        "WrappingSub" => Some("wrapping_sub"),
+        "WrappingMul" => Some("wrapping_mul"),
+        "WrappingShl" => Some("wrapping_shl"),
+        "WrappingShr" => Some("wrapping_shr"),
+        "SaturatingAdd" => Some("saturating_add"),
+        "SaturatingSub" => Some("saturating_sub"),
+        "SaturatingMul" => Some("saturating_mul"),
+        _ => None,
+    }
+}
+
+/// The C helper of a one-operand integer method, if it is one.
+fn int_unary_helper(f: str) -> str? {
+    match f {
+        "WrappingNeg" => Some("wrapping_neg"),
+        "CountOnes" => Some("count_ones"),
+        "LeadingZeros" => Some("leading_zeros"),
+        "TrailingZeros" => Some("trailing_zeros"),
+        _ => None,
+    }
+}
+
+/// A `String` or `str` operation that is one C call on its arguments.
+fn text_call(f: str, vs: [String]) -> String? {
+    match f {
+        "StringNew" => Some("and_string_new()".to_string()),
+        "StringFrom" | "ToString" => Some("and_string_from({vs[0]})"),
+        "StringWithCapacity" => Some("and_string_with_capacity({vs[0]})"),
+        "StringPush" => Some("and_string_push({vs[0]}, {vs[1]})"),
+        "StringPushStr" => Some("and_string_push_str({vs[0]}, {vs[1]})"),
+        "StringAsStr" => Some("and_string_as_str({vs[0]})"),
+        "StringClear" => Some("({vs[0]})->len = 0"),
+        "StringClone" => Some("and_string_clone({vs[0]})"),
+        "StartsWith" => Some("and_str_starts_with({vs[0]}, {vs[1]})"),
+        "EndsWith" => Some("and_str_ends_with({vs[0]}, {vs[1]})"),
+        "Contains" => Some("and_str_contains({vs[0]}, {vs[1]})"),
+        "Trim" => Some("and_str_trim({vs[0]})"),
+        "TrimStart" => Some("and_str_trim_start({vs[0]})"),
+        "TrimEnd" => Some("and_str_trim_end({vs[0]})"),
+        "ToUpper" => Some("and_str_map_case({vs[0]}, true)"),
+        "ToLower" => Some("and_str_map_case({vs[0]}, false)"),
+        "EqIgnoreAsciiCase" => Some("and_str_eq_ignore_ascii_case({vs[0]}, {vs[1]})"),
+        _ => None,
+    }
+}
+
+/// A `char` operation that is one C expression of its arguments.
+fn char_call(f: str, vs: [String]) -> String? {
+    match f {
+        "IsAlphabetic" => Some("and_char_is_alphabetic({vs[0]})"),
+        "IsNumeric" => Some("and_char_is_numeric({vs[0]})"),
+        "IsAlphanumeric" => Some("and_char_is_alphanumeric({vs[0]})"),
+        "IsWhitespace" => Some("and_char_is_whitespace({vs[0]})"),
+        "IsAscii" => Some("({vs[0]} < 0x80U)"),
+        "IsAsciiDigit" => Some("({vs[0]} - 0x30U < 10U)"),
+        "IsAsciiAlphabetic" => Some("(({vs[0]} | 0x20U) - 0x61U < 26U)"),
+        "ToAsciiLowercase" => Some("and_char_to_ascii_lowercase({vs[0]})"),
+        "ToAsciiUppercase" => Some("and_char_to_ascii_uppercase({vs[0]})"),
+        "LenUtf8" => Some("and_char_len_utf8({vs[0]})"),
+        _ => None,
+    }
+}
+
+impl Globals {
+    /// Integer and float methods. None if `f` is not one of them.
+    pub fn em_int_intrinsic(mut self, src: Sources, e: Id[Expr], f: str, args: [CallArg], vs: [String]) -> Val? {
+        const ty = self.ty_of(e)
+        const recv_ty = self.em_recv_ty(args)
+        if checked_op(f) is Some((name, two)) {
+            const a = if two { "{vs[0]}, {vs[1]}" } else { vs[0].clone() }
+            return Some(self.em_checked(src, ty, recv_ty, name, a.as_str()))
+        }
+        if f == "IntToString" || f == "FloatToString" {
+            const r = self.em_temp()
+            self.em_line("and_string {r} = and_string_new();".as_str())
+            const out = "((and_out){{0, &{r}}})"
+            const w = match recv_ty {
+                .Int(t) if signed(t) => "and_write_i64({out}, (int64_t){vs[0]});",
+                .Int(_) => "and_write_u64({out}, (uint64_t){vs[0]});",
+                .Float(.F32) => "and_write_f32({out}, {vs[0]});",
+                _ => "and_write_f64({out}, {vs[0]});",
+            }
+            self.em_line(w.as_str())
+            return Some(Val.C(r))
+        }
+        const fsfx = if recv_ty == Ty.Float(FloatTy.F32) { "f" } else { "" }
+        if f == "Powi" {
+            return Some(self.em_bind(src, ty, "and_powi{fsfx}({vs[0]}, {vs[1]})".as_str()))
+        }
+        if f == "Powf" {
+            return Some(self.em_bind(src, ty, "pow{fsfx}({vs[0]}, {vs[1]})".as_str()))
+        }
+        const known = f == "IntAbs" || f == "IntPow" || f == "IntMin" || f == "IntMax"
+        if !known && int_binary_helper(f) is None && int_unary_helper(f) is None {
+            return None
+        }
+        const sfx = int_of(recv_ty).name()
+        const la = self.em_loc(src, self.body.exprs.get(e).span)
+        const c = match f {
+            "IntAbs" => "and_abs_{sfx}({vs[0]}, {la})",
+            "IntPow" => "and_pow_{sfx}({vs[0]}, {vs[1]}, {la})",
+            "IntMin" => "({vs[0]} < {vs[1]} ? {vs[0]} : {vs[1]})",
+            "IntMax" => "({vs[0]} > {vs[1]} ? {vs[0]} : {vs[1]})",
+            _ => match int_binary_helper(f) {
+                Some(h) => "and_{h}_{sfx}({vs[0]}, {vs[1]})",
+                None => "and_{int_unary_helper(f).unwrap()}_{sfx}({vs[0]})",
+            },
+        }
+        Some(self.em_bind(src, ty, c.as_str()))
+    }
+
+    /// `String` and `str` methods, and the formatter. None if `f` is not
+    /// one of them.
+    pub fn em_text_intrinsic(mut self, src: Sources, e: Id[Expr], f: str, vs: [String]) -> Val? {
+        const ty = self.ty_of(e)
+        if text_call(f, vs) is Some(c) {
+            return Some(self.em_bind(src, ty, c.as_str()))
+        }
+        const c = match f {
+            "StringTruncate" => "and_string_truncate({vs[0]}, {vs[1]}, {self.em_loc(src, self.body.exprs.get(e).span)})",
+            "StringPop" => {
+                const c = self.em_temp()
+                self.em_line("const uint32_t {c} = and_string_pop({vs[0]});".as_str())
+                "{c} == 0x110000U ? {self.em_opt(src, ty, None)} : {self.em_opt(src, ty, Some(c.clone()))}"
+            },
+            "FormatterWriteStr" => {
+                self.em_line("and_write_str(*{vs[0]}, {vs[1]});".as_str())
+                const r = match ty {
+                    .Enum(r) => r,
+                    _ => panic("write_str of another type"),
+                }
+                "({self.c_type(src, ty).unwrap()}){{ .tag = {self.tag_literal(r, 0)} }}"
+            },
+            "Find" => {
+                const r = self.em_temp()
+                self.em_line("const size_t {r} = and_str_find({vs[0]}, {vs[1]});".as_str())
+                "{r} == SIZE_MAX ? {self.em_opt(src, ty, None)} : {self.em_opt(src, ty, Some(r.clone()))}"
+            },
+            "StripPrefix" => {
+                const r = self.em_temp()
+                const ok = self.em_temp()
+                self.em_line("and_str {r} = {{ NULL, 0 }};".as_str())
+                self.em_line("const bool {ok} = and_str_strip_prefix({vs[0]}, {vs[1]}, &{r});".as_str())
+                "{ok} ? {self.em_opt(src, ty, Some(r.clone()))} : {self.em_opt(src, ty, None)}"
+            },
+            _ => return None,
+        }
+        Some(self.em_bind(src, ty, c.as_str()))
+    }
+
+    /// `char` methods. None if `f` is not one of them.
+    pub fn em_char_intrinsic(mut self, src: Sources, e: Id[Expr], f: str, vs: [String]) -> Val? {
+        const ty = self.ty_of(e)
+        if char_call(f, vs) is Some(c) {
+            return Some(self.em_bind(src, ty, c.as_str()))
+        }
+        const c = match f {
+            "ToDigit" => {
+                const la = self.em_loc(src, self.body.exprs.get(e).span)
+                const r = self.em_temp()
+                self.em_line("const uint32_t {r} = and_char_to_digit({vs[0]}, {vs[1]}, {la});".as_str())
+                "{r} == UINT32_MAX ? {self.em_opt(src, ty, None)} : {self.em_opt(src, ty, Some(r.clone()))}"
+            },
+            "CharFromU32" => {
+                const r = self.em_temp()
+                self.em_line("const uint32_t {r} = and_char_from_u32({vs[0]});".as_str())
+                "{r} == 0x110000U ? {self.em_opt(src, ty, None)} : {self.em_opt(src, ty, Some(r.clone()))}"
+            },
+            _ => return None,
+        }
+        Some(self.em_bind(src, ty, c.as_str()))
+    }
+
+    /// `base[lo..hi]` of a string, array, slice or list.
+    pub fn em_slice(mut self, src: Sources, e: Id[Expr], base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?, inclusive: bool) -> Val {
+        const ty = self.ty_of(e)
+        const la = self.em_loc(src, self.body.exprs.get(e).span)
+        const bt = self.ty_of(base)
+        const text = bt is .Str || bt is .String
+        // The viewed sequence: a pointer and length, or a `str`.
+        var ptr = String.new()
+        var len = String.new()
+        var s = String.new()
+        if text {
+            const v = match self.em_expr(src, base) {
+                .C(c) => c,
+                .Unit => String.new(),
+                .Never => return Val.Never,
+            }
+            const sv = if bt is .String { "and_string_as_str({v})" } else { v }
+            s = self.em_temp()
+            self.em_line("const and_str {s} = {sv};".as_str())
+            len = "{s}.len"
+        } else {
+            match self.em_seq_view(src, base) {
+                Some(x) => {
+                    ptr = x.0.clone()
+                    len = x.1.clone()
+                },
+                None => return Val.Never,
+            }
+        }
+        var lo_v = "(size_t)0".to_string()
+        if lo is Some(x) {
+            lo_v = match self.em_expr(src, x) {
+                .C(c) => c,
+                .Unit => String.new(),
+                .Never => return Val.Never,
+            }
+        }
+        var hi_v = len.clone()
+        if hi is Some(x) {
+            const h = match self.em_expr(src, x) {
+                .C(c) => c,
+                .Unit => String.new(),
+                .Never => return Val.Never,
+            }
+            hi_v = if inclusive { "and_add_usize({h}, 1, {la})" } else { h }
+        }
+        const lt = self.em_temp()
+        const ht = self.em_temp()
+        self.em_line("const size_t {lt} = {lo_v};".as_str())
+        self.em_line("const size_t {ht} = {hi_v};".as_str())
+        const (has_lo, has_hi) = (lo is Some(_), hi is Some(_))
+        if text {
+            return self.em_bind(src, Ty.Str, "and_str_slice({s}, {lt}, {ht}, {has_lo}, {has_hi}, {la})".as_str())
+        }
+        self.em_line("and_check_range({lt}, {ht}, {len}, {has_lo}, {has_hi}, {la});".as_str())
+        const ct = self.c_type(src, ty).unwrap()
+        const et = self.c_type(src, self.em_elem_ty(ty)).unwrap()
+        self.em_bind(src, ty, "({ct}){{ ({et} *){ptr} + {lt}, {ht} - {lt} }}".as_str())
+    }
+}

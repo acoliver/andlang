@@ -104,12 +104,14 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     var texts = m.texts
     var paths = m.paths
     const users = files.len() as! u32
+    const file_name = if src_dir is Some(_) { "src/main.and".to_string() } else { base_name(file) }
     if !derived.is_empty() {
         const (dast, _) = parse_text("derived impls", derived.as_str())?
         files.push(dast)
         texts.push(derived.clone())
-        // Never shown: its diagnostics are reported at the attributes.
-        paths.push("derived impls".to_string())
+        // Its diagnostics are reported at the attributes; panic sites in
+        // it name the entry file, as stage0 names the generated source.
+        paths.push(file_name.clone())
     }
     const std_first = files.len() as! u32
     const dir = std_dir()
@@ -129,8 +131,11 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         aliases.push(a)
     }
     const package = pkgs[0].name.clone()
-    const file_name = if src_dir is Some(_) { "src/main.and".to_string() } else { base_name(file) }
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, warnings: m.warnings, derived: generated, file_name })
+    var pkg_names = List[String].new()
+    for p in pkgs {
+        pkg_names.push(p.name.clone())
+    }
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, warnings: m.warnings, derived: generated, file_name, pkg_names })
 }
 
 /// The last component of a path.

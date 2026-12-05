@@ -1,0 +1,147 @@
+// Closures in C (stage0/src/emit_c/block.rs `closure`, `closure_env`,
+// `closure_prelude`, `closure_signature`): an environment of pointers to
+// the captured locals, and a C function lifted from the body.
+
+import self.types.{Ty}
+import self.ir.{Expr, local_place}
+import self.globals.{Globals, Sources}
+import self.emit_names.{c_prefix}
+import self.emit_fn.{Val, new_fn_state}
+import self.emit_walk.{pre_expr}
+
+impl Globals {
+    pub fn em_closure(mut self, src: Sources, e: Id[Expr], params: [u32], body: Id[Expr], captures: [(u32, bool)], lo: u32, hi: u32) -> Val {
+        const ty = self.ty_of(e)
+        var caps = List[u32].new()
+        for c in captures {
+            if self.c_type(src, self.body.locals[c.0 as usize].ty) is Some(_) {
+                caps.push(c.0)
+            }
+        }
+        const env = match self.em_closure_env(src, caps[..]) {
+            Some(x) => x,
+            None => return Val.Never,
+        }
+        self.em.lifted_count += 1
+        const name = "{c_prefix(src)}_closure{self.em.lifted_count}"
+        const ret_borrows = match ty {
+            .Fn(f) => self.holds_ref(self.tables.fn_types[f as usize].ret),
+            _ => false,
+        }
+        // The lifted function is emitted with its own state.
+        var outer = new_fn_state(self.body.n_loops, ret_borrows)
+        self.em_swap_state(mut outer)
+        for (k, c) in caps.enumerate() {
+            self.em.captures.push((c, k as! u32))
+        }
+        self.em_closure_prelude(src, params, body, lo, hi)
+        const depth = self.em_push_scope()
+        for p in params {
+            self.em_scope_add(p)
+        }
+        const _ = self.em_push_temps()
+        const v = self.em_expr(src, body)
+        if !(v is .Never) {
+            self.em_close(src, depth)
+        }
+        if v is .C(c) {
+            self.em_line("return {c};".as_str())
+        }
+        const sig = self.em_closure_signature(src, ty, params, name.as_str())
+        const def = "{sig} {{\n{self.em.top}{self.em.out}}}\n\n"
+        self.em_swap_state(mut outer)
+        self.em.lifted_protos.push_str("{sig};\n")
+        self.em.lifted_defs.push_str(def.as_str())
+        const ct = self.c_type(src, ty).unwrap()
+        self.em_bind(src, ty, "({ct}){{ .code = {name}, .env = {env} }}".as_str())
+    }
+
+    /// The environment of a closure: an array of pointers to the captured
+    /// locals that have storage, or `NULL`. None if a place diverges.
+    fn em_closure_env(mut self, src: Sources, caps: [u32]) -> String? {
+        if caps.is_empty() {
+            return Some("NULL".to_string())
+        }
+        const t = self.em_temp()
+        self.em.top.push_str("    void *{t}[{caps.len()}];\n")
+        for (k, c) in caps.enumerate() {
+            const ptr = self.em_pointer(src, local_place(c))?
+            self.em_line("{t}[{k}] = (void *){ptr};".as_str())
+        }
+        Some("(void *){t}")
+    }
+
+    /// The start of a lifted closure's body: the environment pointer, the
+    /// pattern-bound locals declared up front, and the drop flags of the
+    /// locals (and moved-out paths) the closure owns, locals `lo..hi`.
+    fn em_closure_prelude(mut self, src: Sources, params: [u32], body: Id[Expr], lo: u32, hi: u32) {
+        self.em_line("void **envp = (void **)env;")
+        self.em_line("(void)envp;")
+        for p in params {
+            if self.c_type(src, self.body.locals[p as usize].ty) is Some(_) {
+                self.em_line("(void){self.em_local_name(p)};".as_str())
+            }
+        }
+        for id in lo..hi {
+            ref l = self.body.locals[id as usize]
+            if l.pattern && self.c_type(src, l.ty) is Some(ct) {
+                self.em_line("{ct} {self.em_local_name(id)};".as_str())
+            }
+        }
+        var exprs = List[Id[Expr]].new()
+        pre_expr(self.body, body, mut exprs)
+        var moved = List[(u32, List[u32])].new()
+        for x in exprs {
+            self.moved_paths(src, x, mut moved)
+        }
+        for id in lo..hi {
+            if self.em_owned(id) {
+                const init = self.body.locals[id as usize].kind is .Param(_)
+                self.em_line("bool {self.em_flag(id)} = {init};".as_str())
+            }
+        }
+        for (k, m) in moved.enumerate() {
+            if m.0 < lo || m.0 >= hi || !self.em_owned(m.0) {
+                continue
+            }
+            const name = "d{m.0}_{k}"
+            const init = self.body.locals[m.0 as usize].kind is .Param(_)
+            self.em_line("bool {name} = {init};".as_str())
+            self.em.path_flags.push((m.0, m.1.clone(), name))
+        }
+    }
+
+    /// The C signature of the function lifted from a closure of type `ty`,
+    /// with the environment as its first parameter.
+    fn em_closure_signature(self, src: Sources, ty: Ty, params: [u32], name: str) -> String {
+        const f = match ty {
+            .Fn(f) => f as usize,
+            _ => panic("a closure of a non-function type"),
+        }
+        var names = List[String].new()
+        for p in params {
+            if self.c_type(src, self.body.locals[p as usize].ty) is Some(_) {
+                names.push(self.em_local_name(p))
+            }
+        }
+        ref ft = self.tables.fn_types[f]
+        var all = List[String].new()
+        var k: usize = 0
+        for p in ft.params {
+            if self.c_type(src, p.ty) is Some(_) {
+                all.push(names[k].clone())
+                k += 1
+            } else {
+                all.push(String.new())
+            }
+        }
+        const (ret, ps) = self.fn_c_parts(src, ft, Some(all[..]))
+        var sig_params = List[String].new()
+        sig_params.push("void *env".to_string())
+        for p in ps {
+            sig_params.push(p.clone())
+        }
+        const sep = ", "
+        "static AND_UNUSED {ret} {name}({sig_params.join(sep)})"
+    }
+}

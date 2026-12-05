@@ -1,0 +1,254 @@
+// Calls, printing, panics and formatting in C (stage0/src/emit_c/expr.rs
+// `call_arg`, `call_expr`, `library_call`, `builtin_expr`, `enum_expr`,
+// `closure_expr`; pat.rs `eval_parts`, `write_values`, `opt`).
+
+import self.types.{Ty, IntTy, FloatTy}
+import self.ir.{Expr, ExprKind, CallArg, FmtPart, FmtSpec, ContractSide, Builtin, LocalKind, copy_place}
+import self.ast.{ParamMode, Span}
+import self.globals.{Globals, Sources}
+import self.emit_names.{c_prefix, c_string, c_int_literal, c_uint_type, c_fmt}
+import self.emit_types.{param_by_pointer}
+import self.emit_fn.{Val, TempDrop, Except}
+import self.emit_def.{em_file_c}
+import self.value.{signed}
+
+/// How a formatted value is written.
+pub copy enum FmtMode {
+    Display,
+    Debug,
+    Spec(FmtSpec),
+    /// A user `fmt` function.
+    User(u32),
+}
+
+impl Globals {
+    /// Adds argument `a`, for a parameter passed as `mode` with type `pty`,
+    /// to `out`; Never if evaluating it diverges.
+    pub fn em_call_arg(mut self, src: Sources, a: CallArg, mode: ParamMode, pty: Ty, ret_ref: bool, mut out: List[String]) -> Val {
+        match a {
+            .Borrow(v) if param_by_pointer(LocalKind.Param(mode), pty, ret_ref) => {
+                if self.c_type(src, pty) is Some(_) {
+                    match self.em_addr_of(src, v) {
+                        .C(c) => out.push(c),
+                        .Unit => out.push(String.new()),
+                        .Never => return Val.Never,
+                    }
+                }
+            },
+            .Borrow(v) | .Take(v) => {
+                match self.em_expr(src, v) {
+                    .C(c) => out.push(c),
+                    _ => if self.ty_of(v) == Ty.Never { return Val.Never },
+                }
+            },
+            .Mut(p, _) => {
+                const pt = self.place_ty(copy_place(p))
+                if self.c_type(src, pt) is Some(_) {
+                    if pt is .Slice(_) {
+                        match self.em_lvalue(src, copy_place(p)) {
+                            Some((lv, _)) => out.push(lv),
+                            None => return Val.Never,
+                        }
+                    } else {
+                        match self.em_pointer(src, copy_place(p)) {
+                            Some(ptr) => out.push(ptr),
+                            None => return Val.Never,
+                        }
+                    }
+                }
+            },
+            .MutView(view, _, _) => {
+                const v = match self.em_expr(src, view) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                if self.c_type(src, self.ty_of(view)) is Some(_) {
+                    out.push(v)
+                }
+            },
+        }
+        Val.Unit
+    }
+
+    /// Calls of functions, printing, panics and `format`.
+    pub fn em_call_expr(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        const span = self.body.exprs.get(e).span
+        match k {
+            .Call(target, args) => self.em_fn_call(src, ty, span, target as usize, args[..]),
+            .Print(b, parts) => {
+                var values = match self.em_eval_parts(src, parts[..]) {
+                    Some(v) => v,
+                    None => return Val.Never,
+                }
+                const err = b is .Eprint || b is .Eprintln
+                const stream = if err { "AND_STDERR" } else { "AND_STDOUT" }
+                values = self.em_buffer_user_parts(src, take values)
+                if err {
+                    self.em_line("and_begin_stderr();")
+                }
+                self.em_write_values(src, stream, values[..])
+                if b is .Println || b is .Eprintln {
+                    self.em_line("and_write_newline({stream});".as_str())
+                }
+                Val.Unit
+            },
+            .Panic(parts) => {
+                var values = match self.em_eval_parts(src, parts[..]) {
+                    Some(v) => v,
+                    None => return Val.Never,
+                }
+                values = self.em_buffer_user_parts(src, take values)
+                self.em_line("and_panic_begin();")
+                self.em_write_values(src, "AND_STDERR", values[..])
+                self.em_line("and_panic_end({self.em_loc(src, span)});".as_str())
+                Val.Never
+            },
+            .Format(parts) => {
+                const values = match self.em_eval_parts(src, parts[..]) {
+                    Some(v) => v,
+                    None => return Val.Never,
+                }
+                const t = self.em_temp()
+                self.em_line("and_string {t} = and_string_new();".as_str())
+                self.em_write_values(src, "((and_out){{0, &{t}}})".as_str(), values[..])
+                Val.C(t)
+            },
+            _ => panic("em_call_expr"),
+        }
+    }
+
+    /// A call of function `t`. A call into the library from user code, or
+    /// of a function with preconditions, records the call site.
+    fn em_fn_call(mut self, src: Sources, ty: Ty, span: Span, t: usize, args: [CallArg]) -> Val {
+        var cargs = List[String].new()
+        const ret_ref = self.holds_ref(self.sigs[t].ret)
+        for (k, a) in args.enumerate() {
+            const pty = self.sigs[t].params[k].ty
+            if self.em_call_arg(src, a, ParamMode.Borrow, pty, ret_ref, mut cargs) is .Never {
+                return Val.Never
+            }
+        }
+        const sep = ", "
+        const call = "{self.mangle(src, t)}({cargs.join(sep)})"
+        const callee_std = self.module_label(src, self.fns[t].decl.file).as_str().starts_with("std:")
+        if (callee_std && !self.em.std_fn) || self.has_preconditions(src, t) {
+            return self.em_library_call(src, ty, span, call.as_str())
+        }
+        self.em_bind(src, ty, call.as_str())
+    }
+
+    /// A library call can re-enter user code, which can in turn call the
+    /// library: the outer call site is restored when it returns.
+    fn em_library_call(mut self, src: Sources, ty: Ty, span: Span, call: str) -> Val {
+        var saved: String? = None
+        if ty != Ty.Never {
+            const s = self.em_temp()
+            self.em_line("const and_location {s} = and_caller;".as_str())
+            saved = Some(s)
+        }
+        const (line, col) = self.em_line_col(src, self.body.file, span.start)
+        self.em_line("and_caller = (and_location){{ {em_file_c(src, self.body.file)}, {line}, {col} }};".as_str())
+        const value = self.em_bind(src, ty, call)
+        if saved is Some(s) {
+            self.em_line("and_caller = {s};".as_str())
+        }
+        value
+    }
+
+    /// The values of a formatted message, in order. The whole message is
+    /// computed before anything is written, so a panic while computing a
+    /// value writes nothing. None if a value diverges.
+    pub fn em_eval_parts(mut self, src: Sources, parts: [FmtPart]) -> List[(Ty, String, FmtMode)]? {
+        var values = List[(Ty, String, FmtMode)].new()
+        for p in parts {
+            const (x, mode) = match p {
+                .Text(s) => {
+                    values.push((Ty.Str, self.em.strings.name(s.as_str()), FmtMode.Display))
+                    continue
+                },
+                .Value(x) => (x, FmtMode.Display),
+                .Debug(x) => (x, FmtMode.Debug),
+                .Spec(x, s) => (x, FmtMode.Spec(s)),
+                .User(x, f, _) => (x, FmtMode.User(f)),
+            }
+            const v = match self.em_expr(src, x) {
+                .C(c) => c,
+                .Unit => String.new(),
+                .Never => return None,
+            }
+            values.push((self.ty_of(x), v, mode))
+        }
+        Some(values)
+    }
+
+    pub fn em_write_values(mut self, src: Sources, out: str, values: [(Ty, String, FmtMode)]) {
+        for val in values {
+            const (ty, v, mode) = (val.0, val.1.clone(), val.2)
+            if mode is .User(f) {
+                // `fmt(self, mut f: Formatter)`: the formatter by pointer.
+                const o = self.em_temp()
+                const name = self.mangle(src, f as usize)
+                const arg = if self.c_type(src, ty) is Some(_) { "{v}, " } else { String.new() }
+                self.em_line("{{ and_out {o} = {out}; (void){name}({arg}&{o}); }}".as_str())
+                continue
+            }
+            const call = match mode {
+                .Spec(s) => em_spec_call(out, ty, v.as_str(), s),
+                _ => em_write_call(out, ty, v.as_str(), mode is .Display),
+            }
+            self.em_line(call.as_str())
+        }
+    }
+
+    /// A message with user `fmt` parts is formatted into a string first:
+    /// user code may panic, and the message is written whole or not at all.
+    pub fn em_buffer_user_parts(mut self, src: Sources, take values: List[(Ty, String, FmtMode)]) -> List[(Ty, String, FmtMode)] {
+        var user = false
+        for v in values {
+            if v.2 is .User(_) {
+                user = true
+            }
+        }
+        if !user {
+            return values
+        }
+        const t = self.em_temp()
+        self.em_line("and_string {t} = and_string_new();".as_str())
+        self.em_write_values(src, "((and_out){{0, &{t}}})".as_str(), values[..])
+        self.em_register_temp(TempDrop { val: t.clone(), ty: Ty.String, except: Except.None })
+        var out = List[(Ty, String, FmtMode)].new()
+        out.push((Ty.String, t, FmtMode.Display))
+        out
+    }
+}
+
+/// Writing a value with a format specification.
+fn em_spec_call(out: str, ty: Ty, v: str, s: FmtSpec) -> String {
+    const f = c_fmt(s)
+    match ty {
+        .Int(t) if signed(t) && !(s.kind == 'x' || s.kind == 'X' || s.kind == 'o' || s.kind == 'b') => "and_fmt_i64({out}, &{f}, (int64_t){v});",
+        .Int(t) => "and_fmt_u64({out}, &{f}, (uint64_t)({c_uint_type(t)}){v});",
+        .Float(ft) => "and_fmt_float({out}, &{f}, (double){v}, {ft is .F32});",
+        .Str => "and_fmt_str({out}, &{f}, {v});",
+        .String => "and_fmt_str({out}, &{f}, and_string_as_str({v}));",
+        .Bool => "and_fmt_bool({out}, &{f}, {v});",
+        .Char => "and_fmt_char({out}, &{f}, {v});",
+        _ => panic("formatting a value of another type"),
+    }
+}
+
+/// Writing a value as `Display` (`display`) or `Debug` does.
+fn em_write_call(out: str, ty: Ty, v: str, display: bool) -> String {
+    match ty {
+        .Str => if display { "and_write_str({out}, {v});" } else { "and_write_debug_str({out}, {v});" },
+        .String => if display { "and_write_str({out}, and_string_as_str({v}));" } else { "and_write_debug_str({out}, and_string_as_str({v}));" },
+        .Char => if display { "and_write_char({out}, {v});" } else { "and_write_debug_char({out}, {v});" },
+        .Bool => "and_write_bool({out}, {v});",
+        .Int(t) => if signed(t) { "and_write_i64({out}, (int64_t){v});" } else { "and_write_u64({out}, (uint64_t){v});" },
+        .Float(.F64) => if display { "and_write_f64({out}, {v});" } else { "and_write_debug_f64({out}, {v});" },
+        .Float(.F32) => if display { "and_write_f32({out}, {v});" } else { "and_write_debug_f32({out}, {v});" },
+        _ => panic("formatting a value of another type"),
+    }
+}

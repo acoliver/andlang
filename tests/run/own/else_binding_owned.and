@@ -1,0 +1,11 @@
+// spec: stmt.bind, pat.refute, own.drop
+// since: v0.09
+// stdout: yes\n
+// `const P = x else { ... }`: the binding outlives the test, so the String
+// it owns is dropped at the end of the block, not after the `if`.
+fn get(n: i32) -> String? { if n > 0 { Some("yes".to_string()) } else { None } }
+
+fn main() {
+    const Some(s) = get(1) else { return }
+    println("{s}")
+}

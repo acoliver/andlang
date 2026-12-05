@@ -1,0 +1,12 @@
+// spec: own.move, own.drop
+// since: v0.09
+// stdout: pair\n
+// A field of a temporary passed by borrow is not moved out: the whole
+// temporary, the field included, is dropped after the statement.
+struct Pair { name: String, n: i32 }
+
+fn make() -> Pair { Pair { name: "pair".to_string(), n: 1 } }
+
+fn show(s: String) { println("{s}") }
+
+fn main() { show(make().name) }

@@ -48,7 +48,7 @@ fn pre_block(b: Body, blk: Id[Block], mut out: List[Id[Expr]]) {
     }
 }
 
-fn pre_expr(b: Body, e: Id[Expr], mut out: List[Id[Expr]]) {
+pub fn pre_expr(b: Body, e: Id[Expr], mut out: List[Id[Expr]]) {
     out.push(e)
     var kids = List[Id[Expr]].new()
     var blocks = List[Id[Block]].new()

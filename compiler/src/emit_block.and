@@ -1,0 +1,305 @@
+// Blocks, statements and branches in C (stage0/src/emit_c/block.rs
+// `block`, `stmt`, `let_stmt`, `assign_stmt`, `binary_op`, `convert`;
+// control.rs `enter_loop`, `branch`).
+
+import self.ast.{BinOp, Span}
+import self.types.{Ty, IntTy, FloatTy}
+import self.ir.{Expr, ExprKind, Block, Stmt, Place, Root, copy_place, local_place}
+import self.globals.{Globals, Sources}
+import self.emit_names.{c_int_type, c_float_type, c_uint_type}
+import self.emit_fn.{Val}
+import self.ir_types.{field_prefix, fields_only}
+import self.value.{signed}
+
+/// A copy of a statement (index expressions are shared).
+fn clone_stmt(s: Stmt) -> Stmt {
+    match s {
+        .Let(id, e) => Stmt.Let(id, e),
+        .LetRef(id, p) => Stmt.LetRef(id, copy_place(p)),
+        .Defer(b) => Stmt.Defer(b),
+        .Assign(p, e) => Stmt.Assign(copy_place(p), e),
+        .CompoundAssign(p, op, e, span) => Stmt.CompoundAssign(copy_place(p), op, e, span),
+        .Expr(e) => Stmt.Expr(e),
+    }
+}
+
+pub fn int_of(t: Ty) -> IntTy {
+    match t {
+        .Int(i) => i,
+        _ => panic("expected an integer type"),
+    }
+}
+
+impl Globals {
+    pub fn em_block(mut self, src: Sources, b: Id[Block]) -> Val {
+        const depth = self.em_push_scope()
+        const n = self.body.blocks.get(b).stmts.len()
+        for i in 0..n {
+            ref blk = self.body.blocks.get(b)
+            const s = clone_stmt(blk.stmts[i])
+            if self.em_stmt(src, s) is .Never {
+                self.em.frames.truncate(depth)
+                return Val.Never
+            }
+        }
+        const v = match self.body.blocks.get(b).tail {
+            Some(t) => {
+                const td = self.em_push_temps()
+                const v = self.em_expr(src, t)
+                if !(v is .Never) {
+                    self.em_close(src, td)
+                }
+                v
+            },
+            None => Val.Unit,
+        }
+        if v is .Never {
+            self.em.frames.truncate(depth)
+            return Val.Never
+        }
+        self.em_close(src, depth)
+        v
+    }
+
+    pub fn em_stmt(mut self, src: Sources, take s: Stmt) -> Val {
+        if s is .Defer(b) {
+            self.em_add_defer(b)
+            return Val.Unit
+        }
+        const depth = self.em_push_temps()
+        const v = self.em_stmt_inner(src, s)
+        if !(v is .Never) {
+            self.em_close(src, depth)
+        }
+        self.em.frames.truncate(depth)
+        v
+    }
+
+    /// One statement other than `defer`.
+    fn em_stmt_inner(mut self, src: Sources, take s: Stmt) -> Val {
+        var s = s
+        match take s {
+            .Expr(e) => {
+                ref x = self.body.exprs.get(e)
+                if x.kind is .Is(_, _, _) {
+                    // A destructuring binding: the pattern always matches.
+                    return self.em_destructure(src, e)
+                }
+                if self.em_expr(src, e) is .Never { Val.Never } else { Val.Unit }
+            },
+            .Let(id, init) => self.em_let(src, id, init),
+            .LetRef(id, p) => {
+                const ty = self.body.locals[id as usize].ty
+                if self.c_type(src, ty) is Some(ct) {
+                    const ptr = match self.em_pointer(src, p) {
+                        Some(x) => x,
+                        None => return Val.Never,
+                    }
+                    self.em_line("{ct} *{self.em_local_name(id)} = {ptr};".as_str())
+                }
+                Val.Unit
+            },
+            .Assign(p, e) => self.em_assign(src, p, e),
+            .CompoundAssign(p, op, e, span) => {
+                const v = match self.em_expr(src, e) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                const (place, ty) = match self.em_lvalue(src, p) {
+                    Some(x) => x,
+                    None => return Val.Never,
+                }
+                const loc = self.em_loc(src, span)
+                const r = self.em_binary_op(op, ty, self.ty_of(e), place.as_str(), v.as_str(), loc.as_str())
+                self.em_line("{place} = {r};".as_str())
+                Val.Unit
+            },
+            .Defer(_) => panic("handled by em_stmt"),
+        }
+    }
+
+    /// `let`: declares the local, initializes it if it has a value, and
+    /// sets its drop flag.
+    fn em_let(mut self, src: Sources, id: u32, init: Id[Expr]?) -> Val {
+        const ty = self.body.locals[id as usize].ty
+        const name = self.em_local_name(id)
+        var value: String? = None
+        if init is Some(e) {
+            value = match self.em_expr(src, e) {
+                .C(c) => Some(c),
+                .Unit => Some(String.new()),
+                .Never => return Val.Never,
+            }
+        }
+        if self.c_type(src, ty) is Some(ct) {
+            match value {
+                Some(v) => self.em_line("{ct} {name} = {v};".as_str()),
+                None => self.em_line("{ct} {name};".as_str()),
+            }
+        }
+        if self.em_owned(id) {
+            if value is Some(_) {
+                self.em_init_place(local_place(id))
+            } else {
+                self.em_line("{self.em_flag(id)} = false;".as_str())
+            }
+            self.em_scope_add(id)
+        }
+        Val.Unit
+    }
+
+    /// `p = e`: the new value is computed, then the old one destroyed
+    /// (under the drop flag of an owned local), then stored.
+    fn em_assign(mut self, src: Sources, take p: Place, e: Id[Expr]) -> Val {
+        const v = match self.em_expr(src, e) {
+            .C(c) => c,
+            .Unit => String.new(),
+            .Never => return Val.Never,
+        }
+        const (place, ty) = match self.em_lvalue(src, copy_place(p)) {
+            Some(x) => x,
+            None => return Val.Never,
+        }
+        if self.c_type(src, ty) is None {
+            return Val.Unit
+        }
+        if self.needs_drop(ty) {
+            const owned_local = if p.root is .Local(id) { self.em_owned(id) && fields_only(p) } else { false }
+            if owned_local && p.root is .Local(id) {
+                const rules = self.em_rules_of(id)
+                self.em_line("if ({self.em_flag(id)}) {{".as_str())
+                self.em.indent += 1
+                var path = field_prefix(p)
+                self.em_drop_at(src, place.as_str(), ty, mut path, rules[..])
+                self.em.indent -= 1
+                self.em_line("}}")
+            } else {
+                self.em_drop_value(src, place.as_str(), ty)
+            }
+        }
+        self.em_line("{place} = {v};".as_str())
+        self.em_init_place(p)
+        Val.Unit
+    }
+
+    /// The rules for destroying (part of) a local: each moved part under
+    /// its flag.
+    pub fn em_rules_of(self, id: u32) -> List[(List[u32], String?)] {
+        var rules = List[(List[u32], String?)].new()
+        for pf in self.em.path_flags {
+            if pf.0 == id {
+                rules.push((pf.1.clone(), Some(pf.2.clone())))
+            }
+        }
+        rules
+    }
+
+    /// Starts emitting loop `id`: a fresh label number and its frame.
+    pub fn em_enter_loop(mut self, id: u32) -> u32 {
+        self.em.tmp += 1
+        self.em.loop_label[id as usize] = self.em.tmp
+        self.em_push_loop(id)
+        self.em.tmp
+    }
+
+    /// A block nested one level deeper, its value assigned to `result`.
+    /// True if it diverges.
+    pub fn em_branch(mut self, src: Sources, b: Id[Block], result: String?) -> bool {
+        self.em.indent += 1
+        self.em_line("{{")
+        self.em.indent += 1
+        const v = self.em_block(src, b)
+        const diverges = match v {
+            .Never => true,
+            .C(c) => {
+                if result is Some(r) {
+                    self.em_line("{r} = {c};".as_str())
+                }
+                false
+            },
+            .Unit => false,
+        }
+        self.em.indent -= 1
+        self.em_line("}}")
+        self.em.indent -= 1
+        diverges
+    }
+
+    /// An uninitialized result variable for a value-producing control-flow
+    /// expression.
+    pub fn em_result_var(mut self, src: Sources, ty: Ty) -> String? {
+        const ct = self.c_type(src, ty)?
+        const t = self.em_temp()
+        self.em_line("{ct} {t};".as_str())
+        Some(t)
+    }
+
+    /// A non-short-circuit binary operator on evaluated operands.
+    pub fn em_binary_op(self, op: BinOp, lt: Ty, rt: Ty, l: str, r: str, loc: str) -> String {
+        if lt is .Float(f) {
+            if op is .Rem {
+                const fmod = if f is .F32 { "fmodf" } else { "fmod" }
+                return "{fmod}({l}, {r})"
+            }
+            return "({l} {op.symbol()} {r})"
+        }
+        if lt is .Str || lt is .String {
+            const lv = if lt is .String { "and_string_as_str({l})" } else { l.to_string() }
+            const rv = if rt is .String { "and_string_as_str({r})" } else { r.to_string() }
+            if op is .Eq || op is .Ne {
+                const neg = if op is .Ne { "!" } else { "" }
+                return "{neg}and_str_eq({lv}, {rv})"
+            }
+            return "(and_str_cmp({lv}, {rv}) {op.symbol()} 0)"
+        }
+        // Comparisons need no helper, whatever the operand type (pointers
+        // too).
+        if lt is .Bool || lt is .Char || op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge {
+            return "({l} {op.symbol()} {r})"
+        }
+        const sfx = int_of(lt).name()
+        match op {
+            .Add => "and_add_{sfx}({l}, {r}, {loc})",
+            .Sub => "and_sub_{sfx}({l}, {r}, {loc})",
+            .Mul => "and_mul_{sfx}({l}, {r}, {loc})",
+            .Div => "and_div_{sfx}({l}, {r}, {loc})",
+            .Rem => "and_rem_{sfx}({l}, {r}, {loc})",
+            .WrappingAdd => "and_wrapping_add_{sfx}({l}, {r})",
+            .WrappingSub => "and_wrapping_sub_{sfx}({l}, {r})",
+            .WrappingMul => "and_wrapping_mul_{sfx}({l}, {r})",
+            .WrappingShl | .WrappingShr => {
+                const name = if op is .WrappingShl { "shl" } else { "shr" }
+                // The count is masked to the bit width, which divides 2^32,
+                // so truncating it first keeps the same low bits.
+                const count = if signed(int_of(rt)) { "(uint32_t)(uint64_t)(int64_t){r}" } else { "(uint32_t){r}" }
+                "and_wrapping_{name}_{sfx}({l}, {count})"
+            },
+            .Shl | .Shr => {
+                const name = if op is .Shl { "shl" } else { "shr" }
+                // Negative counts become huge unsigned values and panic like
+                // any other count of at least the bit width.
+                const count = if signed(int_of(rt)) { "(uint64_t)(int64_t){r}" } else { "(uint64_t){r}" }
+                "and_{name}_{sfx}({l}, {count}, {loc})"
+            },
+            .BitAnd | .BitOr | .BitXor => "({c_int_type(int_of(lt))})({l} {op.symbol()} {r})",
+            .Eq | .Ne | .Lt | .Gt | .Le | .Ge => "({l} {op.symbol()} {r})",
+            .And | .Or => panic("short-circuit operators are emitted separately"),
+        }
+    }
+
+    /// A numeric conversion: `as!` (`wrapping`) or lossless `as`.
+    pub fn em_convert(self, wrapping: bool, from: Ty, to: Ty, v: str) -> String {
+        match to {
+            .Int(t) if from is .Float(_) => "and_f2i_{t.name()}((double){v})",
+            .Float(f) => "({c_float_type(f)}){v}",
+            .Char => "(uint32_t){v}",
+            .Int(t) => {
+                // Converting through the unsigned type of the target makes
+                // the wrap well-defined in C.
+                if wrapping { "({c_int_type(t)})({c_uint_type(t)}){v}" } else { "({c_int_type(t)}){v}" }
+            },
+            _ => panic("an unsupported conversion"),
+        }
+    }
+}

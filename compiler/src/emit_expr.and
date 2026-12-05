@@ -1,0 +1,418 @@
+// Expressions in C (stage0/src/emit_c/expr.rs): the dispatcher, values,
+// operators, branches, loops and jumps. An expression's kind is held aside
+// while it is emitted: its children are other nodes.
+
+import self.ast.{UnOp, BinOp, Span}
+import self.types.{Ty, IntTy, FloatTy}
+import self.ir.{Expr, ExprKind, Block, Place, Proj, copy_place}
+import self.globals.{Globals, Sources}
+import self.emit_names.{c_int_literal, c_float_literal, c_int_type}
+import self.emit_fn.{Val, TempDrop, Except}
+import self.emit_block.{int_of}
+import self.emit_misc.{sort_vals}
+
+/// The C expression of a value that is not `()`, or empty.
+pub fn val_str(v: Val) -> String {
+    match v {
+        .C(c) => c.clone(),
+        _ => String.new(),
+    }
+}
+
+/// One projection between a part and the temporary it is part of: a
+/// field, an index, or (neither) a dereference; its base's type and span.
+copy struct Link {
+    field: u32?
+    index: Id[Expr]?
+    base: Ty
+    span: Span
+}
+
+impl Globals {
+    pub fn em_expr(mut self, src: Sources, e: Id[Expr]) -> Val {
+        // A place (a local or static, or a field path into one) is read
+        // once, into a temporary.
+        if self.place_of(e) is Some(p) {
+            // A unit place (`()` bound by a pattern) has no C variable.
+            if self.c_type(src, self.ty_of(e)) is None {
+                return Val.Unit
+            }
+            return match self.em_lvalue(src, p) {
+                Some((lv, ty)) => self.em_bind(src, ty, lv.as_str()),
+                None => Val.Never,
+            }
+        }
+        var k = ExprKind.Unit
+        self.swap_kind(e, mut k)
+        const v = self.em_kind(src, e, k)
+        self.swap_kind(e, mut k)
+        v
+    }
+
+    fn em_kind(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        match k {
+            .Int(v) => Val.C(c_int_literal(v, int_of(ty))),
+            .Char(c) => Val.C("((uint32_t){c}U)"),
+            .Float(v) => match ty {
+                .Float(f) => Val.C(c_float_literal(v, f)),
+                _ => panic("a float literal of another type"),
+            },
+            .Bool(b) => Val.C(if b { "true".to_string() } else { "false".to_string() }),
+            .Str(s) => Val.C(self.em.strings.name(s.as_str())),
+            .Unit => Val.Unit,
+            .Take(_) | .Move(_) | .Temp(_) | .Struct(_, _) | .Tuple(_) => self.em_value(src, e, k),
+            .Array(_) | .Repeat(_, _) => self.em_array(src, e, k),
+            .Field(_, _) | .Index(_, _) | .Deref(_) => self.em_part_of_temp(src, e, k, false),
+            .Unary(_, _) | .Binary(_, _, _) | .Convert(_, _) => self.em_operator(src, e, k),
+            .If(_, _, _) | .Block(_) | .Loop(_, _) => self.em_branching(src, e, k),
+            .While(_, _, _) | .For(_, _, _, _, _, _) => self.em_loop(src, e, k),
+            .Break(_, _) | .Continue(_) | .Return(_) => self.em_jump(src, k),
+            .Call(_, _) | .Print(_, _) | .Panic(_) | .Format(_) => self.em_call_expr(src, e, k),
+            .SizeOf(_, _) | .StrCall(_, _) | .FloatCall(_, _) | .Exit(_) => self.em_builtin(src, e, k),
+            .Variant(_, _, _) | .Tag(_, _) | .FromTag(_, _) => self.em_enum(src, e, k),
+            .PtrCast(_) | .AddrOf(_, _) | .FnRef(_) | .CallValue(_, _) => self.em_fn_value(src, e, k),
+            .ContractsOn(safety) => {
+                const level = if safety { 1 } else { 2 }
+                self.em_bind(src, ty, "(AND_CONTRACTS >= {level})".as_str())
+            },
+            .ContractFail(side, text, function) => self.em_contract_fail(src, e, side, text.as_str(), function.as_str()),
+            .Intrinsic(f, args) => self.em_intrinsic(src, e, f, args[..]),
+            .Slice(base, lo, hi, inclusive) => self.em_slice(src, e, base, lo, hi, inclusive),
+            .Match(scrut, arms, moves) => self.em_match(src, e, scrut, arms[..], moves),
+            .Is(x, pat, moves) => self.em_is(src, x, pat, moves),
+            .ForEach(id, index, var_, it, body) => self.em_for_each(src, id, index, var_, it, body),
+            .Closure(params, body, captures, lo, hi) => self.em_closure(src, e, params[..], body, captures[..], lo, hi),
+            _ => panic("an expression kind the C emitter never sees"),
+        }
+    }
+
+    /// Moves, temporaries, and struct and tuple values.
+    fn em_value(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        match k {
+            .Take(p) | .Move(p) => {
+                const (lv, lty) = match self.em_lvalue(src, copy_place(p)) {
+                    Some(x) => x,
+                    None => return Val.Never,
+                }
+                const v = self.em_bind(src, lty, lv.as_str())
+                self.em_moved(copy_place(p))
+                v
+            },
+            .Temp(x) => {
+                ref xk = self.body.exprs.get(x)
+                if xk.kind is .Field(_, _) || xk.kind is .Index(_, _) || xk.kind is .Deref(_) {
+                    var inner = ExprKind.Unit
+                    self.swap_kind(x, mut inner)
+                    const v = self.em_part_of_temp(src, x, inner, true)
+                    self.swap_kind(x, mut inner)
+                    return v
+                }
+                const v = match self.em_expr(src, x) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                const xt = self.ty_of(x)
+                const ct = match self.c_type(src, xt) {
+                    Some(c) => c,
+                    None => return Val.Unit,
+                }
+                const t = self.em_temp()
+                self.em_line("{ct} {t} = {v};".as_str())
+                self.em_register_temp(TempDrop { val: t.clone(), ty: xt, except: Except.None })
+                Val.C(t)
+            },
+            .Struct(_, _) | .Tuple(_) => self.em_aggregate(src, e, k),
+            _ => panic("em_value"),
+        }
+    }
+
+    /// Struct and tuple values: the field values in source order, then the
+    /// value.
+    fn em_aggregate(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        match k {
+            .Struct(_, fields) => {
+                // Field values in source order, then the value.
+                var vals = List[(u32, String)].new()
+                for f in fields {
+                    match self.em_expr(src, f.1) {
+                        .C(c) => vals.push((f.0, c)),
+                        _ => if self.ty_of(f.1) == Ty.Never { return Val.Never },
+                    }
+                }
+                sort_vals(mut vals)
+                var inits = List[String].new()
+                for v in vals {
+                    inits.push(".{self.field_c_name(src, ty, v.0)} = {v.1}")
+                }
+                const ct = self.c_type(src, ty).unwrap()
+                const sep = ", "
+                const body = if inits.is_empty() { "0".to_string() } else { inits.join(sep) }
+                self.em_bind(src, ty, "({ct}){{ {body} }}".as_str())
+            },
+            .Tuple(elems) => {
+                var vals = List[String].new()
+                for (i, x) in elems.enumerate() {
+                    match self.em_expr(src, x) {
+                        .C(c) => vals.push(".f{i} = {c}"),
+                        _ => if self.ty_of(x) == Ty.Never { return Val.Never },
+                    }
+                }
+                const ct = self.c_type(src, ty).unwrap()
+                const sep = ", "
+                const body = if vals.is_empty() { "0".to_string() } else { vals.join(sep) }
+                self.em_bind(src, ty, "({ct}){{ {body} }}".as_str())
+            },
+            _ => panic("em_aggregate"),
+        }
+    }
+
+    /// Array values: element lists and `[v; n]`.
+    fn em_array(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        match k {
+            .Array(elems) => {
+                var vals = List[String].new()
+                for x in elems {
+                    match self.em_expr(src, x) {
+                        .C(c) => vals.push(c),
+                        .Never => return Val.Never,
+                        .Unit => {},
+                    }
+                }
+                const ct = match self.c_type(src, ty) {
+                    Some(c) => c,
+                    None => return Val.Unit,
+                }
+                const t = self.em_temp()
+                if vals.is_empty() {
+                    self.em_line("{ct} {t};".as_str())
+                    self.em_line("memset(&{t}, 0, sizeof {t});".as_str())
+                } else {
+                    const sep = ", "
+                    self.em_line("{ct} {t} = {{ {{ {vals.join(sep)} }} }};".as_str())
+                }
+                Val.C(t)
+            },
+            .Repeat(x, n) => {
+                const v = match self.em_expr(src, x) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                const ct = match self.c_type(src, ty) {
+                    Some(c) => c,
+                    None => return Val.Unit,
+                }
+                const t = self.em_temp()
+                self.em_line("{ct} {t};".as_str())
+                if n == 0 {
+                    self.em_line("memset(&{t}, 0, sizeof {t});".as_str())
+                } else {
+                    const i = self.em_temp()
+                    self.em_line("for (size_t {i} = 0; {i} < {n}; {i}++) {t}.a[{i}] = {v};".as_str())
+                }
+                Val.C(t)
+            },
+            _ => panic("em_array"),
+        }
+    }
+
+    /// A field, element or dereference of a temporary (`make().name`): the
+    /// temporary is destroyed at the end of the statement, without the
+    /// part if the part is moved out (not `borrowed`, not copy).
+    fn em_part_of_temp(mut self, src: Sources, e: Id[Expr], k: ExprKind, borrowed: bool) -> Val {
+        var chain = List[Link].new()
+        const cur = self.em_temp_chain(e, k, mut chain)
+        const root = match self.em_expr(src, cur) {
+            .C(c) => c,
+            .Unit => String.new(),
+            .Never => return Val.Never,
+        }
+        const cty = self.ty_of(cur)
+        const ct = match self.c_type(src, cty) {
+            Some(c) => c,
+            None => return Val.Unit,
+        }
+        const r = self.em_temp()
+        self.em_line("{ct} {r} = {root};".as_str())
+        // A path of fields only is moved out of the temporary.
+        var fields: List[u32]? = Some(List.new())
+        var j = chain.len()
+        while j > 0 {
+            j -= 1
+            if chain[j].field is Some(i) && fields is Some(_) {
+                var f = fields.unwrap()
+                f.push(i)
+                fields = Some(f)
+            } else {
+                fields = None
+            }
+        }
+        const ety = self.ty_of(e)
+        const except = match take fields {
+            Some(path) if !borrowed && !self.ir_is_copy(src, ety) => {
+                var ps = List[List[u32]].new()
+                ps.push(path)
+                Except.Static(ps)
+            },
+            _ => Except.None,
+        }
+        self.em_register_temp(TempDrop { val: r.clone(), ty: cty, except })
+        const lv = match self.em_chain_lvalue(src, r, chain[..]) {
+            Some(x) => x,
+            None => return Val.Never,
+        }
+        if self.c_type(src, ety) is None {
+            return Val.Unit
+        }
+        self.em_bind(src, ety, lv.as_str())
+    }
+
+    /// The projections from `e` (of kind `k`, held aside) down to the
+    /// temporary they apply to, outermost first; returns the temporary.
+    fn em_temp_chain(self, e: Id[Expr], k: ExprKind, mut chain: List[Link]) -> Id[Expr] {
+        const span = self.body.exprs.get(e).span
+        var cur = match k {
+            .Field(b, i) => {
+                chain.push(Link { field: Some(i), index: None, base: self.ty_of(b), span })
+                b
+            },
+            .Index(b, i) => {
+                chain.push(Link { field: None, index: Some(i), base: self.ty_of(b), span })
+                b
+            },
+            .Deref(b) => {
+                chain.push(Link { field: None, index: None, base: self.ty_of(b), span })
+                b
+            },
+            _ => panic("a part of a temporary of another kind"),
+        }
+        while self.link_of(cur) is Some(l) {
+            chain.push(l)
+            ref x = self.body.exprs.get(cur)
+            cur = match x.kind {
+                .Field(b, _) | .Index(b, _) | .Deref(b) => b,
+                _ => cur,
+            }
+        }
+        cur
+    }
+
+    /// The projection expression `e` is, if it is one.
+    fn link_of(self, e: Id[Expr]) -> Link? {
+        ref x = self.body.exprs.get(e)
+        const span = x.span
+        match x.kind {
+            .Field(b, i) => Some(Link { field: Some(i), index: None, base: self.ty_of(b), span }),
+            .Index(b, i) => Some(Link { field: None, index: Some(i), base: self.ty_of(b), span }),
+            .Deref(b) => Some(Link { field: None, index: None, base: self.ty_of(b), span }),
+            _ => None,
+        }
+    }
+
+    /// The lvalue of the part of temporary `r` the chain names, with the
+    /// bounds checks of its indices; None if an index diverges.
+    fn em_chain_lvalue(mut self, src: Sources, take r: String, chain: [Link]) -> String? {
+        var lv = r
+        var j = chain.len()
+        while j > 0 {
+            j -= 1
+            if chain[j].field is Some(i) {
+                lv = "{lv}.{self.field_c_name(src, chain[j].base, i)}"
+            } else if chain[j].index is Some(idx) {
+                const i = match self.em_expr(src, idx) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return None,
+                }
+                const (ptr, len) = self.em_seq_parts(src, lv.as_str(), chain[j].base)
+                const kv = self.em_temp()
+                const at = self.em_loc(src, chain[j].span)
+                self.em_line("const size_t {kv} = and_index({i}, {len}, {at});".as_str())
+                lv = "{ptr}[{kv}]"
+            } else {
+                lv = "(*{lv})"
+            }
+        }
+        Some(lv)
+    }
+
+    /// Unary and binary operators and conversions.
+    fn em_operator(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const ty = self.ty_of(e)
+        const span = self.body.exprs.get(e).span
+        match k {
+            .Unary(op, x) => self.em_unary(src, ty, span, op, x),
+            .Binary(op, l, r) if op is .And || op is .Or => self.em_logic(src, op, l, r),
+            .Binary(op, l, r) => {
+                const lv = match self.em_expr(src, l) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                const rv = match self.em_expr(src, r) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                const loc = self.em_loc(src, span)
+                const c = self.em_binary_op(op, self.ty_of(l), self.ty_of(r), lv.as_str(), rv.as_str(), loc.as_str())
+                self.em_bind(src, ty, c.as_str())
+            },
+            .Convert(wrapping, x) => {
+                const v = match self.em_expr(src, x) {
+                    .C(c) => c,
+                    .Unit => String.new(),
+                    .Never => return Val.Never,
+                }
+                const c = self.em_convert(wrapping, self.ty_of(x), ty, v.as_str())
+                self.em_bind(src, ty, c.as_str())
+            },
+            _ => panic("em_operator"),
+        }
+    }
+
+    fn em_unary(mut self, src: Sources, ty: Ty, span: Span, op: UnOp, x: Id[Expr]) -> Val {
+        const v = match self.em_expr(src, x) {
+            .C(c) => c,
+            .Unit => String.new(),
+            .Never => return Val.Never,
+        }
+        const c = match op {
+            .Neg | .WrappingNeg if ty is .Float(_) => "(-{v})",
+            .Neg => "and_neg_{int_of(ty).name()}({v}, {self.em_loc(src, span)})",
+            .WrappingNeg => "and_wrapping_neg_{int_of(ty).name()}({v})",
+            .Not => "!{v}",
+            .BitNot => "({c_int_type(int_of(ty))})~{v}",
+            .Deref => panic("raw pointer dereference"),
+        }
+        self.em_bind(src, ty, c.as_str())
+    }
+
+    /// `&&` and `||`: the right operand only if the left does not decide.
+    fn em_logic(mut self, src: Sources, op: BinOp, l: Id[Expr], r: Id[Expr]) -> Val {
+        const lv = match self.em_expr(src, l) {
+            .C(c) => c,
+            .Unit => String.new(),
+            .Never => return Val.Never,
+        }
+        const t = self.em_temp()
+        self.em_line("bool {t} = {lv};".as_str())
+        const cond = if op is .And { t.clone() } else { "!{t}" }
+        self.em_line("if ({cond}) {{".as_str())
+        self.em.indent += 1
+        const td = self.em_push_temps()
+        if self.em_expr(src, r) is .C(rv) {
+            self.em_close(src, td)
+            self.em_line("{t} = {rv};".as_str())
+        }
+        self.em.frames.truncate(td)
+        self.em.indent -= 1
+        self.em_line("}}")
+        Val.C(t)
+    }
+}

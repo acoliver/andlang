@@ -1,0 +1,223 @@
+// The parts of the C translation unit around the function definitions
+// (stage0/src/emit_c/program.rs `extern_decl`, `emit_thunks`,
+// `emit_glue`, `glue_body`, `emit_prototypes`, `emit_c_main`,
+// `main_error_write`) and the runtime the C starts with.
+
+import std.env
+import std.fs
+import std.path
+import self.types.{Ty, FloatTy}
+import self.ir.{LocalKind}
+import self.ast.{ParamMode}
+import self.types.{FnTy, FnParam}
+import self.globals.{Globals, Sources}
+import self.emit_names.{c_prefix}
+import self.value.{signed}
+
+/// The directory of the C runtime headers (`andlang_rt.h`), next to the
+/// standard library's sources.
+fn runtime_dir() -> String {
+    if env.get("ANDLANG_RUNTIME_DIR") is Some(d) { d } else { "stage0/runtime".to_string() }
+}
+
+/// The text of runtime header `name`; empty if it cannot be read.
+pub fn runtime_header(name: str) -> String? {
+    match fs.read_to_string(path.join(runtime_dir().as_str(), name).as_str()) {
+        Ok(t) => Some(t),
+        Err(_) => None,
+    }
+}
+
+/// Writes the `Display` form of the error of `main` to stderr.
+fn main_error_write(err_ty: Ty, v: str) -> String {
+    match err_ty {
+        .Str => "and_write_str(AND_STDERR, {v});",
+        .String => "and_write_str(AND_STDERR, and_string_as_str({v}));",
+        .Char => "and_write_char(AND_STDERR, {v});",
+        .Bool => "and_write_bool(AND_STDERR, {v});",
+        .Int(t) => if signed(t) { "and_write_i64(AND_STDERR, (int64_t){v});" } else { "and_write_u64(AND_STDERR, (uint64_t){v});" },
+        .Float(.F64) => "and_write_f64(AND_STDERR, {v});",
+        .Float(.F32) => "and_write_f32(AND_STDERR, {v});",
+        _ => panic("the error type of `main` is displayable"),
+    }
+}
+
+impl Globals {
+    /// The declaration of foreign function `i` (whose body is `self.body`),
+    /// under a name that cannot clash with the C library's declarations;
+    /// the assembler label binds it to the C symbol. None for the C
+    /// allocator, which the runtime declares.
+    pub fn em_extern_decl(self, src: Sources, i: usize) -> String? {
+        const name = self.fn_ir_name(src, i)
+        const sym = name.as_str()[1..name.len()]
+        if sym == "malloc" || sym == "calloc" || sym == "realloc" || sym == "free" {
+            return None
+        }
+        ref sig = self.sigs[i]
+        const ret = if sig.ret == Ty.Never { "AND_NORETURN void".to_string() } else { self.c_type_or_void(src, sig.ret) }
+        var params = List[String].new()
+        for k in 0..sig.params.len() {
+            if self.c_type(src, self.body.locals[k].ty) is Some(ct) {
+                params.push("{ct} l{k}")
+            }
+        }
+        const sep = ", "
+        const ps = if params.is_empty() { "void".to_string() } else { params.join(sep) }
+        Some("extern {ret} {self.mangle(src, i)}({ps}) __asm__(AND_SYM(\"{sym}\"));")
+    }
+
+    /// The thunk of function `i` (whose body is `self.body`), a function
+    /// used as a value: the closure convention, calling it.
+    pub fn em_thunk(mut self, src: Sources, i: usize) {
+        var ps = List[FnParam].new()
+        for k in 0..self.sigs[i].params.len() {
+            ref l = self.body.locals[k]
+            const mode = match l.kind {
+                .Param(m) => m,
+                _ => ParamMode.Borrow,
+            }
+            ps.push(FnParam { mode, ty: l.ty })
+        }
+        const ft = FnTy { params: ps, ret: self.sigs[i].ret, c_abi: false }
+        var names = List[String].new()
+        var args = List[String].new()
+        for k in 0..ft.params.len() {
+            names.push("a{k}")
+            if self.c_type(src, ft.params[k].ty) is Some(_) {
+                args.push("a{k}")
+            }
+        }
+        const (ret, cps) = self.fn_c_parts(src, ft, Some(names[..]))
+        var sig_params = List[String].new()
+        sig_params.push("void *env".to_string())
+        for p in cps {
+            sig_params.push(p.clone())
+        }
+        const sep = ", "
+        const sig = "static AND_UNUSED {ret} {c_prefix(src)}_thunk{i}({sig_params.join(sep)})"
+        const call = "{self.mangle(src, i)}({args.join(sep)})"
+        const body = if ret.as_str() == "void" { "{call};" } else { "return {call};" }
+        self.em.lifted_protos.push_str("{sig};\n")
+        self.em.lifted_defs.push_str("{sig} {{\n    (void)env;\n    {body}\n}}\n\n")
+    }
+
+    /// The drop functions of the types used, including those their own
+    /// fields need.
+    pub fn em_glue_defs(mut self, src: Sources) -> String {
+        var out = String.new()
+        var i: usize = 0
+        while i < self.em.glue.len() {
+            const t = self.em.glue[i]
+            const body = self.em_glue_body(src, t)
+            const ct = self.c_type(src, t).unwrap()
+            out.push_str("static AND_UNUSED void {c_prefix(src)}_drop{i}({ct} *p) {{\n")
+            out.push_str(body.as_str())
+            out.push_str("}}\n\n")
+            i += 1
+        }
+        out
+    }
+
+    /// One field's drop, if it needs one.
+    fn em_glue_field(mut self, src: Sources, mut s: String, lv: str, ft: Ty, indent: str) {
+        if self.needs_drop(ft) {
+            const g = self.em_glue_name(src, ft)
+            s.push_str("{indent}{g}(&{lv});\n")
+        }
+    }
+
+    /// The body of the drop function of `t`: its `Drop` implementation
+    /// first, then the fields in declaration order (an enum's active
+    /// payload; array elements in index order).
+    fn em_glue_body(mut self, src: Sources, t: Ty) -> String {
+        var s = String.new()
+        match t {
+            .String => s.push_str("    and_free(p->ptr);\n"),
+            .Boxed(b) => {
+                self.em_glue_field(src, mut s, "**p", self.tables.boxes[b as usize], "    ")
+                s.push_str("    and_free(*p);\n")
+            },
+            .Array(a) => {
+                const (et, n) = self.tables.arrays[a as usize]
+                s.push_str("    for (size_t i = 0; i < {n}; i++) {{\n")
+                self.em_glue_field(src, mut s, "p->a[i]", et, "        ")
+                s.push_str("    }}\n")
+            },
+            .Tuple(id) => {
+                for k in 0..self.tables.tuples[id as usize].len() {
+                    const ft = self.tables.tuples[id as usize][k]
+                    self.em_glue_field(src, mut s, "p->f{k}".as_str(), ft, "    ")
+                }
+            },
+            .Struct(sid) => {
+                if self.structs[sid as usize].drop_fn is Some(f) {
+                    s.push_str("    {self.mangle(src, f as usize)}(p);\n")
+                }
+                for k in 0..self.structs[sid as usize].fields.len() {
+                    const ft = self.structs[sid as usize].fields[k].ty
+                    const lv = "p->{self.field_c_name(src, t, k as! u32)}"
+                    self.em_glue_field(src, mut s, lv.as_str(), ft, "    ")
+                }
+            },
+            .Enum(e) => self.em_enum_glue(src, e, mut s),
+            _ => panic("drop glue for another type"),
+        }
+        s
+    }
+
+    fn em_enum_glue(mut self, src: Sources, e: u32, mut s: String) {
+        if self.enums[e as usize].drop_fn is Some(f) {
+            s.push_str("    {self.mangle(src, f as usize)}(p);\n")
+        }
+        for v in 0..self.enums[e as usize].variants.len() {
+            var any = false
+            for f in self.enums[e as usize].variants[v].fields {
+                if self.needs_drop(f.ty) {
+                    any = true
+                }
+            }
+            if !any {
+                continue
+            }
+            s.push_str("    if (p->tag == {self.tag_literal(e, v as! u32)}) {{\n")
+            for k in 0..self.enums[e as usize].variants[v].fields.len() {
+                const ft = self.enums[e as usize].variants[v].fields[k].ty
+                self.em_glue_field(src, mut s, "p->u.v{v}.f{k}".as_str(), ft, "        ")
+            }
+            s.push_str("    }}\n")
+        }
+    }
+
+    /// The prototypes of the drop functions.
+    pub fn em_glue_protos(self, src: Sources) -> String {
+        var out = String.new()
+        for (i, t) in self.em.glue.enumerate() {
+            out.push_str("static AND_UNUSED void {c_prefix(src)}_drop{i}({self.c_type(src, t).unwrap()} *p);\n")
+        }
+        out
+    }
+
+    /// The C `main`: runs the program's `main`; one returning `Err(e)`
+    /// prints `error: {e}` and exits with 1.
+    pub fn em_c_main(self, src: Sources, main: usize) -> String {
+        var out = "int main(int argc, char **argv) {{\n    and_runtime_init();\n    and_rt_args_init(argc, argv);\n".to_string()
+        const ret = self.sigs[main].ret
+        const name = self.mangle(src, main)
+        match ret {
+            .Enum(e) => {
+                const err_ty = self.enums[e as usize].variants[1].fields[0].ty
+                out.push_str("    const {self.c_type(src, ret).unwrap()} r = {name}();\n")
+                out.push_str("    if (r.tag == {self.tag_literal(e, 1)}) {{\n")
+                out.push_str("        and_begin_stderr();\n")
+                out.push_str("        and_write_bytes(AND_STDERR, \"error: \", 7);\n")
+                const v = "r.u.v1.f0"
+                out.push_str("        {main_error_write(err_ty, v)}\n")
+                out.push_str("        and_write_newline(AND_STDERR);\n")
+                out.push_str("        and_exit(1);\n    }}\n")
+            },
+            _ => out.push_str("    {name}();\n"),
+        }
+        out.push_str("    return and_exit_ok();\n}}\n")
+        out
+    }
+}
