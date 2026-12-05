@@ -39,7 +39,15 @@ const msg = "hello {name}, {1 + 2}"   // interpolation produces String
   `a.checked_add(b)` (returns `T?`), `a.saturating_add(b)` to opt out.
   [types.int.overflow]
 - No implicit conversions. `x as i64` (lossless only), `x as? u8`
-  (returns `u8?`), `x as! u8` (truncating). [types.conv]
+  (returns `u8?`; not yet in stage0), `x as! u8` (truncating).
+  `xs.len()` is a `usize`: `xs.len() as! i64`. [types.conv]
+- Integer methods: `abs`, `pow`, `min`, `max`, `count_ones`,
+  `leading_zeros`, `trailing_zeros`, `to_string`, and the `wrapping_`,
+  `checked_` and `saturating_` forms of `add`, `sub` and `mul`. `char`
+  methods: `is_alphabetic`, `is_numeric`, `is_alphanumeric`,
+  `is_whitespace`, `is_ascii`, `is_ascii_digit`, `is_ascii_alphabetic`,
+  `to_ascii_lowercase`, `to_ascii_uppercase`, `to_digit(radix)` (a `u32?`),
+  `len_utf8`. There is no `rem_euclid`, `to_upper` or `is_lowercase`.
 - `const`-bound values cannot be reassigned or mutated; `var` can.
 
 ## 3. Functions
@@ -145,7 +153,9 @@ defer file.close()              // runs when the enclosing block exits
 ```
 
 Conditions must be `bool`. Assignment is a statement (`x = y = 1` is an
-error).
+error). A block's last expression is its value, and a loop body must be
+`()`: when the last line of a body is a call whose result is not needed,
+write `const _ = seen.insert(x)` or end the line with `;`.
 
 ## 6. Pattern matching
 
@@ -266,6 +276,9 @@ var b = Box.new(Node { value: 1, next: None })
 
 - `str` is a borrowed UTF-8 view; `String` is owned. Strings cannot be
   indexed by integer; use `.bytes()`, `.chars()` or byte-range slices.
+  The pieces of a string (`.chars()`, `.bytes()`, `.char_indices()`,
+  `.split(sep)`, `.lines()`) are iterated with `for`; stage0 does not yet
+  allow them elsewhere, so collect them into a `List` in the loop.
 - `Map` and `Set` iterate in insertion order (deterministic output).
 - Graph-like data uses `Arena[T]` and copyable `Id[T]` handles.
 
