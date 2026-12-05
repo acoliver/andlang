@@ -64,7 +64,30 @@ impl Globals {
         if f.export is Some(_) {
             return "{hints}{ret} {self.mangle(src, i)}({ps})"
         }
+        if self.em.split {
+            // Called from other units; `inline` would not emit it either.
+            const hint = if hints == "inline " { "" } else { hints }
+            return "AND_UNUSED {hint}{ret} {self.mangle(src, i)}({ps})"
+        }
         "static AND_UNUSED {hints}{ret} {self.mangle(src, i)}({ps})"
+    }
+
+    /// The declaration of live function `i`, whose body is `self.body`: a
+    /// foreign function's, or the prototype of its definition.
+    pub fn prototype(self, src: Sources, i: usize) -> String {
+        if self.fn_kind(src, i) == "extern" {
+            return match self.em_extern_decl(src, i) {
+                Some(d) => "{d}\n",
+                None => String.new(),
+            }
+        }
+        const sig = self.signature(src, i)
+        ref info = self.fns[i]
+        const f = fn_decl(src, info.decl, info.member)
+        match f.export {
+            Some(e) => "{sig} __asm__(AND_SYM(\"{e.name}\"));\n",
+            None => "{sig};\n",
+        }
     }
 
     /// The C definition of function `i`, whose body is `self.body`; None if

@@ -175,24 +175,35 @@ impl Globals {
 
     /// The string constants of the live functions, declared in `head`.
     pub fn emit_strings(self, bodies: [Body?], live: [bool], mut head: String) -> Strings {
-        var all = List[String].new()
+        var strings = new_strings()
         for i in 0..bodies.len() {
             if live[i] && bodies[i] is Some(b) {
-                for e in preorder(b) {
-                    ref x = b.exprs.get(e)
-                    expr_strings(b, x.kind, mut all)
-                }
-            }
-        }
-        var strings = Strings { list: List.new(), index: Map.new() }
-        for s in all {
-            if !strings.index.contains_key(s) {
-                const n = strings.list.len()
-                strings.index.insert(s.clone(), n)
-                strings.list.push(s.clone())
-                head.push_str("static const and_str and_str_{n} = {{ (const uint8_t *){c_string(s.as_str())}, {s.len()} }};\n")
+                add_strings(b, mut strings, mut head)
             }
         }
         strings
+    }
+}
+
+/// No string constants yet.
+pub fn new_strings() -> Strings {
+    Strings { list: List.new(), index: Map.new() }
+}
+
+/// Numbers the string constants of `b` not yet in `strings`, in order of
+/// first use, declaring each in `head`.
+pub fn add_strings(b: Body, mut strings: Strings, mut head: String) {
+    var all = List[String].new()
+    for e in preorder(b) {
+        ref x = b.exprs.get(e)
+        expr_strings(b, x.kind, mut all)
+    }
+    for s in all {
+        if !strings.index.contains_key(s) {
+            const n = strings.list.len()
+            strings.index.insert(s.clone(), n)
+            strings.list.push(s.clone())
+            head.push_str("static const and_str and_str_{n} = {{ (const uint8_t *){c_string(s.as_str())}, {s.len()} }};\n")
+        }
     }
 }

@@ -1,13 +1,18 @@
 /* Andlang runtime for C output (stage0). Included verbatim at the top of
- * every generated C file, so the output is a single self-contained
- * translation unit. C11 plus the GCC/Clang overflow builtins, which every
- * supported C compiler provides. */
+ * every generated C file, so the output is a self-contained translation
+ * unit (or, split, units that share it; see AND_SECONDARY_UNIT). C11 plus
+ * the GCC/Clang overflow builtins, which every supported C compiler
+ * provides. */
 #ifndef ANDLANG_RT_H
 #define ANDLANG_RT_H
 
-/* POSIX (sigaltstack, sigaction) under -std=c11. */
+/* POSIX (sigaltstack, sigaction) under -std=c11; on macOS also the
+ * processor count, which X/Open does not define. */
 #if !defined(_WIN32) && !defined(_XOPEN_SOURCE)
 #define _XOPEN_SOURCE 700
+#endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
 #endif
 
 #include <errno.h>
@@ -18,6 +23,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* A program may be compiled as several C units (`andlang build` splits a
+ * large program by module). They share one copy of the runtime's state and
+ * of the functions the standard library calls: the primary unit defines
+ * them, and every other unit is compiled with AND_SECONDARY_UNIT and only
+ * declares the state. */
+#ifdef AND_SECONDARY_UNIT
+#define AND_SHARED extern
+#else
+#define AND_SHARED
+#endif
 
 #if defined(__GNUC__) || defined(__clang__)
 #define AND_NORETURN __attribute__((noreturn))
@@ -61,7 +77,7 @@ typedef struct {
 #include <unistd.h>
 /* Set while the runtime is inside stdio, so the stack-overflow handler
  * knows whether flushing stdout is safe. */
-static volatile sig_atomic_t and_in_io = 0;
+AND_SHARED volatile sig_atomic_t and_in_io;
 #define AND_IO_BEGIN() (and_in_io = 1)
 #define AND_IO_END() (and_in_io = 0)
 #else
@@ -331,7 +347,7 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_out_of_memory(void) {
  * makes is freed by the destruction the compiler inserts, so a nonzero
  * count at a normal exit is a compiler bug ([own.drop]). */
 #ifdef AND_COUNT_ALLOCS
-static long and_live_allocs = 0;
+AND_SHARED long and_live_allocs;
 #define AND_COUNT(n) (and_live_allocs += (n))
 #else
 #define AND_COUNT(n) ((void)0)
@@ -644,6 +660,7 @@ static AND_UNUSED and_fs_read_result and_fs_read_to_string(and_str path) {
     return result;
 }
 
+#ifndef AND_SECONDARY_UNIT
 /* Private ABI for the standard library. out must point to a live owned
  * String. Only replace it after the entire read and validation succeed. */
 int32_t and_rt_fs_read_utf8(uint8_t *path, size_t length, and_string *out) {
@@ -726,7 +743,9 @@ int32_t and_rt_stream_flush(int32_t fd) {
     if (fflush(fd == 2 ? stderr : stdout) != 0) return errno != 0 ? errno : EIO;
     return 0;
 }
+#endif
 
+#ifndef AND_SECONDARY_UNIT
 /* std.process: runs `program` with `args` (each an owned String), waiting for
  * it. With `capture`, its stdout and stderr are appended to `out`/`err`;
  * otherwise it shares this process's streams. `*status` is the exit code, or
@@ -969,6 +988,62 @@ int32_t and_rt_fs_exists(uint8_t *path, size_t length, bool *exists) {
 }
 
 uint32_t and_rt_process_id(void) { return (uint32_t)getpid(); }
+
+/* std.process: starts `program` with `args` without waiting for it, sharing
+ * this process's streams, except that its stderr goes to the file at
+ * `err_path` (created or truncated) when `err_length` is not 0. Sets
+ * `*pid`; returns 0 or an errno value. */
+int32_t and_rt_command_spawn(uint8_t *program, size_t program_length, and_string *args, size_t arg_count,
+                             uint8_t *err_path, size_t err_length, int64_t *pid) {
+    char **argv = (char **)and_alloc((arg_count + 2) * sizeof(char *));
+    int code = 0;
+    size_t made = 0;
+    argv[made] = and_c_string(program, program_length);
+    if (argv[made] == NULL) code = EINVAL;
+    for (size_t i = 0; code == 0 && i < arg_count; i++) {
+        argv[++made] = and_c_string(args[i].ptr, args[i].len);
+        if (argv[made] == NULL) code = EINVAL;
+    }
+    char *c_err = NULL;
+    if (code == 0 && err_length != 0) {
+        c_err = and_c_string(err_path, err_length);
+        if (c_err == NULL) code = EINVAL;
+    }
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    if (c_err != NULL) posix_spawn_file_actions_addopen(&actions, 2, c_err, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    pid_t child = 0;
+    if (code == 0) {
+        argv[made + 1] = NULL;
+        fflush(stdout);
+        fflush(stderr);
+        code = posix_spawnp(&child, argv[0], &actions, NULL, argv, environ);
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    for (size_t i = 0; i <= made; i++) {
+        if (argv[i] != NULL) and_free(argv[i]);
+    }
+    and_free(argv);
+    if (c_err != NULL) and_free(c_err);
+    *pid = (int64_t)child;
+    return code;
+}
+
+/* std.process: waits for the child `pid`; `*status` as in and_rt_command_run. */
+int32_t and_rt_command_wait(int64_t pid, int32_t *status) {
+    int wstatus = 0;
+    while (waitpid((pid_t)pid, &wstatus, 0) < 0) {
+        if (errno != EINTR) return errno;
+    }
+    *status = WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : WIFSIGNALED(wstatus) ? -WTERMSIG(wstatus) : -1;
+    return 0;
+}
+
+/* std.env: the number of processors online (at least 1). */
+size_t and_rt_cpu_count(void) {
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (size_t)n : 1;
+}
 #endif
 
 /* Private ABI for std.env: the target's operating system (0), architecture
@@ -1000,11 +1075,13 @@ void and_rt_target_fact(int32_t which, and_string *out) {
     *out = and_string_new();
     and_string_push_str(out, (and_str){(const uint8_t *)fact, strlen(fact)});
 }
+#endif
+
+#ifndef AND_SECONDARY_UNIT
+size_t and_rt_cstr_len(uint8_t *p) { return strlen((const char *)p); }
 
 /* Replaces *out with `length` bytes at `bytes` and returns true, if they are
  * UTF-8; else leaves it and returns false. For C strings ([ffi.cstr]). */
-size_t and_rt_cstr_len(uint8_t *p) { return strlen((const char *)p); }
-
 bool and_rt_utf8_string(uint8_t *bytes, size_t length, and_string *out) {
     size_t invalid_at;
     if (!and_fs_valid_utf8(bytes, length, &invalid_at)) return false;
@@ -1013,16 +1090,18 @@ bool and_rt_utf8_string(uint8_t *bytes, size_t length, and_string *out) {
     and_string_push_str(out, (and_str){bytes, length});
     return true;
 }
+#endif
 
 /* Process arguments and environment, for std.env. */
-static int and_argc;
-static char **and_argv;
+AND_SHARED int and_argc;
+AND_SHARED char **and_argv;
 
 static AND_UNUSED void and_rt_args_init(int argc, char **argv) {
     and_argc = argc;
     and_argv = argv;
 }
 
+#ifndef AND_SECONDARY_UNIT
 int32_t and_rt_arg_count(void) { return (int32_t)and_argc; }
 
 /* Replaces *out with argument i (0 <= i < and_rt_arg_count()). */
@@ -1058,6 +1137,7 @@ void and_rt_os_error_message(int32_t code, and_string *out) {
     *out = and_string_new();
     and_string_push_str(out, (and_str){(const uint8_t *)message, len});
 }
+#endif
 
 static AND_UNUSED void and_string_push(and_string *s, uint32_t c) {
     uint8_t b[4];

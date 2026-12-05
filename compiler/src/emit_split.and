@@ -1,0 +1,178 @@
+// A large program's C as separately compiled units, for `andlang build`.
+// stage0 always emits one translation unit, and `emit-c` still does. But
+// a C compiler's time on one unit grows faster than the unit (the
+// compiler's own 10.8 MB of C takes about 23 s as one unit and under 2 s
+// as dozens compiled in parallel), and one unit must be recompiled
+// whole after any edit. So a build splits a program with more than
+// SPLIT_FUNCTIONS live functions.
+//
+// Every unit includes one common header: the runtime, the file name, the
+// caller location (one, shared by every unit), the types, the statics and
+// the prototype of every function. A unit holds the definitions of
+// consecutive functions of one source file, closed after about
+// UNIT_BYTES of C, with the string constants, drop functions, lifted
+// closures and thunks they use, local to it (`static`) and numbered
+// within it; the functions themselves have external linkage. The first
+// unit holds the C `main` and defines the runtime's shared state. So
+// editing a function body changes only its own unit, unless the edit
+// changes a type, a signature or which functions there are.
+//
+// `ANDLANG_SPLIT_FUNCTIONS` sets the threshold (0 splits every program,
+// which the tests use to build every fixture as units).
+
+import std.env
+import self.globals.{Globals, Sources}
+import self.body.{Body, new_body}
+import self.types.{Ty}
+import self.emit_names.{c_string}
+import self.emit_unit.{runtime_header}
+import self.emit_walk.{add_strings, new_strings}
+import self.token.{clone_opt}
+
+/// A program's C as units: each includes `common`; `units[0]` holds the C
+/// `main`.
+pub struct CUnits {
+    pub common: String
+    pub units: List[String]
+    pub libraries: List[String]
+}
+
+/// A program with more live functions than this is built as units,
+/// unless `ANDLANG_SPLIT_FUNCTIONS` gives another number.
+const SPLIT_FUNCTIONS: usize = 256
+
+/// Whether a program with `n` live functions is built as units.
+pub fn split_build(n: usize) -> bool {
+    var limit = SPLIT_FUNCTIONS
+    if env.get("ANDLANG_SPLIT_FUNCTIONS") is Some(v) && !v.is_empty() {
+        var k: usize = 0
+        for c in v.as_str().chars() {
+            if !c.is_ascii_digit() {
+                return n > SPLIT_FUNCTIONS
+            }
+            k = k * 10 + (c as u32 - 48) as usize
+        }
+        limit = k
+    }
+    n > limit
+}
+
+/// A unit is closed once its definitions reach this many bytes of C.
+const UNIT_BYTES: usize = 262144
+
+impl Globals {
+    /// The units of the program whose live functions are `live`; the
+    /// status if a function needs a form not yet ported.
+    pub fn split_units(mut self, src: Sources, mut bodies: List[Body?], live: [bool], main: usize) -> Result[CUnits, i32] {
+        self.em.split = true
+        const common = self.split_common(src, mut bodies, live)
+        var units = List[String].new()
+        self.unit_reset()
+        const c_main = self.em_c_main(src, main)
+        units.push(self.unit_text(src, String.new(), c_main))
+        var by_file = List[List[usize]].new()
+        for _ in 0..src.files.len() {
+            by_file.push(List.new())
+        }
+        for i in 0..bodies.len() {
+            if live[i] && self.fn_kind(src, i) != "extern" {
+                by_file[self.fns[i].decl.file as usize].push(i)
+            }
+        }
+        for group in by_file {
+            if self.file_units(src, mut bodies, group[..], mut units) is Some(status) {
+                return Err(status)
+            }
+        }
+        Ok(CUnits { common, units, libraries: self.link_library_list(src) })
+    }
+
+    /// The header every unit includes: the runtime, the file name, the
+    /// shared caller location, the types, the statics and the prototypes.
+    fn split_common(mut self, src: Sources, mut bodies: List[Body?], live: [bool]) -> String {
+        var c = runtime_header("andlang_rt.h").unwrap()
+        c.push_str("\n")
+        c.push_str("static const char AND_FILE[] = {c_string(src.file_name.as_str())};\n")
+        c.push_str("AND_SHARED and_location and_caller;\n\n")
+        self.emit_types(src, mut c)
+        self.emit_statics(src, mut c)
+        c.push_str("\n")
+        for i in 0..bodies.len() {
+            if live[i] {
+                self.body = bodies[i].take_out().unwrap()
+                c.push_str(self.prototype(src, i).as_str())
+                bodies[i] = Some(std.mem.replace(mut self.body, new_body(0, Ty.Unit, None)))
+            }
+        }
+        c
+    }
+
+    /// The units of one file's functions `fns`, in order.
+    fn file_units(mut self, src: Sources, mut bodies: List[Body?], fns: [usize], mut units: List[String]) -> i32? {
+        var k: usize = 0
+        while k < fns.len() {
+            self.unit_reset()
+            var strings = String.new()
+            var defs = String.new()
+            while k < fns.len() && defs.len() < UNIT_BYTES {
+                const i = fns[k]
+                if bodies[i] is Some(b) {
+                    add_strings(b, mut self.em.strings, mut strings)
+                }
+                self.body = bodies[i].take_out().unwrap()
+                match self.fn_definition(src, i) {
+                    Some(d) => defs.push_str(d.as_str()),
+                    None => return Some(self.unported_fn(i)),
+                }
+                bodies[i] = Some(std.mem.replace(mut self.body, new_body(0, Ty.Unit, None)))
+                k += 1
+            }
+            for t in 0..self.em.thunks.len() {
+                const i = self.em.thunks[t] as usize
+                self.body = bodies[i].take_out().unwrap()
+                self.em_thunk(src, i)
+                bodies[i] = Some(std.mem.replace(mut self.body, new_body(0, Ty.Unit, None)))
+            }
+            units.push(self.unit_text(src, strings, defs))
+        }
+        None
+    }
+
+    /// A new unit: no strings, drop functions, closures or thunks yet.
+    fn unit_reset(mut self) {
+        self.em.strings = new_strings()
+        self.em.glue = List.new()
+        self.em.unicode = false
+        self.em.lifted_protos = String.new()
+        self.em.lifted_defs = String.new()
+        self.em.lifted_count = 0
+        self.em.thunks = List.new()
+    }
+
+    /// A unit's text after its `#include` of the common header, in the
+    /// order of the single unit's: strings, prototypes, drop functions,
+    /// lifted functions, definitions.
+    fn unit_text(mut self, src: Sources, strings: String, defs: String) -> String {
+        const glue_defs = self.em_glue_defs(src)
+        var u = String.new()
+        if self.em.unicode {
+            u.push_str(runtime_header("andlang_unicode.h").unwrap().as_str())
+        }
+        u.push_str(strings.as_str())
+        u.push_str(self.em_glue_protos(src).as_str())
+        u.push_str(self.em.lifted_protos.as_str())
+        u.push_str("\n")
+        u.push_str(glue_defs.as_str())
+        u.push_str(self.em.lifted_defs.as_str())
+        u.push_str(defs.as_str())
+        u
+    }
+
+    /// Reports that function `i` (whose body is `self.body`) needs a form
+    /// not yet ported; the status.
+    pub fn unported_fn(self, i: usize) -> i32 {
+        const what = clone_opt(self.body.unported).unwrap()
+        eprintln("not yet ported: {what} (in function {i})")
+        3
+    }
+}

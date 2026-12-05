@@ -4,7 +4,7 @@
 
 import std.env
 import std.path
-import std.process.{Command}
+import std.process.{Command, Child}
 import std.fs
 import std.process
 import self.emit_names.{sanitize}
@@ -123,16 +123,58 @@ fn cc_flags(release: bool, contracts: i32) -> List[String] {
     flags
 }
 
+const FNV_BASIS: u64 = 0xcbf29ce484222325
+
 /// FNV-1a, 64-bit, over the parts, each followed by a separator byte.
 fn fnv1a(parts: [str]) -> u64 {
-    var h: u64 = 0xcbf29ce484222325
+    var h = FNV_BASIS
     for part in parts {
-        for k in 0..part.len() {
-            h = (h ^ part.byte_at(k) as u64).wrapping_mul(0x100000001b3)
-        }
-        h = (h ^ 0xff).wrapping_mul(0x100000001b3)
+        fnv_part(mut h, part)
     }
     h
+}
+
+/// Adds one part, and its separator, to the hash `h`.
+fn fnv_part(mut h: u64, part: str) {
+    for k in 0..part.len() {
+        h = (h ^ part.byte_at(k) as u64).wrapping_mul(0x100000001b3)
+    }
+    h = (h ^ 0xff).wrapping_mul(0x100000001b3)
+}
+
+/// `-l` for each library.
+fn link_args(libraries: [String]) -> List[String] {
+    var links = List[String].new()
+    for l in libraries {
+        links.push("-l{l}")
+    }
+    links
+}
+
+/// The command for the C compiler with its own arguments (from `CC`).
+fn cc_cmd(cc: [String]) -> Command {
+    var cmd = Command.new(cc[0].as_str())
+    for a in cc[1..cc.len()] {
+        cmd = cmd.arg(a.as_str())
+    }
+    cmd
+}
+
+/// Writes `text` to `p` unless it is there: written whole under another
+/// name and renamed, so a concurrent build sees all of it or nothing.
+fn write_once(p: str, text: str) -> Result[(), String] {
+    if fs.exists(p).unwrap_or(false) {
+        return Ok(())
+    }
+    const tmp = "{p}.tmp{process.id()}"
+    match fs.write_file(tmp.as_str(), text) {
+        Ok(_) => {},
+        Err(e) => return Err("cannot write `{p}`: {e}"),
+    }
+    match fs.rename(tmp.as_str(), p) {
+        Ok(_) => Ok(()),
+        Err(e) => Err("cannot write `{p}`: {e}"),
+    }
 }
 
 /// The name of the program built from `source`: its file stem.
@@ -162,11 +204,8 @@ fn cache_root(source: str) -> String {
 pub fn build_executable(source: str, c: str, libraries: [String], release: bool, contracts: i32) -> Result[String, String] {
     const cc = cc_command()
     const flags = cc_flags(release, contracts)
-    var links = List[String].new()
-    for l in libraries {
-        links.push("-l{l}")
-    }
-    const (sp, empty) = (" ", "")
+    const links = link_args(libraries)
+    const sp = " "
     const cc_line = cc.join(sp)
     const key = fnv1a([c, cc_line.as_str(), flags.join(sp).as_str(), links.join(sp).as_str()][..])
     const name = sanitize(unit_name(source).as_str())
@@ -190,11 +229,8 @@ pub fn build_executable(source: str, c: str, libraries: [String], release: bool,
         Ok(_) => {},
         Err(e) => return Err("cannot write `{c_path}`: {e}"),
     }
-    const tmp_exe = path.join(dir.as_str(), "{name}.tmp{pid}")
-    var cmd = Command.new(cc[0].as_str())
-    for a in cc[1..cc.len()] {
-        cmd = cmd.arg(a.as_str())
-    }
+    const tmp_exe = path.join(dir.as_str(), "{name}.exe{pid}")
+    var cmd = cc_cmd(cc[..])
     for f in flags {
         cmd = cmd.arg(f.as_str())
     }
@@ -202,18 +238,170 @@ pub fn build_executable(source: str, c: str, libraries: [String], release: bool,
     for l in links {
         cmd = cmd.arg(l.as_str())
     }
-    const out = match cmd.arg("-lm").output() {
+    finish_exe(cmd.arg("-lm"), cc[..], tmp_exe.as_str(), exe.as_str())
+}
+
+/// Runs the C compiler command `cmd`, which writes `tmp_exe`, and renames
+/// that to `exe`.
+fn finish_exe(cmd: Command, cc: [String], tmp_exe: str, exe: str) -> Result[String, String] {
+    const out = match cmd.output() {
         Ok(o) => o,
         Err(e) => return Err("C compiler `{cc[0]}` could not be run: {e} (set CC to choose another)"),
     }
     if !out.status.success() {
-        const _ = fs.remove_file(tmp_exe.as_str())
-        return Err("C compiler `{cc_line}` failed on generated code (this is a compiler bug):\n{out.stderr}")
+        const _ = fs.remove_file(tmp_exe)
+        return Err(cc_failed(cc, out.stderr.as_str()))
     }
-    match fs.rename(tmp_exe.as_str(), exe.as_str()) {
-        Ok(_) => {},
-        Err(e) => return Err("cannot write `{exe}`: {e}"),
+    match fs.rename(tmp_exe, exe) {
+        Ok(_) => Ok(exe.to_string()),
+        Err(e) => Err("cannot write `{exe}`: {e}"),
     }
-    const _ = empty
-    Ok(exe)
+}
+
+/// One unit to compile: its C file and the object to make of it.
+struct Job {
+    c: String
+    obj: String
+}
+
+/// A unit's C compiler, running.
+struct Running {
+    child: Child
+    job: usize
+}
+
+/// Builds a program from units (emit_split.and): each unit is compiled
+/// to an object in the cache's `objects` directory, named by the hash of
+/// its text (which names the common header's hash), the C compiler and
+/// the flags, so an unchanged unit is not compiled again, whichever
+/// program or worktree compiled it; the missing ones are compiled at
+/// once, as many at a time as there are processors. The objects are then
+/// linked into the executable, cached as `build_executable` caches it.
+pub fn build_units(source: str, common: str, units: [String], libraries: [String], release: bool, contracts: i32) -> Result[String, String] {
+    const cc = cc_command()
+    const flags = cc_flags(release, contracts)
+    const links = link_args(libraries)
+    const sp = " "
+    const (cc_line, flag_line) = (cc.join(sp), flags.join(sp))
+    const common_key = fnv1a([common, cc_line.as_str(), flag_line.as_str()][..])
+    var key = FNV_BASIS
+    var texts = List[String].new()
+    for k in 0..units.len() {
+        const define = if k == 0 { "" } else { "#define AND_SECONDARY_UNIT\n" }
+        const t = "{define}#include \"common-{common_key:016x}.h\"\n{units[k]}"
+        fnv_part(mut key, t.as_str())
+        texts.push(t)
+    }
+    const link_line = links.join(sp)
+    for part in [common, cc_line.as_str(), flag_line.as_str(), link_line.as_str()] {
+        fnv_part(mut key, part)
+    }
+    const name = sanitize(unit_name(source).as_str())
+    const root = cache_root(source)
+    const dir = path.join(root.as_str(), "{name}-{key:016x}")
+    const exe = path.join(dir.as_str(), name.as_str())
+    if fs.exists(exe.as_str()).unwrap_or(false) {
+        return Ok(exe)
+    }
+    const objdir = path.join(root.as_str(), "objects")
+    for d in [dir.as_str(), objdir.as_str()] {
+        match fs.create_dir_all(d) {
+            Ok(_) => {},
+            Err(e) => return Err("cannot create cache directory `{d}`: {e}"),
+        }
+    }
+    const header = path.join(objdir.as_str(), "common-{common_key:016x}.h")
+    write_once(header.as_str(), common)?
+    var objects = List[String].new()
+    var jobs = List[Job].new()
+    for t in texts {
+        const k = fnv1a([t.as_str(), cc_line.as_str(), flag_line.as_str()][..])
+        const obj = path.join(objdir.as_str(), "{k:016x}.o")
+        if !fs.exists(obj.as_str()).unwrap_or(false) {
+            const c = path.join(objdir.as_str(), "{k:016x}.c")
+            write_once(c.as_str(), t.as_str())?
+            jobs.push(Job { c, obj: obj.clone() })
+        }
+        objects.push(obj)
+    }
+    compile_jobs(cc[..], flags[..], jobs[..])?
+    var cmd = cc_cmd(cc[..])
+    const tmp_exe = path.join(dir.as_str(), "{name}.exe{process.id()}")
+    cmd = cmd.arg("-o").arg(tmp_exe.as_str())
+    for o in objects {
+        cmd = cmd.arg(o.as_str())
+    }
+    for l in links {
+        cmd = cmd.arg(l.as_str())
+    }
+    finish_exe(cmd.arg("-lm"), cc[..], tmp_exe.as_str(), exe.as_str())
+}
+
+/// Compiles each job's C to its object, as many at once as there are
+/// processors; the first failure, after every started compiler ends.
+fn compile_jobs(cc: [String], flags: [String], jobs: [Job]) -> Result[(), String] {
+    const width = env.available_parallelism()
+    var running = List[Running].new()
+    var failure: String? = None
+    for k in 0..jobs.len() {
+        if running.len() >= width {
+            finish_job(running.remove(0), cc, jobs, mut failure)
+        }
+        if failure is Some(_) {
+            break
+        }
+        ref j = jobs[k]
+        var cmd = cc_cmd(cc)
+        for f in flags {
+            cmd = cmd.arg(f.as_str())
+        }
+        const tmp = "{j.obj}.tmp{process.id()}"
+        const err = "{j.obj}.err{process.id()}"
+        match cmd.arg("-c").arg("-o").arg(tmp.as_str()).arg(j.c.as_str()).stderr_to(err.as_str()).spawn() {
+            Ok(child) => running.push(Running { child, job: k }),
+            Err(e) => {
+                failure = Some("C compiler `{cc[0]}` could not be run: {e} (set CC to choose another)")
+            },
+        }
+    }
+    while !running.is_empty() {
+        finish_job(running.remove(0), cc, jobs, mut failure)
+    }
+    match failure {
+        Some(f) => Err(f.clone()),
+        None => Ok(()),
+    }
+}
+
+/// Waits for one unit's C compiler; keeps its object, or records the
+/// first failure with the compiler's error output.
+fn finish_job(take r: Running, cc: [String], jobs: [Job], mut failure: String?) {
+    ref j = jobs[r.job]
+    const tmp = "{j.obj}.tmp{process.id()}"
+    const err = "{j.obj}.err{process.id()}"
+    var ok = false
+    if r.child.wait() is Ok(st) {
+        ok = st.success()
+    }
+    if ok {
+        ok = fs.rename(tmp.as_str(), j.obj.as_str()).is_ok()
+    }
+    if !ok && failure is None {
+        const stderr = fs.read_to_string(err.as_str()).unwrap_or(String.new())
+        failure = Some(cc_failed(cc, stderr.as_str()))
+    }
+    const _ = fs.remove_file(err.as_str())
+    const _ = fs.remove_file(tmp.as_str())
+}
+
+/// The error of a C compiler that rejected generated C: a compiler bug.
+fn cc_failed(cc: [String], stderr: str) -> String {
+    var line = String.new()
+    for (k, w) in cc.enumerate() {
+        if k > 0 {
+            line.push_str(" ")
+        }
+        line.push_str(w.as_str())
+    }
+    "C compiler `{line}` failed on generated code (this is a compiler bug):\n{stderr}"
 }

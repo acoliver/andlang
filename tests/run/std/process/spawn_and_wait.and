@@ -1,0 +1,41 @@
+// spec: std.modules, err.result
+// since: v0.09
+// stdout: started 3\nstatuses [0, 1, 2]\ncaptured "err 1"\nmissing program: true\nparallelism at least 1: true\n
+// exit: 0
+// `Command.spawn` starts programs without waiting for them, so several run
+// at once; `Child.wait` collects each status. `stderr_to` sends a child's
+// error output to a file. A program that does not exist is an error from
+// `spawn`.
+
+import std.process.{Command, Child}
+import std.process
+import std.env
+import std.fs
+
+fn main() {
+    const dir = "/tmp/andlang-spawn-{process.id()}"
+    fs.create_dir_all(dir.as_str()).unwrap()
+    var children = List[Child].new()
+    for i in 0..3 {
+        const err = "{dir}/{i}.err"
+        const script = "echo err {i} >&2; exit {i}"
+        children.push(Command.new("sh").arg("-c").arg(script.as_str()).stderr_to(err.as_str()).spawn().unwrap())
+    }
+    println("started {children.len()}")
+    var statuses = List[i32].new()
+    for c in take children {
+        statuses.push(c.wait().unwrap().code().unwrap())
+    }
+    println("statuses {statuses:?}")
+    const one = "{dir}/1.err"
+    const text = fs.read_to_string(one.as_str()).unwrap()
+    println("captured {text.trim():?}")
+    const missing = Command.new("andlang-no-such-program").spawn()
+    println("missing program: {missing.is_err()}")
+    println("parallelism at least 1: {env.available_parallelism() >= 1}")
+    for i in 0..3 {
+        const err = "{dir}/{i}.err"
+        fs.remove_file(err.as_str()).unwrap()
+    }
+    fs.remove_dir(dir.as_str()).unwrap()
+}

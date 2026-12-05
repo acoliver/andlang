@@ -6,6 +6,16 @@ import std.io.{Error}
 
 extern "C" {
     fn and_rt_process_id() -> u32
+    fn and_rt_command_spawn(
+        program: *u8,
+        program_length: usize,
+        args: *String,
+        arg_count: usize,
+        err_path: *u8,
+        err_length: usize,
+        pid: *mut i64,
+    ) -> i32
+    fn and_rt_command_wait(pid: i64, status: *mut i32) -> i32
     fn and_rt_command_run(
         program: *u8,
         program_length: usize,
@@ -30,6 +40,14 @@ pub fn id() -> u32 { unsafe { and_rt_process_id() } }
 pub struct Command {
     program: String,
     args: List[String],
+    /// The file its stderr goes to when it is spawned, if not this
+    /// process's.
+    stderr_file: String?,
+}
+
+/// A program started with `Command.spawn`, running until `wait`.
+pub struct Child {
+    pid: i64,
 }
 
 /// How a process ended: an exit code, or killed by a signal.
@@ -67,7 +85,7 @@ impl Display for ExitStatus {
 
 impl Command {
     pub fn new(program: str) -> Command {
-        Command { program: program.to_string(), args: List.new() }
+        Command { program: program.to_string(), args: List.new(), stderr_file: None }
     }
 
     /// Adds an argument: `Command.new("cc").arg("-c").arg(path)`.
@@ -75,6 +93,39 @@ impl Command {
         var c = self
         c.args.push(a.to_string())
         c
+    }
+
+    /// Sends the program's stderr to the file at `path` (created, or
+    /// truncated) when it is spawned.
+    pub fn stderr_to(take self, path: str) -> Command {
+        var c = self
+        c.stderr_file = Some(path.to_string())
+        c
+    }
+
+    /// Starts the program, with this process's standard streams (except a
+    /// stderr given to `stderr_to`), without waiting for it.
+    pub fn spawn(self) -> Result[Child, Error] {
+        var pid: i64 = 0
+        const err = match self.stderr_file {
+            Some(f) => f.as_str(),
+            None => "",
+        }
+        const code = unsafe {
+            and_rt_command_spawn(
+                self.program.as_str().as_ptr(),
+                self.program.len(),
+                self.args[..].as_ptr(),
+                self.args.len(),
+                err.as_ptr(),
+                err.len(),
+                std.ptr.addr_of_mut(mut pid),
+            )
+        }
+        if code != 0 {
+            return Err(Error.from_code(code))
+        }
+        Ok(Child { pid })
     }
 
     /// Runs the program with this process's standard streams, and waits for
@@ -108,6 +159,18 @@ impl Command {
                 std.ptr.addr_of_mut(mut raw),
             )
         }
+        if code != 0 {
+            return Err(Error.from_code(code))
+        }
+        Ok(ExitStatus { raw })
+    }
+}
+
+impl Child {
+    /// Waits for the program to end.
+    pub fn wait(take self) -> Result[ExitStatus, Error] {
+        var raw: i32 = 0
+        const code = unsafe { and_rt_command_wait(self.pid, std.ptr.addr_of_mut(mut raw)) }
         if code != 0 {
             return Err(Error.from_code(code))
         }

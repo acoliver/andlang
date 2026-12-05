@@ -97,6 +97,9 @@ pub struct Emit {
     /// Functions used as values: each gets a thunk.
     pub thunks: List[u32]
     pub strings: Strings
+    /// Emitting units compiled separately (emit_split.and): functions
+    /// have external linkage.
+    pub split: bool
     /// The start of each line of each source file, once needed.
     pub line_starts: List[List[usize]]
 }
@@ -139,7 +142,7 @@ pub fn new_emit() -> Emit {
         captures: List.new(), ret_borrows: false, alias_binds: false, aliases: List.new(),
         glue: List.new(), unicode: false, lifted_protos: String.new(), lifted_defs: String.new(),
         lifted_count: 0, thunks: List.new(), strings: Strings { list: List.new(), index: Map.new() },
-        line_starts: List.new(),
+        split: false, line_starts: List.new(),
     }
 }
 

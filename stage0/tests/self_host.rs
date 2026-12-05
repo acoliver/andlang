@@ -49,10 +49,16 @@ fn files() -> Vec<(String, String)> {
 fn compiler() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
     EXE.get_or_init(|| {
-        let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-stage1");
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let exe = dir.join("andlang-stage1");
+        // Not the default cache beside the source: an entry per change of
+        // the compiler would pile up in the repository.
+        let cache = dir.join("andlang-stage0-cache");
+        let _ = std::fs::remove_dir_all(&cache);
         let status = Command::new(env!("CARGO_BIN_EXE_andlang"))
             .args(["build", "--release", "compiler", "-o"])
             .arg(&exe)
+            .env("ANDLANG_CACHE_DIR", &cache)
             .current_dir(repo_root())
             .status()
             .unwrap();
@@ -298,6 +304,11 @@ const EMIT_C: (&str, stage0::driver::CompileMode) = ("emit-c", stage0::driver::C
 
 /// Runs `f` on every program, on all cores, keeping its results.
 fn par_map<R: Send>(programs: &[PathBuf], f: impl Fn(&Path) -> Option<R> + Sync) -> Vec<R> {
+    par_map_items(programs, |p| f(p))
+}
+
+/// Runs `f` on every item, on all cores, keeping its results.
+fn par_map_items<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Option<R> + Sync) -> Vec<R> {
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::new());
@@ -305,8 +316,8 @@ fn par_map<R: Send>(programs: &[PathBuf], f: impl Fn(&Path) -> Option<R> + Sync)
         for _ in 0..workers {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(p) = programs.get(i) else { break };
-                if let Some(r) = f(p) {
+                let Some(item) = items.get(i) else { break };
+                if let Some(r) = f(item) {
                     results.lock().unwrap().push(r);
                 }
             });
@@ -363,7 +374,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1241);
+    whole_dumps_match(IR, 1242);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -372,7 +383,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1223);
+    whole_dumps_match(FLOW, 1224);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -482,7 +493,7 @@ fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize)
 /// `emit-c` prints exactly stage0's translation unit.
 #[test]
 fn c_matches_stage0() {
-    whole_dumps_match(EMIT_C, 540);
+    whole_dumps_match(EMIT_C, 541);
 }
 
 /// The fixed point ([`docs/roadmap/v0.1-mvp.md`], criterion 1): the
@@ -505,7 +516,11 @@ fn self_hosted_c_is_a_fixed_point() {
 
 /// Conformance ([`docs/roadmap/v0.1-mvp.md`], criterion 2): stage2 runs
 /// every run and maturity fixture with the output, error output and exit
-/// status its headers expect, as stage0 does in `conformance.rs`. The
+/// status its headers expect, as stage0 does in `conformance.rs`. Each is
+/// built as separately compiled units (`ANDLANG_SPLIT_FUNCTIONS=0`), so
+/// every call between units, shared runtime state and unit-local string,
+/// drop function and closure is exercised; every eighth is also built as
+/// one unit, which is stage0's C exactly (`c_matches_stage0`). The
 /// fixtures that use `andlang test` are not counted: that command is not
 /// ported yet.
 #[test]
@@ -516,20 +531,32 @@ fn stage2_passes_the_run_fixtures() {
         fixtures::collect(&root.join("tests").join(kind), &mut programs);
     }
     let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-stage2-cache");
-    let results = par_map(&programs, |p| {
+    let modes: Vec<(usize, &str)> = (0..programs.len())
+        .flat_map(|i| {
+            let one = (i % 8 == 0).then_some((i, "100000"));
+            std::iter::once((i, "0")).chain(one)
+        })
+        .collect();
+    let results = par_map_items(&modes, |&(i, split)| {
+        let p = &programs[i];
         let h = fixtures::headers(p).ok()?;
         if !fixtures::applies(&h) || h.test_command {
             return None;
         }
         let mut c = Command::new(stage2());
-        c.current_dir(&root).env("ANDLANG_CACHE_DIR", &cache);
-        Some(fixtures::check_run(c, p, &h).map_err(|e| format!("{}: {e}", fixtures::rel(p))))
+        c.current_dir(&root).env("ANDLANG_CACHE_DIR", &cache).env("ANDLANG_SPLIT_FUNCTIONS", split);
+        let units = if split == "0" { "as units" } else { "as one unit" };
+        let r = fixtures::check_run(c, p, &h).map_err(|e| format!("{} ({units}): {e}", fixtures::rel(p)));
+        Some((split == "0", r))
     });
-    let passed = results.iter().filter(|r| r.is_ok()).count();
-    let failed: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
-    eprintln!("stage2: {passed} run fixtures passed, {} failed", failed.len());
+    let passed = results.iter().filter(|(split, r)| *split && r.is_ok()).count();
+    let failed: Vec<&String> = results.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
+    eprintln!("stage2: {passed} run fixtures passed as units, {} builds failed", failed.len());
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(passed, 536, "run fixtures");
+    assert_eq!(passed, 537, "run fixtures");
+    let objects = std::fs::read_dir(cache.join("objects")).unwrap();
+    let units = objects.filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "o")).count();
+    assert!(units > 536, "only {units} units compiled: the programs were not split");
 }
 
 /// The C compilers on this machine that differ from one another: `cc`,
@@ -598,15 +625,20 @@ fn bootstrap_c_builds_the_compiler() {
     eprintln!("bootstrap: built with {}", compilers.join(", "));
 }
 
-/// Copies the directory `from` to `to`, recursively.
-fn copy_dir(from: &Path, to: &Path) {
+/// Copies a package's sources (`andlang.toml` and the `.and` files) from
+/// `from` to `to`; build caches and other files are left behind.
+fn copy_sources(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap() {
         let p = e.unwrap().path();
         let dest = to.join(p.file_name().unwrap());
         if p.is_dir() {
-            copy_dir(&p, &dest);
-        } else {
+            if p.file_name().is_some_and(|n| n != ".andlang-cache") {
+                copy_sources(&p, &dest);
+            }
+        } else if p.extension().is_some_and(|x| x == "and")
+            || p.file_name().is_some_and(|n| n == "andlang.toml")
+        {
             std::fs::copy(&p, &dest).unwrap();
         }
     }
@@ -622,7 +654,7 @@ fn stage2_c_is_deterministic() {
     let root = repo_root();
     let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-elsewhere");
     let _ = std::fs::remove_dir_all(&elsewhere);
-    copy_dir(&root.join("compiler"), &elsewhere.join("compiler"));
+    copy_sources(&root.join("compiler"), &elsewhere.join("compiler"));
     let emit = |dir: &Path, file: &Path, moved: bool| {
         let mut c = Command::new(stage2());
         c.current_dir(dir).args(["emit-c", "--error-format=short"]).arg(file);
@@ -654,4 +686,44 @@ fn stage2_c_is_deterministic() {
     assert!(differ.is_empty(), "C differs between directories or names an absolute path: {differ:?}");
     let text = String::from_utf8_lossy(&a);
     assert!(!text.contains(&*root.to_string_lossy()), "the compiler's C names an absolute path");
+}
+
+/// Separate compilation ([`docs/roadmap/v0.1-mvp.md`], criterion 5):
+/// stage2 builds the compiler, which has more functions than
+/// `SPLIT_FUNCTIONS` in `compiler/src/emit_split.and`, as separately
+/// compiled units. After one function body changes, a rebuild compiles
+/// exactly one new unit, and the compiler it links still compiles the
+/// compiler to stage0's C.
+#[test]
+fn stage2_rebuilds_one_unit_after_a_body_edit() {
+    let root = repo_root();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-body-edit");
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_sources(&root.join("compiler"), &dir.join("compiler"));
+    let cache = dir.join("cache");
+    let build = || {
+        let out = Command::new(stage2())
+            .args(["build", "--release", "--error-format=short", "compiler", "-o", "andc"])
+            .current_dir(&dir)
+            .env("ANDLANG_CACHE_DIR", &cache)
+            .env("ANDLANG_STD_DIR", root.join("stage0/std"))
+            .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let objects = std::fs::read_dir(cache.join("objects")).unwrap();
+        objects.filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "o")).count()
+    };
+    let before = build();
+    assert!(before > 1, "the compiler was built as one unit");
+    let file = dir.join("compiler/src/driver.and");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let edited = text.replacen("cannot create cache directory", "cannot create the cache directory", 1);
+    assert!(edited != text, "the edited text is not in driver.and");
+    std::fs::write(&file, edited).unwrap();
+    assert_eq!(build(), before + 1, "a body edit compiled other than one unit");
+    let c = Command::new(dir.join("andc")).args(["emit-c", "compiler"]).current_dir(&root).output().unwrap();
+    let want = stage0_dump(&root.join("compiler"), stage0::driver::CompileMode::EmitC).unwrap();
+    assert!(c.status.success() && c.stdout == want.as_bytes(), "the rebuilt compiler emits different C");
+    let _ = std::fs::remove_dir_all(&dir);
 }
