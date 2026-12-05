@@ -218,7 +218,7 @@ compiler are correct.
   references / mutable value semantics with soundness proofs); CompCert and
   CakeML (verified compilers).
 
-## D018. Backends: when Andlang stops going through C
+## D018. Backends: when Andlang stops going through C (native in-house backend superseded by D022)
 
 - **Decision:**
 
@@ -336,3 +336,50 @@ compiler are correct.
 - **Behavior:** A name containing NUL or `=` is never set and returns
   `None`. A value that is not valid UTF-8 is not yet specified; Stage0
   copies its bytes unchanged.
+
+## D022. Separate compilation and one direct LLVM backend (supersedes D018's native backend)
+
+- **Decision:** after v0.1, the normal toolchain compiles through LLVM for
+  both development and release builds, with the build model in place
+  first. Details and the measurement plan are in
+  [`build-architecture.md`](build-architecture.md).
+  - **Granularity:** packages publish `.andi` interfaces (Go-style export
+    data, with separately hashed semantic, ABI, inline/generic body and
+    contract projections); a source module normally owns one native
+    object (C-style); functions are the unit of checking and of recorded
+    dependencies. A private body edit rechecks that function, re-emits
+    its module's object and relinks one image, without recompiling
+    importers.
+  - **Generics:** shared by layout class with witness dictionaries in
+    development builds; specialized in release where measured to help.
+    Each instance is built once per matching inputs, whoever requests it.
+  - **LLVM:** a pinned, prebuilt LLVM through its C API, in process, emits
+    objects directly (no assembler, no C); development builds start with
+    no discretionary IR passes and the cheapest code generation level.
+    Textual IR or bitcode to `llc`/`clang` is the fallback and the
+    measurement control, not the normal path.
+  - **Responsibilities:** the compiler consumes explicit inputs and emits
+    interfaces, dependency and instance records and objects; a build
+    driver schedules, invalidates, owns a bounded content-addressed store
+    shared by all worktrees, and runs existing linkers (ld64, lld, mold,
+    link.exe); the package manager resolves and fetches sources.
+  - **Linking:** D013 tier-1 dylibs in development and CI, static linking
+    of Andlang packages in release.
+  - **C** stays for bootstrap, unusual targets and D019's Clight route.
+- **Sequencing:** v0.2 unchanged; v0.3 is the build model (interfaces,
+  invalidation, shared generic instances, the shared store and the
+  20-worktree gate, still emitting C per module); v0.4 switches development
+  and release to LLVM. The panic-containment design (#10) is settled before
+  v0.4 fixes the ABI.
+- **Why:** an in-house backend would own instruction selection, register
+  allocation, object formats, relocations, DWARF/CodeView, unwind tables
+  and SIMD on every target, which LLVM already provides; the large
+  development-build wins come from not redoing work (interfaces, invalidation,
+  generic sharing, cached objects, dynamic dev linking), not from code
+  generation. D018's case was against Cranelift and QBE as libraries, not
+  for writing a backend.
+- **Revisit if:** after the build model demonstrably reuses work, a hard
+  gate still misses repeatably and traces show LLVM itself is a large
+  share of the critical path (proposed: at least 30% after tuning), and a
+  matched prototype of an existing backend closes the gap. Only then is a
+  replacement of the measured bottleneck considered.

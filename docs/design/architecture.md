@@ -23,7 +23,7 @@ typed IR ──► per-function checking (types, moves, borrows) in parallel
   ▼
 AIR (Andlang IR: explicit drops, moves, layouts)
   │
-  ├─► dev pipeline:    per-layout generics ─► fast backend ─► incremental link
+  ├─► dev pipeline:    per-layout generics ─► LLVM (cheap codegen) ─► link (tier-1 dylibs)
   └─► release pipeline: full specialization ─► LLVM (ThinLTO, PGO) ─► link
 ```
 
@@ -106,13 +106,13 @@ of seconds. The compile-speed suite tracks both
 
 | Backend | Use | Status |
 |---|---|---|
-| C11 | Bootstrap and v0.1; unusual targets; certified pipeline (Clight for CompCert) | v0.01, permanent |
-| LLVM (IR via C API) | Release builds, LTO, PGO, cross-language LTO with clang-compiled C | v0.3 |
-| Native, in-house | Dev and CI builds: core IR → x86_64/aarch64 object files directly, linear-scan register allocation, DWARF | v0.4 |
+| C11 | Bootstrap and v0.1; per-module objects during the v0.3 build model; unusual targets; certified pipeline (Clight for CompCert) | v0.01, permanent |
+| LLVM (IR via C API) | Dev and CI builds (cheap code generation), release builds, LTO, PGO, cross-language LTO with clang-compiled C | v0.4 |
 | WASM | Through LLVM, plus Component Model glue | v0.7 |
 | Certified | Verified core checker → verified core-to-Clight → CompCert (`--certified`) | 0.9 (D019) |
 
-Decisions D018 and D019.
+Decisions D018, D019 and D022; the build model and the LLVM integration are
+in [`build-architecture.md`](build-architecture.md).
 
 ## Debugging and profiling
 

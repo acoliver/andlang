@@ -24,30 +24,37 @@ gets a detailed plan when it starts.
     type-safety proof ([sem.model]). **The exclusivity checker is
     implemented only after the model's rules are stated and proved.**
 
-## v0.3: performance backend
+## v0.3: build model and tier-1 shared libraries
 
-- LLVM backend for `--release`: LLVM IR generated directly through the LLVM C
-  API (D018); C output is no longer used for release builds.
-- DWARF debug info, frame pointers, lldb/gdb pretty-printers.
+Decision D022, [`../design/build-architecture.md`](../design/build-architecture.md).
+
+- Package interfaces (`.andi`) with separately hashed semantic, ABI,
+  body and contract projections; per-function checking and recorded
+  dependencies, so a private body edit rebuilds no downstream package.
+- Per-module objects (still through C), per-layout generic compilation in
+  dev builds, and generic instances built once per matching inputs.
+- A build driver with a bounded, content-addressed store shared by all
+  worktrees; the 20-worktree acceptance test becomes a failing gate.
+- **Tier-1 shared libraries** ([abi.dylib]): dev/CI builds link `std` and
+  dependencies dynamically.
+- The panic-containment design (opt-in boundaries, D010 abort by default)
+  settled before v0.4 fixes the ABI.
+- Compile-speed targets enforced in CI.
+
+## v0.4: LLVM backend for development and release
+
+- LLVM IR generated directly through the LLVM C API (D022), emitting
+  native objects: cheap code generation for dev and CI builds, the
+  optimizing pipeline for `--release`. C output is no longer on the
+  normal build path; it stays for bootstrap, unusual targets and the
+  certified pipeline.
+- DWARF/CodeView debug info, frame pointers, lldb/gdb pretty-printers;
+  opt-in panic containment lowered through LLVM's exception handling.
 - Target: geomean ≤ 1.25× Rust on performance groups A+B.
 - Random program generator (Csmith-style) run through both backends and
   the interpreter in nightly CI ([sem.compiler]).
-
-## v0.4: build model and tier-1 shared libraries
-
-- Package interfaces (`.andi`), interface hashing, per-function parallel
-  checking.
-- Per-layout generic compilation in dev builds; shared generic-instance
-  cache.
-- Content-addressed cache with remote sharing.
-- **Tier-1 shared libraries** ([abi.dylib]): dev/CI builds link `std` and
-  dependencies dynamically.
-- **In-house native dev backend** (D018): core IR to aarch64 and x86_64
-  object files (aarch64 Mach-O first, then ELF) with linear-scan register
-  allocation and DWARF;
-  default for dev and CI builds. C output is no longer on the normal build
-  path.
-- Compile-speed targets enforced in CI.
+- No in-house backend: one is considered only with the evidence D022
+  names.
 
 ## v0.5: C interop and SIMD
 
@@ -93,7 +100,7 @@ gets a detailed plan when it starts.
 - Build integrations: Cargo helper crate, CMake, Bazel, npm.
 - Git dependencies with content hashes.
 - Structured async and an I/O runtime library.
-- Windows support (COFF in the native backend).
+- Windows support (COFF and CodeView through LLVM).
 - Verified core-to-Clight translation and its proof in Rocq; verified core
   checker ([sem.certified]).
 
