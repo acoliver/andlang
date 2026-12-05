@@ -29,8 +29,8 @@ otherwise, and flushed at normal exit.
 | `std.io` | `Reader`, `Writer`, `stdin`, `stdout`, `stderr`, buffered I/O, `io.Error` | core |
 | `std.fs` | `read_file`, `read_to_string`, `write_file`, `copy_file`, `rename`, `exists`, `open`, `create`, `metadata`, `read_dir`, `create_dir_all`, `remove_file`, `remove_dir` | core |
 | `std.path` | `Path`, `PathBuf`, `join`, `extension`, `parent` | core |
-| `std.env` | `args`, `var`, `current_dir`, `target_os`, `target_arch`, `target_family` (the target as `@cfg` names it) | core |
-| `std.process` | `exit`, `id`, `Command` (spawn, args, wait, output) | core |
+| `std.env` | `args`, `var`, `current_dir`, `target_os`, `target_arch`, `target_family` (the target as `@cfg` names it), `available_parallelism` | core |
+| `std.process` | `exit`, `id`, `Command` (args, `stderr_to`, spawn, status, output), `Child` (wait) | core |
 | `std.mem` | `size_of`, `align_of`, `swap`, `replace`, `take`, `forget` | core |
 | `std.ptr` | raw pointer helpers | core |
 | `std.arena` | `Arena[T]`, `Id[T]` | core |
