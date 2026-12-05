@@ -383,3 +383,42 @@ compiler are correct.
   share of the critical path (proposed: at least 30% after tuning), and a
   matched prototype of an existing backend closes the gap. Only then is a
   replacement of the measured bottleneck considered.
+
+## D023. Formal verification: one semantics for programs and the compiler (proposed)
+
+- **Status:** proposed, awaiting Andrew's approval in #11. Until then
+  D017 and D019 stand as written. Details, the theorem ledger, the
+  evaluation of external tools and their licenses, and the milestone gates
+  are in [`formal-verification.md`](formal-verification.md).
+- **Proposal:**
+  - One formal semantics, in Rocq, is used both to verify user programs
+    and to verify the self-hosted compiler, its verifier and selected
+    `std` components. Search (the compiler, SMT solvers) is untrusted;
+    acceptance is replay of evidence against independently checked rules.
+  - The ownership core is proved in Rocq before v0.2 enforces
+    exclusivity; the executable core interpreter stays as the oracle.
+  - `andlang verify` ships before 0.9: modular absence of run-time errors
+    first, then functional contracts. Search, replay and certification are
+    separate, bounded, incremental actions; unknown, assumed and tested
+    never count as proved. Ordinary builds run no solver and no replay.
+  - For 1.0, a published assurance profile composes source elaboration,
+    ownership soundness, verified contracts and a proved lowering to the
+    exact pre-optimization LLVM IR module handed to a pinned LLVM. LLVM,
+    the linker and loader, and named runtime and platform assumptions are
+    an explicit trusted continuation. Alive2 and ARM-TV validate selected
+    LLVM steps as additional evidence.
+  - CompCert is not required (replacing D019's certified mode). A narrow
+    independently verified native path (Pancake first) is prototyped, not
+    depended on.
+- **Needs Andrew's decision:** the 1.0 boundary (a theorem over the LLVM IR
+  module with LLVM trusted, or one over machine code, which would mean a
+  smaller native profile or holding 1.0); replacing D019's 0.9
+  commitment; which features the 1.0 profile covers (unsafe code, FFI,
+  threads and unwinding are excluded from the initial claim); and the
+  proof policy (exact replay, no unreviewed dependencies).
+- **Why:** checking that the self-hosted compiler reproduces stage0, or
+  running our verifier on its own source, are useful oracles but not
+  proofs. Proving the lowering to LLVM IR keeps D022's single backend for
+  ordinary builds, avoids CompCert's commercial license, and states the
+  remaining trust honestly instead of claiming a proof of every
+  executable.

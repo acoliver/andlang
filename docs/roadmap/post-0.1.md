@@ -108,7 +108,10 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 
 - Register domains (`andlang.dev`), the GitHub org (`andlang-lang`) and
   package names shortly before release.
-- **Certified build mode** `--certified` (D019): end-to-end theorem proved,
+- **Certified build mode** `--certified` (D019; the proposed D023 in
+  [`../design/formal-verification.md`](../design/formal-verification.md)
+  would replace it with a proved lowering to LLVM IR, pending Andrew's
+  decision in #11): end-to-end theorem proved,
   `andlang-certify` released, the compiler's own test suite and maturity
   programs pass in certified mode on x86_64 and aarch64.
 - Formal status published: the Rocq model covers every ownership rule in
