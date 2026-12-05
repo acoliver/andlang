@@ -143,4 +143,5 @@ promoting a candidate:
 `python3 tools/bench.py` builds every benchmark under `tests/maturity`
 that has `main.and`, `main.c` and `main.rs`, checks that the outputs are
 byte-identical, and times them. Results by milestone are in
-[`results/`](results/): [v0.03 baseline](results/v0.03-baseline.md).
+[`results/`](results/): [v0.03 baseline](results/v0.03-baseline.md),
+[v0.1](results/v0.1.md).
