@@ -21,6 +21,7 @@ Usage:
   andlang lex <file.and>                    print the tokens and lexical errors, one per line
   andlang parse <file.and>                  print the syntax tree and syntax errors
   andlang ir <file.and>                     print the typed IR the checker produces
+  andlang flow <file.and>                   print it after move checking, with moves and temporaries
   andlang decls <file.and>                  print the IR of the declarations only (no bodies)
   andlang types <file.and>                  print the checked struct and enum tables
   andlang explain <CODE>                    explain a diagnostic code, such as E0401
@@ -105,7 +106,7 @@ fn parse_args() -> Result<Options, String> {
     let command = command.ok_or("no command given")?;
     if !matches!(
         command.as_str(),
-        "run" | "build" | "check" | "emit-c" | "test" | "lex" | "parse" | "ir" | "decls" | "types"
+        "run" | "build" | "check" | "emit-c" | "test" | "lex" | "parse" | "ir" | "decls" | "types" | "flow"
     ) {
         return Err(format!("unknown command `{}`", command));
     }
@@ -183,6 +184,7 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         "types" => CompileMode::Ir(stage0::ir::Depth::Types),
         "decls" => CompileMode::Ir(stage0::ir::Depth::Declarations),
         "ir" => CompileMode::Ir(stage0::ir::Depth::Bodies),
+        "flow" => CompileMode::Flow,
         _ => CompileMode::EmitC,
     };
     if Path::new(&opts.file).is_dir() {
@@ -296,7 +298,7 @@ fn finish(
     if opts.command == "check" {
         return ExitCode::SUCCESS;
     }
-    if matches!(opts.command.as_str(), "types" | "decls" | "ir") {
+    if matches!(opts.command.as_str(), "types" | "decls" | "ir" | "flow") {
         print!("{}", output.expect("no errors implies the IR"));
         return ExitCode::SUCCESS;
     }

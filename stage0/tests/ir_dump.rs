@@ -74,6 +74,28 @@ fn functions_types_and_spans() {
 }
 
 #[test]
+fn flow_marks_moves_and_temporaries() {
+    // `andlang flow` runs move checking (not the borrow check) and dumps
+    // the IR it annotates: the second read of `s` moves it, and the
+    // borrowed `String` temporary is destroyed at the end of its statement.
+    let src = "fn eat(take s: String) {}\nfn len(s: String) -> usize { s.len() }\nfn main() {\n    const s = \"a\".to_string()\n    const n = len(\"b\".to_string())\n    eat(s)\n    println(\"{n}\")\n}\n";
+    let file = SourceFile::new("t.and", src.to_string());
+    let compiled =
+        driver::compile_with_mode(&file, CompileMode::Flow, Config::host(true), &mut Timings::new(false));
+    assert!(!compiled.diags.has_errors(), "{:?}", compiled.diags.items);
+    let flow = user_functions(&compiled.output.unwrap());
+    let checked = user_functions(&ir("t.and", src).output.unwrap());
+    assert!(flow.contains("move : String") && !checked.contains("move : String"), "{flow}");
+    assert!(flow.contains("temp : String") && !checked.contains("temp : String"), "{flow}");
+    // A use after a move is reported, and there is no dump.
+    let src = "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    eat(s)\n    eat(s)\n}\n";
+    let file = SourceFile::new("t.and", src.to_string());
+    let compiled =
+        driver::compile_with_mode(&file, CompileMode::Flow, Config::host(true), &mut Timings::new(false));
+    assert!(compiled.diags.has_errors() && compiled.output.is_none());
+}
+
+#[test]
 fn ownership_analysis_does_not_run() {
     // A use after a move is reported by ownership analysis, after the
     // checker: the IR is still produced.

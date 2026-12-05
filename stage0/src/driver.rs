@@ -105,6 +105,11 @@ pub enum CompileMode {
     /// analysis, and outputs the typed IR as text (`andlang types`, `decls`
     /// and `ir`).
     Ir(ir::Depth),
+    /// Stops after definite initialization and move checking, before the
+    /// borrow check, and outputs the IR that pass annotates (`andlang
+    /// flow`): the reads that move, and the temporaries destroyed at the end
+    /// of their statement.
+    Flow,
 }
 
 /// Stage wall times in execution order. Disabled runs do not read the clock.
@@ -253,9 +258,14 @@ fn check_modules(
         .measure("check", || check::check(modules, ast, &prelude, sources, [package, file_name], depth));
     diags.extend(cdiags);
     // The IR dumps show the checker's output: ownership analysis rewrites it.
-    let dump = matches!(mode, CompileMode::Ir(_));
-    let program = program
-        .and_then(|mut p| (dump || check_ownership(&mut p, sources, &mut diags, timings)).then_some(p));
+    let program = program.and_then(|mut p| {
+        let ok = match mode {
+            CompileMode::Ir(_) => true,
+            CompileMode::Flow => check_flow(&mut p, sources, &mut diags, timings),
+            _ => check_ownership(&mut p, sources, &mut diags, timings),
+        };
+        ok.then_some(p)
+    });
     if let Some((id, _)) = derived {
         remap_derived(&mut diags, &generated, id);
     }
@@ -280,15 +290,26 @@ fn check_ownership(
     diags: &mut Diagnostics,
     timings: &mut Timings,
 ) -> bool {
-    let fdiags = timings.measure("flow", || flow::check(p, sources));
-    let failed = fdiags.has_errors();
-    diags.extend(fdiags);
-    if failed {
+    if !check_flow(p, sources, diags, timings) {
         return false;
     }
     let bdiags = timings.measure("borrow", || crate::borrow::check(p));
     let failed = bdiags.has_errors();
     diags.extend(bdiags);
+    !failed
+}
+
+/// Definite initialization and moves ([own.init], [own.move]); false if
+/// they reported an error.
+fn check_flow(
+    p: &mut ir::Program,
+    sources: &SourceMap,
+    diags: &mut Diagnostics,
+    timings: &mut Timings,
+) -> bool {
+    let fdiags = timings.measure("flow", || flow::check(p, sources));
+    let failed = fdiags.has_errors();
+    diags.extend(fdiags);
     !failed
 }
 
@@ -309,7 +330,7 @@ fn output(
                 Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
             })
         })),
-        CompileMode::Ir(_) => Some(ir::dump::dump(p)),
+        CompileMode::Ir(_) | CompileMode::Flow => Some(ir::dump::dump(p)),
         CompileMode::SyntaxOnly | CompileMode::Check => None,
     }
 }
