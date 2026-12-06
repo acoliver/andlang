@@ -37,7 +37,7 @@ impl Globals {
         for i in 0..n {
             ref blk = self.body.blocks.get(b)
             const s = clone_stmt(blk.stmts[i])
-            if self.em_stmt(src, s) is .Never {
+            if self.em_stmt(src, take s) is .Never {
                 self.em.frames.truncate(depth)
                 return Val.Never
             }
@@ -67,7 +67,7 @@ impl Globals {
             return Val.Unit
         }
         const depth = self.em_push_temps()
-        const v = self.em_stmt_inner(src, s)
+        const v = self.em_stmt_inner(src, take s)
         if !(v is .Never) {
             self.em_close(src, depth)
         }
@@ -99,7 +99,7 @@ impl Globals {
                 }
                 Val.Unit
             },
-            .Assign(p, e) => self.em_assign(src, p, e),
+            .Assign(p, e) => self.em_assign(src, take p, e),
             .CompoundAssign(p, op, e, span) => {
                 const v = match self.em_expr(src, e) {
                     .C(c) => c,

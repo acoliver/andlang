@@ -1,0 +1,28 @@
+// spec: own.move.explicit, own.param
+// since: v0.2
+// expect-error: E0507 at 14:47
+// expect-error: E0507 at 19:22
+// expect-error: E0507 at 20:21
+// expect-error: E0507 at 25:18
+// no-other-diagnostics
+// Moving a named place into a `take` parameter needs `take`: a `const`,
+// a field of one, a `take` parameter passed on, and a `var` in a loop.
+struct Order { id: i32, items: List[String] }
+
+fn total(take items: List[String]) -> usize { items.len() }
+fn record(take name: String) -> usize { name.len() }
+fn relay(take name: String) -> usize { record(name) }
+
+fn main() {
+    const name = "ada".to_string()
+    const order = Order { id: 1, items: List.new() }
+    const a = record(name)
+    const b = total(order.items)
+    var log = List[String].new()
+    const c = relay("x".to_string())
+    for i in 0..2 {
+        const line = "{i}"
+        log.push(line)
+    }
+    println("{a} {b} {c} {log.len()}")
+}

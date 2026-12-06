@@ -74,7 +74,7 @@ const c = connect(host: "localhost", port: 8080)?   // optional argument labels
 |---|---|---|
 | `x: T` | borrow, read-only, for the call | `f(x)` |
 | `mut x: T` | exclusive borrow, may modify in place | `f(mut x)` (marker required) |
-| `take x: T` | ownership moves into the function | `f(x)` (x is unusable after, unless copy) |
+| `take x: T` | ownership moves into the function | `f(take x)` for a named place of a non-copy type (marker required); `f(x)` for a copy, `f(make())` for a temporary |
 
 ```andlang
 fn total(xs: [i64]) -> i64 { ... }            // borrows a slice view
@@ -84,6 +84,8 @@ fn consume(take s: String) -> usize { s.len() }
 var v = List[i64].new()
 push_twice(mut v, 7)
 const t = total(v[..])
+const name = String.from("ada")
+const n = consume(take name)   // name is unusable from here on
 ```
 
 ## 4. Structs, enums, methods
@@ -216,7 +218,9 @@ fn parse_port(s: str) -> Result[u16, ParseError] {
    destroyed (`Drop` runs; locals in reverse order).
 2. Non-`copy` values **move** when used by value: assigned, returned,
    passed to a `take` parameter, stored in a struct or collection. A moved
-   variable cannot be used until reassigned.
+   variable cannot be used until reassigned. Passing a named place to a
+   `take` parameter is written `f(take x)`, `xs.push(take item)`; a method
+   receiver is not marked (`opt.unwrap()`).
 3. **Borrows are second-class.** A borrow (a borrowed/`mut` parameter, a
    `ref` binding, a slice `[T]`, a `str`, a closure, a `scoped` value) can be
    passed, bound locally, returned, and kept inside other **scoped** values.

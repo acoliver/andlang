@@ -10,7 +10,7 @@ fn main() {
     const s = "a".to_string()
     defer { println("{s}") }
     if s.len() == 1 {
-        const _ = eat(s)
+        const _ = eat(take s)
         return
     }
     println("kept")

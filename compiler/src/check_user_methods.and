@@ -137,7 +137,7 @@ impl Globals {
                     if !p0.path.is_empty() || !self.is_mut_view(l) {
                         ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
                         const msg = "cannot call `{d.name.name}` on `{self.place_name(src, p0)}`: slice views are read-only"
-                        self.error("E0503", self.body.file, cexpr(src, self.body.file, base).span, msg)
+                        self.error("E0503", self.body.file, cexpr(src, self.body.file, base).span, take msg)
                         self.skip_args(src, Some(args))
                         return self.error_expr(span)
                     }
@@ -162,7 +162,7 @@ impl Globals {
             .Value(_) => {
                 ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
                 const msg = "`{d.name.name}` takes `mut self`, but this receiver is a temporary value"
-                self.error("E0503", self.body.file, rspan, msg)
+                self.error("E0503", self.body.file, rspan, take msg)
                 self.skip_args(src, Some(args))
                 self.error_expr(span)
             },

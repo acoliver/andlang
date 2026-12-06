@@ -40,7 +40,7 @@ fn main() {
 fn consume(take s: String) {}
 fn main() {
     const s = String.from("a")
-    consume(s)
+    consume(take s)
     println(s)
 }
 ```

@@ -69,7 +69,7 @@ pub fn new_pats() -> Pats {
 
 impl Pats {
     pub fn add(mut self, take d: DPat) -> u32 {
-        self.nodes.push(d)
+        self.nodes.push(take d)
         (self.nodes.len() - 1) as! u32
     }
 
@@ -194,7 +194,7 @@ fn expand(pats: Pats, rows: [List[u32]]) -> List[List[u32]] {
         for a in alts {
             var nr = List[u32].new()
             nr.push(a)
-            split.push(joined(nr, r[1..]))
+            split.push(joined(take nr, r[1..]))
         }
         for x in expand(pats, split[..]) {
             out.push(ids(x[..]))
@@ -211,7 +211,7 @@ fn specialize(pats: Pats, rows: [List[u32]], c: Ctor, arity: usize) -> List[List
         if pats.is_wild(r[0]) {
             out.push(joined(wilds(arity), r[1..]))
         } else if pats.ctor_of(r[0]) is Some((c2, args)) && covers(c2, c) {
-            out.push(joined(args, r[1..]))
+            out.push(joined(take args, r[1..]))
         }
     }
     out
@@ -232,7 +232,7 @@ fn head_ctors(pats: Pats, rows: [List[u32]]) -> List[Ctor] {
     var out = List[Ctor].new()
     for r in expand(pats, rows) {
         if pats.ctor_of(r[0]) is Some((c, _)) {
-            out.push(c)
+            out.push(take c)
         }
     }
     out
@@ -319,7 +319,7 @@ impl Globals {
                 unreachable.push(i)
             }
             if !guarded {
-                rows.push(v)
+                rows.push(take v)
             }
         }
         var missing = List[u32].new()
@@ -337,7 +337,7 @@ impl Globals {
             }
             var row = List[u32].new()
             row.push(w)
-            rows.push(row)
+            rows.push(take row)
             missing.push(w)
         }
         Report { unreachable, missing }
@@ -354,7 +354,7 @@ impl Globals {
             for a in alts {
                 var first = List[u32].new()
                 first.push(a)
-                const nv = joined(first, v[1..])
+                const nv = joined(take first, v[1..])
                 if self.useful(mut pats, rows, nv[..], tys) is Some(w) {
                     return Some(w)
                 }
@@ -368,13 +368,13 @@ impl Globals {
                 const rs = ranges(head_ctors(pats, rows)[..])
                 for piece in split(x, y, rs[..]) {
                     const c = Ctor.Range(piece.0, piece.1)
-                    if self.useful_ctor(mut pats, rows, c, [][..], v, tys) is Some(w) {
+                    if self.useful_ctor(mut pats, rows, take c, [][..], v, tys) is Some(w) {
                         return Some(w)
                     }
                 }
                 None
             },
-            Some((c, args)) => self.useful_ctor(mut pats, rows, c, args[..], v, tys),
+            Some((c, args)) => self.useful_ctor(mut pats, rows, take c, args[..], v, tys),
             None => self.useful_wild(mut pats, rows, v, tys),
         }
     }
@@ -430,7 +430,7 @@ impl Globals {
                 const arity = self.ctor_fields(t, c).len()
                 var w = List[u32].new()
                 w.push(pats.add(DPat.Ctor(c, wilds(arity))))
-                Some(joined(w, rest[..]))
+                Some(joined(take w, rest[..]))
             },
         }
     }
@@ -452,7 +452,7 @@ impl Globals {
         const w = self.useful(mut pats, sub[..], nv[..], ntys[..])?
         var out = List[u32].new()
         out.push(pats.add(DPat.Ctor(c, ids(w[..arity]))))
-        Some(joined(out, w[arity..]))
+        Some(joined(take out, w[arity..]))
     }
 
     fn shape(self, t: Ty) -> Shape {

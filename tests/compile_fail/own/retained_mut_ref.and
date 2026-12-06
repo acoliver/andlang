@@ -1,18 +1,18 @@
 // spec: own.excl, own.ref, own.move, expr.order
 // since: v0.07
-// expect-error: E0601 at 10:26
+// expect-error: E0601 at 10:31
 // no-other-diagnostics
 fn touch(mut n: i64) -> i64 { n += 1; n }
 fn show(take view: mut ref i64, n: i64) { println("{view + n}"); }
 fn overlap() {
     var owner = 1i64
     const view: mut ref i64 = owner
-    show(view, touch(mut owner))
+    show(take view, touch(mut owner))
 }
 fn separate() {
     var owner = 1i64
     var other = 5i64
     const view: mut ref i64 = other
-    show(view, touch(mut owner))
+    show(take view, touch(mut owner))
 }
 fn main() {}

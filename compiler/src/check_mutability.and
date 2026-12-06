@@ -132,7 +132,7 @@ impl Globals {
             .Param(.Take) => "cannot {verb} {of}: `take` parameters are immutable bindings",
         }
         const file = self.body.file
-        self.error(code, file, span, msg)
+        self.error(code, file, span, take msg)
         false
     }
 }

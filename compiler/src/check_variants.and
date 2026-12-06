@@ -182,7 +182,7 @@ impl Globals {
         if !self.concrete(t) && !self.contains_error(t) {
             self.body.uninferred.push(t)
             const msg = "the type of this `{self.show_ty(src, t)}` cannot be inferred"
-            self.error("E0404", self.body.file, self.body.exprs.get(e).span, msg)
+            self.error("E0404", self.body.file, self.body.exprs.get(e).span, take msg)
         }
     }
 }
@@ -202,7 +202,7 @@ impl Globals {
                     Some(t) if !(t is .Infer(_)) => "`.{name.name}` needs an enum here, but the expected type is `{self.show_ty(src, t)}`",
                     _ => "the enum of `.{name.name}` cannot be inferred here",
                 }
-                self.error("E0404", self.body.file, span, msg)
+                self.error("E0404", self.body.file, span, take msg)
                 self.skip_args(src, args)
                 return self.error_expr(span)
             },
@@ -211,7 +211,7 @@ impl Globals {
             Some(v) => self.variant_expr(src, eid, v, args, span),
             None => {
                 const msg = "`{self.show_ty(src, Ty.Enum(eid))}` has no variant `{name.name}`"
-                self.error("E0403", self.body.file, name.span, msg)
+                self.error("E0403", self.body.file, name.span, take msg)
                 self.skip_args(src, args)
                 self.error_expr(span)
             },
@@ -306,7 +306,7 @@ impl Globals {
         }
         var targs = List[Ty].new()
         targs.push(Ty.Enum(eid))
-        const ty = self.instance(src, Generic.Option, targs)
+        const ty = self.instance(src, Generic.Option, take targs)
         self.add_expr(ExprKind.FromTag(eid, x), ty, span)
     }
 }

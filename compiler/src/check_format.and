@@ -152,7 +152,7 @@ impl Globals {
                 if !display {
                     const msg = "`{self.show_ty(src, self.ty_of(v))}` does not implement `Display`, so it cannot be formatted with `{{}}`"
                     const code = if t is .Param(_) { "E0702" } else { "E0703" }
-                    self.error(code, self.body.file, span, msg)
+                    self.error(code, self.body.file, span, take msg)
                     return None
                 }
                 return Some(FmtPart.Value(v))
@@ -173,7 +173,7 @@ impl Globals {
         }
         if !allowed {
             const msg = "`{self.show_ty(src, self.ty_of(v))}` does not implement `{tr}`, so it cannot be formatted with `{{:{text}}}`"
-            self.error("E0703", self.body.file, span, msg)
+            self.error("E0703", self.body.file, span, take msg)
             return None
         }
         const plain = sp.fill == ' ' && sp.align is None && !sp.plus && !sp.alt && !sp.zero && sp.width is None && sp.precision is None
@@ -238,7 +238,7 @@ impl Globals {
                     keep = List.new()
                 }
             }
-            self.set_user_part(e, item.0, target, keep)
+            self.set_user_part(e, item.0, target, take keep)
         }
     }
 
@@ -246,9 +246,9 @@ impl Globals {
         mut ref x = self.body.exprs.get_mut(e)
         var old = std.mem.replace(mut x.kind, ExprKind.Unit)
         x.kind = match take old {
-            .Format(ps) => ExprKind.Format(with_user(ps, k, f, tys)),
-            .Panic(ps) => ExprKind.Panic(with_user(ps, k, f, tys)),
-            .Print(b, ps) => ExprKind.Print(b, with_user(ps, k, f, tys)),
+            .Format(ps) => ExprKind.Format(with_user(take ps, k, f, take tys)),
+            .Panic(ps) => ExprKind.Panic(with_user(take ps, k, f, take tys)),
+            .Print(b, ps) => ExprKind.Print(b, with_user(take ps, k, f, take tys)),
             other => other,
         }
     }

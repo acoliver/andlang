@@ -148,7 +148,7 @@ impl Globals {
         }
         for x in o {
             if self.bad_return_origin(src, x) is Some(msg) {
-                self.bw_error("E0613", span, msg)
+                self.bw_error("E0613", span, take msg)
                 return
             }
         }
@@ -214,7 +214,7 @@ impl Globals {
             if e.kind is .Block(b) && self.body.blocks.get(b).tail is Some(t) {
                 span = self.body.exprs.get(t).span
             }
-            self.bw_error("E0613", span, msg)
+            self.bw_error("E0613", span, take msg)
             return
         }
     }

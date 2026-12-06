@@ -63,7 +63,7 @@ impl Globals {
     /// An arm whose statements or tail may exit.
     fn exiting_cleanup_arm(mut self, src: Sources, exit: ConditionalExit, b: Id[Block], scopes: [Scope]) -> CleanupArm? {
         if self.borrowed_sequence(src, b, scopes) is Some(seq) {
-            return Some(CleanupArm.BorrowedSequence(Box.new(seq)))
+            return Some(CleanupArm.BorrowedSequence(Box.new(take seq)))
         }
         const tail = self.block_tail(b)
         const scoped = self.scoped_block(src, b)
@@ -96,10 +96,10 @@ impl Globals {
         if scoped {
             const t = self.mixed_plan_tail(plan)?
             const parts = self.cleanup_result(src, Some(t))?
-            return Some(CleanupArm.MixedResult(Box.new(plan), parts))
+            return Some(CleanupArm.MixedResult(Box.new(take plan), parts))
         }
         const parts = self.cleanup_result(src, exit.tail)?
-        Some(CleanupArm.Mixed(Box.new(plan), parts))
+        Some(CleanupArm.Mixed(Box.new(take plan), parts))
     }
 
     fn mixed_plan_tail(self, plan: MixedPlan) -> Id[Expr]? {
@@ -194,14 +194,14 @@ impl Globals {
             return Some(MixedBranch.Fallthrough(block))
         }
         match self.mixed_plan(src, b, inherited) {
-            Some(p) => Some(MixedBranch.Mixed(Box.new(p))),
+            Some(p) => Some(MixedBranch.Mixed(Box.new(take p))),
             None => None,
         }
     }
 
     pub fn mixed_plan(mut self, src: Sources, b: Id[Block], inherited: [Scope]) -> MixedPlan? {
         if self.mixed_arm(src, b, inherited) is Some(arm) {
-            return Some(MixedPlan.Conditional(Box.new(arm)))
+            return Some(MixedPlan.Conditional(Box.new(take arm)))
         }
         var tail_exit: StatementExit? = None
         if self.block_tail(b) is Some(t) && !self.normal(t) {
@@ -264,6 +264,6 @@ impl Globals {
             return Some(JumpArm.Conditional(Box.new(JumpConditional { prefixes, cond: i.0, then_arm, else_arm })))
         }
         const path = self.finish_cleanup_path(src, copy_scopes(scopes), inherited, end)?
-        Some(JumpArm.Direct(Box.new(path), inherited))
+        Some(JumpArm.Direct(Box.new(take path), inherited))
     }
 }

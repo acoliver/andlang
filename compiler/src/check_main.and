@@ -276,10 +276,65 @@ pub fn check_command(o: Options) -> i32 {
     }
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    match owned(mut g, src, mut bodies) {
+    const status = match owned(mut g, src, mut bodies) {
         Ok(_) => if warned_unported(g, src) { 3 } else { 0 },
         Err(status) => status,
     }
+    if o.fix {
+        if apply_fixes(g, src) is Some(failed) {
+            return failed
+        }
+    }
+    status
+}
+
+/// `check --fix`: applies the machine-applicable fixes to the user's
+/// files, as stage0's `apply_fixes` does: in order, skipping one that
+/// overlaps an earlier one. A standard library module the program
+/// imports is not the user's to change. The exit status if a file cannot
+/// be written.
+fn apply_fixes(g: Globals, src: Sources) -> i32? {
+    for f in 0..src.disk.len() {
+        if src.labels[f].as_str().starts_with("std:") {
+            continue
+        }
+        var fixes = List[(usize, usize, String)].new()
+        for x in g.fixes {
+            if x.file as usize == f {
+                fixes.push((x.span.start, x.span.end, x.replacement.clone()))
+            }
+        }
+        if fixes.is_empty() {
+            continue
+        }
+        fixes.sort()
+        ref text = src.texts[f]
+        var out = String.new()
+        var at: usize = 0
+        var applied: usize = 0
+        var last: (usize, usize)? = None
+        for x in fixes {
+            const (start, end) = (x.0, x.1)
+            // The same fix reported twice (a generic body checked for two
+            // instances) is applied once.
+            const again = last is Some(l) && l.0 == start && l.1 == end
+            if !again && start >= at && end <= text.len() {
+                last = Some((start, end))
+                out.push_str(text.as_str()[at..start])
+                out.push_str(x.2.as_str())
+                at = end
+                applied += 1
+            }
+        }
+        out.push_str(text.as_str()[at..text.len()])
+        const disk = src.disk[f].as_str()
+        match fs.write_file(disk, out.as_str()) {
+            Ok(_) => {},
+            Err(e) => return Some(driver_error("E0003", "cannot write `{disk}`: {e}".as_str())),
+        }
+        eprintln("andlang: applied {applied} fix(es) to {src.paths[f]}; check again")
+    }
+    None
 }
 
 /// The checker, move checking and the borrow check, as every command but

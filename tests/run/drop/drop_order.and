@@ -68,7 +68,7 @@ fn early(k: i32) -> i32 {
 fn maybe(c: bool) {
     const x = n(40)
     if c {
-        consume(x)
+        consume(take x)
     }
     println("maybe end {c}")
 }

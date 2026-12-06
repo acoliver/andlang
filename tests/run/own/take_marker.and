@@ -1,0 +1,32 @@
+// spec: own.move.explicit, own.param
+// since: v0.2
+// stdout: 3 0 1 2 hello 5 2\n
+// What needs no `take` marker: a temporary, a call result, a copy and a
+// method receiver; and the marker on a `const`, a field, a `take`
+// parameter, a loop variable and a match binding.
+struct Order { id: i32, items: List[String] }
+
+fn total(take items: List[String]) -> usize { items.len() }
+fn record(take name: String) -> usize { name.len() }
+fn relay(take name: String) -> usize { record(take name) }
+fn twice(take n: i32) -> i32 { n * 2 }
+
+fn main() {
+    const name = "ada".to_string()
+    const order = Order { id: 1, items: List.new() }
+    const n = 1
+    var log = List[String].new()
+    for i in 0..2 {
+        const line = "{i}"
+        log.push(take line)
+    }
+    const greeting: String? = Some("hello".to_string())
+    const g = greeting.unwrap()
+    const relayed = relay("x".to_string())
+    const word: String? = Some("abcde".to_string())
+    const m = match take word {
+        Some(w) => record(take w),
+        None => 0,
+    }
+    println("{record(take name)} {total(take order.items)} {relayed} {log.len()} {g} {m} {twice(n)}")
+}

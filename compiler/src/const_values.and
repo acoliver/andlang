@@ -51,7 +51,7 @@ impl Globals {
         }
         self.expect_ty(src, file, span, self.structs[bt as usize].fields[i].ty, want)?
         const v = self.eval_at(src, file, base, Ty.Struct(bt))?
-        Ok(part(v, i))
+        Ok(part(take v, i))
     }
 
     /// The variant `name` of enum `e` with its payload values.

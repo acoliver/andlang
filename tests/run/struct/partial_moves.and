@@ -18,7 +18,7 @@ fn eat(take i: Inner) -> i32 {
 
 fn main() {
     var o = Outer { inner: Inner { v: 1 }, other: Inner { v: 2 } }
-    println("inner {eat(o.inner)}")
+    println("inner {eat(take o.inner)}")
     println("other {o.other.v}")
     o.inner = Inner { v: 3 }
     println("refilled {o.inner.v}")

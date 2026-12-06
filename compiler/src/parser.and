@@ -76,7 +76,7 @@ pub fn drain[T](mut xs: List[T]) -> List[T] {
     xs.reverse()
     var out = List[T].with_capacity(xs.len())
     while xs.pop() is Some(x) {
-        out.push(x)
+        out.push(take x)
     }
     out
 }
@@ -581,7 +581,7 @@ impl Parser {
         var toks = List[Token].new()
         for t in take raw {
             const s = if exact { span(t.start + at.start, t.end + at.start) } else { at }
-            const kind = relocate(t.kind, at, exact)
+            const kind = relocate(take t.kind, at, exact)
             toks.push(Token { kind, start: s.start, end: s.end, nl: false })
         }
         for d in ldiags {

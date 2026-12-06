@@ -63,7 +63,7 @@ impl Globals {
             .Enum(e) if self.enums[e as usize].generic is Some((.Option, args)) => (e, args[0]),
             _ => return self.error_expr(span),
         }
-        self.protocol_body(src, label, pat, enumerate, count, eid, item, next, outer, body, span)
+        self.protocol_body(src, label, pat, enumerate, count, eid, item, next, take outer, body, span)
     }
 
     /// The loop itself, after the iterator and its `next` call.
@@ -94,7 +94,7 @@ impl Globals {
                 const one = self.add_expr(ExprKind.Int(wide(false, 1)), usize_ty, span)
                 stmts.push(Stmt.CompoundAssign(local_place(c), BinOp.Add, one, span))
                 for s in take prelude {
-                    stmts.push(s)
+                    stmts.push(take s)
                 }
                 prelude = List.new()
             }
@@ -106,7 +106,7 @@ impl Globals {
         // Bound by the `Some(x)` pattern, so declared up front.
         self.body.locals[var_id as usize].pattern = true
         for s in take prelude {
-            stmts.push(s)
+            stmts.push(take s)
         }
         const b = self.loop_body(src, body)
         self.pop_scope()
@@ -114,7 +114,7 @@ impl Globals {
         mut ref blk_b = self.body.blocks.get_mut(b)
         var inner = std.mem.replace(mut blk_b.stmts, List.new())
         for s in take inner {
-            stmts.push(s)
+            stmts.push(take s)
         }
         const tail = self.body.blocks.get(b).tail
         const body_ty = self.body.blocks.get(b).ty
@@ -143,7 +143,7 @@ impl Globals {
         }
         if !is_iterator {
             const msg = "cannot iterate over `{self.show_ty(src, rt)}` with `for`"
-            self.error("E0401", self.body.file, span, msg)
+            self.error("E0401", self.body.file, span, take msg)
             return None
         }
         match take r {

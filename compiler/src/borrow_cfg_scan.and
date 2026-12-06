@@ -19,7 +19,7 @@ impl Globals {
     pub fn scan_result_cfg(mut self, src: Sources, take result: JumpResult, scopes: [Scope], prefix: Scope?, mut live: List[LiveUse]) {
         var cfg = new_cfg(self.bw.capture_slots)
         const dest = self.cfg_node(mut cfg, Op.Continuation, no_edges())
-        var entry = self.cfg_lower_result(src, mut cfg, result, scopes, dest)
+        var entry = self.cfg_lower_result(src, mut cfg, take result, scopes, dest)
         if prefix is Some(p) && p.end > p.start {
             const ps = [p]
             entry = self.cfg_prepend_scopes(mut cfg, ps[..], entry)
@@ -34,7 +34,7 @@ impl Globals {
                 .Parts(ps) => ps,
                 _ => List.new(),
             }
-            return self.scan_result_and_cleanup(src, parts, scopes, None, mut live)
+            return self.scan_result_and_cleanup(src, take parts, scopes, None, mut live)
         }
         self.scan_result_cfg(src, take r, scopes, None, mut live)
     }
@@ -67,12 +67,12 @@ impl Globals {
                     self.bw.enclosing_defers.push(d)
                 }
             }
-            self.scan_cfg_op(src, n.op, live[..], mut input)
+            self.scan_cfg_op(src, take n.op, live[..], mut input)
             self.bw.enclosing_defers.truncate(base)
             if self.bw.reported {
                 break
             }
-            facts.push(input)
+            facts.push(take input)
         }
         self.cap_split_off(saved)
         self.bw.capture_slots = saved
@@ -113,7 +113,7 @@ impl Globals {
                     live_add(mut live, u)
                 }
             },
-            .Capture(part, slot) => self.scan_result_part(src, part, slot, mut live),
+            .Capture(part, slot) => self.scan_result_part(src, take part, slot, mut live),
             .Continuation => {
                 for u in continuation {
                     live_add(mut live, u)
@@ -149,8 +149,8 @@ impl Globals {
         if !(arm_jumps(ta) || arm_jumps(ea) || borrowed_tail) {
             return false
         }
-        const result = JumpResult.Conditional(exit, cond, List.new(), Box.new(ta), Box.new(ea))
-        self.scan_result_cfg(src, result, none[..], Some(exit.prefix), mut live)
+        const result = JumpResult.Conditional(exit, cond, List.new(), Box.new(take ta), Box.new(take ea))
+        self.scan_result_cfg(src, take result, none[..], Some(exit.prefix), mut live)
         true
     }
 
@@ -185,7 +185,7 @@ impl Globals {
         var cfg = new_cfg(self.bw.capture_slots)
         const dest = self.cfg_node(mut cfg, Op.Continuation, no_edges())
         const pushed = self.cfg_register(mut cfg, stmts)
-        const end = self.lower_statement_end(src, mut cfg, terminal, stmts, dest)
+        const end = self.lower_statement_end(src, mut cfg, take terminal, stmts, dest)
         if pushed {
             const _ = cfg.registered.pop()
         }
@@ -218,23 +218,23 @@ impl Globals {
         var terminal = terminal_in
         const own = [stmts]
         match take terminal {
-            .Conditional(exit) => Some(self.cfg_statement_exit(src, mut cfg, exit, dest)),
+            .Conditional(exit) => Some(self.cfg_statement_exit(src, mut cfg, take exit, dest)),
             .BorrowedTail(tail) => {
                 const r = self.borrowed_tail(src, stmts, tail)?
                 const none = List[Scope].new()
-                Some(self.cfg_lower_result(src, mut cfg, r, none[..], dest))
+                Some(self.cfg_lower_result(src, mut cfg, take r, none[..], dest))
             },
-            .Nested(path) => Some(self.cfg_jump(src, mut cfg, JumpArm.Direct(Box.new(path), 1))),
+            .Nested(path) => Some(self.cfg_jump(src, mut cfg, JumpArm.Direct(Box.new(take path), 1))),
             .Result(Some(jump), operand) => {
                 const r = self.jump_result(src, operand, own[..])?
                 const d = self.cfg_node(mut cfg, Op.Destination(jump), no_edges())
-                Some(self.cfg_lower_result(src, mut cfg, r, own[..], d))
+                Some(self.cfg_lower_result(src, mut cfg, take r, own[..], d))
             },
             .Result(None, operand) => {
                 // The result planner separates supported nested exits from
                 // fallthrough and rejects operands it cannot lower.
                 const r = self.jump_result(src, operand, own[..])?
-                Some(self.cfg_lower_result(src, mut cfg, r, own[..], dest))
+                Some(self.cfg_lower_result(src, mut cfg, take r, own[..], dest))
             },
         }
     }
@@ -247,7 +247,7 @@ impl Globals {
         const none = List[Scope].new()
         match self.split_call_arguments(src, call, none[..]) {
             Some(r) => {
-                self.scan_result_cfg(src, r, none[..], None, mut live)
+                self.scan_result_cfg(src, take r, none[..], None, mut live)
                 true
             },
             None => false,
@@ -270,7 +270,7 @@ impl Globals {
         }
         match take result {
             Some(r) => {
-                self.scan_result_cfg(src, r, none[..], None, mut live)
+                self.scan_result_cfg(src, take r, none[..], None, mut live)
                 true
             },
             None => false,
@@ -293,7 +293,7 @@ impl Globals {
         }
         var cfg = new_cfg(self.bw.capture_slots)
         const dest = self.cfg_node(mut cfg, Op.Continuation, no_edges())
-        const entry = self.cfg_statement_exit(src, mut cfg, exit, dest)
+        const entry = self.cfg_statement_exit(src, mut cfg, take exit, dest)
         self.scan_cfg(src, take cfg, entry, mut live)
         true
     }

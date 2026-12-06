@@ -83,13 +83,13 @@ impl Globals {
                     tys.push(self.expr_type(src, file, a, self_ty))
                 }
                 const path = path_idents(src, file, base).unwrap()
-                self.generic_of_tys(src, file, path[..], tys, span)
+                self.generic_of_tys(src, file, path[..], take tys, span)
             },
             .Index(base, index) => {
                 var tys = List[Ty].new()
                 tys.push(self.expr_type(src, file, index, self_ty))
                 const path = path_idents(src, file, base).unwrap()
-                self.generic_of_tys(src, file, path[..], tys, span)
+                self.generic_of_tys(src, file, path[..], take tys, span)
             },
             .Unit => Ty.Unit,
             .Tuple(xs) => {
@@ -103,7 +103,7 @@ impl Globals {
             .Try(y) => {
                 var args = List[Ty].new()
                 args.push(self.expr_type(src, file, y, self_ty))
-                self.instance(src, Generic.Option, args)
+                self.instance(src, Generic.Option, take args)
             },
             .Repeat(value, count) => {
                 const t = self.expr_type(src, file, value, self_ty)

@@ -40,7 +40,7 @@ impl Globals {
     /// The `Option`/`Result` instance with these type arguments.
     pub fn instance(mut self, src: Sources, g: Generic, take args: List[Ty]) -> Ty {
         if g is .User(tpl) {
-            return self.enum_instance(src, tpl, args)
+            return self.enum_instance(src, tpl, take args)
         }
         const key = (generic_key(g), copy_tys(args[..]))
         if self.enum_ids.get(key) is Some(id) {
@@ -71,7 +71,7 @@ impl Globals {
             methods: Map.new(),
             drop_fn: None,
         })
-        const _ = self.enum_ids.insert(key, id)
+        const _ = self.enum_ids.insert(take key, id)
         Ty.Enum(id)
     }
 
@@ -93,7 +93,7 @@ impl Globals {
     /// The instance of user generic enum `tpl` with these arguments.
     pub fn enum_instance(mut self, src: Sources, tpl: u32, take args: List[Ty]) -> Ty {
         if self.builtin_role(tpl) is Some(g) {
-            return self.instance(src, g, args)
+            return self.instance(src, g, take args)
         }
         if param_tys(self.enums[tpl as usize].params[..]) == args {
             return Ty.Enum(tpl)
@@ -122,8 +122,8 @@ impl Globals {
             drop_fn: t.drop_fn,
         }
         const template_variants = clone_variants(t.variants[..])
-        const _ = self.enum_ids.insert(key, id)
-        self.enums.push(info)
+        const _ = self.enum_ids.insert(take key, id)
+        self.enums.push(take info)
         var variants = List[VariantInfo].new()
         for v in template_variants {
             var fields = List[VFieldInfo].new()
@@ -150,7 +150,7 @@ impl Globals {
         const decl = self.structs[tpl as usize].decl
         const map = zip_params(self.structs[tpl as usize].params[..], args[..])
         self.structs.push(struct_info(decl, List.new(), Some((tpl, args)), 2))
-        const _ = self.struct_ids.insert(key, id)
+        const _ = self.struct_ids.insert(take key, id)
         var fields = List[FieldInfo].new()
         for i in 0..self.structs[tpl as usize].fields.len() {
             const name = self.structs[tpl as usize].fields[i].name.clone()
@@ -226,7 +226,7 @@ impl Globals {
             for a in old {
                 out.push(self.subst(src, a, map))
             }
-            return self.instance(src, g, out)
+            return self.instance(src, g, take out)
         }
         if self.nominal_args(t) is Some((tpl, args)) {
             var out = List[Ty].new()
@@ -234,8 +234,8 @@ impl Globals {
                 out.push(self.subst(src, a, map))
             }
             return match tpl {
-                .Struct(s) => self.struct_instance(src, s, out),
-                .Enum(e) => self.enum_instance(src, e, out),
+                .Struct(s) => self.struct_instance(src, s, take out),
+                .Enum(e) => self.enum_instance(src, e, take out),
                 _ => t,
             }
         }

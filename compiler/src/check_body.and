@@ -127,10 +127,10 @@ impl Globals {
     fn assign(mut self, src: Sources, place: Id[AstExpr], op: BinOp?, op_span: Span, value: Id[AstExpr], mut out: List[Stmt]) {
         const saved = std.mem.replace(mut self.body.assign_lets, Some(List.new()))
         var target = self.mutable_place(src, place, "assign to", "E0503")
-        var lets = std.mem.replace(mut self.body.assign_lets, saved)
+        var lets = std.mem.replace(mut self.body.assign_lets, take saved)
         if lets is Some(_) {
             for s in take lets.unwrap() {
-                out.push(s)
+                out.push(take s)
             }
         }
         const (p, pty) = match take target {
@@ -178,7 +178,7 @@ impl Globals {
             return true
         }
         const msg = "mismatched types: {what} `{self.show_ty(src, expected)}`, found `{self.show_ty(src, actual)}`"
-        self.error("E0401", self.body.file, span, msg)
+        self.error("E0401", self.body.file, span, take msg)
         false
     }
 
@@ -383,7 +383,7 @@ impl Globals {
             },
             None if builtin_named(id.name.as_str()) is Some(_) => {
                 const msg = "using the function `{id.name}` as a value is not yet supported by stage0"
-                self.error("E0200", self.body.file, id.span, msg)
+                self.error("E0200", self.body.file, id.span, take msg)
                 self.error_expr(span)
             },
             None => {
@@ -413,7 +413,7 @@ impl Globals {
         if self.body.invariant_of is Some(sid) {
             ref d = struct_decl(src, self.structs[sid as usize].decl)
             const msg = "an invariant of `{d.name.name}` can refer only to its fields, `self` and `pure` functions, not `{id.name}`"
-            self.error("E1106", file, id.span, msg)
+            self.error("E1106", file, id.span, take msg)
             return
         }
         self.error("E0305", file, id.span, "unknown name `{id.name}`")
@@ -446,7 +446,7 @@ impl Globals {
             None => {
                 if !self.unify(Ty.Unit, ret) {
                     const msg = "`return` needs a value: the function returns `{self.show_ty(src, ret)}`"
-                    self.error("E0401", self.body.file, span, msg)
+                    self.error("E0401", self.body.file, span, take msg)
                 }
                 None
             },

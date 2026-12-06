@@ -13,5 +13,5 @@ fn extract[T, E](take r: Result[T, E]) -> T {
 
 fn main() {
     const r: Result[i32, Error] = Err(Error { detail: String.from("bad") })
-    println("{extract(r)}")
+    println("{extract(take r)}")
 }

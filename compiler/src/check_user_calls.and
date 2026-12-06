@@ -59,7 +59,7 @@ impl Globals {
                 const pmode = self.sigs[f as usize].params[0].mode
                 var rv1 = rv
                 match self.receiver_arg(pmode, take rv1, rspan) {
-                    Some(a) => out.push(a),
+                    Some(a) => out.push(take a),
                     None => return self.error_expr(span),
                 }
             },
@@ -72,7 +72,7 @@ impl Globals {
         if generic {
             self.unify_assoc_args(src, f, tys[..])
             const k = self.body.call_tys.len() as! u32
-            self.body.call_tys.push(tys)
+            self.body.call_tys.push(take tys)
             return self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)
         }
         self.add_expr(ExprKind.Call(f, out), ret, span)
@@ -111,13 +111,13 @@ impl Globals {
             const pty = self.subst(src, self.sigs[f as usize].params[first + k].ty, map)
             if args[k].label is Some(l) && l.name != self.sigs[f as usize].params[first + k].name {
                 const msg = "argument label `{l.name}` does not match the parameter `{self.sigs[f as usize].params[first + k].name}`"
-                self.error("E0430", self.body.file, l.span, msg)
+                self.error("E0430", self.body.file, l.span, take msg)
                 ok = false
             }
             ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
             const pname = self.sigs[f as usize].params[first + k].name.clone()
             match self.call_arg(src, args[k], pmode, pty, std_callee, d.name.name.as_str(), pname.as_str()) {
-                Some(a) => out.push(a),
+                Some(a) => out.push(take a),
                 None => { ok = false },
             }
         }
@@ -138,7 +138,7 @@ impl Globals {
         const s = if n == 1 { "" } else { "s" }
         const w = if args.len() == 1 { "was" } else { "were" }
         const msg = "`{d.name.name}` takes {n} argument{s} but {args.len()} {w} given"
-        self.error("E0402", self.body.file, span, msg)
+        self.error("E0402", self.body.file, span, take msg)
         false
     }
 
@@ -231,8 +231,8 @@ impl Globals {
             args.push(self.fresh(Class.Any))
         }
         match t {
-            .Struct(s) => self.struct_instance(src, s, args),
-            .Enum(e) => self.enum_instance(src, e, args),
+            .Struct(s) => self.struct_instance(src, s, take args),
+            .Enum(e) => self.enum_instance(src, e, take args),
             _ => t,
         }
     }
@@ -264,7 +264,7 @@ impl Globals {
             Some((f, known)) => self.call_known(src, f, known[..], None, span, args, span),
             None => {
                 const msg = "`{self.show_ty(src, tr)}` has no associated function `{name.name}`"
-                self.error("E0403", self.body.file, name.span, msg)
+                self.error("E0403", self.body.file, name.span, take msg)
                 for a in args {
                     const _ = self.expr(src, a.value)
                 }

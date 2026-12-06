@@ -45,7 +45,7 @@ impl Globals {
             .Fn(params, ret, c_abi, span) => self.fn_type(src, file, params[..], ret, c_abi, span, self_ty),
             .Assoc(_, _, span) => {
                 const msg = "`Name = T` is only allowed in the arguments of a trait bound".to_string()
-                self.error("E0401", file, span, msg)
+                self.error("E0401", file, span, take msg)
                 Ty.Error
             },
             .StaticRef(_, span) => {
@@ -57,7 +57,7 @@ impl Globals {
                 const r = self.resolve_type(src, file, inner, self_ty)
                 var args = List[Ty].new()
                 args.push(r)
-                self.instance(src, Generic.Option, args)
+                self.instance(src, Generic.Option, take args)
             },
             .Generic(path, args, span) => self.generic_type(src, file, path[..], copy_type_ids(args[..]), span, self_ty),
             .Tuple(elems, _) => {
@@ -107,12 +107,12 @@ impl Globals {
             } else {
                 continue
             }
-            self.error("E0910", file, src.files[file as usize].types.get(params[k].ty).span(), msg)
+            self.error("E0910", file, src.files[file as usize].types.get(params[k].ty).span(), take msg)
             ok = false
         }
         if !(ret is .Unit) && !(ret is .Never) && !self.ffi_safe(src, ret) {
             const msg = "`{self.ty_name(src, ret)}` is not FFI-safe"
-            self.error("E0910", file, ret_span, msg)
+            self.error("E0910", file, ret_span, take msg)
             ok = false
         }
         ok
@@ -148,7 +148,7 @@ impl Globals {
         for a in args {
             tys.push(self.resolve_type(src, file, a, self_ty))
         }
-        self.generic_of_tys(src, file, path, tys, span)
+        self.generic_of_tys(src, file, path, take tys, span)
     }
 
     /// `Name[T, ...]` with the arguments resolved.
@@ -159,7 +159,7 @@ impl Globals {
         }
         if path.len() != 1 {
             const msg = "the generic type `{joined(path)}` is not yet supported by stage0"
-            self.error("E0200", file, span, msg)
+            self.error("E0200", file, span, take msg)
             return Ty.Error
         }
         const n = path[0].name.as_str()
@@ -169,13 +169,13 @@ impl Globals {
                 if !self.check_arg_count(file, n, self.structs[s as usize].params.len(), tys.len(), span) || has_error {
                     return Ty.Error
                 }
-                self.struct_instance(src, s, tys)
+                self.struct_instance(src, s, take tys)
             },
             Some(.Enum(e)) if !self.enums[e as usize].params.is_empty() => {
                 if !self.check_arg_count(file, n, self.enums[e as usize].params.len(), tys.len(), span) || has_error {
                     return Ty.Error
                 }
-                self.enum_instance(src, e, tys)
+                self.enum_instance(src, e, take tys)
             },
             Some(_) => self.not_generic(file, n, span),
             None if self.env_lookup(n) is Some(_) || builtin_type(n) is Some(_) => self.not_generic(file, n, span),
@@ -197,7 +197,7 @@ impl Globals {
         }
         const was = if got == 1 { "was" } else { "were" }
         const msg = "`{n}` takes {want} type argument{plural(want)} but {got} {was} given"
-        self.error("E0402", file, span, msg)
+        self.error("E0402", file, span, take msg)
         false
     }
 
@@ -212,7 +212,7 @@ impl Globals {
         }
         if self.is_scoped_in(src, tys[0]) {
             const msg = "`Box` cannot hold `{self.ty_name(src, tys[0])}`, which borrows"
-            self.error("E0611", file, span, msg)
+            self.error("E0611", file, span, take msg)
             return Ty.Error
         }
         self.tables.boxed(tys[0])
@@ -320,11 +320,11 @@ impl Globals {
         }
         if found.is_empty() {
             const msg = "`{self.ty_name(src, t)}` has no associated type `{name}`"
-            self.error("E0305", file, span, msg)
+            self.error("E0305", file, span, take msg)
         } else {
             const tn = self.ty_name(src, t)
             const msg = "the associated type `{tn}.{name}` is ambiguous: several traits of `{tn}` define `{name}`"
-            self.error("E0720", file, span, msg)
+            self.error("E0720", file, span, take msg)
         }
         Ty.Error
     }
@@ -386,7 +386,7 @@ impl Globals {
         if self.aliases[i as usize].state == 1 {
             self.aliases[i as usize].state = 2
             const msg = "the type alias `{decl.name.name}` refers to itself"
-            self.error("E0411", d.file, decl.name.span, msg)
+            self.error("E0411", d.file, decl.name.span, take msg)
             return Ty.Error
         }
         self.aliases[i as usize].state = 1
@@ -410,7 +410,7 @@ impl Globals {
     fn take_env(mut self) -> List[(String, Ty)] {
         var out = List[(String, Ty)].new()
         while self.env.pop() is Some(e) {
-            out.push(e)
+            out.push(take e)
         }
         out.reverse()
         out
@@ -423,7 +423,7 @@ impl Globals {
             self.error("E0402", file, span, "`{name}` needs {n} type argument{plural(n)}".to_string())
         } else {
             const msg = "`{name}` takes {n} type argument{plural(n)} but {got} were given"
-            self.error("E0402", file, span, msg)
+            self.error("E0402", file, span, take msg)
         }
     }
 

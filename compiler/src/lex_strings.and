@@ -96,7 +96,7 @@ impl Lexer {
                 },
             }
         }
-        text_literal(StrKind.Bytes, text)
+        text_literal(StrKind.Bytes, take text)
     }
 
     pkg fn raw_string(mut self, start: usize) -> TokenKind {
@@ -167,7 +167,7 @@ impl Lexer {
                         any_part = true
                     }
                     match self.interpolation() {
-                        Some(p) => parts.push(p),
+                        Some(p) => parts.push(take p),
                         None => break,
                     }
                     any_part = true

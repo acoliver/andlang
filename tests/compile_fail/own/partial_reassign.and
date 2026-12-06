@@ -13,9 +13,9 @@ fn eat(take s: String) { println("{s}") }
 
 fn main() {
     var p = Pair { a: "a".to_string(), b: "b".to_string() }
-    eat(p.a)
-    eat(p.b)
+    eat(take p.a)
+    eat(take p.b)
     p.a = "c".to_string()
-    eat(p.a)
+    eat(take p.a)
     eat(p.b)
 }

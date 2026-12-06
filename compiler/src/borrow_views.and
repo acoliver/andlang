@@ -152,7 +152,7 @@ impl Globals {
         // Move checking has already rewritten consumed non-Copy locals.
         const (view, reborrow) = match x.kind {
             .Local(v) => (v, false),
-            .Move(p) if p.path.is_empty() => match p.root {
+            .Move(p) | .Take(p) if p.path.is_empty() => match p.root {
                 .Local(v) => (v, false),
                 .Static(_) => return None,
             },
@@ -247,7 +247,7 @@ impl Globals {
         }
         const id = match x.kind {
             .Local(id) if !(x.ty is .Fn(_)) => id,
-            .Move(p) if p.path.is_empty() => match p.root {
+            .Move(p) | .Take(p) if p.path.is_empty() => match p.root {
                 .Local(id) => id,
                 .Static(_) => return None,
             },

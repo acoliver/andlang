@@ -81,7 +81,7 @@ pub fn format_source(text: str) -> Result[String, String] {
         return Err("it has lexical errors".to_string())
     }
     const (toks2, _) = lex(src)
-    const (ast, pdiags) = parse(toks2)
+    const (ast, pdiags) = parse(take toks2)
     if has_errors(pdiags[..]) {
         return Err("it has syntax errors".to_string())
     }
@@ -160,7 +160,7 @@ fn same_program(src: str, ast: Ast, diags: [Diag], out: str) -> bool {
     if !ldiags.is_empty() {
         return false
     }
-    const (ast2, diags2) = parse(toks)
+    const (ast2, diags2) = parse(take toks)
     const a = canonical_dump(ast_dump.dump(ast, diags).as_str())
     const b = canonical_dump(ast_dump.dump(ast2, diags2[..]).as_str())
     a == b && comments(src) == comments(out)

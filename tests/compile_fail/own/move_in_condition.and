@@ -12,12 +12,12 @@ fn main() {
     const s = "a".to_string()
     const t = "b".to_string()
     const ok = s.len() == 1
-    if ok && eat(s) {
+    if ok && eat(take s) {
         println("eaten")
     } else {
         println("{s}")
     }
-    if ok || eat(t) {
+    if ok || eat(take t) {
         println("{t}")
     }
 }

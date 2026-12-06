@@ -133,6 +133,7 @@ impl Globals {
                 if self.problems.len() != before {
                     return self.error_expr(span)
                 }
+                self.note_unmarked_take(src, args[k].value, cv)
                 out.push(CallArg.Take(cv))
                 tys.push(self.ty_of(cv))
             }

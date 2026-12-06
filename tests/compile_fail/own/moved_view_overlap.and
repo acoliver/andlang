@@ -9,7 +9,7 @@ fn main() {
     var dst = String.from("hello")
     const other = String.from(" world")
     const separate = View { text: other.as_str() }
-    append(mut dst, separate)
+    append(mut dst, take separate)
     const view = View { text: dst.as_str() }
-    append(mut dst, view)
+    append(mut dst, take view)
 }

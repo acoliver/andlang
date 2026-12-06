@@ -76,10 +76,10 @@ impl Globals {
             .Fn(f) => {
                 if f.self_param is Some(sp) {
                     const msg = "a `self` parameter is only allowed in a method".to_string()
-                    self.error("E0203", d.file, sp.span, msg)
+                    self.error("E0203", d.file, sp.span, take msg)
                 }
                 const generics = self.new_params(d.file, f.generics[..])
-                self.fns.push(fn_info(d, None, None, generics))
+                self.fns.push(fn_info(d, None, None, take generics))
                 Entry.Fn((self.fns.len() - 1) as! u32)
             },
             .Const(_) => {
@@ -88,7 +88,7 @@ impl Globals {
             },
             .Struct(s) => {
                 const params = self.new_params(d.file, s.generics[..])
-                self.structs.push(struct_info(d, params, None, 0))
+                self.structs.push(struct_info(d, take params, None, 0))
                 Entry.Struct((self.structs.len() - 1) as! u32)
             },
             .Static(_) => {
@@ -135,7 +135,7 @@ impl Globals {
         for a in t.assoc {
             if has_name(assoc[..], a.name.name.as_str()) {
                 const msg = "the associated type `{a.name.name}` is declared more than once"
-                self.error("E0301", d.file, a.name.span, msg)
+                self.error("E0301", d.file, a.name.span, take msg)
                 continue
             }
             self.params.push(ParamInfo { name: "Self.{a.name.name}", bounds: List.new() })
@@ -192,7 +192,7 @@ impl Globals {
             var bs = List[Bound].new()
             for b in decl.assoc[k].bounds {
                 if self.resolve_bound(src, d.file, b) is Some(bound) {
-                    bs.push(bound)
+                    bs.push(take bound)
                 }
             }
             self.params[ap as usize].bounds = bs
@@ -200,7 +200,7 @@ impl Globals {
         var supers = List[Bound].new()
         for s in decl.supers {
             if self.resolve_bound(src, d.file, s) is Some(bound) {
-                supers.push(bound)
+                supers.push(take bound)
             }
         }
         self.traits[tid].supers = supers
@@ -214,16 +214,16 @@ impl Globals {
             ref f = decl.fns[m]
             if has_name(self.traits[tid].methods[..], f.name.name.as_str()) {
                 const msg = "the trait `{decl.name.name}` declares `{f.name.name}` more than once"
-                self.error("E0301", d.file, f.name.span, msg)
+                self.error("E0301", d.file, f.name.span, take msg)
                 continue
             }
             const own = self.new_params(d.file, f.generics[..])
             var generics = copy_ids(scope)
-            generics.extend(own)
+            generics.extend(take own)
             const owner = Some(Ty.Param(self.traits[tid].self_param))
-            var info = fn_info(d, Some(m as! u32), owner, generics)
+            var info = fn_info(d, Some(m as! u32), owner, take generics)
             info.trait_id = Some(tid as! u32)
-            self.fns.push(info)
+            self.fns.push(take info)
             const idx = (self.fns.len() - 1) as! u32
             self.traits[tid].methods.push((f.name.name.clone(), idx))
         }
@@ -273,7 +273,7 @@ impl Globals {
         }
         for b in decl.outer_bounds {
             const msg = "`{b.name.name}` is not a generic parameter of this item"
-            self.error("E0305", d.file, b.name.span, msg)
+            self.error("E0305", d.file, b.name.span, take msg)
         }
         self.pop_env(mark)
     }
@@ -286,7 +286,7 @@ impl Globals {
             for b in gs[k].bounds {
                 const first = self.hidden.len()
                 if self.resolve_bound(src, file, b) is Some(bound) {
-                    bounds.push(bound)
+                    bounds.push(take bound)
                 }
                 // Name the parameters of open associated types `T.Item`.
                 for j in first..self.hidden.len() {
@@ -332,7 +332,7 @@ impl Globals {
         const want = self.traits[tid as usize].declared
         if positional.len() != want {
             const msg = "the trait `{name}` takes {want} type argument(s) but {positional.len()} were given"
-            self.error("E0402", file, span, msg)
+            self.error("E0402", file, span, take msg)
             return None
         }
         var out = List[Ty].new()
@@ -341,7 +341,7 @@ impl Globals {
         }
         const given = self.given_assoc(src, file, tid, name, named[..])?
         const (assoc_tys, map) = self.assoc_args(file, tid, name, given[..], span)
-        out.extend(assoc_tys)
+        out.extend(take assoc_tys)
         self.open_assoc_bounds(src, tid, out[..], given[..], map[..])
         Some(Bound { trait_id: tid, args: out })
     }
@@ -414,7 +414,7 @@ impl Globals {
                 Ty.Param(h)
             } else {
                 const msg = "stage0 needs the associated type `{an}` of `{name}` given here: `{name}[{an} = T]`"
-                self.error("E0200", file, span, msg)
+                self.error("E0200", file, span, take msg)
                 Ty.Error
             }
             map.push((ap, t))

@@ -60,7 +60,7 @@ impl[T] Arena[T] {
 
     pub fn add(mut self, take v: T) -> Id[T] {
         const index = self.items.len()
-        self.items.push(v)
+        self.items.push(take v)
         Id { index: index as! u32, generation: self.generation, of: std.ptr.null[T]() }
     }
 

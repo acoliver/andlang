@@ -87,12 +87,12 @@ impl Globals {
         if ctx is Some(_) {
             var olds = ctx.unwrap().olds
             for s in take olds {
-                stmts.push(s)
+                stmts.push(take s)
             }
         }
         stmts.push(Stmt.Let(result, Some(once)))
         for s in take checks {
-            stmts.push(s)
+            stmts.push(take s)
         }
         if plan.exit_self && receiver is Some(r) {
             self.invariant_checks(src, plan, r, false, name, mut stmts)
@@ -137,11 +137,11 @@ impl Globals {
             .Error => return self.error_expr(span),
             _ => {
                 const msg = "stage0 supports `old` of integers, floats and `bool`, not `{self.show_ty(src, ty)}`"
-                self.error("E0200", self.body.file, cexpr(src, self.body.file, args[0].value).span, msg)
+                self.error("E0200", self.body.file, cexpr(src, self.body.file, args[0].value).span, take msg)
                 return self.error_expr(span)
             },
         }
-        const z = self.add_expr(zero, ty, span)
+        const z = self.add_expr(take zero, ty, span)
         const on = self.add_expr(ExprKind.ContractsOn(false), Ty.Bool, span)
         const then = self.add_block(Block { stmts: List.new(), tail: Some(e), ty })
         const else_ = self.add_block(Block { stmts: List.new(), tail: Some(z), ty })

@@ -39,7 +39,7 @@ impl Globals {
         if !self.unify(self.ty_of(l), self.ty_of(r)) {
             const msg = "mismatched types: `{self.show_ty(src, self.ty_of(l))}` compared with `{self.show_ty(src, self.ty_of(r))}`"
             const file = self.body.file
-            self.error("E0401", file, self.body.exprs.get(r).span, msg)
+            self.error("E0401", file, self.body.exprs.get(r).span, take msg)
             return Some(self.error_expr(span))
         }
         var (a, b) = (l, r)
@@ -59,7 +59,7 @@ impl Globals {
         args.push(CallArg.Borrow(a))
         args.push(CallArg.Borrow(b))
         const k = self.body.call_tys.len() as! u32
-        self.body.call_tys.push(tys)
+        self.body.call_tys.push(take tys)
         Some(self.add_expr(ExprKind.GenericCall(f, k, args), Ty.Bool, span))
     }
 
@@ -70,7 +70,7 @@ impl Globals {
         const msg = "the operator `{op.symbol()}` needs `{self.show_ty(src, t)}` to implement `{tr}`"
         const file = self.body.file
         if t is .Param(_) {
-            self.error("E0702", file, span, msg)
+            self.error("E0702", file, span, take msg)
             return
         }
         if t is .Tuple(id) && self.tables.tuples[id as usize].len() > MAX_TUPLE {
@@ -84,7 +84,7 @@ impl Globals {
                 return
             }
         }
-        self.error("E0405", file, span, msg)
+        self.error("E0405", file, span, take msg)
     }
 
     fn may_compare(mut self, src: Sources, t: Ty, b: Bound) -> bool {

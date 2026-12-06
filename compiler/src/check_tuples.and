@@ -61,7 +61,7 @@ impl Globals {
             },
             _ => {
                 const msg = "the type `{self.show_ty(src, r)}` has no field `{index}`"
-                self.error("E0403", self.body.file, span, msg)
+                self.error("E0403", self.body.file, span, take msg)
                 return None
             },
         }
@@ -121,7 +121,7 @@ impl Globals {
         const vt = self.resolve(self.ty_of(v))
         if !(vt is .Infer(_)) && !(vt is .Error) && !self.is_copy(src, vt) {
             const msg = "`[value; length]` copies the value, but `{self.show_ty(src, vt)}` is not a copy type"
-            self.error("E0501", file, vspan, msg)
+            self.error("E0501", file, vspan, take msg)
             return self.error_expr(span)
         }
         const ty = self.tables.array(self.ty_of(v), n)

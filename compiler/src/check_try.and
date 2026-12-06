@@ -60,7 +60,7 @@ impl Globals {
             Some((r, ropt, rargs)) if ropt == is_opt => {
                 if !is_opt && !self.unify(rargs[1], args[1]) {
                     const msg = "`?` would return the error type `{self.show_ty(src, args[1])}`, but the function's error type is `{self.show_ty(src, rargs[1])}`"
-                    self.error("E0450", self.body.file, span, msg)
+                    self.error("E0450", self.body.file, span, take msg)
                     return self.error_expr(span)
                 }
                 r
@@ -102,7 +102,7 @@ impl Globals {
             return
         }
         const msg = "`?` needs an `Option` or a `Result`, but the value has type `{self.show_ty(src, vt)}`"
-        self.error("E0401", self.body.file, span, msg)
+        self.error("E0401", self.body.file, span, take msg)
     }
 
     /// E0450 for `?` in a function whose result is not of its kind.
@@ -112,6 +112,6 @@ impl Globals {
         }
         const (early, want) = if is_opt { ("`None`", "an `Option` (`T?`)") } else { ("an `Err`", "a `Result`") }
         const msg = "`?` returns {early} early, but the function returns `{self.show_ty(src, ret)}`, not {want}"
-        self.error("E0450", self.body.file, span, msg)
+        self.error("E0450", self.body.file, span, take msg)
     }
 }

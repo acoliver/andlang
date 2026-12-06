@@ -34,7 +34,7 @@ impl Globals {
                 if diverges {
                     return Val.Never
                 }
-                result_val(result)
+                result_val(take result)
             },
             .Loop(id, body) => {
                 const l = self.em_enter_loop(id)
@@ -49,7 +49,7 @@ impl Globals {
                 if ty == Ty.Never {
                     return Val.Never
                 }
-                result_val(result)
+                result_val(take result)
             },
             _ => panic("em_branching"),
         }
@@ -87,7 +87,7 @@ impl Globals {
             return Val.Never
         }
         self.em_close(src, depth)
-        result_val(result)
+        result_val(take result)
     }
 
     /// `while` and counted `for` loops.
@@ -104,7 +104,7 @@ impl Globals {
                     self.em_line("if (!{c}) {{".as_str())
                     self.em.indent += 1
                     const steps = self.em_steps(depth)
-                    self.em_run_steps(src, steps)
+                    self.em_run_steps(src, take steps)
                     self.em_line("goto brk{l};".as_str())
                     self.em.indent -= 1
                     self.em_line("}}")

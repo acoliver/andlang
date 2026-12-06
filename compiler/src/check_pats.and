@@ -139,7 +139,7 @@ impl Globals {
             .Error => None,
             _ => {
                 const msg = if r is .Infer(_) { "the enum of `.{name.name}` cannot be inferred here" } else { "`.{name.name}` matches an enum, but the value has type `{self.show_ty(src, r)}`" }
-                self.error("E0404", self.body.file, span, msg)
+                self.error("E0404", self.body.file, span, take msg)
                 None
             },
         }

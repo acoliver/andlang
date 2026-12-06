@@ -22,7 +22,7 @@ pub fn parse(tokens: [Token]) -> (Program, List[String]) {
     var stmts = List[Stmt].new()
     while !p.at_end() {
         match p.declaration() {
-            Some(s) => stmts.push(s),
+            Some(s) => stmts.push(take s),
             None => {},
         }
     }
@@ -185,7 +185,7 @@ impl Parser {
             const cond = self.expression()?
             self.consume(.RightParen, "Expect ')' after condition.")?;
             const body = self.statement()?
-            return Ok(Stmt.While(cond, Box.new(body)))
+            return Ok(Stmt.While(cond, Box.new(take body)))
         }
         if self.matches(.LeftBrace) {
             return Ok(Stmt.Block(self.block()?))
@@ -220,7 +220,7 @@ impl Parser {
         var body = self.statement()?
         if incr.take_out() is Some(i) {
             var both = List[Stmt].new()
-            both.push(body)
+            both.push(take body)
             both.push(Stmt.Expression(i))
             body = Stmt.Block(both)
         }
@@ -228,11 +228,11 @@ impl Parser {
             Some(c) => c,
             None => Expr.Literal(.True),
         }
-        body = Stmt.While(condition, Box.new(body))
+        body = Stmt.While(condition, Box.new(take body))
         if init.take_out() is Some(s) {
             var both = List[Stmt].new()
-            both.push(s)
-            both.push(body)
+            both.push(take s)
+            both.push(take body)
             body = Stmt.Block(both)
         }
         Ok(body)
@@ -247,7 +247,7 @@ impl Parser {
         if self.matches(.Else) {
             other = Some(Box.new(self.statement()?))
         }
-        Ok(Stmt.If(cond, Box.new(then), other))
+        Ok(Stmt.If(cond, Box.new(take then), other))
     }
 
     fn return_statement(mut self) -> Result[Stmt, ParseError] {
@@ -264,7 +264,7 @@ impl Parser {
         var stmts = List[Stmt].new()
         while !self.check(.RightBrace) && !self.at_end() {
             match self.declaration() {
-                Some(s) => stmts.push(s),
+                Some(s) => stmts.push(take s),
                 None => {},
             }
         }
@@ -280,11 +280,11 @@ impl Parser {
             const equals = clone_token(self.previous())
             const value = self.assignment()?
             if e is Expr.Variable(_, name) {
-                return Ok(Expr.Assign(self.next_id(), clone_token(name), Box.new(value)))
+                return Ok(Expr.Assign(self.next_id(), clone_token(name), Box.new(take value)))
             }
             match take e {
                 Expr.Get(object, name) => {
-                    return Ok(Expr.Set(object, name, Box.new(value)))
+                    return Ok(Expr.Set(object, name, Box.new(take value)))
                 },
                 other => {
                     // Reported, but the parser is not confused.
@@ -301,7 +301,7 @@ impl Parser {
         while self.matches(.Or) {
             const op = clone_token(self.previous())
             const right = self.and()?
-            e = Expr.Logical(Box.new(e), op, Box.new(right))
+            e = Expr.Logical(Box.new(take e), op, Box.new(take right))
         }
         Ok(e)
     }
@@ -311,7 +311,7 @@ impl Parser {
         while self.matches(.And) {
             const op = clone_token(self.previous())
             const right = self.equality()?
-            e = Expr.Logical(Box.new(e), op, Box.new(right))
+            e = Expr.Logical(Box.new(take e), op, Box.new(take right))
         }
         Ok(e)
     }
@@ -321,7 +321,7 @@ impl Parser {
         while self.matches(.BangEqual) || self.matches(.EqualEqual) {
             const op = clone_token(self.previous())
             const right = self.comparison()?
-            e = Expr.Binary(Box.new(e), op, Box.new(right))
+            e = Expr.Binary(Box.new(take e), op, Box.new(take right))
         }
         Ok(e)
     }
@@ -331,7 +331,7 @@ impl Parser {
         while self.matches(.Greater) || self.matches(.GreaterEqual) || self.matches(.Less) || self.matches(.LessEqual) {
             const op = clone_token(self.previous())
             const right = self.term()?
-            e = Expr.Binary(Box.new(e), op, Box.new(right))
+            e = Expr.Binary(Box.new(take e), op, Box.new(take right))
         }
         Ok(e)
     }
@@ -341,7 +341,7 @@ impl Parser {
         while self.matches(.Minus) || self.matches(.Plus) {
             const op = clone_token(self.previous())
             const right = self.factor()?
-            e = Expr.Binary(Box.new(e), op, Box.new(right))
+            e = Expr.Binary(Box.new(take e), op, Box.new(take right))
         }
         Ok(e)
     }
@@ -351,7 +351,7 @@ impl Parser {
         while self.matches(.Slash) || self.matches(.Star) {
             const op = clone_token(self.previous())
             const right = self.unary()?
-            e = Expr.Binary(Box.new(e), op, Box.new(right))
+            e = Expr.Binary(Box.new(take e), op, Box.new(take right))
         }
         Ok(e)
     }
@@ -360,7 +360,7 @@ impl Parser {
         if self.matches(.Bang) || self.matches(.Minus) {
             const op = clone_token(self.previous())
             const right = self.unary()?
-            return Ok(Expr.Unary(op, Box.new(right)))
+            return Ok(Expr.Unary(op, Box.new(take right)))
         }
         self.call()
     }
@@ -369,10 +369,10 @@ impl Parser {
         var e = self.primary()?
         loop {
             if self.matches(.LeftParen) {
-                e = self.finish_call(e)?
+                e = self.finish_call(take e)?
             } else if self.matches(.Dot) {
                 const name = self.consume(.Identifier, "Expect property name after '.'.")?
-                e = Expr.Get(Box.new(e), name)
+                e = Expr.Get(Box.new(take e), name)
             } else {
                 break
             }
@@ -395,7 +395,7 @@ impl Parser {
             }
         }
         const paren = self.consume(.RightParen, "Expect ')' after arguments.")?
-        Ok(Expr.Call(Box.new(callee), paren, args))
+        Ok(Expr.Call(Box.new(take callee), paren, args))
     }
 
     fn primary(mut self) -> Result[Expr, ParseError] {
@@ -429,7 +429,7 @@ impl Parser {
         if self.matches(.LeftParen) {
             const e = self.expression()?
             self.consume(.RightParen, "Expect ')' after expression.")?;
-            return Ok(Expr.Grouping(Box.new(e)))
+            return Ok(Expr.Grouping(Box.new(take e)))
         }
         Err(self.error_at_current("Expect expression."))
     }

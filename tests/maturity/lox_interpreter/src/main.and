@@ -45,7 +45,7 @@ fn main() {
         }
         process.exit(65)
     }
-    var interp = new_interp(depths)
+    var interp = new_interp(take depths)
     match interp.run(program) {
         Ok(()) => {},
         Err(e) => {

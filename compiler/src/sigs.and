@@ -13,7 +13,7 @@ impl Globals {
         for i in 0..self.fns.len() {
             const prev = self.view_for(self.fns[i].decl.file)
             const sig = self.compute_sig(src, i)
-            self.sigs.push(sig)
+            self.sigs.push(take sig)
             self.set_view(prev)
         }
     }

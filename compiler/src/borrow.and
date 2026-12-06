@@ -62,7 +62,7 @@ impl Globals {
     pub fn bw_error(mut self, code: str, span: Span, take msg: String) {
         if self.bw.report && !self.bw.reported {
             self.bw.reported = true
-            self.error(code, self.body.file, span, msg)
+            self.error(code, self.body.file, span, take msg)
         }
     }
 

@@ -32,7 +32,7 @@ impl Globals {
         }
         if rt is .Str || rt is .String {
             const msg = "a `{self.show_ty(src, rt)}` cannot be indexed by an integer"
-            self.error("E0410", file, span, msg)
+            self.error("E0410", file, span, take msg)
             return None
         }
         if rt is .Error {
@@ -42,7 +42,7 @@ impl Globals {
             Some(e) => e,
             None => {
                 const msg = "the type `{self.show_ty(src, rt)}` cannot be indexed"
-                self.error("E0405", file, span, msg)
+                self.error("E0405", file, span, take msg)
                 return None
             },
         }
@@ -367,7 +367,7 @@ impl Globals {
             const t = self.resolve(self.ty_of(b))
             const indexable = t is .Str || t is .String || self.elem_of(t) is Some(_) || self.has_lang_impl(t, "index")
             const msg = if indexable { "an index is one expression, but this gives {args.len()}" } else { "the type `{self.show_ty(src, t)}` cannot be indexed" }
-            self.error("E0405", self.body.file, span, msg)
+            self.error("E0405", self.body.file, span, take msg)
         }
         self.error_expr(span)
     }

@@ -6,7 +6,7 @@
 // `take` and `mut` parameters; function items as values.
 fn apply(x: i64, f: fn(i64) -> i64) -> i64 { f(x) }
 
-fn twice[T](take x: T, f: fn(take T) -> T) -> T { f(f(x)) }
+fn twice[T](take x: T, f: fn(take T) -> T) -> T { f(f(take x)) }
 
 fn each(xs: [i32], f: fn(i32)) {
     for x in xs {

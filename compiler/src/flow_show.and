@@ -29,7 +29,7 @@ impl Globals {
             }
             t = self.proj_ty(t, pr)
         }
-        strip_deref_parens(s)
+        strip_deref_parens(take s)
     }
 
     fn show_field(self, base: str, t: Ty, i: u32) -> String {

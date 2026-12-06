@@ -589,3 +589,15 @@ compiler are correct.
   bindings (it reported E0503), so that code with the marker builds with
   both compilers. The self-hosted compiler then requires the marker,
   with a machine-applicable fix, and the corpus is rewritten with it.
+- **Status:** approved by Andrew on 2026-12-06 ([#17](https://github.com/acoliver/andlang/issues/17#issuecomment-7453910050)).
+  Both steps are done. The self-hosted compiler reports E0507 with a fix
+  that inserts the marker, and its new `check --fix` applied it to the
+  corpus: 588 sites in the compiler and the tests, and 7 in the standard
+  library. The 161 measured in the library earlier is not reproduced:
+  the census scripts are lost, and counting a generic function once per
+  instance would explain it but is unverified. Every library function is
+  checked, generic ones once per instance the corpus creates, and a scan
+  of the library's calls to its own `take`-parameter functions found no
+  other site.
+  The diagnostic naming a consuming receiver at a later use (E0505) is
+  not done yet.

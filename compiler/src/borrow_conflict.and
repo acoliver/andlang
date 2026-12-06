@@ -97,7 +97,7 @@ impl Globals {
             "read" => "cannot use `{owner}` while {c.view} borrows it exclusively",
             _ => "`{owner}` is passed as `mut` while {c.view} still borrows it",
         }
-        self.bw_error(code, span, msg)
+        self.bw_error(code, span, take msg)
     }
 
     pub fn check_live_expr(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {

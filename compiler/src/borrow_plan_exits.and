@@ -63,7 +63,7 @@ impl Globals {
                 .Assign(p, v, sp, compound) => self.assignment_statement_exit(src, prefix, p, v, sp, compound, inherited)?,
                 .Other => return None,
             }
-            exits.push(exit)
+            exits.push(take exit)
         }
         Some(exits)
     }
@@ -96,8 +96,8 @@ impl Globals {
                 plan = Some(AssignmentValue.Match(m.0, List.new(), arms))
             } else {
                 const result = self.forwardable_result(src, value, scopes[..])?
-                return match self.retained_assignment_transfer(src, result, place, span, scopes[..])? {
-                    .Store(a) => Some(StatementExit { index, kind: ExitKind.Assign(Box.new(a)) }),
+                return match self.retained_assignment_transfer(src, take result, place, span, scopes[..])? {
+                    .Store(a) => Some(StatementExit { index, kind: ExitKind.Assign(Box.new(take a)) }),
                     .Exit(_) => None,
                 }
             }
@@ -116,7 +116,7 @@ impl Globals {
             reaches = reaches && self.input_completes(ix.index)
         }
         const a = AssignmentExit { place: copy_place(place), span, value: v, indices, reaches_store: reaches }
-        Some(StatementExit { index, kind: ExitKind.Assign(Box.new(a)) })
+        Some(StatementExit { index, kind: ExitKind.Assign(Box.new(take a)) })
     }
 
     fn supports_retained_store(self, src: Sources, compound: bool, place: Place, t: Ty) -> bool {
@@ -158,7 +158,7 @@ impl Globals {
     fn initializer_statement_exit(mut self, src: Sources, prefix: Scope, id: u32, init: Id[Expr], inherited: [Scope]) -> StatementExit? {
         const scopes = with_scope(inherited, prefix)
         const plan = self.exiting_input_result(src, init, scopes[..])?
-        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Initialize(id, Box.new(plan)) })
+        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Initialize(id, Box.new(take plan)) })
     }
 
     pub fn exiting_input_result(mut self, src: Sources, input: Id[Expr], scopes: [Scope]) -> JumpResult? {
@@ -172,7 +172,7 @@ impl Globals {
         const scopes = with_scope(inherited, prefix)
         const indices = self.plan_index_inputs(src, place, scopes[..])?
         const r = ReferenceExit { id, place: copy_place(place), indices }
-        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Reference(Box.new(r)) })
+        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Reference(Box.new(take r)) })
     }
 
     pub fn plan_index_inputs(mut self, src: Sources, place: Place, scopes: [Scope]) -> List[IndexedInput]? {
@@ -204,7 +204,7 @@ impl Globals {
             Some(b) => JumpResult.Forwarded(self.forwarded_result_plan(src, b, scopes, false)?),
             None => self.jump_result(src, Some(test), scopes)?,
         }
-        localize_arm_result(plan, scopes.len())
+        localize_arm_result(take plan, scopes.len())
     }
 }
 
@@ -222,19 +222,19 @@ pub fn localize_arm_result(take r0: JumpResult, inherited: usize) -> JumpResult?
                 var a = a0
                 const t = match take a.transfer {
                     .GuardExit(j) => MatchArmTransfer.GuardExit(j),
-                    .Body(result, guard) => MatchArmTransfer.Body(localize_arm_result(result, inherited)?, guard),
+                    .Body(result, guard) => MatchArmTransfer.Body(localize_arm_result(take result, inherited)?, guard),
                 }
                 out.push(MatchJumpArm { arm: a.arm, transfer: t })
             }
             Some(JumpResult.Match(s, leading, out))
         },
         .Conditional(exit, cond, leading, a, b) => {
-            const ta = localize_arm(Box.into_inner(a), inherited + 1)?
-            const tb = localize_arm(Box.into_inner(b), inherited + 1)?
-            Some(JumpResult.Conditional(exit, cond, leading, Box.new(ta), Box.new(tb)))
+            const ta = localize_arm(Box.into_inner(take a), inherited + 1)?
+            const tb = localize_arm(Box.into_inner(take b), inherited + 1)?
+            Some(JumpResult.Conditional(exit, cond, leading, Box.new(take ta), Box.new(take tb)))
         },
-        .BorrowedSequence(p) => Some(JumpResult.BorrowedSequence(Box.new(localize_sequence(Box.into_inner(p), inherited)?))),
-        .Forwarded(p) => Some(JumpResult.Forwarded(localize_forwarded(p, inherited)?)),
+        .BorrowedSequence(p) => Some(JumpResult.BorrowedSequence(Box.new(localize_sequence(Box.into_inner(take p), inherited)?))),
+        .Forwarded(p) => Some(JumpResult.Forwarded(localize_forwarded(take p, inherited)?)),
         other => Some(other),
     }
 }
@@ -243,9 +243,9 @@ pub fn localize_sequence(take p: BorrowedSequence, inherited: usize) -> Borrowed
     const arm_scopes = p.scopes.len() + 1
     var seq = p
     var term = std.mem.replace(mut seq.terminal.then_arm, CleanupArm.Fallthrough(None, List.new()))
-    seq.terminal.then_arm = localize_arm(term, arm_scopes)?
+    seq.terminal.then_arm = localize_arm(take term, arm_scopes)?
     term = std.mem.replace(mut seq.terminal.else_arm, CleanupArm.Fallthrough(None, List.new()))
-    seq.terminal.else_arm = localize_arm(term, arm_scopes)?
+    seq.terminal.else_arm = localize_arm(take term, arm_scopes)?
     // Exit plans still retain the enclosing scopes active at their jump.
     seq.scopes = drop_front(seq.scopes[..], inherited)
     Some(seq)
@@ -254,9 +254,9 @@ pub fn localize_sequence(take p: BorrowedSequence, inherited: usize) -> Borrowed
 pub fn localize_arm(take a0: CleanupArm, inherited: usize) -> CleanupArm? {
     var a = a0
     match take a {
-        .ForwardedResult(p) => Some(CleanupArm.ForwardedResult(localize_forwarded(p, inherited)?)),
-        .BorrowedSequence(p) => Some(CleanupArm.BorrowedSequence(Box.new(localize_sequence(Box.into_inner(p), inherited)?))),
-        .ConditionalResult(prefix, r) => Some(CleanupArm.ConditionalResult(prefix, localize_arm_result(r, inherited + 1)?)),
+        .ForwardedResult(p) => Some(CleanupArm.ForwardedResult(localize_forwarded(take p, inherited)?)),
+        .BorrowedSequence(p) => Some(CleanupArm.BorrowedSequence(Box.new(localize_sequence(Box.into_inner(take p), inherited)?))),
+        .ConditionalResult(prefix, r) => Some(CleanupArm.ConditionalResult(prefix, localize_arm_result(take r, inherited + 1)?)),
         other => Some(other),
     }
 }
@@ -267,7 +267,7 @@ pub fn localize_forwarded(take p: ForwardedResult, inherited: usize) -> Forwarde
     var f = p
     const n = f.scopes.len()
     const r = std.mem.replace(mut f.result, Box.new(JumpResult.Parts(List.new())))
-    f.result = Box.new(localize_arm_result(Box.into_inner(r), n)?)
+    f.result = Box.new(localize_arm_result(Box.into_inner(take r), n)?)
     f.scopes = drop_front(f.scopes[..], inherited)
     Some(f)
 }

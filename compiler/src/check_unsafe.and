@@ -109,7 +109,7 @@ impl Globals {
                 if !(t is .Error) {
                     const msg = "`{name}` is not a function: its type is `{self.show_ty(src, t)}`"
                     const at = self.body.exprs.get(callee).span
-                    self.error("E0401", self.body.file, at, msg)
+                    self.error("E0401", self.body.file, at, take msg)
                 }
                 return self.error_expr(span)
             },
@@ -142,7 +142,7 @@ impl Globals {
             const p = self.tables.fn_types[fid as usize].params[k]
             const pname = "#{k + 1}"
             match self.call_arg(src, args[k], p.mode, p.ty, false, name, pname.as_str()) {
-                Some(a) => out.push(a),
+                Some(a) => out.push(take a),
                 None => { ok = false },
             }
         }
@@ -280,7 +280,12 @@ impl Globals {
                 return Some(self.error_expr(span))
             }
             tys.push(self.ty_of(cv))
-            out.push(if ps[k] is .Take { CallArg.Take(cv) } else { CallArg.Borrow(cv) })
+            if ps[k] is .Take {
+                self.note_unmarked_take(src, args[k].value, cv)
+                out.push(CallArg.Take(cv))
+            } else {
+                out.push(CallArg.Borrow(cv))
+            }
         }
         const ret = match self.ptr_ret(f, tys[..]) {
             Some(t) => t,

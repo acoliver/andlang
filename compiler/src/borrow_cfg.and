@@ -102,10 +102,10 @@ impl Globals {
 
     pub fn cfg_result(self, src: Sources, mut cfg: Cfg, take parts: List[Part], scopes: [Scope], dest: usize) -> usize {
         const (slot, uses) = self.cfg_reserve(mut cfg, parts[..])
-        var next = self.cfg_result_destination(mut cfg, dest, uses)
+        var next = self.cfg_result_destination(mut cfg, dest, take uses)
         // Forward: evaluate the operand, then unwind inner scopes first.
         next = self.cfg_cleanup(mut cfg, scopes, next)
-        self.cfg_capture_parts(src, mut cfg, parts, slot, next)
+        self.cfg_capture_parts(src, mut cfg, take parts, slot, next)
     }
 
     /// Leading aggregate members also survive crossed cleanup: gathered
@@ -139,14 +139,14 @@ impl Globals {
             next = match take part {
                 .Discard(plan) => {
                     const none = List[Scope].new()
-                    self.cfg_lower_result(src, mut cfg, Box.into_inner(plan), none[..], next)
+                    self.cfg_lower_result(src, mut cfg, Box.into_inner(take plan), none[..], next)
                 },
                 .ConditionalExit(cond, jump, on_true) => {
-                    const exit = self.cfg_jump(src, mut cfg, Box.into_inner(jump))
+                    const exit = self.cfg_jump(src, mut cfg, Box.into_inner(take jump))
                     const succ = if on_true { edges2(exit, next) } else { edges2(next, exit) }
-                    self.cfg_node(mut cfg, Op.Eval(cond), succ)
+                    self.cfg_node(mut cfg, Op.Eval(cond), take succ)
                 },
-                .ExitingPrefix(p) => self.cfg_prefix_with_tail(src, mut cfg, p.stmts, p.exits, next),
+                .ExitingPrefix(p) => self.cfg_prefix_with_tail(src, mut cfg, p.stmts, take p.exits, next),
                 other => self.cfg_node(mut cfg, Op.Capture(other, slot + i), edges(next)),
             }
         }
@@ -178,7 +178,7 @@ impl Globals {
     pub fn cfg_scoped_statement_exit(self, src: Sources, mut cfg: Cfg, stmts: Scope, take exit: StatementExit, next: usize) -> usize {
         const before = Scope { block: stmts.block, start: stmts.start, end: stmts.start + exit.index }
         const pushed = self.cfg_register(mut cfg, before)
-        const r = self.cfg_statement_exit(src, mut cfg, exit, next)
+        const r = self.cfg_statement_exit(src, mut cfg, take exit, next)
         if pushed {
             const _ = cfg.registered.pop()
         }
@@ -190,24 +190,24 @@ impl Globals {
         const none = List[Scope].new()
         match take exit.kind {
             .Conditional(cs) => {
-                var c = Box.into_inner(cs)
+                var c = Box.into_inner(take cs)
                 const ta = self.cfg_statement_arm(src, mut cfg, std.mem.replace(mut c.then_arm, CleanupArm.Fallthrough(None, List.new())), next)
                 const ea = self.cfg_statement_arm(src, mut cfg, std.mem.replace(mut c.else_arm, CleanupArm.Fallthrough(None, List.new())), next)
                 self.cfg_node(mut cfg, Op.Eval(c.cond), edges2(ta, ea))
             },
             // The planner attached enclosing scopes to the jump arms;
             // fallthrough cleans up only the statement's local scopes.
-            .Structured(plan) => self.cfg_lower_result(src, mut cfg, Box.into_inner(plan), none[..], next),
+            .Structured(plan) => self.cfg_lower_result(src, mut cfg, Box.into_inner(take plan), none[..], next),
             .Initialize(id, plan) => {
                 const bind = self.cfg_node(mut cfg, Op.Initialize(id), edges(next))
-                self.cfg_lower_result(src, mut cfg, Box.into_inner(plan), none[..], bind)
+                self.cfg_lower_result(src, mut cfg, Box.into_inner(take plan), none[..], bind)
             },
             .Assign(plan) => {
                 const no_uses = List[LiveUse].new()
-                self.cfg_assignment(src, mut cfg, Box.into_inner(plan), next, none[..], no_uses[..])
+                self.cfg_assignment(src, mut cfg, Box.into_inner(take plan), next, none[..], no_uses[..])
             },
             .Reference(r) => {
-                var rr = Box.into_inner(r)
+                var rr = Box.into_inner(take r)
                 const bind = self.cfg_node(mut cfg, Op.BindReference(rr.id, copy_place(rr.place)), edges(next))
                 self.cfg_index_inputs(src, mut cfg, std.mem.replace(mut rr.indices, List.new()), bind)
             },
@@ -221,7 +221,7 @@ impl Globals {
         while !ixs.is_empty() {
             var ix = ixs.pop().unwrap()
             next = match ix.result.take_out() {
-                Some(r) => self.cfg_lower_result(src, mut cfg, r, none[..], next),
+                Some(r) => self.cfg_lower_result(src, mut cfg, take r, none[..], next),
                 None => self.cfg_node(mut cfg, Op.Eval(ix.index), edges(next)),
             }
         }
@@ -239,7 +239,7 @@ impl Globals {
             const upto = Scope { block: stmts.block, start: stmts.start, end }
             next = self.cfg_node(mut cfg, Op.StatementSuffix(upto, stmts.start + exit.index + 1), edges(next))
             end = stmts.start + exit.index
-            next = self.cfg_scoped_statement_exit(src, mut cfg, stmts, exit, next)
+            next = self.cfg_scoped_statement_exit(src, mut cfg, stmts, take exit, next)
         }
         self.cfg_node(mut cfg, Op.Statements(Scope { block: stmts.block, start: stmts.start, end }), edges(next))
     }
@@ -247,8 +247,8 @@ impl Globals {
     fn cfg_statement_arm(self, src: Sources, mut cfg: Cfg, take arm_in: CleanupArm, next: usize) -> usize {
         var arm = arm_in
         match take arm {
-            .Jump(j) => self.cfg_jump(src, mut cfg, j),
-            .Mixed(plan, _) => self.cfg_mixed(src, mut cfg, Box.into_inner(plan), next),
+            .Jump(j) => self.cfg_jump(src, mut cfg, take j),
+            .Mixed(plan, _) => self.cfg_mixed(src, mut cfg, Box.into_inner(take plan), next),
             .Fallthrough(Some(b), _) => self.cfg_node(mut cfg, Op.Block(b), edges(next)),
             _ => next,
         }
@@ -259,7 +259,7 @@ impl Globals {
         const base = cfg.registered.len()
         self.cfg_register_prefixes(mut cfg, p.prefixes[..])
         const r = std.mem.replace(mut p.result, Box.new(JumpResult.Parts(List.new())))
-        const next = self.cfg_lower_result(src, mut cfg, Box.into_inner(r), p.scopes[..], dest)
+        const next = self.cfg_lower_result(src, mut cfg, Box.into_inner(take r), p.scopes[..], dest)
         cfg.registered.truncate(base)
         self.cfg_forwarded_prefixes(src, mut cfg, std.mem.replace(mut p.prefixes, List.new()), next)
     }
@@ -275,7 +275,7 @@ impl Globals {
             if self.has_defers(p.stmts) {
                 const _ = cfg.registered.pop()
             }
-            next = self.cfg_prefix_with_tail(src, mut cfg, p.stmts, p.exits, next)
+            next = self.cfg_prefix_with_tail(src, mut cfg, p.stmts, take p.exits, next)
         }
         next
     }
@@ -292,14 +292,14 @@ impl Globals {
         var jump = jump_in
         match take jump {
             .Direct(path, inherited) => {
-                var p = Box.into_inner(path)
+                var p = Box.into_inner(take path)
                 const dest = self.cfg_node(mut cfg, Op.Destination(p.jump), no_edges())
                 const r = std.mem.replace(mut p.result, JumpResult.Parts(List.new()))
-                const next = self.cfg_lower_result(src, mut cfg, r, p.scopes[..], dest)
+                const next = self.cfg_lower_result(src, mut cfg, take r, p.scopes[..], dest)
                 self.cfg_prepend_scopes(mut cfg, p.scopes[inherited..], next)
             },
             .Conditional(b) => {
-                var c = Box.into_inner(b)
+                var c = Box.into_inner(take b)
                 const ta = self.cfg_jump(src, mut cfg, std.mem.replace(mut c.then_arm, JumpArm.Direct(Box.new(dummy_path()), 0)))
                 const ea = self.cfg_jump(src, mut cfg, std.mem.replace(mut c.else_arm, JumpArm.Direct(Box.new(dummy_path()), 0)))
                 const next = self.cfg_node(mut cfg, Op.Eval(c.cond), edges2(ta, ea))
@@ -308,7 +308,7 @@ impl Globals {
             .Sequence(s) => {
                 // The sequence owns the prefix; the terminal jump treats it
                 // as inherited.
-                var q = Box.into_inner(s)
+                var q = Box.into_inner(take s)
                 var next = self.cfg_jump(src, mut cfg, std.mem.replace(mut q.terminal, JumpArm.Direct(Box.new(dummy_path()), 0)))
                 next = self.cfg_prefix_with_tail(src, mut cfg, q.prefix, std.mem.replace(mut q.exits, List.new()), next)
                 self.cfg_prepend_scopes(mut cfg, q.wrappers[..], next)

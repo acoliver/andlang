@@ -41,13 +41,13 @@ impl[T] Queue[T] {
     }
 
     fn push(mut self, take v: T) {
-        self.back.push(v)
+        self.back.push(take v)
     }
 
     fn pop(mut self) -> T? {
         if self.front.is_empty() {
             while self.back.pop() is Some(v) {
-                self.front.push(v)
+                self.front.push(take v)
             }
         }
         self.front.pop()
@@ -140,7 +140,7 @@ fn main() {
         for b in row.bytes() {
             bytes.push(b)
         }
-        picture.push(bytes)
+        picture.push(take bytes)
     }
     var at = cells[g].prev
     var steps = 0

@@ -86,7 +86,7 @@ pub fn parse_text(shown: str, body: str) -> Result[(Ast, String), String] {
         }
         return Err(out)
     }
-    const (ast, pdiags) = parse(tokens)
+    const (ast, pdiags) = parse(take tokens)
     var out = String.new()
     var failed = false
     for d in pdiags {
@@ -111,12 +111,12 @@ pub fn sources(file: str, debug: bool, test: bool) -> Result[Sources, String] {
         const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
         var pkgs = List[Package].new()
         pkgs.push(Package { dir: ".".to_string(), name: stem.clone(), deps: List.new() })
-        return sources_from(file, None, pkgs, stem, debug, test)
+        return sources_from(file, None, take pkgs, take stem, debug, test)
     }
     const pkgs = packages(file)?
     const src_dir = path.join(file, "src")
     const entry = path.join(src_dir.as_str(), "main.and")
-    sources_from(entry.as_str(), Some(src_dir), pkgs, "main".to_string(), debug, test)
+    sources_from(entry.as_str(), Some(src_dir), take pkgs, "main".to_string(), debug, test)
 }
 
 fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String, debug: bool, test: bool) -> Result[Sources, String] {
@@ -125,11 +125,12 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     var (user, text, warnings) = load(file, shown.as_str(), debug, test)?
     var problems = List[Problem].new()
     const (derived, generated) = generated_source(mut user, text.as_str(), test, mut problems)
-    var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), warnings, debug, test }
-    m.paths.push(shown)
+    var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), disk: List.new(), warnings, debug, test }
+    m.paths.push(take shown)
+    m.disk.push(file.to_string())
     m.labels.push("u0:{module}")
     m.ids.push(0)
-    m.files.push(user)
+    m.files.push(take user)
     m.texts.push(text.clone())
     load_modules(mut m, src_dir, pkgs[..])?
     var files = m.files
@@ -142,7 +143,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     const file_name = if src_dir is Some(_) { "src/main.and".to_string() } else { base_name(file) }
     if !derived.is_empty() {
         const (dast, _) = parse_text("derived impls", derived.as_str())?
-        files.push(dast)
+        files.push(take dast)
         texts.push(derived.clone())
         // Its diagnostics are reported at the attributes; panic sites in
         // it name the entry file, as stage0 names the generated source.
@@ -153,9 +154,9 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     for name in STD_FILES {
         const shown = "std/{name}"
         const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, test)?
-        files.push(ast)
-        texts.push(t)
-        paths.push(shown)
+        files.push(take ast)
+        texts.push(take t)
+        paths.push(take shown)
     }
     var aliases = List[List[(String, u32)]].new()
     for p in pkgs {
@@ -163,14 +164,14 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         for d in p.deps {
             a.push((d.0.clone(), d.1))
         }
-        aliases.push(a)
+        aliases.push(take a)
     }
     const package = pkgs[0].name.clone()
     var pkg_names = List[String].new()
     for p in pkgs {
         pkg_names.push(p.name.clone())
     }
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, warnings: m.warnings, derived: generated, file_name, pkg_names, human: false, library: false })
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, disk: m.disk, warnings: m.warnings, derived: generated, file_name, pkg_names, human: false, library: false })
 }
 
 /// The last component of a path.
@@ -193,6 +194,8 @@ struct Modules {
     ids: List[u32]
     /// The path stage0's diagnostics name each module's file by.
     paths: List[String]
+    /// The file each module was read from.
+    disk: List[String]
     /// The syntax warnings of the files, rendered, in the order loaded.
     warnings: String
     /// Configured for a debug build.
@@ -259,7 +262,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
         for d in p.deps {
             a.push((d.0.clone(), d.1))
         }
-        aliases.push(a)
+        aliases.push(take a)
     }
     var seen = List[String].new()
     seen.push(m.labels[0].clone())
@@ -275,7 +278,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
                 const from = label_package(loaded[k - 1].0.as_str())
                 import_label(loaded[k - 1].1.imports[i], src_dir is Some(_), from, aliases[..])?
             }
-            found.push(label)
+            found.push(take label)
         }
         for label in found {
             if !seen.contains(label.clone()) {
@@ -301,9 +304,10 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
         }
         const (label, ast, t, id) = loaded.remove(best)
         m.paths.push(display_path(label.as_str()))
-        m.files.push(ast)
-        m.texts.push(t)
-        m.labels.push(label)
+        m.disk.push(module_path(label.as_str(), src_dir, pkgs))
+        m.files.push(take ast)
+        m.texts.push(take t)
+        m.labels.push(take label)
         m.ids.push(id)
     }
     Ok(())

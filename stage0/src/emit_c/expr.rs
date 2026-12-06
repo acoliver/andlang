@@ -167,6 +167,12 @@ impl<'a> FnEmitter<'a> {
         match &e.kind {
             ExprKind::Take(p) | ExprKind::Move(p) => {
                 let (lv, ty) = lv!(self.lvalue(p));
+                // A unit place (`take v` of a `()`) has no C variable; its
+                // indices have run.
+                if c_type(self.prog, e.ty).is_none() {
+                    self.moved(p);
+                    return Val::Unit;
+                }
                 let v = self.bind(ty, &lv);
                 self.moved(p);
                 v

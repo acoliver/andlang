@@ -111,7 +111,7 @@ fn manifest(dir: str) -> Result[Manifest, String] {
                 m.name = n.to_string()
             }
         } else if section.as_str() == "[dependencies]" && dependency(l) is Some(d) {
-            m.deps.push(d)
+            m.deps.push(take d)
         } else {
             return Err("not yet ported: this manifest entry: {l}")
         }

@@ -92,7 +92,7 @@ impl Globals {
                 },
             }
         }
-        strip_lone_deref(s)
+        strip_lone_deref(take s)
     }
 
     /// Whether two places may name overlapping memory.

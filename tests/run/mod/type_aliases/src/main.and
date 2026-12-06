@@ -18,6 +18,6 @@ fn main() {
     var r: Row = Row.new()
     r.push(Cell { v: 2 })
     r.push(Cell { v: 3 })
-    g.push(r)
+    g.push(take r)
     println("{total(g)}")
 }

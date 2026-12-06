@@ -227,7 +227,7 @@ impl Lexer {
                 Some(c) => {
                     match self.token(c, start) {
                         Some(kind) => {
-                            self.push(kind, start, nl)
+                            self.push(take kind, start, nl)
                             nl = false
                         },
                         None => {},

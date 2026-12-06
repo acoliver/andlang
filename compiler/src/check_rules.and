@@ -30,7 +30,7 @@ impl Globals {
                 const t = self.structs[sid].fields[i].ty
                 if !self.is_copy_with(src, t, true) {
                     const msg = "`{name}` is a `copy struct`, but its field `{self.structs[sid].fields[i].name}` has the non-copy type `{self.ty_name(src, t)}`"
-                    self.error("E0501", d.file, self.structs[sid].fields[i].span, msg)
+                    self.error("E0501", d.file, self.structs[sid].fields[i].span, take msg)
                 }
             }
         }
@@ -38,7 +38,7 @@ impl Globals {
         var seen = List[Ty].new()
         if self.contains(me, me, mut seen) {
             const msg = "the struct `{name}` contains itself, so it would have infinite size"
-            self.error("E0411", d.file, decl.name.span, msg)
+            self.error("E0411", d.file, decl.name.span, take msg)
             // Break the cycle so later passes terminate.
             for i in 0..self.structs[sid].fields.len() {
                 self.structs[sid].fields[i].ty = Ty.Error
@@ -59,7 +59,7 @@ impl Globals {
                     const t = self.enums[eid].variants[v].fields[f].ty
                     if !self.is_copy_with(src, t, true) {
                         const msg = "`{name}` is a `copy enum`, but its variant `{self.enums[eid].variants[v].name}` has a field of the non-copy type `{self.ty_name(src, t)}`"
-                        self.error("E0501", d.file, self.enums[eid].variants[v].fields[f].span, msg)
+                        self.error("E0501", d.file, self.enums[eid].variants[v].fields[f].span, take msg)
                     }
                 }
             }
@@ -68,7 +68,7 @@ impl Globals {
         var seen = List[Ty].new()
         if self.contains(me, me, mut seen) {
             const msg = "the enum `{name}` contains itself, so it would have infinite size"
-            self.error("E0411", d.file, decl.name.span, msg)
+            self.error("E0411", d.file, decl.name.span, take msg)
             for v in 0..self.enums[eid].variants.len() {
                 for f in 0..self.enums[eid].variants[v].fields.len() {
                     self.enums[eid].variants[v].fields[f].ty = Ty.Error
@@ -128,7 +128,7 @@ impl Globals {
                     continue
                 }
                 const msg = "the field `{self.structs[sid].fields[i].name}` of the struct `{name}` has type `{self.ty_name(src, t)}`, which borrows"
-                self.error("E0611", d.file, self.structs[sid].fields[i].span, msg)
+                self.error("E0611", d.file, self.structs[sid].fields[i].span, take msg)
             }
         }
         for eid in 0..self.enums.len() {
@@ -155,7 +155,7 @@ impl Globals {
             }
             const fname = if self.enums[eid].variants[v].fields[f].name is Some(n) { n.clone() } else { "{f}" }
             const msg = "the field `{fname}` of the enum variant `{vname}` has type `{self.ty_name(src, t)}`, which borrows"
-            self.error("E0611", d.file, self.enums[eid].variants[v].fields[f].span, msg)
+            self.error("E0611", d.file, self.enums[eid].variants[v].fields[f].span, take msg)
         }
     }
 
@@ -180,7 +180,7 @@ impl Globals {
                 const t = self.structs[sid].fields[i].ty
                 if !self.ffi_safe(src, t) {
                     const msg = "`{self.ty_name(src, t)}` is not FFI-safe, so it cannot be a field of a `@repr(C)` struct"
-                    self.error("E0910", d.file, self.structs[sid].fields[i].span, msg)
+                    self.error("E0910", d.file, self.structs[sid].fields[i].span, take msg)
                 }
             }
         }

@@ -101,7 +101,7 @@ impl Globals {
                 const ty = self.ty_of(e)
                 const span = self.body.exprs.get(e).span
                 var stmts = List[Stmt].new()
-                stmts.push(stmt)
+                stmts.push(take stmt)
                 const blk = self.add_block(Block { stmts, tail: Some(e), ty })
                 self.add_expr(ExprKind.Block(blk), ty, span)
             },
@@ -157,7 +157,7 @@ impl Globals {
         for id in scope {
             if self.body.locals[id as usize].pattern {
                 const n = self.body.locals[id as usize].name.clone()
-                self.body.cond_names.push(n)
+                self.body.cond_names.push(take n)
             }
         }
     }
@@ -276,7 +276,7 @@ impl Globals {
     /// A pattern stored in the arena (under a binding or a `Deref`).
     fn zonk_sub_pat(mut self, src: Sources, sub: Id[Pat], t: Ty) {
         const q = clone_pat(self.body.pats.get(sub))
-        const z = self.zonk_pat(src, q, t)
+        const z = self.zonk_pat(src, take q, t)
         self.body.pats.get_mut(sub) = z
     }
 }

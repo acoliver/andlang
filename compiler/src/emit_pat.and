@@ -271,7 +271,7 @@ impl Globals {
                 paths.push(b.1.clone())
             }
             var arms = List[List[List[u32]]].new()
-            arms.push(paths)
+            arms.push(take paths)
             const t0 = self.em_temp()
             self.em_line("int {t0} = -1;".as_str())
             self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Dynamic(t0.clone(), arms) })

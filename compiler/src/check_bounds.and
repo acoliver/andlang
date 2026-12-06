@@ -217,7 +217,7 @@ impl Globals {
             fname = "std.mem.take_out".to_string()
         }
         const msg = "the type `{self.ty_name(src, t)}` does not implement `{self.trait_name(src, b)}`, which `{fname}` requires of `{self.params[p as usize].name}`"
-        self.error("E0703", self.body.file, span, msg)
+        self.error("E0703", self.body.file, span, take msg)
     }
 
     /// The function a generic call of `idx` with `tys` calls: a trait
@@ -290,13 +290,13 @@ impl Globals {
         }
         ref t = self.fns[idx as usize]
         var info = FnInfo { decl: t.decl, member: t.member, owner, generics: copy_ids(t.generics[..]), trait_id: None, implements: t.implements, invariant_of: t.invariant_of, inst: Some((idx, copy_tys(tys))) }
-        self.fns.push(info)
+        self.fns.push(take info)
         const i = (self.fns.len() - 1) as! u32
         self.fn_instances.push((idx, copy_tys(tys), i))
         const prev = self.view_for(self.fns[i as usize].decl.file)
         const sig = self.compute_sig(src, i as usize)
         self.set_view(prev)
-        self.sigs.push(sig)
+        self.sigs.push(take sig)
         i
     }
 }

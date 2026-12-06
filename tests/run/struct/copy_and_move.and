@@ -36,7 +36,7 @@ fn main() {
     // Move into a `take` parameter, then reinitialize.
     var b = make("b", 1)
     show(b)
-    println("total {total(b)}")
+    println("total {total(take b)}")
     b = make("b2", 10)
     show(b)
 
@@ -62,7 +62,7 @@ fn main() {
     // Moves out of a struct inside a loop, refilled every iteration.
     var e = make("e", 0)
     for i in 0..3 {
-        println("iteration {i}: {total(e)}")
+        println("iteration {i}: {total(take e)}")
         e = make("e", i + 1)
     }
 }

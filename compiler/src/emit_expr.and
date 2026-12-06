@@ -96,6 +96,12 @@ impl Globals {
                     Some(x) => x,
                     None => return Val.Never,
                 }
+                // A unit place (`take v` of a `()`) has no C variable; its
+                // indices have run.
+                if self.c_type(src, ty) is None {
+                    self.em_moved(copy_place(p))
+                    return Val.Unit
+                }
                 const v = self.em_bind(src, lty, lv.as_str())
                 self.em_moved(copy_place(p))
                 v
@@ -178,7 +184,7 @@ impl Globals {
                 var vals = List[String].new()
                 for x in elems {
                     match self.em_expr(src, x) {
-                        .C(c) => vals.push(c),
+                        .C(c) => vals.push(take c),
                         .Never => return Val.Never,
                         .Unit => {},
                     }
@@ -256,13 +262,13 @@ impl Globals {
         const except = match take fields {
             Some(path) if !borrowed && !self.ir_is_copy(src, ety) => {
                 var ps = List[List[u32]].new()
-                ps.push(path)
+                ps.push(take path)
                 Except.Static(ps)
             },
             _ => Except.None,
         }
         self.em_register_temp(TempDrop { val: r.clone(), ty: cty, except })
-        const lv = match self.em_chain_lvalue(src, r, chain[..]) {
+        const lv = match self.em_chain_lvalue(src, take r, chain[..]) {
             Some(x) => x,
             None => return Val.Never,
         }

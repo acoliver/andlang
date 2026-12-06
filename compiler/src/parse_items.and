@@ -46,7 +46,7 @@ impl Parser {
             match self.items() {
                 Some(items) => {
                     for it in take items {
-                        self.ast.items.push(it)
+                        self.ast.items.push(take it)
                     }
                 },
                 None => {
@@ -66,7 +66,7 @@ impl Parser {
                 if seen_item {
                     self.error("E0203", imp.span, "imports must appear before items")
                 }
-                self.ast.imports.push(imp)
+                self.ast.imports.push(take imp)
             },
             None => {
                 if !(self.at_nl() && is_item_start(self.tok())) {
@@ -90,7 +90,7 @@ impl Parser {
             self.ident("a package name or `self`")?
         }
         var path = List[Ident].new()
-        path.push(root)
+        path.push(take root)
         var kind: ImportKind? = None
         while self.eat_punct(".") {
             if self.at_punct("{{") {
@@ -452,7 +452,7 @@ impl Parser {
     pkg fn fn_decl(mut self) -> FnDecl? {
         const fn_span = self.bump()
         const name = self.ident("a function name")?
-        var f = plain_fn(name, fn_span)
+        var f = plain_fn(take name, fn_span)
         f.generics = self.generics()?
         self.attach()
         self.expect_punct("(")?
@@ -816,7 +816,7 @@ impl Parser {
             return self.unexpected("`fn` or `}}` in an impl block")
         }
         f.vis = vis
-        fns.push(f)
+        fns.push(take f)
         Some(())
     }
 

@@ -26,13 +26,13 @@ impl Globals {
                 match d.kind {
                     .Module(alias) => {
                         const id = if alias is Some(a) { a.clone() } else { d.path[d.path.len() - 1].clone() }
-                        self.bind_import_name(v, id.span, id.name, Entry.Module(target as! u32))
+                        self.bind_import_name(v, id.span, take id.name, Entry.Module(target as! u32))
                     },
                     .Selective(items) => {
                         for it in items {
                             const local = if it.alias is Some(a) { a.name.clone() } else { it.name.name.clone() }
                             match self.member(src, v, target, it.name.name.as_str(), it.span) {
-                                Some(e) => self.bind_import_name(v, it.span, local, e),
+                                Some(e) => self.bind_import_name(v, it.span, take local, e),
                                 None => return,
                             }
                         }
@@ -50,7 +50,7 @@ impl Globals {
             self.error("E0303", file, span, "the imported name `{local}` conflicts with another name in this module")
             return
         }
-        self.declare(local, e)
+        self.declare(take local, e)
     }
 
     /// The declaration `name` of module `target`, imported into module

@@ -42,12 +42,12 @@ impl Globals {
         }
         self.unused_impl_params(src, d, params[..], self_ty, bound)
         if is_drop {
-            self.drop_impl(src, d, self_ty, params)
+            self.drop_impl(src, d, self_ty, take params)
             return
         }
         match take bound {
-            None => self.inherent_impl(src, d, params, self_ty),
-            Some(b) => self.trait_impl(src, d, params, self_ty, b),
+            None => self.inherent_impl(src, d, take params, self_ty),
+            Some(b) => self.trait_impl(src, d, take params, self_ty, take b),
         }
     }
 
@@ -65,7 +65,7 @@ impl Globals {
             if !self.param_in(self_ty, Some(params[k])) && !in_trait {
                 ref g = imp.generics[k].name
                 const msg = "the generic parameter `{g.name}` is not used by the impl's type"
-                self.error("E0701", d.file, g.span, msg)
+                self.error("E0701", d.file, g.span, take msg)
             }
         }
     }
@@ -163,7 +163,7 @@ impl Globals {
         const tspan = self.self_span(src, d)
         if !std && self.foreign_type(self_ty) {
             const msg = "cannot define methods on `{self.ty_name(src, self_ty)}`, which belongs to the standard library"
-            self.error("E0710", d.file, tspan, msg)
+            self.error("E0710", d.file, tspan, take msg)
             return
         }
         const allowed = owner is .Struct(_) || owner is .Enum(_) || (std && owner is .Slice(_))
@@ -177,13 +177,13 @@ impl Globals {
             if self.has_method(owner, f.name.name.as_str()) || self.has_variant(owner, f.name.name.as_str()) {
                 const what = if self.has_variant(owner, f.name.name.as_str()) { "a variant" } else { "a method or function" }
                 const msg = "`{self.ty_name(src, owner)}` already has {what} named `{f.name.name}`"
-                self.error("E0301", d.file, f.name.span, msg)
+                self.error("E0301", d.file, f.name.span, take msg)
                 continue
             }
             const own = self.new_params(d.file, f.generics[..])
             var generics = copy_ids(params[..])
-            generics.extend(own)
-            self.fns.push(fn_info(d, Some(m as! u32), Some(self_ty), generics))
+            generics.extend(take own)
+            self.fns.push(fn_info(d, Some(m as! u32), Some(self_ty), take generics))
             const idx = self.fns.len() - 1
             self.resolve_fn_bounds(src, idx)
             self.add_method(owner, f.name.name.clone(), idx as! u32)
@@ -214,13 +214,13 @@ impl Globals {
     fn add_method(mut self, owner: Ty, take name: String, idx: u32) {
         match owner {
             .Struct(s) => {
-                const _ = self.structs[s as usize].methods.insert(name, idx)
+                const _ = self.structs[s as usize].methods.insert(take name, idx)
             },
             .Enum(e) => {
-                const _ = self.enums[e as usize].methods.insert(name, idx)
+                const _ = self.enums[e as usize].methods.insert(take name, idx)
             },
             _ => {
-                const _ = self.slice_methods.insert(name, idx)
+                const _ = self.slice_methods.insert(take name, idx)
             },
         }
     }
@@ -231,12 +231,12 @@ impl Globals {
         const tspan = self.self_span(src, d)
         if !self.is_std(d.file) && self.is_std(self.traits[tid].decl.file) && self.foreign_type(self_ty) {
             const msg = "cannot implement `{tname}` for `{self.ty_name(src, self_ty)}`: both belong to the standard library"
-            self.error("E0713", d.file, tspan, msg)
+            self.error("E0713", d.file, tspan, take msg)
             return
         }
         if self.overlaps(b.trait_id, params[..], self_ty) {
             const msg = "conflicting implementations of `{tname}` for `{self.ty_name(src, self_ty)}`"
-            self.error("E0714", d.file, tspan, msg)
+            self.error("E0714", d.file, tspan, take msg)
             return
         }
         var methods = List[(String, u32)].new()
@@ -257,10 +257,10 @@ impl Globals {
             }
             const own = self.new_params(d.file, f.generics[..])
             var generics = copy_ids(params[..])
-            generics.extend(own)
-            var info = fn_info(d, Some(m as! u32), Some(self_ty), generics)
+            generics.extend(take own)
+            var info = fn_info(d, Some(m as! u32), Some(self_ty), take generics)
             info.implements = Some(decl_fn)
-            self.fns.push(info)
+            self.fns.push(take info)
             const idx = self.fns.len() - 1
             self.resolve_fn_bounds(src, idx)
             methods.push((f.name.name.clone(), idx as! u32))
@@ -305,7 +305,7 @@ impl Globals {
         }
         if !missing.is_empty() {
             const msg = "the impl of `{tname}` for `{self.ty_name(src, self_ty)}` is missing {missing}"
-            self.error("E0711", d.file, self.self_span(src, d), msg)
+            self.error("E0711", d.file, self.self_span(src, d), take msg)
         }
     }
 
@@ -423,7 +423,7 @@ impl Globals {
         }
         const generic = !params.is_empty()
         const tparams = copy_ids(params[..])
-        self.fns.push(fn_info(d, Some(0), Some(self_ty), params))
+        self.fns.push(fn_info(d, Some(0), Some(self_ty), take params))
         const idx = (self.fns.len() - 1) as! u32
         if generic && owner is .Struct(s) {
             self.generic_drops.push((s, idx, self_ty, tparams))
@@ -465,13 +465,13 @@ impl Globals {
             }
             if !decl.generics.is_empty() {
                 const msg = "invariants of generic structs are not yet supported by stage0".to_string()
-                self.error("E0200", d.file, decl.invariants[0].sig_span, msg)
+                self.error("E0200", d.file, decl.invariants[0].sig_span, take msg)
                 continue
             }
             for k in 0..decl.invariants.len() {
                 var info = fn_info(d, Some(k as! u32), Some(Ty.Struct(sid as! u32)), List.new())
                 info.invariant_of = Some(sid as! u32)
-                self.fns.push(info)
+                self.fns.push(take info)
                 const idx = (self.fns.len() - 1) as! u32
                 self.structs[sid].invariants.push(idx)
             }

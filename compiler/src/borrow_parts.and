@@ -32,7 +32,7 @@ impl Globals {
                 Some(p) => p,
                 None => return false,
             }
-            parts.push(Part.Discard(Box.new(plan)))
+            parts.push(Part.Discard(Box.new(take plan)))
             return true
         }
         if active && !normal && self.nested_block(v) is None && !self.is_constructor(v) {
@@ -85,7 +85,7 @@ impl Globals {
                     Some(p) => p,
                     None => return false,
                 }
-                parts.push(Part.Discard(Box.new(plan)))
+                parts.push(Part.Discard(Box.new(take plan)))
             } else {
                 parts.push(Part.Plain(r.0))
             }

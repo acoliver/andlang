@@ -92,11 +92,11 @@ impl Parser {
                 "safety_doc_only" => { attrs.safety_doc_only = Some(self.lang_name(at)?) },
                 "export" => {
                     const n = self.lang_name(at)?
-                    attrs.export = Some(self.export_name(n)?)
+                    attrs.export = Some(self.export_name(take n)?)
                 },
                 "link" => {
                     const n = self.lang_name(at)?
-                    attrs.link = Some(self.library_name(n)?)
+                    attrs.link = Some(self.library_name(take n)?)
                 },
                 _ => {
                     const msg = "the attribute `@{name.name}` is not yet supported by stage0"
@@ -371,7 +371,7 @@ impl Parser {
             f.ret = Some(self.ast.types.add(TypeExpr.Path(bool_path, s)))
             f.self_param = Some(SelfParam { mode: ParamMode.Borrow, span: s })
             f.body = Some(Block { span: e_span, stmts })
-            out.push(f)
+            out.push(take f)
             self.end_of_statement()?
         }
         Some(out)

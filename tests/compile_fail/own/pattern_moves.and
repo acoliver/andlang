@@ -28,7 +28,7 @@ fn main() {
     const inner = o.unwrap()
     const twice = o                      // E0505 moved by unwrap
     match take m {
-        .Text(n) => consume(n),
+        .Text(n) => consume(take n),
         .Quit => {},
     }
     const gone = m                       // E0505 moved by match take

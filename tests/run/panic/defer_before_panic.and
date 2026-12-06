@@ -10,7 +10,7 @@ fn eat(take s: String) { println("{s}") }
 
 fn main() {
     const s = "kept".to_string()
-    defer { eat(s) }
+    defer { eat(take s) }
     println("before")
     panic("stop")
 }

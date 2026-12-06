@@ -29,7 +29,7 @@ impl Globals {
             .Borrow(v) if param_by_pointer(LocalKind.Param(mode), pty, ret_ref) => {
                 if self.c_type(src, pty) is Some(_) {
                     match self.em_addr_of(src, v) {
-                        .C(c) => out.push(c),
+                        .C(c) => out.push(take c),
                         .Unit => out.push(String.new()),
                         .Never => return Val.Never,
                     }
@@ -37,7 +37,7 @@ impl Globals {
             },
             .Borrow(v) | .Take(v) => {
                 match self.em_expr(src, v) {
-                    .C(c) => out.push(c),
+                    .C(c) => out.push(take c),
                     _ => if self.ty_of(v) == Ty.Never { return Val.Never },
                 }
             },
@@ -46,12 +46,12 @@ impl Globals {
                 if self.c_type(src, pt) is Some(_) {
                     if pt is .Slice(_) {
                         match self.em_lvalue(src, copy_place(p)) {
-                            Some((lv, _)) => out.push(lv),
+                            Some((lv, _)) => out.push(take lv),
                             None => return Val.Never,
                         }
                     } else {
                         match self.em_pointer(src, copy_place(p)) {
-                            Some(ptr) => out.push(ptr),
+                            Some(ptr) => out.push(take ptr),
                             None => return Val.Never,
                         }
                     }
@@ -64,7 +64,7 @@ impl Globals {
                     .Never => return Val.Never,
                 }
                 if self.c_type(src, self.ty_of(view)) is Some(_) {
-                    out.push(v)
+                    out.push(take v)
                 }
             },
         }

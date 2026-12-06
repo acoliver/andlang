@@ -13,7 +13,7 @@ impl Parser {
 
     fn ty_span(self, t: Id[TypeExpr]) -> Span { self.ast.types[t].span() }
 
-    fn add_type(mut self, take t: TypeExpr) -> Id[TypeExpr] { self.ast.types.add(t) }
+    fn add_type(mut self, take t: TypeExpr) -> Id[TypeExpr] { self.ast.types.add(take t) }
 
     pkg fn type_expr(mut self) -> Id[TypeExpr]? {
         const base = self.base_type()?
@@ -253,7 +253,7 @@ impl Parser {
         }
     }
 
-    fn add_pat(mut self, take p: Pat) -> Id[Pat] { self.ast.pats.add(p) }
+    fn add_pat(mut self, take p: Pat) -> Id[Pat] { self.ast.pats.add(take p) }
 
     /// [gram.pat] `pattern`: alternatives separated by `|`.
     pkg fn pattern(mut self) -> Id[Pat]? {
@@ -344,7 +344,7 @@ impl Parser {
         if self.at_punct(".") && self.nth_ident(1) {
             self.skip()
             const name = self.ident("a variant name")?
-            return self.variant_pat(List.new(), true, name, s)
+            return self.variant_pat(List.new(), true, take name, s)
         }
         if self.at_kw(Kw.Ref) || (self.at_kw(Kw.Mut) && self.nth_kw(1, Kw.Ref)) {
             return self.unsupported("`ref` bindings are")
@@ -352,7 +352,7 @@ impl Parser {
         if self.at_kw(Kw.Var) {
             self.skip()
             const name = self.ident("a name")?
-            return self.binding_pat(name, true, s)
+            return self.binding_pat(take name, true, s)
         }
         if self.at_ident() || self.at_kw(Kw.SelfType) {
             return self.path_pat()
@@ -421,7 +421,7 @@ impl Parser {
         }
         if self.at_punct("(") && !self.at_nl() {
             const name = path.pop().unwrap()
-            return self.variant_pat(take path, false, name, start)
+            return self.variant_pat(take path, false, take name, start)
         }
         if self.at_punct("{{") && !self.at_nl() && !self.no_struct {
             return self.struct_pat(take path, start)
@@ -435,7 +435,7 @@ impl Parser {
             return self.unexpected("`.Variant` or `{{` after `Self` in a pattern")
         }
         const name = path.pop().unwrap()
-        self.binding_pat(name, false, start)
+        self.binding_pat(take name, false, start)
     }
 
     /// `name` or `name @ subpattern`, after `var` if `is_var`.

@@ -76,7 +76,7 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
             for input in inputs {
                 args.push(get(input, vals[..]))
             }
-            const r = call(p, callee as usize, args)
+            const r = call(p, callee as usize, take args)
             if out is Some(v) {
                 vals[v as usize] = r
             }

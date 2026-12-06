@@ -161,7 +161,7 @@ impl Globals {
         }
         if !fill && !(et is .Int(_) || et is .Float(_) || et is .Bool || et is .Char || et is .Str || et is .Infer(_) || et is .Error) {
             const msg = "`contains` compares elements with `==`, which is not defined for `{self.show_ty(src, et)}`"
-            self.error("E0405", self.body.file, span, msg)
+            self.error("E0405", self.body.file, span, take msg)
             return false
         }
         true

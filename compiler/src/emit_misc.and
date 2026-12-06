@@ -69,7 +69,7 @@ impl Globals {
         var vs = List[String].new()
         for x in xs {
             match self.em_expr(src, x) {
-                .C(c) => vs.push(c),
+                .C(c) => vs.push(take c),
                 .Unit => vs.push(String.new()),
                 .Never => return None,
             }

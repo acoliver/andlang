@@ -142,7 +142,7 @@ impl Globals {
         const normal = self.normal(v)
         if self.nested_block(v) is Some(b) && (scoped || !normal) {
             if scoped && self.borrowed_sequence(src, b, scopes) is Some(plan) {
-                return Some(JumpResult.BorrowedSequence(Box.new(plan)))
+                return Some(JumpResult.BorrowedSequence(Box.new(take plan)))
             }
             return match self.forwarded_result(src, b, scopes) {
                 Some(f) => Some(JumpResult.Forwarded(f)),
@@ -167,7 +167,7 @@ impl Globals {
             // scalar result unwinds.
             const call = self.split_call_arguments(src, v, scopes)?
             var parts = List[Part].new()
-            parts.push(Part.Discard(Box.new(call)))
+            parts.push(Part.Discard(Box.new(take call)))
             return Some(JumpResult.Parts(take parts))
         }
         if !normal {

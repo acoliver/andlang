@@ -287,13 +287,13 @@ impl Globals {
                 self.flow.reported_static[k as usize] = true
             },
         }
-        self.flow_error(code, span, msg)
+        self.flow_error(code, span, take msg)
     }
 
     pub fn flow_error(mut self, code: str, span: Span, take msg: String) {
         if !self.flow.discard {
             const file = self.body.file
-            self.error(code, file, span, msg)
+            self.error(code, file, span, take msg)
         }
     }
 
@@ -312,7 +312,7 @@ impl Globals {
                 if moves {
                     const name = self.show_place(src, place)
                     const msg = "cannot move out of `{name}`, which is a static"
-                    self.flow_report(Root.Static(k), "E0530", span, msg)
+                    self.flow_report(Root.Static(k), "E0530", span, take msg)
                 }
                 return false
             },
@@ -367,7 +367,7 @@ impl Globals {
             const shown = self.show_place(src, place)
             if code == "E0505" { "use of moved value `{shown}`" } else { "use of partially moved value `{shown}`" }
         }
-        self.flow_report(copy_root(place.root), code, span, msg)
+        self.flow_report(copy_root(place.root), code, span, take msg)
         false
     }
 
@@ -383,24 +383,24 @@ impl Globals {
         const name = self.show_place(src, place)
         if captured {
             const msg = "cannot move `{name}` out of the closure's environment"
-            self.flow_report(copy_root(place.root), "E0530", span, msg)
+            self.flow_report(copy_root(place.root), "E0530", span, take msg)
             return true
         }
         if self.flow.frozen[id] is Some((f, _)) {
             const msg = "cannot move `{name}` while the closure `{f}` borrows it"
-            self.flow_report(copy_root(place.root), "E0603", span, msg)
+            self.flow_report(copy_root(place.root), "E0603", span, take msg)
             return true
         }
         if !fields_only(place) {
             const msg = self.move_through_message(src, place)
-            self.flow_report(copy_root(place.root), "E0530", span, msg)
+            self.flow_report(copy_root(place.root), "E0530", span, take msg)
             return true
         }
         var found = self.local_move_error(id, path, name.as_str(), explicit)
         match take found {
             Some((drop, msg)) => {
                 const code = if drop { "E0532" } else { "E0530" }
-                self.flow_report(copy_root(place.root), code, span, msg)
+                self.flow_report(copy_root(place.root), code, span, take msg)
                 true
             },
             None => false,
@@ -481,14 +481,14 @@ impl Globals {
         if uninit {
             const name = self.body.locals[id].name.clone()
             const msg = "cannot assign to a field of `{name}` before `{name}` is initialized"
-            self.flow_report(copy_root(place.root), "E0510", span, msg)
+            self.flow_report(copy_root(place.root), "E0510", span, take msg)
             return
         }
         if blocked is Some(p) {
             const shown = self.show_place(src, place)
             const what = self.show_path(src, place.root, p[..])
             const msg = "cannot assign to `{shown}`: `{what}` was moved"
-            self.flow_report(copy_root(place.root), "E0505", span, msg)
+            self.flow_report(copy_root(place.root), "E0505", span, take msg)
             return
         }
         s.st[id] = if rest.is_empty() { St.Init } else { St.Moved(rest) }

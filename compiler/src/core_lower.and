@@ -68,12 +68,12 @@ impl Lower {
 
     fn emit(mut self, take op: CoreOp, span: Span, rule: Rule) {
         const site = Site { file: self.fb.file, span, rule }
-        self.fb.op(op, site)
+        self.fb.op(take op, take site)
     }
 
     fn end(mut self, take term: CoreTerm, span: Span, rule: Rule) {
         const site = Site { file: self.fb.file, span, rule }
-        self.fb.finish(term, site)
+        self.fb.finish(take term, take site)
     }
 
     /// The core index of checked function `i`, lowered later if it has
@@ -103,7 +103,7 @@ impl Lower {
     }
 
     fn lit(mut self, take l: Lit, span: Span) -> u32 {
-        self.lits.push(l)
+        self.lits.push(take l)
         const v = self.fb.value()
         const index = (self.lits.len() - 1) as! u32
         self.emit(CoreOp.Const(v, index), span, Rule.Literal)

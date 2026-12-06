@@ -33,17 +33,17 @@ fn main() {
     // Maybe moved on one branch.
     const c = make()
     if c.age > 0 {
-        eat(c)
+        eat(take c)
     }
     look(c)                                   // E0505
     // Moved in a loop body: the second iteration uses a moved value.
     const d = make()
     for i in 0..2 {
-        eat(d)                                // E0505
+        eat(take d)                                // E0505
     }
     // Assigning a field of a moved value.
     var e = make()
-    eat(e)
+    eat(take e)
     e.age = 3                                 // E0505
     // Field use after its parent was moved.
     var f = make()

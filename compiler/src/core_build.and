@@ -52,8 +52,8 @@ impl FnBuilder {
 
     pub fn op(mut self, take op: CoreOp, take site: Site) {
         mut ref blk = self.blocks[self.current as usize]
-        blk.ops.push(op)
-        blk.sites.push(site)
+        blk.ops.push(take op)
+        blk.sites.push(take site)
     }
 
     /// Ends the current block.
@@ -61,7 +61,7 @@ impl FnBuilder {
         const k = self.current as usize
         mut ref blk = self.blocks[k]
         blk.term = term
-        blk.sites.push(site)
+        blk.sites.push(take site)
         self.closed[k] = true
     }
 

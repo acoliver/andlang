@@ -53,7 +53,7 @@ impl Globals {
             tys.push(t)
         }
         const k = self.body.call_tys.len() as! u32
-        self.body.call_tys.push(tys)
+        self.body.call_tys.push(take tys)
         self.add_expr(ExprKind.GenericCall(target, k, out), targs[0], span)
     }
 
@@ -89,8 +89,8 @@ impl Globals {
         }
         const bad_arm = Arm { pat: bad_pat, guard: None, body: self.add_expr(ExprKind.Panic(msg), Ty.Never, span) }
         var arms = List[Arm].new()
-        arms.push(ok_arm)
-        arms.push(bad_arm)
+        arms.push(take ok_arm)
+        arms.push(take bad_arm)
         const m = self.add_expr(ExprKind.Match(scrut, arms, true), val_ty, span)
         const blk = self.add_block(Block { stmts, tail: Some(m), ty: val_ty })
         self.add_expr(ExprKind.Block(blk), val_ty, span)
@@ -110,7 +110,7 @@ impl Globals {
                     stmts.push(Stmt.Let(l, Some(v)))
                     msg.push(FmtPart.Value(self.add_expr(ExprKind.Local(l), vty, vspan)))
                 },
-                other => msg.push(other),
+                other => msg.push(take other),
             }
         }
         Some(msg)

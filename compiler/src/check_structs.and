@@ -129,7 +129,7 @@ impl Globals {
         ref decl = struct_decl(src, self.structs[sid as usize].decl)
         const (what, verb) = if hidden.len() == 1 { ("field", "is") } else { ("fields", "are") }
         const msg = "`{decl.name.name}` cannot be constructed here: {what} {join_list(hidden[..])} {verb} not accessible"
-        self.error("E0306", self.body.file, path, msg)
+        self.error("E0306", self.body.file, path, take msg)
         false
     }
 
@@ -169,7 +169,7 @@ impl Globals {
             ref decl = struct_decl(src, self.structs[sid as usize].decl)
             const s = if missing.len() == 1 { "" } else { "s" }
             const msg = "missing field{s} {join_list(missing[..])} in the struct literal of `{decl.name.name}`"
-            self.error("E0511", self.body.file, pspan, msg)
+            self.error("E0511", self.body.file, pspan, take msg)
             return false
         }
         ok
@@ -368,7 +368,7 @@ impl Globals {
             },
             _ => {
                 const msg = "the type `{self.show_ty(src, t)}` has no field `{name.name}`"
-                self.error("E0403", file, name.span, msg)
+                self.error("E0403", file, name.span, take msg)
                 None
             },
         }

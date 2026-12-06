@@ -40,7 +40,7 @@ impl Globals {
             if k < decl.generics.len() && !self.field_uses(fields[..], params[k]) {
                 ref g = decl.generics[k].name
                 const msg = "the generic parameter `{g.name}` is not used by `{decl.name.name}`"
-                self.error("E0701", d.file, g.span, msg)
+                self.error("E0701", d.file, g.span, take msg)
             }
         }
         self.structs[sid].fields = fields
@@ -67,7 +67,7 @@ impl Globals {
                 for f in fs {
                     if has_field(fields[..], f.name.name.as_str()) {
                         const msg = "the field `{f.name.name}` is declared more than once"
-                        self.error("E0412", d.file, f.name.span, msg)
+                        self.error("E0412", d.file, f.name.span, take msg)
                         continue
                     }
                     const (ty, static_ref) = self.field_type(src, d.file, f.ty, self_ty)
@@ -93,7 +93,7 @@ impl Globals {
             const ty = self.resolve_type(src, file, inner, self_ty)
             if !(ty is .Str) && !(ty is .Error) {
                 const msg = "only `ref(static) str` is supported as a static borrow by stage0".to_string()
-                self.error("E0200", file, span, msg)
+                self.error("E0200", file, span, take msg)
                 return (Ty.Error, false)
             }
             return (ty, true)
@@ -120,7 +120,7 @@ impl Globals {
             if k < decl.generics.len() && !self.variants_use(eid, params[k]) {
                 ref g = decl.generics[k].name
                 const msg = "the generic parameter `{g.name}` is not used by `{decl.name.name}`"
-                self.error("E0701", d.file, g.span, msg)
+                self.error("E0701", d.file, g.span, take msg)
             }
         }
         self.set_view(prev)
@@ -149,7 +149,7 @@ impl Globals {
                 other => {
                     const msg = "the tag type of an enum must be an integer type, not `{self.ty_name(src, other)}`"
                     const span = src.files[d.file as usize].types.get(t).span()
-                    self.error("E0401", d.file, span, msg)
+                    self.error("E0401", d.file, span, take msg)
                 },
             }
             return

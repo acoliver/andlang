@@ -120,7 +120,7 @@ impl Globals {
                 // the borrow check's (E0612), which `ir` does not run.
                 if mutable && !self.place_is_mutable(copy_place(p)) && !self.shared_param_place(p) {
                     const msg = "cannot borrow `{self.place_name(src, p)}` as `mut ref`: it is not mutable"
-                    self.error("E0604", self.body.file, span, msg)
+                    self.error("E0604", self.body.file, span, take msg)
                 }
                 self.add_expr(ExprKind.AddrOf(p, mutable), h, span)
             },
@@ -211,7 +211,7 @@ impl Globals {
             Some(p) => {
                 if mutable && !self.place_is_mutable(copy_place(p)) {
                     const msg = "cannot borrow `{self.place_name(src, p)}` as `mut ref`: it is not mutable"
-                    self.error("E0604", self.body.file, span, msg)
+                    self.error("E0604", self.body.file, span, take msg)
                     return e
                 }
                 const espan = self.body.exprs.get(e).span

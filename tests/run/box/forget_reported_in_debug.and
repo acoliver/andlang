@@ -7,6 +7,6 @@
 // and report the ones still live at exit.
 fn main() {
     const b = Box.new(5)
-    std.mem.forget(b)
+    std.mem.forget(take b)
     println("done")
 }

@@ -52,6 +52,9 @@ pub struct Sources {
     pub aliases: List[List[(String, u32)]]
     /// The path diagnostics name each user view's file by.
     pub paths: List[String]
+    /// The file each of the user's views was read from (`check --fix`
+    /// writes to it).
+    pub disk: List[String]
     /// The syntax warnings of the user's files, rendered.
     pub warnings: String
     /// How panic locations in the entry file name it: a standalone file
@@ -304,6 +307,15 @@ pub struct Problem {
     pub message: String
 }
 
+/// A machine-applicable fix for a reported problem: replace `span` of
+/// `file` with `replacement` (an empty span inserts). `check --fix`
+/// applies them.
+pub struct Fix {
+    pub file: u32
+    pub span: Span
+    pub replacement: String
+}
+
 pub struct Globals {
     pub params: List[ParamInfo]
     /// The generic parameters in scope, with what they stand for.
@@ -337,6 +349,7 @@ pub struct Globals {
     pub enums: List[EnumInfo]
     pub tables: TypeTables
     pub problems: List[Problem]
+    pub fixes: List[Fix]
     /// Checking stopped after collecting the modules (E0200 there).
     pub stopped: bool
     pub impls: List[ImplInfo]
@@ -392,6 +405,7 @@ pub fn new_globals(src: Sources) -> Globals {
         enums: List.new(),
         tables: new_tables(),
         problems: List.new(),
+        fixes: List.new(),
         stopped: false,
         impls: List.new(),
         slice_methods: Map.new(),
@@ -459,6 +473,15 @@ impl Globals {
         self.problems.push(Problem { code: code.to_string(), file, span, message })
     }
 
+    /// An error with a machine-applicable fix: `replacement` for `at`.
+    pub fn error_with_fix(mut self, code: str, file: u32, span: Span, take message: String, at: Span, take replacement: String) {
+        if self.muted > 0 {
+            return
+        }
+        self.error(code, file, span, take message)
+        self.fixes.push(Fix { file, span: at, replacement })
+    }
+
     /// Whether an error (not a warning) was reported.
     pub fn has_errors(self) -> bool {
         for p in self.problems {
@@ -518,7 +541,7 @@ impl Globals {
 
     pub fn declare(mut self, take name: String, e: Entry) {
         const v = self.view
-        const _ = self.views[v].insert(name, e)
+        const _ = self.views[v].insert(take name, e)
     }
 
     /// Creates the parameters of a generic item (bounds come later).
@@ -527,7 +550,7 @@ impl Globals {
         for g in gs {
             if self.duplicate_param(out[..], g.name.name.as_str()) {
                 const msg = "the generic parameter `{g.name.name}` is declared more than once"
-                self.error("E0301", file, g.name.span, msg)
+                self.error("E0301", file, g.name.span, take msg)
                 continue
             }
             self.params.push(ParamInfo { name: g.name.name.clone(), bounds: List.new() })
@@ -600,7 +623,7 @@ impl Globals {
             self.error("E0920", d.file, attr.span, "unknown lang item `{attr.name}`".to_string())
         } else if self.lang.contains_key(attr.name.clone()) {
             const msg = "the lang item `{attr.name}` is defined more than once"
-            self.error("E0920", d.file, attr.span, msg)
+            self.error("E0920", d.file, attr.span, take msg)
         } else {
             const _ = self.lang.insert(attr.name.clone(), entry)
         }

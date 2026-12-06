@@ -114,7 +114,7 @@ fn main() {
             const k = (rng.next() % 26) as! usize
             w.push_str(letters[k..k + 1])
         }
-        words.push(w)
+        words.push(take w)
     }
     check("String", words.clone())
     const ws = mergesort(words[..])

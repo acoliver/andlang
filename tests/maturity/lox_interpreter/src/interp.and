@@ -149,7 +149,7 @@ impl Interp {
     }
 
     fn define(mut self, env: usize, name: str, take v: Value) {
-        self.envs[env].values.insert(name.to_string(), v);
+        self.envs[env].values.insert(name.to_string(), take v);
     }
 
     fn ancestor(self, env: usize, distance: i32) -> usize {
@@ -183,7 +183,7 @@ impl Interp {
         if self.envs[e].values.get(name.lexeme).is_none() {
             return Err(fail(name, "Undefined variable '{name.lexeme}'.".as_str()))
         }
-        self.envs[e].values.insert(name.lexeme.clone(), v);
+        self.envs[e].values.insert(name.lexeme.clone(), take v);
         Ok(())
     }
 
@@ -211,7 +211,7 @@ impl Interp {
             Stmt.Function(f) => {
                 self.fns.push(LoxFn { decl: f, closure: env, is_init: false })
                 const v = Value.Fn(self.fns.len() - 1)
-                self.define(env, prog.funs[f].name.lexeme.as_str(), v)
+                self.define(env, prog.funs[f].name.lexeme.as_str(), take v)
             },
             Stmt.If(cond, then, other) => {
                 const c = self.eval(prog, cond, env)?
@@ -238,7 +238,7 @@ impl Interp {
                     Some(e) => self.eval(prog, e, env)?,
                     None => .Nil,
                 }
-                self.define(env, name.lexeme.as_str(), v)
+                self.define(env, name.lexeme.as_str(), take v)
             },
             Stmt.While(cond, body) => {
                 loop {
@@ -283,7 +283,7 @@ impl Interp {
         }
         self.classes.push(LoxClass { name: name.lexeme.clone(), superclass: super_index, methods: table })
         const v = Value.Class(self.classes.len() - 1)
-        self.define(env, name.lexeme.as_str(), v)
+        self.define(env, name.lexeme.as_str(), take v)
         Ok(())
     }
 
@@ -318,7 +318,7 @@ impl Interp {
             Expr.Binary(l, op, r) => {
                 const a = self.eval(prog, l.get(), env)?
                 const b = self.eval(prog, r.get(), env)?
-                binary(op, a, b)
+                binary(op, take a, take b)
             },
             Expr.Call(callee, paren, args) => {
                 const f = self.eval(prog, callee.get(), env)?
@@ -446,8 +446,8 @@ fn check_arity(want: usize, got: usize, paren: Token) -> Result[(), RuntimeError
 
 fn binary(op: Token, take a: Value, take b: Value) -> Result[Value, RuntimeError] {
     match op.kind {
-        .EqualEqual => return Ok(.Bool(equal(a, b))),
-        .BangEqual => return Ok(.Bool(!equal(a, b))),
+        .EqualEqual => return Ok(.Bool(equal(take a, take b))),
+        .BangEqual => return Ok(.Bool(!equal(take a, take b))),
         .Plus => {
             match (a, b) {
                 (.Num(x), .Num(y)) => return Ok(.Num(x + y)),

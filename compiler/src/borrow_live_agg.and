@@ -32,7 +32,7 @@ impl Globals {
             .StrCall(n, xs) if n.as_str() == "Len" || n.as_str() == "IsEmpty" => self.scan_live_result(src, xs[0], mut live),
             .Index(base, index) => self.scan_live_index(src, e, base, index, mut live),
             .Slice(base) => self.scan_live_slice(src, e, base, mut live),
-            shape => self.scan_live_members(src, e, shape, mut live),
+            shape => self.scan_live_members(src, e, take shape, mut live),
         }
     }
 

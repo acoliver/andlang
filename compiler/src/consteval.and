@@ -252,7 +252,7 @@ impl Globals {
             for k in 0..seen.len() {
                 if seen[k].0.cmp(tag) == 0 {
                     const msg = "the variants `{seen[k].1}` and `{vd.name.name}` both have the tag {tag.to_string()}"
-                    self.error("E0413", d.file, vd.name.span, msg)
+                    self.error("E0413", d.file, vd.name.span, take msg)
                     break
                 }
             }
@@ -290,7 +290,7 @@ impl Globals {
             },
             (t, _) => {
                 const msg = "an array length must be an integer constant, but `{id.name}` has type `{self.ty_name(src, t)}`"
-                self.error("E0401", file, id.span, msg)
+                self.error("E0401", file, id.span, take msg)
                 None
             },
         }

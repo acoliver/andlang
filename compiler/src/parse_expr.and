@@ -233,7 +233,7 @@ impl Parser {
             Some(l) => l.name.clone(),
             None => String.new(),
         }
-        self.labels.push(name)
+        self.labels.push(take name)
         const body = self.block()
         const _ = self.labels.pop()
         body
@@ -592,7 +592,7 @@ impl Parser {
                 return self.unexpected("`}}` to close the `match`")
             }
             match self.match_arm() {
-                Some(arm) => arms.push(arm),
+                Some(arm) => arms.push(take arm),
                 // Report one error per arm and continue with the next.
                 None => self.skip_arm(),
             }
@@ -749,7 +749,7 @@ impl Parser {
             _ => return self.unexpected("a literal"),
         }
         self.skip()
-        Some(self.add_expr(kind, s))
+        Some(self.add_expr(take kind, s))
     }
 
     /// A string literal, with its interpolations parsed.

@@ -77,6 +77,15 @@ register(take name)             // name is now uninitialized, for good
 Only a `var` can be assigned again afterwards; a moved-from `const` or
 `take` parameter stays unusable.
 
+Moving a named place into a `take` parameter is written with `take`, so
+that a call which ends the life of its argument does not read like one
+that borrows it: `register(take name)`, `list.push(take item)`,
+`eat(take order.items)`. Without the marker the call is an error (E0507,
+from v0.2), with a fix that inserts it. No marker is written where
+nothing named is moved: for a temporary, a literal or a call result
+(`register(read_name())`), for a value of a copy type, or for a method's
+receiver (`name.into_bytes()`).
+
 `take` is required where a place would otherwise be borrowed: as a `match`
 scrutinee (`match take msg { ... }`) or a `for` iterable
 (`for x in take items`).
@@ -345,6 +354,7 @@ Per decision D003:
 | Use after move, partial moves, definite initialization | v0.03–v0.05 (stage0) |
 | Second-class rules ([own.ref.where]) and return derivation ([own.ref.return]) | v0.06 (stage0) |
 | `mut` call-site markers, `const` immutability | v0.03 (stage0) |
+| `take` on a named place moved into a `take` parameter ([own.move.explicit]) | v0.2 |
 | Law of exclusivity ([own.excl]) | v0.2 |
 
 Programs written before v0.2 must still obey the law of exclusivity; v0.2

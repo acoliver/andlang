@@ -139,7 +139,7 @@ impl Globals {
         if self.resolve(t) is .Ref(r) && self.tests_value(src, p) {
             const inner = self.tables.refs[r as usize].0
             const sub = self.pat_inner(src, p, inner, kind, mut b, first, in_or)?
-            return Some(Pat.Deref(self.body.pats.add(sub)))
+            return Some(Pat.Deref(self.body.pats.add(take sub)))
         }
         match x {
             .Wild(_) => Some(Pat.Wild),
@@ -203,7 +203,7 @@ impl Globals {
         const s = match sub {
             Some(sp) => {
                 const inner = self.pat(src, sp, t, kind, mut b, first, in_or)?
-                Some(self.body.pats.add(inner))
+                Some(self.body.pats.add(take inner))
             },
             None => None,
         }
@@ -228,7 +228,7 @@ impl Globals {
                 if f.name == name.name {
                     if !self.unify(f.ty, t) {
                         const msg = "`{name.name}` has type `{self.show_ty(src, f.ty)}` in the first alternative and `{self.show_ty(src, t)}` in this one"
-                        self.error("E0810", file, name.span, msg)
+                        self.error("E0810", file, name.span, take msg)
                     }
                     b.push(Bind { name: name.name.clone(), id: f.id, ty: t })
                     return Some(f.id)
@@ -282,7 +282,7 @@ impl Globals {
     /// E0401 for a pattern matching `what` where the value has type `t`.
     pub fn pat_mismatch(mut self, src: Sources, span: Span, what: str, t: Ty) {
         const msg = "mismatched types: this pattern matches {what}, but the value has type `{self.show_ty(src, t)}`"
-        self.error("E0401", self.body.file, span, msg)
+        self.error("E0401", self.body.file, span, take msg)
     }
 
     /// E0105 unless the value of literal `v` fits the matched integer
@@ -384,7 +384,7 @@ impl Globals {
         }
         if tys.len() != ps.len() {
             const msg = "this pattern has {ps.len()} elements, but the tuple `{self.show_ty(src, t)}` has {tys.len()}"
-            self.error("E0401", self.body.file, span, msg)
+            self.error("E0401", self.body.file, span, take msg)
             return Some(Pat.Wild)
         }
         var out = List[Pat].new()

@@ -54,6 +54,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0504 | Missing or extra `mut` marker on an argument | [expr.call] |
 | E0505 | Use of a moved value | [own.move] |
 | E0506 | Use of a partially moved value | [own.move] |
+| E0507 | A named place moved into a `take` parameter without `take` | [own.move.explicit] |
 | E0510 | Use of a possibly uninitialized binding | [own.init] |
 | E0511 | Missing field in struct literal | [own.init] |
 | E0520 | `const ... else` block does not diverge | [stmt.bind] |

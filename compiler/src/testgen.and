@@ -94,7 +94,7 @@ pub fn remove_main(mut ast: Ast) {
     for item in take items {
         const is_main = item.kind is .Fn(f) && f.name.name.as_str() == "main"
         if !is_main {
-            kept.push(item)
+            kept.push(take item)
         }
     }
     ast.items = kept
@@ -154,7 +154,7 @@ pub fn run_tests(exe: str, filter: str) -> Result[i32, String] {
         const name = if marked { line[0..line.len() - SHOULD_PANIC.len()] } else { line }
         const t = Listed { name: name.to_string(), should_panic: marked }
         if t.name.as_str().contains(filter) {
-            selected.push(t)
+            selected.push(take t)
         }
     }
     const plural = if selected.len() == 1 { "" } else { "s" }

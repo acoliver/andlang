@@ -60,7 +60,7 @@ impl Globals {
         var vs = List[String].new()
         for a in args {
             match self.em_arg(src, a) {
-                Some(v) => vs.push(v),
+                Some(v) => vs.push(take v),
                 None => return Val.Never,
             }
         }
@@ -158,7 +158,7 @@ impl Globals {
         var rest = List[String].new()
         for k in 1..args.len() {
             match self.em_arg(src, args[k]) {
-                Some(v) => rest.push(v),
+                Some(v) => rest.push(take v),
                 None => return Val.Never,
             }
         }

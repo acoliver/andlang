@@ -326,7 +326,7 @@ impl Globals {
             const name = self.body.locals[id as usize].name.clone()
             const msg = "cannot bind `{name}` with `var`: it would move `{of}` out of a borrowed place"
             const span = self.body.locals[id as usize].decl
-            self.flow_report(.Local(id), "E0531", span, msg)
+            self.flow_report(.Local(id), "E0531", span, take msg)
         }
         self.flow.borrowed[id as usize] = Some((of, take_))
     }
@@ -360,6 +360,6 @@ impl Globals {
         const name = self.body.locals[id as usize].name.clone()
         const msg = "cannot bind `{name}` with `var`: it would move out of {of}"
         const span = self.body.locals[id as usize].decl
-        self.flow_report(.Local(id), "E0531", span, msg)
+        self.flow_report(.Local(id), "E0531", span, take msg)
     }
 }

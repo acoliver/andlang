@@ -40,7 +40,7 @@ impl Globals {
                 _ => "-",
             }
             const msg = "the operator `{sym}` is not defined for `{self.show_ty(src, vt)}`"
-            self.error("E0405", self.body.file, span, msg)
+            self.error("E0405", self.body.file, span, take msg)
             return self.error_expr(span)
         }
         const wop = if op is .Neg && self.body.unchecked_depth > 0 { UnOp.WrappingNeg } else { op }
@@ -79,7 +79,7 @@ impl Globals {
                 for t in [l, r] {
                     if !(self.resolve(t) is .Never) && !self.unify(t, Ty.Bool) {
                         const msg = "`{op.symbol()}` needs `bool` operands, found `{self.show_ty(src, t)}`"
-                        self.error("E0401", self.body.file, op_span, msg)
+                        self.error("E0401", self.body.file, op_span, take msg)
                         return Ty.Error
                     }
                 }
@@ -102,7 +102,7 @@ impl Globals {
     /// E0405 for `op` on `t`; returns `Error`.
     fn op_not_defined(mut self, src: Sources, op: BinOp, t: Ty, op_span: Span) -> Ty {
         const msg = "the operator `{op.symbol()}` is not defined for `{self.show_ty(src, t)}`"
-        self.error("E0405", self.body.file, op_span, msg)
+        self.error("E0405", self.body.file, op_span, take msg)
         Ty.Error
     }
 
@@ -117,7 +117,7 @@ impl Globals {
             l
         } else {
             const msg = "mismatched types: `{op.symbol()}` operands are `{self.show_ty(src, l)}` and `{self.show_ty(src, r)}`"
-            self.error("E0401", self.body.file, op_span, msg)
+            self.error("E0401", self.body.file, op_span, take msg)
             return Ty.Error
         }
         const t = self.resolve(joined)
@@ -143,7 +143,7 @@ impl Globals {
         const r = self.resolve(t)
         if !(r is .Never) && !(r is .Error) && !self.unify(t, Ty.Bool) {
             const msg = "the condition must be `bool`, found `{self.show_ty(src, t)}`"
-            self.error("E0440", self.body.file, cexpr(src, self.body.file, c).span, msg)
+            self.error("E0440", self.body.file, cexpr(src, self.body.file, c).span, take msg)
         }
         v
     }
@@ -188,7 +188,7 @@ impl Globals {
             then_ty
         } else {
             const msg = "`if` and `else` have different types: `{self.show_ty(src, then_ty)}` and `{self.show_ty(src, else_ty)}`"
-            self.error("E0401", self.body.file, ex.span, msg)
+            self.error("E0401", self.body.file, ex.span, take msg)
             Ty.Error
         }
         self.add_expr(ExprKind.If(c, then_b, Some(else_b)), ty, span)
@@ -262,7 +262,7 @@ impl Globals {
                         None => None,
                     }
                     match self.fmt_part(src, v, sp, cexpr(src, self.body.file, x).span) {
-                        Some(part) => parts.push(part),
+                        Some(part) => parts.push(take part),
                         None => { ok = false },
                     }
                 },
@@ -551,7 +551,7 @@ impl Globals {
                 const (p, lt) = self.mutable_place(src, a.value, "pass as `mut`", "E0503")?
                 if !self.unify(lt, pty) {
                     const msg = "mismatched types: the parameter `{pname}` is `mut {self.show_ty(src, pty)}`, but the argument is `{self.show_ty(src, lt)}`"
-                    self.error("E0401", self.body.file, x.span, msg)
+                    self.error("E0401", self.body.file, x.span, take msg)
                     return None
                 }
                 Some(CallArg.Mut(p, x.span))
@@ -582,8 +582,23 @@ impl Globals {
                 if self.problems.len() != before {
                     return None
                 }
-                Some(if pmode is .Take { CallArg.Take(cv) } else { CallArg.Borrow(cv) })
+                if pmode is .Take {
+                    self.note_unmarked_take(src, a.value, cv)
+                    return Some(CallArg.Take(cv))
+                }
+                Some(CallArg.Borrow(cv))
             },
+        }
+    }
+
+    /// Records argument `v`, written as `arg` for a `take` parameter, if
+    /// it lacks the `take` marker. Move checking decides whether it moves
+    /// a named place, which then needs the marker (D027, E0507). Only
+    /// written arguments come here: a receiver is never marked.
+    pub fn note_unmarked_take(mut self, src: Sources, arg: Id[AstExpr], v: Id[Expr]) {
+        const x = cexpr(src, self.body.file, arg)
+        if !(x.kind is .Take(_)) {
+            self.body.unmarked_takes.push((v, x.span))
         }
     }
 
@@ -679,6 +694,7 @@ impl Globals {
             }
         }
         var out = List[CallArg].new()
+        self.note_unmarked_take(src, args[0].value, v)
         out.push(CallArg.Take(v))
         const t = self.resolve(self.ty_of(v))
         // stage0's `path_ret`.
@@ -687,7 +703,7 @@ impl Globals {
                 Some(inner) => self.add_expr(ExprKind.Intrinsic("BoxIntoInner", out), inner, span),
                 None => {
                     const msg = "`Box.into_inner` takes a `Box`, found `{self.show_ty(src, t)}`"
-                    self.error("E0401", self.body.file, aspan, msg)
+                    self.error("E0401", self.body.file, aspan, take msg)
                     self.error_expr(span)
                 },
             }
@@ -702,7 +718,7 @@ impl Globals {
         const ft = self.final_ty(src, self.ty_of(v))
         if self.is_scoped_in(src, ft) {
             const msg = "`Box` cannot hold `{self.show_ty(src, ft)}`, which borrows"
-            self.error("E0611", self.body.file, aspan, msg)
+            self.error("E0611", self.body.file, aspan, take msg)
             return self.error_expr(span)
         }
         const ret = self.tables.boxed(ft)

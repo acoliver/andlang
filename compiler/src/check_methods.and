@@ -103,7 +103,7 @@ impl Globals {
             return self.intrinsic_method(src, base, p, rspan, m, self.pop_sig(src), args, span)
         }
         if rt is .Boxed(_) && (m == "get" || m == "get_mut") {
-            return self.box_get(src, p, rt, m == "get_mut", rspan, args, span)
+            return self.box_get(src, take p, rt, m == "get_mut", rspan, args, span)
         }
         if self.builtin_unavailable(rt, m, span) {
             return self.error_expr(span)
@@ -276,7 +276,7 @@ impl Globals {
             // Modifying the elements of a slice view needs a mutable view.
             if self.resolve(vt) is .Slice(_) && mp.root is .Local(ml) && !(mp.path.is_empty() && self.is_mut_view(ml)) {
                 const msg = "cannot call `{mname}` on `{self.place_name(src, mp)}`: slice views are read-only"
-                self.error("E0503", self.body.file, cexpr(src, self.body.file, base).span, msg)
+                self.error("E0503", self.body.file, cexpr(src, self.body.file, base).span, take msg)
                 self.skip_args(src, Some(args))
                 return self.error_expr(span)
             }
@@ -449,7 +449,7 @@ impl Globals {
             return self.error_expr(span)
         }
         match self.reborrowed_box(v) {
-            Some(q) => self.box_get(src, q, rt, false, bspan, args, span),
+            Some(q) => self.box_get(src, take q, rt, false, bspan, args, span),
             None => {
                 self.error("E0614", self.body.file, bspan, "bind the box to a local before borrowing its contents".to_string())
                 self.error_expr(span)
@@ -551,7 +551,7 @@ impl Globals {
         const rspan = cexpr(src, self.body.file, base).span
         const saved = std.mem.replace(mut self.body.assign_lets, Some(List.new()))
         var r = self.assign_place(src, base)
-        var lets = std.mem.replace(mut self.body.assign_lets, saved).unwrap()
+        var lets = std.mem.replace(mut self.body.assign_lets, take saved).unwrap()
         var (p, t) = match take r {
             Some(x) => x,
             None => return self.error_expr(span),

@@ -83,13 +83,13 @@ impl Globals {
             None => {
                 const what = if s is .Int(_) && tt is .Char { "char".to_string() } else { self.show_ty(src, tt) }
                 const msg = "cannot convert `{self.show_ty(src, self.ty_of(v))}` to `{what}` with `as`"
-                self.error("E0401", file, span, msg)
+                self.error("E0401", file, span, take msg)
                 return self.error_expr(span)
             },
         }
         if !wrapping && !lossless {
             const msg = "`{self.show_ty(src, self.ty_of(v))}` cannot be converted to `{tt.name()}` without possible loss"
-            self.error("E0420", file, span, msg)
+            self.error("E0420", file, span, take msg)
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Convert(wrapping, v), tt, span)
@@ -160,7 +160,7 @@ impl Globals {
         }
         if !c_like {
             const msg = "cannot convert `{self.show_ty(src, Ty.Enum(eid))}` to `{t.name()}` with `as`"
-            self.error("E0401", self.body.file, span, msg)
+            self.error("E0401", self.body.file, span, take msg)
             return self.error_expr(span)
         }
         const tag_ty = self.enums[eid as usize].tag_ty
@@ -170,7 +170,7 @@ impl Globals {
         }
         if !wrapping && !int_lossless(tag_ty, t) {
             const msg = "the tags of `{self.show_ty(src, Ty.Enum(eid))}` are `{tag_ty.name()}`, which cannot be converted to `{t.name()}` without possible loss"
-            self.error("E0420", self.body.file, span, msg)
+            self.error("E0420", self.body.file, span, take msg)
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Convert(wrapping, tag), Ty.Int(t), span)
@@ -230,7 +230,7 @@ impl Globals {
             .Local(l) => l,
             .Static(i) => {
                 const msg = "cannot move out of the static `{static_name(src, self.statics[i as usize])}`"
-                self.error("E0530", self.body.file, ispan, msg)
+                self.error("E0530", self.body.file, ispan, take msg)
                 return self.error_expr(span)
             },
         }
@@ -242,7 +242,7 @@ impl Globals {
             .Param(_) => ("E0530", "cannot move out of `{name}`, which is borrowed from the caller"),
             .Ref(_) => ("E0530", "cannot move out of `{name}`, which is a `ref` binding"),
         }
-        self.error(code, self.body.file, ispan, msg)
+        self.error(code, self.body.file, ispan, take msg)
         self.error_expr(span)
     }
 }

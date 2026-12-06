@@ -47,7 +47,7 @@ fn main() {
     var more = List[i64].new()
     more.push(-1)
     more.push(-2)
-    xs.extend(more)
+    xs.extend(take more)
     println("{xs:?} empty={xs.is_empty()}")
     const sq = xs.map((x) => x * x)
     const odd = xs.filter((x) => x % 2 != 0)
@@ -85,7 +85,7 @@ fn main() {
     println("{first} [{labels[0]}] {labels:?}")
     var names: List[String] = List.new()
     for it in take items {
-        names.push(it.name)
+        names.push(take it.name)
     }
     println("{names:?}")
     clear_names(mut names)

@@ -86,7 +86,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
     pub fn insert(mut self, take k: K, take v: V) -> V? {
         const hash = map_hash(k)
         if self.find(k, hash) is Some(e) {
-            return Some(std.mem.replace(mut self.entries[e].value, v))
+            return Some(std.mem.replace(mut self.entries[e].value, take v))
         }
         self.entries.push(MapEntry { hash: hash, key: k, value: v })
         if self.entries.len() * 2 > self.table.len() {
@@ -267,7 +267,7 @@ impl[T: Hash + Eq] Set[T] {
 
     /// Adds `v`; returns whether it was not already present.
     pub fn insert(mut self, take v: T) -> bool {
-        self.map.insert(v, ()) is None
+        self.map.insert(take v, ()) is None
     }
 
     pub pure fn contains(self, v: T) -> bool {

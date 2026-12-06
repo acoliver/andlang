@@ -21,7 +21,7 @@ impl Globals {
                 .Parts(ps) => ps,
                 _ => List.new(),
             }
-            self.scan_result_and_cleanup(src, parts, p.scopes[..], Some(p.jump), mut live)
+            self.scan_result_and_cleanup(src, take parts, p.scopes[..], Some(p.jump), mut live)
             var k = p.scopes.len()
             while k > 0 {
                 k -= 1
@@ -30,8 +30,8 @@ impl Globals {
             return
         }
         const none = List[Scope].new()
-        const exit = JumpResult.Exit(Box.new(JumpArm.Direct(Box.new(p), 0)))
-        self.scan_result_cfg(src, exit, none[..], None, mut live)
+        const exit = JumpResult.Exit(Box.new(JumpArm.Direct(Box.new(take p), 0)))
+        self.scan_result_cfg(src, take exit, none[..], None, mut live)
     }
 
     /// The complete result is live during cleanup; each fresh borrow stops

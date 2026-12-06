@@ -304,7 +304,7 @@ impl TypeTables {
         }
         const id = self.tuples.len() as! u32
         self.tuples.push(copy_tys(elems))
-        self.tuple_ids.insert(key, id)
+        self.tuple_ids.insert(take key, id)
         Ty.Tuple(id)
     }
 
@@ -344,7 +344,7 @@ impl TypeTables {
         }
         const id = self.fn_types.len() as! u32
         self.fn_types.push(f.clone())
-        self.fn_type_ids.insert(f, id)
+        self.fn_type_ids.insert(take f, id)
         Ty.Fn(id)
     }
 

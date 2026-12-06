@@ -680,7 +680,9 @@ impl Analyzer<'_> {
         }
         let id = match (&value.kind, value.ty) {
             (ExprKind::Local(id), ty) if !matches!(ty, Ty::Fn(_)) && self.scoped(ty) => *id,
-            (ExprKind::Move(place), ty) if place.path.is_empty() && self.scoped(ty) => {
+            (ExprKind::Move(place) | ExprKind::Take(place), ty)
+                if place.path.is_empty() && self.scoped(ty) =>
+            {
                 let Root::Local(id) = place.root else { return None };
                 id
             }

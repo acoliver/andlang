@@ -81,7 +81,7 @@ impl Config {
         ast.items.reverse()
         while ast.items.pop() is Some(item) {
             if self.configured(item) {
-                kept.push(item)
+                kept.push(take item)
             }
         }
         ast.items = kept

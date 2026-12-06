@@ -52,7 +52,7 @@ impl[T] List[T] {
             self.reserve(1)
         }
         unsafe {
-            std.ptr.write(self.ptr.add(self.len), v)
+            std.ptr.write(self.ptr.add(self.len), take v)
         }
         self.len += 1
     }
@@ -75,7 +75,7 @@ impl[T] List[T] {
         unsafe {
             const p = self.ptr.add(i)
             std.ptr.copy_overlapping(p, p.add(1), self.len - i)
-            std.ptr.write(p, v)
+            std.ptr.write(p, take v)
         }
         self.len += 1
     }
@@ -116,7 +116,7 @@ impl[T] List[T] {
         unsafe {
             const a = std.ptr.read(self.ptr.add(i))
             std.ptr.copy_overlapping(self.ptr.add(j), self.ptr.add(i), 1)
-            std.ptr.write(self.ptr.add(j), a)
+            std.ptr.write(self.ptr.add(j), take a)
         }
     }
 

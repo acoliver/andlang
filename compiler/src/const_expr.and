@@ -176,7 +176,7 @@ impl Globals {
         }
         if !(got is .Error) && !(want is .Error) {
             const msg = "expected `{self.ty_name(src, want)}`, found `{self.ty_name(src, got)}`"
-            self.error("E0401", file, span, msg)
+            self.error("E0401", file, span, take msg)
         }
         Err(Stop.Reported)
     }
@@ -240,7 +240,7 @@ impl Globals {
                 }
                 self.expect_ty(src, file, span, t, want)?
                 const v = self.eval_at(src, file, base, bt)?
-                Ok(part(v, i as usize))
+                Ok(part(take v, i as usize))
             },
             .Call(callee, args) => self.variant_call(src, file, span, callee, args[..], want),
             .InferredVariant(id) => self.unit_variant(src, file, id, want),
@@ -273,7 +273,7 @@ impl Globals {
             .Error => return Err(Stop.Reported),
             _ => {
                 const msg = "expected `{self.ty_name(src, t)}`, found an integer literal"
-                self.error("E0401", file, span, msg)
+                self.error("E0401", file, span, take msg)
                 return Err(Stop.Reported)
             },
         }
@@ -304,7 +304,7 @@ impl Globals {
             .Error => Err(Stop.Reported),
             _ => {
                 const msg = "expected `{self.ty_name(src, t)}`, found a float literal"
-                self.error("E0401", file, span, msg)
+                self.error("E0401", file, span, take msg)
                 Err(Stop.Reported)
             },
         }
@@ -353,7 +353,7 @@ impl Globals {
                 const t = if self.const_ty(src, file, l) is Some(lt) { lt } else { self.operand_ty(src, file, r) }
                 const lv = self.eval_at(src, file, l, t)?
                 const rv = self.eval_at(src, file, r, t)?
-                match compare_values(op, lv, rv) {
+                match compare_values(op, take lv, take rv) {
                     Some(b) => Ok(Value.Bool(b)),
                     None => Err(Stop.NotConstant(whole)),
                 }
@@ -362,12 +362,12 @@ impl Globals {
                 const rt = if self.const_ty(src, file, r) is Some(t) { t } else { want }
                 const lv = self.eval_at(src, file, l, want)?
                 const rv = self.eval_at(src, file, r, rt)?
-                self.arith(op, lv, rv, want, whole)
+                self.arith(op, take lv, take rv, want, whole)
             },
             _ => {
                 const lv = self.eval_at(src, file, l, want)?
                 const rv = self.eval_at(src, file, r, want)?
-                self.arith(op, lv, rv, want, whole)
+                self.arith(op, take lv, take rv, want, whole)
             },
         }
     }
@@ -391,7 +391,7 @@ impl Globals {
             return Err(Stop.NotPorted("enum tags in a constant", span))
         }
         const v = self.eval_at(src, file, y, from)?
-        Ok(convert(v, target))
+        Ok(convert(take v, target))
     }
 }
 

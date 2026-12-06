@@ -227,7 +227,7 @@ impl Globals {
             const member = members[i]
             i += 1
             if self.terminal_member(src, member, scopes[..]) is Some(exit) {
-                leading.push(exit)
+                leading.push(take exit)
                 return Some(JumpResult.Parts(leading))
             }
             if member is .Expr(e) && self.scoped_expr(src, e) && (self.if_parts(e) is Some(_) || self.match_parts(e) is Some(_)) {
@@ -251,7 +251,7 @@ impl Globals {
         const ea = self.member_arm(src, otherwise, members, i, scopes[..], mut budget)?
         const empty = self.empty_scope(then_b)
         const exit = ConditionalExit { prefix: empty, test: f, suffix: empty, tail: None, returns_arm: true }
-        Some(JumpResult.Conditional(exit, cond, leading, Box.new(ta), Box.new(ea)))
+        Some(JumpResult.Conditional(exit, cond, leading, Box.new(take ta), Box.new(take ea)))
     }
 
     fn member_arm(mut self, src: Sources, b: Id[Block], members: [Member], rest: usize, scopes: [Scope], mut budget: usize?) -> CleanupArm? {
@@ -314,7 +314,7 @@ impl Globals {
         for i in 0..members.len() {
             const member = members[i]
             if self.terminal_member(src, member, scopes[..]) is Some(exit) {
-                parts.push(exit)
+                parts.push(take exit)
                 return Some(JumpResult.Parts(parts))
             }
             const len = parts.len()
@@ -359,7 +359,7 @@ impl Globals {
             return None
         }
         // The jump uses its destination's loans, not the unfinished aggregate.
-        Some(Part.Discard(Box.new(JumpResult.Exit(Box.new(jump)))))
+        Some(Part.Discard(Box.new(JumpResult.Exit(Box.new(take jump)))))
     }
 
     fn collect_member(mut self, src: Sources, member: Member, mut parts: List[Part], mut scopes: List[Scope]) -> bool {

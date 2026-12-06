@@ -31,7 +31,7 @@ impl Globals {
         self.scan_live_block(src, body, mut live)
         if self.bw.aggregate_limit is Some(span) {
             const msg = "borrow checking exceeded its branch limit for this aggregate".to_string()
-            self.bw_error("E0605", span, msg)
+            self.bw_error("E0605", span, take msg)
         }
     }
 
@@ -41,7 +41,7 @@ impl Globals {
     /// tail, its deferred blocks if it falls through, and its statements.
     pub fn scan_live_block(mut self, src: Sources, b: Id[Block], mut live: List[LiveUse]) {
         if self.cleanup_path(src, b, None) is Some(path) {
-            return self.scan_cleanup_path(src, path, mut live)
+            return self.scan_cleanup_path(src, take path, mut live)
         }
         if self.scan_conditional_cleanup(src, b, mut live) || self.scan_statement_exits(src, b, mut live) {
             return
@@ -75,7 +75,7 @@ impl Globals {
         }
         const none = List[Scope].new()
         if self.borrowed_sequence(src, b, none[..]) is Some(seq) {
-            self.scan_jump_result(src, JumpResult.BorrowedSequence(Box.new(seq)), none[..], mut live)
+            self.scan_jump_result(src, JumpResult.BorrowedSequence(Box.new(take seq)), none[..], mut live)
             return true
         }
         if self.forwarded_result(src, b, none[..]) is Some(f) {
@@ -188,7 +188,7 @@ impl Globals {
                     self.scan_live_result(src, l, mut live)
                 }
             },
-            shape => self.scan_live_control(src, e, shape, mut live),
+            shape => self.scan_live_control(src, e, take shape, mut live),
         }
     }
 

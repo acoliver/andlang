@@ -92,7 +92,7 @@ impl Printer {
             line.push_str("    ")
         }
         line.push_str(self.cur.as_str())
-        self.lines.push(line)
+        self.lines.push(take line)
         self.cur = String.new()
         self.open_line = false
     }
@@ -131,7 +131,7 @@ impl Printer {
                 line.push_str("    ")
             }
             line.push_str(c.0.as_str())
-            self.lines.push(line)
+            self.lines.push(take line)
         }
     }
 

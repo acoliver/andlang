@@ -92,7 +92,7 @@ impl Globals {
 
     pub fn collect_referenced_backing(self, src: Sources, base: Id[Expr], mut places: List[Place]) {
         if self.place_of(base) is Some(p) && self.direct_ref_target(src, p) is Some(t) && !self.places_contain(places[..], t) {
-            places.push(t)
+            places.push(take t)
         }
     }
 

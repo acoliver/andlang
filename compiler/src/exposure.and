@@ -171,7 +171,7 @@ impl Globals {
             return
         }
         const msg = "{describe(declared)} type `{path[0].name}` is part of the {describe(vis)} {kind} `{owner.name}`"
-        self.error("E0302", f, span, msg)
+        self.error("E0302", f, span, take msg)
     }
 
     /// The visibility of the item a one-name path declares, if any.

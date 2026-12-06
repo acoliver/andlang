@@ -22,6 +22,9 @@ pub struct Options {
     pub run_args: List[String]
     /// `--lib`: build a library instead of an executable.
     pub lib: LibKind?
+    /// `check --fix`: apply the machine-applicable fixes to the user's
+    /// files.
+    pub fix: bool
 }
 
 /// What `--lib` builds: an archive for the linker (`--lib` or
@@ -32,7 +35,7 @@ const COMMANDS: [str; 11] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None }
+    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -58,6 +61,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.lib = Some(LibKind.Static)
         } else if a == "--lib=shared" {
             o.lib = Some(LibKind.Shared)
+        } else if a == "--fix" {
+            o.fix = true
         } else if a == "--error-format=short" {
             o.short = true
         } else if a == "--error-format=human" {
@@ -99,6 +104,9 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.lib is Some(_) && c != "build" && c != "check" && c != "emit-c" {
         return Some("`--lib` applies to build, check and emit-c, not `{c}`")
     }
+    if o.fix && c != "check" {
+        return Some("`--fix` applies to check, not `{c}`")
+    }
     None
 }
 
@@ -118,7 +126,7 @@ fn cc_command() -> List[String] {
             }
         }
         if !word.is_empty() {
-            cc.push(word)
+            cc.push(take word)
         }
     }
     if cc.is_empty() {
@@ -312,7 +320,7 @@ pub fn build_units(source: str, common: str, units: [String], libraries: [String
         const define = if k == 0 { "" } else { "#define AND_SECONDARY_UNIT\n" }
         const t = "{define}#include \"common-{common_key:016x}.h\"\n{units[k]}"
         fnv_part(mut key, t.as_str())
-        texts.push(t)
+        texts.push(take t)
     }
     const link_line = links.join(sp)
     for part in [common, cc_line.as_str(), flag_line.as_str(), link_line.as_str()] {
@@ -344,7 +352,7 @@ pub fn build_units(source: str, common: str, units: [String], libraries: [String
             write_once(c.as_str(), t.as_str())?
             jobs.push(Job { c, obj: obj.clone() })
         }
-        objects.push(obj)
+        objects.push(take obj)
     }
     compile_jobs(cc[..], flags[..], jobs[..])?
     var cmd = cc_cmd(cc[..])

@@ -178,7 +178,7 @@ impl Globals {
         if !consume && ty != Ty.Never && !marked && self.needs_drop(ty) {
             var inner = ExprKind.Unit
             self.swap_kind(e, mut inner)
-            const x = self.add_expr(inner, ty, span)
+            const x = self.add_expr(take inner, ty, span)
             self.body.exprs.get_mut(e).kind = ExprKind.Temp(x)
         }
     }
@@ -229,7 +229,7 @@ impl Globals {
                     }
                 }
                 const saved = std.mem.replace(mut self.flow.defers, List.new())
-                self.flow.captured.push(ids)
+                self.flow.captured.push(take ids)
                 self.flow_expr(src, body, mut bs, true)
                 const _ = self.flow.captured.pop()
                 self.flow.defers = saved
@@ -263,7 +263,10 @@ impl Globals {
         for a in args {
             match a {
                 .Borrow(v) => self.flow_expr(src, v, mut s, false),
-                .Take(v) => self.flow_expr(src, v, mut s, true),
+                .Take(v) => {
+                    self.flow_expr(src, v, mut s, true)
+                    self.require_take_marker(src, v)
+                },
                 .Mut(place, span) => {
                     self.flow_indices(src, place, mut s)
                     const _ = self.flow_use(src, place, span, false, false, mut s)
@@ -271,6 +274,40 @@ impl Globals {
                 .MutView(view, _, _) => self.flow_expr(src, view, mut s, false),
             }
         }
+    }
+
+    /// E0507 if argument `v` moved a named place into a `take` parameter
+    /// and was written without the `take` marker (D027), with the fix
+    /// that writes it. A temporary or a copy is not a `Move`, so it needs
+    /// no marker. Reported once, when not walking a loop to its fixpoint.
+    fn require_take_marker(mut self, src: Sources, v: Id[Expr]) {
+        if self.flow.quiet > 0 {
+            return
+        }
+        var moved: Place? = None
+        ref x = self.body.exprs.get(v)
+        if x.kind is .Move(p) {
+            moved = Some(copy_place(p))
+        }
+        const place = match take moved {
+            Some(p) => p,
+            None => return,
+        }
+        var at: usize? = None
+        for k in 0..self.body.unmarked_takes.len() {
+            if at is None && self.body.unmarked_takes[k].0.index() == v.index() {
+                at = Some(k)
+            }
+        }
+        const k = match at {
+            Some(k) => k,
+            None => return,
+        }
+        const span = self.body.unmarked_takes.swap_remove(k).1
+        const shown = self.show_place(src, place)
+        const msg = "`{shown}` is moved into a `take` parameter: write `take {shown}`"
+        const insert = Span { start: span.start, end: span.start }
+        self.error_with_fix("E0507", self.body.file, span, take msg, insert, "take ".to_string())
     }
 
     /// Aggregates and operators: their operands are evaluated in order.

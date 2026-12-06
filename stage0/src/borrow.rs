@@ -692,7 +692,7 @@ impl Analyzer<'_> {
         // Move checking has already rewritten consumed non-Copy locals.
         let (view, reborrow) = match &value.kind {
             ExprKind::Local(view) => (*view, false),
-            ExprKind::Move(p) if p.path.is_empty() => match p.root {
+            ExprKind::Move(p) | ExprKind::Take(p) if p.path.is_empty() => match p.root {
                 Root::Local(view) => (view, false),
                 Root::Static(_) => return None,
             },

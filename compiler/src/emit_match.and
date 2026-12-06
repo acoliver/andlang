@@ -82,7 +82,7 @@ impl Globals {
             for p in b {
                 paths.push(p.1.clone())
             }
-            arms.push(paths)
+            arms.push(take paths)
         }
         self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Dynamic(x.clone(), arms) })
         x

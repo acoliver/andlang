@@ -167,7 +167,7 @@ fn phase_dump(phase: str, text: str) -> (String, bool) {
         const out = if phase == "lex" { dump(tokens[..], diags[..]) } else { lex_errors(diags[..]) }
         return (out, !diags.is_empty())
     }
-    const (ast, pdiags) = parse(tokens)
+    const (ast, pdiags) = parse(take tokens)
     var errors = false
     for d in pdiags {
         if d.code.as_str().starts_with("E") {

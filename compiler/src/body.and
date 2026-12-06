@@ -93,6 +93,10 @@ pub struct Body {
     /// Integer literals of magnitude 2^64: their value is held as
     /// 2^64 - 1, and the final check reports them (none fits a type).
     pub huge_literals: List[Id[Expr]]
+    /// Written arguments for `take` parameters without the `take` marker,
+    /// with the span of each argument as written: move checking requires
+    /// the marker on those that move a named place (D027, E0507).
+    pub unmarked_takes: List[(Id[Expr], Span)]
 }
 
 pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
@@ -124,6 +128,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         purity: None,
         uninferred: List.new(),
         huge_literals: List.new(),
+        unmarked_takes: List.new(),
     }
 }
 
@@ -159,7 +164,7 @@ impl Globals {
         self.body.exprs.add(Expr { kind, ty, span })
     }
 
-    pub fn add_block(mut self, take b: Block) -> Id[Block] { self.body.blocks.add(b) }
+    pub fn add_block(mut self, take b: Block) -> Id[Block] { self.body.blocks.add(take b) }
 
     pub fn error_expr(mut self, span: Span) -> Id[Expr] { self.add_expr(ExprKind.Unit, Ty.Error, span) }
 
@@ -427,6 +432,6 @@ impl Globals {
             Some(exit) => ExprKind.Break(exit, value),
             None => ExprKind.Return(value),
         }
-        self.add_expr(kind, Ty.Never, span)
+        self.add_expr(take kind, Ty.Never, span)
     }
 }

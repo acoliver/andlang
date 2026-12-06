@@ -87,7 +87,7 @@ impl Globals {
                     continue
                 }
                 const msg = "the associated type `{an}` is `{self.ty_name(src, t)}`, which does not implement `{self.trait_name(src, want)}`"
-                self.error("E0703", self.impls[i].file, self.impls[i].assoc_spans[k], msg)
+                self.error("E0703", self.impls[i].file, self.impls[i].assoc_spans[k], take msg)
             }
         }
     }
@@ -150,7 +150,7 @@ impl Globals {
         }
         if t is .Enum(e) && role == "default" && self.enums[e as usize].variants.len() > 0 && !self.enums[e as usize].variants[0].fields.is_empty() {
             const msg = "cannot derive `Default` for `{tname}`: its first variant `{self.enums[e as usize].variants[0].name}` has a payload"
-            self.error("E0715", file, d.span, msg)
+            self.error("E0715", file, d.span, take msg)
             return
         }
         for f in self.derive_fields(t) {
@@ -161,7 +161,7 @@ impl Globals {
             }
             if !self.implements(src, ft, Bound { trait_id: tid, args: List.new() }) {
                 const msg = "cannot derive `{d.name}` for `{tname}`: {what} has type `{self.ty_name(src, ft)}`, which does not implement `{d.name}`"
-                self.error("E0715", file, d.span, msg)
+                self.error("E0715", file, d.span, take msg)
                 return
             }
         }

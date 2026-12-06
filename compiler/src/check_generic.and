@@ -106,10 +106,10 @@ impl Globals {
             fin.push(self.final_ty(src, a))
         }
         match c {
-            .Unit => self.instance(src, Generic.Option, fin),
-            .Never => self.instance(src, Generic.Result, fin),
-            .Struct(s) => self.struct_instance(src, s, fin),
-            .Enum(e) => self.enum_instance(src, e, fin),
+            .Unit => self.instance(src, Generic.Option, take fin),
+            .Never => self.instance(src, Generic.Result, take fin),
+            .Struct(s) => self.struct_instance(src, s, take fin),
+            .Enum(e) => self.enum_instance(src, e, take fin),
             _ => t,
         }
     }
@@ -128,7 +128,7 @@ impl Globals {
         for _ in 0..n {
             args.push(self.fresh(Class.Any))
         }
-        match self.instance(src, g, args) {
+        match self.instance(src, g, take args) {
             .Enum(e) => e,
             _ => 0,
         }

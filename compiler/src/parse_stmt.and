@@ -29,7 +29,7 @@ impl Parser {
             const start = self.pos
             self.start_mark()
             match self.statement() {
-                Some(s) => stmts.push(s),
+                Some(s) => stmts.push(take s),
                 None => {
                     // Skip to the next statement, always making progress.
                     if self.pos == start && !self.at_punct("}}") {

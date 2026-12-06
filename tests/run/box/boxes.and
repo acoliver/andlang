@@ -23,7 +23,7 @@ enum List {
 }
 
 fn push_front(take l: List, v: i32) -> List {
-    List.Cons(v, Box.new(l))
+    List.Cons(v, Box.new(take l))
 }
 
 fn sum(l: List) -> i32 {
@@ -71,11 +71,11 @@ fn main() {
     b.shift(1)
     println("after {b.get().x} {b.y}")
     b.get_mut().y = 0
-    const p = Box.into_inner(b)
+    const p = Box.into_inner(take b)
     println("unboxed {p.x} {p.y}")
     var l = List.Nil
     for i in 1..=4 {
-        l = push_front(l, i)
+        l = push_front(take l, i)
     }
     show(l)
     println("sum {sum(l)}")
