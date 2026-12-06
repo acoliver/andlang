@@ -78,9 +78,12 @@ def chat(profile, messages, max_tokens, effort, timeout=1800):
             time.sleep(10 * (attempt + 1))
 
 
-def system_message(lang):
+REFERENCE = ROOT / "docs/spec/core/language.md"
+
+
+def system_message(lang, reference=None):
     if lang == "and":
-        spec = (ROOT / "docs/spec/core/language.md").read_text()
+        spec = (reference or REFERENCE).read_text()
         return ("Andlang is a new programming language. This is its reference:\n\n" + spec)
     return None
 
@@ -185,7 +188,7 @@ def sample(args, profile, tools, problem, k):
     lang = problem["language"]
     work = pathlib.Path(tempfile.mkdtemp(prefix="llm-eval-"))
     messages = []
-    sm = system_message(lang)
+    sm = system_message(lang, args.reference)
     if sm:
         messages.append({"role": "system", "content": sm})
     messages.append({"role": "user", "content": task_message(lang, problem["prompt"])})
@@ -237,6 +240,8 @@ def main():
     ap.add_argument("--andlang-check", default=str(ROOT / "target/release/andlang"),
                     help="stage0: JSON feedback, and builds the self-hosted compiler has not ported")
     ap.add_argument("--only", nargs="*", help="problem names (default: all)")
+    ap.add_argument("--reference", type=pathlib.Path, default=REFERENCE,
+                    help="the Andlang reference sent as the system message (default: the core reference)")
     args = ap.parse_args()
     profile = load_profile(args.profile)
     problems = [json.loads(l) for l in open(args.prompts / f"humaneval-{args.lang}.jsonl")]
@@ -252,7 +257,8 @@ def main():
     todo = [(p, k) for p in problems for k in range(args.samples) if (p["name"], k) not in done]
     meta = {"profile_model": profile["model"], "params": profile["params"], "effort": args.effort,
             "max_tokens": args.max_tokens, "rounds": args.rounds, "lang": args.lang,
-            "condition": args.condition, "samples": args.samples, "problems": len(problems)}
+            "condition": args.condition, "samples": args.samples, "problems": len(problems),
+            "reference": str(args.reference)}
     (args.out / "config.json").write_text(json.dumps(meta, indent=1) + "\n")
     tools = Toolchain(args)
     lock = threading.Lock()
