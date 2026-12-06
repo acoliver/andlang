@@ -58,17 +58,17 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
             }
             define(at, v, mut defined, mut problems)
         },
-        .Load(v, s) => {
+        .Load(v, s) | .Move(v, s) => {
             slot(f, at, s, mut problems)
             define(at, v, mut defined, mut problems)
         },
         .Store(s, input) => {
             slot(f, at, s, mut problems)
-            use_input(at, input, defined[..], mut problems)
+            use_input(f, at, input, defined[..], mut problems)
         },
         .Compute(out, _, inputs) => {
             for input in inputs {
-                use_input(at, input, defined[..], mut problems)
+                use_input(f, at, input, defined[..], mut problems)
             }
             if out is Some(v) {
                 define(at, v, mut defined, mut problems)
@@ -81,7 +81,7 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
                 problems.push("{at}: {inputs.len()} arguments for the {p.fns[callee as usize].params} parameters of function {callee}")
             }
             for input in inputs {
-                use_input(at, input, defined[..], mut problems)
+                use_input(f, at, input, defined[..], mut problems)
             }
             if out is Some(v) {
                 define(at, v, mut defined, mut problems)
@@ -105,7 +105,7 @@ fn validate_term(f: CoreFn, at: str, blk: CoreBlock, defined: [bool], mut proble
         },
         .Abort(inputs) => {
             for input in inputs {
-                use_input(at, input, defined, mut problems)
+                use_input(f, at, input, defined, mut problems)
             }
         },
         .Exit(v) => use_value(at, v, defined, mut problems),
@@ -135,9 +135,10 @@ fn define(at: str, v: u32, mut defined: List[bool], mut problems: List[String]) 
     }
 }
 
-fn use_input(at: str, input: Input, defined: [bool], mut problems: List[String]) {
+fn use_input(f: CoreFn, at: str, input: Input, defined: [bool], mut problems: List[String]) {
     match input {
         .Copy(v) => use_value(at, v, defined, mut problems),
+        .Loan(s) => slot(f, at, s, mut problems),
     }
 }
 

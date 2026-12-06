@@ -122,7 +122,7 @@ scrutinee (`match take msg { ... }`) or a `for` iterable
 |---|---|---|---|---|
 | Borrow (default) | `x: T` | a shared borrow for the call | read `x` | `f(x)` |
 | Exclusive borrow | `mut x: T` | exclusive access for the call | read and modify `x` in place | `f(mut x)` |
-| Ownership | `take x: T` | the value itself (moved, or copied if copy) | anything, including destroy or store it | `f(x)` |
+| Ownership | `take x: T` | the value itself (moved, or copied if copy) | anything, including destroy or store it | `f(take x)` for a named place of a non-copy type ([own.move.explicit]), else `f(x)` |
 
 - For copy types, borrow and take are observably the same; the compiler may
   pass copy values by value regardless of mode.

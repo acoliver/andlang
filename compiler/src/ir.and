@@ -195,7 +195,7 @@ pub enum ExprKind {
     /// `Body.call_tys[k]`.
     GenericCall(u32, u32, List[CallArg]),
     Print(Builtin, List[FmtPart]),
-    /// `len`, `is_empty` or `byte_at` of a `str` (stage0's `StrFn`, by name).
+    /// `Len`, `IsEmpty` or `ByteAt` of a `str` (stage0's `StrFn`, by name).
     StrCall(ref(static) str, List[Id[Expr]]),
     /// A built-in float method (`sqrt`, `min`, ...): the receiver, then
     /// the arguments.

@@ -1,0 +1,33 @@
+// spec: types.string, expr.interp, own.move, stmt.defer
+// since: v0.2
+// stdout: n=3 [n=3] 5 false\nab|ab true\n0 true\nxy\nkept 3\n
+// An owned `String` built, measured, cloned, cleared, moved into a
+// function and returned, through the operations the reference
+// interpreter runs ([sem.interp]).
+fn shout(take s: String) -> String {
+    var out = s
+    out.push_str("!")
+    out
+}
+
+fn main() {
+    const n = 3
+    const label = "n={n}"
+    const framed = "[{label}]"
+    println("{label} {framed} {framed.len()} {framed.is_empty()}")
+    var a = String.with_capacity(8)
+    a.push_str("a")
+    a.push_str("b")
+    const b = a.clone()
+    println("{a}|{b.as_str()} {a == b}")
+    a.clear()
+    println("{a.len()} {a.is_empty()}")
+    var c = String.new()
+    {
+        defer { c.push_str("y") }
+        c.push_str("x")
+    }
+    println("{c}")
+    const kept = shout(take c)
+    println("kept {kept.len()}")
+}

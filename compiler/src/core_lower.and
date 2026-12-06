@@ -31,13 +31,15 @@ pub struct Unsupported {
 /// continuation at all (it never completes).
 copy enum Out { Value(u32), Unit, Never }
 
-/// Where a `break` or `continue` of loop `id` goes, and the slot a
-/// `break` with a value writes (`sem.desugar.jump`).
+/// Where a `break` or `continue` of loop `id` goes, the slot a `break`
+/// with a value writes, and how many deferred blocks were registered
+/// outside the loop (`sem.desugar.jump`).
 copy struct LoopTarget {
     id: u32
     brk: u32
     cont: u32
     result: u32?
+    defers: usize
 }
 
 /// The program as it is lowered.
@@ -53,12 +55,14 @@ struct Lower {
     fb: FnBuilder
     /// The loops around the expression being lowered, innermost last.
     loops: List[LoopTarget]
+    /// The deferred blocks registered and not yet left, in order.
+    defers: List[Id[Block]]
 }
 
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Result[CoreProgram, Unsupported] {
-    var cx = Lower { pending: List.new(), lits: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new() }
+    var cx = Lower { pending: List.new(), lits: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), defers: List.new() }
     cx.pending.push(main as usize)
     var fns = List[CoreFn].new()
     var k: usize = 0
@@ -102,9 +106,22 @@ fn stmt_name(s: Stmt) -> str {
     }
 }
 
-/// A type whose values the core holds so far: copied freely, never
-/// dropped.
-fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Bool || t is .Str }
+/// A type whose values the core holds so far. All but `String` are
+/// copied freely. A `String` is moved, and changed in place through a
+/// `Loan`; it is not dropped, because nothing the core runs can observe
+/// that: a debug build reports memory still allocated at exit, but only a
+/// program that leaks (`forget`, a `Box`, raw memory) can have any, and
+/// none of those is lowered yet.
+fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Bool || t is .Str || t is .String }
+
+/// The text built-ins the interpreter runs (`interp.and` `text_op`).
+fn text_builtin(n: str) -> bool {
+    match n {
+        "StringNew" | "StringWithCapacity" | "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => true,
+        "StringPushStr" | "StringClear" | "StringTruncate" | "Len" | "IsEmpty" | "ByteAt" => true,
+        _ => false,
+    }
+}
 
 impl Lower {
     fn refuse(self, span: Span, what: str) -> Unsupported {
@@ -165,7 +182,7 @@ impl Lower {
             return Err(self.refuse(none, "a foreign or generic function"))
         }
         if g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:") {
-            return Err(self.refuse(none, "a call into the standard library"))
+            return Err(self.refuse(none, "a call of `{g.fn_ir_name(src, i)}` in the standard library".as_str()))
         }
         if g.has_preconditions(src, i) {
             return Err(self.refuse(none, "a function with preconditions"))
@@ -191,6 +208,7 @@ impl Lower {
         }
         const file = self.file(src, b.file)
         self.fb = new_builder(file)
+        self.defers.clear()
         self.fb.slots = b.locals.len() as! u32
         const end = Span { start: 0, end: 0 }
         if b.root is Some(root) {
@@ -209,7 +227,22 @@ impl Lower {
 
     /// A block: its statements, then its value (`sem.desugar.block`).
     /// What follows a statement that never completes is not lowered.
+    /// A block that completes runs the blocks it deferred, last first,
+    /// after its value (`sem.desugar.defer`).
     fn block(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
+        const mark = self.defers.len()
+        const out = self.block_body(g, src, b, id)
+        if out is Ok(.Value(_)) || out is Ok(.Unit) {
+            if !self.run_defers(g, src, b, mark)? {
+                self.defers.truncate(mark)
+                return Ok(Out.Never)
+            }
+        }
+        self.defers.truncate(mark)
+        out
+    }
+
+    fn block_body(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
         ref blk = b.blocks.get(id)
         for s in blk.stmts {
             if self.stmt(g, src, b, s)? is .Never {
@@ -220,6 +253,25 @@ impl Lower {
             Some(e) => self.expr(g, src, b, e),
             None => Ok(Out.Unit),
         }
+    }
+
+    /// The deferred blocks registered since `mark`, last first, each
+    /// lowered as if those after it were not registered; the
+    /// registrations stay for other exits. False if one never completes
+    /// (it panics or exits).
+    fn run_defers(mut self, g: Globals, src: Sources, b: Body, mark: usize) -> Result[bool, Unsupported] {
+        const saved = self.defers.clone()
+        var k = saved.len()
+        while k > mark {
+            k -= 1
+            self.defers.truncate(k)
+            const out = self.block(g, src, b, saved[k])
+            self.defers = saved.clone()
+            if out? is .Never {
+                return Ok(false)
+            }
+        }
+        Ok(true)
     }
 
     fn stmt(mut self, g: Globals, src: Sources, b: Body, s: Stmt) -> Result[Out, Unsupported] {
@@ -250,6 +302,10 @@ impl Lower {
                 Ok(Out.Unit)
             },
             .CompoundAssign(p, op, e, span) => self.compound(g, src, b, p, op, e, span),
+            .Defer(body) => {
+                self.defers.push(body)
+                Ok(Out.Unit)
+            },
             k => Err(self.refuse(Span { start: 0, end: 0 }, "the statement `{stmt_name(k)}`".as_str())),
         }
     }
@@ -338,18 +394,30 @@ impl Lower {
             .Binary(op, l, r) => self.binary(g, src, b, span, op, l, r),
             .Unary(op, x) => self.unary(g, src, b, ty, span, op, x),
             .Convert(wrapping, x) => self.convert(g, src, b, ty, span, wrapping, x),
+            .Call(f, args) => self.call(g, src, b, ty, span, f as usize, args[..]),
+            .Print(builtin, parts) => self.print(g, src, b, span, builtin, parts[..]),
+            .Loop(..) | .While(..) | .For(..) | .Break(..) | .Continue(_) | .Return(_) | .Panic(_) | .Exit(_) => self.control(g, src, b, e),
+            _ => self.value_form(g, src, b, e),
+        }
+    }
+
+    /// Loops, jumps, `panic` and `exit`.
+    fn control(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+        ref x = b.exprs.get(e)
+        const (ty, span) = (x.ty, x.span)
+        match x.kind {
             .Loop(id, body) => self.loop_expr(g, src, b, ty, span, id, body),
             .While(id, c, body) => self.while_expr(g, src, b, span, id, c, body),
             .For(id, var_, lo, hi, inclusive, body) => self.for_expr(g, src, b, span, id, var_, lo, hi, inclusive, body),
             .Break(id, v) => self.break_expr(g, src, b, span, id, v),
             .Continue(id) => {
                 const t = self.target(id, span)?
-                self.end(CoreTerm.Goto(t.cont), span, Rule.Jump)
+                if self.run_defers(g, src, b, t.defers)? {
+                    self.end(CoreTerm.Goto(t.cont), span, Rule.Jump)
+                }
                 Ok(Out.Never)
             },
             .Return(v) => self.return_expr(g, src, b, span, v),
-            .Call(f, args) => self.call(g, src, b, ty, span, f as usize, args[..]),
-            .Print(builtin, parts) => self.print(g, src, b, span, builtin, parts[..]),
             .Panic(parts) => {
                 var inputs = List[Input].new()
                 if !self.parts(g, src, b, span, parts[..], mut inputs)? {
@@ -367,6 +435,50 @@ impl Lower {
                 self.end(CoreTerm.Exit(code_here), span, Rule.Exit)
                 Ok(Out.Never)
             },
+            k => Err(self.refuse(span, "the expression `{kind_name(k)}`".as_str())),
+        }
+    }
+
+    /// Moves, temporaries, text built-ins and formatted strings.
+    fn value_form(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+        ref x = b.exprs.get(e)
+        const (ty, span) = (x.ty, x.span)
+        match x.kind {
+            .Move(p) | .Take(p) => {
+                const id = self.whole_local(p, span)?
+                if ty is .Unit {
+                    return Ok(Out.Unit)
+                }
+                // A checked `take` of a copy is a copy.
+                const v = self.fb.value()
+                if ty is .String {
+                    self.emit(CoreOp.Move(v, id), span, Rule.Move)
+                } else {
+                    self.emit(CoreOp.Load(v, id), span, Rule.Read)
+                }
+                Ok(Out.Value(v))
+            },
+            // The temporary's end is not observable for these types.
+            .Temp(inner) => self.expr(g, src, b, inner),
+            .Intrinsic(n, args) if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args[..]),
+            .StrCall(n, args) if text_builtin(n) => {
+                var call_args = List[CallArg].new()
+                for a in args {
+                    call_args.push(CallArg.Borrow(a))
+                }
+                self.text(g, src, b, ty, span, Prim.Text(n), call_args[..])
+            },
+            .Format(parts) => {
+                var inputs = List[Input].new()
+                if !self.parts(g, src, b, span, parts[..], mut inputs)? {
+                    return Ok(Out.Never)
+                }
+                const out = self.fb.value()
+                self.emit(CoreOp.Compute(Some(out), Prim.Format, take inputs), span, Rule.Format)
+                Ok(Out.Value(out))
+            },
+            .Intrinsic(n, _) => Err(self.refuse(span, "the built-in `{n}`".as_str())),
+            .StrCall(n, _) => Err(self.refuse(span, "the `str` method `{n}`".as_str())),
             k => Err(self.refuse(span, "the expression `{kind_name(k)}`".as_str())),
         }
     }
@@ -428,7 +540,7 @@ impl Lower {
         const lt = b.exprs.get(l).ty
         const compare = op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge
         const prim = match lt {
-            .Int(_) | .Bool | .Str if compare => Prim.Compare(op),
+            .Int(_) | .Bool | .Str | .String if compare => Prim.Compare(op),
             .Int(t) => self.arith(op, t, span)?,
             _ => return Err(self.refuse(span, "this operator on this type")),
         }
@@ -537,7 +649,7 @@ impl Lower {
         const result = if scalar(ty) { Some(self.fb.slot()) } else { None }
         self.end(CoreTerm.Goto(head), span, Rule.Loop)
         self.fb.start(head)
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result }, body, head, Rule.Loop)?
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result, defers: self.defers.len() }, body, head, Rule.Loop)?
         if ty is .Never {
             return Ok(Out.Never)
         }
@@ -564,7 +676,7 @@ impl Lower {
         }
         self.end(CoreTerm.Branch(cond, trip, exit), span, Rule.While)
         self.fb.start(trip)
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result: None }, body, head, Rule.While)?
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result: None, defers: self.defers.len() }, body, head, Rule.While)?
         self.fb.start(exit)
         Ok(Out.Unit)
     }
@@ -608,7 +720,7 @@ impl Lower {
         const x = self.fb.value()
         self.emit(CoreOp.Load(x, it), span, Rule.For)
         self.emit(CoreOp.Store(var_, Input.Copy(x)), span, Rule.For)
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None }, body, step, Rule.For)?
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, defers: self.defers.len() }, body, step, Rule.For)?
         self.fb.start(step)
         if inclusive {
             const done = self.compare_slots(Prim.Compare(BinOp.Eq), it, last, span)
@@ -654,7 +766,9 @@ impl Lower {
                 .Never => return Ok(Out.Never),
             }
         }
-        self.end(CoreTerm.Goto(t.brk), span, Rule.Jump)
+        if self.run_defers(g, src, b, t.defers)? {
+            self.end(CoreTerm.Goto(t.brk), span, Rule.Jump)
+        }
         Ok(Out.Never)
     }
 
@@ -663,13 +777,51 @@ impl Lower {
         var r: u32? = None
         if v is Some(e) {
             match self.expr(g, src, b, e)? {
-                .Value(x) => { r = Some(self.fb.here(x, span)) },
+                .Value(x) => { r = Some(x) },
                 .Unit => {},
                 .Never => return Ok(Out.Never),
             }
         }
-        self.end(CoreTerm.Ret(r), span, Rule.Jump)
+        if !self.run_defers(g, src, b, 0)? {
+            return Ok(Out.Never)
+        }
+        const here = if r is Some(x) { Some(self.fb.here(x, span)) } else { None }
+        self.end(CoreTerm.Ret(here), span, Rule.Jump)
         Ok(Out.Never)
+    }
+
+    /// A text built-in: its arguments left to right, a `mut` one lent as
+    /// its slot, then the operation (`sem.desugar.intrinsic`).
+    fn text(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, prim: Prim, args: [CallArg]) -> Result[Out, Unsupported] {
+        var vals = List[u32?].new()
+        var loans = List[u32].new()
+        for a in args {
+            match a {
+                .Borrow(e) | .Take(e) => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(Some(v)),
+                    None => return Ok(Out.Never),
+                },
+                .Mut(p, _) => {
+                    loans.push(self.whole_local(p, span)?)
+                    vals.push(None)
+                },
+                _ => return Err(self.refuse(span, "a borrowed view argument")),
+            }
+        }
+        var inputs = List[Input].new()
+        var k: usize = 0
+        for v in vals {
+            match v {
+                Some(x) => inputs.push(Input.Copy(self.fb.here(x, span))),
+                None => {
+                    inputs.push(Input.Loan(loans[k]))
+                    k += 1
+                },
+            }
+        }
+        const out = if ty is .Unit { None } else { Some(self.fb.value()) }
+        self.emit(CoreOp.Compute(out, prim, take inputs), span, Rule.Intrinsic)
+        Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
     }
 
     /// A call of a function of the program: the arguments left to right,
@@ -683,7 +835,7 @@ impl Lower {
                 _ => return Err(self.refuse(span, "a `mut` argument")),
             }
             if !scalar(g.sigs[f].params[k].ty) {
-                return Err(self.refuse(span, "a parameter of this type"))
+                return Err(self.refuse(span, "a parameter of type `{g.ty_name(src, g.sigs[f].params[k].ty)}`".as_str()))
             }
             match self.operand(g, src, b, e)? {
                 Some(v) => vals.push(v),

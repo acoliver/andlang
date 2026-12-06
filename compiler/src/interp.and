@@ -33,11 +33,16 @@ fn call(p: CoreProgram, i: usize, take args: List[Value]) -> Value {
     for _ in 0..f.values {
         vals.push(Value.Unit)
     }
+    // A slot moved out of; reading it before a store is a lowering bug.
+    var moved = List[bool].with_capacity(slots.len())
+    for _ in 0..slots.len() {
+        moved.push(false)
+    }
     var b = f.entry as usize
     loop {
         ref blk = f.blocks[b]
         for (k, op) in blk.ops.enumerate() {
-            step(p, op, blk.sites[k], mut vals, mut slots)
+            step(p, op, blk.sites[k], mut vals, mut slots, mut moved)
         }
         ref site = blk.sites[blk.ops.len()]
         match blk.term {
@@ -54,7 +59,7 @@ fn call(p: CoreProgram, i: usize, take args: List[Value]) -> Value {
     }
 }
 
-fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots: List[Value]) {
+fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots: List[Value], mut moved: List[bool]) {
     match op {
         .Const(v, l) => {
             vals[v as usize] = match p.lits[l as usize] {
@@ -63,10 +68,26 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
                 .Bool(x) => Value.Bool(x),
             }
         },
-        .Load(v, s) => { vals[v as usize] = slots[s as usize].clone() },
-        .Store(s, input) => { slots[s as usize] = get(input, vals[..]) },
+        .Load(v, s) => {
+            live(moved[..], s)
+            vals[v as usize] = slots[s as usize].clone()
+        },
+        .Move(v, s) => {
+            live(moved[..], s)
+            vals[v as usize] = std.mem.replace(mut slots[s as usize], Value.Unit)
+            moved[s as usize] = true
+        },
+        .Store(s, input) => {
+            slots[s as usize] = get(input, vals[..])
+            moved[s as usize] = false
+        },
         .Compute(out, prim, inputs) => {
-            const r = compute(p, prim, inputs[..], vals[..], site)
+            for input in inputs {
+                if input is .Loan(s) {
+                    live(moved[..], s)
+                }
+            }
+            const r = compute(p, prim, inputs[..], vals[..], mut slots, site)
             if out is Some(v) {
                 vals[v as usize] = r
             }
@@ -84,13 +105,28 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
     }
 }
 
-fn get(input: Input, vals: [Value]) -> Value {
-    match input {
-        .Copy(v) => vals[v as usize].clone(),
+fn live(moved: [bool], s: u32) {
+    if moved[s as usize] {
+        panic("the interpreter read slot s{s} after it was moved")
     }
 }
 
-fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: Site) -> Value {
+fn get(input: Input, vals: [Value]) -> Value {
+    match input {
+        .Copy(v) => vals[v as usize].clone(),
+        .Loan(s) => panic("the interpreter read the lent slot s{s} as a value"),
+    }
+}
+
+/// The slot an operation changes in place.
+fn lent(input: Input) -> usize {
+    match input {
+        .Loan(s) => s as usize,
+        .Copy(v) => panic("the interpreter changed v{v}, which is not a slot"),
+    }
+}
+
+fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots: List[Value], site: Site) -> Value {
     match prim {
         .Print => print(text(inputs, vals).as_str()),
         .Println => println(text(inputs, vals).as_str()),
@@ -103,6 +139,8 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: Sit
         },
         .Unary(op, t) => return checked(p, site, int_unary(op, int(get(inputs[0], vals)), t, site.span)),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
+        .Format => return Value.Str(text(inputs, vals)),
+        .Text(name) => return text_op(p, name, inputs, vals, mut slots, site),
         .Convert(wrapping, t) => {
             const w = match get(inputs[0], vals) {
                 .Bool(x) => wide(false, if x { 1 } else { 0 }),
@@ -116,6 +154,60 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: Sit
         },
     }
     Value.Unit
+}
+
+/// A text built-in (`Prim.Text`), as the C runtime's `and_string_*` and
+/// `and_str_*` functions behave; capacity is not observable.
+fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], mut slots: List[Value], site: Site) -> Value {
+    match name {
+        "StringNew" | "StringWithCapacity" => Value.Str(String.new()),
+        "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => Value.Str(string(get(inputs[0], vals))),
+        "Len" => Value.Int(wide(false, string(get(inputs[0], vals)).len() as u64)),
+        "IsEmpty" => Value.Bool(string(get(inputs[0], vals)).is_empty()),
+        "ByteAt" => {
+            const s = string(get(inputs[0], vals))
+            const i = int(get(inputs[1], vals))
+            if i.neg || i.mag >= s.len() as u64 {
+                abort(p, site, "index out of bounds: the len is {s.len()} but the index is {i.to_string()}")
+            }
+            Value.Int(wide(false, s.as_str().byte_at(i.mag as! usize) as u64))
+        },
+        "StringPushStr" => {
+            const tail = string(get(inputs[1], vals))
+            const k = lent(inputs[0])
+            var s = string(std.mem.replace(mut slots[k], Value.Unit))
+            s.push_str(tail.as_str())
+            slots[k] = Value.Str(take s)
+            Value.Unit
+        },
+        "StringClear" => {
+            slots[lent(inputs[0])] = Value.Str(String.new())
+            Value.Unit
+        },
+        "StringTruncate" => {
+            const n = int(get(inputs[1], vals)).mag as! usize
+            const k = lent(inputs[0])
+            var s = string(std.mem.replace(mut slots[k], Value.Unit))
+            if n < s.len() {
+                // A byte that continues a UTF-8 sequence is not a boundary.
+                if (s.as_str().byte_at(n) & 0xC0) == 0x80 {
+                    abort(p, site, "byte index {n} is not a char boundary")
+                }
+                s.truncate(n)
+            }
+            slots[k] = Value.Str(take s)
+            Value.Unit
+        },
+        _ => panic("the interpreter has no text built-in `{name}`"),
+    }
+}
+
+fn string(take v: Value) -> String {
+    var x = v
+    match take x {
+        .Str(s) => s,
+        _ => panic("the interpreter read a value that is not text"),
+    }
 }
 
 /// The result of an integer operation, or the panic it raised at `site`.
@@ -136,6 +228,7 @@ fn text(inputs: [Input], vals: [Value]) -> String {
     for input in inputs {
         const v = match input {
             .Copy(v) => v,
+            .Loan(s) => panic("the interpreter formatted the lent slot s{s}"),
         }
         match vals[v as usize] {
             .Str(s) => out.push_str(s.as_str()),

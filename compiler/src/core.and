@@ -31,6 +31,13 @@ pub copy enum Prim {
     /// `-` (checked), the wrapping `-` of `@unchecked` code, or `~`, of
     /// an integer of the type.
     Unary(UnOp, IntTy),
+    /// The text built-ins of `String` and `str`, by their checked names
+    /// (`StringFrom`, `StringPushStr`, `Len`, ...); a `String` changed in
+    /// place is a `Loan` input.
+    Text(ref(static) str),
+    /// The text of the inputs, as `Display` writes them, as a new `String`
+    /// (a formatted string literal).
+    Format,
     /// An integer or a boolean (0 or 1) converted to the type: by `as!`,
     /// wrapping (`true`), or by `as`, which only converts to a type
     /// holding every value.
@@ -47,6 +54,8 @@ impl Prim {
             .Arith(op, t) => "{op_name(op)}.{t.name()}",
             .Compare(op) => op_name(op).to_string(),
             .Not => "not".to_string(),
+            .Text(n) => "text.{n}",
+            .Format => "format".to_string(),
             .Unary(op, t) => "{unop_name(op)}.{t.name()}",
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
         }
@@ -80,9 +89,11 @@ pub enum Lit {
     Bool(bool),
 }
 
-/// An operand: a value read without consuming anything.
+/// An operand: a value read without consuming anything, or a slot lent
+/// for the operation to change in place (`mut`).
 pub copy enum Input {
     Copy(u32),
+    Loan(u32),
 }
 
 pub enum CoreOp {
@@ -90,6 +101,10 @@ pub enum CoreOp {
     Const(u32, u32),
     /// Defines value `.0` as a copy of slot `.1`.
     Load(u32, u32),
+    /// Defines value `.0` by moving the owned value out of slot `.1`,
+    /// which may not be read again until it is stored to
+    /// (`sem.desugar.move`).
+    Move(u32, u32),
     /// Sets slot `.0`.
     Store(u32, Input),
     /// Applies a primitive to its inputs, defining value `.0` if it has one.
@@ -114,13 +129,16 @@ pub enum CoreTerm {
 }
 
 /// The desugaring rule that produced an operation (`sem.desugar.*`).
-pub copy enum Rule { Literal, Read, Let, Assign, CompoundAssign, Ops, Logic, Convert, Temp, If, Loop, While, For, Call, Print, Panic, Exit, Jump }
+pub copy enum Rule { Literal, Read, Move, Let, Assign, CompoundAssign, Ops, Logic, Convert, Intrinsic, Format, Temp, If, Loop, While, For, Call, Print, Panic, Exit, Jump }
 
 impl Rule {
     pub fn label(self) -> str {
         match self {
             .Literal => "sem.desugar.literal",
             .Read => "sem.desugar.read",
+            .Move => "sem.desugar.move",
+            .Intrinsic => "sem.desugar.intrinsic",
+            .Format => "sem.desugar.format",
             .Let => "sem.desugar.let",
             .Assign => "sem.desugar.assign",
             .CompoundAssign => "sem.desugar.compound-assign",
@@ -215,6 +233,7 @@ fn dump_inputs(inputs: [Input]) -> String {
     for i in inputs {
         match i {
             .Copy(v) => args.push("v{v}"),
+            .Loan(s) => args.push("mut s{s}"),
         }
     }
     const sep = ", "
@@ -225,8 +244,10 @@ fn dump_op(op: CoreOp) -> String {
     match op {
         .Const(v, l) => "v{v} = const {l}",
         .Load(v, s) => "v{v} = load s{s}",
+        .Move(v, s) => "v{v} = move s{s}",
         .Store(s, input) => match input {
             .Copy(v) => "store s{s}, v{v}",
+            .Loan(x) => "store s{s}, mut s{x}",
         },
         .Compute(out, prim, inputs) => {
             const head = if out is Some(v) { "v{v} = " } else { "".to_string() }
