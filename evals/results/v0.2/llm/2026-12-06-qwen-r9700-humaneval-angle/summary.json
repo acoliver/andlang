@@ -1,0 +1,52 @@
+{
+ "problems": 154,
+ "samples_per_problem": 3,
+ "answers_per_arm": 462,
+ "compiled": {
+  "brackets": 400,
+  "angles": 400
+ },
+ "passed": {
+  "brackets": 375,
+  "angles": 362
+ },
+ "pass_rate": {
+  "brackets": 0.8117,
+  "angles": 0.7835
+ },
+ "compile_rate": {
+  "brackets": 0.8658,
+  "angles": 0.8658
+ },
+ "pass_difference_points_angles_minus_brackets": -2.81,
+ "bootstrap_95_ci_points_over_problems": [
+  -7.36,
+  1.52
+ ],
+ "problems_better_with_angles": 25,
+ "problems_worse_with_angles": 37,
+ "answer_slots": {
+  "both_pass": 317,
+  "brackets_only": 58,
+  "angles_only": 45,
+  "neither": 42
+ },
+ "sign_test_two_sided_p": 0.237,
+ "cross_check": {
+  "angles_answers_rewritten_to_brackets_same_result": 462,
+  "brackets_answers_rewritten_to_angles_same_result": 462,
+  "of": 462
+ },
+ "diagnostics_at_a_generic_bracket": {
+  "brackets": 0,
+  "angles": 0
+ },
+ "E0204": {
+  "brackets": 0,
+  "angles": 0
+ },
+ "answers_built_by_stage0_after_a_not_yet_ported_path": {
+  "brackets": 6,
+  "angles": 7
+ }
+}

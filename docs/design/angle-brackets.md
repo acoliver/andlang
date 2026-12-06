@@ -1,12 +1,12 @@
 # `<>` for generics: prototype result (#6)
 
-Status: **prototype done; no language change yet.** Andrew agreed on
+Status: **prototype and LLM A/B done; no language change yet.** Andrew agreed on
 [#6](https://github.com/acoliver/andlang/issues/6) to move generic
 arguments from `[]` (D005) to `<>`, without a turbofish and without
 type-dependent ambiguity, provided a parser prototype, a corpus run and an
 evaluation show no material problem. This file records the prototype and
-its corpus result. The prototype is on the `proto/angle-brackets` branch
-(30b5e6ea), not on main.
+its corpus result, and then the LLM A/B. The prototype is on the
+`proto/angle-brackets` branch (30b5e6ea), not on main.
 
 ## The rule
 
@@ -87,11 +87,64 @@ error[E0204]: `<` after `a` starts generic arguments here, because `>(` follows;
 `f((a < b), (c > (d)))` and `f(a < b, c > d)` both compile as
 comparisons.
 
+## The LLM A/B
+
+Step 3 of the #6 decision process: the v0.1 eval's 154 HumanEval problems,
+zero-shot, three samples each, in two arms that differ only in notation.
+The **brackets** arm has the core reference and the problems as they are;
+the **angles** arm has both with generic brackets rewritten to `<>`. The
+model and settings are those of the v0.1 eval, and one compiler, the
+prototype, built and ran both arms. Data:
+[`evals/results/v0.2/llm/2026-12-06-qwen-r9700-humaneval-angle`](../../evals/results/v0.2/llm/2026-12-06-qwen-r9700-humaneval-angle/README.md).
+
+| First answer, of 462 | `[]` | `<>` |
+|---|---|---|
+| Compiles | 400 (86.6%) | 400 (86.6%) |
+| Passes the tests | 375 (81.2%) | 362 (78.4%) |
+
+The pass rates differ by 2.8 points in favour of `[]`, with a 95% interval
+of −7.4 to +1.5 points (bootstrap over problems). Taking the answers in
+pairs, 58 passed only with `[]` and 45 only with `<>` (sign test,
+p = 0.24). The answers are independent samples at temperature 1.0, so the
+arms differ by sampling as well as by notation, and this run cannot tell a
+small effect in either direction from none. For scale, two runs of the
+unchanged bracket notation on other days gave 82.5% and 80.7%.
+
+What the run does show:
+
+- **The model writes whichever notation the reference shows.** Every answer
+  that wrote a generic type used its own arm's brackets (288 and 291
+  answers); none mixed them, and none fell back to Rust spellings such as
+  `Vec<` or `::<`.
+- **No answer failed on the notation.** No diagnostic in either arm is at a
+  generic bracket, and E0204, the hint for `f(a < b, c > (d))`, never fired.
+  About 205 answers in each arm apply a generic type in an expression
+  (`List<i64>.new()`), where the disambiguation rule does its work, and
+  about 27 nest one generic type in another.
+- **The compiler treats the two notations alike.** Every answer was also
+  rewritten into the other notation and run again; all 924 gave the same
+  result.
+- **The failures are the same kinds in both arms**: type mismatches (E0401),
+  missing methods (E0403) and lossy conversions (E0420). Syntax errors were
+  rarer with `<>` (5 first errors against 11), none of them about generics.
+
+One limit of the setup: an answer that reaches a diagnostic the self-hosted
+compiler has not ported is rebuilt by stage0, which cannot read `<>`. That
+happened to 6 answers with `[]` and 7 with `<>`. None compiled in either
+arm, and the 7 still fail when rewritten to brackets, so it does not move
+the counts.
+
+So the A/B finds no material problem with `<>` and no measurable benefit
+from it either. The recommendation on #6 argued that the LLM target
+favours `<>`; this eval does not support that. What remains of the case
+is familiarity to people coming from Rust, Java and C#, easier porting,
+and a parse that never depends on name resolution. The limits of the
+evidence: one model, zero-shot only (the agent loop was not run), and a
+reference that shows the notation in use, so it says nothing about a
+writer with no reference to hand.
+
 ## Not done yet
 
-- **The LLM A/B** (step 3 of the #6 decision process): the same eval with
-  the core reference and prompts in each notation. This needs the core
-  reference and the HumanEval prompts converted too.
 - **The specification text:** [gram.ambiguity] and every example.
 - **Moving main:** stage0 keeps `[]`. The switch can only happen once the
   self-hosted compiler no longer has to be built by stage0, with `fmt`
