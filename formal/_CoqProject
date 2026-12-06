@@ -6,3 +6,8 @@ theories/Typing.v
 theories/Soundness.v
 theories/Examples.v
 theories/Assumptions.v
+theories/Core1.v
+theories/Core1Typing.v
+theories/Core1Soundness.v
+theories/Core1Examples.v
+theories/Core1Assumptions.v

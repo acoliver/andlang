@@ -1,22 +1,25 @@
 ROCQ ?= rocq
 LOADPATH := -Q theories Core0
 SOURCES := $(shell grep -E '^theories/[^[:space:]]+\.v$$' _CoqProject)
-AUDIT := theories/Assumptions.v
+MODULES := $(patsubst theories/%.v,Core0.%,$(SOURCES))
+AUDITS := theories/Assumptions.v theories/Core1Assumptions.v
 
 .PHONY: all check source-audit
 
 # Replay all project sources, even if compiled artifacts already exist.
 all: source-audit
-	@set -e; for source in $(filter-out $(AUDIT),$(SOURCES)); do \
+	@set -e; for source in $(SOURCES); do \
 		printf 'ROCQ %s\n' "$$source"; \
-		$(ROCQ) compile -q $(LOADPATH) "$$source"; \
+		case ' $(AUDITS) ' in \
+			*" $$source "*) \
+				output=$$($(ROCQ) compile -q $(LOADPATH) "$$source"); \
+				printf '%s\n' "$$output"; \
+				if [ "$$output" != 'Closed under the global context' ]; then \
+					printf '%s failed the assumptions audit\n' "$$source" >&2; exit 1; \
+				fi ;; \
+			*) $(ROCQ) compile -q $(LOADPATH) "$$source" ;; \
+		esac; \
 	done
-	@printf 'ROCQ %s\n' '$(AUDIT)'
-	@output=$$($(ROCQ) compile -q $(LOADPATH) $(AUDIT)) || exit $$?; \
-	printf '%s\n' "$$output"; \
-	if [ "$$output" != 'Closed under the global context' ]; then \
-		printf '%s\n' 'core0_safety failed the assumptions audit' >&2; exit 1; \
-	fi
 
 source-audit:
 	@status=0; LC_ALL=C grep -REn --include='*.v' \
@@ -29,6 +32,6 @@ source-audit:
 	esac
 
 check: all
-	@printf '%s\n' 'ROCQ CHECK Core0.Examples Core0.Assumptions'
-	@$(ROCQ) check -silent $(LOADPATH) Core0.Examples Core0.Assumptions
+	@printf '%s\n' 'ROCQ CHECK $(MODULES)'
+	@$(ROCQ) check -silent $(LOADPATH) $(MODULES)
 	@printf '%s\n' 'Independent kernel replay passed'
