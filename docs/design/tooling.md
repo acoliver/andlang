@@ -17,7 +17,7 @@ they are designed as carefully as the language.
 | `andlang ir FILE` | Print the typed IR the checker produces, before ownership analysis (for comparing checkers) | v0.1 |
 | `andlang types FILE` | Print the struct and enum tables as the checker resolves them, before impls and signatures (the first slice of the checker comparison) | v0.1 |
 | `andlang decls FILE` | Print the IR of the declarations only: type tables and function signatures, without bodies (the second slice of the checker comparison) | v0.1 |
-| `andlang fmt` | Canonical formatter, no options | after v0.1 |
+| `andlang fmt [--check] FILE...` | Canonical formatter, no options; `--check` lists the files that would change (status 1). In the self-hosted compiler only | v0.2 |
 | `andlang doc` | Generate docs from `///` comments | after v0.1 |
 | `andlang explain E0412` | Long-form explanation of an error code | v0.09 |
 | `andlang explain --costs FILE` | Show allocations, refcount operations, copies and dynamic dispatch per function | after v0.1 |
@@ -249,7 +249,13 @@ formatter indents the result.
   - A line that continues a statement is one level deeper than the
     statement's first line. Such a line starts with a continuation token
     ([lex.semi]) or follows a line that ends in a binary operator. The same
-    applies to a signature's `requires`, `ensures` and `where` clauses.
+    applies to a signature's `requires`, `ensures` and `where` clauses. A
+    line that starts an item, statement or match arm never continues one,
+    even if it starts with `.` (`.Num(n)` after a `while` loop).
+  - A block opened at the end of a condition continued by an operator is
+    indented from the statement, so its body lines up with the `if`.
+  - A comment on its own line is indented like the code that follows it,
+    or like the lines inside a bracket when a closing bracket follows.
 - **Spacing within a line:**
   - one space around binary operators, `=`, `->`, `=>`, `as`, `is` and
     `in`;
@@ -262,39 +268,47 @@ formatter indents the result.
   - braces have one space inside (`{ x }`, `Point { x: 1 }`, `{}` when
     empty), except an import group (`import a.{B, C}`).
 - **Blank lines:** at most one in a row. None at the start or end of a
-  file, which ends in one line break.
+  file (which ends in one line break), just inside an opening bracket, or
+  just before a closing one.
 - **Comments** keep their text and position: on their own line (indented
   like the code that follows), or after code on the same line, separated by
   one space. Trailing comments are not aligned into columns, so an edit to
   one line never rewrites its neighbours.
 - **Semicolons:** the canonical form has none where a line break already
-  ends the statement. A `;` at the end of a line is removed when the next
-  line does not start with a continuation token and is not the end of the
-  block. A tail `;` that makes a block `()` stays (#5). `a; b` on one line
-  stays.
+  ends the statement. In braces, a `;` is removed when another `;` follows,
+  or when the next token is on a new line, is not a continuation token and
+  does not close the block. A tail `;` that makes a block `()` stays (#5);
+  so does `a; b` on one line. A byte order mark is kept.
 - **Literals** are kept exactly, including the inside of strings and their
   interpolations, and multiline strings.
 
 **Safety.** The formatter only formats files that lex and parse without
 errors. Before writing, it parses its own output and compares the syntax
-tree, without source positions, to the original's; if they differ, it
-writes nothing and reports an internal error. `andlang fmt --check` exits
-1 if any file would change, for CI.
+tree to the original's, ignoring source positions and the `;` of
+statements that are not last in their block (only the last takes its
+meaning from it, [stmt.expr]), and compares the comments. If they differ
+it writes nothing and reports an internal error. `andlang fmt --check`
+exits 1 if any file would change, for CI.
 
-**Implementation.** The formatter prints the token stream, with the
-comments between tokens, and takes from the parser what tokens alone do not
-say: whether a `-`, `*` or `(` is prefix, binary or a call; a loop label
-before a value (`break outer (x, y)`); a block followed by an array
-(`while c {} [1, 2]`); and contract clauses. It is part of the self-hosted
-compiler; stage0 has no formatter.
+**Implementation** (`compiler/src/fmt*.and`). The formatter prints the
+token stream with the comments between tokens, and takes from the parser
+what tokens alone do not say: whether a `(` or `[` belongs to what precedes
+it (a call, index, generic arguments or parameters, or a loop label's
+value: `break outer (x, y)`), whether an operator is a prefix (including
+the `*` of a pointer type), and where items, statements and match arms
+start. It is part of the self-hosted compiler; stage0 has no formatter.
+`tests/fmt/NAME.in.and` formats to `NAME.out.and`, and the compiler's own
+source must be formatted (both are checked in `stage0/tests/self_host.rs`).
 
-**Measured on the corpus** with a prototype of these rules: of the
-self-hosted compiler's 131 files and `std`'s 13, 5 change: four by a
-leading or doubled blank line, one by `impl[T] [T]` (an impl for slices),
-which tokens alone misread and the parser does not. Of the 1,468
-test files, 76 change: mostly compile-fail fixtures with deliberately odd
-layout or lexical errors (which the formatter refuses), and aligned
-trailing comments.
+**Measured on the corpus** (1,615 files: the tests, the compiler and
+`std`). 31 are refused, all compile-fail fixtures with deliberate lexical
+or syntax errors. 544 change: 947 lines lose a redundant `;` and 172 lose
+the column alignment of a trailing comment; the compiler changes by one
+blank line and three `std` files by a leading one. Formatting twice gives
+the same text, and the 534 changed programs that are not packages compile
+and run with the same results (output and exit status, or diagnostic
+codes) as before. The test corpus is not reformatted: compile-fail
+fixtures name the lines of their errors.
 
 ## LLM onboarding
 
