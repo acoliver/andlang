@@ -46,7 +46,7 @@ New decisions are appended. Superseded decisions are marked, not deleted.
   prior use is an obscure binary texture container used by some Gameloft
   mobile games. No collision with any programming language.
 
-## D005. Generics use square brackets
+## D005. Generics use square brackets (superseded by D026)
 
 - **Decision:** `List[T]`, `fn max[T: Ord](a: T, b: T) -> T`.
 - **Why:** removes the `<`/less-than ambiguity and the need for a turbofish.
@@ -253,7 +253,7 @@ compiler are correct.
 - **Revisit if:** the native backend's measured dev build speed is not
   clearly better than C output compiled by the system C compiler at `-O0`.
 
-## D019. A verified compiler path by 0.9
+## D019. A verified compiler path by 0.9 (certified CompCert mode replaced by D023)
 
 - **Decision:** 0.9 ships a **certified build mode**,
   `andlang build --certified`, with a machine-checked proof that the
@@ -384,38 +384,44 @@ compiler are correct.
   matched prototype of an existing backend closes the gap. Only then is a
   replacement of the measured bottleneck considered.
 
-## D023. Formal verification: one semantics for programs and the compiler (proposed)
+## D023. Formal verification: one semantics for programs and the compiler
 
-- **Status:** proposed, awaiting Andrew's approval in #11. Until then
-  D017 and D019 stand as written. Details, the theorem ledger, the
-  evaluation of external tools and their licenses, and the milestone gates
-  are in [`formal-verification.md`](formal-verification.md).
-- **Proposal:**
+- **Status:** approved by Andrew on 2026-12-06
+  ([#17](https://github.com/acoliver/andlang/issues/17#issuecomment-7453910050), #11), with the initial assurance profile below. It
+  replaces D019's certified CompCert mode and D017's choice of prover.
+  Details, the theorem ledger, the evaluation of external tools and their
+  licenses, and the milestone gates are in
+  [`formal-verification.md`](formal-verification.md).
+- **Decision:**
   - One formal semantics, in Rocq, is used both to verify user programs
     and to verify the self-hosted compiler, its verifier and selected
     `std` components. Search (the compiler, SMT solvers) is untrusted;
     acceptance is replay of evidence against independently checked rules.
-  - The ownership core is proved in Rocq before v0.2 enforces
-    exclusivity; the executable core interpreter stays as the oracle.
+  - The ownership core is proved in Rocq, and the proof independently
+    replayed, before the v0.2 checker is implemented; the executable core
+    interpreter stays as the oracle. #15 and #16 are mandatory
+    rejections.
   - `andlang verify` ships before 0.9: modular absence of run-time errors
     first, then functional contracts. Search, replay and certification are
     separate, bounded, incremental actions; unknown, assumed and tested
     never count as proved. Ordinary builds run no solver and no replay.
-  - For 1.0, a published assurance profile composes source elaboration,
-    ownership soundness, verified contracts and a proved lowering to the
-    exact pre-optimization LLVM IR module handed to a pinned LLVM. LLVM,
-    the linker and loader, and named runtime and platform assumptions are
-    an explicit trusted continuation. Alive2 and ARM-TV validate selected
-    LLVM steps as additional evidence.
-  - CompCert is not required (replacing D019's certified mode). A narrow
-    independently verified native path (Pancake first) is prototyped, not
-    depended on.
-- **Needs Andrew's decision:** the 1.0 boundary (a theorem over the LLVM IR
-  module with LLVM trusted, or one over machine code, which would mean a
-  smaller native profile or holding 1.0); replacing D019's 0.9
-  commitment; which features the 1.0 profile covers (unsafe code, FFI,
-  threads and unwinding are excluded from the initial claim); and the
-  proof policy (exact replay, no unreviewed dependencies).
+  - The 1.0 proof boundary is the exact pre-optimization LLVM IR module
+    handed to a pinned LLVM: a published assurance profile composes source
+    elaboration, ownership soundness, verified contracts and a proved
+    lowering to it. LLVM, the linker and loader, and named runtime and
+    platform assumptions are an explicit trusted continuation. Alive2 and
+    ARM-TV validate selected LLVM steps as additional evidence.
+  - CompCert is not required. A narrow independently verified native path
+    (Pancake first) is prototyped, not depended on.
+  - A proof is accepted only by independent replay.
+- **Initial assurance profile:** safe, sequential, abort-only code on
+  Linux x86-64, Linux AArch64 and macOS arm64, each subject to the same
+  target evidence. Every shipped feature is formally defined. A coverage
+  manifest and expansion plan are published and reviewed at stages,
+  distinguishing what is proved, assumed, tested and open; the profile is
+  never narrowed silently, and the final 1.0 matrix is settled at those
+  reviews. Abort-only here does not remove #10's requirement for
+  recoverable containment in a host.
 - **Why:** checking that the self-hosted compiler reproduces stage0, or
   running our verifier on its own source, are useful oracles but not
   proofs. Proving the lowering to LLVM IR keeps D022's single backend for
@@ -449,9 +455,9 @@ compiler are correct.
   already dropped its value first). Stage0 keeps the v0.09 rule;
   `tests/compile_fail/loop/body_not_unit.and` is marked `until: v0.1`.
 
-## D025. Rust interop: selectable providers and API-driven generation (proposed, #17)
+## D025. Rust interop: selectable providers and API-driven generation (#17)
 
-- **Decision (proposed):** an implementation can be selected per
+- **Decision:** an implementation can be selected per
   declaration, module or package, and an existing foreign API is an input
   to code generation. Andlang code imports Rust dependencies through
   ordinary imports (`provider = "cargo"`) and exports an ordinary Cargo
@@ -503,8 +509,83 @@ compiler are correct.
   containing only GPUI's `pub use http_client;` built 393 MiB, against a
   170 MiB budget for 10% of a standalone GPUI build: that target is at
   risk whatever implements the engine.
-- **Status:** proposed. The first experiment is the `Sink` / `memchr`
-  example with two independent Rust clients, a third unknown error type
-  and a private edit; GPUI, psmux and real-disunity are fixtures of the
-  mechanism, not a port sequence. Design and Andrew's decisions:
-  [`rust-interop.md`](rust-interop.md) section 10.
+- **Status:** the direction is approved by Andrew ([#17](https://github.com/acoliver/andlang/issues/17#issuecomment-7453910050),
+  2026-12-06); nothing of the generator is built. Both experiments of
+  `rust-interop.md` section 9 run alongside the v0.2 core work, outside
+  its gates; the interface records are reserved before v0.3 freezes,
+  containment (#10) is settled before the v0.4 ABI, and the full
+  integration stays staged toward v0.8. GPUI, psmux and real-disunity
+  are fixtures of the mechanism, not a port sequence, and no application
+  port is a release gate.
+- **How a GPUI replacement is judged** (Andrew, same comment): three
+  configurations are measured separately against the matched original.
+  Native GPUI used from Andlang gets the full Andlang build economics,
+  and the Rust option adds no Cargo build, adapter generation, duplicate
+  engine compilation or Rust dependency to a native graph. The same GPUI
+  exposed to Rust may cost somewhat more, but including that cost it
+  must build faster than the original Rust GPUI, or it fails. Unchanged
+  consumers (personal-agent, Zed) must show a real net improvement in
+  compile time, reported for the whole application and as GPUI's
+  marginal contribution; one Andlang module among Rust ones may gain
+  less. The project targets (at least 3x cold, 5x private edit, at most
+  10% of the intermediate bytes, 2x CI, at most 5% frame cost) are kept,
+  and misses are reported.
+- **Sibling crates:** a focused split, feature change or patch at the
+  owner of an immediately relevant dependency (`http_client`) is allowed
+  when it preserves the promised interface, behaviour and Rust type
+  identity, leaves application and test sources alone, and is disclosed
+  so that results with and without it can be compared. It is not licence
+  to port a dependency stack or narrow the API; if success comes to
+  depend on a chain of unrelated ports, the scope goes back to Andrew.
+- **Backend independence:** the C path is used to test these interfaces
+  now, without C-only tuning; the comparisons are repeated with direct
+  LLVM objects in v0.4.
+
+## D026. Generics use angle brackets (supersedes D005, #6)
+
+- **Decision:** `List<T>`, `fn max<T: Ord>(a: T, b: T) -> T`,
+  `List<i64>.new()`, with no turbofish. In a type or a declaration `<`
+  always opens generic arguments. In an expression, `<` after a path is
+  tried as generic arguments and accepted only if the arguments have the
+  shape of types, the list closes with `>` (a closing `>>`, `>=` or `>>=`
+  is split), and the next token cannot continue a comparison: one of
+  `( ) ] } , . ? ; == != && || : =>`, a line end, or another closing `>`.
+  Otherwise it is a comparison. The rule uses tokens only, never types
+  or name resolution, and `xs[i]` is always indexing.
+- **Why:** familiarity and ease of porting for people coming from Rust,
+  Java, C# and C++, and a parse that no longer waits for name resolution
+  (D005's `f[T](x)` against `xs[i](x)`). The prototype read the whole
+  converted corpus identically (1,452 programs, 3,463 bracket pairs).
+  The LLM A/B found no problem and no benefit, so no gain in LLM
+  performance is claimed.
+- **Known trap:** `f(a < b, c > (d))` reads as the generic call
+  `a<b, c>(d)`, as in C#. It is reported with E0204, which says to
+  parenthesize a comparison.
+- **Order:** the specification text and the ambiguity rule first; the
+  corpus is rewritten mechanically by `andlang fmt` once stage0 no longer
+  has to parse the self-hosted compiler (v0.2 gate 7).
+  [`angle-brackets.md`](angle-brackets.md) has the prototype, the corpus
+  run and the A/B.
+
+## D027. A move into a parameter is written `take` (#7)
+
+- **Decision:** from v0.2, passing a named place of a non-copy type to a
+  `take` parameter is written `f(take x)`. A temporary, a literal, a call
+  result and a value of a copy type need no marker. `take` moves out of
+  any binding that owns its value: `var`, `const` and an incoming `take`
+  parameter. Assigning to a binding again still needs `var`. A consuming
+  method receiver (`x.into_bytes()`) is not marked; when a later use
+  fails, the diagnostic names the method that consumed the value and
+  where.
+- **Why:** a call that ends the life of its argument reads the same as
+  one that borrows it, and the use-after-move error then appears far
+  from the cause. Measured on the compiler: 16,900 calls, 503 of which
+  move a named place into an argument, so the marker is rare where
+  nothing moves and present where something does. 402 of those move a
+  `const`, which is why `take` cannot stay limited to `var`. Marking
+  receivers would touch 27 calls and make method chains noisier for
+  little gain.
+- **Compatibility:** stage0 first accepts `take` on `const` and `take`
+  bindings (it reported E0503), so that code with the marker builds with
+  both compilers. The self-hosted compiler then requires the marker,
+  with a machine-applicable fix, and the corpus is rewritten with it.

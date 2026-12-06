@@ -29,7 +29,7 @@ release gate changes: ship a smaller native profile only with a composed theorem
 govern this design; it does not delay the v0.1 bootstrap. Milestones, profiles and acceptance gates
 below are proposals, not results.
 
-## Decision (proposed D023)
+## Decision (D023, approved 2026-12-06)
 
 - Prove the ownership core in Rocq before enforcing v0.2 exclusivity; keep the executable core
   interpreter. Use the same semantics for verified VCG, self-verification and compilation
@@ -37,8 +37,7 @@ below are proposals, not results.
 - Ship `andlang verify` before 0.9: modular AoRTE first, then useful functional contracts.
   Proof search, replay and certification are separate, bounded, incremental actions. Unknown,
   assumed and tested are never synonyms for proved.
-- Replace D019's mandatory certification route and proposed 0.9 claim, subject to Andrew's
-  approval. By 1.0 require source-bound, proof-backed compilation through a pinned LLVM IR
+- Replace D019's mandatory certification route and proposed 0.9 claim (approved). By 1.0 require source-bound, proof-backed compilation through a pinned LLVM IR
   boundary for a published profile; document every downstream trust assumption. CompCert is
   not a supported prerequisite.
 - Keep D022's direct LLVM path for ordinary dev/release. No solver or proof replay in normal

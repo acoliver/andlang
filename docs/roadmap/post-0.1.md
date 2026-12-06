@@ -7,7 +7,7 @@ gets a detailed plan when it starts.
 ## v0.2: safety complete and tooling basics
 
 The detailed plan, with acceptance evidence and the decisions that come
-first, is [`v0.2-plan.md`](v0.2-plan.md) (proposed).
+first, is [`v0.2-plan.md`](v0.2-plan.md) (approved 2026-12-06).
 
 - Law of exclusivity checker ([own.excl]); fix violations in the compiler
   and std.
@@ -111,10 +111,11 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 
 - Register domains (`andlang.dev`), the GitHub org (`andlang-lang`) and
   package names shortly before release.
-- **Certified build mode** `--certified` (D019; the proposed D023 in
-  [`../design/formal-verification.md`](../design/formal-verification.md)
-  would replace it with a proved lowering to LLVM IR, pending Andrew's
-  decision in #11): end-to-end theorem proved,
+- **Certified build mode** `--certified` as D019 described it is replaced
+  by D023 ([`../design/formal-verification.md`](../design/formal-verification.md)):
+  checked verification before 0.9 and, for 1.0, a proved lowering to the
+  LLVM IR handed to a pinned LLVM. What follows is D019's list, to be
+  rewritten against D023's milestones: end-to-end theorem proved,
   `andlang-certify` released, the compiler's own test suite and maturity
   programs pass in certified mode on x86_64 and aarch64.
 - Formal status published: the Rocq model covers every ownership rule in

@@ -1,6 +1,7 @@
 # `<>` for generics: prototype result (#6)
 
-Status: **prototype and LLM A/B done; no language change yet.** Andrew agreed on
+Status: **approved as D026** on 2026-12-06; the language on main has not
+changed yet (spec text first, the corpus rewrite after v0.2 gate 7). Andrew agreed on
 [#6](https://github.com/acoliver/andlang/issues/6) to move generic
 arguments from `[]` (D005) to `<>`, without a turbofish and without
 type-dependent ambiguity, provided a parser prototype, a corpus run and an

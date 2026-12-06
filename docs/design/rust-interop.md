@@ -1,8 +1,10 @@
 # Bidirectional interoperability and source-compatible Rust library replacement
 
-Status: **[proposed D025][decisions]**, for [#17][issue]. This is a replacement for the
-[2f67a222 draft][committed], not an accepted decision, a port plan, or an
-implementation report. Command names, file formats and snippets are proposed.
+Status: **direction approved** by Andrew as [D025][decisions] on
+[2026-12-06][approval], with the clarifications in §8 and §10. It is a
+design, not a port plan or an implementation report: nothing of the
+generator is built, and command names, file formats and snippets are
+proposed. It replaced the [2f67a222 draft][committed].
 Amended after [Codex's build measurements][codex-measure]: the retained-dependency
 ledger (§2.2), the precise private-edit condition (§6), the first measurements
 and added controls (§8), one more step in §9.1 and an at-risk target (§10).
@@ -35,7 +37,7 @@ features, tests, native platforms and runtime performance; materially improve
 GPUI's own source builds, edits, CI and physical artifact use. Retaining most
 of GPUI in Rust behind a facade fails. No app port is a language release gate.
 
-## Decision (D025, proposed)
+## Decision (D025)
 
 1. **Select implementations per declaration/module/package.** Capture an
    existing API or derive a new export; preserve nominal identities and
@@ -1131,7 +1133,21 @@ setup, turns off a used feature or compares prebuilt to cold Rust.
   hit/focus/a11y traces, cancellation and platform behavior. Set numerical and
   image tolerances with upstream test evidence, before reading results.
 
-**Proposed GPUI project targets, not measured:** ≥3× cold source build,
+**How a GPUI replacement is judged** ([Andrew][approval]). Measure three
+configurations separately, each against the matched original; the
+objective is build time and footprint, with run-time and behavioural
+parity as independent requirements.
+
+| Configuration | Success |
+| --- | --- |
+| Native GPUI, used from Andlang | The full Andlang build economics. The Rust option adds no Cargo build, adapter generation, second engine compilation or Rust dependency to a native graph; real remaining dependencies are counted. |
+| The same GPUI exposed to Rust | As close to native as practical. Some cost for the Rust API is acceptable, but **including it the replacement must build faster than the original Rust GPUI**; slower fails. |
+| Unchanged Rust consumers (personal-agent, Zed) | A real net compile-time improvement over each consumer's own Rust arrangement under matched settings, reported for the whole application and as GPUI's marginal contribution. One Andlang module among Rust ones may gain less. Caller-only edits that already reuse GPUI are controls; regressions are reported. |
+
+A favourable private-edit microbenchmark does not establish any of these.
+No allowance for adapter overhead was given as a number.
+
+**GPUI project targets, kept and not yet measured:** ≥3× cold source build,
 ≥5× corresponding private-edit incremental, ≤10% intermediate physical
 bytes, ≥2× GPUI CI and ≤5% frame-cost regression (matched workload,
 including tails), with unchanged applicable upstream and consumer tests.
@@ -1361,16 +1377,27 @@ none is a prerequisite to trying the first mechanism test or a port gate.
    personal-agent the controlled real consumer and Zed still required.
    Preserve actual native features/tests. Publish failed targets and the
    retained-work floor; don't change the denominator to count a win.
-   **At risk, and needing a decision:** ≤10% intermediate bytes, judged on a
-   standalone GPUI development build, is about 170 MiB, and the Rust that
-   GPUI's public API alone keeps reachable is measured at or above that
-   (§8). Keep the target as stated and report it standalone and per
-   consumer, with the retained-dependency ledger naming each miss; the
-   alternative, changing what the target is measured over, is Andrew's to
-   choose, not this document's. Separately decide whether slimming a
-   reexported sibling crate at its owner (splitting `http_client` in the Zed
-   repository, or patching it for a pinned consumer) is within "dependency
-   and package configuration" or counts as a source change.
+   **Decided:** the targets stay, and each of the three configurations in
+   §8 is reported against the matched original, with the standalone
+   Rust-facing cost kept visible beside the native and per-consumer
+   figures and every miss named by the retained-dependency ledger.
+   ≤10% intermediate bytes remains at risk for the standalone Rust-facing
+   build: about 170 MiB, against Rust that GPUI's public API alone keeps
+   reachable.
+   **Sibling crates, decided:** a focused split, feature change, patch or
+   replacement at the owner of an immediately relevant dependency is
+   allowed if it preserves the promised interface, behaviour and Rust
+   type identity and leaves application and test sources alone. Disclose
+   it and report results with and without it. For `http_client`, Codex
+   measured 11.71 s and 389 MiB for the reexport as it is and 4.78 s and
+   151 MiB without `github_download` and its six dependencies (single
+   runs), but that module is public: `gpui::http_client::github_download`
+   compiles today and Zed's language crate imports it. So the split must
+   keep the path (a feature that Zed enables and personal-agent does not,
+   or the module moved to a crate reexported in place), and an opt-in
+   smaller set is reported separately. This is not licence to port a
+   dependency stack: if success depends on a chain of unrelated ports,
+   the scope goes back to Andrew.
 5. **Approve source crate first, prebuilt separately.** Registry publication
    is conditional on package validation. A Rust consumer with no Rust is
    infeasible, as are portable transparent Rust ABI replacement and runtime
@@ -1387,6 +1414,7 @@ none is a prerequisite to trying the first mechanism test or a port gate.
 [summary]: https://github.com/acoliver/andlang/issues/17#issuecomment-7451198955
 [correction]: https://github.com/acoliver/andlang/issues/17#issuecomment-7451622265
 [codex-measure]: https://github.com/acoliver/andlang/issues/17#issuecomment-7452385905
+[approval]: https://github.com/acoliver/andlang/issues/17#issuecomment-7453910050
 [build]: build-architecture.md
 [i6]: https://github.com/acoliver/andlang/issues/6
 [memchr]: https://docs.rs/memchr/latest/memchr/fn.memchr.html

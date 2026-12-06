@@ -27,7 +27,7 @@ v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async
 | [`v0.01-hello-world.md`](v0.01-hello-world.md) | Stage0 design and the plan to hello world |
 | [`ladder.md`](ladder.md) | v0.02 to v0.09: scope, exit criteria and test programs per milestone |
 | [`v0.1-mvp.md`](v0.1-mvp.md) | The self-hosting milestone and its acceptance criteria |
-| [`v0.2-plan.md`](v0.2-plan.md) | The v0.2 plan (proposed): decisions before the ownership checker, release gates, order |
+| [`v0.2-plan.md`](v0.2-plan.md) | The v0.2 plan (approved): decisions before the ownership checker, release gates, order |
 | [`post-0.1.md`](post-0.1.md) | Milestones to the first public release (0.9) and 1.0: performance parity, shared libraries, SIMD, GPU, interop |
 
 ## Rules for every milestone
