@@ -1261,6 +1261,54 @@ What these establish, and what they do not:
   typed function per view type today. Generated per-type glue should be
   that function, or replace it, never a second layer beside it.
 
+### One crate with `build --lib` (macOS, 2026-12-06)
+
+Codex's real-disunity case, run again with the library built by `andlang
+build --lib` instead of hand-edited C, on the reference Mac, with a Rust
+provider behind the same ABI as the control. The kit is
+[`tools/one_crate`](../../tools/one_crate/README.md); the raw steps, the
+load during each and the method are in
+[`evals/results/v0.2/one-crate`](../../evals/results/v0.2/one-crate/README.md).
+Every step passed the crate's refresh tests and a probe test that sees the
+edit. The machine was loaded (one-minute load average 5.6 to 23.6), so the
+edits were interleaved across arms; cold builds are single runs.
+
+| Median seconds per edit, through the tests | Provider edit | Caller edit |
+| --- | --- | --- |
+| Rust, the workspace's settings (two runs) | 11.06, 12.38 | 8.58, 9.90 |
+| Andlang shared library | **0.94, 0.96** | 8.62, 9.96 |
+| Rust `cdylib` behind the same ABI | 0.83, 0.82 | 8.58, 10.04 |
+| Andlang static, through a Cargo build script | 10.98, 12.59 | 8.68, 9.86 |
+| Rust, incremental compilation on | 3.69 | 2.99 |
+| Andlang shared, incremental on | **0.88** | 3.13 |
+
+- **One crate is enough to see the benefit, and it is the boundary's.** A
+  private edit behind a replaceable library cost 12× to 13× less with the
+  workspace's settings and 4× less with incremental compilation on; the
+  Rust control gained as much or a little more. Building the provider
+  took 0.21 to 0.25 s through Andlang and about 0.15 s through rustc. The
+  rest of the 0.9 s is Cargo's freshness checks and running the tests,
+  which load the new library; on macOS the first launch of a new image is
+  part of that (see above).
+- **Linking statically through a build script gains nothing**, here as on
+  Linux: Cargo rebuilds the crate and everything downstream of it. Mode A
+  is for building with plain Cargo, not for the edit loop.
+- **Caller edits, cold builds and `target` sizes did not change** within
+  noise; the code moved is about 60 lines.
+- **A static build needs the library's identity in the Rust crate.** In
+  one run with incremental compilation on, a build-script crate that only
+  linked the archive let `cargo test` run binaries linked with the
+  previous library in three of six steps, while `cargo build` had rebuilt.
+  That run's raw output was lost in a power failure and the cause was not
+  isolated. The kit's build script now writes a hash of the archive into a
+  constant the crate includes, and every step since has observed its edit.
+  A generated adapter (section 6, mode A) should do the same.
+- **What this does not show.** The Rust side, written by hand here, is
+  what the generator would emit; nothing here measures the generator, a
+  checked plan, call cost across the boundary, release builds or CI. The
+  ratios are this workspace's: they depend on how much Rust sits
+  downstream of the edit, as Codex's small-consumer case showed.
+
 ### GPUI dependency attribution
 
 Start with pinned manifests/locks ([old GPUI][old-manifest],

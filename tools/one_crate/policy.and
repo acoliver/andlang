@@ -1,0 +1,43 @@
+// The cascade refresh policy of real-disunity's render-shadow crate
+// (crates/render-shadow/src/refresh.rs at 57e96002), as an Andlang library
+// with a C ABI. After OpenAI Codex's `policy.and` in the #17 measurement kit.
+extern "C" {
+    fn cosf(x: f32) -> f32
+}
+
+fn overlaps(a: u16, b: u16, x: u16, y: u16) -> bool {
+    var p = a
+    var q = b
+    while q != 0 {
+        const rem = p % q
+        p = q
+        q = rem
+    }
+    x % p == y % p
+}
+
+@export("av_valid")
+pub extern "C" fn valid(a: u16, b: u16, c: u16, d: u16, e: u16, f: u16, g: u16, h: u16, m: u8, l: f32) -> u8 {
+    if m < 1 || m > 3 || !(l >= 0.0 && l <= 3.14159274) { return 0 }
+    if e >= a || f >= b || g >= c || h >= d { return 0 }
+    const x = overlaps(b, c, f, g)
+    const y = overlaps(b, d, f, h)
+    const z = overlaps(c, d, g, h)
+    if m == 1 && (x || y || z) { return 0 }
+    if m == 2 && (x && y && z) { return 0 }
+    1
+}
+
+@export("av_reason")
+pub extern "C" fn reason(capture: u8, invalid: u8, ready: u8, generation: u8, resolution: u8, light: u8, dot: f32, threshold: f32, depth: u8, frame: u64, interval: u16, phase: u16) -> u8 {
+    if capture != 0 && frame == 987654321 { return 1 }
+    if capture != 0 { return 1 }
+    if invalid != 0 { return 2 }
+    if ready == 0 { return 3 }
+    if generation != 0 { return 4 }
+    if resolution != 0 { return 5 }
+    if light != 0 && (threshold <= 0.0 || dot < unsafe { cosf(threshold) }) { return 6 }
+    if depth != 0 { return 7 }
+    if frame % (interval as u64) == (phase as u64) { return 8 }
+    0
+}
