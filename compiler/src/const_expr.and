@@ -14,7 +14,7 @@ import self.value.{
 }
 import self.globals.{Globals, Sources, Entry}
 import self.token.{clone_opt}
-import self.const_ops.{Stop, parse_int, parse_float, compare_values, int_op, float_op}
+import self.const_ops.{Stop, parse_int, parse_float, compare_values, int_op, int_unary, float_op}
 
 impl Globals {
     /// The type `e` has without an expected type; None for a literal that
@@ -318,16 +318,10 @@ impl Globals {
         }
         const v = self.eval_at(src, file, y, want)?
         match (op, v, want) {
-            (.Neg, .Int(w), .Int(it)) => {
-                const r = w.negate()
-                if !r.fits(it) {
-                    return Err(Stop.Panic("attempt to negate with overflow", span))
-                }
-                Ok(Value.Int(r))
-            },
+            (.Neg, .Int(w), .Int(it)) => int_unary(op, w, it, span),
             (.Neg, .Float(f), _) => Ok(Value.Float(-f)),
             (.Not, .Bool(b), _) => Ok(Value.Bool(!b)),
-            (.BitNot, .Int(w), .Int(it)) => Ok(Value.Int(wrap_bits(~w.to_bits(), it))),
+            (.BitNot, .Int(w), .Int(it)) => int_unary(op, w, it, span),
             _ => Err(Stop.NotConstant(span)),
         }
     }

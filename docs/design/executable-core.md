@@ -2,13 +2,19 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 35 of the 510 applicable run fixtures** give the
+in slices. **Progress: 51 of the 512 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
-refused before running. Implemented so far: functions of the program
-over integers, booleans and `str`; locals; calls; checked arithmetic and
-comparisons; `if`; formatted output; `panic`; `exit`. The schema in the
-code (`compiler/src/core.and`) is the part of section 2 those need: a
+refused before running, and none differs. Implemented so far: functions
+of the program over integers, booleans and `str`; locals; calls; checked
+arithmetic, unary operators and comparisons; `as` and `as!` to
+integers; `&&` and `||`; `if`, `loop`, `while` and `for` over a range;
+`break` (with a value), `continue` and `return`; formatted output;
+`panic`; `exit`. Thirteen mutants of this slice's rules each changed
+the output of an interpreted fixture. A refusal names the type or the
+form it stopped at: of the 461 refused, 160 stop at a `String` local and
+91 at an array local, so owned strings and arrays come next. The schema
+in the code (`compiler/src/core.and`) is the part of section 2 those need: a
 call is still an operation, since nothing unwinds.
 Repository audit: `37063e41`. The design is for the self-hosted compiler, not
 Rust stage0. It does not approve #17(a), D023, or an assurance profile. “Core”

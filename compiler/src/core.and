@@ -11,7 +11,7 @@
 // is an operation rather than a terminator for now: a panic or exit in
 // the callee ends the process (D010), so there is no second edge yet.
 
-import self.ast.{Span, BinOp}
+import self.ast.{Span, BinOp, UnOp}
 import self.types.{IntTy}
 import self.value.{Wide}
 import self.token.{quoted}
@@ -26,6 +26,15 @@ pub copy enum Prim {
     Arith(BinOp, IntTy),
     /// A comparison of two integers, booleans or strings.
     Compare(BinOp),
+    /// `!` of a boolean.
+    Not,
+    /// `-` (checked), the wrapping `-` of `@unchecked` code, or `~`, of
+    /// an integer of the type.
+    Unary(UnOp, IntTy),
+    /// An integer or a boolean (0 or 1) converted to the type: by `as!`,
+    /// wrapping (`true`), or by `as`, which only converts to a type
+    /// holding every value.
+    Convert(bool, IntTy),
 }
 
 impl Prim {
@@ -37,7 +46,20 @@ impl Prim {
             .Eprintln => "eprintln".to_string(),
             .Arith(op, t) => "{op_name(op)}.{t.name()}",
             .Compare(op) => op_name(op).to_string(),
+            .Not => "not".to_string(),
+            .Unary(op, t) => "{unop_name(op)}.{t.name()}",
+            .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
         }
+    }
+}
+
+/// The name of a unary operator in dumps.
+fn unop_name(op: UnOp) -> str {
+    match op {
+        .Neg => "neg",
+        .WrappingNeg => "wrapping_neg",
+        .BitNot => "bitnot",
+        _ => "?",
     }
 }
 
@@ -92,7 +114,7 @@ pub enum CoreTerm {
 }
 
 /// The desugaring rule that produced an operation (`sem.desugar.*`).
-pub copy enum Rule { Literal, Read, Let, Assign, CompoundAssign, Ops, Temp, If, Call, Print, Panic, Exit, Jump }
+pub copy enum Rule { Literal, Read, Let, Assign, CompoundAssign, Ops, Logic, Convert, Temp, If, Loop, While, For, Call, Print, Panic, Exit, Jump }
 
 impl Rule {
     pub fn label(self) -> str {
@@ -103,8 +125,13 @@ impl Rule {
             .Assign => "sem.desugar.assign",
             .CompoundAssign => "sem.desugar.compound-assign",
             .Ops => "sem.desugar.ops",
+            .Logic => "sem.desugar.logic",
+            .Convert => "sem.desugar.convert",
             .Temp => "sem.desugar.temp",
             .If => "sem.desugar.if",
+            .Loop => "sem.desugar.loop",
+            .While => "sem.desugar.while",
+            .For => "sem.desugar.for",
             .Call => "sem.desugar.call",
             .Print => "sem.desugar.print",
             .Panic => "sem.desugar.panic",

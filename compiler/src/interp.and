@@ -8,8 +8,8 @@
 // (const_ops.and), so a constant and a run-time value cannot disagree.
 
 import self.core.{CoreProgram, CoreOp, CoreTerm, Lit, Prim, Input, Site}
-import self.value.{Value, Wide}
-import self.const_ops.{int_op, compare_values}
+import self.value.{Value, Wide, wide, wrap}
+import self.const_ops.{int_op, int_unary, compare_values, Stop}
 import self.diag.{line_col}
 import std.process
 
@@ -99,14 +99,16 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: Sit
         .Eprintln => eprintln(text(inputs, vals).as_str()),
         .Arith(op, t) => {
             const (a, b) = (int(get(inputs[0], vals)), int(get(inputs[1], vals)))
-            var r = int_op(op, a, b, t, site.span)
-            return match take r {
-                Ok(v) => v,
-                Err(stop) => match stop {
-                    .Panic(msg, _) => abort(p, site, msg),
-                    _ => panic("the interpreter met an integer operation it cannot evaluate"),
-                },
+            return checked(p, site, int_op(op, a, b, t, site.span))
+        },
+        .Unary(op, t) => return checked(p, site, int_unary(op, int(get(inputs[0], vals)), t, site.span)),
+        .Not => return Value.Bool(!truth(get(inputs[0], vals))),
+        .Convert(wrapping, t) => {
+            const w = match get(inputs[0], vals) {
+                .Bool(x) => wide(false, if x { 1 } else { 0 }),
+                v => int(v),
             }
+            return Value.Int(if wrapping { wrap(w, t) } else { w })
         },
         .Compare(op) => return match compare_values(op, get(inputs[0], vals), get(inputs[1], vals)) {
             Some(r) => Value.Bool(r),
@@ -114,6 +116,18 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: Sit
         },
     }
     Value.Unit
+}
+
+/// The result of an integer operation, or the panic it raised at `site`.
+fn checked(p: CoreProgram, site: Site, take r: Result[Value, Stop]) -> Value {
+    var res = r
+    match take res {
+        Ok(v) => v,
+        Err(stop) => match stop {
+            .Panic(msg, _) => abort(p, site, msg),
+            _ => panic("the interpreter met an integer operation it cannot evaluate"),
+        },
+    }
 }
 
 /// The text of a message's pieces, as `Display` formats them.

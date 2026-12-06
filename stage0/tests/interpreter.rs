@@ -110,5 +110,5 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(same + pending, 512, "applicable run fixtures");
-    assert_eq!(same, 35, "run fixtures identical when interpreted");
+    assert_eq!(same, 51, "run fixtures identical when interpreted");
 }

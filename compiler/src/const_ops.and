@@ -2,9 +2,9 @@
 // computes at run time ([types.int.overflow]): stage0/src/consteval.rs
 // `binary`, `compare` and literal values.
 
-import self.ast.{BinOp, Span}
+import self.ast.{BinOp, UnOp, Span}
 import self.types.{IntTy}
-import self.value.{Value, Wide, wide, bits, signed, wrap_bits, int_min, round_f32}
+import self.value.{Value, Wide, wide, bits, signed, wrap_bits, wrap, int_min, round_f32}
 
 /// Why evaluating a constant stopped.
 pub enum Stop {
@@ -117,6 +117,23 @@ fn fit(v: Wide?, t: IntTy, msg: str, span: Span) -> Result[Value, Stop] {
     match v {
         Some(w) if w.fits(t) => Ok(Value.Int(w)),
         _ => Err(Stop.Panic(msg, span)),
+    }
+}
+
+/// A unary integer operation of type `t`: `-`, checked
+/// ([types.int.overflow]); the wrapping `-` of `@unchecked` code; `~`.
+pub fn int_unary(op: UnOp, a: Wide, t: IntTy, span: Span) -> Result[Value, Stop] {
+    match op {
+        .Neg => {
+            const r = a.negate()
+            if !r.fits(t) {
+                return Err(Stop.Panic("attempt to negate with overflow", span))
+            }
+            Ok(Value.Int(r))
+        },
+        .WrappingNeg => Ok(Value.Int(wrap(a.negate(), t))),
+        .BitNot => Ok(Value.Int(wrap_bits(~a.to_bits(), t))),
+        _ => Err(Stop.NotConstant(span)),
     }
 }
 
