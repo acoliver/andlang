@@ -12,6 +12,13 @@ use std::process::{Command, Output, Stdio};
 /// unchecked. Later milestones' fixtures are skipped.
 pub const MILESTONE: &str = "v0.09";
 
+/// The milestone the self-hosted compiler implements. Where the language
+/// changed after stage0's milestone, a fixture of the old behaviour has
+/// `// until:` and one of the new `// since:` this milestone; the
+/// self-hosting tests compare the two compilers only on fixtures that
+/// apply to both.
+pub const SELF_HOSTED: &str = "v0.2";
+
 /// The repository root.
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -40,6 +47,8 @@ pub fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 pub struct Headers {
     pub spec: Vec<String>,
     pub since: Option<String>,
+    /// The last milestone whose behaviour the fixture tests.
+    pub until: Option<String>,
     pub stdout: Option<Vec<u8>>,
     pub stderr: Option<Vec<u8>>,
     pub stderr_contains: Vec<String>,
@@ -104,6 +113,7 @@ pub fn headers(path: &Path) -> Result<Headers, String> {
         match key {
             "spec" => h.spec = value.split(',').map(|s| s.trim().to_string()).collect(),
             "since" => h.since = Some(value.trim().to_string()),
+            "until" => h.until = Some(value.trim().to_string()),
             "profile" => {}
             "stdout" => h.stdout = Some(unescape(value)),
             "stdout-file" => {
@@ -141,9 +151,83 @@ pub fn show(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
 }
 
+/// Whether the fixture tests stage0's milestone.
 pub fn applies(h: &Headers) -> bool {
-    // Milestones compare as version strings with a fixed format (v0.NN).
-    h.since.as_deref().is_none_or(|s| s <= MILESTONE)
+    applies_at(h, MILESTONE)
+}
+
+/// Whether the fixture tests milestone `m`.
+pub fn applies_at(h: &Headers, m: &str) -> bool {
+    h.since.as_deref().is_none_or(|s| version(s) <= version(m))
+        && h.until.as_deref().is_none_or(|u| version(m) <= version(u))
+}
+
+/// A milestone (`v0.09`, `v0.1`, `v0.2`) as the decimal it is named by,
+/// so that v0.09 < v0.1 < v0.2.
+fn version(m: &str) -> f64 {
+    m.strip_prefix('v').and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("bad milestone `{m}`"))
+}
+
+/// Parses `path:L:C: error[CODE]: msg` lines into `CODE at L:C`.
+pub fn diagnostics(stderr: &str) -> Vec<String> {
+    stderr
+        .lines()
+        .filter_map(|l| {
+            let (loc, rest) = l.split_once(": error[").or_else(|| l.split_once(": warning["))?;
+            // Diagnostics inside the file only (not `error[E0002]` lines).
+            if !loc.contains(".and:") {
+                return None;
+            }
+            let code = rest.split(']').next()?;
+            let mut parts = loc.rsplitn(3, ':');
+            let col = parts.next()?;
+            let line = parts.next()?;
+            Some(format!("{} at {}:{}", code, line, col))
+        })
+        .collect()
+}
+
+/// `compile_fail` tests must be rejected (exit 1); `check` tests must be
+/// accepted (exit 0). Both compare the listed diagnostics.
+pub fn check_diagnostics(
+    mut compiler: Command,
+    path: &Path,
+    h: &Headers,
+    expect_exit: i32,
+) -> Result<(), String> {
+    let command = if h.test_command { "test" } else { "check" };
+    let out =
+        compiler.args([command, "--error-format=short", &rel(path)]).output().map_err(|e| e.to_string())?;
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let got = diagnostics(&stderr);
+    let mut problems = Vec::new();
+    if out.status.code() != Some(expect_exit) {
+        problems.push(format!("compiler exit code {:?} (expected {})", out.status.code(), expect_exit));
+    }
+    for text in &h.stderr_contains {
+        if !stderr.contains(text) {
+            problems.push(format!("stderr does not contain `{}`", text));
+        }
+    }
+    let expected: Vec<&String> = h.expect_errors.iter().chain(&h.expect_warnings).collect();
+    for want in &expected {
+        if !got.contains(want) {
+            problems.push(format!("missing `{}`", want));
+        }
+    }
+    if h.no_other {
+        for g in &got {
+            if !expected.contains(&g) {
+                problems.push(format!("unexpected `{}`", g));
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        let indented: String = stderr.lines().map(|l| format!("      {l}\n")).collect();
+        Err(format!("{}\n    compiler output:\n{indented}", problems.join("; ")))
+    }
 }
 
 pub fn check_run(mut compiler: Command, path: &Path, h: &Headers) -> Result<(), String> {

@@ -167,6 +167,14 @@ fn programs() -> Vec<PathBuf> {
     for dir in ["tests/run", "tests/maturity", "tests/compile_fail"] {
         walk(&root.join(dir), &mut out);
     }
+    // Only where the language is the same for both compilers.
+    out.retain(|p| {
+        fixtures::headers(p).is_err()
+            || fixtures::headers(p).is_ok_and(|h| {
+                fixtures::applies_at(&h, fixtures::MILESTONE)
+                    && fixtures::applies_at(&h, fixtures::SELF_HOSTED)
+            })
+    });
     out
 }
 
@@ -460,7 +468,7 @@ fn compare_rejection(path: &Path, (phase, mode): (&str, stage0::driver::CompileM
 /// something not yet ported.
 #[test]
 fn diagnostics_match_stage0() {
-    rejections_match(IR, 191);
+    rejections_match(IR, 190);
 }
 
 /// The programs stage0 rejects by the end of move checking: those the
@@ -468,7 +476,7 @@ fn diagnostics_match_stage0() {
 /// moves out of borrows, statics and indexed places it then finds.
 #[test]
 fn flow_diagnostics_match_stage0() {
-    rejections_match(FLOW, 209);
+    rejections_match(FLOW, 208);
 }
 
 /// Diagnostics parity ([`docs/roadmap/v0.1-mvp.md`], criterion 3): every
@@ -477,14 +485,14 @@ fn flow_diagnostics_match_stage0() {
 /// may exit and branching members), gets the same diagnostics.
 #[test]
 fn check_diagnostics_match_stage0() {
-    rejections_match(CHECK, 900);
+    rejections_match(CHECK, 899);
 }
 
 /// Building runs the same checks: `emit-c` rejects every program stage0's
 /// rejects, with its diagnostics.
 #[test]
 fn emit_c_diagnostics_match_stage0() {
-    rejections_match(EMIT_C, 900);
+    rejections_match(EMIT_C, 899);
 }
 
 /// Whether stage0's `check` accepts a program: no errors after the
@@ -887,4 +895,45 @@ fn compiler_source_is_formatted() {
     let out = Command::new(compiler()).args(["fmt", "--check"]).args(&files).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "not formatted (run `andlang fmt` on them):\n{stdout}");
+}
+
+/// The fixtures of what the self-hosted compiler's milestone changed from
+/// stage0's (`// since:` it, or `// until:` an earlier one): the
+/// self-hosted compiler passes those for its milestone, as stage0 passes
+/// its own in the conformance harness.
+#[test]
+fn self_hosted_milestone_fixtures() {
+    let root = fixtures::root();
+    let mut tests = Vec::new();
+    for kind in ["run", "maturity", "compile_fail", "check"] {
+        let mut paths = Vec::new();
+        fixtures::collect(&root.join("tests").join(kind), &mut paths);
+        tests.extend(paths.into_iter().map(|p| (p, kind)));
+    }
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-milestone-cache");
+    let results = par_map_items(&tests, |(p, kind)| {
+        let h = fixtures::headers(p).ok()?;
+        let (old, new) = (fixtures::applies(&h), fixtures::applies_at(&h, fixtures::SELF_HOSTED));
+        if !new || old {
+            return Some((old, Ok(())));
+        }
+        let mut c = Command::new(compiler());
+        c.current_dir(&root).env("ANDLANG_CACHE_DIR", &cache);
+        let r = match *kind {
+            "run" | "maturity" => fixtures::check_run(c, p, &h),
+            "compile_fail" => fixtures::check_diagnostics(c, p, &h, 1),
+            _ => fixtures::check_diagnostics(c, p, &h, 0),
+        };
+        Some((false, r.map_err(|e| format!("{}: {e}", fixtures::rel(p)))))
+    });
+    let new: Vec<&Result<(), String>> = results.iter().filter(|(old, _)| !old).map(|(_, r)| r).collect();
+    let failed: Vec<&String> = new.iter().filter_map(|r| r.as_ref().err()).collect();
+    eprintln!(
+        "{} milestone fixtures: {} passed, {} failed",
+        fixtures::SELF_HOSTED,
+        new.len() - failed.len(),
+        failed.len()
+    );
+    assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
+    assert_eq!(new.len(), 4, "fixtures run");
 }

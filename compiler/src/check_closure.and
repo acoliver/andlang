@@ -38,8 +38,13 @@ impl Globals {
         }
         const rt = self.closure_ret(src, ret, expected, span)
         self.body.ret = rt
-        const b = self.expr_hint(src, body, Some(rt))
-        const cb = self.coerce_expr(src, b, rt, cexpr(src, self.body.file, body).span)
+        const b0 = self.expr_hint(src, body, Some(rt))
+        const bspan = cexpr(src, self.body.file, body).span
+        // A closure whose expected type returns `()` discards its value
+        // ([stmt.expr]); one whose result type is inferred does not.
+        const unit_expected = ret is None && expected is Some(f) && self.resolve(self.tables.fn_types[f as usize].ret) is .Unit
+        const b = if unit_expected { self.discard_value(b0, bspan) } else { b0 }
+        const cb = self.coerce_expr(src, b, rt, bspan)
         self.body.ret = saved_ret
         self.body.loops = saved_loops
         self.body.defer_barrier = saved_barrier

@@ -48,7 +48,7 @@ impl Globals {
         if has_ensures || plan.exits() {
             return self.ensures_body(src, f, clauses, body, ret, name.as_str(), take stmts, plan, receiver)
         }
-        const b = self.fn_body(src, body, ret, f.name.name.as_str())
+        const b = self.fn_body(src, body, ret, f.name.name.as_str(), f.ret)
         self.body.unchecked_depth = 0
         const ty = self.body.blocks.get(b).ty
         const tail = self.add_expr(ExprKind.Block(b), ty, body.span)
@@ -64,7 +64,7 @@ impl Globals {
         self.body.n_loops += 1
         const saved = self.body.ret_loop
         self.body.ret_loop = Some(exit)
-        const b = self.fn_body(src, body, ret, f.name.name.as_str())
+        const b = self.fn_body(src, body, ret, f.name.name.as_str(), f.ret)
         self.body.ret_loop = saved
         self.body.unsafe_depth = 0
         self.body.unchecked_depth = 0

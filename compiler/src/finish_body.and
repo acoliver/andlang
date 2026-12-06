@@ -2,7 +2,7 @@
 // and literals given their values (stage0/src/check/program.rs `check_fn`,
 // `fn_body`, and check/finish.rs).
 
-import self.ast.{Span, Block as AstBlock, FnDecl}
+import self.ast.{Span, Block as AstBlock, FnDecl, TypeExpr}
 import self.types.{Ty, FloatTy}
 import self.ir.{IterSrc, Place, Expr, ExprKind, Block, Stmt, CallArg, FmtPart, LocalKind, Local}
 import self.globals.{Globals, Sources, fn_decl}
@@ -63,7 +63,7 @@ impl Globals {
                 } else {
                     self.body.unsafe_depth = if f.unsafe_ { 1 } else { 0 }
                     self.body.unchecked_depth = if f.unchecked { 1 } else { 0 }
-                    const fb = self.fn_body(src, b, ret, f.name.name.as_str())
+                    const fb = self.fn_body(src, b, ret, f.name.name.as_str(), f.ret)
                     self.body.unchecked_depth = 0
                     Some(fb)
                 }
@@ -77,8 +77,17 @@ impl Globals {
         self.finish_fn(src, body)
     }
 
-    pub fn fn_body(mut self, src: Sources, b: AstBlock, ret: Ty, name: str) -> Id[Block] {
+    pub fn fn_body(mut self, src: Sources, b: AstBlock, ret: Ty, name: str, ret_decl: Id[TypeExpr]?) -> Id[Block] {
         const body = self.block_hint(src, b, Some(ret))
+        // A function declared to return `()` discards a final value
+        // ([stmt.expr]); a generic result that happens to be `()` does not.
+        const unit_decl = match ret_decl {
+            None => true,
+            Some(t) => src.files[self.body.file as usize].types.get(t) is .Unit(_),
+        }
+        if unit_decl && self.discard_fn_tail(src, body, b, ret_decl is None) {
+            return body
+        }
         self.check_body_type(src, body, b.span, ret, name)
         body
     }

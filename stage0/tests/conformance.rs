@@ -7,7 +7,7 @@ mod common;
 mod fixtures;
 
 use common::spec_labels;
-use fixtures::{applies, check_run, collect, headers, rel, Headers};
+use fixtures::{applies, check_diagnostics, check_run, collect, headers, rel};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -24,66 +24,6 @@ fn andlang() -> Command {
 
 fn cache_dir() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-cache")
-}
-
-/// Parses `path:L:C: error[CODE]: msg` lines into `CODE at L:C`.
-fn diagnostics(stderr: &str) -> Vec<String> {
-    stderr
-        .lines()
-        .filter_map(|l| {
-            let (loc, rest) = l.split_once(": error[").or_else(|| l.split_once(": warning["))?;
-            // Diagnostics inside the file only (not `error[E0002]` lines).
-            if !loc.contains(".and:") {
-                return None;
-            }
-            let code = rest.split(']').next()?;
-            let mut parts = loc.rsplitn(3, ':');
-            let col = parts.next()?;
-            let line = parts.next()?;
-            Some(format!("{} at {}:{}", code, line, col))
-        })
-        .collect()
-}
-
-/// `compile_fail` tests must be rejected (exit 1); `check` tests must be
-/// accepted (exit 0). Both compare the listed diagnostics.
-fn check_diagnostics(path: &Path, h: &Headers, expect_exit: i32) -> Result<(), String> {
-    let command = if h.test_command { "test" } else { "check" };
-    let out =
-        andlang().args([command, "--error-format=short", &rel(path)]).output().map_err(|e| e.to_string())?;
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let got = diagnostics(&stderr);
-    let mut problems = Vec::new();
-    if out.status.code() != Some(expect_exit) {
-        problems.push(format!("compiler exit code {:?} (expected {})", out.status.code(), expect_exit));
-    }
-    for text in &h.stderr_contains {
-        if !stderr.contains(text) {
-            problems.push(format!("stderr does not contain `{}`", text));
-        }
-    }
-    let expected: Vec<&String> = h.expect_errors.iter().chain(&h.expect_warnings).collect();
-    for want in &expected {
-        if !got.contains(want) {
-            problems.push(format!("missing `{}`", want));
-        }
-    }
-    if h.no_other {
-        for g in &got {
-            if !expected.contains(&g) {
-                problems.push(format!("unexpected `{}`", g));
-            }
-        }
-    }
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("{}\n    compiler output:\n{}", problems.join("; "), indent(&stderr)))
-    }
-}
-
-fn indent(s: &str) -> String {
-    s.lines().map(|l| format!("      {}\n", l)).collect()
 }
 
 #[test]
@@ -118,8 +58,8 @@ fn conformance() {
         }
         let result = match *kind {
             "run" | "maturity" => check_run(andlang(), p, &h),
-            "compile_fail" => check_diagnostics(p, &h, 1),
-            _ => check_diagnostics(p, &h, 0),
+            "compile_fail" => check_diagnostics(andlang(), p, &h, 1),
+            _ => check_diagnostics(andlang(), p, &h, 0),
         };
         match result {
             Ok(()) => passed += 1,
@@ -166,7 +106,7 @@ fn deterministic_c_output() {
     let mut run = Vec::new();
     collect(&root.join("tests/run"), &mut run);
     collect(&root.join("tests/maturity"), &mut run);
-    for p in &run {
+    for p in run.iter().filter(|p| headers(p).is_ok_and(|h| applies(&h))) {
         let a = andlang().args(["emit-c", &rel(p)]).output().unwrap();
         let b = Command::new(env!("CARGO_BIN_EXE_andlang"))
             .current_dir(p.parent().unwrap())

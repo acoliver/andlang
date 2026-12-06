@@ -1,0 +1,96 @@
+// spec: stmt.expr, own.drop, stmt.defer, expr.closure
+// since: v0.2
+// stdout: explicit\nmake loop 0\ndrop loop 0\nloop defer 0\nmake loop 1\ndrop loop 1\nloop defer 1\nmake if\ndrop if\nmake block\ndrop block\nblock defer\nmake closure 0\ndrop closure 0\nmake closure 1\ndrop closure 1\nmake then\nbranch defer\ndrop then\nmake deferred\ndrop deferred\ninner defer\nimplicit\nmake loop 0\ndrop loop 0\nloop defer 0\nmake loop 1\ndrop loop 1\nloop defer 1\nmake if\ndrop if\nmake block\ndrop block\nblock defer\nmake closure 0\ndrop closure 0\nmake closure 1\ndrop closure 1\nmake then\nbranch defer\ndrop then\nmake deferred\ndrop deferred\ninner defer\n
+// A final value in a block whose type is `()` is discarded as if it ended
+// with `;` ([stmt.expr]): dropped when that statement ends, before the
+// block's `defer`s. Each form is written twice, with `;` and without, and
+// both print the same.
+struct Guard { name: String }
+
+impl Drop for Guard {
+    fn drop(mut self) {
+        println("drop {self.name}")
+    }
+}
+
+fn make(name: str) -> Guard {
+    println("make {name}")
+    Guard { name: name.to_string() }
+}
+
+fn log(text: str) {
+    println(text)
+}
+
+fn each(n: i64, f: fn(i64)) {
+    for k in 0..n {
+        f(k)
+    }
+}
+
+fn explicit(c: bool) {
+    // A loop body: the value is dropped before the body's `defer` runs.
+    for i in 0..2 {
+        defer { log("loop defer {i}") }
+        make("loop {i}");
+    }
+    // The block of an `if` without `else`.
+    if c { make("if"); }
+    // A block statement.
+    {
+        defer { log("block defer") }
+        make("block");
+    }
+    // A `defer` body.
+    defer {
+        defer { log("inner defer") }
+        make("deferred");
+    }
+    // A closure whose expected type returns `()`.
+    each(2, (k) => { make("closure {k}"); })
+    // The guard example (#5): the whole `if`/`else` is discarded, after
+    // the branch's `defer`.
+    if c {
+        defer { log("branch defer") }
+        make("then")
+    } else {
+        make("else")
+    };
+}
+
+fn implicit(c: bool) {
+    // A loop body: the value is dropped before the body's `defer` runs.
+    for i in 0..2 {
+        defer { log("loop defer {i}") }
+        make("loop {i}")
+    }
+    // The block of an `if` without `else`.
+    if c { make("if") }
+    // A block statement.
+    {
+        defer { log("block defer") }
+        make("block")
+    }
+    // A `defer` body.
+    defer {
+        defer { log("inner defer") }
+        make("deferred")
+    }
+    // A closure whose expected type returns `()`.
+    each(2, (k) => make("closure {k}"))
+    // The guard example (#5): the whole `if`/`else` is discarded, after
+    // the branch's `defer`.
+    if c {
+        defer { log("branch defer") }
+        make("then")
+    } else {
+        make("else")
+    }
+}
+
+fn main() {
+    println("explicit")
+    explicit(true)
+    println("implicit")
+    implicit(true)
+}

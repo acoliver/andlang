@@ -262,7 +262,7 @@ pub fn check_command(o: Options) -> i32 {
     var g = new_globals(src)
     var bodies = List[Body?].new()
     match owned(mut g, src, mut bodies) {
-        Ok(_) => 0,
+        Ok(_) => if warned_unported(g, src) { 3 } else { 0 },
         Err(status) => status,
     }
 }

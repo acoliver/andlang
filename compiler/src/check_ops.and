@@ -158,11 +158,9 @@ impl Globals {
         const e = match else_ {
             Some(x) => x,
             None => {
-                const tt = self.resolve(then_ty)
-                if !(tt is .Unit) && !(tt is .Never) && !(tt is .Error) && !self.unify(then_ty, Ty.Unit) {
-                    const msg = "`if` without `else` must have type `()`, but its block has type `{self.show_ty(src, then_ty)}`"
-                    self.error("E0401", self.body.file, then.span, msg)
-                }
+                // The block of an `if` without `else` has type `()`: a final
+                // value is discarded ([stmt.expr]).
+                const _ = self.discard_tail(then_b)
                 return self.add_expr(ExprKind.If(c, then_b, None), Ty.Unit, span)
             },
         }

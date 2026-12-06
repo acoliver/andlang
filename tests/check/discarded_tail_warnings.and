@@ -1,0 +1,53 @@
+// spec: stmt.expr, err.result
+// since: v0.2
+// expect-warning: W0501 at 19:5
+// expect-warning: W0501 at 23:5
+// expect-warning: W0501 at 27:5
+// expect-warning: W1001 at 44:9
+// no-other-diagnostics
+// A discarded final value keeps the warnings of an expression statement
+// (W1001 for a `Result`), and a function without `->` whose final value
+// is a literal, operator, name, field or constructor gets a hint that it
+// is not returned (W0501). Calls and `if` are discarded silently.
+struct Point { x: f64, y: f64 }
+
+fn parse(s: str) -> Result[i64, String] {
+    if s.is_empty() { Err("empty".to_string()) } else { Ok(1) }
+}
+
+fn area(r: f64) {
+    3.14 * r * r
+}
+
+fn origin() {
+    Point { x: 0.0, y: 0.0 }
+}
+
+fn first(p: Point) {
+    p.x
+}
+
+fn declared(x: f64) -> () {
+    x + 1.0
+}
+
+fn effect(mut xs: List[i64]) {
+    xs.pop()
+}
+
+fn choose(c: bool) {
+    if c { 1 } else { 2 }
+}
+
+fn main() {
+    for s in ["a"][..] {
+        parse(s)
+    }
+    area(1.0)
+    declared(1.0)
+    origin()
+    first(Point { x: 1.0, y: 2.0 })
+    var xs = List[i64].new()
+    effect(mut xs)
+    choose(true)
+}

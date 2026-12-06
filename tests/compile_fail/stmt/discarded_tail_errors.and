@@ -1,0 +1,36 @@
+// spec: stmt.expr, expr.closure, expr.if, expr.block, expr.loop
+// since: v0.2
+// expect-error: E0401 at 20:12
+// expect-error: E0401 at 27:14
+// expect-error: E0401 at 29:42
+// expect-error: E0441 at 32:9
+// expect-error: E0401 at 34:19
+// no-other-diagnostics
+// Where a final value is not discarded ([stmt.expr]): a closure whose
+// result type is inferred, `return` and `break` with a value, an `if`
+// whose branches have different types, and a block whose `()` type is
+// only expected, not its context's.
+fn each(xs: [i64], f: fn(i64)) {
+    for x in xs {
+        f(x)
+    }
+}
+
+fn length(xs: [i64]) {
+    return xs.len()
+}
+
+fn main() {
+    var seen = Set[i64].new()
+    const xs = [1, 2][..]
+    const double = (x: i64) => x * 2
+    each(xs, double)
+    for x in xs {
+        if x > 1 { seen.insert(x) } else { () }
+    }
+    for x in xs {
+        break x
+    }
+    const u: () = { seen.insert(3) }
+    length(xs)
+}

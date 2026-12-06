@@ -1,6 +1,8 @@
 //! `andlang ir`: the typed IR as the checker produces it, the reference the
 //! self-hosted checker is compared with (docs/roadmap/v0.1-mvp.md).
 
+mod fixtures;
+
 use stage0::cfg::Config;
 use stage0::driver::{self, CompileMode, Timings};
 use stage0::ir::Depth;
@@ -116,7 +118,9 @@ fn fixtures(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         } else if p.is_dir() {
             fixtures(&p, out);
-        } else if p.extension().is_some_and(|e| e == "and") {
+        } else if p.extension().is_some_and(|e| e == "and")
+            && fixtures::headers(&p).is_ok_and(|h| fixtures::applies(&h))
+        {
             out.push(p);
         }
     }

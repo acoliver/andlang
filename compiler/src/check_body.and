@@ -53,7 +53,10 @@ impl Globals {
     fn stmt(mut self, src: Sources, s: AstStmt, mut out: List[Stmt]) {
         match s {
             .Expr(x, _) => {
-                const e = self.expr(src, x)
+                const e0 = self.expr(src, x)
+                // A block statement has type `()` ([stmt.expr]).
+                ref xe = cexpr(src, self.body.file, x)
+                const e = if xe.kind is .Block(_) { self.discard_value(e0, xe.span) } else { e0 }
                 if self.is_result(self.ty_of(e)) {
                     const span = cexpr(src, self.body.file, x).span
                     self.error("W1001", self.body.file, span, "this `Result` is ignored; its error is lost".to_string())
@@ -67,13 +70,14 @@ impl Globals {
                 const saved = self.body.defer_barrier
                 self.body.defer_barrier = Some(self.body.loops.len())
                 const block = self.block(src, b)
+                const _ = self.discard_tail(block)
                 self.body.defer_barrier = saved
                 out.push(Stmt.Defer(block))
             },
         }
     }
 
-    fn is_result(self, t: Ty) -> bool {
+    pub fn is_result(self, t: Ty) -> bool {
         match self.resolve(t) {
             .Enum(e) => if self.enums[e as usize].generic is Some(g) { g.0 is .Result } else { false },
             _ => false,

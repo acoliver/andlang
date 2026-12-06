@@ -8,6 +8,8 @@
 //! `cargo test --release --test compile_speed` (CI does). A debug build
 //! skips the test, which would only slow the debug suite down.
 
+mod fixtures;
+
 use stage0::cfg::Config;
 use stage0::driver::{self, CompileMode, Timings};
 use stage0::package::{DependencyGraph, ModuleGraph};
@@ -34,7 +36,9 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     for p in entries {
         if p.is_dir() {
             collect(&p, out);
-        } else if p.extension().is_some_and(|e| e == "and") {
+        } else if p.extension().is_some_and(|e| e == "and")
+            && fixtures::headers(&p).is_ok_and(|h| fixtures::applies(&h))
+        {
             out.push(p);
         }
     }

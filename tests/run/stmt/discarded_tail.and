@@ -1,0 +1,48 @@
+// spec: stmt.expr, expr.loop, expr.if, stmt.defer, expr.block, expr.closure
+// since: v0.2
+// stdout: 1 2 3 4 5 6 7\n
+// A final value is discarded in each block whose type is `()`
+// ([stmt.expr]): loop bodies, the block of an `if` without `else`, a
+// `defer` body, a block statement, the body of a function that returns
+// `()`, and a closure whose expected type returns `()`.
+fn each(xs: [i64], f: fn(i64)) {
+    for x in xs {
+        f(x)
+    }
+}
+
+fn record(mut seen: Set[i64], x: i64) {
+    seen.insert(x)
+}
+
+fn show(seen: Set[i64]) -> String {
+    var parts = List[String].new()
+    for k in 1..8 {
+        if seen.contains(k) { parts.push("{k}") }
+    }
+    parts.join(" ")
+}
+
+fn main() {
+    var seen = Set[i64].new()
+    const ones = [1]
+    for x in ones[..] { seen.insert(x) }
+    var i = 0
+    while i < 1 {
+        i += 1
+        seen.insert(2)
+    }
+    if i > 0 { seen.insert(3) }
+    {
+        seen.insert(4)
+    }
+    record(mut seen, 5)
+    var later = Set[i64].new()
+    each([6, 7][..], (x) => later.insert(x))
+    const pair = [6, 7]
+    for x in pair[..] {
+        seen.insert(x)
+    }
+    defer { later.insert(8) }
+    println(show(seen))
+}
