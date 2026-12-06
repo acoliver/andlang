@@ -1,6 +1,7 @@
 // The syntax tree ([gram.*]), shaped like stage0's (stage0/src/ast.rs).
 // Expressions, patterns and types live in the arenas of `Ast` and refer to
 // each other by `Id`; the tree of items owns its lists.
+import std.env
 
 pub copy struct Span {
     pub start: usize
@@ -426,11 +427,17 @@ pub struct Marks {
     /// First tokens of items, statements and match arms: a line starting
     /// with one does not continue the previous line.
     pub starts: List[usize]
+    /// Prototype (#6): the opening bracket of every generic argument or
+    /// parameter list the parser knows to be one.
+    pub generic_opens: List[usize]
 }
+
+/// Prototype (#6): generic arguments are written `<...>`.
+pub fn angle_mode() -> bool { env.get("ANDLANG_ANGLE") is Some(_) }
 
 pub fn new_ast() -> Ast {
     Ast {
         imports: List.new(), items: List.new(), exprs: Arena.new(), pats: Arena.new(), types: Arena.new(),
-        marks: Marks { attached: List.new(), prefix: List.new(), starts: List.new() },
+        marks: Marks { attached: List.new(), prefix: List.new(), starts: List.new(), generic_opens: List.new() },
     }
 }

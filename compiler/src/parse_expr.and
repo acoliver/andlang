@@ -258,6 +258,9 @@ impl Parser {
                 lhs = self.add_expr(ExprKind.Is(lhs, pat), s)
                 continue
             }
+            if self.no_gt && self.at_generic_close() {
+                return Some(lhs)
+            }
             const op = match binary_op(self.tok()) {
                 Some(o) => o,
                 None => return Some(lhs),
@@ -352,6 +355,11 @@ impl Parser {
             } else if self.at_punct(".") {
                 self.skip()
                 e = self.member(e)?
+            } else if self.angle && self.at_punct("<") && !nl && self.is_path_expr(e) {
+                match self.try_angle_args(e) {
+                    Some(g) => { e = g },
+                    None => return Some(e),
+                }
             } else if self.at_punct("[") && !nl {
                 self.attach()
                 self.skip()

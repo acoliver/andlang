@@ -3,7 +3,7 @@
 // Library types with `index` methods (`List`, `Map`) and slicing with a
 // range are not ported yet.
 
-import self.ast.{Expr as AstExpr, Span, Ident, Arg, ParamMode}
+import self.ast.{Expr as AstExpr, Span, Ident, Arg, ParamMode, angle_mode}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Place, Proj, Stmt, LocalKind, local_place, copy_place}
 import self.globals.{Globals, Sources}
@@ -55,7 +55,7 @@ impl Globals {
     pub fn index_expr(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], span: Span) -> Id[Expr] {
         var one = List[Id[AstExpr]].new()
         one.push(index)
-        if self.generic_fn_value(src, base, one[..], span) is Some(e) {
+        if !angle_mode() && self.generic_fn_value(src, base, one[..], span) is Some(e) {
             return e
         }
         if self.index_method(src, base, index, span) is Some(e) {
@@ -350,6 +350,7 @@ impl Globals {
                 return None
             }
         }
+        self.mark_generic(src, file, base)
         Some(self.fn_value(src, i, span))
     }
 

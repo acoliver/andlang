@@ -1,0 +1,149 @@
+// Prototype (#6): generic arguments and parameters written `<...>`, with
+// C#-style disambiguation in expressions: after a path, `<` starts
+// generic arguments if what follows parses as them, closes with `>`, and
+// the next token is one that cannot continue a comparison.
+
+import self.ast.{Expr, ExprKind, Span, join}
+import self.parser.{Parser, punct_of}
+import self.token.{Token, TokenKind, Diag}
+
+impl Parser {
+    /// At the bracket that opens generic arguments or parameters.
+    pkg fn at_generic_open(self) -> bool {
+        if self.angle { self.at_punct("<") } else { self.at_punct("[") }
+    }
+
+    /// At the bracket that closes them (`>` may be the first character of
+    /// `>>`, `>=` or `>>=`).
+    pkg fn at_generic_close(self) -> bool {
+        if !self.angle {
+            return self.at_punct("]")
+        }
+        ref t = self.tok()
+        const p = punct_of(t)
+        p == ">" || p == ">>" || p == ">=" || p == ">>="
+    }
+
+    /// The current token's punctuation (empty if none), start, end and
+    /// line break.
+    fn punct_here(self) -> (String, usize, usize, bool) {
+        ref t = self.tok()
+        (punct_of(t).to_string(), t.start, t.end, t.nl)
+    }
+
+    /// Records the opening bracket and moves past it.
+    pkg fn open_generic(mut self) {
+        const at = self.tok().start
+        self.ast.marks.generic_opens.push(at)
+        self.attach()
+        self.skip()
+    }
+
+    /// Consumes the closing bracket, splitting `>>`, `>=` and `>>=`.
+    pkg fn close_generic(mut self) -> Span? {
+        if !self.angle {
+            return self.expect_punct("]")
+        }
+        const (p, start, end, nl) = self.punct_here()
+        if p.as_str() == ">" {
+            return Some(self.bump())
+        }
+        const rest = match p.as_str() {
+            ">>" => ">",
+            ">=" => "=",
+            ">>=" => ">=",
+            _ => return self.unexpected("`>`"),
+        }
+        self.split_log.push((self.pos, Token { kind: TokenKind.Punct(p.clone()), start, end, nl }))
+        self.toks[self.pos] = Token { kind: TokenKind.Punct(rest.to_string()), start: start + 1, end, nl: false }
+        Some(Span { start, end: start + 1 })
+    }
+
+    /// After a path `e` at `<`: generic arguments if the C# rule says so,
+    /// or None with the parser unchanged (a comparison follows).
+    pkg fn try_angle_args(mut self, e: Id[Expr]) -> Id[Expr]? {
+        self.angle_tries += 1
+        const (pos, ndiags, nsplits, nopens) = (self.pos, self.diags.len(), self.split_log.len(), self.ast.marks.generic_opens.len())
+        const r = self.angle_args(e)
+        if r is Some(_) {
+            return r
+        }
+        self.angle_backtracks += 1
+        while self.split_log.len() > nsplits {
+            const (at, t) = self.split_log.pop().unwrap()
+            self.toks[at] = t
+        }
+        self.pos = pos
+        self.diags.truncate(ndiags)
+        self.ast.marks.generic_opens.truncate(nopens)
+        None
+    }
+
+    fn angle_args(mut self, e: Id[Expr]) -> Id[Expr]? {
+        self.open_generic()
+        const (saved_gt, saved_struct) = (self.no_gt, self.no_struct)
+        self.no_gt = true
+        self.no_struct = false
+        var args = List[Id[Expr]].new()
+        var ok = true
+        while ok && !self.at_generic_close() {
+            match self.expr_no_assign() {
+                Some(a) if self.is_type_shape(a) => args.push(a),
+                _ => { ok = false },
+            }
+            if ok && !self.eat_punct(",") && !self.at_generic_close() {
+                ok = false
+            }
+        }
+        self.no_gt = saved_gt
+        self.no_struct = saved_struct
+        if !ok || args.is_empty() {
+            return None
+        }
+        const close = self.close_generic()?
+        if !self.after_generic_args() {
+            return None
+        }
+        Some(self.add_expr(ExprKind.Instantiate(e, args), join(self.espan(e), close)))
+    }
+
+    /// Whether `e` has the shape of a type written as an expression: a
+    /// path, generic arguments, `()`, a tuple, `[T]`, `[T; n]` or `T?`.
+    fn is_type_shape(self, e: Id[Expr]) -> bool {
+        ref x = self.ast.exprs.get(e)
+        match x.kind {
+            .Name(_) | .Unit => true,
+            .Field(b, _) => self.is_type_shape(b),
+            .Instantiate(b, args) => {
+                var ok = self.is_type_shape(b)
+                for a in args {
+                    ok = ok && self.is_type_shape(a)
+                }
+                ok
+            },
+            .Tuple(xs) => {
+                var ok = true
+                for a in xs {
+                    ok = ok && self.is_type_shape(a)
+                }
+                ok
+            },
+            .Paren(y) | .Try(y) => self.is_type_shape(y),
+            .Array(xs) => xs.len() == 1 && self.is_type_shape(xs[0]),
+            .Repeat(v, _) => self.is_type_shape(v),
+            _ => false,
+        }
+    }
+
+    /// The tokens that may follow generic arguments in an expression
+    /// (C#'s rule); anything else makes `<` a comparison.
+    fn after_generic_args(self) -> bool {
+        if self.at_nl() || self.at_eof() {
+            return true
+        }
+        const (p, _, _, _) = self.punct_here()
+        const follows = p == "(" || p == ")" || p == "]" || p == "}}" || p == "," || p == "." || p == "?"
+            || p == ";" || p == "==" || p == "!=" || p == "&&" || p == "||" || p == ":" || p == "=>"
+        follows || (self.no_gt && self.at_generic_close())
+    }
+}

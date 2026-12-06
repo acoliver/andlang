@@ -22,6 +22,7 @@ import self.parse_types
 import self.parse_expr
 import self.ast_dump
 import self.check_discard
+import self.parse_angle
 import self.fmt
 import self.fmt_print
 import self.fmt_space

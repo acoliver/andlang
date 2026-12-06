@@ -669,23 +669,22 @@ impl Parser {
     /// `[T, U: Ord + Clone]` after a name ([gen.decl]).
     pkg fn generics(mut self) -> List[GenericParam]? {
         var out = List[GenericParam].new()
-        if !self.at_punct("[") || self.at_nl() {
+        if !self.at_generic_open() || self.at_nl() {
             return Some(out)
         }
-        self.attach()
-        self.skip()
-        while !self.at_punct("]") {
+        self.open_generic()
+        while !self.at_generic_close() {
             if self.at_kw(Kw.Comptime) {
                 return self.unsupported("`comptime` generic parameters are")
             }
             const name = self.ident("a generic parameter name")?
             const bounds = if self.eat_punct(":") { self.bounds()? } else { List.new() }
             out.push(GenericParam { name, bounds })
-            if !self.eat_punct(",") && !self.at_punct("]") {
+            if !self.eat_punct(",") && !self.at_generic_close() {
                 return self.unexpected("`,` or `]`")
             }
         }
-        const close = self.bump()
+        const close = self.close_generic()?
         if out.is_empty() {
             self.error("E0203", close, "expected at least one generic parameter")
             return None
@@ -751,7 +750,8 @@ impl Parser {
     /// [gram.items] `impl_block`: `impl[T: B] Trait[A] for Type[T] where ... { ... }`.
     fn impl_decl(mut self) -> ImplDecl? {
         const kw = self.bump() // impl
-        var generics = if self.at_punct("[") && !self.impl_bracket_is_self_type() {
+        const generic_open = if self.angle { self.at_punct("<") } else { self.at_punct("[") && !self.impl_bracket_is_self_type() }
+        var generics = if generic_open {
             self.generics()?
         } else {
             List.new()

@@ -1,7 +1,7 @@
 // Operators, `if`, interpolated strings and calls in function bodies
 // (stage0/src/check/ops.rs, data.rs, call.rs, args.rs).
 
-import self.ast.{Expr as AstExpr, ExprKind as A, Block as AstBlock, Arg, StrPiece, Span, BinOp, UnOp, ParamMode, Ident}
+import self.ast.{angle_mode, Expr as AstExpr, ExprKind as A, Block as AstBlock, Arg, StrPiece, Span, BinOp, UnOp, ParamMode, Ident}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Block, FmtPart, CallArg, Builtin, builtin_named, copy_place}
 import self.globals.{Globals, Sources, Entry, Generic}
@@ -377,6 +377,14 @@ impl Globals {
         const name = match c.kind {
             .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),
             .Field(base, m) => return self.field_call(src, callee, base, m.clone(), args, hint, span),
+            // Prototype (#6): `a<b, c>(d)` with `a` not generic is read as
+            // generic arguments by the syntactic rule; say so.
+            .Instantiate(base, _) if angle_mode() && !self.names_generic(src, base) => {
+                const bspan = cexpr(src, self.body.file, base).span
+                const msg = "`<` after `{self.callee_text(src, base)}` starts generic arguments here, because `>(` follows; for comparisons, parenthesize them"
+                self.error("E0204", self.body.file, bspan, msg)
+                return self.error_expr(span)
+            },
             // Any other callee (stage0's `builtin_call` without a path).
             _ => {
                 if self.plain_args(src, args) {
@@ -747,5 +755,35 @@ impl Globals {
             return None
         }
         Some(CallArg.MutView(view, p, span))
+    }
+}
+
+impl Globals {
+    /// Prototype (#6): `base` names a generic function or type.
+    fn names_generic(mut self, src: Sources, base: Id[AstExpr]) -> bool {
+        ref bx = cexpr(src, self.body.file, base)
+        const name = match bx.kind {
+            .Name(n) => n.name.clone(),
+            .Field(_, m) => m.name.clone(),
+            _ => return false,
+        }
+        if self.lookup_local(name.as_str()) is Some(_) {
+            return false
+        }
+        match self.lookup(name.as_str()) {
+            Some(.Fn(i)) => !self.fns[i as usize].generics.is_empty(),
+            Some(.Struct(_)) | Some(.Enum(_)) | Some(.Alias(_)) => true,
+            None => bx.kind is .Field(_, _),
+            _ => false,
+        }
+    }
+
+    fn callee_text(self, src: Sources, base: Id[AstExpr]) -> String {
+        ref bx = cexpr(src, self.body.file, base)
+        match bx.kind {
+            .Name(n) => n.name.clone(),
+            .Field(_, m) => m.name.clone(),
+            _ => "this".to_string(),
+        }
     }
 }

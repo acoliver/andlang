@@ -9,6 +9,7 @@
 // Programs that need them exit with status 3 and a `not yet ported`
 // message, so a comparison can tell them apart from real differences.
 
+import std.env
 import self.testgen.{run_tests}
 import self.globals.{Globals, Sources, Problem, new_globals, fn_decl}
 import self.body.{Body, new_body}
@@ -261,10 +262,34 @@ pub fn check_command(o: Options) -> i32 {
     }
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    match owned(mut g, src, mut bodies) {
+    const r = match owned(mut g, src, mut bodies) {
         Ok(_) => if warned_unported(g, src) { 3 } else { 0 },
         Err(status) => status,
     }
+    if env.get("ANDLANG_MARK_GENERICS") is Some(_) {
+        print_generic_marks(g, src)
+    }
+    r
+}
+
+/// Prototype (#6): every bracket that opens generic arguments or
+/// parameters, as `MARK path offset`.
+fn print_generic_marks(g: Globals, src: Sources) {
+    var out = String.new()
+    for f in 0..src.files.len() {
+        for o in src.files[f].marks.generic_opens {
+            out.push_str("MARK {src.paths[f]} {o}\n")
+        }
+    }
+    for u in g.generic_uses {
+        ref text = src.texts[u.0 as usize]
+        var o = u.1
+        while o < text.len() && text.byte_at(o) != b'[' && text.byte_at(o) != b'<' {
+            o += 1
+        }
+        out.push_str("MARK {src.paths[u.0 as usize]} {o}\n")
+    }
+    print(out)
 }
 
 /// The checker, move checking and the borrow check, as every command but

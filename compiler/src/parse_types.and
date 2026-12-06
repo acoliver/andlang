@@ -78,7 +78,7 @@ impl Parser {
             path.push(self.ident("a type name")?)
         }
         const s = join(path[0].span, path[path.len() - 1].span)
-        if self.at_punct("[") && !self.at_nl() {
+        if self.at_generic_open() && !self.at_nl() {
             return self.type_args(take path, s)
         }
         Some(self.add_type(TypeExpr.Path(path, s)))
@@ -86,10 +86,9 @@ impl Parser {
 
     /// `[T, Item = U]` after a type name.
     fn type_args(mut self, take path: List[Ident], s: Span) -> Id[TypeExpr]? {
-        self.attach()
-        self.skip()
+        self.open_generic()
         var args = List[Id[TypeExpr]].new()
-        while !self.at_punct("]") {
+        while !self.at_generic_close() {
             const tk = self.tok()
             if tk.kind is .Int(..) {
                 // `Simd[f32, 8]`: const generics are full-profile ([gen.const]).
@@ -104,11 +103,11 @@ impl Parser {
             } else {
                 args.push(self.type_expr()?)
             }
-            if !self.eat_punct(",") && !self.at_punct("]") {
+            if !self.eat_punct(",") && !self.at_generic_close() {
                 return self.unexpected("`,` or `]`")
             }
         }
-        const close = self.bump()
+        const close = self.close_generic()?
         if args.is_empty() {
             self.error("E0203", join(s, close), "expected at least one type argument")
             return None

@@ -3,7 +3,7 @@
 // `resolve_type`). Whether an expression reads as a type is decided
 // first, as stage0 converts it whole before resolving it.
 
-import self.ast.{Expr as AstExpr, Arg, Ident, ArrayLen, Span}
+import self.ast.{Expr as AstExpr, Arg, Ident, ArrayLen, Span, angle_mode}
 import self.ir.{Expr}
 import self.modules.{Qualified}
 import self.types.{Ty}
@@ -51,7 +51,7 @@ pub fn is_type_expr(src: Sources, file: u32, e: Id[AstExpr]) -> bool {
             }
             ok
         },
-        .Index(base, index) => path_idents(src, file, base) is Some(_) && is_type_expr(src, file, index),
+        .Index(base, index) => !angle_mode() && path_idents(src, file, base) is Some(_) && is_type_expr(src, file, index),
         .Unit => true,
         .Tuple(xs) => {
             var ok = true
@@ -78,6 +78,7 @@ impl Globals {
                 self.path_type(src, file, path[..], span, self_ty)
             },
             .Instantiate(base, args) => {
+                self.mark_generic(src, file, base)
                 var tys = List[Ty].new()
                 for a in args {
                     tys.push(self.expr_type(src, file, a, self_ty))
@@ -86,6 +87,7 @@ impl Globals {
                 self.generic_of_tys(src, file, path[..], tys, span)
             },
             .Index(base, index) => {
+                self.mark_generic(src, file, base)
                 var tys = List[Ty].new()
                 tys.push(self.expr_type(src, file, index, self_ty))
                 const path = path_idents(src, file, base).unwrap()
@@ -133,7 +135,7 @@ impl Globals {
                 }
                 b
             },
-            .Index(b, i) => {
+            .Index(b, i) if !angle_mode() => {
                 targs.push(i)
                 b
             },
@@ -165,6 +167,15 @@ impl Globals {
         for k in 0..n {
             known.push((self.fns[f as usize].generics[k], tys[k]))
         }
+        self.mark_generic(src, self.body.file, base)
         Some(self.call_known(src, f, known[..], None, span, args, span))
+    }
+}
+
+impl Globals {
+    /// Prototype (#6): records `base[...]` as generic arguments.
+    pub fn mark_generic(mut self, src: Sources, file: u32, base: Id[AstExpr]) {
+        ref bx = cexpr(src, file, base)
+        self.generic_uses.push((file, bx.span.end))
     }
 }

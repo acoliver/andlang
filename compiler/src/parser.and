@@ -8,7 +8,8 @@
 // statements are parsed by the `impl Parser` blocks of the `parse_*`
 // modules.
 
-import self.ast.{Ast, BinOp, Expr, Ident, Span, join, new_ast, span}
+import std.env
+import self.ast.{Ast, BinOp, Expr, Ident, Span, join, new_ast, span, angle_mode}
 import self.lexer.{lex}
 import self.token.{Diag, Kw, StrKind, StrPart, Token, TokenKind}
 
@@ -31,15 +32,29 @@ pub struct Parser {
     /// takes a label only if `name` is one of them ([gram.expr]).
     pkg labels: List[String]
     pkg ast: Ast
+    /// Prototype (#6): generic arguments use `<>`.
+    pkg angle: bool
+    /// Inside tentative generic arguments: `>` ends them.
+    pkg no_gt: bool
+    /// Tokens split while closing `<...>` (`>>` into `>` `>`), to undo
+    /// when a tentative parse fails.
+    pkg split_log: List[(usize, Token)]
+    /// How often `<` after a path was tried as generic arguments, and how
+    /// often that failed and it was read as a comparison.
+    pkg angle_tries: u32
+    pkg angle_backtracks: u32
 }
 
 /// The syntax tree of a token stream, and the syntax errors.
 pub fn parse(take toks: List[Token]) -> (Ast, List[Diag]) {
     var p = Parser {
         toks, pos: 0, diags: List.new(), no_struct: false, span_override: None, labels: List.new(),
-        ast: new_ast(),
+        ast: new_ast(), angle: angle_mode(), no_gt: false, split_log: List.new(), angle_tries: 0, angle_backtracks: 0,
     }
     p.file()
+    if p.angle && env.get("ANDLANG_ANGLE_STATS") is Some(_) {
+        eprintln("angle-stats tries={p.angle_tries} backtracks={p.angle_backtracks}")
+    }
     (take p.ast, take p.diags)
 }
 

@@ -349,6 +349,9 @@ pub struct Globals {
     /// Inside a check whose diagnostics are not reported (see
     /// `check_initializer`).
     pub muted: u32
+    /// Prototype (#6): (file, end of the base) of each `base[...]` the
+    /// checker reads as generic arguments.
+    pub generic_uses: List[(u32, usize)]
     /// The function body being checked.
     pub body: Body
     /// Move checking's state for the body it analyzes.
@@ -397,6 +400,7 @@ pub fn new_globals(src: Sources) -> Globals {
         static_state: List.new(),
         default_state: Map.new(),
         muted: 0,
+        generic_uses: List.new(),
         body: new_body(0, Ty.Unit, None),
         flow: new_flow_ctx(), bw: new_borrow_ctx(0),
         em: new_emit(),

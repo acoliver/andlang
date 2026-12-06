@@ -5,7 +5,7 @@
 // written there. The text must be byte-identical to stage0's: the checker's
 // dumps show positions in it.
 
-import self.ast.{Ast, ItemKind, GenericParam, Ident, Span}
+import self.ast.{Ast, ItemKind, GenericParam, Ident, Span, angle_mode}
 
 /// Generated code: its range in the generated text, the `@derive`
 /// attribute it is reported at, and what it is, for messages.
@@ -127,7 +127,7 @@ fn impl_header(ast: Ast, text: str, tr: str, name: str, generics: [GenericParam]
     }
     const ps = params.join(COMMA)
     const xs = args.join(COMMA)
-    "impl[{ps}] {tr} for {name}[{xs}]"
+    if angle_mode() { "impl<{ps}> {tr} for {name}<{xs}>" } else { "impl[{ps}] {tr} for {name}[{xs}]" }
 }
 
 /// The access to field `i` of a struct value.
@@ -363,7 +363,7 @@ fn debug_fields(fields: [String?], base: str) -> String {
 }
 
 fn debug(name: str, shape: Shape) -> String {
-    var s = "    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {{\n".to_string()
+    var s = if angle_mode() { "    fn fmt(self, mut f: Formatter) -> Result<(), FmtError> {{\n".to_string() } else { "    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {{\n".to_string() }
     if !shape.is_enum {
         const text = match shape.kind {
             0 if shape.fields.is_empty() => "{name} {{{{}}}}",
