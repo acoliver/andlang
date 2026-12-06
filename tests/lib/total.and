@@ -1,0 +1,16 @@
+// spec: ffi.lib
+// since: v0.2
+// A second library, linked into the same program as `textstat`: each has
+// its own copy of the runtime, and this one allocates.
+@export("other_total")
+pub extern "C" fn total(p: *i64, n: usize) -> i64 {
+    var xs = List[i64].new()
+    for i in 0..n {
+        xs.push(unsafe { *p.add(i) })
+    }
+    var t: i64 = 0
+    for x in xs {
+        t += x
+    }
+    t
+}

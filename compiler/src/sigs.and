@@ -44,6 +44,21 @@ impl Globals {
 
     /// The entry point: `fn main()` or `fn main() -> Result[(), E]` with a
     /// displayable `E` ([items.fn]), declared in the entry file.
+    /// The root that stands for `main` in a library: its first `@export`
+    /// function (every exported function is a root). E0005 if it exports
+    /// nothing, since nothing in it could then be called.
+    pub fn library_root(mut self, src: Sources) -> u32? {
+        for i in 0..self.fns.len() {
+            const d = self.fns[i].decl
+            ref f = fn_decl(src, d, self.fns[i].member)
+            if d.file < src.users && f.export is Some(_) {
+                return Some(i as! u32)
+            }
+        }
+        self.error("E0005", 0, Span { start: 0, end: 0 }, "a library exports nothing: mark a function `@export(\"name\")`".to_string())
+        None
+    }
+
     pub fn find_main(mut self, src: Sources) -> u32? {
         const i = match self.lookup("main") {
             // In the entry file's view: the file, or the generated impls

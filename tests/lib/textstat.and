@@ -1,0 +1,46 @@
+// spec: ffi.lib, ffi.extern
+// since: v0.2
+// A library with no `main`: counts over a byte buffer the caller owns, and
+// a formatted label written into the caller's buffer. Built and linked
+// into a C host by stage0/tests/library.rs.
+struct Counts { lines: usize, words: usize, longest: usize }
+
+fn count(p: *u8, n: usize) -> Counts {
+    var c = Counts { lines: 0, words: 0, longest: 0 }
+    var in_word = false
+    var line: usize = 0
+    for i in 0..n {
+        const b = unsafe { *p.add(i) }
+        if b == 10 {
+            c.lines += 1
+            if line > c.longest { c.longest = line }
+            line = 0
+        } else {
+            line += 1
+        }
+        const space = b == 32 || b == 10 || b == 9
+        if !space && !in_word { c.words += 1 }
+        in_word = !space
+    }
+    if line > c.longest { c.longest = line }
+    c
+}
+
+@export("textstat_words")
+pub extern "C" fn words(p: *u8, n: usize) -> usize { count(p, n).words }
+
+@export("textstat_lines")
+pub extern "C" fn lines(p: *u8, n: usize) -> usize { count(p, n).lines }
+
+@export("textstat_longest_line")
+pub extern "C" fn longest(p: *u8, n: usize) -> usize { count(p, n).longest }
+
+@export("textstat_label")
+pub extern "C" fn label(n: usize, out: *mut u8, cap: usize) -> usize {
+    const text = "{n} words"
+    const len = if text.len() < cap { text.len() } else { cap }
+    for i in 0..len {
+        unsafe { std.ptr.write(out.add(i), text.as_str().byte_at(i)) }
+    }
+    len
+}

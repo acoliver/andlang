@@ -20,13 +20,19 @@ pub struct Options {
     /// `--error-format=short`; the human format is not ported.
     pub short: bool
     pub run_args: List[String]
+    /// `--lib`: build a library instead of an executable.
+    pub lib: LibKind?
 }
+
+/// What `--lib` builds: an archive for the linker (`--lib` or
+/// `--lib=static`), or a shared library the loader binds (`--lib=shared`).
+pub copy enum LibKind { Static, Shared }
 
 const COMMANDS: [str; 11] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core"]
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new() }
+    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -48,6 +54,10 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             }
             o.out = Some(args[k].clone())
             k += 1
+        } else if a == "--lib" || a == "--lib=static" {
+            o.lib = Some(LibKind.Static)
+        } else if a == "--lib=shared" {
+            o.lib = Some(LibKind.Shared)
         } else if a == "--error-format=short" {
             o.short = true
         } else if a == "--error-format=human" {
@@ -68,16 +78,28 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.run_args.push(a.to_string())
         }
     }
+    match usage_problem(o, have_file) {
+        Some(msg) => Err(msg),
+        None => Ok(o),
+    }
+}
+
+/// What is wrong with the options as a whole, if anything.
+fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.command.is_empty() {
-        return Err("no command given".to_string())
+        return Some("no command given".to_string())
     }
     if !COMMANDS[..].contains(o.command.as_str()) {
-        return Err("unknown command `{o.command}`")
+        return Some("unknown command `{o.command}`")
     }
     if !have_file {
-        return Err("no source file given".to_string())
+        return Some("no source file given".to_string())
     }
-    Ok(o)
+    const c = o.command.as_str()
+    if o.lib is Some(_) && c != "build" && c != "check" && c != "emit-c" {
+        return Some("`--lib` applies to build, check and emit-c, not `{c}`")
+    }
+    None
 }
 
 /// The C compiler command: `CC`, split at spaces, or `cc`.
@@ -404,4 +426,108 @@ fn cc_failed(cc: [String], stderr: str) -> String {
         line.push_str(w.as_str())
     }
     "C compiler `{line}` failed on generated code (this is a compiler bug):\n{stderr}"
+}
+
+/// Builds a library from its one C unit ([ffi.lib]). Everything but the
+/// `@export` functions is compiled hidden, so that two Andlang libraries
+/// (each with its own copy of the runtime) can be in one program.
+/// - Static: the object is linked once more as a relocatable object,
+///   which makes the hidden names local (on Linux, with `objcopy`), and
+///   archived at `out`.
+/// - Shared: linked with the libraries its foreign functions name, and
+///   named by its file name (`@rpath/NAME` on macOS, the soname elsewhere)
+///   so that it can be moved.
+/// Either is written under another name and renamed, so a program that
+/// is linking or running the old library never sees half of a new one.
+pub fn build_library(kind: LibKind, c: str, libraries: [String], release: bool, contracts: i32, out: str) -> Result[(), String] {
+    const cc = cc_command()
+    var flags = cc_flags(release, contracts)
+    for f in ["-fPIC", "-fvisibility=hidden"] {
+        flags.push(f.to_string())
+    }
+    const pid = process.id()
+    const (c_path, obj) = ("{out}.{pid}.c", "{out}.{pid}.o")
+    match fs.write_file(c_path.as_str(), c) {
+        Ok(_) => {},
+        Err(e) => return Err("cannot write `{c_path}`: {e}"),
+    }
+    var compile = cc_cmd(cc[..])
+    for f in flags {
+        compile = compile.arg(f.as_str())
+    }
+    const tmp = "{out}.{pid}.tmp"
+    var done = ran(compile.arg("-c").arg("-o").arg(obj.as_str()).arg(c_path.as_str()), cc[..])
+    if done.is_ok() {
+        done = match kind {
+            .Static => archive(cc[..], obj.as_str(), tmp.as_str()),
+            .Shared => {
+                const leaf = leaf_name(out)
+                var link = cc_cmd(cc[..])
+                if env.target_os().as_str() == "macos" {
+                    link = link.arg("-dynamiclib").arg("-install_name").arg("@rpath/{leaf}".as_str())
+                } else {
+                    link = link.arg("-shared").arg("-Wl,-soname,{leaf}".as_str())
+                }
+                link = link.arg("-o").arg(tmp.as_str()).arg(obj.as_str())
+                for l in link_args(libraries) {
+                    link = link.arg(l.as_str())
+                }
+                ran(link.arg("-lm"), cc[..])
+            },
+        }
+    }
+    if done.is_ok() {
+        done = match fs.rename(tmp.as_str(), out) {
+            Ok(_) => Ok(()),
+            Err(e) => Err("cannot write `{out}`: {e}"),
+        }
+    }
+    const _ = fs.remove_file(c_path.as_str())
+    const _ = fs.remove_file(obj.as_str())
+    const _ = fs.remove_file(tmp.as_str())
+    done
+}
+
+/// The last component of path `p`.
+fn leaf_name(p: str) -> str {
+    var start: usize = 0
+    for i in 0..p.len() {
+        if p.byte_at(i) == 47 {
+            start = i + 1
+        }
+    }
+    p[start..p.len()]
+}
+
+/// The archive `out` of `obj`, with its hidden names made local.
+fn archive(cc: [String], obj: str, out: str) -> Result[(), String] {
+    const merged = "{obj}.r.o"
+    ran(cc_cmd(cc).arg("-r").arg("-nostdlib").arg("-o").arg(merged.as_str()).arg(obj), cc)?
+    var done: Result[(), String] = Ok(())
+    if env.target_os().as_str() != "macos" {
+        // The Mach-O linker already made them local.
+        done = tool(Command.new("objcopy").arg("--localize-hidden").arg(merged.as_str()), "objcopy")
+    }
+    if done.is_ok() {
+        done = tool(Command.new("ar").arg("rcs").arg(out).arg(merged.as_str()), "ar")
+    }
+    const _ = fs.remove_file(merged.as_str())
+    done
+}
+
+/// Runs a C compiler command; its failure is a compiler bug or a missing
+/// compiler.
+fn ran(cmd: Command, cc: [String]) -> Result[(), String] {
+    match cmd.output() {
+        Ok(o) => if o.status.success() { Ok(()) } else { Err(cc_failed(cc, o.stderr.as_str())) },
+        Err(e) => Err("C compiler `{cc[0]}` could not be run: {e} (set CC to choose another)"),
+    }
+}
+
+/// Runs a binary utility (`ar`, `objcopy`).
+fn tool(cmd: Command, name: str) -> Result[(), String] {
+    match cmd.output() {
+        Ok(o) => if o.status.success() { Ok(()) } else { Err("`{name}` failed: {o.stderr}") },
+        Err(e) => Err("`{name}` could not be run: {e}"),
+    }
 }

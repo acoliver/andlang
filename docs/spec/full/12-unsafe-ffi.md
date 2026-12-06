@@ -57,6 +57,30 @@ pub extern "C" fn add(a: i32, b: i32) -> i32 { a + b }
 - Linking: `@link("m")` on an extern block, or `[c] libraries` in the
   manifest.
 
+### 12.3.1 Libraries [ffi.lib] [core]
+
+`andlang build --lib FILE -o libname.a` builds a package as a library for
+a program written in another language, instead of an executable.
+
+- A library has no `main`. Its roots are its `@export` functions; one that
+  exports nothing is an error (E0005).
+- `--lib` (or `--lib=static`) writes an archive for the host's linker;
+  `--lib=shared` writes a shared library for the loader. Only the exported
+  names are visible to the host: the library's other functions and its copy
+  of the runtime are private, so several Andlang libraries can be linked
+  into one program.
+- A library does not take over the process: it installs no signal handlers,
+  reads no program arguments (`std.env.args()` is empty) and checks nothing
+  at exit. Standard output is the process's.
+- A panic in a library ends the host process (decision D010; [err.lib]).
+- A shared library is named by its file name (`@rpath/NAME` on macOS, the
+  soname elsewhere). Either kind replaces the file at `-o` in one step, so
+  a program linking or running the old library never sees part of a new
+  one.
+- `andlang check --lib` and `andlang emit-c --lib` check a library and
+  print its C, to be compiled with `-fvisibility=hidden`. `run` and `test`
+  need a program.
+
 ## 12.4 Function pointers [ffi.fnptr] [core]
 
 `extern "C" fn(i32) -> i32` is a copy, non-null function pointer type with

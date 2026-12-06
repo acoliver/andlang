@@ -62,6 +62,9 @@ pub struct Sources {
     /// Diagnostics are to be rendered in stage0's human format, which is
     /// not ported (only `--error-format=short` is).
     pub human: bool
+    /// Built as a library (`--lib`): no `main`; the `@export` functions
+    /// are its roots.
+    pub library: bool
 }
 
 /// The source number stage0 gives file `f`.

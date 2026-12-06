@@ -62,7 +62,9 @@ impl Globals {
             _ => "",
         }
         if f.export is Some(_) {
-            return "{hints}{ret} {self.mangle(src, i)}({ps})"
+            // A library is compiled with everything hidden but these.
+            const shown = if src.library { "__attribute__((visibility(\"default\"))) " } else { "" }
+            return "{shown}{hints}{ret} {self.mangle(src, i)}({ps})"
         }
         if self.em.split {
             // Called from other units; `inline` would not emit it either.

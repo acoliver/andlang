@@ -31,6 +31,10 @@
  * declares the state. */
 #ifdef AND_SECONDARY_UNIT
 #define AND_SHARED extern
+#elif defined(AND_LIBRARY)
+/* A library (`andlang build --lib`) is one unit and keeps its copy of the
+ * state to itself: another Andlang library in the program has its own. */
+#define AND_SHARED static
 #else
 #define AND_SHARED
 #endif

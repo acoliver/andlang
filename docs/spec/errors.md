@@ -10,6 +10,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0002 | C compiler not found or failed | driver |
 | E0003 | Cannot read source file | driver |
 | E0004 | `main` has the wrong signature (must be `fn main()`) | [items.fn] |
+| E0005 | A library (`--lib`) exports no function | [ffi.lib] |
 | E0101 | Source is not valid UTF-8 | [lex.source] |
 | E0102 | Lone carriage return | [lex.source] |
 | E0103 | Unterminated block comment | [lex.comment] |

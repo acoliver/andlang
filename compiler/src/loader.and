@@ -170,7 +170,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     for p in pkgs {
         pkg_names.push(p.name.clone())
     }
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, warnings: m.warnings, derived: generated, file_name, pkg_names, human: false })
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, warnings: m.warnings, derived: generated, file_name, pkg_names, human: false, library: false })
 }
 
 /// The last component of a path.
