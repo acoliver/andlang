@@ -1,0 +1,24 @@
+// spec: expr.order, expr.if, stmt.assign
+// since: v0.09
+// stdout: a c x z = 9\nq p r = -15\ns = 20\nmid\n
+// A value computed before an `if` is still the operand after it, whichever
+// branch ran.
+fn note(name: str, v: i64) -> i64 {
+    print("{name} ")
+    v
+}
+
+fn main() {
+    // The left operand is evaluated before the `if`, and used after it.
+    const a = note("a", 1) + (if note("c", 0) == 0 { note("x", 2) } else { note("y", 3) }) * note("z", 4)
+    println("= {a}")
+    // So is an argument evaluated before a later argument branches.
+    const b = note("p", if note("q", 1) == 1 { 5 } else { 6 }) - (if note("r", 0) == 1 { 10 } else { 20 })
+    println("= {b}")
+    // A compound assignment evaluates its value, then reads the variable.
+    var n: i64 = 5
+    n *= note("s", 3) + (if n > 4 { 1 } else { 0 })
+    println("= {n}")
+    const kind = if n > 100 { "big" } else if n > 10 { "mid" } else { "small" }
+    println("{kind}")
+}

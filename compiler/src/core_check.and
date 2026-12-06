@@ -1,10 +1,11 @@
 // Structural validation of the executable core (docs/design/
-// executable-core.md, section 2): every reference is in range and every
-// value is defined before it is used. It is not an ownership check; that
-// is done on the checked IR before lowering. A violation is a bug in the
-// lowering, so it is reported instead of run.
+// executable-core.md, section 2): every reference is in range, every
+// value is defined before it is used in the same block, and a call
+// passes as many arguments as its callee has parameters. It is not an
+// ownership check; that is done on the checked IR before lowering. A
+// violation is a bug in the lowering, so it is reported instead of run.
 
-import self.core.{CoreProgram, CoreFn, CoreOp, Input}
+import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Input}
 
 /// The problems of `p`, each naming the function and block.
 pub fn validate(p: CoreProgram) -> List[String] {
@@ -22,10 +23,18 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
     if f.entry as usize >= f.blocks.len() {
         problems.push("fn {i}: entry block {f.entry} does not exist")
     }
+    if f.params > f.slots {
+        problems.push("fn {i}: {f.params} parameters in {f.slots} slots")
+    }
     for (b, blk) in f.blocks.enumerate() {
         const at = "fn {i} block {b}"
         if blk.sites.len() != blk.ops.len() + 1 {
             problems.push("{at}: {blk.sites.len()} sites for {blk.ops.len()} operations and a terminator")
+        }
+        for s in blk.sites {
+            if s.file as usize >= p.files.len() {
+                problems.push("{at}: file {s.file} does not exist")
+            }
         }
         // Values are defined per visit of a block, so each must be
         // defined earlier in the same block.
@@ -34,40 +43,106 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
             defined.push(false)
         }
         for (k, op) in blk.ops.enumerate() {
-            match op {
-                .Const(v, l) => {
-                    if l as usize >= p.lits.len() {
-                        problems.push("{at} op {k}: literal {l} does not exist")
-                    }
-                    define(at, k, v, mut defined, mut problems)
-                },
-                .Compute(out, _, inputs) => {
-                    for input in inputs {
-                        match input {
-                            .Copy(v) => use_value(at, k, v, defined[..], mut problems),
-                        }
-                    }
-                    if out is Some(v) {
-                        define(at, k, v, mut defined, mut problems)
-                    }
-                },
-            }
+            const here = "{at} op {k}"
+            validate_op(p, f, here.as_str(), op, mut defined, mut problems)
         }
+        validate_term(f, at.as_str(), blk, defined[..], mut problems)
     }
 }
 
-fn define(at: str, k: usize, v: u32, mut defined: List[bool], mut problems: List[String]) {
+fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List[bool], mut problems: List[String]) {
+    match op {
+        .Const(v, l) => {
+            if l as usize >= p.lits.len() {
+                problems.push("{at}: literal {l} does not exist")
+            }
+            define(at, v, mut defined, mut problems)
+        },
+        .Load(v, s) => {
+            slot(f, at, s, mut problems)
+            define(at, v, mut defined, mut problems)
+        },
+        .Store(s, input) => {
+            slot(f, at, s, mut problems)
+            use_input(at, input, defined[..], mut problems)
+        },
+        .Compute(out, _, inputs) => {
+            for input in inputs {
+                use_input(at, input, defined[..], mut problems)
+            }
+            if out is Some(v) {
+                define(at, v, mut defined, mut problems)
+            }
+        },
+        .Call(out, callee, inputs) => {
+            if callee as usize >= p.fns.len() {
+                problems.push("{at}: function {callee} does not exist")
+            } else if p.fns[callee as usize].params as usize != inputs.len() {
+                problems.push("{at}: {inputs.len()} arguments for the {p.fns[callee as usize].params} parameters of function {callee}")
+            }
+            for input in inputs {
+                use_input(at, input, defined[..], mut problems)
+            }
+            if out is Some(v) {
+                define(at, v, mut defined, mut problems)
+            }
+        },
+    }
+}
+
+fn validate_term(f: CoreFn, at: str, blk: CoreBlock, defined: [bool], mut problems: List[String]) {
+    match blk.term {
+        .Ret(v) => {
+            if v is Some(x) {
+                use_value(at, x, defined, mut problems)
+            }
+        },
+        .Goto(t) => target(f, at, t, mut problems),
+        .Branch(c, t, e) => {
+            use_value(at, c, defined, mut problems)
+            target(f, at, t, mut problems)
+            target(f, at, e, mut problems)
+        },
+        .Abort(inputs) => {
+            for input in inputs {
+                use_input(at, input, defined, mut problems)
+            }
+        },
+        .Exit(v) => use_value(at, v, defined, mut problems),
+        .Unreachable => {},
+    }
+}
+
+fn target(f: CoreFn, at: str, b: u32, mut problems: List[String]) {
+    if b as usize >= f.blocks.len() {
+        problems.push("{at}: block {b} does not exist")
+    }
+}
+
+fn slot(f: CoreFn, at: str, s: u32, mut problems: List[String]) {
+    if s >= f.slots {
+        problems.push("{at}: slot s{s} is out of range")
+    }
+}
+
+fn define(at: str, v: u32, mut defined: List[bool], mut problems: List[String]) {
     if v as usize >= defined.len() {
-        problems.push("{at} op {k}: value v{v} is out of range")
+        problems.push("{at}: value v{v} is out of range")
     } else if defined[v as usize] {
-        problems.push("{at} op {k}: value v{v} is defined twice")
+        problems.push("{at}: value v{v} is defined twice")
     } else {
         defined[v as usize] = true
     }
 }
 
-fn use_value(at: str, k: usize, v: u32, defined: [bool], mut problems: List[String]) {
+fn use_input(at: str, input: Input, defined: [bool], mut problems: List[String]) {
+    match input {
+        .Copy(v) => use_value(at, v, defined, mut problems),
+    }
+}
+
+fn use_value(at: str, v: u32, defined: [bool], mut problems: List[String]) {
     if v as usize >= defined.len() || !defined[v as usize] {
-        problems.push("{at} op {k}: value v{v} is used before it is defined")
+        problems.push("{at}: value v{v} is used before it is defined")
     }
 }

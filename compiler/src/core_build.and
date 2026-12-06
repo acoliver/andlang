@@ -1,0 +1,99 @@
+// Building one function of the executable core: its blocks, values and
+// slots. A value belongs to the block that defines it; `here` makes one
+// available in the current block by keeping it in a slot, so the
+// lowering never has to know in advance which operands outlive a branch.
+
+import self.ast.{Span}
+import self.core.{CoreBlock, CoreOp, CoreTerm, Site, Rule, Input}
+
+pub struct FnBuilder {
+    /// The core file of the function's sites.
+    pub file: u32
+    pub values: u32
+    pub slots: u32
+    /// The block operations are added to.
+    pub current: u32
+    blocks: List[CoreBlock]
+    closed: List[bool]
+    /// The block that defines each value.
+    def_block: List[u32]
+}
+
+/// A builder with one open block, the function's entry.
+pub fn new_builder(file: u32) -> FnBuilder {
+    var fb = FnBuilder { file, values: 0, slots: 0, current: 0, blocks: List.new(), closed: List.new(), def_block: List.new() }
+    const _ = fb.new_block()
+    fb
+}
+
+impl FnBuilder {
+    /// A new value, defined in the current block.
+    pub fn value(mut self) -> u32 {
+        self.def_block.push(self.current)
+        self.values += 1
+        self.values - 1
+    }
+
+    pub fn slot(mut self) -> u32 {
+        self.slots += 1
+        self.slots - 1
+    }
+
+    pub fn new_block(mut self) -> u32 {
+        self.blocks.push(CoreBlock { ops: List.new(), sites: List.new(), term: CoreTerm.Unreachable })
+        self.closed.push(false)
+        (self.blocks.len() - 1) as! u32
+    }
+
+    /// Continues in block `b`.
+    pub fn start(mut self, b: u32) {
+        self.current = b
+    }
+
+    pub fn op(mut self, take op: CoreOp, take site: Site) {
+        mut ref blk = self.blocks[self.current as usize]
+        blk.ops.push(op)
+        blk.sites.push(site)
+    }
+
+    /// Ends the current block.
+    pub fn finish(mut self, take term: CoreTerm, take site: Site) {
+        const k = self.current as usize
+        mut ref blk = self.blocks[k]
+        blk.term = term
+        blk.sites.push(site)
+        self.closed[k] = true
+    }
+
+    /// Value `v` in the current block: itself if it is defined here.
+    /// Otherwise its block has ended, so it is stored to a new slot at
+    /// that block's end and loaded here (`sem.desugar.temp`).
+    pub fn here(mut self, v: u32, span: Span) -> u32 {
+        const from = self.def_block[v as usize] as usize
+        if from == self.current as usize {
+            return v
+        }
+        const s = self.slot()
+        const file = self.file
+        mut ref blk = self.blocks[from]
+        blk.ops.push(CoreOp.Store(s, Input.Copy(v)))
+        // Before the site of the block's terminator.
+        const at = blk.sites.len() - 1
+        blk.sites.insert(at, Site { file, span, rule: Rule.Temp })
+        const out = self.value()
+        self.op(CoreOp.Load(out, s), Site { file, span, rule: Rule.Temp })
+        out
+    }
+
+    /// The blocks; one never ended is unreachable.
+    pub fn take_blocks(mut self) -> List[CoreBlock] {
+        const none = Span { start: 0, end: 0 }
+        for k in 0..self.blocks.len() {
+            if !self.closed[k] {
+                self.blocks[k].sites.push(Site { file: self.file, span: none, rule: Rule.Jump })
+                self.closed[k] = true
+            }
+        }
+        std.mem.replace(mut self.blocks, List.new())
+    }
+}

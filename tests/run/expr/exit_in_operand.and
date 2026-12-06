@@ -1,0 +1,14 @@
+// spec: err.exit, expr.order
+// since: v0.09
+// exit: 3
+// stdout: no line end
+// stderr: status 3\n
+// `std.process.exit` inside an operand ends the process there: standard
+// output is flushed, and the pending addition and `println` never happen.
+fn code(x: i32) -> i32 { x - 300 }
+
+fn main() {
+    print("no line end")
+    eprintln("status {code(303)}")
+    println("{code(1) + (if code(300) == 0 { std.process.exit(code(303)) } else { 5 })}")
+}

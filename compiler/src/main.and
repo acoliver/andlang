@@ -146,6 +146,7 @@ import self.driver.{parse_options}
 import self.emit_split
 import self.core
 import self.core_check
+import self.core_build
 import self.core_lower
 import self.interp
 import self.interp_main.{interp_command}

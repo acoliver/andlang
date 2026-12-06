@@ -1,32 +1,61 @@
 // The executable core ([sem.core]; docs/design/executable-core.md): an
 // explicitly ordered control-flow graph per function, lowered from the
 // checked IR after move checking, which the reference interpreter runs.
-// Values are single-assignment within an execution of a block; every
+// A value is defined once per visit of its block and never read in
+// another block; what crosses blocks or calls lives in a slot. Every
 // operation carries the source site and the rule that produced it, so a
 // trace can name the desugaring responsible for each step.
 //
 // The schema grows slice by slice: a form the lowering does not handle
-// yet is refused at its span (exit 3), never run approximately.
+// yet is refused at its span (exit 3), never run approximately. A call
+// is an operation rather than a terminator for now: a panic or exit in
+// the callee ends the process (D010), so there is no second edge yet.
 
-import self.ast.{Span}
+import self.ast.{Span, BinOp}
+import self.types.{IntTy}
+import self.value.{Wide}
+import self.token.{quoted}
 
 /// A primitive with a fixed meaning (a closed set, not a user symbol).
-pub copy enum Prim { Print, Println, Eprint, Eprintln }
+pub copy enum Prim {
+    /// Write the inputs' text to standard output or standard error
+    /// (after flushing standard output), `ln` with a line end.
+    Print, Println, Eprint, Eprintln,
+    /// Integer arithmetic of the type, checked ([types.int.overflow]): an
+    /// overflow, a zero divisor or an oversized shift aborts at the site.
+    Arith(BinOp, IntTy),
+    /// A comparison of two integers, booleans or strings.
+    Compare(BinOp),
+}
 
 impl Prim {
-    pub fn name(self) -> str {
+    pub fn show(self) -> String {
         match self {
-            .Print => "print",
-            .Println => "println",
-            .Eprint => "eprint",
-            .Eprintln => "eprintln",
+            .Print => "print".to_string(),
+            .Println => "println".to_string(),
+            .Eprint => "eprint".to_string(),
+            .Eprintln => "eprintln".to_string(),
+            .Arith(op, t) => "{op_name(op)}.{t.name()}",
+            .Compare(op) => op_name(op).to_string(),
         }
+    }
+}
+
+/// The name of an operator in dumps.
+fn op_name(op: BinOp) -> str {
+    match op {
+        .Add => "add", .Sub => "sub", .Mul => "mul", .Div => "div", .Rem => "rem",
+        .Shl => "shl", .Shr => "shr", .BitAnd => "and", .BitOr => "or", .BitXor => "xor",
+        .Eq => "eq", .Ne => "ne", .Lt => "lt", .Gt => "gt", .Le => "le", .Ge => "ge",
+        _ => "?",
     }
 }
 
 /// A constant of the program.
 pub enum Lit {
     Str(String),
+    Int(Wide, IntTy),
+    Bool(bool),
 }
 
 /// An operand: a value read without consuming anything.
@@ -37,34 +66,68 @@ pub copy enum Input {
 pub enum CoreOp {
     /// Defines value `.0` as literal `.1`.
     Const(u32, u32),
+    /// Defines value `.0` as a copy of slot `.1`.
+    Load(u32, u32),
+    /// Sets slot `.0`.
+    Store(u32, Input),
     /// Applies a primitive to its inputs, defining value `.0` if it has one.
     Compute(u32?, Prim, List[Input]),
+    /// Calls function `.1` with its arguments in parameter order,
+    /// defining value `.0` if it returns one.
+    Call(u32?, u32, List[Input]),
 }
 
 pub enum CoreTerm {
-    /// Returns from the function (a `()` result).
-    Ret,
+    /// Returns from the function, with a value unless it returns `()`.
+    Ret(u32?),
+    Goto(u32),
+    /// To block `.1` if value `.0` is true, else to `.2`.
+    Branch(u32, u32, u32),
+    /// A panic whose message is the inputs' text ([err.panic]): status 101.
+    Abort(List[Input]),
+    /// Ends the process with the status in value `.0` ([err.exit]).
+    Exit(u32),
     /// Control cannot reach here.
     Unreachable,
 }
 
 /// The desugaring rule that produced an operation (`sem.desugar.*`).
-pub copy enum Rule { Fn, Print }
+pub copy enum Rule { Literal, Read, Let, Assign, CompoundAssign, Ops, Temp, If, Call, Print, Panic, Exit, Jump }
 
 impl Rule {
     pub fn label(self) -> str {
         match self {
-            .Fn => "sem.desugar.fn",
+            .Literal => "sem.desugar.literal",
+            .Read => "sem.desugar.read",
+            .Let => "sem.desugar.let",
+            .Assign => "sem.desugar.assign",
+            .CompoundAssign => "sem.desugar.compound-assign",
+            .Ops => "sem.desugar.ops",
+            .Temp => "sem.desugar.temp",
+            .If => "sem.desugar.if",
+            .Call => "sem.desugar.call",
             .Print => "sem.desugar.print",
+            .Panic => "sem.desugar.panic",
+            .Exit => "sem.desugar.exit",
+            .Jump => "sem.desugar.jump",
         }
     }
 }
 
 /// Where an operation comes from, and the desugaring rule that made it.
+/// `file` indexes the program's `files`; a panic at the operation reports
+/// the line and column of the span's start.
 pub struct Site {
     pub file: u32
     pub span: Span
     pub rule: Rule
+}
+
+/// A source file of the program: the name panic locations give it, and
+/// its text (for the line and column of a site).
+pub struct SourceFile {
+    pub name: String
+    pub text: String
 }
 
 pub struct CoreBlock {
@@ -78,6 +141,9 @@ pub struct CoreFn {
     /// The function's index in the checked program.
     pub source: u32
     pub name: String
+    /// The first `params` slots are the parameters.
+    pub params: u32
+    pub slots: u32
     /// How many values the function defines.
     pub values: u32
     pub blocks: List[CoreBlock]
@@ -87,6 +153,8 @@ pub struct CoreFn {
 pub struct CoreProgram {
     pub fns: List[CoreFn]
     pub lits: List[Lit]
+    /// The files of the sites.
+    pub files: List[SourceFile]
     /// The function the program starts in (`main`).
     pub entry: u32
 }
@@ -98,10 +166,12 @@ pub fn dump_core(p: CoreProgram) -> String {
     for (i, l) in p.lits.enumerate() {
         match l {
             .Str(s) => out.push_str("  lit {i} str {quoted(s.as_str())}\n"),
+            .Int(w, t) => out.push_str("  lit {i} int {w.to_string()} {t.name()}\n"),
+            .Bool(b) => out.push_str("  lit {i} bool {b}\n"),
         }
     }
     for (i, f) in p.fns.enumerate() {
-        out.push_str("  fn {i} {f.name} source={f.source} values={f.values} entry={f.entry}\n")
+        out.push_str("  fn {i} {f.name} source={f.source} params={f.params} slots={f.slots} values={f.values} entry={f.entry}\n")
         for (b, blk) in f.blocks.enumerate() {
             out.push_str("    block {b}\n")
             for (k, op) in blk.ops.enumerate() {
@@ -113,44 +183,42 @@ pub fn dump_core(p: CoreProgram) -> String {
     out
 }
 
+fn dump_inputs(inputs: [Input]) -> String {
+    var args = List[String].new()
+    for i in inputs {
+        match i {
+            .Copy(v) => args.push("v{v}"),
+        }
+    }
+    const sep = ", "
+    args.join(sep)
+}
+
 fn dump_op(op: CoreOp) -> String {
     match op {
         .Const(v, l) => "v{v} = const {l}",
+        .Load(v, s) => "v{v} = load s{s}",
+        .Store(s, input) => match input {
+            .Copy(v) => "store s{s}, v{v}",
+        },
         .Compute(out, prim, inputs) => {
-            var args = List[String].new()
-            for i in inputs {
-                match i {
-                    .Copy(v) => args.push("v{v}"),
-                }
-            }
             const head = if out is Some(v) { "v{v} = " } else { "".to_string() }
-            const sep = ", "
-            const joined = args.join(sep)
-            "{head}{prim.name()}({joined})"
+            "{head}{prim.show()}({dump_inputs(inputs[..])})"
+        },
+        .Call(out, f, inputs) => {
+            const head = if out is Some(v) { "v{v} = " } else { "".to_string() }
+            "{head}call f{f}({dump_inputs(inputs[..])})"
         },
     }
 }
 
 fn dump_term(t: CoreTerm) -> String {
     match t {
-        .Ret => "ret".to_string(),
+        .Ret(v) => if v is Some(x) { "ret v{x}" } else { "ret".to_string() },
+        .Goto(b) => "goto {b}",
+        .Branch(c, t, e) => "branch v{c} ? {t} : {e}",
+        .Abort(inputs) => "abort({dump_inputs(inputs[..])})",
+        .Exit(v) => "exit v{v}",
         .Unreachable => "unreachable".to_string(),
     }
-}
-
-/// A string as a double-quoted literal with `\n`, `\t`, `\\` and `\"`
-/// escaped and other control bytes as `\u{..}`.
-fn quoted(s: str) -> String {
-    var out = "\"".to_string()
-    for c in s.chars() {
-        match c {
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            _ => if (c as u32) < 32 { out.push_str("\\u{{{c as u32}}}") } else { out.push(c) },
-        }
-    }
-    out.push('"')
-    out
 }

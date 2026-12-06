@@ -1,0 +1,12 @@
+// spec: err.exit
+// since: v0.09
+// exit: 255
+// stdout: leaving\n
+// A negative code is passed to the system as it is: a POSIX system
+// reports its low eight bits.
+fn code() -> i32 { 0 - 1 }
+
+fn main() {
+    println("leaving")
+    std.process.exit(code())
+}

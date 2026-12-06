@@ -1,8 +1,15 @@
 # Executable core for Andlang v0.2
 
-Status: **proposed design** for gate (b)2 of
-[`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md); nothing is
-implemented yet.
+Status: design for gate (b)2 of
+[`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
+in slices. **Progress: 35 of the 510 applicable run fixtures** give the
+same output, status and panic text interpreted as compiled
+(`stage0/tests/interpreter.rs` asserts the exact count); the rest are
+refused before running. Implemented so far: functions of the program
+over integers, booleans and `str`; locals; calls; checked arithmetic and
+comparisons; `if`; formatted output; `panic`; `exit`. The schema in the
+code (`compiler/src/core.and`) is the part of section 2 those need: a
+call is still an operation, since nothing unwinds.
 Repository audit: `37063e41`. The design is for the self-hosted compiler, not
 Rust stage0. It does not approve #17(a), D023, or an assurance profile. “Core”
 below means the **executable** core of [sem.core], not the smaller ownership

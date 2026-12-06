@@ -1,51 +1,82 @@
 // The reference interpreter ([sem.interp]; docs/design/executable-core.md,
 // section 5): runs the executable core step by step, preferring clarity
 // to speed. Its output must equal the compiled program's byte for byte
-// ([sem.diff]).
+// ([sem.diff]): what is printed, the text and location of a panic, and
+// the exit status.
+//
+// Integer arithmetic and comparison are the constant evaluator's
+// (const_ops.and), so a constant and a run-time value cannot disagree.
 
-import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Lit, Prim, Input}
+import self.core.{CoreProgram, CoreOp, CoreTerm, Lit, Prim, Input, Site}
+import self.value.{Value, Wide}
+import self.const_ops.{int_op, compare_values}
+import self.diag.{line_col}
+import std.process
 
-/// A run-time value.
-enum Val {
-    Unset,
-    Str(String),
-    Unit,
-}
+/// The exit status of a panic ([err.panic]).
+const PANIC_STATUS: i32 = 101
 
 /// Runs the program from its entry; returns the exit status.
 pub fn run_core(p: CoreProgram) -> i32 {
-    call(p, p.entry as usize)
+    const _ = call(p, p.entry as usize, List.new())
     0
 }
 
-fn call(p: CoreProgram, i: usize) {
+/// Runs function `i` with its arguments; its result (`()` if none).
+fn call(p: CoreProgram, i: usize, take args: List[Value]) -> Value {
     ref f = p.fns[i]
-    var vals = List[Val].with_capacity(f.values as usize)
+    var slots = args
+    while slots.len() < f.slots as usize {
+        slots.push(Value.Unit)
+    }
+    var vals = List[Value].with_capacity(f.values as usize)
     for _ in 0..f.values {
-        vals.push(Val.Unset)
+        vals.push(Value.Unit)
     }
     var b = f.entry as usize
-    while true {
+    loop {
         ref blk = f.blocks[b]
-        for op in blk.ops {
-            step(p, op, mut vals)
+        for (k, op) in blk.ops.enumerate() {
+            step(p, op, blk.sites[k], mut vals, mut slots)
         }
+        ref site = blk.sites[blk.ops.len()]
         match blk.term {
-            .Ret => return,
+            .Ret(v) => return match v {
+                Some(x) => vals[x as usize].clone(),
+                None => Value.Unit,
+            },
+            .Goto(t) => { b = t as usize },
+            .Branch(c, t, e) => { b = if truth(vals[c as usize]) { t as usize } else { e as usize } },
+            .Abort(inputs) => abort(p, site, text(inputs[..], vals[..]).as_str()),
+            .Exit(v) => process.exit(status(int(vals[v as usize]))),
             .Unreachable => panic("the interpreter reached unreachable code in {f.name}"),
         }
     }
 }
 
-fn step(p: CoreProgram, op: CoreOp, mut vals: List[Val]) {
+fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots: List[Value]) {
     match op {
         .Const(v, l) => {
             vals[v as usize] = match p.lits[l as usize] {
-                .Str(s) => Val.Str(s.clone()),
+                .Str(s) => Value.Str(s.clone()),
+                .Int(w, _) => Value.Int(w),
+                .Bool(x) => Value.Bool(x),
             }
         },
+        .Load(v, s) => { vals[v as usize] = slots[s as usize].clone() },
+        .Store(s, input) => { slots[s as usize] = get(input, vals[..]) },
         .Compute(out, prim, inputs) => {
-            const r = compute(prim, inputs[..], vals[..])
+            const r = compute(p, prim, inputs[..], vals[..], site)
+            if out is Some(v) {
+                vals[v as usize] = r
+            }
+        },
+        .Call(out, callee, inputs) => {
+            var args = List[Value].with_capacity(inputs.len())
+            for input in inputs {
+                args.push(get(input, vals[..]))
+            }
+            const r = call(p, callee as usize, args)
             if out is Some(v) {
                 vals[v as usize] = r
             }
@@ -53,22 +84,81 @@ fn step(p: CoreProgram, op: CoreOp, mut vals: List[Val]) {
     }
 }
 
-fn compute(prim: Prim, inputs: [Input], vals: [Val]) -> Val {
-    match prim {
-        .Print => print(text(inputs[0], vals)),
-        .Println => println(text(inputs[0], vals)),
-        .Eprint => eprint(text(inputs[0], vals)),
-        .Eprintln => eprintln(text(inputs[0], vals)),
+fn get(input: Input, vals: [Value]) -> Value {
+    match input {
+        .Copy(v) => vals[v as usize].clone(),
     }
-    Val.Unit
 }
 
-fn text(input: Input, vals: [Val]) -> str {
-    const v = match input {
-        .Copy(v) => v,
+fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: Site) -> Value {
+    match prim {
+        .Print => print(text(inputs, vals).as_str()),
+        .Println => println(text(inputs, vals).as_str()),
+        // `eprint` flushes standard output first, as the program's does.
+        .Eprint => eprint(text(inputs, vals).as_str()),
+        .Eprintln => eprintln(text(inputs, vals).as_str()),
+        .Arith(op, t) => {
+            const (a, b) = (int(get(inputs[0], vals)), int(get(inputs[1], vals)))
+            var r = int_op(op, a, b, t, site.span)
+            return match take r {
+                Ok(v) => v,
+                Err(stop) => match stop {
+                    .Panic(msg, _) => abort(p, site, msg),
+                    _ => panic("the interpreter met an integer operation it cannot evaluate"),
+                },
+            }
+        },
+        .Compare(op) => return match compare_values(op, get(inputs[0], vals), get(inputs[1], vals)) {
+            Some(r) => Value.Bool(r),
+            None => panic("the interpreter compared values it cannot compare"),
+        },
     }
-    match vals[v as usize] {
-        .Str(s) => s.as_str(),
-        _ => panic("the interpreter read v{v}, which is not a string"),
+    Value.Unit
+}
+
+/// The text of a message's pieces, as `Display` formats them.
+fn text(inputs: [Input], vals: [Value]) -> String {
+    var out = String.new()
+    for input in inputs {
+        const v = match input {
+            .Copy(v) => v,
+        }
+        match vals[v as usize] {
+            .Str(s) => out.push_str(s.as_str()),
+            .Int(w) => out.push_str(w.to_string().as_str()),
+            .Bool(x) => out.push_str(if x { "true" } else { "false" }),
+            _ => panic("the interpreter formatted v{v}, which has no text"),
+        }
     }
+    out
+}
+
+/// A panic at `site`: standard output is flushed, then the message and
+/// the location on standard error, and the process ends
+/// (`and_panic` in the C runtime).
+fn abort(p: CoreProgram, site: Site, msg: str) -> Never {
+    ref f = p.files[site.file as usize]
+    const (line, col) = line_col(f.text.as_str(), site.span.start)
+    eprint("panic: {msg}\n  at {f.name}:{line}:{col}\n")
+    process.exit(PANIC_STATUS)
+}
+
+fn truth(v: Value) -> bool {
+    match v {
+        .Bool(x) => x,
+        _ => panic("the interpreter branched on a value that is not a bool"),
+    }
+}
+
+fn int(v: Value) -> Wide {
+    match v {
+        .Int(w) => w,
+        _ => panic("the interpreter read a value that is not an integer"),
+    }
+}
+
+/// An `i32` exit status.
+fn status(w: Wide) -> i32 {
+    const m = w.mag as! i64
+    (if w.neg { -m } else { m }) as! i32
 }
