@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 170 of the 514 applicable run fixtures** give the
+in slices. **Progress: 262 of the 515 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
 refused before running, and none differs. Implemented so far: functions
@@ -11,10 +11,11 @@ arrays and views of them; locals; calls, with `mut` arguments; checked
 arithmetic, unary operators and comparisons; `as` and `as!` to
 integers; `&&` and `||`; `if`, `loop`, `while` and `for` over a range;
 `break` (with a value), `continue` and `return`; `defer`, run on every
-exit but a panic; reads and writes of a path into a local, each index
-checked in order; slicing with the runtime's range checks; formatted
-strings and output; the `String` built-ins that need no `char`;
-`panic`; `exit`.
+exit but a panic; `match` and `is` with guards and literal, range,
+tuple, or- and binding patterns; reads and writes of a path into a
+local, each index checked in order; slicing with the runtime's range
+checks; formatted strings and output; the `String` built-ins that need
+no `char`; `panic`; `exit`.
 
 Two simplifications rest on the law of exclusivity ([own.excl]) and
 are stated in `compiler/src/core_place.and`: a view (`[T]`) is a copy
@@ -28,11 +29,11 @@ observe a drop, since only one that leaks can make a debug build report
 memory at exit, and nothing that leaks is lowered yet. Drops come with
 the first type whose destruction is observable.
 
-Mutants of each slice's rules (38 so far) each changed the output of an
+Mutants of each slice's rules (47 so far) each changed the output of an
 interpreted fixture. A refusal names the type or the form it stopped
-at: of the 344 refused, 92 stop at a `match` and 45 at a struct local,
-so those come next. The schema
-in the code (`compiler/src/core.and`) is the part of section 2 those need: a
+at: of the 253 refused, 45 stop at a struct local and 13 at a `ref`
+binding, and enums (`Option`, `Box`) follow, so those come next. The
+schema in the code (`compiler/src/core.and`) is the part of section 2 those need: a
 call is still an operation, since nothing unwinds.
 Repository audit: `37063e41`. The design is for the self-hosted compiler, not
 Rust stage0. It does not approve #17(a), D023, or an assurance profile. “Core”

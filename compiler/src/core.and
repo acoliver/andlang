@@ -162,7 +162,7 @@ pub enum CoreTerm {
 }
 
 /// The desugaring rule that produced an operation (`sem.desugar.*`).
-pub copy enum Rule { Literal, Read, Place, Aggregate, Slice, Move, Let, Assign, CompoundAssign, Ops, Logic, Convert, Intrinsic, Format, Temp, If, Loop, While, For, Call, Print, Panic, Exit, Jump }
+pub copy enum Rule { Literal, Read, Place, Aggregate, Slice, Match, Pattern, Is, Move, Let, Assign, CompoundAssign, Ops, Logic, Convert, Intrinsic, Format, Temp, If, Loop, While, For, Call, Print, Panic, Exit, Jump }
 
 impl Rule {
     pub fn label(self) -> str {
@@ -172,6 +172,9 @@ impl Rule {
             .Place => "sem.desugar.place",
             .Aggregate => "sem.desugar.aggregate",
             .Slice => "sem.desugar.slice",
+            .Match => "sem.desugar.match",
+            .Pattern => "sem.desugar.pattern",
+            .Is => "sem.desugar.is",
             .Move => "sem.desugar.move",
             .Intrinsic => "sem.desugar.intrinsic",
             .Format => "sem.desugar.format",

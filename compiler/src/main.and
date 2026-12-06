@@ -150,6 +150,7 @@ import self.core_build
 import self.core_lower
 import self.core_control
 import self.core_place
+import self.core_match
 import self.interp
 import self.interp_main.{interp_command}
 

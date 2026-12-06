@@ -1,0 +1,176 @@
+// Lowering `match` and `is` to the executable core: the scrutinee once,
+// then each arm's pattern tested in order, its bindings stored as the
+// tests pass, then its guard (docs/design/executable-core.md, section 4,
+// `sem.desugar.match`, `sem.desugar.pattern`, `sem.desugar.is`).
+//
+// The scrutinee is a value, as places are (`core_place.and`): a
+// binding of a place's part that is not a copy would move out of the
+// place, which is not lowered yet.
+
+import self.ast.{Span, BinOp}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, Pat, Arm}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input}
+import self.core_lower.{Lower, Out, Unsupported}
+import self.core_place.{place_in}
+import self.value.{Wide}
+
+impl Lower {
+    /// `match scrut { arms }`: an arm whose pattern or guard fails goes on
+    /// to the next; none failing is unreachable, since matches are
+    /// exhaustive.
+    pub fn match_expr(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, scrut: Id[Expr], arms: [Arm], moves: bool) -> Result[Out, Unsupported] {
+        const v = match self.scrutinee(g, src, b, scrut, moves, span)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        const st = b.exprs.get(scrut).ty
+        const result = if ty is .Unit || ty is .Never { None } else { Some(self.fb.slot()) }
+        const end = self.fb.new_block()
+        var reaches = false
+        for a in arms {
+            const fail = self.fb.new_block()
+            self.pat(g, src, b, v, st, a.pat, fail, span)?
+            if a.guard is Some(c) {
+                const ok = self.fb.new_block()
+                match self.operand(g, src, b, c)? {
+                    Some(x) => {
+                        const here = self.fb.here(x, span)
+                        self.end(CoreTerm.Branch(here, ok, fail), span, Rule.Match)
+                    },
+                    None => {},
+                }
+                self.fb.start(ok)
+            }
+            match self.expr(g, src, b, a.body)? {
+                .Value(x) => {
+                    if result is Some(slot) {
+                        self.store(slot, x, span, Rule.Match)
+                    }
+                    self.end(CoreTerm.Goto(end), span, Rule.Match)
+                    reaches = true
+                },
+                .Unit => {
+                    self.end(CoreTerm.Goto(end), span, Rule.Match)
+                    reaches = true
+                },
+                .Never => {},
+            }
+            self.fb.start(fail)
+        }
+        self.end(CoreTerm.Unreachable, span, Rule.Match)
+        if !reaches {
+            return Ok(Out.Never)
+        }
+        self.fb.start(end)
+        match result {
+            Some(slot) => {
+                const x = self.fb.value()
+                self.emit(CoreOp.Load(x, slot), span, Rule.Match)
+                Ok(Out.Value(x))
+            },
+            None => Ok(Out.Unit),
+        }
+    }
+
+    /// `scrut is pat`: true, with the bindings stored, if it matches.
+    pub fn is_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, scrut: Id[Expr], p: Pat, moves: bool) -> Result[Out, Unsupported] {
+        const v = match self.scrutinee(g, src, b, scrut, moves, span)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        const result = self.fb.slot()
+        const (fail, end) = (self.fb.new_block(), self.fb.new_block())
+        self.pat(g, src, b, v, b.exprs.get(scrut).ty, p, fail, span)?
+        self.store(result, self.lit(Lit.Bool(true), span), span, Rule.Is)
+        self.end(CoreTerm.Goto(end), span, Rule.Is)
+        self.fb.start(fail)
+        self.store(result, self.lit(Lit.Bool(false), span), span, Rule.Is)
+        self.end(CoreTerm.Goto(end), span, Rule.Is)
+        self.fb.start(end)
+        const x = self.fb.value()
+        self.emit(CoreOp.Load(x, result), span, Rule.Is)
+        Ok(Out.Value(x))
+    }
+
+    /// The scrutinee's value, evaluated once. None if it never completes.
+    fn scrutinee(mut self, g: Globals, src: Sources, b: Body, scrut: Id[Expr], moves: bool, span: Span) -> Result[u32?, Unsupported] {
+        const st = b.exprs.get(scrut).ty
+        if moves && !g.is_copy(src, st) && place_in(b, scrut) is Some(_) {
+            return Err(self.refuse(span, "a match that moves out of a place"))
+        }
+        self.operand(g, src, b, scrut)
+    }
+
+    /// Tests value `v` of type `t` against `p`, going to `fail` if it does
+    /// not match, else continuing in the current block with the
+    /// bindings stored.
+    fn pat(mut self, g: Globals, src: Sources, b: Body, v: u32, t: Ty, p: Pat, fail: u32, span: Span) -> Result[(), Unsupported] {
+        match p {
+            .Wild => Ok(()),
+            .Bind(id, sub) => {
+                if sub is Some(s) {
+                    self.pat(g, src, b, v, t, b.pats.get(s), fail, span)?
+                }
+                if !(t is .Unit) {
+                    self.store(id, v, span, Rule.Pattern)
+                }
+                Ok(())
+            },
+            .Int(w) => self.test_eq(v, self.int_lit(w, t, span)?, fail, span),
+            .Bool(x) => self.test_eq(v, self.lit(Lit.Bool(x), span), fail, span),
+            .Str(s) => self.test_eq(v, self.lit(Lit.Str(s.clone()), span), fail, span),
+            .Range(lo, hi) => {
+                const l = self.int_lit(lo, t, span)?
+                self.test(Prim.Compare(BinOp.Ge), v, l, fail, span)
+                const h = self.int_lit(hi, t, span)?
+                self.test(Prim.Compare(BinOp.Le), v, h, fail, span)
+                Ok(())
+            },
+            .Tuple(ps) => {
+                for (i, q) in ps.enumerate() {
+                    const ft = g.ir_field_ty(t, i as! u32)
+                    const x = self.compute(Prim.Field(i as! u32), [self.fb.here(v, span)][..], span, Rule.Pattern)
+                    self.pat(g, src, b, x, ft, q, fail, span)?
+                }
+                Ok(())
+            },
+            .Or(alts) => {
+                const ok = self.fb.new_block()
+                for (k, q) in alts.enumerate() {
+                    const next = if k + 1 == alts.len() { fail } else { self.fb.new_block() }
+                    self.pat(g, src, b, v, t, q, next, span)?
+                    self.end(CoreTerm.Goto(ok), span, Rule.Pattern)
+                    if k + 1 < alts.len() {
+                        self.fb.start(next)
+                    }
+                }
+                self.fb.start(ok)
+                Ok(())
+            },
+            _ => Err(self.refuse(span, "a pattern of a struct, variant or reference")),
+        }
+    }
+
+    fn int_lit(mut self, w: Wide, t: Ty, span: Span) -> Result[u32, Unsupported] {
+        match t {
+            .Int(it) => Ok(self.lit(Lit.Int(w, it), span)),
+            _ => Err(self.refuse(span, "a pattern literal of this type")),
+        }
+    }
+
+    fn test_eq(mut self, v: u32, x: u32, fail: u32, span: Span) -> Result[(), Unsupported] {
+        self.test(Prim.Compare(BinOp.Eq), v, x, fail, span)
+        Ok(())
+    }
+
+    /// Continues if `prim(v, x)` holds, else goes to `fail`.
+    fn test(mut self, prim: Prim, v: u32, x: u32, fail: u32, span: Span) {
+        const c = self.compute(prim, [self.fb.here(v, span), self.fb.here(x, span)][..], span, Rule.Pattern)
+        const ok = self.fb.new_block()
+        self.end(CoreTerm.Branch(c, ok, fail), span, Rule.Pattern)
+        self.fb.start(ok)
+    }
+}

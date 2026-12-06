@@ -429,25 +429,12 @@ impl Lower {
                 Ok(Out.Value(v))
             },
             .Field(..) | .Index(..) => self.projection(g, src, b, e),
+            .Match(scrut, arms, moves) => self.match_expr(g, src, b, ty, span, scrut, arms[..], moves),
+            .Is(scrut, p, moves) => self.is_expr(g, src, b, span, scrut, p, moves),
             .Tuple(xs) | .Array(xs) => self.build(g, src, b, span, xs[..]),
             .Repeat(x, n) => self.apply(g, src, b, span, Prim.Repeat(n), x, Rule.Aggregate),
             .Slice(base, lo, hi, inclusive) => self.slice(g, src, b, span, base, lo, hi, inclusive),
-            .Intrinsic(n, args) if n == "SliceLen" || n == "SliceIsEmpty" => {
-                const recv = match args[0] {
-                    .Borrow(r) => r,
-                    _ => return Err(self.refuse(span, "a sequence query of this argument")),
-                }
-                const seq = match self.operand(g, src, b, recv)? {
-                    Some(v) => v,
-                    None => return Ok(Out.Never),
-                }
-                const len = self.count(seq, span)
-                if n == "SliceLen" {
-                    return Ok(Out.Value(len))
-                }
-                const zero = self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)
-                Ok(Out.Value(self.compute(Prim.Compare(.Eq), [len, zero][..], span, Rule.Intrinsic)))
-            },
+            .Intrinsic(n, args) if n == "SliceLen" || n == "SliceIsEmpty" => self.seq_length(g, src, b, span, n == "SliceIsEmpty", args[0]),
             // The temporary's end is not observable for these types.
             .Temp(inner) => self.expr(g, src, b, inner),
             .Intrinsic(n, args) if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args[..]),

@@ -265,6 +265,24 @@ impl Lower {
         Ok(Out.Value(self.compute(Prim.Range(lo is Some(_), hi is Some(_)), vs[..], span, Rule.Slice)))
     }
 
+    /// `len()` of a sequence, or (`empty`) `is_empty()`.
+    pub fn seq_length(mut self, g: Globals, src: Sources, b: Body, span: Span, empty: bool, recv: CallArg) -> Result[Out, Unsupported] {
+        const r = match recv {
+            .Borrow(r) => r,
+            _ => return Err(self.refuse(span, "a sequence query of this argument")),
+        }
+        const seq = match self.operand(g, src, b, r)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        const len = self.count(seq, span)
+        if !empty {
+            return Ok(Out.Value(len))
+        }
+        const zero = self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)
+        Ok(Out.Value(self.compute(Prim.Compare(.Eq), [len, zero][..], span, Rule.Intrinsic)))
+    }
+
     /// The argument for a `mut` parameter: a local is lent as its slot;
     /// a part of one is copied to a new slot, which is lent and written
     /// back after the call (`write_back`). None if an index never

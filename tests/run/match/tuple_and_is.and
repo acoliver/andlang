@@ -1,0 +1,24 @@
+// spec: expr.match, expr.is, pat.forms, pat.bind
+// since: v0.09
+// stdout: second 7\nboth\nfirst 4\nsmall true false\npair 3 9\n
+// Tuple patterns that test and bind fields past the first, and `is`
+// with literal, range and tuple patterns.
+fn describe(p: (i64, i64)) -> String {
+    match p {
+        (0, y) => "second {y}",
+        (x, 0) => "first {x}",
+        _ => "both".to_string(),
+    }
+}
+
+fn main() {
+    println("{describe((0, 7))}")
+    println("{describe((1, 2))}")
+    println("{describe((4, 0))}")
+    const n = 3
+    const p = (3, 9)
+    println("small {n is 1..=5} {n is 4}")
+    if p is (3, y) {
+        println("pair {p.0} {y}")
+    }
+}
