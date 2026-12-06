@@ -1,6 +1,6 @@
-# Core0 and Core1: ownership soundness in Rocq
+# Core0, Core1, and Core2: ownership soundness in Rocq
 
-These are the first two kernel-checked slices of the v0.2 ownership model
+These are the first three kernel-checked slices of the v0.2 ownership model
 (D023). They do **not** discharge the full v0.2 release gate or establish
 that any Andlang implementation accepts exactly these programs.
 
@@ -171,15 +171,78 @@ rejected, and reading after a `take` is rejected. It also checks an owned
 move-and-return, execution of the accepted lookup, and a recursive typing
 derivation.
 
+## Core2: receiver-only two-phase calls
+
+[`Core2.v`](theories/Core2.v) adds `TakeExpr`: a by-value argument can be
+any owned expression, including a call. The `Arguments` state and
+`ToArgument` continuation evaluate these operands left to right, saving
+owned results outside the caller store until the callee is entered. An
+inner call may take arbitrarily many steps; its grants end on return, and
+its owned result cannot contain a borrow.
+
+A call first resolves and checks the places named by its `Lend` arguments,
+without granting any callee access. **Receiver-only** means exactly a `ByMut`
+formal at position zero in this calculus; there is no separate method
+syntax. Its reservation permits overlapping reads during argument
+computation, either by `CopyInt` or by a nested owned call that borrows the
+place shared. The reservation is a protection on the physical place, not
+a named shared grant. It cannot be bypassed through a delegated name and
+survives nested calls. Every other `mut` argument excludes overlapping
+reads as well as changes throughout argument evaluation, including during
+earlier arguments. Shared argument places are protected against changes.
+The model plans those protections before evaluating the owned arguments.
+
+The outer call's loans are checked against each other at their **activation
+modes**, so neither a shared nor an exclusive later lend overlapping the
+receiver may be passed to the same callee. No overlapping move, write, or
+nested exclusive acquisition is permitted while the receiver is reserved.
+After argument evaluation, the machine rechecks initialization and shape,
+drops just this call's pending protections, and installs the callee's
+grants, including the exclusive receiver. Ordinary live grants and any
+outer reservations still apply. This is a new typed reservation/activation
+rule, not a Core1 elaboration; hoisting owned operands alone would lose the
+restrictions during their evaluation.
+
+| Spec label | Core2 definition or rule |
+| --- | --- |
+| `own.excl` | `OwnExcl_reserve` checks the `reserve` plan; `OwnExcl_activate` types the pending call through activation. `authorize` checks pending protections independently of the Core1 grant chain. |
+| `own.param` | `OwnParam_take_expr` checks an owned operand under those protections; `OwnParam_take_result` accounts for the result before resuming argument evaluation. |
+| `own.init`, `own.excl` | `inputs_ok` is required both at reservation and in the post-argument facts. `live_inputs_sound` proves that the corresponding runtime checks succeed. |
+
+### Exact theorem
+
+[`theories/Core2Soundness.v`](theories/Core2Soundness.v):
+
+```coq
+Theorem core2_safety : forall initial reachable,
+    well_typed initial -> reaches initial reachable ->
+    well_typed reachable /\
+    ((exists M, advance reachable = Done M) \/ (exists next, step reachable next)).
+```
+
+These are Core2's `well_typed`, `advance`, `step` (`advance c = More c'`)
+and `reaches` (reflexive, transitive closure). `program_start` supplies the
+initial typing from `program_type p F` and `matches F M`. The theorem
+covers pending calls and all finite reachable configurations, not
+termination or correspondence with the surface checker.
+
+### Kernel-checked examples
+
+[`theories/Core2Examples.v`](theories/Core2Examples.v) uses a pair of integers
+as `xs`; `len` reads its first field and `push`/`set` update its second.
+
+| Call | Verdict |
+| --- | --- |
+| `push(mut xs, len(xs))` | Typable; the inner shared borrow ends before the outer exclusive grant is installed. Replays to `Done` with the updated pair. |
+| `set(mut xs, CopyInt(xs.first))` | Typable; also replays to `Done` with the updated pair. |
+| `push(mut xs, lend xs.first)` | Untypable for both shared and exclusive lends: the conflict would persist into the callee. |
+| `push(mut xs, take xs.first)` | Untypable: a move is a change, not a copy-out. |
+| `f(a, mut xs, len(xs))` | Untypable: the second formal is not the receiver, so its exclusive protection already excludes the inner shared borrow. |
+| `push(mut xs, writer(mut xs))` | Untypable: the nested writer cannot acquire its exclusive grant while the outer receiver is reserved. |
+
 ## Not modeled yet
 
-**v0.2 stays strict in this model.** Item 5 (two-phase receiver reservation
-and activation, including the overlapping copy-out receiver example) is
-cut; Core1 does not introduce a separate argument-evaluation permission
-phase. No call with an outstanding overlapping borrow argument qualifies
-for an exception.
-
-Still outside Core1: collection index paths; general local declarations
+Still outside Core2: collection index paths; general local declarations
 and `var`/`const` distinctions; early exits (`break`, `continue`, or a
 return in the middle of a body); `defer`; closures; destructors and drop
 order; panics; heap allocation and actual strings/slices; scoped
@@ -197,7 +260,6 @@ make -C formal check
 
 `check` scans the Rocq sources for forbidden declarations and tactics,
 rebuilds all modules in `_CoqProject`, requires the exact output
-`Closed under the global context` for each of `Print Assumptions
-core0_safety` and `Print Assumptions core1_safety`, and runs `rocq check`
-on every compiled project module. No Andlang checker or compiler is
-needed.
+`Closed under the global context` for `Print Assumptions` of
+`core0_safety`, `core1_safety`, and `core2_safety`, and runs `rocq check`
+on every compiled project module. No Andlang checker or compiler is needed.

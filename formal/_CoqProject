@@ -11,3 +11,8 @@ theories/Core1Typing.v
 theories/Core1Soundness.v
 theories/Core1Examples.v
 theories/Core1Assumptions.v
+theories/Core2.v
+theories/Core2Typing.v
+theories/Core2Soundness.v
+theories/Core2Examples.v
+theories/Core2Assumptions.v
