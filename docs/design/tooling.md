@@ -223,6 +223,79 @@ format; use `check` for a compiler-only stream. `--timings` cannot be
 combined with JSON. The default human format and `--error-format=short`
 are unchanged.
 
+## The formatter (`andlang fmt`)
+
+`andlang fmt` rewrites files into the canonical style. There are no options:
+one style keeps diffs small and gives models one form to learn. The design
+follows `gofmt` rather than `rustfmt`: it keeps the author's line breaks and
+fixes everything else.
+
+**Why keep line breaks.** In Andlang a line break can end a statement
+([lex.semi]), so line breaks are syntax, not layout. A formatter that
+reflowed lines to a width would have to prove that every break it adds or
+removes keeps the program's meaning. Keeping them removes that risk and the
+need for a line-width rule. Long lines are the author's to break; the
+formatter indents the result.
+
+**The rules.**
+
+- **Indentation:** four spaces per level, never tabs.
+  - A line inside brackets is one level deeper than the line that opened
+    the innermost bracket. Several brackets opened on one line add one
+    level, not several.
+  - A line that starts with closing brackets is at the level of the line
+    that opened the first of them, so `})` and `} else {` line up with
+    their opener.
+  - A line that continues a statement is one level deeper than the
+    statement's first line. Such a line starts with a continuation token
+    ([lex.semi]) or follows a line that ends in a binary operator. The same
+    applies to a signature's `requires`, `ensures` and `where` clauses.
+- **Spacing within a line:**
+  - one space around binary operators, `=`, `->`, `=>`, `as`, `is` and
+    `in`;
+  - none after a prefix operator (`-x`, `!done`, `*p`, `~bits`);
+  - none before `,`, `;`, `:`, `?`, `.`, `)` or `]`; one after `,`, `;`
+    and `:`;
+  - none between a callee, an indexed value or a generic name and its `(`
+    or `[` (`f(x)`, `xs[0]`, `List[T]`, `impl[T]`, `ref(table)`);
+  - none around `..` and `..=`;
+  - braces have one space inside (`{ x }`, `Point { x: 1 }`, `{}` when
+    empty), except an import group (`import a.{B, C}`).
+- **Blank lines:** at most one in a row. None at the start or end of a
+  file, which ends in one line break.
+- **Comments** keep their text and position: on their own line (indented
+  like the code that follows), or after code on the same line, separated by
+  one space. Trailing comments are not aligned into columns, so an edit to
+  one line never rewrites its neighbours.
+- **Semicolons:** the canonical form has none where a line break already
+  ends the statement. A `;` at the end of a line is removed when the next
+  line does not start with a continuation token and is not the end of the
+  block. A tail `;` that makes a block `()` stays (#5). `a; b` on one line
+  stays.
+- **Literals** are kept exactly, including the inside of strings and their
+  interpolations, and multiline strings.
+
+**Safety.** The formatter only formats files that lex and parse without
+errors. Before writing, it parses its own output and compares the syntax
+tree, without source positions, to the original's; if they differ, it
+writes nothing and reports an internal error. `andlang fmt --check` exits
+1 if any file would change, for CI.
+
+**Implementation.** The formatter prints the token stream, with the
+comments between tokens, and takes from the parser what tokens alone do not
+say: whether a `-`, `*` or `(` is prefix, binary or a call; a loop label
+before a value (`break outer (x, y)`); a block followed by an array
+(`while c {} [1, 2]`); and contract clauses. It is part of the self-hosted
+compiler; stage0 has no formatter.
+
+**Measured on the corpus** with a prototype of these rules: of the
+self-hosted compiler's 131 files and `std`'s 13, 5 change: four by a
+leading or doubled blank line, one by `impl[T] [T]` (an impl for slices),
+which tokens alone misread and the parser does not. Of the 1,468
+test files, 76 change: mostly compile-fail fixtures with deliberately odd
+layout or lexical errors (which the formatter refuses), and aligned
+trailing comments.
+
 ## LLM onboarding
 
 - `llms.txt` and a compact core spec (target: under 30k tokens).
