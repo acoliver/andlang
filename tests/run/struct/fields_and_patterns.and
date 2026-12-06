@@ -1,0 +1,29 @@
+// spec: items.struct, pat.forms, pat.bind, expr.match, own.ref, types.string
+// since: v0.09
+// stdout: origin\nx-axis 4\ny 2 3\nwide\nab cd\n
+// Struct patterns that test fields past the first, a struct built with
+// its fields out of order, a shared `ref` binding, and text slices.
+struct Point { x: i64, y: i64 }
+
+struct Label { name: String, width: usize }
+
+fn describe(p: Point) -> String {
+    match p {
+        Point { x: 0, y: 0 } => "origin".to_string(),
+        Point { x, y: 0 } => "x-axis {x}",
+        Point { x, y } => "y {y} {x}",
+    }
+}
+
+fn main() {
+    println("{describe(Point { x: 0, y: 0 })}")
+    println("{describe(Point { y: 0, x: 4 })}")
+    println("{describe(Point { y: 2, x: 3 })}")
+    const label = Label { width: 9, name: "abcd".to_string() }
+    ref l = label
+    if (l is Label { width: 5..=20, .. }) {
+        println("wide")
+    }
+    const text = l.name.as_str()
+    println("{text[..2]} {text[2..]}")
+}

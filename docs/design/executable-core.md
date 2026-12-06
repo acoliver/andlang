@@ -2,26 +2,27 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 262 of the 515 applicable run fixtures** give the
+in slices. **Progress: 322 of the 517 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
 refused before running, and none differs. Implemented so far: functions
 of the program over integers, booleans, `str`, `String`, and tuples,
-arrays and views of them; locals; calls, with `mut` arguments; checked
+arrays, views and structs of them (structs without `Drop` or an
+`invariant`); shared references and `ref` bindings; locals; calls, with `mut` arguments; checked
 arithmetic, unary operators and comparisons; `as` and `as!` to
 integers; `&&` and `||`; `if`, `loop`, `while` and `for` over a range;
 `break` (with a value), `continue` and `return`; `defer`, run on every
 exit but a panic; `match` and `is` with guards and literal, range,
-tuple, or- and binding patterns; reads and writes of a path into a
-local, each index checked in order; slicing with the runtime's range
-checks; formatted strings and output; the `String` built-ins that need
+tuple, struct, or- and binding patterns; reads and writes of a path
+into a local, each index checked in order; slicing of sequences and of
+text with the runtime's range and boundary checks; formatted strings and output; the `String` built-ins that need
 no `char`; `panic`; `exit`.
 
 Two simplifications rest on the law of exclusivity ([own.excl]) and
-are stated in `compiler/src/core_place.and`: a view (`[T]`) is a copy
-of the elements it views, and a `mut` argument is copied in and back
-out, since nothing else can reach the place while the view or the call
-is live. A program that breaks the law would show up as a difference
+are stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
+reference and a `ref` binding are copies of what they refer to, and a
+`mut` argument is copied in and back out, since nothing else can change
+the place while the borrow or the call is live. A program that breaks the law would show up as a difference
 from the compiled program, not be hidden. Raw pointers will need the
 addresses of section 2. A `String` is moved out of its slot (reading it
 again is an interpreter error) but not dropped: no admitted program can
@@ -29,11 +30,11 @@ observe a drop, since only one that leaks can make a debug build report
 memory at exit, and nothing that leaks is lowered yet. Drops come with
 the first type whose destruction is observable.
 
-Mutants of each slice's rules (47 so far) each changed the output of an
+Mutants of each slice's rules (54 so far) each changed the output of an
 interpreted fixture. A refusal names the type or the form it stopped
-at: of the 253 refused, 45 stop at a struct local and 13 at a `ref`
-binding, and enums (`Option`, `Box`) follow, so those come next. The
-schema in the code (`compiler/src/core.and`) is the part of section 2 those need: a
+at: of the 195 refused, the largest groups are values of type `Never`
+in a local or tuple (23), `char` (10), statics (9), `mut ref` bindings
+(8), floats (7) and enums (`Option`, `Box`). The schema in the code (`compiler/src/core.and`) is the part of section 2 those need: a
 call is still an operation, since nothing unwinds.
 Repository audit: `37063e41`. The design is for the self-hosted compiler, not
 Rust stage0. It does not approve #17(a), D023, or an assurance profile. “Core”

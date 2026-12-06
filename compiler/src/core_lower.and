@@ -99,14 +99,6 @@ pub fn kind_name(k: ExprKind) -> str {
     }
 }
 
-/// The name of a statement kind, for a refusal.
-pub fn stmt_name(s: Stmt) -> str {
-    match s {
-        .Let(..) => "Let", .LetRef(..) => "LetRef", .Defer(..) => "Defer", .Assign(..) => "Assign",
-        .CompoundAssign(..) => "CompoundAssign", .Expr(..) => "Expr",
-    }
-}
-
 /// A type whose values the core holds so far. All but `String` are
 /// copied freely. A `String` is moved, and changed in place through a
 /// `Loan`; it is not dropped, because nothing the core runs can observe
@@ -203,8 +195,8 @@ impl Lower {
             if !held(g, l.ty) {
                 return Err(self.refuse(l.decl, "a local of type `{g.ty_name(src, l.ty)}`".as_str()))
             }
-            if l.kind is .Ref(_) {
-                return Err(self.refuse(l.decl, "a `ref` binding"))
+            if l.kind is .Ref(true) {
+                return Err(self.refuse(l.decl, "a `mut ref` binding"))
             }
         }
         const file = self.file(src, b.file)
@@ -292,6 +284,17 @@ impl Lower {
                 }
                 Ok(Out.Unit)
             },
+            // A shared `ref` binding holds a copy of the place: the law of
+            // exclusivity keeps the place unchanged while it is live.
+            .LetRef(id, p) => {
+                const span = b.locals[id as usize].decl
+                match self.read_place(g, src, b, p, span)? {
+                    .Value(v) => self.store(id, v, span, Rule.Let),
+                    .Unit => {},
+                    .Never => return Ok(Out.Never),
+                }
+                Ok(Out.Unit)
+            },
             .Assign(p, e) => {
                 const span = b.exprs.get(e).span
                 match self.expr(g, src, b, e)? {
@@ -310,7 +313,6 @@ impl Lower {
                 self.defers.push(body)
                 Ok(Out.Unit)
             },
-            k => Err(self.refuse(Span { start: 0, end: 0 }, "the statement `{stmt_name(k)}`".as_str())),
         }
     }
 
@@ -428,7 +430,9 @@ impl Lower {
                 self.emit(CoreOp.Move(v, id), span, Rule.Move)
                 Ok(Out.Value(v))
             },
-            .Field(..) | .Index(..) => self.projection(g, src, b, e),
+            .Field(..) | .Index(..) | .Deref(_) => self.projection(g, src, b, e),
+            .AddrOf(p, false) => self.read_place(g, src, b, p, span),
+            .Struct(_, fields) => self.build_struct(g, src, b, span, fields[..]),
             .Match(scrut, arms, moves) => self.match_expr(g, src, b, ty, span, scrut, arms[..], moves),
             .Is(scrut, p, moves) => self.is_expr(g, src, b, span, scrut, p, moves),
             .Tuple(xs) | .Array(xs) => self.build(g, src, b, span, xs[..]),

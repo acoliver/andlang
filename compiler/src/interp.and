@@ -250,6 +250,7 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
             return Value.Int(i)
         },
         .Range(has_lo, has_hi) => return range(p, site, has_lo, has_hi, inputs, vals),
+        .TextRange(has_lo, has_hi) => return text_range(p, site, has_lo, has_hi, inputs, vals),
         .Text(name) => return text_op(p, name, inputs, vals, mut slots, site),
         .Convert(wrapping, t) => {
             const w = match get(inputs[0], vals) {
@@ -286,6 +287,30 @@ fn range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [Input]
         out.push(items[k as! usize].clone())
     }
     Value.Agg(take out)
+}
+
+/// `s[lo..hi]` of a `str`, checked as the C runtime's `and_str_slice`
+/// does: the range, then each bound on a character boundary.
+fn text_range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [Input], vals: [Value]) -> Value {
+    const s = string(get(inputs[0], vals))
+    const (lo, hi) = (int(get(inputs[1], vals)).mag, int(get(inputs[2], vals)).mag)
+    const len = s.len() as u64
+    if has_lo && !has_hi && lo > len {
+        abort(p, site, "range start index {lo} out of range for slice of length {len}")
+    }
+    if lo > hi {
+        abort(p, site, "slice index starts at {lo} but ends at {hi}")
+    }
+    if hi > len {
+        abort(p, site, "range end index {hi} out of range for slice of length {len}")
+    }
+    for i in [lo, hi] {
+        // A byte that continues a UTF-8 sequence is not a boundary.
+        if i < len && (s.as_str().byte_at(i as! usize) & 0xC0) == 0x80 {
+            abort(p, site, "byte index {i} is not a char boundary")
+        }
+    }
+    Value.Str(s.as_str()[lo as! usize..hi as! usize].to_string())
 }
 
 /// A text built-in (`Prim.Text`), as the C runtime's `and_string_*` and

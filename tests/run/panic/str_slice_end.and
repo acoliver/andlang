@@ -1,0 +1,12 @@
+// spec: types.string, expr.range, err.panic
+// since: v0.09
+// exit: 101
+// stdout: abc\n
+// stderr: panic: range end index 5 out of range for slice of length 3\n  at str_slice_end.and:10:15\n
+// Slicing a `str` past its end panics with the range check's message.
+fn main() {
+    const s = "abc"
+    println("{s[0..3]}")
+    const t = s[1..5]
+    println(t)
+}

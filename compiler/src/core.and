@@ -56,6 +56,9 @@ pub copy enum Prim {
     /// checked in the runtime's order; whether each bound was written
     /// decides which message a bad range gives ([expr.range]).
     Range(bool, bool),
+    /// `Range` of a `str`, whose bounds must also be character boundaries
+    /// ([types.string]).
+    TextRange(bool, bool),
     /// An integer or a boolean (0 or 1) converted to the type: by `as!`,
     /// wrapping (`true`), or by `as`, which only converts to a type
     /// holding every value.
@@ -81,6 +84,7 @@ impl Prim {
             .Count => "count".to_string(),
             .Bound => "bound".to_string(),
             .Range(lo, hi) => "range.{lo}.{hi}",
+            .TextRange(lo, hi) => "text_range.{lo}.{hi}",
             .Unary(op, t) => "{unop_name(op)}.{t.name()}",
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
         }

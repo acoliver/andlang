@@ -18,12 +18,27 @@ import self.core_lower.{Lower, Out, Unsupported}
 import self.value.{wide}
 
 /// A type whose values the core holds so far: integers, booleans, text,
-/// and tuples, arrays and views of them.
+/// tuples, arrays and views of them, structs whose destruction and
+/// construction run nothing (no `Drop`, no `invariant`), and shared
+/// references, held as a copy of what they refer to.
 pub fn held(g: Globals, t: Ty) -> bool {
     match t {
         .Int(_) | .Bool | .Str | .String | .Unit => true,
         .Array(a) => held(g, g.tables.arrays[a as usize].0),
         .Slice(s) => held(g, g.tables.slices[s as usize]),
+        .Ref(r) => !g.tables.refs[r as usize].1 && held(g, g.tables.refs[r as usize].0),
+        .Struct(s) => {
+            ref info = g.structs[s as usize]
+            if info.drop_fn is Some(_) || !info.invariants.is_empty() {
+                return false
+            }
+            for f in info.fields {
+                if !held(g, f.ty) || f.ty is .Unit {
+                    return false
+                }
+            }
+            true
+        },
         .Tuple(id) => {
             for x in g.tables.tuples[id as usize] {
                 if !held(g, x) {
@@ -49,6 +64,11 @@ pub fn place_in(b: Body, e: Id[Expr]) -> Place? {
         .Index(base, idx) => {
             var p = place_in(b, base)?
             p.path.push(Proj.Index(idx, x.span))
+            Some(p)
+        },
+        .Deref(base) => {
+            var p = place_in(b, base)?
+            p.path.push(Proj.Deref)
             Some(p)
         },
         _ => None,
@@ -98,7 +118,9 @@ impl Lower {
                     self.emit(CoreOp.Compute(Some(checked), Prim.Bound, take inputs), at, Rule.Place)
                     steps.push(Step.Index(checked))
                 },
-                .Deref => return Err(self.refuse(span, "a dereference")),
+                // A shared reference is held as what it refers to.
+                .Deref if t is .Ref(r) && !g.tables.refs[r as usize].1 => {},
+                .Deref => return Err(self.refuse(span, "a dereference of this type")),
             }
             t = g.proj_ty(t, pr)
         }
@@ -230,13 +252,35 @@ impl Lower {
         Ok(Out.Value(self.compute(Prim.Build, here[..], span, Rule.Aggregate)))
     }
 
+    /// A struct value: its fields evaluated in source order, then put in
+    /// declaration order (`sem.desugar.aggregate`).
+    pub fn build_struct(mut self, g: Globals, src: Sources, b: Body, span: Span, fields: [(u32, Id[Expr])]) -> Result[Out, Unsupported] {
+        var vals = List[(u32, u32)].new()
+        for f in fields {
+            match self.operand(g, src, b, f.1)? {
+                Some(v) => vals.push((f.0, v)),
+                None => return Ok(Out.Never),
+            }
+        }
+        var here = List[u32].new()
+        for i in 0..vals.len() {
+            for v in vals {
+                if v.0 as usize == i {
+                    here.push(self.fb.here(v.1, span))
+                }
+            }
+        }
+        if here.len() != vals.len() {
+            return Err(self.refuse(span, "a struct value without every field"))
+        }
+        Ok(Out.Value(self.compute(Prim.Build, here[..], span, Rule.Aggregate)))
+    }
+
     /// `seq[lo..hi]` (or `..=`): the sequence, then the bounds; a
     /// missing bound is the start or the end (`sem.desugar.slice`).
     pub fn slice(mut self, g: Globals, src: Sources, b: Body, span: Span, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?, inclusive: bool) -> Result[Out, Unsupported] {
         const bt = b.exprs.get(base).ty
-        if bt is .Str || bt is .String {
-            return Err(self.refuse(span, "a slice of text"))
-        }
+        const text = bt is .Str || bt is .String
         const seq = match self.operand(g, src, b, base)? {
             Some(v) => v,
             None => return Ok(Out.Never),
@@ -258,11 +302,14 @@ impl Lower {
                 const one = self.lit(Lit.Int(wide(false, 1), IntTy.Usize), span)
                 h = self.compute(Prim.Arith(.Add, IntTy.Usize), [self.fb.here(h, span), one][..], span, Rule.Slice)
             }
+        } else if text {
+            h = self.compute(Prim.Text("Len"), [self.fb.here(seq, span)][..], span, Rule.Slice)
         } else {
             h = self.count(seq, span)
         }
         const vs = [self.fb.here(seq, span), self.fb.here(l, span), self.fb.here(h, span)]
-        Ok(Out.Value(self.compute(Prim.Range(lo is Some(_), hi is Some(_)), vs[..], span, Rule.Slice)))
+        const prim = if text { Prim.TextRange(lo is Some(_), hi is Some(_)) } else { Prim.Range(lo is Some(_), hi is Some(_)) }
+        Ok(Out.Value(self.compute(prim, vs[..], span, Rule.Slice)))
     }
 
     /// `len()` of a sequence, or (`empty`) `is_empty()`.

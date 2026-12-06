@@ -150,7 +150,16 @@ impl Lower {
                 self.fb.start(ok)
                 Ok(())
             },
-            _ => Err(self.refuse(span, "a pattern of a struct, variant or reference")),
+            .Struct(_, fs) => {
+                for f in fs {
+                    const ft = g.ir_field_ty(t, f.0)
+                    const x = self.compute(Prim.Field(f.0), [self.fb.here(v, span)][..], span, Rule.Pattern)
+                    self.pat(g, src, b, x, ft, f.1, fail, span)?
+                }
+                Ok(())
+            },
+            .Deref(q) if t is .Ref(r) && !g.tables.refs[r as usize].1 => self.pat(g, src, b, v, g.tables.refs[r as usize].0, b.pats.get(q), fail, span),
+            _ => Err(self.refuse(span, "a pattern of a variant or this reference")),
         }
     }
 
