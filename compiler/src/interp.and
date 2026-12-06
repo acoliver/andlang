@@ -7,7 +7,7 @@
 // Integer arithmetic and comparison are the constant evaluator's
 // (const_ops.and), so a constant and a run-time value cannot disagree.
 
-import self.core.{CoreProgram, CoreOp, CoreTerm, Lit, Prim, Input, Site}
+import self.core.{CoreProgram, CoreOp, CoreTerm, Lit, Prim, Input, Site, Step}
 import self.value.{Value, Wide, wide, wrap}
 import self.const_ops.{int_op, int_unary, compare_values, Stop}
 import self.diag.{line_col}
@@ -22,8 +22,12 @@ pub fn run_core(p: CoreProgram) -> i32 {
     0
 }
 
-/// Runs function `i` with its arguments; its result (`()` if none).
-fn call(p: CoreProgram, i: usize, take args: List[Value]) -> Value {
+/// Runs function `i` with its arguments; its result (`()` if none), and
+/// the final values of its parameters. A `mut` argument is passed in and
+/// copied back out: the law of exclusivity ([own.excl]) leaves nothing
+/// else able to reach the place during the call, so that is the same as
+/// changing it in place.
+fn call(p: CoreProgram, i: usize, take args: List[Value]) -> (Value, List[Value]) {
     ref f = p.fns[i]
     var slots = args
     while slots.len() < f.slots as usize {
@@ -46,9 +50,13 @@ fn call(p: CoreProgram, i: usize, take args: List[Value]) -> Value {
         }
         ref site = blk.sites[blk.ops.len()]
         match blk.term {
-            .Ret(v) => return match v {
-                Some(x) => vals[x as usize].clone(),
-                None => Value.Unit,
+            .Ret(v) => {
+                const r = match v {
+                    Some(x) => vals[x as usize].clone(),
+                    None => Value.Unit,
+                }
+                slots.truncate(f.params as usize)
+                return (r, slots)
             },
             .Goto(t) => { b = t as usize },
             .Branch(c, t, e) => { b = if truth(vals[c as usize]) { t as usize } else { e as usize } },
@@ -93,15 +101,87 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
             }
         },
         .Call(out, callee, inputs) => {
-            var args = List[Value].with_capacity(inputs.len())
-            for input in inputs {
-                args.push(get(input, vals[..]))
-            }
-            const r = call(p, callee as usize, take args)
+            const r = call_with(p, callee as usize, inputs[..], vals[..], mut slots, moved[..])
             if out is Some(v) {
                 vals[v as usize] = r
             }
         },
+        .Get(v, s, path) => {
+            live(moved[..], s)
+            vals[v as usize] = part(slots[s as usize], path[..], vals[..])
+        },
+        .Set(s, path, input) => {
+            live(moved[..], s)
+            const x = get(input, vals[..])
+            set_part(mut slots[s as usize], path[..], vals[..], take x)
+        },
+    }
+}
+
+/// A call: each argument copied, or (`Loan`) moved out of its slot and
+/// copied back after the call.
+fn call_with(p: CoreProgram, callee: usize, inputs: [Input], vals: [Value], mut slots: List[Value], moved: [bool]) -> Value {
+    var args = List[Value].with_capacity(inputs.len())
+    for input in inputs {
+        match input {
+            .Copy(v) => args.push(vals[v as usize].clone()),
+            .Loan(s) => {
+                live(moved, s)
+                args.push(std.mem.replace(mut slots[s as usize], Value.Unit))
+            },
+        }
+    }
+    var (r, finals) = call(p, callee, take args)
+    for (k, input) in inputs.enumerate() {
+        if input is .Loan(s) {
+            slots[s as usize] = std.mem.replace(mut finals[k], Value.Unit)
+        }
+    }
+    r
+}
+
+/// The position a path step names.
+fn position(st: Step, vals: [Value]) -> usize {
+    match st {
+        .Field(i) => i as usize,
+        .Index(v) => int(vals[v as usize]).mag as! usize,
+    }
+}
+
+/// A copy of the part of `v` at `path`.
+fn part(v: Value, path: [Step], vals: [Value]) -> Value {
+    if path.is_empty() {
+        return v.clone()
+    }
+    match v {
+        .Agg(items) => part(items[position(path[0], vals)], path[1..], vals),
+        _ => panic("the interpreter followed a path into a value that has no parts"),
+    }
+}
+
+/// Replaces the part of `v` at `path` with `x`.
+fn set_part(mut v: Value, path: [Step], vals: [Value], take x: Value) {
+    if path.is_empty() {
+        v = x
+        return
+    }
+    const k = position(path[0], vals)
+    var cur = std.mem.replace(mut v, Value.Unit)
+    match take cur {
+        .Agg(items) => {
+            var parts = items
+            set_part(mut parts[k], path[1..], vals, take x)
+            v = Value.Agg(take parts)
+        },
+        _ => panic("the interpreter followed a path into a value that has no parts"),
+    }
+}
+
+/// The parts of an aggregate value.
+fn parts_of(v: Value) -> [Value] {
+    match v {
+        .Agg(items) => items[..],
+        _ => panic("the interpreter read a value that has no parts"),
     }
 }
 
@@ -140,6 +220,36 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
         .Unary(op, t) => return checked(p, site, int_unary(op, int(get(inputs[0], vals)), t, site.span)),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
         .Format => return Value.Str(text(inputs, vals)),
+        .Build => {
+            var items = List[Value].with_capacity(inputs.len())
+            for input in inputs {
+                items.push(get(input, vals))
+            }
+            return Value.Agg(take items)
+        },
+        .Repeat(n) => {
+            const x = get(inputs[0], vals)
+            var items = List[Value].new()
+            for _ in 0..n {
+                items.push(x.clone())
+            }
+            return Value.Agg(take items)
+        },
+        .Field(i) => return part(get(inputs[0], vals), [Step.Field(i)][..], vals),
+        .Element => {
+            const seq = get(inputs[0], vals)
+            const k = int(get(inputs[1], vals)).mag as! usize
+            return parts_of(seq)[k].clone()
+        },
+        .Count => return Value.Int(wide(false, parts_of(get(inputs[0], vals)).len() as u64)),
+        .Bound => {
+            const (i, n) = (int(get(inputs[0], vals)), int(get(inputs[1], vals)))
+            if i.cmp(n) >= 0 {
+                abort(p, site, "index out of bounds: the len is {n.to_string()} but the index is {i.to_string()}")
+            }
+            return Value.Int(i)
+        },
+        .Range(has_lo, has_hi) => return range(p, site, has_lo, has_hi, inputs, vals),
         .Text(name) => return text_op(p, name, inputs, vals, mut slots, site),
         .Convert(wrapping, t) => {
             const w = match get(inputs[0], vals) {
@@ -154,6 +264,28 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
         },
     }
     Value.Unit
+}
+
+/// `seq[lo..hi]`, checked as the C runtime's `and_check_range` does.
+fn range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [Input], vals: [Value]) -> Value {
+    const seq = get(inputs[0], vals)
+    const items = parts_of(seq)
+    const (lo, hi) = (int(get(inputs[1], vals)).mag, int(get(inputs[2], vals)).mag)
+    const len = items.len() as u64
+    if has_lo && !has_hi && lo > len {
+        abort(p, site, "range start index {lo} out of range for slice of length {len}")
+    }
+    if lo > hi {
+        abort(p, site, "slice index starts at {lo} but ends at {hi}")
+    }
+    if hi > len {
+        abort(p, site, "range end index {hi} out of range for slice of length {len}")
+    }
+    var out = List[Value].new()
+    for k in lo..hi {
+        out.push(items[k as! usize].clone())
+    }
+    Value.Agg(take out)
 }
 
 /// A text built-in (`Prim.Text`), as the C runtime's `and_string_*` and

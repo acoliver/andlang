@@ -1,0 +1,298 @@
+// Lowering places and aggregates to the executable core: tuples and
+// arrays, reads and writes of a path into a local, indexing, slicing
+// and `mut` arguments (docs/design/executable-core.md, section 4).
+//
+// An aggregate is a value in its slot, and a view (`[T]`) is a copy of
+// the elements it views. The law of exclusivity ([own.excl]) makes
+// that the same as reading through the original: nothing can change
+// the viewed elements while the view is live, and a `mut` argument is
+// the only access to its place for the call (`interp.and` `call`).
+
+import self.ast.{Span}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, Place, Proj, Root, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
+import self.core_lower.{Lower, Out, Unsupported}
+import self.value.{wide}
+
+/// A type whose values the core holds so far: integers, booleans, text,
+/// and tuples, arrays and views of them.
+pub fn held(g: Globals, t: Ty) -> bool {
+    match t {
+        .Int(_) | .Bool | .Str | .String | .Unit => true,
+        .Array(a) => held(g, g.tables.arrays[a as usize].0),
+        .Slice(s) => held(g, g.tables.slices[s as usize]),
+        .Tuple(id) => {
+            for x in g.tables.tuples[id as usize] {
+                if !held(g, x) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// The place an expression names, if it is one.
+pub fn place_in(b: Body, e: Id[Expr]) -> Place? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(id) => Some(Place { root: .Local(id), path: List.new() }),
+        .Field(base, i) => {
+            var p = place_in(b, base)?
+            p.path.push(Proj.Field(i))
+            Some(p)
+        },
+        .Index(base, idx) => {
+            var p = place_in(b, base)?
+            p.path.push(Proj.Index(idx, x.span))
+            Some(p)
+        },
+        _ => None,
+    }
+}
+
+/// A place found in a slot: the slot, the path into it, and the type
+/// there.
+pub struct Located {
+    pub slot: u32
+    pub steps: List[Step]
+    pub ty: Ty
+}
+
+/// A part of a local lent to a `mut` parameter through slot `tmp`, to
+/// be written back to `slot` at `steps` after the call.
+pub struct WriteBack {
+    pub tmp: u32
+    pub slot: u32
+    pub steps: List[Step]
+}
+
+impl Lower {
+    /// The slot and path of `p`, its indices evaluated and checked left
+    /// to right, each against the length of what it indexes
+    /// (`sem.desugar.place`). None if an index never completes.
+    pub fn locate(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span) -> Result[Located?, Unsupported] {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return Err(self.refuse(span, "a static")),
+        }
+        var t = b.locals[id as usize].ty
+        var steps = List[Step].new()
+        for pr in p.path {
+            match pr {
+                .Field(i) => steps.push(Step.Field(i)),
+                .Index(idx, at) => {
+                    const k = match self.operand(g, src, b, idx)? {
+                        Some(v) => v,
+                        None => return Ok(None),
+                    }
+                    const len = self.length_at(g, id, steps[..], t, at)
+                    var inputs = List[Input].new()
+                    inputs.push(Input.Copy(self.fb.here(k, at)))
+                    inputs.push(Input.Copy(len))
+                    const checked = self.fb.value()
+                    self.emit(CoreOp.Compute(Some(checked), Prim.Bound, take inputs), at, Rule.Place)
+                    steps.push(Step.Index(checked))
+                },
+                .Deref => return Err(self.refuse(span, "a dereference")),
+            }
+            t = g.proj_ty(t, pr)
+        }
+        Ok(Some(Located { slot: id, steps: self.steps_here(steps[..], span), ty: t }))
+    }
+
+    /// The steps, their index values made available in the current block.
+    pub fn steps_here(mut self, steps: [Step], span: Span) -> List[Step] {
+        var out = List[Step].new()
+        for st in steps {
+            match st {
+                .Index(v) => out.push(Step.Index(self.fb.here(v, span))),
+                .Field(i) => out.push(Step.Field(i)),
+            }
+        }
+        out
+    }
+
+    /// The length of the sequence of type `t` at `steps` into slot `id`.
+    fn length_at(mut self, g: Globals, id: u32, steps: [Step], t: Ty, span: Span) -> u32 {
+        if t is .Array(a) {
+            const n = g.tables.arrays[a as usize].1
+            return self.lit(Lit.Int(wide(false, n), IntTy.Usize), span)
+        }
+        const seq = self.fb.value()
+        if steps.is_empty() {
+            self.emit(CoreOp.Load(seq, id), span, Rule.Place)
+        } else {
+            const path = self.steps_here(steps, span)
+            self.emit(CoreOp.Get(seq, id, take path), span, Rule.Place)
+        }
+        self.count(seq, span)
+    }
+
+    /// The number of elements of the sequence value `seq`.
+    pub fn count(mut self, seq: u32, span: Span) -> u32 {
+        var inputs = List[Input].new()
+        inputs.push(Input.Copy(self.fb.here(seq, span)))
+        const n = self.fb.value()
+        self.emit(CoreOp.Compute(Some(n), Prim.Count, take inputs), span, Rule.Place)
+        n
+    }
+
+    /// The value at place `p`, copied.
+    pub fn read_place(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span) -> Result[Out, Unsupported] {
+        var at = match self.locate(g, src, b, p, span)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        if at.ty is .Unit {
+            return Ok(Out.Unit)
+        }
+        const v = self.fb.value()
+        if at.steps.is_empty() {
+            self.emit(CoreOp.Load(v, at.slot), span, Rule.Read)
+        } else {
+            self.emit(CoreOp.Get(v, at.slot, std.mem.replace(mut at.steps, List.new())), span, Rule.Place)
+        }
+        Ok(Out.Value(v))
+    }
+
+    /// Sets place `p` to value `v`, evaluated before the place's indices
+    /// ([stmt.assign]).
+    pub fn write_place(mut self, g: Globals, src: Sources, b: Body, p: Place, v: u32, span: Span, rule: Rule) -> Result[bool, Unsupported] {
+        var at = match self.locate(g, src, b, p, span)? {
+            Some(x) => x,
+            None => return Ok(false),
+        }
+        const x = self.fb.here(v, span)
+        if at.steps.is_empty() {
+            self.emit(CoreOp.Store(at.slot, Input.Copy(x)), span, rule)
+        } else {
+            self.emit(CoreOp.Set(at.slot, std.mem.replace(mut at.steps, List.new()), Input.Copy(x)), span, rule)
+        }
+        Ok(true)
+    }
+
+    /// A field or element: of a place, read in place; of any other
+    /// value, projected from it.
+    pub fn projection(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+        ref x = b.exprs.get(e)
+        const span = x.span
+        if place_in(b, e) is Some(p) {
+            return self.read_place(g, src, b, p, span)
+        }
+        match x.kind {
+            .Field(base, i) => self.apply(g, src, b, span, Prim.Field(i), base, Rule.Place),
+            .Index(base, idx) => {
+                const seq = match self.operand(g, src, b, base)? {
+                    Some(v) => v,
+                    None => return Ok(Out.Never),
+                }
+                const k = match self.operand(g, src, b, idx)? {
+                    Some(v) => v,
+                    None => return Ok(Out.Never),
+                }
+                const n = self.count(seq, span)
+                const checked = self.compute(Prim.Bound, [self.fb.here(k, span), n][..], span, Rule.Place)
+                Ok(Out.Value(self.compute(Prim.Element, [self.fb.here(seq, span), checked][..], span, Rule.Place)))
+            },
+            _ => Err(self.refuse(span, "a projection of this expression")),
+        }
+    }
+
+    /// Primitive `prim` of values available in the current block.
+    pub fn compute(mut self, prim: Prim, vs: [u32], span: Span, rule: Rule) -> u32 {
+        var inputs = List[Input].new()
+        for v in vs {
+            inputs.push(Input.Copy(v))
+        }
+        const out = self.fb.value()
+        self.emit(CoreOp.Compute(Some(out), prim, take inputs), span, rule)
+        out
+    }
+
+    /// A tuple or array of `xs`, left to right (`sem.desugar.aggregate`).
+    pub fn build(mut self, g: Globals, src: Sources, b: Body, span: Span, xs: [Id[Expr]]) -> Result[Out, Unsupported] {
+        var vals = List[u32].new()
+        for x in xs {
+            match self.operand(g, src, b, x)? {
+                Some(v) => vals.push(v),
+                None => return Ok(Out.Never),
+            }
+        }
+        var here = List[u32].new()
+        for v in vals {
+            here.push(self.fb.here(v, span))
+        }
+        Ok(Out.Value(self.compute(Prim.Build, here[..], span, Rule.Aggregate)))
+    }
+
+    /// `seq[lo..hi]` (or `..=`): the sequence, then the bounds; a
+    /// missing bound is the start or the end (`sem.desugar.slice`).
+    pub fn slice(mut self, g: Globals, src: Sources, b: Body, span: Span, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?, inclusive: bool) -> Result[Out, Unsupported] {
+        const bt = b.exprs.get(base).ty
+        if bt is .Str || bt is .String {
+            return Err(self.refuse(span, "a slice of text"))
+        }
+        const seq = match self.operand(g, src, b, base)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        var l = self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)
+        if lo is Some(x) {
+            l = match self.operand(g, src, b, x)? {
+                Some(v) => v,
+                None => return Ok(Out.Never),
+            }
+        }
+        var h: u32 = 0
+        if hi is Some(x) {
+            h = match self.operand(g, src, b, x)? {
+                Some(v) => v,
+                None => return Ok(Out.Never),
+            }
+            if inclusive {
+                const one = self.lit(Lit.Int(wide(false, 1), IntTy.Usize), span)
+                h = self.compute(Prim.Arith(.Add, IntTy.Usize), [self.fb.here(h, span), one][..], span, Rule.Slice)
+            }
+        } else {
+            h = self.count(seq, span)
+        }
+        const vs = [self.fb.here(seq, span), self.fb.here(l, span), self.fb.here(h, span)]
+        Ok(Out.Value(self.compute(Prim.Range(lo is Some(_), hi is Some(_)), vs[..], span, Rule.Slice)))
+    }
+
+    /// The argument for a `mut` parameter: a local is lent as its slot;
+    /// a part of one is copied to a new slot, which is lent and written
+    /// back after the call (`write_back`). None if an index never
+    /// completes.
+    pub fn loan(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span, mut back: List[WriteBack]) -> Result[u32?, Unsupported] {
+        if p.path.is_empty() && p.root is .Local(id) {
+            return Ok(Some(id))
+        }
+        var at = match self.locate(g, src, b, p, span)? {
+            Some(x) => x,
+            None => return Ok(None),
+        }
+        const v = self.fb.value()
+        const path = self.steps_here(at.steps[..], span)
+        self.emit(CoreOp.Get(v, at.slot, take path), span, Rule.Place)
+        const tmp = self.fb.slot()
+        self.emit(CoreOp.Store(tmp, Input.Copy(v)), span, Rule.Place)
+        back.push(WriteBack { tmp, slot: at.slot, steps: std.mem.replace(mut at.steps, List.new()) })
+        Ok(Some(tmp))
+    }
+
+    /// The parts lent to a call, written back from their slots.
+    pub fn write_back(mut self, back: [WriteBack], span: Span) {
+        for w in back {
+            const v = self.fb.value()
+            self.emit(CoreOp.Load(v, w.tmp), span, Rule.Place)
+            const path = self.steps_here(w.steps[..], span)
+            self.emit(CoreOp.Set(w.slot, take path, Input.Copy(v)), span, Rule.Place)
+        }
+    }
+}

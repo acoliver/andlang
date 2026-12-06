@@ -1,0 +1,298 @@
+// Lowering control flow to the executable core: `if`, `&&` and `||`,
+// loops, and the jumps out of them, with the deferred blocks each
+// jump leaves (docs/design/executable-core.md, section 4).
+
+import self.ast.{Span, BinOp}
+import self.types.{Ty, IntTy}
+import self.ir.{Block, Expr}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input}
+import self.core_lower.{Lower, Out, LoopTarget, Unsupported, kind_name}
+import self.value.{wide}
+
+impl Lower {
+    /// Loops, jumps, `panic` and `exit`.
+    pub fn control(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+        ref x = b.exprs.get(e)
+        const (ty, span) = (x.ty, x.span)
+        match x.kind {
+            .Loop(id, body) => self.loop_expr(g, src, b, ty, span, id, body),
+            .While(id, c, body) => self.while_expr(g, src, b, span, id, c, body),
+            .For(id, var_, lo, hi, inclusive, body) => self.for_expr(g, src, b, span, id, var_, lo, hi, inclusive, body),
+            .Break(id, v) => self.break_expr(g, src, b, span, id, v),
+            .Continue(id) => {
+                const t = self.target(id, span)?
+                if self.run_defers(g, src, b, t.defers)? {
+                    self.end(CoreTerm.Goto(t.cont), span, Rule.Jump)
+                }
+                Ok(Out.Never)
+            },
+            .Return(v) => self.return_expr(g, src, b, span, v),
+            .Panic(parts) => {
+                var inputs = List[Input].new()
+                if !self.parts(g, src, b, span, parts[..], mut inputs)? {
+                    return Ok(Out.Never)
+                }
+                self.end(CoreTerm.Abort(take inputs), span, Rule.Panic)
+                Ok(Out.Never)
+            },
+            .Exit(code) => {
+                const v = match self.operand(g, src, b, code)? {
+                    Some(v) => v,
+                    None => return Ok(Out.Never),
+                }
+                const code_here = self.fb.here(v, span)
+                self.end(CoreTerm.Exit(code_here), span, Rule.Exit)
+                Ok(Out.Never)
+            },
+            k => Err(self.refuse(span, "the expression `{kind_name(k)}`".as_str())),
+        }
+    }
+
+    /// `if`: the condition, then one branch, its value kept in a slot
+    /// that the join reads (`sem.desugar.if`). A branch that never
+    /// completes does not reach the join.
+    pub fn if_expr(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, c: Id[Expr], then: Id[Block], els: Id[Block]?) -> Result[Out, Unsupported] {
+        const cond = match self.operand(g, src, b, c)? {
+            Some(v) => self.fb.here(v, span),
+            None => return Ok(Out.Never),
+        }
+        const (tb, eb, join) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
+        self.end(CoreTerm.Branch(cond, tb, eb), span, Rule.If)
+        const result = if ty is .Unit || ty is .Never { None } else { Some(self.fb.slot()) }
+        self.fb.start(tb)
+        const t = self.block(g, src, b, then)?
+        const t_done = self.branch_end(t, result, join, span)
+        self.fb.start(eb)
+        const e = match els {
+            Some(id) => self.block(g, src, b, id)?,
+            None => Out.Unit,
+        }
+        const e_done = self.branch_end(e, result, join, span)
+        if !t_done && !e_done {
+            return Ok(Out.Never)
+        }
+        self.fb.start(join)
+        match result {
+            Some(slot) => {
+                const v = self.fb.value()
+                self.emit(CoreOp.Load(v, slot), span, Rule.If)
+                Ok(Out.Value(v))
+            },
+            None => Ok(Out.Unit),
+        }
+    }
+
+    /// Ends a branch that completed: its value to the result slot, then
+    /// on to the join. False if it never completes.
+    pub fn branch_end(mut self, out: Out, result: u32?, join: u32, span: Span) -> bool {
+        match out {
+            .Never => return false,
+            .Value(v) => {
+                if result is Some(slot) {
+                    self.store(slot, v, span, Rule.If)
+                }
+            },
+            .Unit => {},
+        }
+        self.end(CoreTerm.Goto(join), span, Rule.If)
+        true
+    }
+
+    /// `&&` and `||`: the left operand, then the right only if the left
+    /// does not decide, the result kept in a slot (`sem.desugar.logic`).
+    pub fn logic(mut self, g: Globals, src: Sources, b: Body, span: Span, op: BinOp, l: Id[Expr], r: Id[Expr]) -> Result[Out, Unsupported] {
+        const lv = match self.operand(g, src, b, l)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        const result = self.fb.slot()
+        self.store(result, lv, span, Rule.Logic)
+        const (rhs, join) = (self.fb.new_block(), self.fb.new_block())
+        const c = self.fb.here(lv, span)
+        const term = if op is .And { CoreTerm.Branch(c, rhs, join) } else { CoreTerm.Branch(c, join, rhs) }
+        self.end(take term, span, Rule.Logic)
+        self.fb.start(rhs)
+        if self.operand(g, src, b, r)? is Some(rv) {
+            self.store(result, rv, span, Rule.Logic)
+            self.end(CoreTerm.Goto(join), span, Rule.Logic)
+        }
+        self.fb.start(join)
+        const v = self.fb.value()
+        self.emit(CoreOp.Load(v, result), span, Rule.Logic)
+        Ok(Out.Value(v))
+    }
+
+    /// The loop that `break` or `continue` of loop `id` leaves.
+    pub fn target(self, id: u32, span: Span) -> Result[LoopTarget, Unsupported] {
+        var k = self.loops.len()
+        while k > 0 {
+            k -= 1
+            if self.loops[k].id == id {
+                return Ok(self.loops[k])
+            }
+        }
+        Err(self.refuse(span, "a jump out of a loop it is not in"))
+    }
+
+    /// The body of loop `t`, from the current block; a body that
+    /// completes goes on to `next`.
+    pub fn loop_body(mut self, g: Globals, src: Sources, b: Body, span: Span, t: LoopTarget, body: Id[Block], next: u32, rule: Rule) -> Result[(), Unsupported] {
+        self.loops.push(t)
+        const out = self.block(g, src, b, body)
+        const _ = self.loops.pop()
+        if !(out? is .Never) {
+            self.end(CoreTerm.Goto(next), span, rule)
+        }
+        Ok(())
+    }
+
+    /// `loop`: its body again and again; a `break` with a value leaves it
+    /// in the result slot (`sem.desugar.loop`).
+    pub fn loop_expr(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, id: u32, body: Id[Block]) -> Result[Out, Unsupported] {
+        const (head, exit) = (self.fb.new_block(), self.fb.new_block())
+        const result = if ty is .Unit || ty is .Never { None } else { Some(self.fb.slot()) }
+        self.end(CoreTerm.Goto(head), span, Rule.Loop)
+        self.fb.start(head)
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result, defers: self.defers.len() }, body, head, Rule.Loop)?
+        if ty is .Never {
+            return Ok(Out.Never)
+        }
+        self.fb.start(exit)
+        match result {
+            Some(slot) => {
+                const v = self.fb.value()
+                self.emit(CoreOp.Load(v, slot), span, Rule.Loop)
+                Ok(Out.Value(v))
+            },
+            None => Ok(Out.Unit),
+        }
+    }
+
+    /// `while`: the condition, evaluated again before each trip
+    /// (`sem.desugar.while`).
+    pub fn while_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, c: Id[Expr], body: Id[Block]) -> Result[Out, Unsupported] {
+        const (head, trip, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
+        self.end(CoreTerm.Goto(head), span, Rule.While)
+        self.fb.start(head)
+        const cond = match self.operand(g, src, b, c)? {
+            Some(v) => self.fb.here(v, span),
+            None => return Ok(Out.Never),
+        }
+        self.end(CoreTerm.Branch(cond, trip, exit), span, Rule.While)
+        self.fb.start(trip)
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result: None, defers: self.defers.len() }, body, head, Rule.While)?
+        self.fb.start(exit)
+        Ok(Out.Unit)
+    }
+
+    /// The comparison `prim` of the values in slots `l` and `r`.
+    pub fn compare_slots(mut self, prim: Prim, l: u32, r: u32, span: Span) -> u32 {
+        const (a, z) = (self.fb.value(), self.fb.value())
+        self.emit(CoreOp.Load(a, l), span, Rule.For)
+        self.emit(CoreOp.Load(z, r), span, Rule.For)
+        var inputs = List[Input].new()
+        inputs.push(Input.Copy(a))
+        inputs.push(Input.Copy(z))
+        const out = self.fb.value()
+        self.emit(CoreOp.Compute(Some(out), prim, take inputs), span, Rule.For)
+        out
+    }
+
+    /// `for x in lo..hi` (or `..=`) over integers: both bounds once, then
+    /// the body for each value, as the compiled loop counts: an inclusive
+    /// loop stops at the end rather than step past it (`sem.desugar.for`).
+    pub fn for_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, var_: u32, lo: Id[Expr], hi: Id[Expr], inclusive: bool, body: Id[Block]) -> Result[Out, Unsupported] {
+        const t = match b.exprs.get(lo).ty {
+            .Int(t) => t,
+            _ => return Err(self.refuse(span, "a `for` over a range of this type")),
+        }
+        const start = match self.operand(g, src, b, lo)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        const end = match self.operand(g, src, b, hi)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        const (it, last) = (self.fb.slot(), self.fb.slot())
+        self.store(it, start, span, Rule.For)
+        self.store(last, end, span, Rule.For)
+        const (trip, step, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
+        const enter = self.compare_slots(Prim.Compare(if inclusive { BinOp.Le } else { BinOp.Lt }), it, last, span)
+        self.end(CoreTerm.Branch(enter, trip, exit), span, Rule.For)
+        self.fb.start(trip)
+        const x = self.fb.value()
+        self.emit(CoreOp.Load(x, it), span, Rule.For)
+        self.emit(CoreOp.Store(var_, Input.Copy(x)), span, Rule.For)
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, defers: self.defers.len() }, body, step, Rule.For)?
+        self.fb.start(step)
+        if inclusive {
+            const done = self.compare_slots(Prim.Compare(BinOp.Eq), it, last, span)
+            const bump = self.fb.new_block()
+            self.end(CoreTerm.Branch(done, exit, bump), span, Rule.For)
+            self.fb.start(bump)
+            self.increment(it, t, span)
+            self.end(CoreTerm.Goto(trip), span, Rule.For)
+        } else {
+            self.increment(it, t, span)
+            const more = self.compare_slots(Prim.Compare(BinOp.Lt), it, last, span)
+            self.end(CoreTerm.Branch(more, trip, exit), span, Rule.For)
+        }
+        self.fb.start(exit)
+        Ok(Out.Unit)
+    }
+
+    /// Adds one to the integer of type `t` in slot `it`; the loop's tests
+    /// keep it in range.
+    pub fn increment(mut self, it: u32, t: IntTy, span: Span) {
+        const cur = self.fb.value()
+        self.emit(CoreOp.Load(cur, it), span, Rule.For)
+        const one = self.lit(Lit.Int(wide(false, 1), t), span)
+        var inputs = List[Input].new()
+        inputs.push(Input.Copy(cur))
+        inputs.push(Input.Copy(one))
+        const next = self.fb.value()
+        self.emit(CoreOp.Compute(Some(next), Prim.Arith(BinOp.Add, t), take inputs), span, Rule.For)
+        self.emit(CoreOp.Store(it, Input.Copy(next)), span, Rule.For)
+    }
+
+    /// `break`, with its value first if it has one (`sem.desugar.jump`).
+    pub fn break_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, v: Id[Expr]?) -> Result[Out, Unsupported] {
+        const t = self.target(id, span)?
+        if v is Some(e) {
+            match self.expr(g, src, b, e)? {
+                .Value(x) => {
+                    if t.result is Some(slot) {
+                        self.store(slot, x, span, Rule.Jump)
+                    }
+                },
+                .Unit => {},
+                .Never => return Ok(Out.Never),
+            }
+        }
+        if self.run_defers(g, src, b, t.defers)? {
+            self.end(CoreTerm.Goto(t.brk), span, Rule.Jump)
+        }
+        Ok(Out.Never)
+    }
+
+    /// `return`, with its value first if it has one (`sem.desugar.jump`).
+    pub fn return_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, v: Id[Expr]?) -> Result[Out, Unsupported] {
+        var r: u32? = None
+        if v is Some(e) {
+            match self.expr(g, src, b, e)? {
+                .Value(x) => { r = Some(x) },
+                .Unit => {},
+                .Never => return Ok(Out.Never),
+            }
+        }
+        if !self.run_defers(g, src, b, 0)? {
+            return Ok(Out.Never)
+        }
+        const here = if r is Some(x) { Some(self.fb.here(x, span)) } else { None }
+        self.end(CoreTerm.Ret(here), span, Rule.Jump)
+        Ok(Out.Never)
+    }
+}

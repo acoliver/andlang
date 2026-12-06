@@ -18,6 +18,7 @@ import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
 import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input}
 import self.core_build.{FnBuilder, new_builder}
+import self.core_place.{held, WriteBack}
 import self.value.{wide}
 
 /// A form the lowering does not handle yet, where it is.
@@ -29,34 +30,34 @@ pub struct Unsupported {
 
 /// What evaluating an expression leaves: a value, nothing (`()`), or no
 /// continuation at all (it never completes).
-copy enum Out { Value(u32), Unit, Never }
+pub copy enum Out { Value(u32), Unit, Never }
 
 /// Where a `break` or `continue` of loop `id` goes, the slot a `break`
 /// with a value writes, and how many deferred blocks were registered
 /// outside the loop (`sem.desugar.jump`).
-copy struct LoopTarget {
-    id: u32
-    brk: u32
-    cont: u32
-    result: u32?
-    defers: usize
+pub copy struct LoopTarget {
+    pub id: u32
+    pub brk: u32
+    pub cont: u32
+    pub result: u32?
+    pub defers: usize
 }
 
 /// The program as it is lowered.
-struct Lower {
+pub struct Lower {
     /// The checked functions lowered or waiting, in core order.
-    pending: List[usize]
-    lits: List[Lit]
+    pub pending: List[usize]
+    pub lits: List[Lit]
     /// The checked file of each of the core program's files.
-    file_ids: List[u32]
-    files: List[SourceFile]
+    pub file_ids: List[u32]
+    pub files: List[SourceFile]
     /// The function being lowered, and its blocks.
-    cur_fn: usize
-    fb: FnBuilder
+    pub cur_fn: usize
+    pub fb: FnBuilder
     /// The loops around the expression being lowered, innermost last.
-    loops: List[LoopTarget]
+    pub loops: List[LoopTarget]
     /// The deferred blocks registered and not yet left, in order.
-    defers: List[Id[Block]]
+    pub defers: List[Id[Block]]
 }
 
 /// The core of the program starting at `main`, given every function's
@@ -76,7 +77,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Re
 }
 
 /// The name of an expression kind, for a refusal.
-fn kind_name(k: ExprKind) -> str {
+pub fn kind_name(k: ExprKind) -> str {
     match k {
         .Int(..) => "Int", .Float(..) => "Float", .FloatLit(..) => "FloatLit", .Bool(..) => "Bool",
         .Str(..) => "Str", .Char(..) => "Char", .Unit => "Unit", .Local(..) => "Local",
@@ -99,7 +100,7 @@ fn kind_name(k: ExprKind) -> str {
 }
 
 /// The name of a statement kind, for a refusal.
-fn stmt_name(s: Stmt) -> str {
+pub fn stmt_name(s: Stmt) -> str {
     match s {
         .Let(..) => "Let", .LetRef(..) => "LetRef", .Defer(..) => "Defer", .Assign(..) => "Assign",
         .CompoundAssign(..) => "CompoundAssign", .Expr(..) => "Expr",
@@ -112,10 +113,10 @@ fn stmt_name(s: Stmt) -> str {
 /// that: a debug build reports memory still allocated at exit, but only a
 /// program that leaks (`forget`, a `Box`, raw memory) can have any, and
 /// none of those is lowered yet.
-fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Bool || t is .Str || t is .String }
+pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Bool || t is .Str || t is .String }
 
 /// The text built-ins the interpreter runs (`interp.and` `text_op`).
-fn text_builtin(n: str) -> bool {
+pub fn text_builtin(n: str) -> bool {
     match n {
         "StringNew" | "StringWithCapacity" | "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => true,
         "StringPushStr" | "StringClear" | "StringTruncate" | "Len" | "IsEmpty" | "ByteAt" => true,
@@ -124,23 +125,23 @@ fn text_builtin(n: str) -> bool {
 }
 
 impl Lower {
-    fn refuse(self, span: Span, what: str) -> Unsupported {
+    pub fn refuse(self, span: Span, what: str) -> Unsupported {
         Unsupported { fn_index: self.cur_fn, span, what: what.to_string() }
     }
 
-    fn emit(mut self, take op: CoreOp, span: Span, rule: Rule) {
+    pub fn emit(mut self, take op: CoreOp, span: Span, rule: Rule) {
         const site = Site { file: self.fb.file, span, rule }
         self.fb.op(take op, take site)
     }
 
-    fn end(mut self, take term: CoreTerm, span: Span, rule: Rule) {
+    pub fn end(mut self, take term: CoreTerm, span: Span, rule: Rule) {
         const site = Site { file: self.fb.file, span, rule }
         self.fb.finish(take term, take site)
     }
 
     /// The core index of checked function `i`, lowered later if it has
     /// not been met.
-    fn callee(mut self, i: usize) -> u32 {
+    pub fn callee(mut self, i: usize) -> u32 {
         for (k, p) in self.pending.enumerate() {
             if p == i {
                 return k as! u32
@@ -152,7 +153,7 @@ impl Lower {
 
     /// The core file of checked file `file`, named as the compiled
     /// program names it in panic locations (emit_def.and `em_file_c`).
-    fn file(mut self, src: Sources, file: u32) -> u32 {
+    pub fn file(mut self, src: Sources, file: u32) -> u32 {
         for (k, f) in self.file_ids.enumerate() {
             if f == file {
                 return k as! u32
@@ -164,7 +165,7 @@ impl Lower {
         (self.files.len() - 1) as! u32
     }
 
-    fn lit(mut self, take l: Lit, span: Span) -> u32 {
+    pub fn lit(mut self, take l: Lit, span: Span) -> u32 {
         self.lits.push(take l)
         const v = self.fb.value()
         const index = (self.lits.len() - 1) as! u32
@@ -175,7 +176,7 @@ impl Lower {
     /// Function `i` of the checked program. Only the program's own
     /// functions without preconditions: a call into the library records
     /// the caller for panic locations, which is a later slice.
-    fn function(mut self, g: Globals, src: Sources, bodies: [Body?], i: usize) -> Result[CoreFn, Unsupported] {
+    pub fn function(mut self, g: Globals, src: Sources, bodies: [Body?], i: usize) -> Result[CoreFn, Unsupported] {
         const none = Span { start: 0, end: 0 }
         const kind = g.fn_kind(src, i)
         if kind != "normal" && kind != "instance" {
@@ -188,7 +189,7 @@ impl Lower {
             return Err(self.refuse(none, "a function with preconditions"))
         }
         const ret = g.sigs[i].ret
-        if !(scalar(ret) || ret is .Unit || ret is .Never) {
+        if !(held(g, ret) || ret is .Never) {
             return Err(self.refuse(none, "a function returning `{g.ty_name(src, ret)}`".as_str()))
         }
         match bodies[i] {
@@ -197,13 +198,13 @@ impl Lower {
         }
     }
 
-    fn body(mut self, g: Globals, src: Sources, b: Body, i: usize) -> Result[CoreFn, Unsupported] {
+    pub fn body(mut self, g: Globals, src: Sources, b: Body, i: usize) -> Result[CoreFn, Unsupported] {
         for l in b.locals {
-            if !(scalar(l.ty) || l.ty is .Unit) {
+            if !held(g, l.ty) {
                 return Err(self.refuse(l.decl, "a local of type `{g.ty_name(src, l.ty)}`".as_str()))
             }
-            if l.kind is .Ref(_) || l.kind is .Param(.Mut) {
-                return Err(self.refuse(l.decl, "a `ref` binding or `mut` parameter"))
+            if l.kind is .Ref(_) {
+                return Err(self.refuse(l.decl, "a `ref` binding"))
             }
         }
         const file = self.file(src, b.file)
@@ -229,7 +230,7 @@ impl Lower {
     /// What follows a statement that never completes is not lowered.
     /// A block that completes runs the blocks it deferred, last first,
     /// after its value (`sem.desugar.defer`).
-    fn block(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
+    pub fn block(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
         const mark = self.defers.len()
         const out = self.block_body(g, src, b, id)
         if out is Ok(.Value(_)) || out is Ok(.Unit) {
@@ -242,7 +243,7 @@ impl Lower {
         out
     }
 
-    fn block_body(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
+    pub fn block_body(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
         ref blk = b.blocks.get(id)
         for s in blk.stmts {
             if self.stmt(g, src, b, s)? is .Never {
@@ -259,7 +260,7 @@ impl Lower {
     /// lowered as if those after it were not registered; the
     /// registrations stay for other exits. False if one never completes
     /// (it panics or exits).
-    fn run_defers(mut self, g: Globals, src: Sources, b: Body, mark: usize) -> Result[bool, Unsupported] {
+    pub fn run_defers(mut self, g: Globals, src: Sources, b: Body, mark: usize) -> Result[bool, Unsupported] {
         const saved = self.defers.clone()
         var k = saved.len()
         while k > mark {
@@ -274,7 +275,7 @@ impl Lower {
         Ok(true)
     }
 
-    fn stmt(mut self, g: Globals, src: Sources, b: Body, s: Stmt) -> Result[Out, Unsupported] {
+    pub fn stmt(mut self, g: Globals, src: Sources, b: Body, s: Stmt) -> Result[Out, Unsupported] {
         match s {
             .Expr(e) => Ok(if self.expr(g, src, b, e)? is .Never { Out.Never } else { Out.Unit }),
             .Let(id, init) => {
@@ -293,9 +294,12 @@ impl Lower {
             },
             .Assign(p, e) => {
                 const span = b.exprs.get(e).span
-                const id = self.whole_local(p, span)?
                 match self.expr(g, src, b, e)? {
-                    .Value(v) => self.store(id, v, span, Rule.Assign),
+                    .Value(v) => {
+                        if !self.write_place(g, src, b, p, v, span, Rule.Assign)? {
+                            return Ok(Out.Never)
+                        }
+                    },
                     .Unit => {},
                     .Never => return Ok(Out.Never),
                 }
@@ -310,13 +314,13 @@ impl Lower {
         }
     }
 
-    fn store(mut self, slot: u32, v: u32, span: Span, rule: Rule) {
+    pub fn store(mut self, slot: u32, v: u32, span: Span, rule: Rule) {
         const r = self.fb.here(v, span)
         self.emit(CoreOp.Store(slot, Input.Copy(r)), span, rule)
     }
 
     /// A place that is a whole local, so far.
-    fn whole_local(self, p: Place, span: Span) -> Result[u32, Unsupported] {
+    pub fn whole_local(self, p: Place, span: Span) -> Result[u32, Unsupported] {
         match p.root {
             .Local(id) if p.path.is_empty() => Ok(id),
             _ => Err(self.refuse(span, "a place other than a local")),
@@ -326,31 +330,38 @@ impl Lower {
     /// `place op= value`: the value, then the place read once, the
     /// checked operation at the statement, and the store
     /// (`sem.desugar.compound-assign`).
-    fn compound(mut self, g: Globals, src: Sources, b: Body, p: Place, op: BinOp, e: Id[Expr], span: Span) -> Result[Out, Unsupported] {
-        const id = self.whole_local(p, span)?
-        const t = match b.locals[id as usize].ty {
-            .Int(t) => t,
-            _ => return Err(self.refuse(span, "a compound assignment to this type")),
-        }
-        const prim = self.arith(op, t, span)?
+    pub fn compound(mut self, g: Globals, src: Sources, b: Body, p: Place, op: BinOp, e: Id[Expr], span: Span) -> Result[Out, Unsupported] {
         const rhs = match self.operand(g, src, b, e)? {
             Some(v) => v,
             None => return Ok(Out.Never),
         }
+        var at = match self.locate(g, src, b, p, span)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        const t = match at.ty {
+            .Int(t) => t,
+            _ => return Err(self.refuse(span, "a compound assignment to this type")),
+        }
+        const prim = self.arith(op, t, span)?
         const old = self.fb.value()
-        self.emit(CoreOp.Load(old, id), span, Rule.CompoundAssign)
-        const r = self.fb.here(rhs, span)
-        const out = self.fb.value()
-        var inputs = List[Input].new()
-        inputs.push(Input.Copy(old))
-        inputs.push(Input.Copy(r))
-        self.emit(CoreOp.Compute(Some(out), prim, take inputs), span, Rule.CompoundAssign)
-        self.emit(CoreOp.Store(id, Input.Copy(out)), span, Rule.CompoundAssign)
+        if at.steps.is_empty() {
+            self.emit(CoreOp.Load(old, at.slot), span, Rule.CompoundAssign)
+        } else {
+            const path = self.steps_here(at.steps[..], span)
+            self.emit(CoreOp.Get(old, at.slot, take path), span, Rule.CompoundAssign)
+        }
+        const out = self.compute(prim, [old, self.fb.here(rhs, span)][..], span, Rule.CompoundAssign)
+        if at.steps.is_empty() {
+            self.emit(CoreOp.Store(at.slot, Input.Copy(out)), span, Rule.CompoundAssign)
+        } else {
+            self.emit(CoreOp.Set(at.slot, std.mem.replace(mut at.steps, List.new()), Input.Copy(out)), span, Rule.CompoundAssign)
+        }
         Ok(Out.Unit)
     }
 
     /// The checked arithmetic primitive of `op` on `t`.
-    fn arith(self, op: BinOp, t: IntTy, span: Span) -> Result[Prim, Unsupported] {
+    pub fn arith(self, op: BinOp, t: IntTy, span: Span) -> Result[Prim, Unsupported] {
         match op {
             .Add | .Sub | .Mul | .Div | .Rem | .Shl | .Shr | .BitAnd | .BitOr | .BitXor => Ok(Prim.Arith(op, t)),
             _ => Err(self.refuse(span, "this operator")),
@@ -358,7 +369,7 @@ impl Lower {
     }
 
     /// An expression that must leave a value; None if it never completes.
-    fn operand(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[u32?, Unsupported] {
+    pub fn operand(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[u32?, Unsupported] {
         match self.expr(g, src, b, e)? {
             .Value(v) => Ok(Some(v)),
             .Never => Ok(None),
@@ -366,10 +377,10 @@ impl Lower {
         }
     }
 
-    fn expr(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+    pub fn expr(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
         const (ty, span) = (x.ty, x.span)
-        if !(scalar(ty) || ty is .Unit || ty is .Never) {
+        if !(held(g, ty) || ty is .Never) {
             return Err(self.refuse(span, "a value of type `{g.ty_name(src, ty)}`".as_str()))
         }
         match x.kind {
@@ -401,62 +412,41 @@ impl Lower {
         }
     }
 
-    /// Loops, jumps, `panic` and `exit`.
-    fn control(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+    /// Moves, temporaries, text built-ins and formatted strings.
+    pub fn value_form(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
         const (ty, span) = (x.ty, x.span)
         match x.kind {
-            .Loop(id, body) => self.loop_expr(g, src, b, ty, span, id, body),
-            .While(id, c, body) => self.while_expr(g, src, b, span, id, c, body),
-            .For(id, var_, lo, hi, inclusive, body) => self.for_expr(g, src, b, span, id, var_, lo, hi, inclusive, body),
-            .Break(id, v) => self.break_expr(g, src, b, span, id, v),
-            .Continue(id) => {
-                const t = self.target(id, span)?
-                if self.run_defers(g, src, b, t.defers)? {
-                    self.end(CoreTerm.Goto(t.cont), span, Rule.Jump)
+            // A checked `take` of a copy is a copy.
+            .Move(p) | .Take(p) if g.is_copy(src, ty) => self.read_place(g, src, b, p, span),
+            .Move(p) | .Take(p) => {
+                const id = match p.root {
+                    .Local(id) if p.path.is_empty() => id,
+                    _ => return Err(self.refuse(span, "a move out of part of a value")),
                 }
-                Ok(Out.Never)
+                const v = self.fb.value()
+                self.emit(CoreOp.Move(v, id), span, Rule.Move)
+                Ok(Out.Value(v))
             },
-            .Return(v) => self.return_expr(g, src, b, span, v),
-            .Panic(parts) => {
-                var inputs = List[Input].new()
-                if !self.parts(g, src, b, span, parts[..], mut inputs)? {
-                    return Ok(Out.Never)
+            .Field(..) | .Index(..) => self.projection(g, src, b, e),
+            .Tuple(xs) | .Array(xs) => self.build(g, src, b, span, xs[..]),
+            .Repeat(x, n) => self.apply(g, src, b, span, Prim.Repeat(n), x, Rule.Aggregate),
+            .Slice(base, lo, hi, inclusive) => self.slice(g, src, b, span, base, lo, hi, inclusive),
+            .Intrinsic(n, args) if n == "SliceLen" || n == "SliceIsEmpty" => {
+                const recv = match args[0] {
+                    .Borrow(r) => r,
+                    _ => return Err(self.refuse(span, "a sequence query of this argument")),
                 }
-                self.end(CoreTerm.Abort(take inputs), span, Rule.Panic)
-                Ok(Out.Never)
-            },
-            .Exit(code) => {
-                const v = match self.operand(g, src, b, code)? {
+                const seq = match self.operand(g, src, b, recv)? {
                     Some(v) => v,
                     None => return Ok(Out.Never),
                 }
-                const code_here = self.fb.here(v, span)
-                self.end(CoreTerm.Exit(code_here), span, Rule.Exit)
-                Ok(Out.Never)
-            },
-            k => Err(self.refuse(span, "the expression `{kind_name(k)}`".as_str())),
-        }
-    }
-
-    /// Moves, temporaries, text built-ins and formatted strings.
-    fn value_form(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
-        ref x = b.exprs.get(e)
-        const (ty, span) = (x.ty, x.span)
-        match x.kind {
-            .Move(p) | .Take(p) => {
-                const id = self.whole_local(p, span)?
-                if ty is .Unit {
-                    return Ok(Out.Unit)
+                const len = self.count(seq, span)
+                if n == "SliceLen" {
+                    return Ok(Out.Value(len))
                 }
-                // A checked `take` of a copy is a copy.
-                const v = self.fb.value()
-                if ty is .String {
-                    self.emit(CoreOp.Move(v, id), span, Rule.Move)
-                } else {
-                    self.emit(CoreOp.Load(v, id), span, Rule.Read)
-                }
-                Ok(Out.Value(v))
+                const zero = self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)
+                Ok(Out.Value(self.compute(Prim.Compare(.Eq), [len, zero][..], span, Rule.Intrinsic)))
             },
             // The temporary's end is not observable for these types.
             .Temp(inner) => self.expr(g, src, b, inner),
@@ -483,60 +473,10 @@ impl Lower {
         }
     }
 
-    /// `if`: the condition, then one branch, its value kept in a slot
-    /// that the join reads (`sem.desugar.if`). A branch that never
-    /// completes does not reach the join.
-    fn if_expr(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, c: Id[Expr], then: Id[Block], els: Id[Block]?) -> Result[Out, Unsupported] {
-        const cond = match self.operand(g, src, b, c)? {
-            Some(v) => self.fb.here(v, span),
-            None => return Ok(Out.Never),
-        }
-        const (tb, eb, join) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
-        self.end(CoreTerm.Branch(cond, tb, eb), span, Rule.If)
-        const result = if scalar(ty) { Some(self.fb.slot()) } else { None }
-        self.fb.start(tb)
-        const t = self.block(g, src, b, then)?
-        const t_done = self.branch_end(t, result, join, span)
-        self.fb.start(eb)
-        const e = match els {
-            Some(id) => self.block(g, src, b, id)?,
-            None => Out.Unit,
-        }
-        const e_done = self.branch_end(e, result, join, span)
-        if !t_done && !e_done {
-            return Ok(Out.Never)
-        }
-        self.fb.start(join)
-        match result {
-            Some(slot) => {
-                const v = self.fb.value()
-                self.emit(CoreOp.Load(v, slot), span, Rule.If)
-                Ok(Out.Value(v))
-            },
-            None => Ok(Out.Unit),
-        }
-    }
-
-    /// Ends a branch that completed: its value to the result slot, then
-    /// on to the join. False if it never completes.
-    fn branch_end(mut self, out: Out, result: u32?, join: u32, span: Span) -> bool {
-        match out {
-            .Never => return false,
-            .Value(v) => {
-                if result is Some(slot) {
-                    self.store(slot, v, span, Rule.If)
-                }
-            },
-            .Unit => {},
-        }
-        self.end(CoreTerm.Goto(join), span, Rule.If)
-        true
-    }
-
     /// A binary operator on integers, booleans or strings: the left
     /// operand, the right, then the operation, checked at the
     /// expression (`sem.desugar.ops`).
-    fn binary(mut self, g: Globals, src: Sources, b: Body, span: Span, op: BinOp, l: Id[Expr], r: Id[Expr]) -> Result[Out, Unsupported] {
+    pub fn binary(mut self, g: Globals, src: Sources, b: Body, span: Span, op: BinOp, l: Id[Expr], r: Id[Expr]) -> Result[Out, Unsupported] {
         const lt = b.exprs.get(l).ty
         const compare = op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge
         const prim = match lt {
@@ -560,32 +500,8 @@ impl Lower {
         Ok(Out.Value(out))
     }
 
-    /// `&&` and `||`: the left operand, then the right only if the left
-    /// does not decide, the result kept in a slot (`sem.desugar.logic`).
-    fn logic(mut self, g: Globals, src: Sources, b: Body, span: Span, op: BinOp, l: Id[Expr], r: Id[Expr]) -> Result[Out, Unsupported] {
-        const lv = match self.operand(g, src, b, l)? {
-            Some(v) => v,
-            None => return Ok(Out.Never),
-        }
-        const result = self.fb.slot()
-        self.store(result, lv, span, Rule.Logic)
-        const (rhs, join) = (self.fb.new_block(), self.fb.new_block())
-        const c = self.fb.here(lv, span)
-        const term = if op is .And { CoreTerm.Branch(c, rhs, join) } else { CoreTerm.Branch(c, join, rhs) }
-        self.end(take term, span, Rule.Logic)
-        self.fb.start(rhs)
-        if self.operand(g, src, b, r)? is Some(rv) {
-            self.store(result, rv, span, Rule.Logic)
-            self.end(CoreTerm.Goto(join), span, Rule.Logic)
-        }
-        self.fb.start(join)
-        const v = self.fb.value()
-        self.emit(CoreOp.Load(v, result), span, Rule.Logic)
-        Ok(Out.Value(v))
-    }
-
     /// A one-input primitive on the value of `x`, at the expression.
-    fn apply(mut self, g: Globals, src: Sources, b: Body, span: Span, prim: Prim, x: Id[Expr], rule: Rule) -> Result[Out, Unsupported] {
+    pub fn apply(mut self, g: Globals, src: Sources, b: Body, span: Span, prim: Prim, x: Id[Expr], rule: Rule) -> Result[Out, Unsupported] {
         const v = match self.operand(g, src, b, x)? {
             Some(v) => v,
             None => return Ok(Out.Never),
@@ -598,7 +514,7 @@ impl Lower {
     }
 
     /// `!`, `-` and `~` (`sem.desugar.ops`).
-    fn unary(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, op: UnOp, x: Id[Expr]) -> Result[Out, Unsupported] {
+    pub fn unary(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, op: UnOp, x: Id[Expr]) -> Result[Out, Unsupported] {
         const prim = match (op, ty) {
             (.Not, .Bool) => Prim.Not,
             (.Neg, .Int(t)) | (.WrappingNeg, .Int(t)) | (.BitNot, .Int(t)) => Prim.Unary(op, t),
@@ -609,7 +525,7 @@ impl Lower {
 
     /// `as` and `as!` to an integer type, from an integer or a boolean
     /// (`sem.desugar.convert`).
-    fn convert(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, wrapping: bool, x: Id[Expr]) -> Result[Out, Unsupported] {
+    pub fn convert(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, wrapping: bool, x: Id[Expr]) -> Result[Out, Unsupported] {
         const from = b.exprs.get(x).ty
         const t = match (from, ty) {
             (.Int(_), .Int(t)) | (.Bool, .Int(t)) => t,
@@ -618,181 +534,9 @@ impl Lower {
         self.apply(g, src, b, span, Prim.Convert(wrapping, t), x, Rule.Convert)
     }
 
-    /// The loop that `break` or `continue` of loop `id` leaves.
-    fn target(self, id: u32, span: Span) -> Result[LoopTarget, Unsupported] {
-        var k = self.loops.len()
-        while k > 0 {
-            k -= 1
-            if self.loops[k].id == id {
-                return Ok(self.loops[k])
-            }
-        }
-        Err(self.refuse(span, "a jump out of a loop it is not in"))
-    }
-
-    /// The body of loop `t`, from the current block; a body that
-    /// completes goes on to `next`.
-    fn loop_body(mut self, g: Globals, src: Sources, b: Body, span: Span, t: LoopTarget, body: Id[Block], next: u32, rule: Rule) -> Result[(), Unsupported] {
-        self.loops.push(t)
-        const out = self.block(g, src, b, body)
-        const _ = self.loops.pop()
-        if !(out? is .Never) {
-            self.end(CoreTerm.Goto(next), span, rule)
-        }
-        Ok(())
-    }
-
-    /// `loop`: its body again and again; a `break` with a value leaves it
-    /// in the result slot (`sem.desugar.loop`).
-    fn loop_expr(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, id: u32, body: Id[Block]) -> Result[Out, Unsupported] {
-        const (head, exit) = (self.fb.new_block(), self.fb.new_block())
-        const result = if scalar(ty) { Some(self.fb.slot()) } else { None }
-        self.end(CoreTerm.Goto(head), span, Rule.Loop)
-        self.fb.start(head)
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result, defers: self.defers.len() }, body, head, Rule.Loop)?
-        if ty is .Never {
-            return Ok(Out.Never)
-        }
-        self.fb.start(exit)
-        match result {
-            Some(slot) => {
-                const v = self.fb.value()
-                self.emit(CoreOp.Load(v, slot), span, Rule.Loop)
-                Ok(Out.Value(v))
-            },
-            None => Ok(Out.Unit),
-        }
-    }
-
-    /// `while`: the condition, evaluated again before each trip
-    /// (`sem.desugar.while`).
-    fn while_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, c: Id[Expr], body: Id[Block]) -> Result[Out, Unsupported] {
-        const (head, trip, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
-        self.end(CoreTerm.Goto(head), span, Rule.While)
-        self.fb.start(head)
-        const cond = match self.operand(g, src, b, c)? {
-            Some(v) => self.fb.here(v, span),
-            None => return Ok(Out.Never),
-        }
-        self.end(CoreTerm.Branch(cond, trip, exit), span, Rule.While)
-        self.fb.start(trip)
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result: None, defers: self.defers.len() }, body, head, Rule.While)?
-        self.fb.start(exit)
-        Ok(Out.Unit)
-    }
-
-    /// The comparison `prim` of the values in slots `l` and `r`.
-    fn compare_slots(mut self, prim: Prim, l: u32, r: u32, span: Span) -> u32 {
-        const (a, z) = (self.fb.value(), self.fb.value())
-        self.emit(CoreOp.Load(a, l), span, Rule.For)
-        self.emit(CoreOp.Load(z, r), span, Rule.For)
-        var inputs = List[Input].new()
-        inputs.push(Input.Copy(a))
-        inputs.push(Input.Copy(z))
-        const out = self.fb.value()
-        self.emit(CoreOp.Compute(Some(out), prim, take inputs), span, Rule.For)
-        out
-    }
-
-    /// `for x in lo..hi` (or `..=`) over integers: both bounds once, then
-    /// the body for each value, as the compiled loop counts: an inclusive
-    /// loop stops at the end rather than step past it (`sem.desugar.for`).
-    fn for_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, var_: u32, lo: Id[Expr], hi: Id[Expr], inclusive: bool, body: Id[Block]) -> Result[Out, Unsupported] {
-        const t = match b.exprs.get(lo).ty {
-            .Int(t) => t,
-            _ => return Err(self.refuse(span, "a `for` over a range of this type")),
-        }
-        const start = match self.operand(g, src, b, lo)? {
-            Some(v) => v,
-            None => return Ok(Out.Never),
-        }
-        const end = match self.operand(g, src, b, hi)? {
-            Some(v) => v,
-            None => return Ok(Out.Never),
-        }
-        const (it, last) = (self.fb.slot(), self.fb.slot())
-        self.store(it, start, span, Rule.For)
-        self.store(last, end, span, Rule.For)
-        const (trip, step, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
-        const enter = self.compare_slots(Prim.Compare(if inclusive { BinOp.Le } else { BinOp.Lt }), it, last, span)
-        self.end(CoreTerm.Branch(enter, trip, exit), span, Rule.For)
-        self.fb.start(trip)
-        const x = self.fb.value()
-        self.emit(CoreOp.Load(x, it), span, Rule.For)
-        self.emit(CoreOp.Store(var_, Input.Copy(x)), span, Rule.For)
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, defers: self.defers.len() }, body, step, Rule.For)?
-        self.fb.start(step)
-        if inclusive {
-            const done = self.compare_slots(Prim.Compare(BinOp.Eq), it, last, span)
-            const bump = self.fb.new_block()
-            self.end(CoreTerm.Branch(done, exit, bump), span, Rule.For)
-            self.fb.start(bump)
-            self.increment(it, t, span)
-            self.end(CoreTerm.Goto(trip), span, Rule.For)
-        } else {
-            self.increment(it, t, span)
-            const more = self.compare_slots(Prim.Compare(BinOp.Lt), it, last, span)
-            self.end(CoreTerm.Branch(more, trip, exit), span, Rule.For)
-        }
-        self.fb.start(exit)
-        Ok(Out.Unit)
-    }
-
-    /// Adds one to the integer of type `t` in slot `it`; the loop's tests
-    /// keep it in range.
-    fn increment(mut self, it: u32, t: IntTy, span: Span) {
-        const cur = self.fb.value()
-        self.emit(CoreOp.Load(cur, it), span, Rule.For)
-        const one = self.lit(Lit.Int(wide(false, 1), t), span)
-        var inputs = List[Input].new()
-        inputs.push(Input.Copy(cur))
-        inputs.push(Input.Copy(one))
-        const next = self.fb.value()
-        self.emit(CoreOp.Compute(Some(next), Prim.Arith(BinOp.Add, t), take inputs), span, Rule.For)
-        self.emit(CoreOp.Store(it, Input.Copy(next)), span, Rule.For)
-    }
-
-    /// `break`, with its value first if it has one (`sem.desugar.jump`).
-    fn break_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, v: Id[Expr]?) -> Result[Out, Unsupported] {
-        const t = self.target(id, span)?
-        if v is Some(e) {
-            match self.expr(g, src, b, e)? {
-                .Value(x) => {
-                    if t.result is Some(slot) {
-                        self.store(slot, x, span, Rule.Jump)
-                    }
-                },
-                .Unit => {},
-                .Never => return Ok(Out.Never),
-            }
-        }
-        if self.run_defers(g, src, b, t.defers)? {
-            self.end(CoreTerm.Goto(t.brk), span, Rule.Jump)
-        }
-        Ok(Out.Never)
-    }
-
-    /// `return`, with its value first if it has one (`sem.desugar.jump`).
-    fn return_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, v: Id[Expr]?) -> Result[Out, Unsupported] {
-        var r: u32? = None
-        if v is Some(e) {
-            match self.expr(g, src, b, e)? {
-                .Value(x) => { r = Some(x) },
-                .Unit => {},
-                .Never => return Ok(Out.Never),
-            }
-        }
-        if !self.run_defers(g, src, b, 0)? {
-            return Ok(Out.Never)
-        }
-        const here = if r is Some(x) { Some(self.fb.here(x, span)) } else { None }
-        self.end(CoreTerm.Ret(here), span, Rule.Jump)
-        Ok(Out.Never)
-    }
-
     /// A text built-in: its arguments left to right, a `mut` one lent as
     /// its slot, then the operation (`sem.desugar.intrinsic`).
-    fn text(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, prim: Prim, args: [CallArg]) -> Result[Out, Unsupported] {
+    pub fn text(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, prim: Prim, args: [CallArg]) -> Result[Out, Unsupported] {
         var vals = List[u32?].new()
         var loans = List[u32].new()
         for a in args {
@@ -827,28 +571,37 @@ impl Lower {
     /// A call of a function of the program: the arguments left to right,
     /// then the call (`sem.desugar.call`, `sem.desugar.args`). Values of
     /// these types are copied, whether the parameter borrows or takes.
-    fn call(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, f: usize, args: [CallArg]) -> Result[Out, Unsupported] {
-        var vals = List[u32].new()
+    pub fn call(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, f: usize, args: [CallArg]) -> Result[Out, Unsupported] {
+        // Each argument: a value, or (`mut`) the slot lent for it.
+        var vals = List[Input].new()
+        var back = List[WriteBack].new()
         for (k, a) in args.enumerate() {
-            const e = match a {
-                .Borrow(e) | .Take(e) => e,
-                _ => return Err(self.refuse(span, "a `mut` argument")),
-            }
-            if !scalar(g.sigs[f].params[k].ty) {
+            if !held(g, g.sigs[f].params[k].ty) {
                 return Err(self.refuse(span, "a parameter of type `{g.ty_name(src, g.sigs[f].params[k].ty)}`".as_str()))
             }
-            match self.operand(g, src, b, e)? {
-                Some(v) => vals.push(v),
-                None => return Ok(Out.Never),
+            match a {
+                .Borrow(e) | .Take(e) => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(Input.Copy(v)),
+                    None => return Ok(Out.Never),
+                },
+                .Mut(p, at) => match self.loan(g, src, b, p, at, mut back)? {
+                    Some(slot) => vals.push(Input.Loan(slot)),
+                    None => return Ok(Out.Never),
+                },
+                .MutView(_, _, _) => return Err(self.refuse(span, "a `mut` view argument")),
             }
         }
         var inputs = List[Input].new()
         for v in vals {
-            inputs.push(Input.Copy(self.fb.here(v, span)))
+            match v {
+                .Copy(x) => inputs.push(Input.Copy(self.fb.here(x, span))),
+                l => inputs.push(l),
+            }
         }
         const callee = self.callee(f)
-        const out = if scalar(ty) { Some(self.fb.value()) } else { None }
+        const out = if ty is .Unit || ty is .Never { None } else { Some(self.fb.value()) }
         self.emit(CoreOp.Call(out, callee, take inputs), span, Rule.Call)
+        self.write_back(back[..], span)
         if ty is .Never {
             self.end(CoreTerm.Unreachable, span, Rule.Call)
             return Ok(Out.Never)
@@ -857,7 +610,7 @@ impl Lower {
     }
 
     /// `print` and its relatives (`sem.desugar.print`).
-    fn print(mut self, g: Globals, src: Sources, b: Body, span: Span, builtin: Builtin, parts: [FmtPart]) -> Result[Out, Unsupported] {
+    pub fn print(mut self, g: Globals, src: Sources, b: Body, span: Span, builtin: Builtin, parts: [FmtPart]) -> Result[Out, Unsupported] {
         var inputs = List[Input].new()
         if !self.parts(g, src, b, span, parts, mut inputs)? {
             return Ok(Out.Never)
@@ -876,7 +629,7 @@ impl Lower {
     /// evaluated, left to right, before anything is written, so a value
     /// that panics leaves no partial output. False if one never
     /// completes.
-    fn parts(mut self, g: Globals, src: Sources, b: Body, span: Span, parts: [FmtPart], mut inputs: List[Input]) -> Result[bool, Unsupported] {
+    pub fn parts(mut self, g: Globals, src: Sources, b: Body, span: Span, parts: [FmtPart], mut inputs: List[Input]) -> Result[bool, Unsupported] {
         var vals = List[u32].new()
         for p in parts {
             match p {

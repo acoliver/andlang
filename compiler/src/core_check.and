@@ -5,7 +5,7 @@
 // ownership check; that is done on the checked IR before lowering. A
 // violation is a bug in the lowering, so it is reported instead of run.
 
-import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Input}
+import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Input, Step}
 
 /// The problems of `p`, each naming the function and block.
 pub fn validate(p: CoreProgram) -> List[String] {
@@ -61,6 +61,16 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
         .Load(v, s) | .Move(v, s) => {
             slot(f, at, s, mut problems)
             define(at, v, mut defined, mut problems)
+        },
+        .Get(v, s, path) => {
+            slot(f, at, s, mut problems)
+            steps(at, path[..], defined[..], mut problems)
+            define(at, v, mut defined, mut problems)
+        },
+        .Set(s, path, input) => {
+            slot(f, at, s, mut problems)
+            steps(at, path[..], defined[..], mut problems)
+            use_input(f, at, input, defined[..], mut problems)
         },
         .Store(s, input) => {
             slot(f, at, s, mut problems)
@@ -139,6 +149,14 @@ fn use_input(f: CoreFn, at: str, input: Input, defined: [bool], mut problems: Li
     match input {
         .Copy(v) => use_value(at, v, defined, mut problems),
         .Loan(s) => slot(f, at, s, mut problems),
+    }
+}
+
+fn steps(at: str, path: [Step], defined: [bool], mut problems: List[String]) {
+    for st in path {
+        if st is .Index(v) {
+            use_value(at, v, defined, mut problems)
+        }
     }
 }
 

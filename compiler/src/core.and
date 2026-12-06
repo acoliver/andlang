@@ -38,6 +38,24 @@ pub copy enum Prim {
     /// The text of the inputs, as `Display` writes them, as a new `String`
     /// (a formatted string literal).
     Format,
+    /// A tuple or array of the inputs, in order.
+    Build,
+    /// An array of `.0` copies of the input.
+    Repeat(u64),
+    /// Field `.0` of a tuple value.
+    Field(u32),
+    /// The element of a sequence value (input 0) at a checked index
+    /// (input 1).
+    Element,
+    /// The number of elements of an array or slice value.
+    Count,
+    /// The index (input 0) if it is below the length (input 1), else a
+    /// panic ([expr.index]).
+    Bound,
+    /// The elements `lo..hi` (inputs 1 and 2) of a sequence (input 0),
+    /// checked in the runtime's order; whether each bound was written
+    /// decides which message a bad range gives ([expr.range]).
+    Range(bool, bool),
     /// An integer or a boolean (0 or 1) converted to the type: by `as!`,
     /// wrapping (`true`), or by `as`, which only converts to a type
     /// holding every value.
@@ -56,6 +74,13 @@ impl Prim {
             .Not => "not".to_string(),
             .Text(n) => "text.{n}",
             .Format => "format".to_string(),
+            .Build => "build".to_string(),
+            .Repeat(n) => "repeat.{n}",
+            .Field(i) => "field.{i}",
+            .Element => "element".to_string(),
+            .Count => "count".to_string(),
+            .Bound => "bound".to_string(),
+            .Range(lo, hi) => "range.{lo}.{hi}",
             .Unary(op, t) => "{unop_name(op)}.{t.name()}",
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
         }
@@ -96,6 +121,10 @@ pub copy enum Input {
     Loan(u32),
 }
 
+/// One step of a path into a slot: a field, or an element at the index
+/// in a value already checked against the length.
+pub copy enum Step { Field(u32), Index(u32) }
+
 pub enum CoreOp {
     /// Defines value `.0` as literal `.1`.
     Const(u32, u32),
@@ -107,6 +136,10 @@ pub enum CoreOp {
     Move(u32, u32),
     /// Sets slot `.0`.
     Store(u32, Input),
+    /// Defines value `.0` as a copy of the part of slot `.1` at a path.
+    Get(u32, u32, List[Step]),
+    /// Sets the part of slot `.0` at a path.
+    Set(u32, List[Step], Input),
     /// Applies a primitive to its inputs, defining value `.0` if it has one.
     Compute(u32?, Prim, List[Input]),
     /// Calls function `.1` with its arguments in parameter order,
@@ -129,13 +162,16 @@ pub enum CoreTerm {
 }
 
 /// The desugaring rule that produced an operation (`sem.desugar.*`).
-pub copy enum Rule { Literal, Read, Move, Let, Assign, CompoundAssign, Ops, Logic, Convert, Intrinsic, Format, Temp, If, Loop, While, For, Call, Print, Panic, Exit, Jump }
+pub copy enum Rule { Literal, Read, Place, Aggregate, Slice, Move, Let, Assign, CompoundAssign, Ops, Logic, Convert, Intrinsic, Format, Temp, If, Loop, While, For, Call, Print, Panic, Exit, Jump }
 
 impl Rule {
     pub fn label(self) -> str {
         match self {
             .Literal => "sem.desugar.literal",
             .Read => "sem.desugar.read",
+            .Place => "sem.desugar.place",
+            .Aggregate => "sem.desugar.aggregate",
+            .Slice => "sem.desugar.slice",
             .Move => "sem.desugar.move",
             .Intrinsic => "sem.desugar.intrinsic",
             .Format => "sem.desugar.format",
@@ -240,11 +276,27 @@ fn dump_inputs(inputs: [Input]) -> String {
     args.join(sep)
 }
 
+fn dump_path(path: [Step]) -> String {
+    var out = String.new()
+    for st in path {
+        match st {
+            .Field(i) => out.push_str(".{i}".as_str()),
+            .Index(v) => out.push_str("[v{v}]".as_str()),
+        }
+    }
+    out
+}
+
 fn dump_op(op: CoreOp) -> String {
     match op {
         .Const(v, l) => "v{v} = const {l}",
         .Load(v, s) => "v{v} = load s{s}",
         .Move(v, s) => "v{v} = move s{s}",
+        .Get(v, s, path) => "v{v} = get s{s}{dump_path(path[..])}",
+        .Set(s, path, input) => match input {
+            .Copy(v) => "set s{s}{dump_path(path[..])}, v{v}",
+            .Loan(x) => "set s{s}{dump_path(path[..])}, mut s{x}",
+        },
         .Store(s, input) => match input {
             .Copy(v) => "store s{s}, v{v}",
             .Loan(x) => "store s{s}, mut s{x}",
