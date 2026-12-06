@@ -1,0 +1,43 @@
+// spec: own.move.explicit, own.param
+// since: v0.09
+// stdout: 5 ab 3\nq 6\ndrop inner\n
+// `take` moves out of any binding that owns its value: a `const` and a
+// `take` parameter as well as a `var` (D027). The moved-from binding is
+// not dropped again.
+struct Pair { a: String, b: String }
+
+struct Loud { name: ref(static) str }
+
+impl Drop for Loud {
+    fn drop(mut self) { println("drop {self.name}") }
+}
+
+fn consume(take s: String) -> usize { s.len() }
+
+fn both(take p: Pair) -> usize {
+    const a = take p.a
+    consume(take a) + consume(take p.b)
+}
+
+fn keep(take l: Loud) -> Loud { take l }
+
+fn main() {
+    const s = "hello".to_string()
+    const n = consume(take s)
+    const t = "ab".to_string()
+    const u = take t
+    const p = Pair { a: "x".to_string(), b: "yz".to_string() }
+    println("{n} {u} {both(take p)}")
+    const xs = [1, 2, 3][..].to_list()
+    var total = 0
+    for x in take xs {
+        total += x
+    }
+    const o: String? = Some("q".to_string())
+    match take o {
+        Some(v) => println("{v} {total}"),
+        None => {},
+    }
+    const inner = Loud { name: "inner" }
+    const kept = keep(take inner)
+}

@@ -216,9 +216,9 @@ impl Globals {
 }
 
 impl Globals {
-    /// `take x` of a `var` place (stage0's `take`): E0530 for a static,
-    /// a borrowed parameter or a `ref` binding, E0503 for another
-    /// immutable binding.
+    /// `take x` of a place in a binding that owns its value (stage0's
+    /// `take`): E0530 for a static, a borrowed parameter or a `ref`
+    /// binding.
     pub fn take_expr(mut self, src: Sources, inner: Id[AstExpr], span: Span) -> Id[Expr] {
         var r = self.assign_place(src, inner)
         const (p, ty) = match take r {
@@ -236,8 +236,9 @@ impl Globals {
         }
         const name = self.body.locals[l as usize].name.clone()
         const (code, msg) = match self.body.locals[l as usize].kind {
-            .Var => return self.add_expr(ExprKind.Take(p), ty, span),
-            .Const | .Param(.Take) => ("E0503", "`take` needs a `var` binding, and `{name}` is immutable"),
+            // Any binding that owns its value can be moved out of (D027);
+            // only assigning to it again needs `var`.
+            .Var | .Const | .Param(.Take) => return self.add_expr(ExprKind.Take(p), ty, span),
             .Param(_) => ("E0530", "cannot move out of `{name}`, which is borrowed from the caller"),
             .Ref(_) => ("E0530", "cannot move out of `{name}`, which is a `ref` binding"),
         }

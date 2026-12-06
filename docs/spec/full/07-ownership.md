@@ -46,7 +46,8 @@ putting it in a collection, or matching it by value.
   (E0505), unless it is assigned a new value first.
 - A move out of a place that is only borrowed (a borrowed parameter, a `const`
   binding while borrowed, an element through an index) is an error
-  (E0530). Use `.clone()`, `take x` on a `var`, `mem.replace`, or
+  (E0530). Use `.clone()`, `take x` on a binding that owns the value,
+  `mem.replace`, or
   `Option.take_out()` (`take` is a keyword, so the library uses `take_out`
 for "move the value out and leave a default or `None` behind").
 - Moves are tracked per path within a function: moving `user.name` leaves
@@ -59,14 +60,22 @@ for "move the value out and leave a default or `None` behind").
 
 ### 7.3.1 Explicit moves [own.move.explicit] [core]
 
-`take place` is an expression that moves out of a `var` place, leaving it
-uninitialized:
+`take place` is an expression that moves out of a place, leaving it
+uninitialized. The place must be in a binding that owns its value: a
+`var`, a `const` or a `take` parameter. A borrowed parameter, a `ref`
+binding and a static own nothing to move (E0530).
 
 ```andlang
 var state = State.Idle
 const old = take state          // state is now uninitialized
 state = State.Running(job)    // reinitialized
+
+const name = read_name()
+register(take name)             // name is now uninitialized, for good
 ```
+
+Only a `var` can be assigned again afterwards; a moved-from `const` or
+`take` parameter stays unusable.
 
 `take` is required where a place would otherwise be borrowed: as a `match`
 scrutinee (`match take msg { ... }`) or a `for` iterable

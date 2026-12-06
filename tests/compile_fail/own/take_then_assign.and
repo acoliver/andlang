@@ -1,0 +1,22 @@
+// spec: own.move.explicit, stmt.assign
+// since: v0.09
+// expect-error: E0503 at 10:5
+// expect-error: E0503 at 17:5
+// no-other-diagnostics
+// Moving out of a `const` or a `take` parameter does not make it
+// assignable: only a `var` can be given a new value after `take`.
+fn param(take p: String) -> String {
+    const old = take p
+    p = "new".to_string()
+    old
+}
+
+fn main() {
+    const t = "a".to_string()
+    const u = take t
+    t = "b".to_string()
+    var v = "c".to_string()
+    const w = take v
+    v = "d".to_string()
+    println("{u} {v} {w} {param(take v)}")
+}

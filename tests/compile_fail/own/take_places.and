@@ -1,7 +1,6 @@
 // spec: own.move.explicit, own.move
 // since: v0.03
-// expect-error: E0503 at 10:20
-// expect-error: E0530 at 11:20
+// expect-error: E0530 at 10:20
 // no-other-diagnostics
 fn f(x: i64) {}
 

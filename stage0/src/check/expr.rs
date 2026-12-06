@@ -322,12 +322,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         };
         let name = self.locals[local].name.clone();
         let (code, msg, help) = match self.locals[local].kind {
-            LocalKind::Var => return ir::Expr { kind: ir::ExprKind::Take(p), ty, loc },
-            LocalKind::Const | LocalKind::Param(ParamMode::Take) => (
-                "E0503",
-                format!("`take` needs a `var` binding, and `{}` is immutable", name),
-                format!("use `{}` directly to move or copy it; `take` is for `var` bindings", name),
-            ),
+            // Any binding that owns its value can be moved out of (D027);
+            // only assigning to it again needs `var`.
+            LocalKind::Var | LocalKind::Const | LocalKind::Param(ParamMode::Take) => {
+                return ir::Expr { kind: ir::ExprKind::Take(p), ty, loc };
+            }
             LocalKind::Param(_) => (
                 "E0530",
                 format!("cannot move out of `{}`, which is borrowed from the caller", name),

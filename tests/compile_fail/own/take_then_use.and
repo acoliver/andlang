@@ -1,0 +1,23 @@
+// spec: own.move.explicit, own.move
+// since: v0.09
+// expect-error: E0505 at 13:9
+// expect-error: E0505 at 19:19
+// expect-error: E0505 at 22:19
+// no-other-diagnostics
+// A binding moved out of with `take` is uninitialized afterwards,
+// whatever kind it is: a `const`, a `take` parameter or a `var`.
+fn consume(take s: String) -> usize { s.len() }
+
+fn param(take p: String) -> usize {
+    const n = consume(take p)
+    n + p.len()
+}
+
+fn main() {
+    const s = "hello".to_string()
+    const n = consume(take s)
+    println("{n} {s}")
+    var v = "c".to_string()
+    const w = take v
+    println("{w} {v}")
+}

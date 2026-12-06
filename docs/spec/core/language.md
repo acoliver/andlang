@@ -181,7 +181,8 @@ match bytes { [] => 0, [first, ..] => first }
 ```
 
 Matches must be exhaustive. Matching a borrowed value binds borrows (or
-copies of copy fields); to move out of a `var`, write `match take x`.
+copies of copy fields); to move out of a binding you own, write
+`match take x`.
 
 ## 7. Option, Result and errors
 
