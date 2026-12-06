@@ -19,6 +19,7 @@ For each test project, measure:
 | `check_body_edit` | `check` (no codegen) after `body_edit_core` |
 | `test_build` | build all tests |
 | `cache_size` | size of the cache/target directory after cold debug + release + test builds |
+| `edit_growth` | bytes the cache gains from each of five successive `body_edit`s, by kind (objects, linked images, debug files), settled and at peak |
 
 ## Projects
 
@@ -56,6 +57,22 @@ against the previous release on the reference machine, measured on fixed,
 comparable workloads: growth in what the compiler does is separated from
 declining efficiency, and a material regression needs evidence before it
 triggers optimization work.
+## Retained images (v0.1 driver)
+
+The v0.1 driver keeps every executable it has linked, in a directory
+named by the hash of the whole program, and never removes one. A body
+edit adds one object and one complete linked image. On the reference
+M2 Max the cache grows by 4.1 MiB per edit of the compiler, almost all of
+it the 3.8 MiB executable. On Linux x86-64 Codex measured 20.1 MiB per
+edit, 71.8 to 172.2 MiB over five edits, with a 19.6 MiB executable
+([#17](https://github.com/acoliver/andlang/issues/17#issuecomment-7452385905));
+the difference is consistent with debug information being linked into
+the executable there and left in the objects on macOS. The 75 MB
+`cache_size` published for v0.1 already includes an image for every edit
+the tool made (three warm-ups and five samples). `edit_growth` makes this visible; bounding it (count linked
+images in the store's budget, keep leased ones, evict the rest) is the
+D022 store's job in v0.3, not a change to the bootstrap driver.
+
 ## Stage0 test-suite criterion (v0.09)
 
 `stage0/tests/compile_speed.rs` compiles every fixture under `tests/`

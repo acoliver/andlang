@@ -3,6 +3,9 @@
 Status: **[proposed D025][decisions]**, for [#17][issue]. This is a replacement for the
 [2f67a222 draft][committed], not an accepted decision, a port plan, or an
 implementation report. Command names, file formats and snippets are proposed.
+Amended after [Codex's build measurements][codex-measure]: the retained-dependency
+ledger (§2.2), the precise private-edit condition (§6), the first measurements
+and added controls (§8), one more step in §9.1 and an at-risk target (§10).
 
 ## Executive summary
 
@@ -214,6 +217,31 @@ retained executable algorithm, default body, macro, const evaluation,
 provider dependency or handwritten hook. An unresolved item blocks that
 compatibility scope; **no silent fallback** to the original implementation.
 Review overrides once per API family, not per unknown downstream type.
+
+**Retained-dependency ledger.** The coverage report and `bridge explain` also
+answer *why an expensive Rust unit survives*. For every Rust package and
+feature left in the generated crate's graph, list the exact declaration,
+public type identity, impl, reexport, macro expansion, feature or chosen
+provider that keeps it reachable, and classify the reason:
+
+- **external contract**: a caller can name it, so its real identity must be
+  shared (a reexported crate, a public field's type, a trait a consumer
+  implements);
+- **provider choice**: the selected implementation happens to use it and
+  another provider would not;
+- **already required**: the consuming application reaches the same package,
+  version, features, role and target by another route.
+
+Give the measured isolated cost and, separately, the measured marginal cost
+in each consumer, or `unknown`; never sum isolated costs, which double-counts
+shared dependencies, and never credit a package as shared on a name/version
+match alone. A reexport of a whole crate keeps that crate's whole build,
+including modules no caller of the replaced library uses. A same-named
+replacement type is a different Rust type: canonical types and traits can
+move to a small common crate reexported through the existing paths only if
+every direct user then shares those definitions, and only by changing the
+crate that defines them. Where the original dependency is unavoidable,
+charge it and publish the missed target (§8, §10).
 
 Retain exact Rust tokens where necessary: visibility, fields and patterns,
 constructors, lifetimes/variance/auto traits, trait defaults and impl
@@ -643,8 +671,7 @@ implementation**, the executable core/interpreter and differential suite,
 and the rest of the [v0.2 gates][v02]. Use modeled scoped calls for disjoint
 child, conflicting reentry, owner invalidation and loan escape tests. A
 prototype of the bridge can run alongside without prescribing the checker.
-The plan's existing `Label`/`semver` smoke reference would need to point
-here when the roadmap is next revised; this draft does not edit that plan.
+The v0.2 plan refers to both §9 experiments.
 
 **D023.** Describe operations by preconditions, postconditions and frame/
 footprint, including admission validity, initialized state/transfer per
@@ -804,6 +831,26 @@ Cargo's tool/version probes from compile actions. Zero rustc invocations
 (including probes) and no Rust relink on the warm body-only B path are
 requirements to verify, not measured results.
 
+Leave an unchanged generated Rust file untouched: same bytes, same
+modification time, no rewrite. When the snapshot proves every Cargo input
+unchanged, do not start Cargo at all; its own freshness check is otherwise
+the floor of the loop (about 0.24 s of a 0.585 s edit in the first
+measurements, §8, which ran Cargo on every edit and found nothing to
+rebuild). Those measurements establish "no unit recompiled and the same
+executable ran the new provider", not the zero-invocation requirement and
+not the validated launch manifest.
+
+**What counts as an ordinary private edit.** The guarantee holds while four
+things are fixed: the facts the body's consumers read, the operations the
+interface offers, the imports the body requires from Rust, and the effective
+build inputs. Using another operation *inside* an already advertised witness
+set stays private. Needing a Rust import or a Rust-side specialization
+*outside* that set changes what the provider requires even though no public
+signature changed: record required imports separately from offered exports,
+trace the exact cause, and rebuild only the readers of the changed
+requirement. §9.1 tests both, so the exception cannot quietly swallow the
+guarantee.
+
 ### C. Static relink and Andlang-root products
 
 Shipping defaults to static native bodies where appropriate. Body changes
@@ -832,6 +879,7 @@ runtime, loader/glue for that seam, and `target/` disappear from the plan.
 | Change | Native work | Rust/image/assurance work |
 | --- | --- | --- |
 | Private ordinary Andlang body | Recheck dirty body, emit its affected CGU(s) and rebuild changed provider/archive; no facade regeneration or engine caller check for unchanged facts. | A/C fresh native link, possibly Cargo compiles in A/C; B reuse sound Rust products and select new body without relink; rebind assurance. |
+| Private body now needs a Rust import or specialization outside the advertised set | Recheck the body and emit its CGU(s); the required-import record changes, the offered operations do not. | Regenerate and compile only the Rust provider group that supplies the new requirement, and its link consumers; unrelated adapters, callers and native bodies stay reusable. Not an ordinary private edit: B may run rustc here, and reports why. |
 | Rust caller edit or new downstream view | Zero native object/provider changes unless effective inputs (features/contract/etc.) change. | Real Cargo checks/monos/runtime/test/image work as needed; same provider can be selected for new executable. |
 | Public signature, origin/effect, representation, exposed code or cfg | Invalidate actual projection readers, including negative resolution reads; regenerate variant only if necessary. | Recheck real Rust consumers of changed surface, reject wrong provider. Changed ABI requires corresponding load/link. |
 | Evidence only | Separate verification cache reads/checks. | No caller code changes unless a consumed codegen fact (or policy/instrumentation) changes. |
@@ -1040,6 +1088,25 @@ setup, turns off a used feature or compares prebuilt to cold Rust.
   managed native-loop gain separately from normal Cargo. Include both roots,
   plus independent consumers with 1/10/100/500 view types. Compare engine
   CGU count/hashes and per-type Rust compile/code/debug/table deltas.
+- Run the controls that tell an architecture effect from a language effect:
+  - **the same boundary with a Rust provider**: a Rust body behind the
+    identical shared interface. What it gains is the boundary's doing; only
+    the remainder can be credited to Andlang's compiler;
+  - **a tiny downstream consumer**, where the Rust work avoided is about the
+    cost of rebuilding the provider and the ordinary static arrangement is
+    slower than not replacing anything;
+  - **a single reexport**: a crate containing one public reexport that the
+    replaced library must preserve, built alone, to price retained
+    dependencies before any engine exists (§2.2);
+  - **the developer's own profile** as well as CI's: Rust incremental
+    compilation on where the consumer has it on (it is off in
+    personal-agent's `dev` and `test` profiles and on in Zed's `dev`
+    profile);
+  - **the integration installed and unused**: the same pure Andlang graph
+    with the Rust component present must run identical native action keys in
+    the same time and bytes;
+  - **first launch of each new image, per platform**, separately from repeat
+    launches, and by how the store materialized it (hard link, clone, copy).
 - Trace resolution, generation, checks, Rust host/target comps and macros,
   Andlang emit/instances, shaders, archives, link/load/sign, tests, cache
   transfer, critical paths, CPU, peak aggregate RAM and invalidation reasons.
@@ -1088,6 +1155,95 @@ that speed target in that mode. Publish the miss and which dependencies,
 launch path or measurement floor would need to change. Remedies must keep
 parity: reduce copies, private deps, link or stale rework, not drop tests or
 change the denominator.
+
+### First measurements (Codex, 2026-12-06)
+
+[Codex measured][codex-measure] hand-written examples of what the generator
+would emit, with the real self-hosted compiler (37501b7e), real GPUI and
+real-disunity sources, Cargo and the linker, on a Linux x86-64 virtual
+machine (GCC 14.2, rustc 1.100.1, four Cargo jobs). No generator, checked
+plan, launch manifest or full application was involved; cold figures are
+single runs and warm figures are medians of three to eight edits. Every
+figure below was re-derived from the published raw observations and matches.
+The Cargo builds were not replayed here: the harness is Linux-only and
+needs about 20 GiB.
+
+| Measurement | Result |
+| --- | --- |
+| Private edit to `Rgba::blend` in pinned GPUI, through running a linked caller | 15.21 s in the Rust crate (GPUI and the caller recompile; Rust incremental off, as in personal-agent's profiles); **0.585 s** with an Andlang body in a replaceable library; **0.284 s** with a Rust body behind the same interface. In both shared cases Cargo recompiled nothing and the executable's hash never changed. |
+| The same edit, by step | Building the provider: 348 ms through Andlang's C path, 43 ms with rustc. Cargo's freshness check: about 240 ms either way. |
+| Edit to the small Rust caller only | 0.778 s with original GPUI, 0.764 s with the replaced method: no difference. |
+| One policy module inside real-disunity, real scene renderer downstream | 13.92 s as Rust, **0.631 s** shared. With only a small consumer downstream: 0.466 s as Rust, 0.454 s shared, 0.941 s as a static library through a Cargo build script. |
+| Clean build at renderer scope | 61.17 s and 1,688.4 MiB as Rust; 74.89 s and 1,693.5 MiB mixed (one run each). File contents new to a second revision: 345.73 MiB as Rust, 0.53 MiB mixed. |
+| Cold development build of GPUI alone | 81.48 s, 1,703 MiB. The 3× and 10% targets applied to it: 27.16 s, 170 MiB. |
+| A crate containing only GPUI's `pub use http_client;` | 16.68 s, **393 MiB**. |
+| A crate reexporting 15 dependencies a facade might keep | 37.23 s, 775 MiB (a choice, not a floor). |
+| 500 trivial `Render` types against unchanged GPUI | 1.62 MiB of caller archive; 23.01 MiB with GPUI's existing `Entity`-to-`AnyView` conversion; 6.92 MiB with one typed callback per view. The GPUI archive was identical throughout. |
+| 20 different providers, one prebuilt Rust host | 20 distinct libraries, each selected and observed; 10.9 MiB in total. |
+| Self-build with no Rust on the path | 13.10 s cold, 3.28 s unchanged, 3.65 s per body edit; one new object per edit, yet the cache grew by 20.1 MiB per edit: one more linked executable. |
+
+What these establish, and what they do not:
+
+- **The gain is the boundary's.** The Rust provider was faster than the
+  Andlang one, and a caller-only edit did not change. Isolating a private
+  edit from its consumers was worth 26× and 22× where the consumers were
+  large and nothing where they were small. None of this shows a
+  compiler advantage; the claim for this design is that it makes such a
+  boundary safe to generate for an open Rust API and compiles the engine
+  once.
+- **The provider build is fixed overhead, not the module.** The 30-line
+  provider becomes 83 KB of C, 74 KB of it the runtime header every unit
+  carries, after the front end has checked the standard library again. On
+  the reference Mac (M2 Max, same provider, medians of 8 edits, load
+  average about 5) emission took 98 ms, the C compiler 218 ms and the link
+  121 ms: 424 ms, against 265 to 378 ms for rustc's `cdylib` over two runs.
+  In a separate breakdown of the C compile (185 ms that time), 67 ms was
+  the compiler starting on an empty file, about 53 ms the system headers
+  and about 38 ms the runtime's bodies. So the gap
+  Codex saw on Linux (348 ms against 43 ms) is mostly absent here, and
+  linking a prebuilt runtime, which Codex measured at 30 ms, removes only
+  part of it. The rest is per-invocation cost that the v0.3 build model
+  (interfaces instead of rechecking, one compiler process) and the LLVM
+  backend are meant to remove; nothing here measures either.
+- **macOS charges about 0.27 s for the first launch of any newly written
+  image.** Measured here, for a new library and for a relinked executable
+  alike, against about 12 ms for a repeat launch; identical bytes in a new
+  file pay it again. A hard link to an image that has already been launched
+  took 16 ms, an APFS clone 320 ms and a copy 429 ms. The cause was not
+  investigated. So on macOS the managed loop has a floor that no compiler
+  speed removes, a Rust rebuild pays the same floor, and how the store
+  materializes an image is part of launch time. One machine; verify.
+- **Retained images are the storage problem, not objects.** The same sequence
+  here grew the cache by 4.1 MiB per edit, almost all of it one more linked
+  executable (3.8 MiB on macOS against 19.6 MiB on Linux, consistent with
+  debug information being left in the objects on one and linked into the
+  executable on the other). Nothing evicts them today; [`compile-speed.md`](../evals/compile-speed.md) records the
+  sequence as a scenario.
+- **The reexport result stands, and is sharper than one line suggests.** At
+  the pin, `gpui.rs` reexports the whole `http_client` crate and GPUI's own
+  API takes `Arc<dyn HttpClient>`. Six of that crate's eighteen direct
+  dependencies (`util`, `async-tar`, `async-compression`, `async-fs`,
+  `tempfile`, `sha2`) are used only by its `github_download` module, which
+  downloads language-server binaries. By Codex's per-package attribution
+  those six bring 101 packages and about 222 MiB that nothing else in the
+  crate needs. personal-agent calls none of GPUI's HTTP API (no use in its
+  458 Rust files; it uses `reqwest`), while Zed's own crates depend on
+  `http_client` directly. So the same reexport is dead weight in one
+  consumer and already required in the other, and only the crate's owner can
+  split it.
+- **The 10% storage target is at risk at the scope it was applied to.** The
+  other twelve dependencies, which the rest of the crate uses (for the
+  trait, `Url`, the `http` types, `futures`, `serde`), reach 75 packages and
+  about 182 MiB by the same attribution: the whole 170 MiB budget, before macros, a facade or
+  any engine code. Any design that keeps the public API in Rust inherits
+  that, not only this one. At personal-agent's scope the picture differs:
+  all but about 6 MiB of those 182 MiB, and 744 of GPUI's 1,664 MiB of
+  reported files, belong to packages the application reaches without GPUI.
+  That overlap is by package name and version; features, roles and actual
+  artifact reuse are unmeasured. §10 puts the scope question to Andrew.
+- **Per-type cost is real and already has a home.** `AnyView` stores one
+  typed function per view type today. Generated per-type glue should be
+  that function, or replace it, never a second layer beside it.
 
 ### GPUI dependency attribution
 
@@ -1153,6 +1309,15 @@ Use empty/no-match, adjacent delimiters and failure-before-last-row controls.
    mixed-state unguarded join or retained call loan. Allocation on this
    branch is visible; verify the direct-to-stack forwarding control has no
    bridge allocation. A pure selected/native control builds with Rust absent.
+5. Make one more private edit that needs a Rust function **outside** the
+   advertised set (for example `memrchr` beside `memchr`). No public
+   signature changes. Require the required-import record to change, the
+   offered operations and both clients' sources to stay the same, exactly
+   the one Rust provider group and its link consumers to rebuild, and the
+   action trace to name the new import as the cause. Steps 3 and 4 must
+   still run no rustc: together they show where the private-edit guarantee
+   ends (§6). Run step 3 as well with a Rust body behind the same interface
+   and with a consumer too small to matter (§8).
 
 ### 9.2 Second-module test: remove, don't just bypass, the adapter
 
@@ -1196,6 +1361,16 @@ none is a prerequisite to trying the first mechanism test or a port gate.
    personal-agent the controlled real consumer and Zed still required.
    Preserve actual native features/tests. Publish failed targets and the
    retained-work floor; don't change the denominator to count a win.
+   **At risk, and needing a decision:** ≤10% intermediate bytes, judged on a
+   standalone GPUI development build, is about 170 MiB, and the Rust that
+   GPUI's public API alone keeps reachable is measured at or above that
+   (§8). Keep the target as stated and report it standalone and per
+   consumer, with the retained-dependency ledger naming each miss; the
+   alternative, changing what the target is measured over, is Andrew's to
+   choose, not this document's. Separately decide whether slimming a
+   reexported sibling crate at its owner (splitting `http_client` in the Zed
+   repository, or patching it for a pinned consumer) is within "dependency
+   and package configuration" or counts as a source change.
 5. **Approve source crate first, prebuilt separately.** Registry publication
    is conditional on package validation. A Rust consumer with no Rust is
    infeasible, as are portable transparent Rust ABI replacement and runtime
@@ -1211,6 +1386,7 @@ none is a prerequisite to trying the first mechanism test or a port gate.
 [andrew]: https://github.com/acoliver/andlang/issues/17#issuecomment-7450154225
 [summary]: https://github.com/acoliver/andlang/issues/17#issuecomment-7451198955
 [correction]: https://github.com/acoliver/andlang/issues/17#issuecomment-7451622265
+[codex-measure]: https://github.com/acoliver/andlang/issues/17#issuecomment-7452385905
 [build]: build-architecture.md
 [i6]: https://github.com/acoliver/andlang/issues/6
 [memchr]: https://docs.rs/memchr/latest/memchr/fn.memchr.html

@@ -469,7 +469,14 @@ compiler are correct.
   syntax, and a pure Andlang build runs no Cargo or rustc. Cargo resolves
   Rust and the D022 driver builds and selects native code: plain Cargo
   source builds are required, and the managed edit path must run no
-  rustc after a private edit.
+  rustc after an ordinary private edit. "Ordinary" is exact: the facts
+  consumers read, the operations offered, the imports the body requires
+  from Rust and the effective build inputs are all unchanged. A body that
+  starts needing a Rust import or specialization outside the advertised
+  set changes the provider's requirements without changing any public
+  signature; that rebuilds the one Rust provider group concerned, with
+  the cause traced. The generator reports every Rust package it keeps
+  reachable, what keeps it and what it costs.
 - **Why:** Andrew's #17 requirements (a substantive Andlang GPUI that
   personal-agent and Zed adopt with no source change, with builds and
   storage that improve) need a general mechanism, not a GPUI-specific
@@ -486,6 +493,16 @@ compiler are correct.
   the alternative); in-process recovery from abort or undefined
   behaviour; a Rust consumer free of Rust; transparent replacement of the
   Rust ABI; and dynamic-swap edit speed on static-only targets.
+- **Evidence so far (Codex, 2026-12-06, hand-written adapters on Linux;
+  section 8):** isolating a private edit behind a replaceable library
+  took an edit in pinned GPUI from 15.21 s to 0.585 s and one inside
+  real-disunity from 13.92 s to 0.631 s, with no Rust unit recompiled.
+  A Rust body behind the same boundary took 0.284 s, so the gain is the
+  boundary's, not the compiler's; with a small consumer there was no
+  gain, and a static build-script arrangement was twice as slow. A crate
+  containing only GPUI's `pub use http_client;` built 393 MiB, against a
+  170 MiB budget for 10% of a standalone GPUI build: that target is at
+  risk whatever implements the engine.
 - **Status:** proposed. The first experiment is the `Sink` / `memchr`
   example with two independent Rust clients, a third unknown error type
   and a private edit; GPUI, psmux and real-disunity are fixtures of the

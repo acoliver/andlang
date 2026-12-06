@@ -24,6 +24,9 @@ def main():
     for p in md:
         text = p.read_text()
         for m in LINK.finditer(text):
+            # An absolute URL is not a relative link.
+            if "://" in m.group(1):
+                continue
             target = (p.parent / m.group(1)).resolve()
             if not target.exists():
                 bad_links.append(f"{p.relative_to(ROOT)}: {m.group(1)}")
