@@ -27,6 +27,7 @@ impl Parser {
                 continue
             }
             const start = self.pos
+            self.start_mark()
             match self.statement() {
                 Some(s) => stmts.push(s),
                 None => {

@@ -1,0 +1,74 @@
+// Spacing between two tokens on one line, for the formatter
+// (docs/design/tooling.md, "Spacing within a line").
+
+import self.parser.{punct_of}
+import self.token.{Kw, Token, TokenKind}
+import self.fmt_print.{Roles}
+
+/// Whether one space separates token `a` from the next token `b`.
+pub fn spaced(toks: [Token], roles: Roles, a: usize, b: usize) -> bool {
+    const (pa, pb) = (punct_of(toks[a]), punct_of(toks[b]))
+    if pb == "," || pb == ";" || pb == ")" || pb == "]" || pb == "?" || pb == "?." || pb == ":" {
+        return false
+    }
+    if pb == "." {
+        return !(ends_operand(toks[a]) || pa == "(" || pa == "[" || pa == "." || pa == ".." || pa == "..="
+            || roles.tight[a] || attribute_at(toks, a))
+    }
+    if pa == "(" || pa == "[" || pa == "." || pa == "?." || attribute_at(toks, a) {
+        return false
+    }
+    if pa == "{{" {
+        return !(pb == "}}" || roles.tight[a])
+    }
+    if pb == "}}" {
+        return !roles.tight[b]
+    }
+    if roles.prefix[a] {
+        return false
+    }
+    if pa == ".." || pa == "..=" {
+        return pb == "{{" || pb == "=>"
+    }
+    if pb == "(" || pb == "[" {
+        return !roles.attached[b]
+    }
+    if pb == ".." || pb == "..=" {
+        return !ends_operand(toks[a])
+    }
+    true
+}
+
+/// An `@` that starts an attribute (`@inline`), not a binding (`n @ 1..9`).
+fn attribute_at(toks: [Token], i: usize) -> bool {
+    punct_of(toks[i]) == "@" && (i == 0 || toks[i].nl || !ends_operand(toks[i - 1]))
+}
+
+/// Whether token `t` can end an operand.
+pub fn ends_operand(t: Token) -> bool {
+    match t.kind {
+        .Ident(_) | .Int(..) | .Float(..) | .Char(_) | .Byte(_) | .Str(..) | .Underscore => true,
+        .Kw(k) => k is .SelfValue || k is .SelfType || k is .True || k is .False,
+        .Punct(p) => p.as_str() == ")" || p.as_str() == "]" || p.as_str() == "}}" || p.as_str() == "?",
+        _ => false,
+    }
+}
+
+pub fn is_closer(p: str) -> bool {
+    p == ")" || p == "]" || p == "}}"
+}
+
+/// A binary operator or assignment, after which a line break continues
+/// the statement.
+pub fn is_operator(p: str) -> bool {
+    const ops = [
+        "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", ">", "<=", ">=", "&&", "||",
+        "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "=>", "->",
+    ]
+    for o in ops {
+        if o == p {
+            return true
+        }
+    }
+    false
+}

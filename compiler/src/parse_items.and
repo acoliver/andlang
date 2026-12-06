@@ -143,6 +143,7 @@ impl Parser {
 
     /// An item, or the functions of an `extern "C" { ... }` block.
     pkg fn items(mut self) -> List[Item]? {
+        self.start_mark()
         const start = self.tok_span()
         var attrs = self.attributes()?
         const t1 = self.nth(1)
@@ -453,6 +454,7 @@ impl Parser {
         const name = self.ident("a function name")?
         var f = plain_fn(name, fn_span)
         f.generics = self.generics()?
+        self.attach()
         self.expect_punct("(")?
         self.param_list(mut f)?
         self.skip() // )
@@ -543,6 +545,7 @@ impl Parser {
         const kind = if self.at_punct("{{") && !self.at_nl() {
             StructKind.Named(self.struct_fields()?)
         } else if self.at_punct("(") && !self.at_nl() {
+            self.attach()
             self.skip()
             var tys = List[Id[TypeExpr]].new()
             while !self.at_punct(")") {
@@ -637,6 +640,7 @@ impl Parser {
 
     /// `(T, name: U)` after a variant name: its payload fields.
     fn variant_payload(mut self, vname: str) -> List[VariantField]? {
+        self.attach()
         const open = self.bump()
         var fs = List[VariantField].new()
         while !self.at_punct(")") {
@@ -668,6 +672,7 @@ impl Parser {
         if !self.at_punct("[") || self.at_nl() {
             return Some(out)
         }
+        self.attach()
         self.skip()
         while !self.at_punct("]") {
             if self.at_kw(Kw.Comptime) {

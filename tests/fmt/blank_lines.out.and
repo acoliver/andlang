@@ -1,0 +1,13 @@
+// Blank lines: at most one in a row, none at the start or the end.
+
+fn a() {}
+
+fn b() {
+    a()
+
+    a()
+}
+// A comment after an item.
+
+// Another, after blank lines.
+fn main() { b() }

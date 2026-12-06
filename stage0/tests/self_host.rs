@@ -838,3 +838,53 @@ fn test_command_matches_stage0() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(results.len(), 6, "fixtures that use `andlang test`");
 }
+
+/// `andlang fmt` ([`docs/design/tooling.md`], "The formatter"): each
+/// `tests/fmt/NAME.in.and` becomes `NAME.out.and`, which is canonical
+/// already (`--check` passes), and a file that does not parse is refused
+/// (status 1) and left as it was.
+#[test]
+fn fmt_matches_its_fixtures() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fmt-fixtures");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let fixtures = repo_root().join("tests/fmt");
+    let mut names: Vec<String> = std::fs::read_dir(&fixtures)
+        .unwrap()
+        .filter_map(|e| e.unwrap().file_name().to_str()?.strip_suffix(".in.and").map(str::to_string))
+        .collect();
+    names.sort();
+    assert!(names.len() >= 4, "formatter fixtures: {names:?}");
+    let fmt = |args: &[&Path]| Command::new(compiler()).arg("fmt").args(args).output().unwrap();
+    for name in &names {
+        let work = dir.join(format!("{name}.and"));
+        std::fs::copy(fixtures.join(format!("{name}.in.and")), &work).unwrap();
+        let out = fmt(&[&work]);
+        assert_eq!(out.status.code(), Some(0), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        let want = std::fs::read_to_string(fixtures.join(format!("{name}.out.and"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&work).unwrap(), want, "{name}");
+        let check = Command::new(compiler()).args(["fmt", "--check"]).arg(&work).output().unwrap();
+        assert_eq!(check.status.code(), Some(0), "{name}.out.and is not canonical");
+    }
+    let broken = dir.join("broken.and");
+    let text = "fn main() {\n    const x = 1 +\n}\n";
+    std::fs::write(&broken, text).unwrap();
+    let out = fmt(&[&broken]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(std::fs::read_to_string(&broken).unwrap(), text);
+}
+
+/// The self-hosted compiler's own source is in the canonical style.
+#[test]
+fn compiler_source_is_formatted() {
+    let src = repo_root().join("compiler/src");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&src)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "and"))
+        .collect();
+    files.sort();
+    let out = Command::new(compiler()).args(["fmt", "--check"]).args(&files).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "not formatted (run `andlang fmt` on them):\n{stdout}");
+}

@@ -4,3 +4,5 @@ tests/compile_fail/lex/lone_carriage_return.and -text -whitespace
 # The vendored Lox suite is kept byte-for-byte as upstream.
 tests/maturity/lox_interpreter/lox/** -text -whitespace
 bootstrap/andlang.c linguist-generated=true -diff
+# Formatter inputs are deliberately badly formatted.
+tests/fmt/*.in.and -whitespace

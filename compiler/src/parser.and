@@ -43,6 +43,26 @@ pub fn parse(take toks: List[Token]) -> (Ast, List[Diag]) {
     (take p.ast, take p.diags)
 }
 
+impl Parser {
+    /// The current token is a `(` or `[` that belongs to what precedes it.
+    pkg fn attach(mut self) {
+        const at = self.tok().start
+        self.ast.marks.attached.push(at)
+    }
+
+    /// The current token starts an item, statement or match arm.
+    pkg fn start_mark(mut self) {
+        const at = self.tok().start
+        self.ast.marks.starts.push(at)
+    }
+
+    /// The current token is a prefix operator.
+    pkg fn prefix(mut self) {
+        const at = self.tok().start
+        self.ast.marks.prefix.push(at)
+    }
+}
+
 /// The punctuation of a token, or "".
 pub fn punct_of(t: Token) -> str {
     match t.kind {

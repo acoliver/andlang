@@ -1,0 +1,314 @@
+// The canonical formatter, `andlang fmt` (docs/design/tooling.md, "The
+// formatter"). It keeps the author's line breaks, which can end
+// statements ([lex.semi]), and prints the tokens and comments of each line
+// with canonical indentation and spacing. What tokens alone do not say
+// (whether a `(` or `[` belongs to what precedes it, whether an operator
+// is a prefix) comes from the parser's marks. A file is formatted only if
+// it parses, and only if the result parses to the same syntax tree.
+
+import std.fs
+import self.lexer.{lex}
+import self.parser.{parse, is_continuation, punct_of}
+import self.token.{Diag, Kw, Token, TokenKind}
+import self.ast.{Ast, Marks}
+import self.ast_dump
+import self.fmt_print.{Roles, render}
+
+/// Runs `andlang fmt [--check] FILE...`: rewrites each file in its
+/// canonical form; with `--check`, prints the names of those that would
+/// change instead. The status is 1 if a file would change (`--check`) or
+/// cannot be formatted, 2 for a usage or I/O error.
+pub fn fmt_command(args: [String]) -> i32 {
+    var check = false
+    for a in args {
+        if a.as_str() == "--check" {
+            check = true
+        }
+    }
+    var (status, files) = (0, 0)
+    for a in args {
+        if a.as_str() != "--check" {
+            files += 1
+            const s = fmt_file(a.as_str(), check)
+            if s > status {
+                status = s
+            }
+        }
+    }
+    if files == 0 {
+        eprintln("usage: andlang fmt [--check] FILE...")
+        return 2
+    }
+    status
+}
+
+fn fmt_file(path: str, check: bool) -> i32 {
+    const text = match fs.read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln("error[E0003]: {path}: {e}")
+            return 2
+        },
+    }
+    const out = match format_source(text.as_str()) {
+        Ok(o) => o,
+        Err(why) => {
+            eprintln("andlang fmt: {path} is not formatted: {why}")
+            return 1
+        },
+    }
+    if out == text {
+        return 0
+    }
+    if check {
+        println(path)
+        return 1
+    }
+    match fs.write_file(path, out.as_str()) {
+        Ok(_) => 0,
+        Err(e) => {
+            eprintln("error[E0003]: {path}: {e}")
+            2
+        },
+    }
+}
+
+/// The canonical form of `text`, or why it cannot be formatted.
+pub fn format_source(text: str) -> Result[String, String] {
+    const src = if text.starts_with("\u{feff}") { text[3..text.len()] } else { text }
+    const (toks, ldiags) = lex(src)
+    if !ldiags.is_empty() {
+        return Err("it has lexical errors".to_string())
+    }
+    const (toks2, _) = lex(src)
+    const (ast, pdiags) = parse(toks2)
+    if has_errors(pdiags[..]) {
+        return Err("it has syntax errors".to_string())
+    }
+    const roles = roles_of(toks[..], ast.marks)
+    const body = render(src, toks[..], roles)
+    if !same_program(src, ast, pdiags[..], body.as_str()) {
+        return Err("internal error: the formatted text would change the program".to_string())
+    }
+    // A byte order mark is kept: it is not part of the source ([lex.source]).
+    if src.len() < text.len() {
+        var out = "\u{feff}".to_string()
+        out.push_str(body.as_str())
+        return Ok(out)
+    }
+    Ok(body)
+}
+
+fn has_errors(diags: [Diag]) -> bool {
+    for d in diags {
+        if !d.code.as_str().starts_with("W") {
+            return true
+        }
+    }
+    false
+}
+
+/// The parser's marks, as flags per token (both are in source order).
+fn roles_of(toks: [Token], marks: Marks) -> Roles {
+    var attached = marks.attached.clone()
+    var prefix = marks.prefix.clone()
+    var starts = marks.starts.clone()
+    attached.sort()
+    prefix.sort()
+    starts.sort()
+    var r = Roles { attached: List.new(), prefix: List.new(), starts: List.new(), tight: List.new() }
+    var (a, p, s) = (0usize, 0usize, 0usize)
+    var braces = List[bool].new()
+    for i in 0..toks.len() {
+        const at = toks[i].start
+        while a < attached.len() && attached[a] < at {
+            a += 1
+        }
+        while p < prefix.len() && prefix[p] < at {
+            p += 1
+        }
+        while s < starts.len() && starts[s] < at {
+            s += 1
+        }
+        r.starts.push(s < starts.len() && starts[s] == at)
+        r.attached.push(a < attached.len() && attached[a] == at)
+        r.prefix.push(p < prefix.len() && prefix[p] == at)
+        r.tight.push(tight_brace(toks, i, mut braces))
+    }
+    r
+}
+
+/// Whether token `i` is a brace of an import group; `braces` holds, for
+/// each open brace, whether it is one.
+fn tight_brace(toks: [Token], i: usize, mut braces: List[bool]) -> bool {
+    const p = punct_of(toks[i])
+    if p == "{{" {
+        const t = i > 0 && punct_of(toks[i - 1]) == "."
+        braces.push(t)
+        return t
+    }
+    if p == "}}" {
+        return braces.pop().unwrap_or(false)
+    }
+    false
+}
+
+/// Whether the syntax tree of `out` is the original's, apart from source
+/// positions, with the same comments.
+fn same_program(src: str, ast: Ast, diags: [Diag], out: str) -> bool {
+    const (toks, ldiags) = lex(out)
+    if !ldiags.is_empty() {
+        return false
+    }
+    const (ast2, diags2) = parse(toks)
+    const a = canonical_dump(ast_dump.dump(ast, diags).as_str())
+    const b = canonical_dump(ast_dump.dump(ast2, diags2[..]).as_str())
+    a == b && comments(src) == comments(out)
+}
+
+/// A syntax tree dump without what the formatter may change: source
+/// positions, and the `;` of an expression statement that is not the last
+/// of its block (only a block's last statement takes its meaning from it,
+/// [stmt.expr]).
+fn canonical_dump(dump: str) -> String {
+    var lines = List[String].new()
+    for l in dump.lines() {
+        lines.push(strip_spans(l))
+    }
+    var out = String.new()
+    for i in 0..lines.len() {
+        const l = lines[i].as_str()
+        const d = indent_of(l)
+        if l[d..l.len()].starts_with("expr semi") && has_sibling_after(lines[..], i, d) {
+            out.push_str(l[0..d + 4])
+            out.push_str(l[d + 9..l.len()])
+        } else {
+            out.push_str(l)
+        }
+        out.push_str("\n")
+    }
+    out
+}
+
+fn indent_of(l: str) -> usize {
+    var n: usize = 0
+    while n < l.len() && l.byte_at(n) == b' ' {
+        n += 1
+    }
+    n
+}
+
+/// Whether a later line at indentation `d` follows line `i` before the
+/// enclosing node ends.
+fn has_sibling_after(lines: [String], i: usize, d: usize) -> bool {
+    for k in i + 1..lines.len() {
+        const e = indent_of(lines[k].as_str())
+        if e <= d {
+            return e == d
+        }
+    }
+    false
+}
+
+/// `text` without the `START:END` source positions of a syntax tree dump.
+fn strip_spans(text: str) -> String {
+    var out = String.new()
+    var (i, from) = (0usize, 0usize)
+    while i < text.len() {
+        const after = digits_end(text, i)
+        if after > i && (i == 0 || !is_word(text.byte_at(i - 1))) && after < text.len()
+            && text.byte_at(after) == b':' {
+            const end = digits_end(text, after + 1)
+            if end > after + 1 {
+                out.push_str(text[from..i])
+                i = end
+                from = end
+                continue
+            }
+        }
+        i = if after > i { after } else { i + 1 }
+    }
+    out.push_str(text[from..text.len()])
+    out
+}
+
+fn digits_end(text: str, from: usize) -> usize {
+    var i = from
+    while i < text.len() && text.byte_at(i) >= b'0' && text.byte_at(i) <= b'9' {
+        i += 1
+    }
+    i
+}
+
+fn is_word(b: u8) -> bool {
+    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || b == b'_'
+}
+
+/// The comments of `src`, in order, without trailing spaces.
+fn comments(src: str) -> List[String] {
+    var out = List[String].new()
+    const (toks, _) = lex(src)
+    var from: usize = 0
+    for t in toks {
+        for c in comments_between(src, from, t.start) {
+            out.push(src[c.0..c.1].trim_end().to_string())
+        }
+        from = t.end
+    }
+    out
+}
+
+/// The comments in `src[from..to]`, a gap between tokens, as byte ranges.
+pub fn comments_between(src: str, from: usize, to: usize) -> List[(usize, usize)] {
+    var out = List[(usize, usize)].new()
+    var i = from
+    while i < to {
+        if src.byte_at(i) == b'/' && i + 1 < to && src.byte_at(i + 1) == b'/' {
+            var j = i
+            while j < to && src.byte_at(j) != b'\n' {
+                j += 1
+            }
+            out.push((i, j))
+            i = j
+        } else if src.byte_at(i) == b'/' && i + 1 < to && src.byte_at(i + 1) == b'*' {
+            const j = block_comment_end(src, i, to)
+            out.push((i, j))
+            i = j
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+/// The end of the (nested) block comment starting at `i`.
+fn block_comment_end(src: str, from: usize, to: usize) -> usize {
+    var i = from
+    var depth: usize = 0
+    while i < to {
+        if src.byte_at(i) == b'/' && i + 1 < to && src.byte_at(i + 1) == b'*' {
+            depth += 1
+            i += 2
+        } else if src.byte_at(i) == b'*' && i + 1 < to && src.byte_at(i + 1) == b'/' {
+            depth -= 1
+            i += 2
+            if depth == 0 {
+                return i
+            }
+        } else {
+            i += 1
+        }
+    }
+    to
+}
+
+/// Line breaks in `src[from..to]`.
+pub fn newlines(src: str, from: usize, to: usize) -> usize {
+    var n: usize = 0
+    for i in from..to {
+        if src.byte_at(i) == b'\n' {
+            n += 1
+        }
+    }
+    n
+}

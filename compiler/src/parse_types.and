@@ -86,6 +86,7 @@ impl Parser {
 
     /// `[T, Item = U]` after a type name.
     fn type_args(mut self, take path: List[Ident], s: Span) -> Id[TypeExpr]? {
+        self.attach()
         self.skip()
         var args = List[Id[TypeExpr]].new()
         while !self.at_punct("]") {
@@ -176,6 +177,7 @@ impl Parser {
 
     /// `*T` or `*mut T`.
     fn ptr_type(mut self) -> Id[TypeExpr]? {
+        self.prefix()
         const star = self.bump()
         const mutable = self.at_kw(Kw.Mut)
         if mutable {
@@ -189,6 +191,7 @@ impl Parser {
     /// `fn(T, mut U, take V) -> R`; `c_abi` after `extern "C"`.
     fn fn_type(mut self, c_abi: bool) -> Id[TypeExpr]? {
         const kw = self.bump()
+        self.attach()
         self.expect_punct("(")?
         var params = List[FnTypeParam].new()
         while !self.at_punct(")") {
@@ -216,6 +219,7 @@ impl Parser {
         }
         self.skip() // ref
         if self.at_punct("(") {
+            self.attach()
             if !mutable && self.nth_kw(1, Kw.Static) && self.nth_punct(2, ")") {
                 self.skip()
                 self.skip()
@@ -272,6 +276,7 @@ impl Parser {
         const s = self.tok_span()
         const t1 = self.nth(1)
         if self.at_punct("-") && (t1.kind is .Int(..) || t1.kind is .Float(..)) {
+            self.prefix()
             self.skip()
             const inner = self.literal_pat()?
             const es = join(s, self.ast.exprs[inner].span)
@@ -447,6 +452,7 @@ impl Parser {
             const s = join(start, name.span)
             return Some(self.add_pat(Pat.Variant(path, dot, name, None, false, s)))
         }
+        self.attach()
         self.skip() // (
         var fields = List[FieldPat].new()
         var rest = false

@@ -1,0 +1,64 @@
+// Indentation: by the line that opened the innermost bracket, closers
+// with their opener's line, continued statements one level deeper.
+fn classify(n: i64) -> str
+  requires n >= 0
+      ensures match result {
+  "small" => n < 10,
+      _ => true,
+}
+{
+if n < 10 {
+"small"
+    } else if n < 100
+    && n % 2 == 0
+        || n == 1000 {
+            "even"
+} else {
+        "big"
+    }
+}
+
+fn total(xs: [i64]) -> i64 {
+var sum = 0
+        for x in xs {
+    sum += x
+            + 1
+                }
+  // A comment indented like the code after it.
+    sum
+        // A comment before a closing brace.
+}
+
+enum Token { Num(i64), Op(char) }
+
+fn token(c: char) -> Token {
+    match c {
+'0'..='9' => {
+    while false {}
+                .Num(c as i64 - '0' as i64)
+        }
+                _ => .Op(c),
+    }
+}
+
+fn main() {
+    const xs = [
+    1,
+            2,
+        3,
+    ]
+    const pair = (total(xs[..]), {
+            println("inside")
+        4
+            })
+    println("{classify(pair.1)} {token('7') is .Num(7)}")
+    const longer = xs[..].len()
+    .to_string()
+    const sum = 1 +
+    2
+    const product = sum
+    // A comment between continued lines.
+    / 3
+    const sign = if product > 0 { 1 }
+            else { -1 }
+}

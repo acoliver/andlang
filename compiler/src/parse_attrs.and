@@ -110,6 +110,7 @@ impl Parser {
 
     /// `(C)` after `@repr` ([abi.layout]); the span of the attribute.
     fn repr(mut self, at: Span) -> Span? {
+        self.attach()
         self.expect_punct("(")?
         const kind = self.ident("a representation such as `C`")?
         const close = self.tok_span()
@@ -167,6 +168,7 @@ impl Parser {
 
     /// The optional `(should_panic)` after `@test` ([items.test]).
     fn test_attr(mut self, mut s: Span) -> TestKind? {
+        self.attach()
         if !self.eat_punct("(") {
             return Some(TestKind.Pass)
         }
@@ -183,6 +185,7 @@ impl Parser {
 
     /// `(A, B)` after `@derive`; the span of the closing parenthesis.
     fn derive_list(mut self, mut names: List[Ident]) -> Span? {
+        self.attach()
         self.expect_punct("(")?
         while !self.at_punct(")") {
             names.push(self.ident("a trait name")?)
@@ -195,6 +198,7 @@ impl Parser {
 
     /// `("name")` after `@lang`.
     fn lang_name(mut self, at: Span) -> Ident? {
+        self.attach()
         self.expect_punct("(")?
         const tk = self.tok()
         if !(tk.kind is .Str(..)) {
@@ -213,6 +217,7 @@ impl Parser {
 
     /// The optional `(never)` after `@inline`.
     fn inline_attr(mut self, mut s: Span) -> InlineHint? {
+        self.attach()
         if !self.eat_punct("(") {
             return Some(InlineHint.Inline)
         }
@@ -256,6 +261,7 @@ impl Parser {
 
     /// `(predicate)` after `@cfg`.
     fn cfg_attr(mut self) -> CfgPred? {
+        self.attach()
         self.expect_punct("(")?
         const pred = self.cfg_pred()?
         self.expect_punct(")")?
@@ -289,6 +295,7 @@ impl Parser {
             return Some(CfgPred.Is(name, value))
         }
         if n == "all" || n == "any" || n == "not" {
+            self.attach()
             self.expect_punct("(")?
             var preds = List[CfgPred].new()
             while !self.at_punct(")") {
@@ -333,6 +340,7 @@ impl Parser {
             self.skip()
             // `requires (a || b)` is an ordinary clause.
             if kind is .Requires && self.at_punct("(") && self.nth_word(1, "safety") && self.nth_punct(2, ")") {
+                self.attach()
                 self.skip()
                 self.skip()
                 self.skip()

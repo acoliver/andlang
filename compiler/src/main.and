@@ -21,6 +21,9 @@ import self.parse_stmt
 import self.parse_types
 import self.parse_expr
 import self.ast_dump
+import self.fmt
+import self.fmt_print
+import self.fmt_space
 import self.types
 import self.cfg
 import self.globals
@@ -141,7 +144,7 @@ import self.check_main.{types_command, decls_command, ir_command, flow_command, 
 import self.driver.{parse_options}
 import self.emit_split
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang run|build|emit-c|ir|flow|decls|types [OPTIONS] FILE [-- ARGS]"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|emit-c|ir|flow|decls|types [OPTIONS] FILE [-- ARGS]"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -201,6 +204,9 @@ fn dump_files(phase: str, paths: [String]) -> i32 {
 
 fn main() {
     const args = env.args()
+    if args.len() >= 2 && args[1].as_str() == "fmt" {
+        process.exit(fmt.fmt_command(args[2..args.len()]))
+    }
     if args.len() >= 3 && (args[1].as_str() == "lex" || args[1].as_str() == "parse") {
         process.exit(dump_files(args[1].as_str(), args[2..args.len()]))
     }

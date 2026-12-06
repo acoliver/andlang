@@ -1,0 +1,20 @@
+// Semicolons: removed where a line break already ends the statement; a
+// tail `;` that makes a block `()` stays, and so does `a; b` on one line.
+fn noisy() -> i64 {
+    println("one")
+    println("two"); println("three")
+    const x = 1
+    x + 1
+}
+
+fn unit_tail(mut xs: List[i64]) {
+    xs.push(1)
+    xs.pop();
+}
+
+fn main() {
+    var xs = List[i64].new()
+    unit_tail(mut xs)
+    for i in 0..3 { xs.push(i); }
+    println("{noisy()} {xs.len()}");
+}

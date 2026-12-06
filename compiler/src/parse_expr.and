@@ -331,6 +331,7 @@ impl Parser {
             "*" => UnOp.Deref,
             _ => return self.postfix(),
         }
+        self.prefix()
         self.skip()
         const operand = self.unary()?
         const s = join(start, self.espan(operand))
@@ -344,6 +345,7 @@ impl Parser {
         loop {
             const nl = self.at_nl()
             if self.at_punct("(") && !nl {
+                self.attach()
                 const (args, close) = self.call_args()?
                 const s = join(self.espan(e), close)
                 e = self.add_expr(ExprKind.Call(e, args), s)
@@ -351,6 +353,7 @@ impl Parser {
                 self.skip()
                 e = self.member(e)?
             } else if self.at_punct("[") && !nl {
+                self.attach()
                 self.skip()
                 e = self.bracket_suffix(e)?
             } else if self.at_punct("?") && !nl {
@@ -600,6 +603,7 @@ impl Parser {
     }
 
     fn match_arm(mut self) -> MatchArm? {
+        self.start_mark()
         const pat = self.pattern()?
         // A guard ends at `=>`, so it is parsed below the level where
         // `name =>` would start a closure.

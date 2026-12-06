@@ -1,0 +1,246 @@
+// Printing for the formatter (fmt.and): lines of tokens and comments with
+// canonical indentation and spacing (docs/design/tooling.md).
+
+import self.parser.{is_continuation, punct_of}
+import self.token.{Kw, Token, TokenKind}
+import self.fmt.{comments_between, newlines}
+import self.fmt_space.{spaced, is_closer, is_operator}
+
+/// What the parser said about each token, by token index.
+pub struct Roles {
+    /// A `(` or `[` that belongs to what precedes it.
+    pub attached: List[bool]
+    /// A prefix operator.
+    pub prefix: List[bool]
+    /// The first token of an item, statement or match arm.
+    pub starts: List[bool]
+    /// A brace of an import group (`import a.{B, C}`), which holds no spaces.
+    pub tight: List[bool]
+}
+
+/// A bracket open at the current point: its closer and the indentation
+/// level of the line that opened it.
+copy struct Open {
+    closer: u8
+    level: usize
+}
+
+struct Printer {
+    lines: List[String]
+    cur: String
+    open_line: bool
+    level: usize
+    /// The current line continues a condition or other operand (it starts
+    /// with, or follows, an operator), and how many brackets were open
+    /// where it started.
+    continued: bool
+    depth_at_line: usize
+    stack: List[Open]
+    /// Comments on their own lines, waiting for the indentation of the
+    /// code that follows them; and whether a blank line preceded each.
+    pending: List[(String, bool)]
+    /// The previous token printed, if any.
+    prev: usize?
+    after_comment: bool
+}
+
+/// The formatted text of `src`, whose tokens are `toks` (ending with `eof`).
+pub fn render(src: str, toks: [Token], roles: Roles) -> String {
+    var p = Printer {
+        lines: List.new(), cur: String.new(), open_line: false, level: 0, continued: false, depth_at_line: 0,
+        stack: List.new(), pending: List.new(), prev: None, after_comment: false,
+    }
+    var from: usize = 0
+    for i in 0..toks.len() {
+        ref t = toks[i]
+        for c in comments_between(src, from, t.start) {
+            p.comment(src[c.0..c.1].trim_end(), newlines(src, from, c.0))
+            from = c.1
+        }
+        if t.kind is .Eof {
+            break
+        }
+        if p.redundant_semicolon(toks, i) {
+            from = t.end
+            continue
+        }
+        p.token(src, toks, roles, i, newlines(src, from, t.start))
+        from = t.end
+    }
+    p.finish()
+}
+
+impl Printer {
+    fn finish(mut self) -> String {
+        self.flush()
+        self.place_comments(0)
+        if self.lines.is_empty() {
+            return String.new()
+        }
+        var out = self.lines.join("\n")
+        out.push_str("\n")
+        out
+    }
+
+    /// Ends the current line, if one is open.
+    fn flush(mut self) {
+        if !self.open_line {
+            return
+        }
+        var line = String.new()
+        for _ in 0..self.level {
+            line.push_str("    ")
+        }
+        line.push_str(self.cur.as_str())
+        self.lines.push(line)
+        self.cur = String.new()
+        self.open_line = false
+    }
+
+    /// Starts a code line at `level`, after a blank line if the source had
+    /// one, and after the comments waiting for it.
+    fn new_line(mut self, nls: usize, level: usize, comment_level: usize, closing: bool) {
+        self.flush()
+        self.place_comments(comment_level)
+        if nls >= 2 && !closing && self.blank_allowed() {
+            self.lines.push(String.new())
+        }
+        self.open_line = true
+        self.level = level
+        self.depth_at_line = self.stack.len()
+    }
+
+    /// A blank line may follow the last line: not at the start of the
+    /// file, and not just inside an opening bracket.
+    fn blank_allowed(self) -> bool {
+        match self.lines.last() {
+            Some(l) => !(l.as_str().ends_with("{{") || l.as_str().ends_with("(") || l.as_str().ends_with("[")),
+            None => false,
+        }
+    }
+
+    /// Writes the comments that were on their own lines at `level`.
+    fn place_comments(mut self, level: usize) {
+        var pending = std.mem.replace(mut self.pending, List.new())
+        for c in take pending {
+            if c.1 && self.blank_allowed() {
+                self.lines.push(String.new())
+            }
+            var line = String.new()
+            for _ in 0..level {
+                line.push_str("    ")
+            }
+            line.push_str(c.0.as_str())
+            self.lines.push(line)
+        }
+    }
+
+    /// The level of a line inside the innermost open bracket.
+    fn inner_level(self) -> usize {
+        match self.stack.last() {
+            Some(o) => o.level + 1,
+            None => 0,
+        }
+    }
+
+    fn comment(mut self, text: str, nls: usize) {
+        if nls == 0 && self.open_line {
+            if !self.cur.is_empty() && !self.cur.as_str().ends_with("(") && !self.cur.as_str().ends_with("[") {
+                self.cur.push_str(" ")
+            }
+            self.cur.push_str(text)
+            self.after_comment = true
+            return
+        }
+        self.flush()
+        const blank = nls >= 2 && !self.pending.is_empty() || nls >= 2 && self.blank_allowed()
+        self.pending.push((text.to_string(), blank))
+    }
+
+    fn token(mut self, src: str, toks: [Token], roles: Roles, i: usize, nls: usize) {
+        ref t = toks[i]
+        if nls == 0 && self.open_line {
+            const space = if self.after_comment {
+                !is_closer(punct_of(t)) && punct_of(t) != "," && punct_of(t) != ";"
+            } else {
+                self.prev is Some(a) && spaced(toks, roles, a, i)
+            }
+            if space {
+                self.cur.push_str(" ")
+            }
+        } else {
+            const cont = self.continues(toks, roles, i)
+            const level = self.line_level(toks, i, cont)
+            // A comment before a closing bracket is indented like the
+            // lines inside it.
+            const comment_level = if is_closer(punct_of(t)) { self.inner_level() } else { level }
+            const by_operator = self.prev is Some(a) && is_operator(punct_of(toks[a])) || is_operator(punct_of(t))
+            self.new_line(nls, level, comment_level, is_closer(punct_of(t)))
+            self.continued = cont && by_operator
+        }
+        self.cur.push_str(src[t.start..t.end])
+        self.after_comment = false
+        self.prev = Some(i)
+        self.brackets(punct_of(t))
+    }
+
+    fn brackets(mut self, p: str) {
+        if p == "(" || p == "[" || p == "{{" {
+            const closer = if p == "(" { b')' } else if p == "[" { b']' } else { b'}' }
+            // A block opened at the end of a continued condition is
+            // indented from the statement, not from the continued line.
+            const block_of_statement = p == "{{" && self.continued && self.stack.len() == self.depth_at_line
+            const level = if block_of_statement { self.level - 1 } else { self.level }
+            self.stack.push(Open { closer, level })
+        } else if is_closer(p) {
+            const _ = self.stack.pop()
+        }
+    }
+
+    /// The level of a line starting with token `i`: for a closing
+    /// bracket, that of the line that opened it; otherwise one inside the
+    /// innermost open bracket, and one more if the line continues a
+    /// statement.
+    fn line_level(self, toks: [Token], i: usize, cont: bool) -> usize {
+        if is_closer(punct_of(toks[i])) && self.stack.last() is Some(o) {
+            return o.level
+        }
+        if cont { self.inner_level() + 1 } else { self.inner_level() }
+    }
+
+    /// Whether the line starting with token `i` continues a statement
+    /// ([lex.semi]): inside braces (or at the top), it does not start an
+    /// item, statement or match arm, and it starts with a continuation
+    /// token or follows an operator. `else` lines up with its `if`.
+    fn continues(self, toks: [Token], roles: Roles, i: usize) -> bool {
+        if self.stack.last() is Some(o) && o.closer != b'}' {
+            return false
+        }
+        if roles.starts[i] || toks[i].kind is .Kw(.Else) || is_closer(punct_of(toks[i])) {
+            return false
+        }
+        const a = match self.prev {
+            Some(a) => a,
+            None => return false,
+        }
+        is_continuation(toks[i]) || is_operator(punct_of(toks[a]))
+    }
+
+    /// A `;` that a line break or another `;` makes redundant: in braces,
+    /// followed by `;`, or on the next line by a token that starts a
+    /// statement (not the end of the block, where `;` makes the block
+    /// `()`).
+    fn redundant_semicolon(self, toks: [Token], i: usize) -> bool {
+        if punct_of(toks[i]) != ";" {
+            return false
+        }
+        if self.stack.last() is Some(o) && o.closer != b'}' {
+            return false
+        }
+        ref n = toks[i + 1]
+        if n.kind is .Eof || punct_of(n) == ";" {
+            return true
+        }
+        n.nl && punct_of(n) != "}}" && !is_continuation(n)
+    }
+}

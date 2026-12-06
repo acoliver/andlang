@@ -2,7 +2,6 @@
 // Expressions, patterns and types live in the arenas of `Ast` and refer to
 // each other by `Id`; the tree of items owns its lists.
 
-
 pub copy struct Span {
     pub start: usize
     pub end: usize
@@ -412,8 +411,26 @@ pub struct Ast {
     pub exprs: Arena[Expr]
     pub pats: Arena[Pat]
     pub types: Arena[TypeExpr]
+    /// What the formatter needs from the parser that tokens alone do not
+    /// say (docs/design/tooling.md).
+    pub marks: Marks
+}
+
+/// Byte offsets of tokens, by the role the parser gave them.
+pub struct Marks {
+    /// `(` and `[` that belong to what precedes them: arguments, indexes,
+    /// generic arguments and parameters, parameter lists, payloads.
+    pub attached: List[usize]
+    /// Prefix operators: `-x`, `!x`, `~x`, `*p`, and `*` of pointer types.
+    pub prefix: List[usize]
+    /// First tokens of items, statements and match arms: a line starting
+    /// with one does not continue the previous line.
+    pub starts: List[usize]
 }
 
 pub fn new_ast() -> Ast {
-    Ast { imports: List.new(), items: List.new(), exprs: Arena.new(), pats: Arena.new(), types: Arena.new() }
+    Ast {
+        imports: List.new(), items: List.new(), exprs: Arena.new(), pats: Arena.new(), types: Arena.new(),
+        marks: Marks { attached: List.new(), prefix: List.new(), starts: List.new() },
+    }
 }
