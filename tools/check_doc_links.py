@@ -29,7 +29,14 @@ def main():
                 bad_links.append(f"{p.relative_to(ROOT)}: {m.group(1)}")
         if ROOT / "docs" not in p.parents:
             continue
+        fenced = False
         for line in text.splitlines():
+            # Code blocks are examples (TOML tables look like labels).
+            if line.lstrip().startswith(("```", "~~~")):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
             found = LABEL.findall(line)
             if line.lstrip().startswith("#") or line.startswith("| [") or line.startswith("| **"):
                 defined.update(found)

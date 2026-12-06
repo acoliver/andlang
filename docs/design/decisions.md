@@ -449,41 +449,45 @@ compiler are correct.
   already dropped its value first). Stage0 keeps the v0.09 rule;
   `tests/compile_fail/loop/body_not_unit.and` is marked `until: v0.1`.
 
-## D025. Rust interop for library replacement (proposed, #17)
+## D025. Rust interop: selectable providers and API-driven generation (proposed, #17)
 
-- **Decision (proposed):** a reviewed bridge contract generates both a
-  Rust facade and an Andlang API joined by a versioned C ABI (no Rust
-  ABI). Rustc instantiates small typed trampolines for downstream types,
-  against operation tables; the Andlang implementation is compiled once
-  per target, profile and inputs, never per consumer or Rust type. Rust
-  keeps the declarations, real references and objects, macros, and task
-  machinery a replaced library's API exposes; Andlang owns the
-  framework's state, policy and algorithms. An adapter exists only while
-  a crossing is live and is deleted when both sides have moved. Reentry
-  goes through checked leases and single-use resumable requests, with no
-  unwinding across the boundary (D010 stays the default). Cargo resolves
-  Rust; the D022 driver builds and selects the native code. Plain Cargo
-  source builds are supported, a driver-managed shared provider is the
-  fast edit loop, and static linking is for shipping.
-- **Why:** Andrew's #17 requirements: a substantive Andlang GPUI with no
-  source change in personal-agent or Zed, and build speed and storage
-  that improve rather than inherit Rust's. The earlier proposal's finite
-  instantiations and call-scoped callbacks cannot express `Entity::read`,
-  custom `Element` state, retained handlers or Rust futures. Codex's
-  design on #17 supplied the live-crossing rule, the payload store, frame
-  slots, resumable tickets and the second-module test.
-- **Prerequisites:** v0.2's model gains place origins, scoped
-  capabilities with reentry footprints and explicit cleanup outcomes,
-  without storable borrows or escaping closures; v0.3 freezes foreign
-  `.andi` records, export, registration and drop roots, a library entry
-  without process start-up or exit, and typed provider edges; #10
-  containment is settled before the v0.4 ABI.
+- **Decision (proposed):** an implementation can be selected per
+  declaration, module or package, and an existing foreign API is an input
+  to code generation. Andlang code imports Rust dependencies through
+  ordinary imports (`provider = "cargo"`) and exports an ordinary Cargo
+  library (an `export.rust` manifest table). Three records are kept apart: the surface
+  (what must type-check for a caller), the operation contract (what both
+  sides may do) and the target ABI record (how one build calls it). A
+  generic interface is split into caller-local typed glue and a body
+  compiled once for its actual inputs, with open witnesses rather than a
+  census of downstream types; the witness protocol is derived from the
+  declared bounds so that private edits cannot enlarge callers'
+  obligations. Storage projections (`family` / `owner` / `bind`) and
+  adapter plans are checked data, so the compiler knows no library's
+  names. The Rust integration is a separately installed component behind
+  a versioned file/action interface; the Andlang parser never sees Rust
+  syntax, and a pure Andlang build runs no Cargo or rustc. Cargo resolves
+  Rust and the D022 driver builds and selects native code: plain Cargo
+  source builds are required, and the managed edit path must run no
+  rustc after a private edit.
+- **Why:** Andrew's #17 requirements (a substantive Andlang GPUI that
+  personal-agent and Zed adopt with no source change, with builds and
+  storage that improve) need a general mechanism, not a GPUI-specific
+  bridge. The design follows Codex's 03:42Z proposal on #17, which
+  superseded its 03:02Z comment; an earlier version of this entry
+  (2f67a222) was written without it.
+- **Prerequisites:** v0.2's model carries place-path origins, owner
+  regions, scoped reentry and cleanup outcomes (no storable borrows or
+  escaping closures); v0.3 reserves the interface records, provider
+  actions, export and drop roots and a library entry without process
+  start-up or exit; #10 is settled before the v0.4 ABI.
 - **Not feasible as stated, and flagged:** zero rustc work under an
   unmodified bare `cargo build` after a native edit (the managed path is
   the alternative); in-process recovery from abort or undefined
   behaviour; a Rust consumer free of Rust; transparent replacement of the
   Rust ABI; and dynamic-swap edit speed on static-only targets.
-- **Status:** proposed; the design and the decisions Andrew needs to
-  make are in [`rust-interop.md`](rust-interop.md) section 10. Nothing is
-  measured: the GPUI targets (3x cold, 5x incremental, 10% bytes, 2x CI,
-  5% frame) are proposed project targets, not language gates.
+- **Status:** proposed. The first experiment is the `Sink` / `memchr`
+  example with two independent Rust clients, a third unknown error type
+  and a private edit; GPUI, psmux and real-disunity are fixtures of the
+  mechanism, not a port sequence. Design and Andrew's decisions:
+  [`rust-interop.md`](rust-interop.md) section 10.
