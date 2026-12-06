@@ -6,6 +6,9 @@ gets a detailed plan when it starts.
 
 ## v0.2: safety complete and tooling basics
 
+The detailed plan, with acceptance evidence and the decisions that come
+first, is [`v0.2-plan.md`](v0.2-plan.md) (proposed).
+
 - Law of exclusivity checker ([own.excl]); fix violations in the compiler
   and std.
 - `andlang fmt` (canonical, no options).
