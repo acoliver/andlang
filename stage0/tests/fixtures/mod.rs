@@ -230,9 +230,16 @@ pub fn check_diagnostics(
     }
 }
 
-pub fn check_run(mut compiler: Command, path: &Path, h: &Headers) -> Result<(), String> {
+pub fn check_run(compiler: Command, path: &Path, h: &Headers) -> Result<(), String> {
+    let command = if h.test_command { "test" } else { "run" };
+    check_output(&observe(compiler, command, path, h)?, h)
+}
+
+/// Runs `compiler COMMAND FILE -- ARGS` on a run fixture with its stdin,
+/// as `andlang run` would be run on it.
+pub fn observe(mut compiler: Command, command: &str, path: &Path, h: &Headers) -> Result<Output, String> {
     let mut child = compiler
-        .args([if h.test_command { "test" } else { "run" }, "--error-format=short", &rel(path), "--"])
+        .args([command, "--error-format=short", &rel(path), "--"])
         .env_remove("ANDLANG_BACKTRACE")
         .args(&h.args)
         .stdin(Stdio::piped())
@@ -244,7 +251,11 @@ pub fn check_run(mut compiler: Command, path: &Path, h: &Headers) -> Result<(), 
     let mut stdin = child.stdin.take().expect("piped stdin");
     stdin.write_all(&h.stdin).map_err(|e| e.to_string())?;
     drop(stdin);
-    let out: Output = child.wait_with_output().map_err(|e| e.to_string())?;
+    child.wait_with_output().map_err(|e| e.to_string())
+}
+
+/// Whether a run's exit code and output are the ones the fixture expects.
+pub fn check_output(out: &Output, h: &Headers) -> Result<(), String> {
     let mut problems = Vec::new();
     let code = out.status.code().unwrap_or(-1);
     if code != h.exit {
@@ -272,4 +283,25 @@ pub fn check_run(mut compiler: Command, path: &Path, h: &Headers) -> Result<(), 
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// The self-hosted compiler built by stage0 with `--release`, as `name` in
+/// the test binary's temporary directory. Each test binary uses its own
+/// name, so binaries running at the same time do not write one file.
+pub fn build_stage1(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let exe = dir.join(name);
+    // Not the default cache beside the source: an entry per change of
+    // the compiler would pile up in the repository.
+    let cache = dir.join(format!("{name}-cache"));
+    let _ = std::fs::remove_dir_all(&cache);
+    let status = Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .args(["build", "--release", "compiler", "-o"])
+        .arg(&exe)
+        .env("ANDLANG_CACHE_DIR", &cache)
+        .current_dir(root())
+        .status()
+        .unwrap();
+    assert!(status.success(), "building compiler/ failed");
+    exe
 }

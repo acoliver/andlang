@@ -144,8 +144,13 @@ import self.emit_unit
 import self.check_main.{types_command, decls_command, ir_command, flow_command, check_command, emit_c_command, exec_command}
 import self.driver.{parse_options}
 import self.emit_split
+import self.core
+import self.core_check
+import self.core_lower
+import self.interp
+import self.interp_main.{interp_command}
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|emit-c|ir|flow|decls|types [OPTIONS] FILE [-- ARGS]"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS]"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -225,6 +230,7 @@ fn main() {
         "flow" => flow_command(o),
         "check" => check_command(o),
         "emit-c" => emit_c_command(o),
+        "interp" | "core" => interp_command(o),
         _ => exec_command(o),
     })
 }

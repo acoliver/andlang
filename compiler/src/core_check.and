@@ -1,0 +1,73 @@
+// Structural validation of the executable core (docs/design/
+// executable-core.md, section 2): every reference is in range and every
+// value is defined before it is used. It is not an ownership check; that
+// is done on the checked IR before lowering. A violation is a bug in the
+// lowering, so it is reported instead of run.
+
+import self.core.{CoreProgram, CoreFn, CoreOp, Input}
+
+/// The problems of `p`, each naming the function and block.
+pub fn validate(p: CoreProgram) -> List[String] {
+    var problems = List[String].new()
+    if p.entry as usize >= p.fns.len() {
+        problems.push("entry function {p.entry} does not exist")
+    }
+    for (i, f) in p.fns.enumerate() {
+        validate_fn(p, i, f, mut problems)
+    }
+    problems
+}
+
+fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) {
+    if f.entry as usize >= f.blocks.len() {
+        problems.push("fn {i}: entry block {f.entry} does not exist")
+    }
+    for (b, blk) in f.blocks.enumerate() {
+        const at = "fn {i} block {b}"
+        if blk.sites.len() != blk.ops.len() + 1 {
+            problems.push("{at}: {blk.sites.len()} sites for {blk.ops.len()} operations and a terminator")
+        }
+        // Values are defined per visit of a block, so each must be
+        // defined earlier in the same block.
+        var defined = List[bool].with_capacity(f.values as usize)
+        for _ in 0..f.values {
+            defined.push(false)
+        }
+        for (k, op) in blk.ops.enumerate() {
+            match op {
+                .Const(v, l) => {
+                    if l as usize >= p.lits.len() {
+                        problems.push("{at} op {k}: literal {l} does not exist")
+                    }
+                    define(at, k, v, mut defined, mut problems)
+                },
+                .Compute(out, _, inputs) => {
+                    for input in inputs {
+                        match input {
+                            .Copy(v) => use_value(at, k, v, defined[..], mut problems),
+                        }
+                    }
+                    if out is Some(v) {
+                        define(at, k, v, mut defined, mut problems)
+                    }
+                },
+            }
+        }
+    }
+}
+
+fn define(at: str, k: usize, v: u32, mut defined: List[bool], mut problems: List[String]) {
+    if v as usize >= defined.len() {
+        problems.push("{at} op {k}: value v{v} is out of range")
+    } else if defined[v as usize] {
+        problems.push("{at} op {k}: value v{v} is defined twice")
+    } else {
+        defined[v as usize] = true
+    }
+}
+
+fn use_value(at: str, k: usize, v: u32, defined: [bool], mut problems: List[String]) {
+    if v as usize >= defined.len() || !defined[v as usize] {
+        problems.push("{at} op {k}: value v{v} is used before it is defined")
+    }
+}

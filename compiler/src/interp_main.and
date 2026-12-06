@@ -1,0 +1,54 @@
+// `andlang interp FILE` and `andlang core FILE`: the reference interpreter
+// on the executable core ([sem.interp]). The program is admitted exactly
+// as `run` admits it (checking, move and borrow checks, warnings), then
+// lowered to the core, validated and run, or with `core` printed.
+
+import self.driver.{Options}
+import self.globals.{new_globals}
+import self.body.{Body}
+import self.check_main.{program_sources, owned, warned_unported}
+import self.core.{dump_core}
+import self.core_lower.{lower_program}
+import self.core_check.{validate}
+import self.interp.{run_core}
+
+/// The exit status a core that fails validation gives: a bug in the
+/// lowering, not in the program, and not a form awaiting a port.
+const INVALID_CORE: i32 = 70
+
+pub fn interp_command(o: Options) -> i32 {
+    const src = match program_sources(o) {
+        Ok(s) => s,
+        Err(status) => return status,
+    }
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    const main = match owned(mut g, src, mut bodies) {
+        Ok(m) => m,
+        Err(status) => return status,
+    }
+    if warned_unported(g, src) {
+        return 3
+    }
+    var lowered = lower_program(g, src, bodies[..], main)
+    const p = match take lowered {
+        Ok(p) => p,
+        Err(u) => {
+            const what = u.what
+            eprintln("not yet ported: interpreting {what} (in function {u.fn_index})")
+            return 3
+        },
+    }
+    const problems = validate(p)
+    if !problems.is_empty() {
+        for m in problems {
+            eprintln("internal error: invalid core: {m}")
+        }
+        return INVALID_CORE
+    }
+    if o.command.as_str() == "core" {
+        print(dump_core(p))
+        return 0
+    }
+    run_core(p)
+}

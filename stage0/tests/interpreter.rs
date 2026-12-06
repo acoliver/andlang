@@ -1,0 +1,114 @@
+//! The reference interpreter against the compiled programs
+//! (`docs/design/executable-core.md`, v0.2 gate 2, [sem.diff]): the
+//! self-hosted compiler's `interp` and `run` on every run fixture.
+
+mod fixtures;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+/// The self-hosted compiler, built once by stage0 with `--release`.
+fn compiler() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| fixtures::build_stage1("andlang-stage1-interp"))
+}
+
+/// Runs `f` on every program, on all cores, keeping its results.
+fn par_map<R: Send>(programs: &[PathBuf], f: impl Fn(&Path) -> Option<R> + Sync) -> Vec<R> {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(p) = programs.get(i) else { break };
+                if let Some(r) = f(p) {
+                    results.lock().unwrap().push(r);
+                }
+            });
+        }
+    });
+    results.into_inner().unwrap()
+}
+
+/// What the reference interpreter did with one run fixture.
+enum Interpreted {
+    /// Same output and status as the compiled program and the fixture.
+    Same,
+    /// Refused with "not yet ported" (status 3) before running anything.
+    Pending,
+    Differs(String),
+}
+
+/// Runs a run fixture with `interp` and, unless the interpreter refuses
+/// it, compiled with `run`: both must give the fixture's output and status,
+/// and exactly the same bytes as each other ([sem.diff]).
+fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
+    let h = fixtures::headers(p).unwrap_or_else(|e| panic!("{}: {e}", fixtures::rel(p)));
+    if !fixtures::applies_at(&h, fixtures::SELF_HOSTED) {
+        return None;
+    }
+    if h.test_command {
+        // `andlang test --interp` is a later slice.
+        return Some(Interpreted::Pending);
+    }
+    let command = |name: &str| {
+        let mut c = Command::new(compiler());
+        c.current_dir(fixtures::root()).env("ANDLANG_CACHE_DIR", cache);
+        fixtures::observe(c, name, p, &h)
+    };
+    let interp = match command("interp") {
+        Ok(o) => o,
+        Err(e) => return Some(Interpreted::Differs(format!("{}: {e}", fixtures::rel(p)))),
+    };
+    if interp.status.code() == Some(3) && interp.stderr.starts_with(b"not yet ported: ") {
+        return Some(Interpreted::Pending);
+    }
+    let rel = fixtures::rel(p);
+    if let Err(e) = fixtures::check_output(&interp, &h) {
+        return Some(Interpreted::Differs(format!("{rel} (interpreted): {e}")));
+    }
+    let run = match command("run") {
+        Ok(o) => o,
+        Err(e) => return Some(Interpreted::Differs(format!("{rel}: {e}"))),
+    };
+    if (run.status.code(), &run.stdout, &run.stderr) != (interp.status.code(), &interp.stdout, &interp.stderr)
+    {
+        return Some(Interpreted::Differs(format!(
+            "{rel}: compiled {:?} {} {}, interpreted {:?} {} {}",
+            run.status.code(),
+            fixtures::show(&run.stdout),
+            fixtures::show(&run.stderr),
+            interp.status.code(),
+            fixtures::show(&interp.stdout),
+            fixtures::show(&interp.stderr)
+        )));
+    }
+    Some(Interpreted::Same)
+}
+
+/// The executable core, so far (`docs/design/executable-core.md`, v0.2
+/// gate 2): every run fixture the interpreter does not refuse as not yet
+/// ported gives exactly the compiled program's output and status. The
+/// count only grows as the lowering and interpreter cover more forms.
+#[test]
+fn interpreter_matches_compiled_run_fixtures() {
+    let root = fixtures::root();
+    let mut programs = Vec::new();
+    fixtures::collect(&root.join("tests").join("run"), &mut programs);
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-cache");
+    let results = par_map(&programs, |p| interpret_fixture(p, &cache));
+    let same = results.iter().filter(|r| matches!(r, Interpreted::Same)).count();
+    let pending = results.iter().filter(|r| matches!(r, Interpreted::Pending)).count();
+    let differ: Vec<&String> =
+        results.iter().filter_map(|r| if let Interpreted::Differs(d) = r { Some(d) } else { None }).collect();
+    eprintln!(
+        "interp: {same} run fixtures identical, {pending} not yet interpreted, {} different",
+        differ.len()
+    );
+    assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
+    assert_eq!(same + pending, 507, "applicable run fixtures");
+    assert_eq!(same, 6, "run fixtures identical when interpreted");
+}

@@ -22,7 +22,7 @@ pub struct Options {
     pub run_args: List[String]
 }
 
-const COMMANDS: [str; 9] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow"]
+const COMMANDS: [str; 11] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core"]
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {

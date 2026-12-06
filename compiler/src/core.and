@@ -1,0 +1,156 @@
+// The executable core ([sem.core]; docs/design/executable-core.md): an
+// explicitly ordered control-flow graph per function, lowered from the
+// checked IR after move checking, which the reference interpreter runs.
+// Values are single-assignment within an execution of a block; every
+// operation carries the source site and the rule that produced it, so a
+// trace can name the desugaring responsible for each step.
+//
+// The schema grows slice by slice: a form the lowering does not handle
+// yet is refused at its span (exit 3), never run approximately.
+
+import self.ast.{Span}
+
+/// A primitive with a fixed meaning (a closed set, not a user symbol).
+pub copy enum Prim { Print, Println, Eprint, Eprintln }
+
+impl Prim {
+    pub fn name(self) -> str {
+        match self {
+            .Print => "print",
+            .Println => "println",
+            .Eprint => "eprint",
+            .Eprintln => "eprintln",
+        }
+    }
+}
+
+/// A constant of the program.
+pub enum Lit {
+    Str(String),
+}
+
+/// An operand: a value read without consuming anything.
+pub copy enum Input {
+    Copy(u32),
+}
+
+pub enum CoreOp {
+    /// Defines value `.0` as literal `.1`.
+    Const(u32, u32),
+    /// Applies a primitive to its inputs, defining value `.0` if it has one.
+    Compute(u32?, Prim, List[Input]),
+}
+
+pub enum CoreTerm {
+    /// Returns from the function (a `()` result).
+    Ret,
+    /// Control cannot reach here.
+    Unreachable,
+}
+
+/// The desugaring rule that produced an operation (`sem.desugar.*`).
+pub copy enum Rule { Fn, Print }
+
+impl Rule {
+    pub fn label(self) -> str {
+        match self {
+            .Fn => "sem.desugar.fn",
+            .Print => "sem.desugar.print",
+        }
+    }
+}
+
+/// Where an operation comes from, and the desugaring rule that made it.
+pub struct Site {
+    pub file: u32
+    pub span: Span
+    pub rule: Rule
+}
+
+pub struct CoreBlock {
+    pub ops: List[CoreOp]
+    /// The site of each operation, then of the terminator.
+    pub sites: List[Site]
+    pub term: CoreTerm
+}
+
+pub struct CoreFn {
+    /// The function's index in the checked program.
+    pub source: u32
+    pub name: String
+    /// How many values the function defines.
+    pub values: u32
+    pub blocks: List[CoreBlock]
+    pub entry: u32
+}
+
+pub struct CoreProgram {
+    pub fns: List[CoreFn]
+    pub lits: List[Lit]
+    /// The function the program starts in (`main`).
+    pub entry: u32
+}
+
+/// The core program as text: deterministic, one operation per line, for
+/// traces and tests.
+pub fn dump_core(p: CoreProgram) -> String {
+    var out = "core entry={p.entry}\n"
+    for (i, l) in p.lits.enumerate() {
+        match l {
+            .Str(s) => out.push_str("  lit {i} str {quoted(s.as_str())}\n"),
+        }
+    }
+    for (i, f) in p.fns.enumerate() {
+        out.push_str("  fn {i} {f.name} source={f.source} values={f.values} entry={f.entry}\n")
+        for (b, blk) in f.blocks.enumerate() {
+            out.push_str("    block {b}\n")
+            for (k, op) in blk.ops.enumerate() {
+                out.push_str("      {dump_op(op)} [{blk.sites[k].rule.label()}]\n")
+            }
+            out.push_str("      {dump_term(blk.term)}\n")
+        }
+    }
+    out
+}
+
+fn dump_op(op: CoreOp) -> String {
+    match op {
+        .Const(v, l) => "v{v} = const {l}",
+        .Compute(out, prim, inputs) => {
+            var args = List[String].new()
+            for i in inputs {
+                match i {
+                    .Copy(v) => args.push("v{v}"),
+                }
+            }
+            const head = if out is Some(v) { "v{v} = " } else { "".to_string() }
+            const sep = ", "
+            const joined = args.join(sep)
+            "{head}{prim.name()}({joined})"
+        },
+    }
+}
+
+fn dump_term(t: CoreTerm) -> String {
+    match t {
+        .Ret => "ret".to_string(),
+        .Unreachable => "unreachable".to_string(),
+    }
+}
+
+/// A string as a double-quoted literal with `\n`, `\t`, `\\` and `\"`
+/// escaped and other control bytes as `\u{..}`.
+fn quoted(s: str) -> String {
+    var out = "\"".to_string()
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ => if (c as u32) < 32 { out.push_str("\\u{{{c as u32}}}") } else { out.push(c) },
+        }
+    }
+    out.push('"')
+    out
+}

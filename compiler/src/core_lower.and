@@ -1,0 +1,126 @@
+// Lowering the checked IR, after move checking, to the executable core
+// (docs/design/executable-core.md, section 4). Names, types, instances
+// and moves are already decided; the lowering makes evaluation order and
+// control flow explicit. Each operation records the `sem.desugar` rule
+// that produced it. A form not handled yet is refused at its span.
+
+import self.ast.{Span}
+import self.ir.{Block, Expr, FmtPart, Builtin}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Site, Rule, Lit, Prim, Input}
+
+/// A form the lowering does not handle yet, where it is.
+pub struct Unsupported {
+    pub fn_index: usize
+    pub span: Span
+    pub what: String
+}
+
+/// The blocks of one function as they are built.
+struct FnBuilder {
+    file: u32
+    values: u32
+    ops: List[CoreOp]
+    sites: List[Site]
+}
+
+impl FnBuilder {
+    fn value(mut self) -> u32 {
+        self.values += 1
+        self.values - 1
+    }
+
+    fn op(mut self, take op: CoreOp, span: Span, rule: Rule) {
+        self.ops.push(op)
+        self.sites.push(Site { file: self.file, span, rule })
+    }
+}
+
+/// The core of the program starting at `main`, given every function's
+/// checked body (in function order).
+pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Result[CoreProgram, Unsupported] {
+    var lits = List[Lit].new()
+    const f = lower_fn(g, src, bodies, main as usize, mut lits)?
+    var fns = List[CoreFn].new()
+    fns.push(f)
+    Ok(CoreProgram { fns, lits, entry: 0 })
+}
+
+fn lower_fn(g: Globals, src: Sources, bodies: [Body?], i: usize, mut lits: List[Lit]) -> Result[CoreFn, Unsupported] {
+    match bodies[i] {
+        Some(b) => lower_body(g, src, b, i, mut lits),
+        None => Err(Unsupported { fn_index: i, span: Span { start: 0, end: 0 }, what: "a function without a body".to_string() }),
+    }
+}
+
+fn lower_body(g: Globals, src: Sources, b: Body, i: usize, mut lits: List[Lit]) -> Result[CoreFn, Unsupported] {
+    var fb = FnBuilder { file: b.file, values: 0, ops: List.new(), sites: List.new() }
+    if b.root is Some(root) {
+        lower_block(b, i, root, mut fb, mut lits)?
+    }
+    const end = Span { start: 0, end: 0 }
+    fb.sites.push(Site { file: b.file, span: end, rule: Rule.Fn })
+    var blocks = List[CoreBlock].new()
+    blocks.push(CoreBlock { ops: std.mem.replace(mut fb.ops, List.new()), sites: std.mem.replace(mut fb.sites, List.new()), term: CoreTerm.Ret })
+    Ok(CoreFn { source: i as! u32, name: g.fn_ir_name(src, i), values: fb.values, blocks, entry: 0 })
+}
+
+/// A block whose statements and tail are evaluated for their effects
+/// (the block's value is `()`).
+fn lower_block(b: Body, i: usize, id: Id[Block], mut fb: FnBuilder, mut lits: List[Lit]) -> Result[(), Unsupported] {
+    ref blk = b.blocks.get(id)
+    for s in blk.stmts {
+        match s {
+            .Expr(e) => lower_effect(b, i, e, mut fb, mut lits)?,
+            _ => return Err(unsupported(b, i, None, "this statement")),
+        }
+    }
+    if blk.tail is Some(e) {
+        lower_effect(b, i, e, mut fb, mut lits)?
+    }
+    Ok(())
+}
+
+/// An expression evaluated for its effects only.
+fn lower_effect(b: Body, i: usize, e: Id[Expr], mut fb: FnBuilder, mut lits: List[Lit]) -> Result[(), Unsupported] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Print(builtin, parts) => lower_print(b, i, builtin, parts[..], x.span, mut fb, mut lits),
+        _ => Err(unsupported(b, i, Some(e), "this expression")),
+    }
+}
+
+/// `print` and its relatives with literal text: the text is one constant
+/// (sem.desugar.print).
+fn lower_print(b: Body, i: usize, builtin: Builtin, parts: [FmtPart], span: Span, mut fb: FnBuilder, mut lits: List[Lit]) -> Result[(), Unsupported] {
+    var text = String.new()
+    for p in parts {
+        match p {
+            .Text(t) => text.push_str(t.as_str()),
+            _ => return Err(Unsupported { fn_index: i, span, what: "formatting a value".to_string() }),
+        }
+    }
+    const l = lits.len() as! u32
+    lits.push(Lit.Str(take text))
+    const v = fb.value()
+    fb.op(CoreOp.Const(v, l), span, Rule.Print)
+    var args = List[Input].new()
+    args.push(Input.Copy(v))
+    const prim = match builtin {
+        .Print => Prim.Print,
+        .Println => Prim.Println,
+        .Eprint => Prim.Eprint,
+        .Eprintln => Prim.Eprintln,
+    }
+    fb.op(CoreOp.Compute(None, prim, take args), span, Rule.Print)
+    Ok(())
+}
+
+fn unsupported(b: Body, i: usize, e: Id[Expr]?, what: str) -> Unsupported {
+    const span = match e {
+        Some(id) => b.exprs.get(id).span,
+        None => Span { start: 0, end: 0 },
+    }
+    Unsupported { fn_index: i, span, what: what.to_string() }
+}

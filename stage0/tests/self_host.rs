@@ -48,23 +48,7 @@ fn files() -> Vec<(String, String)> {
 /// The self-hosted compiler, built once by stage0 with `--release`.
 fn compiler() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
-    EXE.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-        let exe = dir.join("andlang-stage1");
-        // Not the default cache beside the source: an entry per change of
-        // the compiler would pile up in the repository.
-        let cache = dir.join("andlang-stage0-cache");
-        let _ = std::fs::remove_dir_all(&cache);
-        let status = Command::new(env!("CARGO_BIN_EXE_andlang"))
-            .args(["build", "--release", "compiler", "-o"])
-            .arg(&exe)
-            .env("ANDLANG_CACHE_DIR", &cache)
-            .current_dir(repo_root())
-            .status()
-            .unwrap();
-        assert!(status.success(), "building compiler/ failed");
-        exe
-    })
+    EXE.get_or_init(|| fixtures::build_stage1("andlang-stage1"))
 }
 
 /// The self-hosted compiler built by itself (stage2): stage1's `build

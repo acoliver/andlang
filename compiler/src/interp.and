@@ -1,0 +1,74 @@
+// The reference interpreter ([sem.interp]; docs/design/executable-core.md,
+// section 5): runs the executable core step by step, preferring clarity
+// to speed. Its output must equal the compiled program's byte for byte
+// ([sem.diff]).
+
+import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Lit, Prim, Input}
+
+/// A run-time value.
+enum Val {
+    Unset,
+    Str(String),
+    Unit,
+}
+
+/// Runs the program from its entry; returns the exit status.
+pub fn run_core(p: CoreProgram) -> i32 {
+    call(p, p.entry as usize)
+    0
+}
+
+fn call(p: CoreProgram, i: usize) {
+    ref f = p.fns[i]
+    var vals = List[Val].with_capacity(f.values as usize)
+    for _ in 0..f.values {
+        vals.push(Val.Unset)
+    }
+    var b = f.entry as usize
+    while true {
+        ref blk = f.blocks[b]
+        for op in blk.ops {
+            step(p, op, mut vals)
+        }
+        match blk.term {
+            .Ret => return,
+            .Unreachable => panic("the interpreter reached unreachable code in {f.name}"),
+        }
+    }
+}
+
+fn step(p: CoreProgram, op: CoreOp, mut vals: List[Val]) {
+    match op {
+        .Const(v, l) => {
+            vals[v as usize] = match p.lits[l as usize] {
+                .Str(s) => Val.Str(s.clone()),
+            }
+        },
+        .Compute(out, prim, inputs) => {
+            const r = compute(prim, inputs[..], vals[..])
+            if out is Some(v) {
+                vals[v as usize] = r
+            }
+        },
+    }
+}
+
+fn compute(prim: Prim, inputs: [Input], vals: [Val]) -> Val {
+    match prim {
+        .Print => print(text(inputs[0], vals)),
+        .Println => println(text(inputs[0], vals)),
+        .Eprint => eprint(text(inputs[0], vals)),
+        .Eprintln => eprintln(text(inputs[0], vals)),
+    }
+    Val.Unit
+}
+
+fn text(input: Input, vals: [Val]) -> str {
+    const v = match input {
+        .Copy(v) => v,
+    }
+    match vals[v as usize] {
+        .Str(s) => s.as_str(),
+        _ => panic("the interpreter read v{v}, which is not a string"),
+    }
+}

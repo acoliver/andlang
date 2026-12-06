@@ -58,7 +58,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 }
 
 /// The sources of `file`, or the exit status after reporting why not.
-fn program_sources(o: Options) -> Result[Sources, i32] {
+pub fn program_sources(o: Options) -> Result[Sources, i32] {
     match sources(o.file.as_str(), !o.release, o.command.as_str() == "test") {
         Ok(s) => {
             var s = s
@@ -270,7 +270,7 @@ pub fn check_command(o: Options) -> i32 {
 /// The checker, move checking and the borrow check, as every command but
 /// `ir` and `flow` runs them (stage0's `check_ownership`): the main
 /// function, or the exit status after reporting errors.
-fn owned(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> Result[u32, i32] {
+pub fn owned(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> Result[u32, i32] {
     var fns = String.new()
     const main = flowed(mut g, src, mut bodies, false, mut fns)?
     match borrow_checked(mut g, src, mut bodies) {
@@ -513,7 +513,7 @@ enum BuildC {
 
 /// Prints the warnings of a program that compiles, as stage0 prints them;
 /// true if printing them is not ported.
-fn warned_unported(g: Globals, src: Sources) -> bool {
+pub fn warned_unported(g: Globals, src: Sources) -> bool {
     (!src.warnings.is_empty() || !g.problems.is_empty()) && report(g, src) == 3
 }
 
