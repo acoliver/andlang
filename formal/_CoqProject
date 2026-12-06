@@ -1,0 +1,8 @@
+-Q theories Core0
+theories/Syntax.v
+theories/Memory.v
+theories/Semantics.v
+theories/Typing.v
+theories/Soundness.v
+theories/Examples.v
+theories/Assumptions.v

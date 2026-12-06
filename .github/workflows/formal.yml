@@ -1,0 +1,27 @@
+name: formal
+
+# Replays the Rocq development under formal/ from source (v0.2 gate 1):
+# no admitted lemma or axiom in the sources, the main theorem closed under
+# the global context, and the compiled proofs rechecked by the kernel.
+
+on:
+  push:
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal.yml"
+  pull_request:
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal.yml"
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Replay the proofs with Rocq 9.3
+        run: |
+          # The image's user is not the runner's: let it write beside the sources.
+          chmod -R a+rwX formal
+          docker run --rm -v "$PWD/formal:/work" -w /work rocq/rocq-prover:9.3 \
+            bash -lc 'eval $(opam env) && rocq --version && make check'
