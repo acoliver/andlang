@@ -422,3 +422,29 @@ compiler are correct.
   ordinary builds, avoids CompCert's commercial license, and states the
   remaining trust honestly instead of claiming a proof of every
   executable.
+
+## D024. A final value in a `()` block is discarded (#5)
+
+- **Decision:** from v0.2, the final expression of a block whose own type
+  is `()` is a statement, as if it ended with `;` ([stmt.expr]). The
+  blocks are loop bodies, the block of an `if` without `else`, `defer`
+  bodies, block statements, the bodies of functions declared without `->`
+  or with `-> ()`, and the bodies of closures whose expected type returns
+  `()`. A closure with an inferred result, a generic result that happens
+  to be `()`, and a block that is only expected to be `()` are unchanged.
+  The rule applies to the outer final expression only, never inside the
+  branches of an `if` or `match`. W1001 applies to a discarded `Result`;
+  the one new diagnostic is W0501, a hint when a function without `->`
+  discards a literal, operator, name, field or constructor.
+- **Why:** the most common first-answer error in the v0.1 LLM eval was a
+  loop body or unit function ending in a value such as `set.insert(x)`,
+  which Rust-trained writers expect to be discarded. Discarding is
+  exactly the explicit `;` form, so a value is dropped when that
+  statement ends, before the block's `defer`s; discarding inside
+  branches would not be (Andrew's guard example in #5), so it is not
+  done.
+- **Compatibility:** programs stage0 rejected with E0401 are accepted. A
+  block statement ending in a value that needs dropping now drops it
+  before the block's `defer`s rather than after them (a `defer` body
+  already dropped its value first). Stage0 keeps the v0.09 rule;
+  `tests/compile_fail/loop/body_not_unit.and` is marked `until: v0.1`.

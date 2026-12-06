@@ -48,6 +48,38 @@ discarded. In a block, the final expression statement without `;` is the
 block's value ([expr.block]). A block whose statements diverge (a statement
 of type `Never`) has type `Never`.
 
+A block whose own type is `()` discards a final value as if it ended with
+`;` (D024). These blocks are:
+
+- loop bodies;
+- the block of an `if` without `else`;
+- `defer` bodies;
+- block statements;
+- the body of a function declared without `->` or with `-> ()`;
+- the body of a closure whose expected type returns `()`, which for an
+  expression body means `=> { expr; }`.
+
+The `;` is inserted after the whole final expression, never inside the
+branches of an `if` or `match`; branches of different types are still an
+error. A closure whose result type is inferred, a function whose generic
+result is `()`, and a block that is only expected to have type `()` (as in
+`const u: () = { f() }`) keep the ordinary rule. The value is dropped when
+the inserted statement ends, before the block's `defer`s run
+([own.drop]). A discarded `Result` is a warning (W1001). When a function
+declared without `->` discards a literal, an operator, a name, a field or
+index, or a constructor, the hint W0501 says that declaring the type would
+return it.
+
+```andlang
+fn record(mut seen: Set[i64], x: i64) {
+    seen.insert(x)          // the `bool` is discarded
+}
+
+fn area(r: f64) {
+    3.14 * r * r            // W0501: to return it, declare `-> f64`
+}
+```
+
 ## 5.4 Local borrows [stmt.ref] [core]
 
 ```andlang

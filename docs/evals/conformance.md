@@ -50,6 +50,7 @@ fn main() {
 | `spec:` | one or more rule labels, comma-separated (required) |
 | `profile:` | `core` or `full` (default `core`) |
 | `since:` | milestone at which the test must pass |
+| `until:` | last milestone whose behaviour the test checks, for a rule a later milestone changed (with a decision-log entry); stage0 implements v0.09 and the self-hosted compiler v0.2 |
 | `stdout:` / `stdout-file:` | exact expected stdout (inline, `\n`-escaped, or a sibling `.out` file) |
 | `stderr:` / `stderr-contains:` | expected stderr |
 | `exit:` | expected exit code (default 0) |

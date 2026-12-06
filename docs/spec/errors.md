@@ -107,6 +107,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | W0110 | Naming convention | [lex.ident] |
 | W0201 | Bitwise operator mixed with comparison without parentheses | [gram.expr] |
 | W0301 | Unused import | [mod.import] |
+| W0501 | A function without `->` discards a value it probably meant to return | [stmt.expr] |
 | W0801 | Unreachable match arm | [expr.match] |
 | W0901 | `unsafe` block without `// SAFETY:` comment | [unsafe.ops] |
 | W0920 | Use of deprecated item | [attr] |
