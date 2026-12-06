@@ -1,0 +1,19 @@
+{
+ "profile_model": "qwen-r9700",
+ "params": {
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "top_k": 20,
+  "min_p": 0.0,
+  "presence_penalty": 0.0,
+  "repetition_penalty": 1.0,
+  "thinking_token_budget": 12288
+ },
+ "effort": "high",
+ "max_tokens": 16384,
+ "rounds": 3,
+ "lang": "and",
+ "condition": "zero",
+ "samples": 3,
+ "problems": 154
+}

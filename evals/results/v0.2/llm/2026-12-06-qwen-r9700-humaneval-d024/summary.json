@@ -1,0 +1,25 @@
+{
+ "answers": 462,
+ "problems": 154,
+ "samples_per_problem": 3,
+ "condition": "zero",
+ "compiler_old": "stage0 at 37501b7e (v0.09 rule)",
+ "compiler_new": "self-hosted at 232f1d75 (D024)",
+ "old": {
+  "compile": 0.868,
+  "pass": 0.794
+ },
+ "new": {
+  "compile": 0.881,
+  "pass": 0.807
+ },
+ "pass_only_new": 6,
+ "pass_only_old": 0,
+ "sign_test_p_two_sided": 0.0312,
+ "gained_from": {
+  "E0401 loop body (Option)": 4,
+  "E0401 loop body (bool)": 1,
+  "E0401 if without else": 1
+ },
+ "remaining_new_compile_failures": 55
+}
