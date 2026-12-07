@@ -3,16 +3,18 @@
 // tests pass, then its guard (docs/design/executable-core.md, section 4,
 // `sem.desugar.match`, `sem.desugar.pattern`, `sem.desugar.is`).
 //
-// The scrutinee is a value, as places are (`core_place.and`): a
-// binding of a place's part that is not a copy would move out of the
-// place, which is not lowered yet.
+// The scrutinee is a value, as places are (`core_place.and`). When the
+// match owns it (it is a temporary, or the match moves out of a place),
+// the bindings that need destroying own their parts once the arm is
+// chosen, and those parts are marked moved out of the scrutinee
+// (`core_drop.and`), whose remainder is destroyed as before.
 
 import self.ast.{Span, BinOp}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, Pat, Arm}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input}
+import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
 import self.core_place.{place_in}
 import self.value.{Wide}
@@ -23,42 +25,32 @@ impl Lower {
     /// to the next; none failing is unreachable, since matches are
     /// exhaustive.
     pub fn match_expr(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, scrut: Id[Expr], arms: [Arm], moves: bool) -> Result[Out, Unsupported] {
-        const v = match self.scrutinee(g, src, b, scrut, moves, span)? {
-            Some(v) => v,
+        const (v, owner) = match self.scrutinee(g, src, b, scrut, moves, span)? {
+            Some(x) => x,
             None => return Ok(Out.Never),
         }
         const st = b.exprs.get(scrut).ty
+        const owns = moves || place_in(b, scrut) is None
         const result = if ty is .Unit || ty is .Never { None } else { Some(self.fb.slot()) }
         const end = self.fb.new_block()
         var reaches = false
         for a in arms {
             const fail = self.fb.new_block()
+            const depth = self.push_scope()
             self.pat(g, src, b, v, st, a.pat, fail, span)?
             if a.guard is Some(c) {
                 const ok = self.fb.new_block()
-                match self.operand(g, src, b, c)? {
-                    Some(x) => {
-                        const here = self.fb.here(x, span)
-                        self.end(CoreTerm.Branch(here, ok, fail), span, Rule.Match)
-                    },
-                    None => {},
+                if self.condition(g, src, b, c)? is Some(x) {
+                    self.end(CoreTerm.Branch(x, ok, fail), span, Rule.Match)
                 }
                 self.fb.start(ok)
             }
-            match self.expr(g, src, b, a.body)? {
-                .Value(x) => {
-                    if result is Some(slot) {
-                        self.store(slot, x, span, Rule.Match)
-                    }
-                    self.end(CoreTerm.Goto(end), span, Rule.Match)
-                    reaches = true
-                },
-                .Unit => {
-                    self.end(CoreTerm.Goto(end), span, Rule.Match)
-                    reaches = true
-                },
-                .Never => {},
+            const binds = if owns { self.owned_binds(g, b, a.pat) } else { List.new() }
+            self.bound(g, b, binds[..], clone_owner(owner), span)
+            if self.arm_body(g, src, b, a.body, result, depth, end, span)? {
+                reaches = true
             }
+            self.frames.truncate(depth)
             self.fb.start(fail)
         }
         self.end(CoreTerm.Unreachable, span, Rule.Match)
@@ -76,18 +68,46 @@ impl Lower {
         }
     }
 
-    /// `scrut is pat`: true, with the bindings stored, if it matches.
+    /// An arm's body with its own temporaries, its value to `result`,
+    /// then the arm's scope from `depth` left, on to `end`. Whether it
+    /// reaches `end`.
+    fn arm_body(mut self, g: Globals, src: Sources, b: Body, body: Id[Expr], result: u32?, depth: usize, end: u32, span: Span) -> Result[bool, Unsupported] {
+        const _ = self.push_temps()
+        match self.expr(g, src, b, body)? {
+            .Value(x) => {
+                if result is Some(slot) {
+                    self.store(slot, x, span, Rule.Match)
+                }
+            },
+            .Unit => {},
+            .Never => return Ok(false),
+        }
+        if !self.close(g, src, b, depth, span)? {
+            return Ok(false)
+        }
+        self.end(CoreTerm.Goto(end), span, Rule.Match)
+        Ok(true)
+    }
+
+    /// `scrut is pat`: true, with the bindings stored, if it matches. Its
+    /// owned bindings belong to the enclosing scope, and hold `()` if it
+    /// does not match.
     pub fn is_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, scrut: Id[Expr], p: Pat, moves: bool) -> Result[Out, Unsupported] {
-        const v = match self.scrutinee(g, src, b, scrut, moves, span)? {
-            Some(v) => v,
+        const (v, owner) = match self.scrutinee(g, src, b, scrut, moves, span)? {
+            Some(x) => x,
             None => return Ok(Out.Never),
         }
+        const binds = if moves || place_in(b, scrut) is None { self.owned_binds(g, b, p) } else { List.new() }
         const result = self.fb.slot()
         const (fail, end) = (self.fb.new_block(), self.fb.new_block())
         self.pat(g, src, b, v, b.exprs.get(scrut).ty, p, fail, span)?
+        self.bound(g, b, binds[..], clone_owner(owner), span)
         self.store(result, self.lit(Lit.Bool(true), span), span, Rule.Is)
         self.end(CoreTerm.Goto(end), span, Rule.Is)
         self.fb.start(fail)
+        for x in binds {
+            self.mark_moved(x.0, List.new(), span)
+        }
         self.store(result, self.lit(Lit.Bool(false), span), span, Rule.Is)
         self.end(CoreTerm.Goto(end), span, Rule.Is)
         self.fb.start(end)
@@ -97,12 +117,34 @@ impl Lower {
     }
 
     /// The scrutinee's value, evaluated once. None if it never completes.
-    fn scrutinee(mut self, g: Globals, src: Sources, b: Body, scrut: Id[Expr], moves: bool, span: Span) -> Result[u32?, Unsupported] {
+    /// The scrutinee's value, and where the match moves its parts out
+    /// of: the place it moves out of, or the slot holding a temporary
+    /// that needs destroying (destroyed with its statement's
+    /// temporaries). None if it never completes.
+    fn scrutinee(mut self, g: Globals, src: Sources, b: Body, scrut: Id[Expr], moves: bool, span: Span) -> Result[(u32, (u32, List[Step])?)?, Unsupported] {
         const st = b.exprs.get(scrut).ty
-        if moves && !g.is_copy(src, st) && place_in(b, scrut) is Some(_) {
-            return Err(self.refuse(span, "a match that moves out of a place"))
+        const v = match self.operand(g, src, b, scrut)? {
+            Some(v) => v,
+            None => return Ok(None),
         }
-        self.operand(g, src, b, scrut)
+        if !g.needs_drop(st) {
+            return Ok(Some((v, None)))
+        }
+        match place_in(b, scrut) {
+            Some(p) if moves => {
+                var at = match self.locate(g, src, b, p, span)? {
+                    Some(x) => x,
+                    None => return Ok(None),
+                }
+                const path = self.steps_here(at.steps[..], span)
+                Ok(Some((v, Some((at.slot, take path)))))
+            },
+            Some(_) => Ok(Some((v, None))),
+            None => {
+                const slot = self.temp_slot(v, st, span)
+                Ok(Some((v, Some((slot, List.new())))))
+            },
+        }
     }
 
     /// Tests value `v` of type `t` against `p`, going to `fail` if it does
@@ -200,5 +242,18 @@ impl Lower {
         const ok = self.fb.new_block()
         self.end(CoreTerm.Branch(c, ok, fail), span, Rule.Pattern)
         self.fb.start(ok)
+    }
+}
+
+fn clone_owner(o: (u32, List[Step])?) -> (u32, List[Step])? {
+    match o {
+        Some(x) => {
+            var path = List[Step].new()
+            for st in x.1 {
+                path.push(st)
+            }
+            Some((x.0, take path))
+        },
+        None => None,
     }
 }

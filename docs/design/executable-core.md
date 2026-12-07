@@ -2,44 +2,51 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 452 of the 526 applicable run fixtures** give the
+in slices. **Progress: 456 of the 527 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
 refused before running, and none differs. Implemented so far: functions
 of the program over integers, floats (each `f32` operation rounded to
 `f32`, as `const_ops.float_op` does for constants), booleans, `char`,
 `str`, `String`, and tuples, arrays, views and structs of them (structs
-without `Drop` or an `invariant`), and enums of them without `Drop`,
-`Option` and `Result` among them (a `()` payload is held as the unit
-value); boxes, held as their contents, so that a type can hold itself
-through one; shared references and `ref` bindings; `mut ref` bindings,
-which name their place with its indices as they were when bound;
-statics, read as the value they were checked to have; locals; `main`
-returning `Result`, whose `Err` is written as the compiled program
-writes it; calls, with `mut` arguments, of functions of the program and
-of the standard library (a panic in the library is reported at the call
-that entered it, as in the compiled program); checked arithmetic, unary
-operators and comparisons; the integer methods (`abs`, `pow`, `min`,
-`max`, `wrapping_*`, `checked_*`, `saturating_*`, the bit counts) in
-`compiler/src/int_methods.and`, as the runtime's helpers compute them;
-`as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`, and
-`for` over a range, the elements of an array or view, the bytes,
-characters (with their offsets) or lines of a `str`, or the pieces of
-`split`; `break` (with a value), `continue` and `return`; `defer`, run
-on every exit but a panic; `match` and `is` with guards and literal,
-range, tuple, struct, variant, or- and binding patterns; reads and
-writes of a path into a local, each index checked in order; slicing of
-sequences and of text with the runtime's range and boundary checks;
-formatted strings and output, with format specifications and `Debug` of
-the primitive types, and user `Display` and `Debug` implementations, a
-formatter held as the text written to it (the primitive
-types'`compiler/src/interp_fmt.and`, which writes what the runtime's
-`and_fmt_*` functions write; a float with a precision is rounded from
-its exact value); the `String` built-ins, `to_string` of an integer, and
-`to_digit`; `panic`; `exit`; contracts, checked at the level the program
-is built with (a failed `requires` is reported at the call, as
-`and_contract_failed` reports it; `stage0/tests/interpreter.rs` also
-compares the contract fixtures at each level).
+without an `invariant`), and enums of them, `Option` and `Result` among
+them (a `()` payload is held as the unit value); boxes, held as their
+contents, so that a type can hold itself through one; shared references
+and `ref` bindings; `mut ref` bindings, which name their place with its
+indices as they were when bound; statics, read as the value they were
+checked to have; locals; `main` returning `Result`, whose `Err` is
+written as the compiled program writes it; calls, with `mut` arguments,
+of functions of the program and of the standard library (a panic in the
+library is reported at the call that entered it, as in the compiled
+program); checked arithmetic, unary operators and comparisons; the
+integer methods (`abs`, `pow`, `min`, `max`, `wrapping_*`, `checked_*`,
+`saturating_*`, the bit counts) in `compiler/src/int_methods.and`, as
+the runtime's helpers compute them; `as` and `as!` to integers; `&&` and
+`||`; `if`, `loop`, `while`, and `for` over a range, the elements of an
+array or view, the bytes, characters (with their offsets) or lines of a
+`str`, or the pieces of `split`; `break` (with a value), `continue` and
+`return`; `defer`, run on every exit but a panic; `match` and `is` with
+guards and literal, range, tuple, struct, variant, or- and binding
+patterns; reads and writes of a path into a local, each index checked in
+order; slicing of sequences and of text with the runtime's range and
+boundary checks; formatted strings and output, with format
+specifications and `Debug` of the primitive types, and user `Display`
+and `Debug` implementations, a formatter held as the text written to it
+(the primitive types'`compiler/src/interp_fmt.and`, which writes what
+the runtime's `and_fmt_*` functions write; a float with a precision is
+rounded from its exact value); the `String` built-ins, `to_string` of an
+integer, and `to_digit`; `panic`; `exit`; contracts, checked at the
+level the program is built with (a failed `requires` is reported at the
+call, as `and_contract_failed` reports it; `stage0/tests/interpreter.rs`
+also compares the contract fixtures at each level); destruction
+([own.drop]) at the points and in the order the C emitter destroys
+values, with the same frames (`compiler/src/core_drop.and`): a scope
+runs its `defer` blocks then destroys its owned locals, last first, on
+every exit; the temporaries of a statement, a condition, a guard or an
+arm are destroyed when it ends; an assignment destroys the old value
+after computing the new one; a match or `is` that owns its value gives
+its bindings their parts and destroys the rest; a value is destroyed by
+its `Drop` implementation, then its parts in order.
 
 Two simplifications rest on the law of exclusivity ([own.excl]) and are
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
@@ -48,17 +55,19 @@ its contents, which is exact, since it is their only owner), and a `mut`
 argument is copied in and back out, since nothing else can change the
 place while the borrow or the call is live. A program that breaks the
 law would show up as a difference from the compiled program, not be
-hidden. Raw pointers will need the addresses of section 2. A `String` is
-moved out of its slot (reading it again is an interpreter error) but not
-dropped: no admitted program can observe a drop, since only one that
-leaks can make a debug build report memory at exit, and nothing that
-leaks is lowered yet. Drops come with the first type whose destruction
-is observable.
+hidden. Raw pointers will need the addresses of section 2. Where the C
+program keeps a drop flag for an owned local or a moved part, the
+interpreter leaves `()` in the slot or part, which a destruction skips
+(no type that needs destroying is `()`). Destroying a `String` does
+nothing the interpreter can observe: a debug build reports memory still
+allocated at exit, but only a program that leaks (`forget`, raw memory)
+can have any, and nothing that leaks is lowered yet; allocations are
+counted when raw memory is.
 
-Mutants of each slice's rules (122 so far; one more, the value standing
+Mutants of each slice's rules (140 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
-it stopped at: of the 74 refused, the largest groups are `List` and
+it stopped at: of the 71 refused, the largest groups are `List` and
 `Map` (8 in all) and modules in a standalone file (5). The schema in the
 code (`compiler/src/core.and`) is the part of section 2 those need: a
 call is still an operation, since nothing unwinds. Repository audit:

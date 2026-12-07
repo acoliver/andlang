@@ -63,16 +63,13 @@ fn held_in(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
     }
 }
 
-/// The fields of struct or enum `t` are held, and destroying it runs
-/// nothing (no `Drop`, and for a struct no `invariant`).
+/// The fields of struct or enum `t` are held, and a struct has no
+/// `invariant`.
 fn parts_held(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
     var fields = List[Ty].new()
     match t {
         .Enum(e) => {
             ref info = g.enums[e as usize]
-            if info.drop_fn is Some(_) {
-                return false
-            }
             for v in info.variants {
                 for f in v.fields {
                     fields.push(f.ty)
@@ -81,7 +78,7 @@ fn parts_held(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
         },
         .Struct(s) => {
             ref info = g.structs[s as usize]
-            if info.drop_fn is Some(_) || !info.invariants.is_empty() {
+            if !info.invariants.is_empty() {
                 return false
             }
             for f in info.fields {
@@ -275,6 +272,11 @@ impl Lower {
             None => return Ok(false),
         }
         const x = self.fb.here(v, span)
+        // The old value is destroyed after the new one is computed.
+        if g.needs_drop(at.ty) {
+            const path = self.steps_here(at.steps[..], span)
+            self.destroy(g, src, at.slot, take path, at.ty, span)
+        }
         if at.steps.is_empty() {
             self.emit(CoreOp.Store(at.slot, Input.Copy(x)), span, rule)
         } else {

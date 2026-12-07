@@ -136,6 +136,65 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
             const x = get(input, vals[..])
             set_part(mut slots[s as usize], path[..], vals[..], take x)
         },
+        .Drop(s, path, glue) => destroy(p, glue, take_part(mut slots[s as usize], path[..], vals[..]), site),
+    }
+}
+
+/// The part of `slot` at `path`, leaving `()` there.
+fn take_part(mut slot: Value, path: [Step], vals: [Value]) -> Value {
+    if path.is_empty() {
+        return std.mem.replace(mut slot, Value.Unit)
+    }
+    const x = part(slot, path, vals)
+    set_part(mut slot, path, vals, Value.Unit)
+    x
+}
+
+/// Destroys value `v` with glue `glue`, as its C drop function does: its
+/// `Drop` implementation, given the value to change, then the parts of
+/// what it leaves, each by its own glue. `()` is a part moved out.
+fn destroy(p: CoreProgram, glue: u32, take v: Value, site: Site) {
+    if v is .Unit {
+        return
+    }
+    ref gl = p.glues[glue as usize]
+    var x = v
+    if gl.drop_fn is Some(f) {
+        var args = List[Value].new()
+        args.push(take x)
+        var (_, after) = call(p, f as usize, take args, Some(site))
+        x = std.mem.replace(mut after[0], Value.Unit)
+    }
+    match gl.parts {
+        .Leaf => {},
+        .Fields(gs) => destroy_parts(p, gs[..], take x, site),
+        .Variants(vs) => {
+            if x is .Variant(tag, _) {
+                destroy_parts(p, vs[tag as usize][..], take x, site)
+            }
+        },
+        .Elements(e) => {
+            if x is .Agg(items) {
+                for item in items {
+                    destroy(p, e, item.clone(), site)
+                }
+            }
+        },
+        .Contents(c) => destroy(p, c, take x, site),
+    }
+}
+
+/// The fields of a struct or tuple, or a variant's payload, in order.
+fn destroy_parts(p: CoreProgram, gs: [u32?], take v: Value, site: Site) {
+    var x = v
+    const items = match take x {
+        .Agg(items) | .Variant(_, items) => items,
+        _ => return,
+    }
+    for (k, g) in gs.enumerate() {
+        if g is Some(i) {
+            destroy(p, i, items[k].clone(), site)
+        }
     }
 }
 

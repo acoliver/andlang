@@ -72,6 +72,13 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
             steps(at, path[..], defined[..], mut problems)
             use_input(f, at, input, defined[..], mut problems)
         },
+        .Drop(s, path, glue) => {
+            slot(f, at, s, mut problems)
+            steps(at, path[..], defined[..], mut problems)
+            if glue as usize >= p.glues.len() {
+                problems.push("{at}: drop glue {glue} does not exist")
+            }
+        },
         .Store(s, input) => {
             slot(f, at, s, mut problems)
             use_input(f, at, input, defined[..], mut problems)

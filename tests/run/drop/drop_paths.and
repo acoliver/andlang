@@ -1,0 +1,87 @@
+// spec: own.drop, expr.match, expr.is, expr.loop
+// since: v0.09
+// stdout-file: drop_paths.out
+// Destruction on the paths `drop_order.and` does not take: a failed
+// `is` that bound part of its value, an `is` binding owned by its `if`,
+// a `const ... else` moving out of a place, a `while` whose condition
+// binds, a match on a temporary that moves one field out and destroys
+// the rest, a guard that fails after binding, `break` with a value, an
+// overwrite inside an enum, and a `take` parameter destroyed when its
+// function ends.
+struct N { id: i32 }
+
+impl Drop for N {
+    fn drop(mut self) {
+        println("drop {self.id}")
+    }
+}
+
+struct Two { a: N, b: N }
+
+fn n(id: i32) -> N {
+    println("make {id}")
+    N { id: id }
+}
+
+fn two(a: i32, b: i32) -> Two { Two { a: n(a), b: n(b) } }
+
+fn eat(take x: N) {
+    println("eat {x.id}")
+}
+
+fn next(k: i32) -> N? {
+    if k < 2 { Some(n(70 + k)) } else { None }
+}
+
+fn main() {
+    println("-- failed is")
+    if (n(1), 5) is (x, 6) {
+        println("unexpected {x.id}")
+    }
+    println("-- is binding")
+    if next(0) is Some(m) {
+        println("bound {m.id}")
+    }
+    println("after is")
+    println("-- else binding")
+    {
+        const o: N? = Some(n(2))
+        const Some(v) = o else {
+            return
+        }
+        println("took {v.id}")
+    }
+    println("-- while binding")
+    var k = 0
+    while next(k) is Some(m) {
+        println("got {m.id}")
+        k += 1
+    }
+    println("-- match a temporary")
+    match two(10, 11) {
+        Two { a, b: _ } => println("kept {a.id}"),
+    }
+    println("-- guard fails")
+    match two(20, 21) {
+        Two { a, b } if a.id > 99 => println("no {a.id} {b.id}"),
+        Two { a, .. } => println("yes {a.id}"),
+    }
+    println("-- break value")
+    var i = 0
+    const found = loop {
+        const t = n(30 + i)
+        i += 1
+        if i == 2 {
+            break t.id
+        }
+    }
+    println("found {found}")
+    println("-- overwrite in an enum")
+    var slot: N? = Some(n(40))
+    slot = Some(n(41))
+    println("-- take parameter")
+    eat(n(50))
+    const kept = n(51)
+    eat(take kept)
+    println("end")
+}

@@ -16,7 +16,8 @@ import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
-import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass}
+import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
+import self.core_drop.{Frame}
 import self.core_build.{FnBuilder, new_builder}
 import self.core_place.{held, WriteBack, Located}
 import self.value.{wide, signed, bits}
@@ -33,14 +34,14 @@ pub struct Unsupported {
 pub copy enum Out { Value(u32), Unit, Never }
 
 /// Where a `break` or `continue` of loop `id` goes, the slot a `break`
-/// with a value writes, and how many deferred blocks were registered
-/// outside the loop (`sem.desugar.jump`).
+/// with a value writes, and how many frames are outside the loop, which
+/// a jump does not leave (`sem.desugar.jump`).
 pub copy struct LoopTarget {
     pub id: u32
     pub brk: u32
     pub cont: u32
     pub result: u32?
-    pub defers: usize
+    pub frames: usize
 }
 
 /// The program as it is lowered.
@@ -56,8 +57,12 @@ pub struct Lower {
     pub fb: FnBuilder
     /// The loops around the expression being lowered, innermost last.
     pub loops: List[LoopTarget]
-    /// The deferred blocks registered and not yet left, in order.
-    pub defers: List[Id[Block]]
+    /// The frames of cleanup around the expression being lowered,
+    /// innermost last (`core_drop.and`).
+    pub frames: List[Frame]
+    /// The drop glue made so far, and the type of each.
+    pub glues: List[Glue]
+    pub glue_tys: List[Ty]
     /// The `mut ref` bindings of the function and the places they name,
     /// their indices evaluated where they were bound.
     pub aliases: List[(u32, Located)]
@@ -66,7 +71,7 @@ pub struct Lower {
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Result[CoreProgram, Unsupported] {
-    var cx = Lower { pending: List.new(), lits: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), defers: List.new(), aliases: List.new() }
+    var cx = Lower { pending: List.new(), lits: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new() }
     cx.pending.push(main as usize)
     var fns = List[CoreFn].new()
     var k: usize = 0
@@ -81,7 +86,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Re
         .Enum(e) => fmt_class(g.enums[e as usize].variants[1].fields[0].ty),
         _ => None,
     }
-    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), entry: 0, contracts: 2, main_error })
+    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), entry: 0, contracts: 2, main_error })
 }
 
 /// The name of an expression kind, for a refusal.
@@ -107,12 +112,9 @@ pub fn kind_name(k: ExprKind) -> str {
     }
 }
 
-/// A type whose values the core holds so far. All but `String` are
-/// copied freely. A `String` is moved, and changed in place through a
-/// `Loan`; it is not dropped, because nothing the core runs can observe
-/// that: a debug build reports memory still allocated at exit, but only a
-/// program that leaks (`forget`, a `Box`, raw memory) can have any, and
-/// none of those is lowered yet.
+/// A scalar type the core holds. All but `String` are copied freely. A
+/// `String` is moved, and changed in place through a `Loan`; destroying
+/// one does nothing the interpreter can observe (`core_drop.and`).
 pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Bool || t is .Char || t is .Str || t is .String }
 
 /// How formatting writes a value of primitive type `t`; None for any
@@ -221,18 +223,25 @@ impl Lower {
         }
         const file = self.file(src, b.file)
         self.fb = new_builder(file)
-        self.defers.clear()
+        self.frames.clear()
         self.aliases.clear()
         self.fb.slots = b.locals.len() as! u32
         const end = Span { start: 0, end: 0 }
+        // The `take` parameters are owned by the function.
+        const depth = self.push_scope()
+        for k in 0..g.sigs[i].params.len() {
+            self.scope_add(g, b, k as! u32)
+        }
         if b.root is Some(root) {
-            match self.block(g, src, b, root)? {
-                .Value(v) => {
-                    const r = self.fb.here(v, end)
-                    self.end(CoreTerm.Ret(Some(r)), end, Rule.Jump)
-                },
-                .Unit => self.end(CoreTerm.Ret(None), end, Rule.Jump),
-                .Never => {},
+            const out = self.block(g, src, b, root)?
+            if !(out is .Never) && self.close(g, src, b, depth, end)? {
+                match out {
+                    .Value(v) => {
+                        const r = self.fb.here(v, end)
+                        self.end(CoreTerm.Ret(Some(r)), end, Rule.Jump)
+                    },
+                    _ => self.end(CoreTerm.Ret(None), end, Rule.Jump),
+                }
             }
         }
         const blocks = self.fb.take_blocks()
@@ -240,70 +249,62 @@ impl Lower {
         Ok(CoreFn { source: i as! u32, name: g.fn_ir_name(src, i), params: g.sigs[i].params.len() as! u32, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library })
     }
 
-    /// A block: its statements, then its value (`sem.desugar.block`).
+    /// A block, a scope: its statements, each with its temporaries, then
+    /// its value with its own; leaving it runs its deferred blocks, last
+    /// first, then destroys its owned locals, last first
+    /// (`sem.desugar.block`, `sem.desugar.defer`, `sem.desugar.drop`).
     /// What follows a statement that never completes is not lowered.
-    /// A block that completes runs the blocks it deferred, last first,
-    /// after its value (`sem.desugar.defer`).
     pub fn block(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
-        const mark = self.defers.len()
-        const out = self.block_body(g, src, b, id)
-        if out is Ok(.Value(_)) || out is Ok(.Unit) {
-            if !self.run_defers(g, src, b, mark)? {
-                self.defers.truncate(mark)
-                return Ok(Out.Never)
-            }
+        const depth = self.push_scope()
+        const out = self.block_body(g, src, b, id)?
+        // A destruction reports no location of its own.
+        const none = Span { start: 0, end: 0 }
+        if out is .Never || !self.close(g, src, b, depth, none)? {
+            self.frames.truncate(depth)
+            return Ok(Out.Never)
         }
-        self.defers.truncate(mark)
-        out
+        Ok(out)
     }
 
-    pub fn block_body(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
+    fn block_body(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
         ref blk = b.blocks.get(id)
         for s in blk.stmts {
-            if self.stmt(g, src, b, s)? is .Never {
+            if s is .Defer(body) {
+                self.add_defer(body)
+                continue
+            }
+            const td = self.push_temps()
+            if self.stmt(g, src, b, s)? is .Never || !self.close(g, src, b, td, Span { start: 0, end: 0 })? {
                 return Ok(Out.Never)
             }
         }
         match blk.tail {
-            Some(e) => self.expr(g, src, b, e),
+            Some(e) => {
+                const td = self.push_temps()
+                const out = self.expr(g, src, b, e)?
+                if out is .Never || !self.close(g, src, b, td, b.exprs.get(e).span)? {
+                    return Ok(Out.Never)
+                }
+                Ok(out)
+            },
             None => Ok(Out.Unit),
         }
-    }
-
-    /// The deferred blocks registered since `mark`, last first, each
-    /// lowered as if those after it were not registered; the
-    /// registrations stay for other exits. False if one never completes
-    /// (it panics or exits).
-    pub fn run_defers(mut self, g: Globals, src: Sources, b: Body, mark: usize) -> Result[bool, Unsupported] {
-        const saved = self.defers.clone()
-        var k = saved.len()
-        while k > mark {
-            k -= 1
-            self.defers.truncate(k)
-            const out = self.block(g, src, b, saved[k])
-            self.defers = saved.clone()
-            if out? is .Never {
-                return Ok(false)
-            }
-        }
-        Ok(true)
     }
 
     pub fn stmt(mut self, g: Globals, src: Sources, b: Body, s: Stmt) -> Result[Out, Unsupported] {
         match s {
             .Expr(e) => Ok(if self.expr(g, src, b, e)? is .Never { Out.Never } else { Out.Unit }),
             .Let(id, init) => {
-                const e = match init {
-                    Some(e) => e,
-                    // Declared without a value: assigned before it is read.
-                    None => return Ok(Out.Unit),
+                if init is Some(e) {
+                    const span = b.exprs.get(e).span
+                    match self.expr(g, src, b, e)? {
+                        .Value(v) => self.store(id, v, span, Rule.Let),
+                        .Unit => {},
+                        .Never => return Ok(Out.Never),
+                    }
                 }
-                const span = b.exprs.get(e).span
-                match self.expr(g, src, b, e)? {
-                    .Value(v) => self.store(id, v, span, Rule.Let),
-                    .Unit => {},
-                    .Never => return Ok(Out.Never),
-                }
+                // Declared without a value, it holds `()` until assigned.
+                self.scope_add(g, b, id)
                 Ok(Out.Unit)
             },
             // A `mut ref` binding names its place: its uses are the place's,
@@ -341,7 +342,7 @@ impl Lower {
             },
             .CompoundAssign(p, op, e, span) => self.compound(g, src, b, p, op, e, span),
             .Defer(body) => {
-                self.defers.push(body)
+                self.add_defer(body)
                 Ok(Out.Unit)
             },
         }
@@ -442,6 +443,16 @@ impl Lower {
         }
     }
 
+    /// A temporary: held until its statement ends, if it needs
+    /// destroying (`sem.desugar.temp`).
+    fn temporary(mut self, g: Globals, src: Sources, b: Body, inner: Id[Expr], ty: Ty, span: Span) -> Result[Out, Unsupported] {
+        const out = self.expr(g, src, b, inner)?
+        if out is .Value(v) && g.needs_drop(ty) {
+            const _ = self.temp_slot(v, ty, span)
+        }
+        Ok(out)
+    }
+
     /// Moves, temporaries, text built-ins and formatted strings.
     pub fn value_form(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
@@ -452,7 +463,7 @@ impl Lower {
             .Move(p) | .Take(p) => {
                 const id = match p.root {
                     .Local(id) if p.path.is_empty() && !self.is_alias(id) => id,
-                    _ => return Err(self.refuse(span, "a move out of part of a value")),
+                    _ => return self.move_part(g, src, b, p, span),
                 }
                 const v = self.fb.value()
                 self.emit(CoreOp.Move(v, id), span, Rule.Move)
@@ -468,8 +479,7 @@ impl Lower {
             .Repeat(x, n) => self.apply(g, src, b, span, Prim.Repeat(n), x, Rule.Aggregate),
             .Slice(base, lo, hi, inclusive) => self.slice(g, src, b, span, base, lo, hi, inclusive),
             .Intrinsic(n, args) if n == "SliceLen" || n == "SliceIsEmpty" => self.seq_length(g, src, b, span, n == "SliceIsEmpty", args[0]),
-            // The temporary's end is not observable for these types.
-            .Temp(inner) => self.expr(g, src, b, inner),
+            .Temp(inner) => self.temporary(g, src, b, inner, ty, span),
             // A box is held as its contents (`held`).
             .Intrinsic(n, args) if (n == "BoxNew" || n == "BoxIntoInner") && args.len() == 1 => match args[0] {
                 .Take(x) | .Borrow(x) => self.expr(g, src, b, x),

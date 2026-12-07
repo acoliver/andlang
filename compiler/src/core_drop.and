@@ -1,0 +1,323 @@
+// Destruction in the executable core ([own.drop]; docs/design/
+// executable-core.md, section 4, `sem.desugar.drop`): the frames of a
+// function as the C emitter keeps them (emit_frames.and), so that values
+// are destroyed at the same points and in the same order. A scope owns
+// the locals and `defer` blocks it registered, and is left by running
+// the blocks, last first, then destroying the locals, last first; a
+// temporaries frame owns the temporaries of a statement or condition.
+//
+// Where C keeps a drop flag per owned local and moved part, the core
+// keeps the value: a moved part becomes `()`, which `Drop` skips.
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Block, Pat, Place, Proj}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core.{CoreOp, Rule, Lit, Glue, GlueParts, Step, Input}
+import self.core_lower.{Lower, Out, Unsupported}
+import self.value.{Value}
+import self.ir_types.{variant_field}
+
+pub copy enum FrameKind { Scope, Temps }
+
+/// A frame of cleanup: a scope's owned locals and deferred blocks, or a
+/// temporaries frame's slots, each in registration order.
+pub struct Frame {
+    pub kind: FrameKind
+    pub locals: List[u32]
+    pub defers: List[Id[Block]]
+    pub temps: List[(u32, Ty)]
+}
+
+/// One step of leaving frames.
+enum Cleanup {
+    Defer(Id[Block]),
+    Destroy(u32, Ty),
+}
+
+fn frame(kind: FrameKind) -> Frame {
+    Frame { kind, locals: List.new(), defers: List.new(), temps: List.new() }
+}
+
+impl Lower {
+    pub fn push_scope(mut self) -> usize {
+        const d = self.frames.len()
+        self.frames.push(frame(FrameKind.Scope))
+        d
+    }
+
+    pub fn push_temps(mut self) -> usize {
+        const d = self.frames.len()
+        self.frames.push(frame(FrameKind.Temps))
+        d
+    }
+
+    /// Whether local `id` owns its value and the value needs destroying
+    /// (emit_fn.and `em_owned`).
+    pub fn owned(self, g: Globals, b: Body, id: u32) -> bool {
+        ref l = b.locals[id as usize]
+        const owning = l.kind is .Const || l.kind is .Var || l.kind is .Param(.Take)
+        owning && g.needs_drop(l.ty)
+    }
+
+    /// Registers owned local `id` with the innermost scope.
+    pub fn scope_add(mut self, g: Globals, b: Body, id: u32) {
+        if !self.owned(g, b, id) {
+            return
+        }
+        var k = self.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.frames[k].kind is .Scope {
+                self.frames[k].locals.push(id)
+                return
+            }
+        }
+        panic("no scope frame")
+    }
+
+    pub fn add_defer(mut self, blk: Id[Block]) {
+        var k = self.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.frames[k].kind is .Scope {
+                self.frames[k].defers.push(blk)
+                return
+            }
+        }
+        panic("no scope frame")
+    }
+
+    /// Value `v` of type `t`, held in a new slot that the innermost
+    /// temporaries frame destroys; the slot.
+    pub fn temp_slot(mut self, v: u32, t: Ty, span: Span) -> u32 {
+        const slot = self.fb.slot()
+        self.store(slot, v, span, Rule.Temp)
+        var k = self.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.frames[k].kind is .Temps {
+                self.frames[k].temps.push((slot, t))
+                return slot
+            }
+        }
+        panic("no temporaries frame")
+    }
+
+    /// Leaves the frames from `from` up: each `defer` block lowered and
+    /// each owned value destroyed, innermost first. The frames stay (a
+    /// jump leaves them on one path only). False if a deferred block
+    /// never completes.
+    pub fn cleanup(mut self, g: Globals, src: Sources, b: Body, from: usize, span: Span) -> Result[bool, Unsupported] {
+        var steps = List[Cleanup].new()
+        var k = self.frames.len()
+        while k > from {
+            k -= 1
+            ref f = self.frames[k]
+            var d = f.defers.len()
+            while d > 0 {
+                d -= 1
+                steps.push(Cleanup.Defer(f.defers[d]))
+            }
+            var l = f.locals.len()
+            while l > 0 {
+                l -= 1
+                steps.push(Cleanup.Destroy(f.locals[l], b.locals[f.locals[l] as usize].ty))
+            }
+            var t = f.temps.len()
+            while t > 0 {
+                t -= 1
+                steps.push(Cleanup.Destroy(f.temps[t].0, f.temps[t].1))
+            }
+        }
+        for s in steps {
+            match s {
+                .Defer(blk) => {
+                    if self.block(g, src, b, blk)? is .Never {
+                        return Ok(false)
+                    }
+                },
+                .Destroy(slot, t) => self.destroy(g, src, slot, List.new(), t, span),
+            }
+        }
+        Ok(true)
+    }
+
+    /// Leaves the frames from `from` up normally and forgets them.
+    pub fn close(mut self, g: Globals, src: Sources, b: Body, from: usize, span: Span) -> Result[bool, Unsupported] {
+        const done = self.cleanup(g, src, b, from, span)?
+        self.frames.truncate(from)
+        Ok(done)
+    }
+
+    /// Destroys the part of `slot` at `path`, of type `t`.
+    pub fn destroy(mut self, g: Globals, src: Sources, slot: u32, take path: List[Step], t: Ty, span: Span) {
+        if !g.needs_drop(t) {
+            return
+        }
+        const glue = self.glue(g, src, t)
+        self.emit(CoreOp.Drop(slot, take path, glue), span, Rule.Drop)
+    }
+
+    /// A move out of a field of a local (`const q = p.b`): the part's
+    /// value, and `()` left in its place.
+    pub fn move_part(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span) -> Result[Out, Unsupported] {
+        for x in p.path {
+            if !(x is .Field(_)) {
+                return Err(self.refuse(span, "a move out of part of a value"))
+            }
+        }
+        var at = match self.locate(g, src, b, p, span)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        const v = self.fb.value()
+        const path = self.steps_here(at.steps[..], span)
+        self.emit(CoreOp.Get(v, at.slot, std.mem.replace(mut at.steps, List.new())), span, Rule.Move)
+        self.mark_moved(at.slot, take path, span)
+        Ok(Out.Value(v))
+    }
+
+    /// Marks the part of `slot` at `path` moved out (`()`).
+    pub fn mark_moved(mut self, slot: u32, take path: List[Step], span: Span) {
+        const unit = self.lit(Lit.Static(Value.Unit), span)
+        if path.is_empty() {
+            self.emit(CoreOp.Store(slot, Input.Copy(unit)), span, Rule.Move)
+        } else {
+            self.emit(CoreOp.Set(slot, take path, Input.Copy(unit)), span, Rule.Move)
+        }
+    }
+
+    /// The drop glue of type `t`, made once (a recursive type refers to
+    /// its own glue).
+    pub fn glue(mut self, g: Globals, src: Sources, t: Ty) -> u32 {
+        for (i, x) in self.glue_tys.enumerate() {
+            if x == t {
+                return i as! u32
+            }
+        }
+        const k = self.glues.len()
+        self.glue_tys.push(t)
+        self.glues.push(Glue { drop_fn: None, parts: GlueParts.Leaf })
+        var drop_fn: u32? = None
+        const parts = match t {
+            .Struct(s) => {
+                if g.structs[s as usize].drop_fn is Some(f) {
+                    drop_fn = Some(self.callee(f as usize))
+                }
+                var fs = List[Ty].new()
+                for f in g.structs[s as usize].fields {
+                    fs.push(f.ty)
+                }
+                GlueParts.Fields(self.part_glues(g, src, fs[..]))
+            },
+            .Tuple(id) => GlueParts.Fields(self.part_glues(g, src, g.tables.tuples[id as usize][..])),
+            .Enum(e) => {
+                if g.enums[e as usize].drop_fn is Some(f) {
+                    drop_fn = Some(self.callee(f as usize))
+                }
+                var vs = List[List[u32?]].new()
+                for v in g.enums[e as usize].variants {
+                    var fs = List[Ty].new()
+                    for f in v.fields {
+                        fs.push(f.ty)
+                    }
+                    vs.push(self.part_glues(g, src, fs[..]))
+                }
+                GlueParts.Variants(take vs)
+            },
+            .Array(a) => GlueParts.Elements(self.glue(g, src, g.tables.arrays[a as usize].0)),
+            .Boxed(x) if g.needs_drop(g.tables.boxes[x as usize]) => GlueParts.Contents(self.glue(g, src, g.tables.boxes[x as usize])),
+            _ => GlueParts.Leaf,
+        }
+        self.glues[k] = Glue { drop_fn, parts }
+        k as! u32
+    }
+
+    fn part_glues(mut self, g: Globals, src: Sources, ts: [Ty]) -> List[u32?] {
+        var out = List[u32?].new()
+        for t in ts {
+            out.push(if g.needs_drop(t) { Some(self.glue(g, src, t)) } else { None })
+        }
+        out
+    }
+
+    /// The owned bindings of a pattern that need destroying, with the
+    /// path of the part each binds (flow_branch.and `pat_binds_ref`;
+    /// bindings past a dereference borrow and are left out).
+    pub fn owned_binds(self, g: Globals, b: Body, p: Pat) -> List[(u32, List[u32])] {
+        var all = List[(u32, List[u32])].new()
+        var path = List[u32].new()
+        binds_in(b, p, mut path, mut all)
+        var out = List[(u32, List[u32])].new()
+        for x in all {
+            if self.owned(g, b, x.0) {
+                out.push((x.0, x.1.clone()))
+            }
+        }
+        out
+    }
+
+    /// After a pattern matched an owned value and its guard passed: the
+    /// bindings own their parts, which are moved out of the scrutinee in
+    /// `slot` at `base` (emit_pat.and `em_bound`, `em_moved_parts`).
+    pub fn bound(mut self, g: Globals, b: Body, binds: [(u32, List[u32])], scrut: (u32, List[Step])?, span: Span) {
+        for x in binds {
+            self.scope_add(g, b, x.0)
+            if scrut is Some(s) {
+                var path = clone_steps(s.1[..])
+                for i in x.1 {
+                    path.push(Step.Field(i))
+                }
+                self.mark_moved(s.0, take path, span)
+            }
+        }
+    }
+}
+
+fn clone_steps(xs: [Step]) -> List[Step] {
+    var out = List[Step].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+fn binds_in(b: Body, p: Pat, mut path: List[u32], mut out: List[(u32, List[u32])]) {
+    match p {
+        .Bind(id, sub) => {
+            out.push((id, path.clone()))
+            if sub is Some(sp) {
+                binds_in(b, b.pats.get(sp), mut path, mut out)
+            }
+        },
+        .Tuple(ps) => {
+            for (i, sp) in ps.enumerate() {
+                path.push(i as! u32)
+                binds_in(b, sp, mut path, mut out)
+                const _ = path.pop()
+            }
+        },
+        .Struct(_, fs) => {
+            for f in fs {
+                path.push(f.0)
+                binds_in(b, f.1, mut path, mut out)
+                const _ = path.pop()
+            }
+        },
+        .Variant(_, v, fs) => {
+            for f in fs {
+                path.push(variant_field(v, f.0))
+                binds_in(b, f.1, mut path, mut out)
+                const _ = path.pop()
+            }
+        },
+        .Or(ps) => {
+            for sp in ps {
+                binds_in(b, sp, mut path, mut out)
+            }
+        },
+        _ => {},
+    }
+}
