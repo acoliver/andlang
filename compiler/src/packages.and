@@ -2,7 +2,8 @@
 // numbering in package/graph.rs): the root package's manifest and those
 // of its local path dependencies, found depth-first in manifest order;
 // each package is numbered by reverse postorder, the root first. Only
-// `[package] name` and `alias = { path = "dir" }` dependencies are read;
+// `[package] name` and `alias = { path = "dir" }` dependencies are read,
+// and provider dependencies (D025) are skipped;
 // other manifest entries and the manifest errors are not ported. A cycle
 // is E0304, reported with canonical paths as stage0 does.
 
@@ -91,6 +92,17 @@ fn dependency(l: str) -> (String, String)? {
     Some((alias.to_string(), dir.to_string()))
 }
 
+/// `alias = { provider = "...", ... }`: a dependency another tool builds
+/// (D025, stage0's `ProviderDependency`). Its keys are checked by stage0.
+fn provider_dependency(l: str) -> bool {
+    const eq = match l.find("=") {
+        Some(i) => i,
+        None => return false,
+    }
+    const rest = l[eq + 1..l.len()].trim()
+    rest.starts_with("{{") && rest[1..rest.len()].trim_start().starts_with("provider")
+}
+
 fn manifest(dir: str) -> Result[Manifest, String] {
     const file = path.join(dir, "andlang.toml")
     const text = match fs.read_to_string(file.as_str()) {
@@ -112,6 +124,8 @@ fn manifest(dir: str) -> Result[Manifest, String] {
             }
         } else if section.as_str() == "[dependencies]" && dependency(l) is Some(d) {
             m.deps.push(take d)
+        } else if section.as_str() == "[dependencies]" && provider_dependency(l) {
+            // Built by another tool (D025), not an Andlang package.
         } else {
             return Err("not yet ported: this manifest entry: {l}")
         }
