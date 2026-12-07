@@ -333,7 +333,7 @@ impl Lower {
             // with the indices of the place as they were when it was bound.
             .LetRef(id, p) if b.locals[id as usize].kind is .Ref(true) => {
                 match self.locate(g, src, b, p, b.locals[id as usize].decl)? {
-                    Some(at) => self.aliases.push((id, at)),
+                    Some(at) => self.bind_alias(id, take at),
                     None => return Ok(Out.Never),
                 }
                 Ok(Out.Unit)

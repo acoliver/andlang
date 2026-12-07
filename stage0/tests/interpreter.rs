@@ -109,8 +109,8 @@ fn interpreter_matches_compiled_run_fixtures() {
         differ.len()
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(same + pending, 531, "applicable run fixtures");
-    assert_eq!(same, 489, "run fixtures identical when interpreted");
+    assert_eq!(same + pending, 532, "applicable run fixtures");
+    assert_eq!(same, 490, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,

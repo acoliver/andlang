@@ -204,6 +204,21 @@ impl Lower {
         Ok(Some(Located { slot: id, steps: self.steps_here(steps[..], span), ty: t }))
     }
 
+    /// Binds the `mut ref` local `id` to the place `at`. A block lowered
+    /// more than once (a `defer` block, at each exit it runs on) binds
+    /// it again, to the place as that copy of the block evaluated it.
+    pub fn bind_alias(mut self, id: u32, take at: Located) {
+        var k: usize = 0
+        while k < self.aliases.len() {
+            if self.aliases[k].0 == id {
+                const _ = self.aliases.remove(k)
+            } else {
+                k += 1
+            }
+        }
+        self.aliases.push((id, take at))
+    }
+
     /// Whether local `id` is a `mut ref` binding.
     pub fn is_alias(self, id: u32) -> bool {
         for a in self.aliases {

@@ -1,0 +1,38 @@
+// spec: stmt.defer, stmt.ref, own.ref
+// since: v0.09
+// stdout: deferred 2\ndeferred 2\n0 1\n44\n
+// A `mut ref` binding in a `defer` block names its place each time the
+// block runs: at an early `return` and at the end of the function, and
+// at a `continue` and at the end of a loop's body.
+fn bump(stop: bool) -> i64 {
+    var xs = [1, 2]
+    defer {
+        mut ref r = xs[0]
+        r += 1
+        println("deferred {xs[0]}")
+    }
+    if stop {
+        return 0
+    }
+    1
+}
+
+fn total(limit: i64) -> i64 {
+    var sum = [0, 0]
+    for i in 0..limit {
+        defer {
+            mut ref s = sum[1]
+            s += 1
+        }
+        if i % 2 == 0 {
+            continue
+        }
+        sum[0] += i
+    }
+    sum[0] * 10 + sum[1]
+}
+
+fn main() {
+    println("{bump(true)} {bump(false)}")
+    println("{total(4)}")
+}
