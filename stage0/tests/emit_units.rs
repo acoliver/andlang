@@ -174,6 +174,31 @@ fn emit_c_units_refuses_a_used_directory_and_bad_usage() {
     .success());
     assert!(empty.join("unit-0000.c").exists());
 
+    // A trailing slash names the same directory, whether or not it exists:
+    // the temporary directory goes beside it, not inside it.
+    for (name, exists) in [("slash-new", false), ("slash-empty", true)] {
+        let dir = tmp.join(name);
+        if exists {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        let out = run(&[
+            "emit-c",
+            "--units",
+            "--error-format=short",
+            "tests/run/hello.and",
+            "-o",
+            &format!("{}/", dir.to_str().unwrap()),
+        ]);
+        assert!(out.status.success(), "{name}/: {}", String::from_utf8_lossy(&out.stderr));
+        let mut inside: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        inside.sort();
+        assert!(
+            inside.contains(&"unit-0000.c".to_string()) && !inside.iter().any(|n| n.contains(".tmp")),
+            "{name}/: {inside:?}"
+        );
+    }
+
     assert_eq!(run(&["emit-c", "--units", "tests/run/hello.and"]).status.code(), Some(2), "no -o");
     assert_eq!(run(&["build", "--units", "tests/run/hello.and"]).status.code(), Some(2), "not emit-c");
 }

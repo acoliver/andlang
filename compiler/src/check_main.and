@@ -612,7 +612,13 @@ fn lines_of(items: [String]) -> String {
 /// Writes `files` into a new directory beside `dir`, then renames it to
 /// `dir`. The rename fails if `dir` holds anything, and the new directory
 /// is then removed.
-fn write_dir(dir: str, files: [(String, String)]) -> i32 {
+fn write_dir(given: str, files: [(String, String)]) -> i32 {
+    // `out/` names the directory `out`: without this the temporary
+    // directory `out/.tmpN` would be inside the target.
+    var dir = given
+    while dir.len() > 1 && dir.ends_with("/") {
+        dir = dir[0..dir.len() - 1]
+    }
     const tmp = "{dir}.tmp{process.id()}"
     match fs.create_dir_all(tmp.as_str()) {
         Ok(_) => {},

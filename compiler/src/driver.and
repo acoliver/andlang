@@ -193,7 +193,8 @@ fn link_args(libraries: [String]) -> List[String] {
 }
 
 /// The linker arguments after the objects: `-l` for each library, then
-/// the C math library, which the runtime uses.
+/// the C math library, which the runtime uses. Every link uses this, and
+/// `emit-c --units` writes it as `ldflags`.
 pub fn link_flags(libraries: [String]) -> List[String] {
     var flags = link_args(libraries)
     flags.push("-lm".to_string())
@@ -253,7 +254,7 @@ fn cache_root(source: str) -> String {
 pub fn build_executable(source: str, c: str, libraries: [String], release: bool, contracts: i32) -> Result[String, String] {
     const cc = cc_command()
     const flags = cc_flags(release, contracts)
-    const links = link_args(libraries)
+    const links = link_flags(libraries)
     const sp = " "
     const cc_line = cc.join(sp)
     const key = fnv1a([c, cc_line.as_str(), flags.join(sp).as_str(), links.join(sp).as_str()][..])
@@ -287,7 +288,7 @@ pub fn build_executable(source: str, c: str, libraries: [String], release: bool,
     for l in links {
         cmd = cmd.arg(l.as_str())
     }
-    finish_exe(cmd.arg("-lm"), cc[..], tmp_exe.as_str(), exe.as_str())
+    finish_exe(cmd, cc[..], tmp_exe.as_str(), exe.as_str())
 }
 
 /// Runs the C compiler command `cmd`, which writes `tmp_exe`, and renames
@@ -336,7 +337,7 @@ pub fn unit_text(k: usize, header: str, unit: str) -> String {
 pub fn build_units(source: str, common: str, units: [String], libraries: [String], release: bool, contracts: i32) -> Result[String, String] {
     const cc = cc_command()
     const flags = cc_flags(release, contracts)
-    const links = link_args(libraries)
+    const links = link_flags(libraries)
     const sp = " "
     const (cc_line, flag_line) = (cc.join(sp), flags.join(sp))
     const common_key = fnv1a([common, cc_line.as_str(), flag_line.as_str()][..])
@@ -389,7 +390,7 @@ pub fn build_units(source: str, common: str, units: [String], libraries: [String
     for l in links {
         cmd = cmd.arg(l.as_str())
     }
-    finish_exe(cmd.arg("-lm"), cc[..], tmp_exe.as_str(), exe.as_str())
+    finish_exe(cmd, cc[..], tmp_exe.as_str(), exe.as_str())
 }
 
 /// Compiles each job's C to its object, as many at once as there are
@@ -502,10 +503,10 @@ pub fn build_library(kind: LibKind, c: str, libraries: [String], release: bool, 
                     link = link.arg("-shared").arg("-Wl,-soname,{leaf}".as_str())
                 }
                 link = link.arg("-o").arg(tmp.as_str()).arg(obj.as_str())
-                for l in link_args(libraries) {
+                for l in link_flags(libraries) {
                     link = link.arg(l.as_str())
                 }
-                ran(link.arg("-lm"), cc[..])
+                ran(link, cc[..])
             },
         }
     }
