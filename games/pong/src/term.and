@@ -1,0 +1,238 @@
+// Terminal support for Pong, in Andlang. Talks to libc through FFI:
+// termios for raw mode, ioctl for window size, read for non-blocking keys,
+// nanosleep for the frame pause, and std.io for output.
+//
+// The C shim this replaces kept its state in file-scope statics and restored
+// the terminal from an atexit handler. Andlang has no mutable globals, so
+// the state is a `TermState` value that `main` threads through these calls,
+// and restore relies on `defer` in `main` rather than atexit. A panic (exit
+// 101) skips `defer`, so the terminal is left in raw mode on a panic; the
+// C shim's atexit handler did not have that gap.
+//
+// macOS 64-bit ABI, verified by probe: tcflag_t and speed_t are 8 bytes,
+// cc_t is 1, NCCS is 20, struct termios is 72 bytes with c_cc at offset 32
+// and c_ispeed/c_ospeed at 56/64. The `@repr(C)` layouts below reproduce
+// those offsets exactly (C aligns the trailing u64 fields to 56 and 64).
+
+import std.io.{stdout}
+
+// ------------------------------------------------------------- C layouts
+
+/// `struct winsize` (sys/ioctl.h): 8 bytes, four u16 fields.
+@repr(C)
+pkg copy struct Winsize {
+    ws_row: u16 = 0,
+    ws_col: u16 = 0,
+    ws_xpixel: u16 = 0,
+    ws_ypixel: u16 = 0,
+}
+
+/// `struct timespec` (time.h): 16 bytes, two i64 fields.
+@repr(C)
+pkg copy struct Timespec {
+    tv_sec: i64 = 0,
+    tv_nsec: i64 = 0,
+}
+
+/// `struct termios` (termios.h) as 26 fields: four u64 flags, the twenty
+/// control characters as individual u8 (arrays are not FFI-safe), then the
+/// two speed_t fields. C's default alignment puts c_ispeed at 56 and
+/// c_ospeed at 64, matching the real struct. cc16 is VMIN, cc17 is VTIME.
+@repr(C)
+pkg copy struct Termios {
+    c_iflag: u64 = 0,
+    c_oflag: u64 = 0,
+    c_cflag: u64 = 0,
+    c_lflag: u64 = 0,
+    cc0: u8 = 0,
+    cc1: u8 = 0,
+    cc2: u8 = 0,
+    cc3: u8 = 0,
+    cc4: u8 = 0,
+    cc5: u8 = 0,
+    cc6: u8 = 0,
+    cc7: u8 = 0,
+    cc8: u8 = 0,
+    cc9: u8 = 0,
+    cc10: u8 = 0,
+    cc11: u8 = 0,
+    cc12: u8 = 0,
+    cc13: u8 = 0,
+    cc14: u8 = 0,
+    cc15: u8 = 0,
+    cc16: u8 = 0, // VMIN
+    cc17: u8 = 0, // VTIME
+    cc18: u8 = 0,
+    cc19: u8 = 0,
+    c_ispeed: u64 = 0,
+    c_ospeed: u64 = 0,
+}
+
+/// Everything the terminal layer needs to remember between calls. `main`
+/// owns one of these and passes it by value (or by `mut` reference when a
+/// call updates it).
+pkg copy struct TermState {
+    pkg saved: Termios,
+    pkg raw: bool,
+    pkg last_cols: i32,
+    pkg last_rows: i32,
+}
+
+// ------------------------------------------------------------- constants
+
+const STDIN_FD: i32 = 0
+const STDOUT_FD: i32 = 1
+
+// ioctl request codes and tcsetattr actions (macOS).
+const TIOCGWINSZ: u64 = 0x40087468
+const TCSADRAIN: i32 = 1
+
+// Input flags to clear for raw mode.
+const IXON: u64 = 512
+const ICRNL: u64 = 256
+const INLCR: u64 = 64
+const IGNCR: u64 = 128
+const ISTRIP: u64 = 32
+const INPCK: u64 = 16
+
+// Output flags to force on. ONLCR must stay set or every line starts where
+// the previous one ended and the board renders as a diagonal smear.
+const OPOST: u64 = 1
+const ONLCR: u64 = 2
+
+// Local flags to clear for raw mode.
+const ECHO: u64 = 8
+const ICANON: u64 = 256
+const IEXTEN: u64 = 1024
+const ISIG: u64 = 128
+
+// ------------------------------------------------------------- libc FFI
+
+extern "C" {
+    @safe fn isatty(fd: i32) -> i32
+    fn tcgetattr(fd: i32, t: *mut Termios) -> i32
+    fn tcsetattr(fd: i32, actions: i32, t: *mut Termios) -> i32
+    fn ioctl(fd: i32, request: u64, arg: *mut u8) -> i32
+    fn read(fd: i32, buf: *mut u8, count: usize) -> i64
+    fn nanosleep(req: *mut Timespec, rem: *mut Timespec) -> i32
+}
+
+// ------------------------------------------------------------- public API
+
+/// Enter raw mode and record the terminal's original settings. Returns the
+/// state to thread through the other calls, or a state with `raw == false`
+/// if stdin is not a terminal or termios failed.
+pkg fn init() -> TermState {
+    var state = TermState { saved: Termios {}, raw: false, last_cols: 0, last_rows: 0 }
+    if isatty(STDIN_FD) != 1 {
+        return state
+    }
+    var saved = Termios {}
+    if unsafe { tcgetattr(STDIN_FD, std.ptr.addr_of_mut(mut saved)) } != 0 {
+        return state
+    }
+    var raw = saved
+    raw.c_iflag &= ~(IXON | ICRNL | INLCR | IGNCR | ISTRIP | INPCK)
+    raw.c_oflag |= (OPOST | ONLCR)
+    raw.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG)
+    // cc16/cc17 ARE the VMIN/VTIME slots. Both must be 0: VMIN=0/VTIME=0 is
+    // the combination that makes read(2) return immediately with 0 bytes
+    // when no input is pending. (Writing the slot indices 16/17 as the
+    // values, as an earlier version did, made read block forever.)
+    raw.cc16 = 0
+    raw.cc17 = 0
+    if unsafe { tcsetattr(STDIN_FD, TCSADRAIN, std.ptr.addr_of_mut(mut raw)) } != 0 {
+        return state
+    }
+    state.saved = saved
+    state.raw = true
+    // Seed the resize baseline so the first frame is not a "resize".
+    resized(mut state)
+    state
+}
+
+/// Leave raw mode. Idempotent: does nothing if `raw` is not set.
+pkg fn restore(mut state: TermState) {
+    if state.raw {
+        unsafe { tcsetattr(STDIN_FD, TCSADRAIN, std.ptr.addr_of_mut(mut state.saved)) }
+        state.raw = false
+    }
+}
+
+/// One key, or -1 when none is pending. Arrow keys arrive as three bytes
+/// (ESC [ A/B/C/D); the first two are consumed and the letter is returned
+/// as 'w'/'s'/'a'/'d' for up/down/left/right. Reads fd 0 directly, never
+/// the buffered stdio stream.
+pkg fn key() -> i32 {
+    var c: u8 = 0
+    const n = unsafe { read(STDIN_FD, std.ptr.addr_of_mut(mut c), 1) }
+    if n != 1 {
+        return -1
+    }
+    if c != 0x1b {
+        return c as u32 as! i32
+    }
+    // Escape sequence: drain whatever follows immediately.
+    var seq = [0u8; 2]
+    const m = unsafe { read(STDIN_FD, std.ptr.addr_of_mut(mut seq) as *mut u8, 2) }
+    if m != 2 {
+        return -1
+    }
+    if seq[0] != b'[' {
+        return -1
+    }
+    match seq[1] {
+        b'A' => 'w' as u32 as! i32,
+        b'B' => 's' as u32 as! i32,
+        b'C' => 'd' as u32 as! i32,
+        b'D' => 'a' as u32 as! i32,
+        _ => -1,
+    }
+}
+
+/// Terminal size in columns and rows, or (0, 0) if it cannot be measured.
+pkg fn size() -> (i32, i32) {
+    var ws = Winsize {}
+    if unsafe { ioctl(STDOUT_FD, TIOCGWINSZ, std.ptr.addr_of_mut(mut ws) as *mut u8) } != 0 {
+        return (0, 0)
+    }
+    if ws.ws_col == 0 || ws.ws_row == 0 {
+        return (0, 0)
+    }
+    (ws.ws_col as i32, ws.ws_row as i32)
+}
+
+/// True if the window was resized since the last call, and updates the
+/// state's recorded size. The game reads the new size and rebuilds its
+/// board when this is true.
+pkg fn resized(mut state: TermState) -> bool {
+    var ws = Winsize {}
+    if unsafe { ioctl(STDOUT_FD, TIOCGWINSZ, std.ptr.addr_of_mut(mut ws) as *mut u8) } != 0 {
+        return false
+    }
+    const cols = ws.ws_col as i32
+    const rows = ws.ws_row as i32
+    if cols != state.last_cols || rows != state.last_rows {
+        state.last_cols = cols
+        state.last_rows = rows
+        return true
+    }
+    false
+}
+
+/// Sleep for `ms` milliseconds.
+pkg fn sleep(ms: i32) {
+    if ms <= 0 {
+        return
+    }
+    var req = Timespec {}
+    req.tv_sec = (ms / 1000) as i64
+    req.tv_nsec = ((ms % 1000) as i64) * 1000000
+    unsafe { nanosleep(std.ptr.addr_of_mut(mut req), std.ptr.null[Timespec]()); }
+}
+
+/// Write `text` to stdout and flush, so each frame appears immediately.
+pkg fn write(text: str) {
+    const _ = stdout().write_str(text)
+    const _ = stdout().flush()
+}

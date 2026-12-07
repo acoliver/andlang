@@ -20,3 +20,6 @@
 *~
 __pycache__/
 .scratch/
+
+# Pong example build artifact
+/games/pong/pong
