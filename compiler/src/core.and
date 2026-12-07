@@ -103,6 +103,9 @@ pub copy enum Prim {
     /// The values of a `List` (input 0) as a view, as the compiled program
     /// indexes, slices and iterates one through its pointer and length.
     Cells,
+    /// The number of elements of the array or slice at an address (input
+    /// 0): `Count` of what is there, without copying it.
+    CountAt,
     /// A raw memory operation of `std.ptr` or `std.mem` by its checked
     /// name (`PtrRead`, `MemRealloc`, ...), on allocations of elements;
     /// an allocation also takes the element's size in bytes, which only
@@ -163,6 +166,7 @@ impl Prim {
             .Unary(op, t) => "{unop_name(op)}.{t.name()}",
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
             .Cells => "cells".to_string(),
+            .CountAt => "count_at".to_string(),
             .Raw(n) => "raw.{n}",
             .FnValue(f) => "fn_value.f{f}",
             .ConvertFloat(t) => match t {

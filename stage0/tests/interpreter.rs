@@ -100,12 +100,14 @@ fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
 
 /// The run fixtures the interpreter starts and cannot finish within
 /// `INTERP_LIMIT`: neither identical nor refused, and listed by name so
-/// that the set cannot grow unnoticed. `std/map_set.and` fills a map with
-/// 100000 entries and removes 50000 of them, each removal rebuilding the
-/// table. Measured on copies of it with fewer entries, the interpreter
-/// agreed with the compiled program and took 0.7, 4.1 and 32 seconds for
-/// 500, 1000 and 2000 entries, where the compiled program took under half
-/// a second for each.
+/// that the set cannot grow unnoticed. `std/map_set.and` removes 50000 of
+/// a map's 100000 entries, and each `Map.remove` rebuilds the table. The
+/// compiled program spends 38 seconds of processor time on the fixture,
+/// all but 0.01 of them in that loop. Without the loop the interpreter
+/// runs the fixture in 3.7 seconds, with the compiled program's output.
+/// On removal alone (half of 1000, 2000 and 4000 entries) it took 2.4,
+/// 9.5 and 37.9 seconds where the compiled program took 0.004, 0.010 and
+/// 0.037, with the same output.
 const TOO_SLOW: [&str; 1] = ["tests/run/std/map_set.and"];
 
 /// The executable core, so far (`docs/design/executable-core.md`, v0.2
@@ -148,6 +150,53 @@ fn interpreter_matches_compiled_run_fixtures() {
 fn contract_levels_match_compiled() {
     let levels: &[&[&str]] = &[&["--release"], &["--contracts=safety"], &["--contracts=none"]];
     assert_eq!(builds_match("contract", levels), 24, "contract fixture runs compared");
+}
+
+/// A loop over a sequence costs the interpreter its length, not its
+/// length squared. `for x in xs`, `xs.iter()` and a slice indexed in a
+/// `while` once copied the whole sequence for every element; the fixtures
+/// are too short to show that, so this program has 50000 elements.
+/// Measured when the copies were removed: 8000 elements took 4.73 seconds
+/// of processor time before and 0.06 after, and 80000 took 0.32 after.
+#[test]
+fn loops_over_a_sequence_cost_its_length() {
+    const PROGRAM: &str = "fn total(xs: [u64]) -> u64 {
+    var t: u64 = 0
+    var i: usize = 0
+    while i < xs.len() {
+        t += xs[i]
+        i += 1
+    }
+    t
+}
+
+fn main() {
+    var xs: List[u64] = List.new()
+    for i in 0..50000u64 {
+        xs.push(i)
+    }
+    var t: u64 = 0
+    for x in xs {
+        t += x
+    }
+    for y in xs.iter() {
+        t += y
+    }
+    println(\"{t} {total(xs[..])}\")
+}
+";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-cost");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("loops.and");
+    std::fs::write(&program, PROGRAM).unwrap();
+    let mut command = Command::new(compiler());
+    command.current_dir(fixtures::root()).env("ANDLANG_CACHE_DIR", dir.join("cache"));
+    let headers = fixtures::Headers::default();
+    let out = fixtures::observe_within(command, "interp", &program, &headers, INTERP_LIMIT)
+        .unwrap()
+        .unwrap_or_else(|| panic!("the interpreter was still running after {INTERP_LIMIT:?}"));
+    assert!(out.status.success(), "{}", fixtures::show(&out.stderr));
+    assert_eq!(fixtures::show(&out.stdout), fixtures::show(b"2499950000 1249975000\n"));
 }
 
 /// Only a debug build reports the heap allocations still live at exit:

@@ -7,7 +7,7 @@ import self.types.{Ty, IntTy}
 import self.ir.{Block, Expr, IterSrc}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input}
+import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, LoopTarget, Unsupported, kind_name}
 import self.value.{wide}
 import self.core_mem.{place_type}
@@ -341,9 +341,11 @@ impl Lower {
 
     /// Element `k` of the sequence in slot `items`.
     fn element_of(mut self, items: u32, k: u32, span: Span) -> u32 {
-        const all = self.fb.value()
-        self.emit(CoreOp.Load(all, items), span, Rule.ForEach)
-        self.compute(Prim.Element, [all, k][..], span, Rule.ForEach)
+        const v = self.fb.value()
+        var path = List[Step].new()
+        path.push(Step.Index(k))
+        self.emit(CoreOp.Get(v, items, take path), span, Rule.ForEach)
+        v
     }
 
     /// The elements a `for` visits, and for `char_indices` their byte

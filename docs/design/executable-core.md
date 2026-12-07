@@ -103,7 +103,7 @@ interpreter leaves `()` in the slot or part, which a destruction skips
 counted as an allocation, so forgetting a value that owns text is
 refused rather than reported differently.
 
-Mutants of each slice's rules (211 so far; one more, the value standing
+Mutants of each slice's rules (215 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
 it stopped at: of the 23 refused, the largest groups are `as_ptr` of an
@@ -118,19 +118,24 @@ or an assurance profile. “Core” below means the **executable** core of
 `[core]` feature tier. No new surface syntax.
 
 Two things are neither a match nor a refusal.
-`tests/run/std/map_set.and` is started and not finished: it puts 100000
-entries in a map and removes 50000, and the test stops the interpreter
-after 30 seconds and lists the fixture by name. On copies with 500, 1000
-and 2000 entries the interpreter agreed with the compiled program and
-took 0.7, 4.1 and 32 seconds, where the compiled program took under half
-a second each, so its cost grows faster than the program's; the cause is
-not yet found. And `powf` of an `f32` is refused because the compiled
-program has no single answer: with constant arguments the C compiler
-computes `pow` rounded to `f32`, and at run time the C library's `powf`
-can give the neighbouring value (0.730121374 to the power 1.50217581,
-read as an `f64`, printed 0.6234410405158997 from the first and
-0.6234409809112549 from the second, from both compilers, in debug and
-release builds).
+`tests/run/std/map_set.and` is started and not finished: the test stops
+the interpreter after 30 seconds and lists the fixture by name. It
+removes 50000 of a map's 100000 entries, and each `Map.remove` rebuilds
+the table. The compiled program spends 38 seconds of processor time on
+the fixture, all but 0.01 of them in that loop. Without the loop the
+interpreter runs the fixture in 3.7 seconds with the compiled program's
+output. On removal alone (half of 1000, 2000 and 4000 entries) it took
+2.4, 9.5 and 37.9 seconds where the compiled program took 0.004, 0.010
+and 0.037, so the fixture as written is out of its reach. (A loop over a
+sequence did cost its length squared, from a copy of the sequence per
+element; with that removed, a `for`, an `iter()` and an indexed `while`
+over 8000 elements went from 4.73 seconds to 0.06, and a test runs
+50000.) And `powf` of an `f32` is refused because the compiled program
+has no single answer: with constant arguments the C compiler computes
+`pow` rounded to `f32`, and at run time the C library's `powf` can give
+the neighbouring value (0.730121374 to the power 1.50217581, read as an
+`f64`, printed 0.6234410405158997 from the first and 0.6234409809112549
+from the second, from both compilers, in debug and release builds).
 
 ## 1. Boundary and decision
 

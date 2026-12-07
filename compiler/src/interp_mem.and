@@ -177,6 +177,21 @@ pub fn store(mut heap: Heap, at: Value, take x: Value) {
     put(mut heap.allocs[a][k], path_of(at), take x)
 }
 
+/// The number of elements of the array or slice at address `at`.
+pub fn count_at(heap: Heap, at: Value) -> usize {
+    const (a, k) = target(heap, at)
+    parts_at(heap.allocs[a][k], path_of(at))
+}
+
+/// The number of parts of the part of `v` at `path`.
+fn parts_at(v: Value, path: [Part]) -> usize {
+    const items = members(v)
+    if path.is_empty() {
+        return items.len()
+    }
+    parts_at(items[position(path[0], items.len())], path[1..])
+}
+
 /// Where a step of a pointer's path goes among `n` parts.
 fn position(part: Part, n: usize) -> usize {
     match part {

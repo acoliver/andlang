@@ -17,7 +17,7 @@ import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
 import self.value.{wide, Value}
-import self.core_mem.{is_list}
+import self.core_mem.{is_list, place_type}
 
 /// A type whose values the core holds so far: integers, booleans, text,
 /// tuples, arrays and views of them, structs whose destruction and
@@ -268,14 +268,10 @@ impl Lower {
             const n = g.tables.arrays[a as usize].1
             return self.lit(Lit.Int(wide(false, n), IntTy.Usize), span)
         }
-        const seq = self.fb.value()
-        if steps.is_empty() {
-            self.emit(CoreOp.Load(seq, id), span, Rule.Place)
-        } else {
-            const path = self.steps_here(steps, span)
-            self.emit(CoreOp.Get(seq, id, take path), span, Rule.Place)
-        }
-        self.count(seq, span)
+        // Counted where it is: a copy of the sequence for every index
+        // would cost its length each time.
+        const at = self.addr_at(id, steps, span)
+        self.compute(Prim.CountAt, [at][..], span, Rule.Place)
     }
 
     /// The number of elements of the sequence value `seq`.
@@ -460,17 +456,34 @@ impl Lower {
         Ok(Out.Value(self.compute(prim, vs[..], span, Rule.Slice)))
     }
 
+    /// The length of the sequence `r`: of a place, counted where it is;
+    /// of any other expression, of its value. None if it never completes.
+    fn place_length(mut self, g: Globals, src: Sources, b: Body, r: Id[Expr], span: Span) -> Result[u32?, Unsupported] {
+        if place_in(b, r) is Some(p) {
+            const t = place_type(g, b, p)
+            if t is .Slice(_) || t is .Array(_) {
+                return Ok(match self.locate(g, src, b, p, span)? {
+                    Some(at) => Some(self.length_at(g, at.slot, at.steps[..], at.ty, span)),
+                    None => None,
+                })
+            }
+        }
+        Ok(match self.operand(g, src, b, r)? {
+            Some(v) => Some(self.count(v, span)),
+            None => None,
+        })
+    }
+
     /// `len()` of a sequence, or (`empty`) `is_empty()`.
     pub fn seq_length(mut self, g: Globals, src: Sources, b: Body, span: Span, empty: bool, recv: CallArg) -> Result[Out, Unsupported] {
         const r = match recv {
             .Borrow(r) => r,
             _ => return Err(self.refuse(span, "a sequence query of this argument")),
         }
-        const seq = match self.operand(g, src, b, r)? {
-            Some(v) => v,
+        const len = match self.place_length(g, src, b, r, span)? {
+            Some(n) => n,
             None => return Ok(Out.Never),
         }
-        const len = self.count(seq, span)
         if !empty {
             return Ok(Out.Value(len))
         }
