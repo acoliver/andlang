@@ -1,0 +1,33 @@
+// spec: std.modules, err.result
+// since: v0.09
+// stdout: 4 names: Gamma alpha beta sub\nmissing directory: error 2\n
+// `std.fs.read_dir` lists a directory's entries, files and directories
+// alike, without `.` and `..`, sorted by bytes (upper case before lower
+// case). A missing directory is the OS error code.
+import std.fs
+import std.process
+
+fn main() {
+    const dir = "/tmp/andlang-fixture-read-dir-{process.id()}"
+    fs.create_dir_all("{dir}/sub").unwrap()
+    for name in ["beta", "alpha", "Gamma"] {
+        fs.write_file("{dir}/{name}", "x").unwrap()
+    }
+    const names = fs.read_dir(dir.as_str()).unwrap()
+    var line = "{names.len()} names:"
+    for name in names {
+        line.push_str(" {name}")
+    }
+    println(line)
+
+    for name in ["beta", "alpha", "Gamma"] {
+        fs.remove_file("{dir}/{name}").unwrap()
+    }
+    fs.remove_dir("{dir}/sub").unwrap()
+    fs.remove_dir(dir.as_str()).unwrap()
+
+    match fs.read_dir(dir.as_str()) {
+        Ok(_) => println("missing directory: unexpected success"),
+        Err(e) => println("missing directory: error {e.code()}"),
+    }
+}

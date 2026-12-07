@@ -213,7 +213,7 @@ fn fs.write(path: str, data: [u8]) -> Result[(), io.Error]
 fn fs.write_string(path: str, s: str) -> Result[(), io.Error]
 fn fs.exists(path: str) -> bool
 fn fs.create_dir_all(path: str) -> Result[(), io.Error]
-fn fs.read_dir(path: str) -> Result[List[String], io.Error]   // sorted names
+fn fs.read_dir(path: str) -> Result[List[String], io.Error]   // sorted names; EILSEQ on invalid UTF-8
 fn fs.remove_file(path: str) -> Result[(), io.Error]
 fn path.join(a: str, b: str) -> String
 fn path.extension(p: str) -> str?

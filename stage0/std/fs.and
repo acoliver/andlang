@@ -6,6 +6,8 @@ import std.io.{Error}
 
 extern "C" {
     fn and_rt_fs_read_utf8(path: *u8, length: usize, out: *mut String) -> i32
+    fn and_rt_fs_read_bytes(path: *u8, length: usize, out: *mut *mut u8, out_length: *mut usize) -> i32
+    fn and_rt_fs_read_dir(path: *u8, length: usize, out: *mut String) -> i32
     fn and_rt_fs_write(path: *u8, length: usize, data: *u8, data_length: usize) -> i32
     fn and_rt_fs_copy(from: *u8, from_length: usize, to: *u8, to_length: usize) -> i32
     fn and_rt_fs_op(op: i32, path: *u8, length: usize, to: *u8, to_length: usize) -> i32
@@ -68,4 +70,43 @@ pub fn exists(path: str) -> Result[bool, Error] {
     var found = false
     result(unsafe { and_rt_fs_exists(path.as_ptr(), path.len(), std.ptr.addr_of_mut(mut found)) })?
     Ok(found)
+}
+
+/// Reads the whole file at `path` as bytes. Any bytes, including NUL and
+/// invalid UTF-8, are returned. An empty file gives an empty list.
+pub fn read(path: str) -> Result[List[u8], Error] {
+    var data = std.ptr.null[u8]()
+    var n: usize = 0
+    const code = unsafe { and_rt_fs_read_bytes(path.as_ptr(), path.len(), std.ptr.addr_of_mut(mut data), std.ptr.addr_of_mut(mut n)) }
+    if code != 0 {
+        return Err(Error.from_code(code))
+    }
+    var bytes: List[u8] = List.with_capacity(n)
+    var i: usize = 0
+    while i < n {
+        bytes.push(unsafe { *data.add(i) })
+        i += 1
+    }
+    unsafe { std.mem.free(data) }
+    Ok(bytes)
+}
+
+/// The entry names of the directory at `path`, excluding `.` and `..`,
+/// sorted by byte order. A name that is not valid UTF-8 returns `EILSEQ`.
+pub fn read_dir(path: str) -> Result[List[String], Error] {
+    var buf = String.new()
+    const code = unsafe { and_rt_fs_read_dir(path.as_ptr(), path.len(), std.ptr.addr_of_mut(mut buf)) }
+    if code != 0 {
+        return Err(Error.from_code(code))
+    }
+    var names: List[String] = List.new()
+    var start: usize = 0
+    for (i, b) in buf.bytes().enumerate() {
+        if b == 0 {
+            names.push(String.from(buf.as_str()[start..i]))
+            start = i + 1
+        }
+    }
+    names.sort()
+    Ok(names)
 }

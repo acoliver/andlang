@@ -138,7 +138,7 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 542, "applicable run fixtures");
+    assert_eq!(same + pending + slow.len(), 544, "applicable run fixtures");
     assert_eq!(same, 521, "run fixtures identical when interpreted");
 }
 
