@@ -15,8 +15,13 @@ import self.ast.{Span, BinOp, UnOp}
 import self.types.{IntTy}
 import self.value.{Wide, Value, show_value}
 import self.token.{quoted}
+import self.ir.{FmtSpec}
 
 /// A primitive with a fixed meaning (a closed set, not a user symbol).
+/// What a formatted value's type is, as formatting distinguishes it: an
+/// integer (signed, and its bits), a float, text, `bool` or `char`.
+pub copy enum FmtClass { Int(bool, u32), F64, F32, Text, Bool, Char }
+
 pub copy enum Prim {
     /// Write the inputs' text to standard output or standard error
     /// (after flushing standard output), `ln` with a line end.
@@ -74,6 +79,11 @@ pub copy enum Prim {
     FloatArith(BinOp, bool),
     /// The negation of a float.
     FloatNeg,
+    /// The text of a value with a format specification
+    /// (`interp_fmt.spec_text`).
+    Spec(FmtSpec, FmtClass),
+    /// The `Debug` text of a primitive value.
+    Debug(FmtClass),
     /// The `char`s of a `str`.
     Chars,
     /// The byte offset of each `char` of a `str`.
@@ -112,6 +122,8 @@ impl Prim {
             .Bytes => "bytes".to_string(),
             .FloatArith(op, f32_) => "float_{op_name(op)}.f{if f32_ { 32 } else { 64 }}",
             .FloatNeg => "float_neg".to_string(),
+            .Spec(s, _) => "spec.{s.kind}.{s.width.unwrap_or(0)}.{s.precision.unwrap_or(0)}",
+            .Debug(_) => "debug".to_string(),
             .Chars => "chars".to_string(),
             .CharStarts => "char_starts".to_string(),
             .Lines => "lines".to_string(),

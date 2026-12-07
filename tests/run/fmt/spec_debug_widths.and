@@ -1,0 +1,16 @@
+// spec: std.fmt.spec, lex.literal.interp
+// since: v0.09
+// stdout: [   2.0] [-3.0  ] [2.5] [     0.1] [  "a\\tb"] ['\\n'  ] [0x00ff]\n
+// `Debug` with a width: a whole float gains `.0`, an `f32` keeps its
+// own shortest digits, and text and characters are escaped before the
+// padding is counted.
+fn main() {
+    const two = 2.0
+    const neg = -3.0
+    const half = 2.5
+    const tenth: f32 = 0.1
+    const tab = "a\tb"
+    const nl = '\n'
+    const n: i16 = 255
+    println("[{two:6?}] [{neg:<6?}] [{half:?}] [{tenth:8}] [{tab:>8?}] [{nl:<6?}] [{n:#06x}]")
+}

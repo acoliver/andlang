@@ -16,10 +16,10 @@ import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
-import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input}
+import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass}
 import self.core_build.{FnBuilder, new_builder}
 import self.core_place.{held, WriteBack}
-import self.value.{wide}
+import self.value.{wide, signed, bits}
 
 /// A form the lowering does not handle yet, where it is.
 pub struct Unsupported {
@@ -608,11 +608,41 @@ impl Lower {
     /// evaluated, left to right, before anything is written, so a value
     /// that panics leaves no partial output. False if one never
     /// completes.
+    /// The text of a `Debug` or specified part of a primitive value, or
+    /// None if it never completes. A float with a precision or the
+    /// exponent form is written from its exact value.
+    fn formatted(mut self, g: Globals, src: Sources, b: Body, span: Span, p: FmtPart) -> Result[u32?, Unsupported] {
+        const (e, prim) = match p {
+            .Debug(e) => (e, None),
+            .Spec(e, s) => (e, Some(s)),
+            _ => return Err(self.refuse(span, "this kind of formatting")),
+        }
+        const class = match b.exprs.get(e).ty {
+            .Int(t) => FmtClass.Int(signed(t), bits(t) as! u32),
+            .Float(.F64) => FmtClass.F64,
+            .Float(.F32) => FmtClass.F32,
+            .Str | .String => FmtClass.Text,
+            .Bool => FmtClass.Bool,
+            .Char => FmtClass.Char,
+            _ => return Err(self.refuse(span, "formatting a value of this type")),
+        }
+        const v = match self.operand(g, src, b, e)? {
+            Some(v) => self.fb.here(v, span),
+            None => return Ok(None),
+        }
+        const op = if prim is Some(s) { Prim.Spec(s, class) } else { Prim.Debug(class) }
+        Ok(Some(self.compute(op, [v][..], span, Rule.Format)))
+    }
+
     pub fn parts(mut self, g: Globals, src: Sources, b: Body, span: Span, parts: [FmtPart], mut inputs: List[Input]) -> Result[bool, Unsupported] {
         var vals = List[u32].new()
         for p in parts {
             match p {
                 .Text(_) => {},
+                .Debug(e) | .Spec(e, _) => match self.formatted(g, src, b, span, p)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(false),
+                },
                 .Value(e) => {
                     if !scalar(b.exprs.get(e).ty) {
                         return Err(self.refuse(span, "formatting a value of this type"))

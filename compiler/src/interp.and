@@ -12,6 +12,7 @@ import self.value.{Value, Wide, wide, wrap}
 import self.const_ops.{int_op, int_unary, float_op, compare_values, Stop}
 import self.diag.{line_col}
 import self.ir_types.{decode_variant_field}
+import self.interp_fmt.{spec_text, debug_text}
 import std.process
 
 /// The exit status of a panic ([err.panic]).
@@ -255,6 +256,8 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
             return checked(p, site, float_op(op, a, b, f32_, site.span))
         },
         .FloatNeg => return Value.Float(-float(get(inputs[0], vals))),
+        .Spec(s, class) => return Value.Str(spec_text(get(inputs[0], vals), class, s)),
+        .Debug(class) => return Value.Str(debug_text(get(inputs[0], vals), class)),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
         .Format => return Value.Str(text(inputs, vals)),
         .Build | .Variant(_) | .IsVariant(_) | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .Range(..) | .TextRange(..) | .Split => {

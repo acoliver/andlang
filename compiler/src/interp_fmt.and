@@ -1,0 +1,459 @@
+// Formatting with a specification ([std.fmt.spec]) and `Debug` of the
+// primitive types, for the reference interpreter: the text the C
+// runtime's `and_fmt_*` functions write (andlang_rt.h), so interpreted
+// and compiled output agree byte for byte ([sem.diff]). Two parts are
+// the host's, since the interpreter is itself compiled with that
+// runtime: the shortest round-trip digits of a float (`"{a}"`), and the
+// escapes of `Debug` text and characters (`"{t:?}"`).
+
+import self.ir.{FmtSpec}
+import self.core.{FmtClass}
+import self.value.{Value, Wide}
+
+/// `v`, of the type `class` describes, written with spec `s`.
+pub fn spec_text(v: Value, class: FmtClass, s: FmtSpec) -> String {
+    match class {
+        .Int(sg, bits) => spec_int(s, wide_of(v), sg, bits),
+        .F64 => spec_float(s, float_of(v), false),
+        .F32 => spec_float(s, float_of(v), true),
+        .Text => spec_str(s, text_of(v)),
+        .Bool => {
+            // `and_fmt_bool`: the word, as text without `?`.
+            var t = s
+            t.kind = ' '
+            spec_str(t, if v is .Bool(true) { "true" } else { "false" })
+        },
+        .Char => {
+            const c = char_of(v)
+            const body = if s.kind == '?' { "{c:?}" } else { "{c}" }
+            pad(s, body.as_str(), 0, false)
+        },
+    }
+}
+
+/// `v` written as `Debug` writes a primitive value.
+pub fn debug_text(v: Value, class: FmtClass) -> String {
+    match class {
+        .Int(_, _) => wide_of(v).to_string(),
+        .F64 => {
+            const f = float_of(v)
+            "{f:?}"
+        },
+        .F32 => {
+            const f = float_of(v) as! f32
+            "{f:?}"
+        },
+        .Text => {
+            const t = text_of(v)
+            "{t:?}"
+        },
+        .Bool => if v is .Bool(true) { "true".to_string() } else { "false".to_string() },
+        .Char => {
+            const c = char_of(v)
+            "{c:?}"
+        },
+    }
+}
+
+fn wide_of(v: Value) -> Wide {
+    match v {
+        .Int(w) => w,
+        _ => panic("the interpreter formatted a value that is not an integer"),
+    }
+}
+
+fn float_of(v: Value) -> f64 {
+    match v {
+        .Float(f) => f,
+        _ => panic("the interpreter formatted a value that is not a float"),
+    }
+}
+
+fn text_of(v: Value) -> str {
+    match v {
+        .Str(t) => t.as_str(),
+        _ => panic("the interpreter formatted a value that is not text"),
+    }
+}
+
+fn char_of(v: Value) -> char { char.from_u32(wide_of(v).mag as! u32).unwrap() }
+
+/// The precision, or -1 for none (`and_fmt.prec`).
+fn prec_of(s: FmtSpec) -> i64 { if s.precision is Some(p) { p as i64 } else { -1 } }
+
+/// `and_fmt_emit`: `body` padded to the spec's width. A numeric body
+/// starts with `prefix` bytes of sign and base prefix, after which `0`
+/// padding goes.
+fn pad(s: FmtSpec, body: str, prefix: usize, numeric: bool) -> String {
+    var chars: usize = 0
+    for _ in body.chars() {
+        chars += 1
+    }
+    const w = match s.width {
+        Some(w) => w as usize,
+        None => return body.to_string(),
+    }
+    if w <= chars {
+        return body.to_string()
+    }
+    const n = w - chars
+    var out = String.new()
+    if numeric && s.zero {
+        out.push_str(body[0..prefix])
+        fill(mut out, '0', n)
+        out.push_str(body[prefix..body.len()])
+        return out
+    }
+    const align = if s.align is Some(c) { c } else if numeric { '>' } else { '<' }
+    const left = if align == '<' { 0 } else if align == '>' { n } else { n / 2 }
+    fill(mut out, s.fill, left)
+    out.push_str(body)
+    fill(mut out, s.fill, n - left)
+    out
+}
+
+fn fill(mut out: String, c: char, n: usize) {
+    for _ in 0..n {
+        out.push(c)
+    }
+}
+
+/// `and_fmt_str`: Debug text, or the text cut to `precision` characters.
+fn spec_str(s: FmtSpec, t: str) -> String {
+    if s.kind == '?' {
+        const d = "{t:?}"
+        return pad(s, d.as_str(), 0, false)
+    }
+    var end = t.len()
+    if s.precision is Some(p) {
+        var chars: usize = 0
+        for (i, _) in t.char_indices() {
+            if chars == p as usize {
+                end = i
+                break
+            }
+            chars += 1
+        }
+    }
+    pad(s, t[0..end], 0, false)
+}
+
+/// `and_fmt_int`: the sign (none for `x`, `X`, `o` and `b`, which write
+/// the two's complement bits of the type), the base prefix with `#`,
+/// then the digits, or the exponent form for `e`.
+fn spec_int(s: FmtSpec, w: Wide, sg: bool, bits: u32) -> String {
+    const kind = if s.kind == 'E' { 'e' } else { s.kind }
+    const radix = kind == 'x' || kind == 'X' || kind == 'o' || kind == 'b'
+    var mag = w.mag
+    var body = String.new()
+    if radix {
+        mag = w.to_bits()
+        if bits < 64 {
+            mag = mag & ((1 << bits as u64) - 1)
+        }
+    }
+    if w.neg && sg && !radix {
+        body.push_str("-")
+    } else if s.plus {
+        body.push_str("+")
+    }
+    if !radix {
+        const prefix = body.len()
+        const dec = "{mag}"
+        if kind == 'e' {
+            exp_digits(mut body, dec.as_str(), dec.len() as! i64 - 1, prec_of(s))
+        } else {
+            body.push_str(dec.as_str())
+        }
+        return pad(s, body.as_str(), prefix, true)
+    }
+    const (shift, base): (u64, str) = match kind {
+        'x' | 'X' => (4, "0x"),
+        'o' => (3, "0o"),
+        _ => (1, "0b"),
+    }
+    if s.alt {
+        body.push_str(base)
+    }
+    const prefix = body.len()
+    const digits = if kind == 'X' { "0123456789ABCDEF" } else { "0123456789abcdef" }
+    var rev = List[u8].new()
+    loop {
+        rev.push(digits.byte_at((mag & ((1 << shift) - 1)) as! usize))
+        mag = mag >> shift
+        if mag == 0 {
+            break
+        }
+    }
+    for i in 0..rev.len() {
+        push_byte(mut body, rev[rev.len() - 1 - i])
+    }
+    pad(s, body.as_str(), prefix, true)
+}
+
+fn push_byte(mut out: String, b: u8) { out.push(char.from_u32(b as u32).unwrap()) }
+
+/// `and_write_exp_digits`: the digits `digits` whose first has decimal
+/// exponent `exp`, as `d.ddde<exp>`: with `prec` < 0 all significant
+/// digits, else rounded half to even to `prec` fractional digits.
+fn exp_digits(mut out: String, digits: str, exp0: i64, prec: i64) {
+    var d = List[u8].new()
+    for b in digits.bytes() {
+        d.push(b)
+    }
+    var n = d.len()
+    var exp = exp0
+    if prec >= 0 && prec as! usize + 1 < n {
+        const keep = prec as! usize + 1
+        var up = d[keep] > 53
+        if d[keep] == 53 {
+            var rest = false
+            for i in keep + 1..n {
+                rest = rest || d[i] != 48
+            }
+            up = rest || (d[keep - 1] - 48) % 2 == 1
+        }
+        n = keep
+        if up {
+            var i = n
+            while i > 0 && d[i - 1] == 57 {
+                i -= 1
+                d[i] = 48
+            }
+            if i == 0 {
+                d[0] = 49
+                exp += 1
+            } else {
+                d[i - 1] += 1
+            }
+        }
+    }
+    if prec < 0 {
+        while n > 1 && d[n - 1] == 48 {
+            n -= 1
+        }
+    }
+    push_byte(mut out, d[0])
+    var frac = n - 1
+    if prec >= 0 && prec as! usize > frac {
+        frac = prec as! usize
+    }
+    if frac > 0 {
+        out.push_str(".")
+        for i in 1..n {
+            push_byte(mut out, d[i])
+        }
+        fill(mut out, '0', frac - (n - 1))
+    }
+    out.push_str("e{exp}")
+}
+
+/// `and_fmt_float`: the sign, then `NaN`, `inf`, the exponent form for
+/// `e`, the correctly rounded fixed form with a precision, or else the
+/// shortest round-trip digits (with `.0` for a whole number in `Debug`).
+fn spec_float(s: FmtSpec, v: f64, is_f32: bool) -> String {
+    const kind = if s.kind == 'E' { 'e' } else { s.kind }
+    const prec = prec_of(s)
+    var body = String.new()
+    var prefix: usize = 0
+    if v != v {
+        body.push_str("NaN")
+        return pad(s, body.as_str(), prefix, true)
+    }
+    const neg = v < 0.0 || (v == 0.0 && 1.0 / v < 0.0)
+    if neg {
+        body.push_str("-")
+    } else if s.plus {
+        body.push_str("+")
+    }
+    prefix = body.len()
+    const a = if neg { -v } else { v }
+    if a == 1.0 / 0.0 {
+        body.push_str("inf")
+    } else if kind == 'e' && prec >= 0 && prec <= 30 {
+        const (d, e) = exact_sig(a)
+        exp_digits(mut body, d.as_str(), e, prec)
+    } else if kind == 'e' {
+        const (d, e) = shortest_sig(shortest(a, is_f32).as_str())
+        exp_digits(mut body, d.as_str(), e, -1)
+    } else if prec >= 0 {
+        body.push_str(fixed(a, prec as! usize).as_str())
+    } else {
+        const t = shortest(a, is_f32)
+        body.push_str(t.as_str())
+        // Positional digits have no point exactly when `a` is whole.
+        if kind == '?' && t.as_str().find(".") is None {
+            body.push_str(".0")
+        }
+    }
+    pad(s, body.as_str(), prefix, true)
+}
+
+/// The shortest digits that read back as `a`, positionally
+/// (`and_write_float_digits`).
+fn shortest(a: f64, is_f32: bool) -> String {
+    if is_f32 {
+        const x = a as! f32
+        return "{x}"
+    }
+    "{a}"
+}
+
+/// The significant digits of positional digits `t` and the decimal
+/// exponent of the first.
+fn shortest_sig(t: str) -> (String, i64) {
+    const dot = if t.find(".") is Some(k) { k } else { t.len() }
+    const int = t[0..dot]
+    const frac = if dot < t.len() { t[dot + 1..t.len()] } else { "" }
+    if int != "0" {
+        return ("{int}{frac}", int.len() as! i64 - 1)
+    }
+    var z: usize = 0
+    while z < frac.len() && frac.byte_at(z) == 48 {
+        z += 1
+    }
+    if z == frac.len() {
+        return ("0".to_string(), 0)
+    }
+    (frac[z..frac.len()].to_string(), -(z as! i64) - 1)
+}
+
+/// The exact value of finite `a` >= 0 as an integer and a power of ten
+/// to divide it by: the decimal digits of the integer, least significant
+/// first, and the power. Doubling and halving a float are exact here.
+fn exact(a: f64) -> (List[u8], usize) {
+    var x = a
+    var k: usize = 0
+    while x != x.floor() {
+        x = x * 2.0
+        k += 1
+    }
+    var j: usize = 0
+    while x >= 9007199254740992.0 {
+        x = x / 2.0
+        j += 1
+    }
+    var d = List[u8].new()
+    var m = x as! u64
+    loop {
+        d.push((m % 10) as! u8)
+        m = m / 10
+        if m == 0 {
+            break
+        }
+    }
+    // a = x * 2^j / 2^k = (x * 2^j * 5^k) / 10^k
+    for _ in 0..j {
+        times(mut d, 2)
+    }
+    for _ in 0..k {
+        times(mut d, 5)
+    }
+    (d, k)
+}
+
+fn times(mut d: List[u8], f: u8) {
+    var carry: u8 = 0
+    for i in 0..d.len() {
+        const v = d[i] * f + carry
+        d[i] = v % 10
+        carry = v / 10
+    }
+    if carry > 0 {
+        d.push(carry)
+    }
+}
+
+/// All the significant digits of finite `a` >= 0 and the decimal
+/// exponent of the first, as `%.*e` rounds from.
+fn exact_sig(a: f64) -> (String, i64) {
+    const (d, k) = exact(a)
+    var n = d.len()
+    while n > 1 && d[n - 1] == 0 {
+        n -= 1
+    }
+    var out = String.new()
+    var started = false
+    for i in 0..n {
+        const b = d[n - 1 - i]
+        started = started || b != 0
+        if started || i + 1 == n {
+            push_byte(mut out, b + 48)
+        }
+    }
+    const lead = if out.as_str() == "0" { 0 } else { out.len() }
+    const e = if lead == 0 { 0 } else { lead as! i64 - 1 - k as! i64 }
+    (out, e)
+}
+
+/// Finite `a` >= 0 with `p` fractional digits, rounded half to even from
+/// its exact value, as `%.*f` writes it.
+fn fixed(a: f64, p: usize) -> String {
+    var (d, k) = exact(a)
+    var digits = d
+    if p >= k {
+        var shifted = List[u8].new()
+        fill_bytes(mut shifted, 0, p - k)
+        for x in digits {
+            shifted.push(x)
+        }
+        digits = shifted
+    } else {
+        digits = round_off(digits, k - p)
+    }
+    // The kept integer has `p` fractional digits.
+    while digits.len() < p + 1 {
+        digits.push(0)
+    }
+    var out = String.new()
+    const n = digits.len()
+    for i in 0..n {
+        if i == n - p {
+            out.push_str(".")
+        }
+        push_byte(mut out, digits[n - 1 - i] + 48)
+    }
+    out
+}
+
+fn fill_bytes(mut d: List[u8], b: u8, n: usize) {
+    for _ in 0..n {
+        d.push(b)
+    }
+}
+
+/// The integer of little-endian digits `d` without its `r` lowest
+/// digits, rounded half to even.
+fn round_off(d: List[u8], r: usize) -> List[u8] {
+    const first = if r <= d.len() { d[r - 1] } else { 0 }
+    var rest = false
+    for i in 0..r - 1 {
+        if i < d.len() {
+            rest = rest || d[i] != 0
+        }
+    }
+    var kept = List[u8].new()
+    for i in r..d.len() {
+        kept.push(d[i])
+    }
+    if kept.is_empty() {
+        kept.push(0)
+    }
+    if first > 5 || (first == 5 && (rest || kept[0] % 2 == 1)) {
+        var i: usize = 0
+        loop {
+            if i == kept.len() {
+                kept.push(1)
+                break
+            }
+            if kept[i] == 9 {
+                kept[i] = 0
+                i += 1
+            } else {
+                kept[i] += 1
+                break
+            }
+        }
+    }
+    kept
+}
