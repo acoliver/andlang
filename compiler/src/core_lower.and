@@ -174,9 +174,6 @@ impl Lower {
         if kind != "normal" && kind != "instance" {
             return Err(self.refuse(none, "a foreign or generic function"))
         }
-        if g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:") {
-            return Err(self.refuse(none, "a call of `{g.fn_ir_name(src, i)}` in the standard library".as_str()))
-        }
         if g.has_preconditions(src, i) {
             return Err(self.refuse(none, "a function with preconditions"))
         }
@@ -215,7 +212,8 @@ impl Lower {
             }
         }
         const blocks = self.fb.take_blocks()
-        Ok(CoreFn { source: i as! u32, name: g.fn_ir_name(src, i), params: g.sigs[i].params.len() as! u32, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0 })
+        const library = g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:")
+        Ok(CoreFn { source: i as! u32, name: g.fn_ir_name(src, i), params: g.sigs[i].params.len() as! u32, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library })
     }
 
     /// A block: its statements, then its value (`sem.desugar.block`).
@@ -427,7 +425,8 @@ impl Lower {
             },
             .Field(..) | .Index(..) | .Deref(_) | .Static(_) => self.projection(g, src, b, e),
             .AddrOf(p, false) => self.read_place(g, src, b, p, span),
-            .Struct(_, fields) => self.build_struct(g, src, b, span, fields[..]),
+            .Struct(_, fields) => self.build_struct(g, src, b, span, Prim.Build, fields[..]),
+            .Variant(_, v, fields) => self.build_struct(g, src, b, span, Prim.Variant(v), fields[..]),
             .Match(scrut, arms, moves) => self.match_expr(g, src, b, ty, span, scrut, arms[..], moves),
             .Is(scrut, p, moves) => self.is_expr(g, src, b, span, scrut, p, moves),
             .Tuple(xs) | .Array(xs) => self.build(g, src, b, span, xs[..]),

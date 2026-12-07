@@ -16,6 +16,7 @@ import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input}
 import self.core_lower.{Lower, Out, Unsupported}
 import self.core_place.{place_in}
 import self.value.{Wide}
+import self.ir_types.{variant_field}
 
 impl Lower {
     /// `match scrut { arms }`: an arm whose pattern or guard fails goes on
@@ -158,9 +159,25 @@ impl Lower {
                 }
                 Ok(())
             },
+            .Variant(_, vi, fs) => self.variant_pat(g, src, b, v, t, vi, fs[..], fail, span),
             .Deref(q) if t is .Ref(r) && !g.tables.refs[r as usize].1 => self.pat(g, src, b, v, g.tables.refs[r as usize].0, b.pats.get(q), fail, span),
-            _ => Err(self.refuse(span, "a pattern of a variant or this reference")),
+            _ => Err(self.refuse(span, "a pattern of this reference")),
         }
+    }
+
+    /// Tests that `v` is of variant `vi`, then its fields against their
+    /// patterns.
+    fn variant_pat(mut self, g: Globals, src: Sources, b: Body, v: u32, t: Ty, vi: u32, fs: [(u32, Pat)], fail: u32, span: Span) -> Result[(), Unsupported] {
+        const c = self.compute(Prim.IsVariant(vi), [self.fb.here(v, span)][..], span, Rule.Pattern)
+        const ok = self.fb.new_block()
+        self.end(CoreTerm.Branch(c, ok, fail), span, Rule.Pattern)
+        self.fb.start(ok)
+        for f in fs {
+            const k = variant_field(vi, f.0)
+            const x = self.compute(Prim.Field(k), [self.fb.here(v, span)][..], span, Rule.Pattern)
+            self.pat(g, src, b, x, g.ir_field_ty(t, k), f.1, fail, span)?
+        }
+        Ok(())
     }
 
     fn int_lit(mut self, w: Wide, t: Ty, span: Span) -> Result[u32, Unsupported] {

@@ -40,6 +40,11 @@ pub copy enum Prim {
     Format,
     /// A tuple or array of the inputs, in order.
     Build,
+    /// An enum value of variant `.0`, its payload the inputs in field
+    /// order.
+    Variant(u32),
+    /// Whether an enum value is of variant `.0`.
+    IsVariant(u32),
     /// An array of `.0` copies of the input.
     Repeat(u64),
     /// Field `.0` of a tuple value.
@@ -94,6 +99,8 @@ impl Prim {
             .Text(n) => "text.{n}",
             .Format => "format".to_string(),
             .Build => "build".to_string(),
+            .Variant(v) => "variant.{v}",
+            .IsVariant(v) => "is_variant.{v}",
             .Repeat(n) => "repeat.{n}",
             .Field(i) => "field.{i}",
             .Element => "element".to_string(),
@@ -236,7 +243,7 @@ impl Rule {
 /// Where an operation comes from, and the desugaring rule that made it.
 /// `file` indexes the program's `files`; a panic at the operation reports
 /// the line and column of the span's start.
-pub struct Site {
+pub copy struct Site {
     pub file: u32
     pub span: Span
     pub rule: Rule
@@ -267,6 +274,10 @@ pub struct CoreFn {
     pub values: u32
     pub blocks: List[CoreBlock]
     pub entry: u32
+    /// A function of the standard library: a panic in it is reported at
+    /// the call that entered the library, as the compiled program reports
+    /// it (emit_call.and `em_library_call`).
+    pub library: bool
 }
 
 pub struct CoreProgram {

@@ -11,6 +11,7 @@ import self.core.{CoreProgram, CoreOp, CoreTerm, Lit, Prim, Input, Site, Step}
 import self.value.{Value, Wide, wide, wrap}
 import self.const_ops.{int_op, int_unary, float_op, compare_values, Stop}
 import self.diag.{line_col}
+import self.ir_types.{decode_variant_field}
 import std.process
 
 /// The exit status of a panic ([err.panic]).
@@ -18,7 +19,7 @@ const PANIC_STATUS: i32 = 101
 
 /// Runs the program from its entry; returns the exit status.
 pub fn run_core(p: CoreProgram) -> i32 {
-    const _ = call(p, p.entry as usize, List.new())
+    const _ = call(p, p.entry as usize, List.new(), None)
     0
 }
 
@@ -26,8 +27,9 @@ pub fn run_core(p: CoreProgram) -> i32 {
 /// the final values of its parameters. A `mut` argument is passed in and
 /// copied back out: the law of exclusivity ([own.excl]) leaves nothing
 /// else able to reach the place during the call, so that is the same as
-/// changing it in place.
-fn call(p: CoreProgram, i: usize, take args: List[Value]) -> (Value, List[Value]) {
+/// changing it in place. `caller` is the call that entered the standard
+/// library, for a library function.
+fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?) -> (Value, List[Value]) {
     ref f = p.fns[i]
     var slots = args
     while slots.len() < f.slots as usize {
@@ -46,9 +48,9 @@ fn call(p: CoreProgram, i: usize, take args: List[Value]) -> (Value, List[Value]
     loop {
         ref blk = f.blocks[b]
         for (k, op) in blk.ops.enumerate() {
-            step(p, op, blk.sites[k], mut vals, mut slots, mut moved)
+            step(p, op, reported(f.library, blk.sites[k], caller), mut vals, mut slots, mut moved)
         }
-        ref site = blk.sites[blk.ops.len()]
+        const site = reported(f.library, blk.sites[blk.ops.len()], caller)
         match blk.term {
             .Ret(v) => {
                 const r = match v {
@@ -104,7 +106,10 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
             }
         },
         .Call(out, callee, inputs) => {
-            const r = call_with(p, callee as usize, inputs[..], vals[..], mut slots, moved[..])
+            // A call into the library from outside it is where its panics
+            // are reported; within it, `site` is already that call.
+            const caller = if p.fns[callee as usize].library { Some(site) } else { None }
+            const r = call_with(p, callee as usize, inputs[..], vals[..], mut slots, moved[..], caller)
             if out is Some(v) {
                 vals[v as usize] = r
             }
@@ -121,9 +126,18 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
     }
 }
 
+/// Where a panic at `site` is reported: in a library function, at the
+/// call that entered the library.
+fn reported(library: bool, site: Site, caller: Site?) -> Site {
+    match caller {
+        Some(c) if library => c,
+        _ => site,
+    }
+}
+
 /// A call: each argument copied, or (`Loan`) moved out of its slot and
 /// copied back after the call.
-fn call_with(p: CoreProgram, callee: usize, inputs: [Input], vals: [Value], mut slots: List[Value], moved: [bool]) -> Value {
+fn call_with(p: CoreProgram, callee: usize, inputs: [Input], vals: [Value], mut slots: List[Value], moved: [bool], caller: Site?) -> Value {
     var args = List[Value].with_capacity(inputs.len())
     for input in inputs {
         match input {
@@ -134,7 +148,7 @@ fn call_with(p: CoreProgram, callee: usize, inputs: [Input], vals: [Value], mut 
             },
         }
     }
-    var (r, finals) = call(p, callee, take args)
+    var (r, finals) = call(p, callee, take args, caller)
     for (k, input) in inputs.enumerate() {
         if input is .Loan(s) {
             slots[s as usize] = std.mem.replace(mut finals[k], Value.Unit)
@@ -151,6 +165,15 @@ fn position(st: Step, vals: [Value]) -> usize {
     }
 }
 
+/// Where a step into an enum value's payload goes: its field, as
+/// `variant_field` encodes it with the variant.
+fn payload_position(st: Step) -> usize {
+    match st {
+        .Field(i) => decode_variant_field(i).1 as usize,
+        .Index(_) => panic("the interpreter indexed an enum value"),
+    }
+}
+
 /// A copy of the part of `v` at `path`.
 fn part(v: Value, path: [Step], vals: [Value]) -> Value {
     if path.is_empty() {
@@ -158,6 +181,7 @@ fn part(v: Value, path: [Step], vals: [Value]) -> Value {
     }
     match v {
         .Agg(items) => part(items[position(path[0], vals)], path[1..], vals),
+        .Variant(_, items) => part(items[payload_position(path[0])], path[1..], vals),
         _ => panic("the interpreter followed a path into a value that has no parts"),
     }
 }
@@ -175,6 +199,11 @@ fn set_part(mut v: Value, path: [Step], vals: [Value], take x: Value) {
             var parts = items
             set_part(mut parts[k], path[1..], vals, take x)
             v = Value.Agg(take parts)
+        },
+        .Variant(i, items) => {
+            var parts = items
+            set_part(mut parts[payload_position(path[0])], path[1..], vals, take x)
+            v = Value.Variant(i, take parts)
         },
         _ => panic("the interpreter followed a path into a value that has no parts"),
     }
@@ -228,12 +257,10 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
         .FloatNeg => return Value.Float(-float(get(inputs[0], vals))),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
         .Format => return Value.Str(text(inputs, vals)),
-        .Build | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .Range(..) | .TextRange(..) | .Split | .Bytes => {
+        .Build | .Variant(_) | .IsVariant(_) | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .Range(..) | .TextRange(..) | .Split => {
             return aggregate(p, prim, inputs, vals, site)
         },
-        .Chars | .CharStarts | .Lines => {
-            return aggregate(p, prim, inputs, vals, site)
-        },
+        .Bytes | .Chars | .CharStarts | .Lines => return pieces(prim, string(get(inputs[0], vals)).as_str()),
         .Text(name) => return text_op(p, name, inputs, vals, mut slots, site),
         .Convert(wrapping, t) => {
             const w = match get(inputs[0], vals) {
@@ -254,12 +281,16 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
 /// and text.
 fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: Site) -> Value {
     match prim {
-        .Build => {
+        .Build | .Variant(_) => {
             var items = List[Value].with_capacity(inputs.len())
             for input in inputs {
                 items.push(get(input, vals))
             }
-            Value.Agg(take items)
+            if prim is .Variant(v) { Value.Variant(v, take items) } else { Value.Agg(take items) }
+        },
+        .IsVariant(v) => match get(inputs[0], vals) {
+            .Variant(i, _) => Value.Bool(i == v),
+            _ => panic("the interpreter tested the variant of a value that is not an enum"),
         },
         .Repeat(n) => {
             const x = get(inputs[0], vals)
@@ -286,29 +317,36 @@ fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: S
         .Range(has_lo, has_hi) => range(p, site, has_lo, has_hi, inputs, vals),
         .TextRange(has_lo, has_hi) => text_range(p, site, has_lo, has_hi, inputs, vals),
         .Split => split(string(get(inputs[0], vals)).as_str(), string(get(inputs[1], vals)).as_str()),
+        _ => panic("the interpreter has no aggregate primitive for this"),
+    }
+}
+
+/// The bytes, characters, character offsets or lines of `s`.
+fn pieces(prim: Prim, s: str) -> Value {
+    match prim {
         .Bytes => {
             var out = List[Value].new()
-            for c in string(get(inputs[0], vals)).as_str().bytes() {
+            for c in s.bytes() {
                 out.push(Value.Int(wide(false, c as u64)))
             }
             Value.Agg(take out)
         },
         .Chars => {
             var out = List[Value].new()
-            for c in string(get(inputs[0], vals)).as_str().chars() {
+            for c in s.chars() {
                 out.push(Value.Int(wide(false, c as u32 as u64)))
             }
             Value.Agg(take out)
         },
         .CharStarts => {
             var out = List[Value].new()
-            for (k, _) in string(get(inputs[0], vals)).as_str().char_indices() {
+            for (k, _) in s.char_indices() {
                 out.push(Value.Int(wide(false, k as u64)))
             }
             Value.Agg(take out)
         },
-        .Lines => lines(string(get(inputs[0], vals)).as_str()),
-        _ => panic("the interpreter has no aggregate primitive for this"),
+        .Lines => lines(s),
+        _ => panic("the interpreter has no text primitive for this"),
     }
 }
 

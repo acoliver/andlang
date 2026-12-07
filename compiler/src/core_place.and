@@ -28,6 +28,21 @@ pub fn held(g: Globals, t: Ty) -> bool {
         .Array(a) => held(g, g.tables.arrays[a as usize].0),
         .Slice(s) => held(g, g.tables.slices[s as usize]),
         .Ref(r) => !g.tables.refs[r as usize].1 && held(g, g.tables.refs[r as usize].0),
+        // An enum whose destruction runs nothing.
+        .Enum(e) => {
+            ref info = g.enums[e as usize]
+            if info.drop_fn is Some(_) {
+                return false
+            }
+            for v in info.variants {
+                for f in v.fields {
+                    if !held(g, f.ty) || f.ty is .Unit {
+                        return false
+                    }
+                }
+            }
+            true
+        },
         .Struct(s) => {
             ref info = g.structs[s as usize]
             if info.drop_fn is Some(_) || !info.invariants.is_empty() {
@@ -267,9 +282,9 @@ impl Lower {
         Ok(Out.Value(self.compute(Prim.Build, here[..], span, Rule.Aggregate)))
     }
 
-    /// A struct value: its fields evaluated in source order, then put in
-    /// declaration order (`sem.desugar.aggregate`).
-    pub fn build_struct(mut self, g: Globals, src: Sources, b: Body, span: Span, fields: [(u32, Id[Expr])]) -> Result[Out, Unsupported] {
+    /// A struct or variant value: its fields evaluated in source order,
+    /// then put in declaration order (`sem.desugar.aggregate`).
+    pub fn build_struct(mut self, g: Globals, src: Sources, b: Body, span: Span, prim: Prim, fields: [(u32, Id[Expr])]) -> Result[Out, Unsupported] {
         var vals = List[(u32, u32)].new()
         for f in fields {
             match self.operand(g, src, b, f.1)? {
@@ -288,7 +303,7 @@ impl Lower {
         if here.len() != vals.len() {
             return Err(self.refuse(span, "a struct value without every field"))
         }
-        Ok(Out.Value(self.compute(Prim.Build, here[..], span, Rule.Aggregate)))
+        Ok(Out.Value(self.compute(prim, here[..], span, Rule.Aggregate)))
     }
 
     /// `seq[lo..hi]` (or `..=`): the sequence, then the bounds; a
