@@ -30,6 +30,11 @@ impl Lower {
                 Ok(Out.Never)
             },
             .Return(v) => self.return_expr(g, src, b, span, v),
+            .ContractsOn(safety) => Ok(Out.Value(self.compute(Prim.ContractsOn(if safety { 1 } else { 2 }), [][..], span, Rule.Intrinsic))),
+            .ContractFail(side, text, function) => {
+                self.end(CoreTerm.ContractFail(side, text.clone(), function.clone()), span, Rule.Panic)
+                Ok(Out.Never)
+            },
             .Panic(parts) => {
                 var inputs = List[Input].new()
                 if !self.parts(g, src, b, span, parts[..], mut inputs)? {

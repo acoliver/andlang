@@ -15,7 +15,7 @@ import self.ast.{Span, BinOp, UnOp}
 import self.types.{IntTy}
 import self.value.{Wide, Value, show_value}
 import self.token.{quoted}
-import self.ir.{FmtSpec}
+import self.ir.{FmtSpec, ContractSide}
 
 /// A primitive with a fixed meaning (a closed set, not a user symbol).
 /// What a formatted value's type is, as formatting distinguishes it: an
@@ -87,6 +87,8 @@ pub copy enum Prim {
     Spec(FmtSpec, FmtClass),
     /// The `Debug` text of a primitive value.
     Debug(FmtClass),
+    /// Whether contracts of level `.0` are checked (2 all, 1 safety).
+    ContractsOn(i32),
     /// The `char`s of a `str`.
     Chars,
     /// The byte offset of each `char` of a `str`.
@@ -128,6 +130,7 @@ impl Prim {
             .FloatNeg => "float_neg".to_string(),
             .Spec(s, _) => "spec.{s.kind}.{s.width.unwrap_or(0)}.{s.precision.unwrap_or(0)}",
             .Debug(_) => "debug".to_string(),
+            .ContractsOn(level) => "contracts_on.{level}",
             .Chars => "chars".to_string(),
             .CharStarts => "char_starts".to_string(),
             .Lines => "lines".to_string(),
@@ -214,6 +217,10 @@ pub enum CoreTerm {
     Abort(List[Input]),
     /// Ends the process with the status in value `.0` ([err.exit]).
     Exit(u32),
+    /// A contract that does not hold ([contract.check]): status 101, the
+    /// kind of contract, its text and the function. A precondition is
+    /// reported at the call ([contract.meaning]).
+    ContractFail(ContractSide, String, String),
     /// Control cannot reach here.
     Unreachable,
 }
@@ -303,6 +310,9 @@ pub struct CoreProgram {
     pub files: List[SourceFile]
     /// The function the program starts in (`main`).
     pub entry: u32
+    /// The contracts checked: 2 all, 1 only `requires(safety)`, 0 none
+    /// (the C program's `AND_CONTRACTS`).
+    pub contracts: i32
     /// For a `main` returning a `Result`, how its error is written:
     /// `Err(e)` prints `error: {e}` and exits with 1.
     pub main_error: FmtClass?
@@ -389,6 +399,7 @@ fn dump_term(t: CoreTerm) -> String {
         .Goto(b) => "goto {b}",
         .Branch(c, t, e) => "branch v{c} ? {t} : {e}",
         .Abort(inputs) => "abort({dump_inputs(inputs[..])})",
+        .ContractFail(_, text, f) => "contract_fail({quoted(text.as_str())}, {f})",
         .Exit(v) => "exit v{v}",
         .Unreachable => "unreachable".to_string(),
     }

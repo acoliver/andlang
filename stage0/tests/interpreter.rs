@@ -109,6 +109,48 @@ fn interpreter_matches_compiled_run_fixtures() {
         differ.len()
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(same + pending, 525, "applicable run fixtures");
-    assert_eq!(same, 447, "run fixtures identical when interpreted");
+    assert_eq!(same + pending, 526, "applicable run fixtures");
+    assert_eq!(same, 452, "run fixtures identical when interpreted");
+}
+
+/// Contracts are checked at the level the program is built with (2 all,
+/// 1 safety, 0 none; `--release` defaults to safety): the interpreter
+/// and the compiled program agree at each level on the contract fixtures
+/// the interpreter runs.
+#[test]
+fn contract_levels_match_compiled() {
+    let root = fixtures::root();
+    let mut programs = Vec::new();
+    fixtures::collect(&root.join("tests").join("run").join("contract"), &mut programs);
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-levels-cache");
+    let levels: [&[&str]; 3] = [&["--release"], &["--contracts=safety"], &["--contracts=none"]];
+    let compared = par_map(&programs, |p| {
+        let rel = fixtures::rel(p);
+        let observe = |command: &str, flags: &[&str]| {
+            Command::new(compiler())
+                .current_dir(fixtures::root())
+                .env("ANDLANG_CACHE_DIR", &cache)
+                .arg(command)
+                .args(flags)
+                .args(["--error-format=short", rel.as_str()])
+                .output()
+                .unwrap_or_else(|e| panic!("{rel}: {e}"))
+        };
+        let mut n = 0;
+        for flags in levels {
+            let interp = observe("interp", flags);
+            if interp.status.code() == Some(3) && interp.stderr.starts_with(b"not yet ported: ") {
+                return None;
+            }
+            let run = observe("run", flags);
+            assert_eq!(
+                (run.status.code(), fixtures::show(&run.stdout), fixtures::show(&run.stderr)),
+                (interp.status.code(), fixtures::show(&interp.stdout), fixtures::show(&interp.stderr)),
+                "{rel} with {flags:?}: compiled, interpreted"
+            );
+            n += 1;
+        }
+        Some(n)
+    });
+    assert_eq!(compared.iter().sum::<usize>(), 15, "contract fixture runs compared");
 }

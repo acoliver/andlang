@@ -81,7 +81,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Re
         .Enum(e) => fmt_class(g.enums[e as usize].variants[1].fields[0].ty),
         _ => None,
     }
-    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), entry: 0, main_error })
+    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), entry: 0, contracts: 2, main_error })
 }
 
 /// The name of an expression kind, for a refusal.
@@ -196,17 +196,12 @@ impl Lower {
         v
     }
 
-    /// Function `i` of the checked program. Only the program's own
-    /// functions without preconditions: a call into the library records
-    /// the caller for panic locations, which is a later slice.
+    /// Function `i` of the checked program.
     pub fn function(mut self, g: Globals, src: Sources, bodies: [Body?], i: usize) -> Result[CoreFn, Unsupported] {
         const none = Span { start: 0, end: 0 }
         const kind = g.fn_kind(src, i)
         if kind != "normal" && kind != "instance" {
             return Err(self.refuse(none, "a foreign or generic function"))
-        }
-        if g.has_preconditions(src, i) {
-            return Err(self.refuse(none, "a function with preconditions"))
         }
         const ret = g.sigs[i].ret
         if !(held(g, ret) || ret is .Never) {
@@ -442,6 +437,7 @@ impl Lower {
             .Call(f, args) => self.call(g, src, b, ty, span, f as usize, args[..]),
             .Print(builtin, parts) => self.print(g, src, b, span, builtin, parts[..]),
             .Loop(..) | .While(..) | .For(..) | .ForEach(..) | .Break(..) | .Continue(_) | .Return(_) | .Panic(_) | .Exit(_) => self.control(g, src, b, e),
+            .ContractsOn(_) | .ContractFail(..) => self.control(g, src, b, e),
             _ => self.value_form(g, src, b, e),
         }
     }

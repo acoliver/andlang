@@ -31,7 +31,7 @@ pub fn interp_command(o: Options) -> i32 {
         return 3
     }
     var lowered = lower_program(g, src, bodies[..], main)
-    const p = match take lowered {
+    var p = match take lowered {
         Ok(p) => p,
         Err(u) => {
             const what = u.what
@@ -49,6 +49,11 @@ pub fn interp_command(o: Options) -> i32 {
     if o.command.as_str() == "core" {
         print(dump_core(p))
         return 0
+    }
+    // The level the C program is compiled with (check_main.and).
+    p.contracts = match o.contracts {
+        Some(c) => c,
+        None => if o.release { 1 } else { 2 },
     }
     run_core(p)
 }

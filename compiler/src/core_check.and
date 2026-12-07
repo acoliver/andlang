@@ -119,7 +119,7 @@ fn validate_term(f: CoreFn, at: str, blk: CoreBlock, defined: [bool], mut proble
             }
         },
         .Exit(v) => use_value(at, v, defined, mut problems),
-        .Unreachable => {},
+        .ContractFail(..) | .Unreachable => {},
     }
 }
 

@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 447 of the 525 applicable run fixtures** give the
+in slices. **Progress: 452 of the 526 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
 refused before running, and none differs. Implemented so far: functions
@@ -36,7 +36,10 @@ formatter held as the text written to it (the primitive
 types'`compiler/src/interp_fmt.and`, which writes what the runtime's
 `and_fmt_*` functions write; a float with a precision is rounded from
 its exact value); the `String` built-ins, `to_string` of an integer, and
-`to_digit`; `panic`; `exit`.
+`to_digit`; `panic`; `exit`; contracts, checked at the level the program
+is built with (a failed `requires` is reported at the call, as
+`and_contract_failed` reports it; `stage0/tests/interpreter.rs` also
+compares the contract fixtures at each level).
 
 Two simplifications rest on the law of exclusivity ([own.excl]) and are
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
@@ -52,17 +55,17 @@ leaks can make a debug build report memory at exit, and nothing that
 leaks is lowered yet. Drops come with the first type whose destruction
 is observable.
 
-Mutants of each slice's rules (117 so far; one more, the value standing
+Mutants of each slice's rules (122 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
-it stopped at: of the 78 refused, the largest groups are `List` and
-`Map` (8 in all), modules (5) and contracts (5). The schema in the code
-(`compiler/src/core.and`) is the part of section 2 those need: a call is
-still an operation, since nothing unwinds. Repository audit: `37063e41`.
-The design is for the self-hosted compiler, not Rust stage0. It does not
-approve #17(a), D023, or an assurance profile. “Core” below means the
-**executable** core of [sem.core], not the smaller ownership proof
-calculus or the user-facing `[core]` feature tier. No new surface
+it stopped at: of the 74 refused, the largest groups are `List` and
+`Map` (8 in all) and modules in a standalone file (5). The schema in the
+code (`compiler/src/core.and`) is the part of section 2 those need: a
+call is still an operation, since nothing unwinds. Repository audit:
+`37063e41`. The design is for the self-hosted compiler, not Rust stage0.
+It does not approve #17(a), D023, or an assurance profile. “Core” below
+means the **executable** core of [sem.core], not the smaller ownership
+proof calculus or the user-facing `[core]` feature tier. No new surface
 syntax.
 
 ## 1. Boundary and decision

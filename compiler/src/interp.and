@@ -11,6 +11,7 @@ import self.core.{CoreProgram, CoreOp, CoreTerm, Lit, Prim, Input, Site, Step}
 import self.value.{Value, Wide, wide, wrap}
 import self.const_ops.{int_op, int_unary, float_op, compare_values, Stop}
 import self.diag.{line_col}
+import self.ir.{ContractSide}
 import self.ir_types.{decode_variant_field}
 import self.interp_fmt.{spec_text, debug_text, display_text}
 import self.int_methods.{int_method}
@@ -73,6 +74,7 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?) -> (Val
             .Goto(t) => { b = t as usize },
             .Branch(c, t, e) => { b = if truth(vals[c as usize]) { t as usize } else { e as usize } },
             .Abort(inputs) => abort(p, site, text(inputs[..], vals[..]).as_str()),
+            .ContractFail(side, msg, name) => contract_failed(p, side, msg.as_str(), name.as_str(), if side is .Precondition { caller } else { Some(site) }),
             .Exit(v) => process.exit(status(int(vals[v as usize]))),
             .Unreachable => panic("the interpreter reached unreachable code in {f.name}"),
         }
@@ -118,7 +120,8 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
         .Call(out, callee, inputs) => {
             // A call into the library from outside it is where its panics
             // are reported; within it, `site` is already that call.
-            const caller = if p.fns[callee as usize].library { Some(site) } else { None }
+            // The call is also where a precondition of the callee fails.
+            const caller = Some(site)
             const r = call_with(p, callee as usize, inputs[..], vals[..], mut slots, moved[..], caller)
             if out is Some(v) {
                 vals[v as usize] = r
@@ -265,6 +268,7 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
             return checked(p, site, float_op(op, a, b, f32_, site.span))
         },
         .FloatNeg => return Value.Float(-float(get(inputs[0], vals))),
+        .ContractsOn(level) => return Value.Bool(p.contracts >= level),
         .IntMethod(n, t) => {
             const a = int(get(inputs[0], vals))
             const x = if inputs.len() > 1 { int(get(inputs[1], vals)) } else { wide(false, 0) }
@@ -624,6 +628,26 @@ fn text(inputs: [Input], vals: [Value]) -> String {
 /// A panic at `site`: standard output is flushed, then the message and
 /// the location on standard error, and the process ends
 /// (`and_panic` in the C runtime).
+/// `and_contract_failed`: the contract and where it failed, status 101.
+fn contract_failed(p: CoreProgram, side: ContractSide, text: str, name: str, at: Site?) -> Never {
+    const (what, how) = match side {
+        .Precondition => ("precondition", "called at"),
+        .Postcondition => ("postcondition", "at"),
+        .InvariantOnEntry => ("invariant", "on entry, at"),
+        .InvariantOnExit => ("invariant", "on exit, at"),
+    }
+    eprint("panic: {what} failed: {text}\n")
+    match at {
+        Some(s) => {
+            ref f = p.files[s.file as usize]
+            const (line, col) = line_col(f.text.as_str(), s.span.start)
+            eprint("  in {name}, {how} {f.name}:{line}:{col}\n")
+        },
+        None => eprint("  in {name}\n"),
+    }
+    process.exit(PANIC_STATUS)
+}
+
 fn abort(p: CoreProgram, site: Site, msg: str) -> Never {
     ref f = p.files[site.file as usize]
     const (line, col) = line_col(f.text.as_str(), site.span.start)
