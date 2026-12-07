@@ -20,10 +20,11 @@ import self.value.{wide}
 /// A type whose values the core holds so far: integers, booleans, text,
 /// tuples, arrays and views of them, structs whose destruction and
 /// construction run nothing (no `Drop`, no `invariant`), and shared
-/// references, held as a copy of what they refer to.
+/// references, held as a copy of what they refer to. A type with a
+/// `Never` part has no values, so a local of it is never written.
 pub fn held(g: Globals, t: Ty) -> bool {
     match t {
-        .Int(_) | .Bool | .Str | .String | .Unit => true,
+        .Int(_) | .Bool | .Str | .String | .Unit | .Never => true,
         .Array(a) => held(g, g.tables.arrays[a as usize].0),
         .Slice(s) => held(g, g.tables.slices[s as usize]),
         .Ref(r) => !g.tables.refs[r as usize].1 && held(g, g.tables.refs[r as usize].0),

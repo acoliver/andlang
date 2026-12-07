@@ -1,0 +1,33 @@
+// spec: expr.loop, types.array, types.string
+// since: v0.09
+// stdout: 0:7 1:8 2:9\nbytes 97 98 99\n[a] [b] [] [c]\n[abc]\n
+// The element and its index in a `for` over an array, the bytes of a
+// `str`, and the pieces of `split`, including an empty piece and an
+// empty separator.
+fn main() {
+    const xs = [7, 8, 9]
+    var line = String.new()
+    for (i, x) in xs.enumerate() {
+        if i > 0 {
+            line.push_str(" ")
+        }
+        line.push_str("{i}:{x}")
+    }
+    println(line)
+    var b = "bytes".to_string()
+    for c in "abc".bytes() {
+        b.push_str(" {c}")
+    }
+    println(b)
+    var pieces = String.new()
+    for p in "a,b,,c".split(",") {
+        pieces.push_str("[{p}]")
+        if p != "c" {
+            pieces.push_str(" ")
+        }
+    }
+    println(pieces)
+    for p in "abc".split("") {
+        println("[{p}]")
+    }
+}

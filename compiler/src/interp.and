@@ -220,37 +220,9 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
         .Unary(op, t) => return checked(p, site, int_unary(op, int(get(inputs[0], vals)), t, site.span)),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
         .Format => return Value.Str(text(inputs, vals)),
-        .Build => {
-            var items = List[Value].with_capacity(inputs.len())
-            for input in inputs {
-                items.push(get(input, vals))
-            }
-            return Value.Agg(take items)
+        .Build | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .Range(..) | .TextRange(..) | .Split | .Bytes => {
+            return aggregate(p, prim, inputs, vals, site)
         },
-        .Repeat(n) => {
-            const x = get(inputs[0], vals)
-            var items = List[Value].new()
-            for _ in 0..n {
-                items.push(x.clone())
-            }
-            return Value.Agg(take items)
-        },
-        .Field(i) => return part(get(inputs[0], vals), [Step.Field(i)][..], vals),
-        .Element => {
-            const seq = get(inputs[0], vals)
-            const k = int(get(inputs[1], vals)).mag as! usize
-            return parts_of(seq)[k].clone()
-        },
-        .Count => return Value.Int(wide(false, parts_of(get(inputs[0], vals)).len() as u64)),
-        .Bound => {
-            const (i, n) = (int(get(inputs[0], vals)), int(get(inputs[1], vals)))
-            if i.cmp(n) >= 0 {
-                abort(p, site, "index out of bounds: the len is {n.to_string()} but the index is {i.to_string()}")
-            }
-            return Value.Int(i)
-        },
-        .Range(has_lo, has_hi) => return range(p, site, has_lo, has_hi, inputs, vals),
-        .TextRange(has_lo, has_hi) => return text_range(p, site, has_lo, has_hi, inputs, vals),
         .Text(name) => return text_op(p, name, inputs, vals, mut slots, site),
         .Convert(wrapping, t) => {
             const w = match get(inputs[0], vals) {
@@ -265,6 +237,53 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
         },
     }
     Value.Unit
+}
+
+/// The primitives that build, take apart, count or slice aggregates
+/// and text.
+fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: Site) -> Value {
+    match prim {
+        .Build => {
+            var items = List[Value].with_capacity(inputs.len())
+            for input in inputs {
+                items.push(get(input, vals))
+            }
+            Value.Agg(take items)
+        },
+        .Repeat(n) => {
+            const x = get(inputs[0], vals)
+            var items = List[Value].new()
+            for _ in 0..n {
+                items.push(x.clone())
+            }
+            Value.Agg(take items)
+        },
+        .Field(i) => part(get(inputs[0], vals), [Step.Field(i)][..], vals),
+        .Element => {
+            const seq = get(inputs[0], vals)
+            const k = int(get(inputs[1], vals)).mag as! usize
+            parts_of(seq)[k].clone()
+        },
+        .Count => Value.Int(wide(false, parts_of(get(inputs[0], vals)).len() as u64)),
+        .Bound => {
+            const (i, n) = (int(get(inputs[0], vals)), int(get(inputs[1], vals)))
+            if i.cmp(n) >= 0 {
+                abort(p, site, "index out of bounds: the len is {n.to_string()} but the index is {i.to_string()}")
+            }
+            Value.Int(i)
+        },
+        .Range(has_lo, has_hi) => range(p, site, has_lo, has_hi, inputs, vals),
+        .TextRange(has_lo, has_hi) => text_range(p, site, has_lo, has_hi, inputs, vals),
+        .Split => split(string(get(inputs[0], vals)).as_str(), string(get(inputs[1], vals)).as_str()),
+        .Bytes => {
+            var out = List[Value].new()
+            for c in string(get(inputs[0], vals)).as_str().bytes() {
+                out.push(Value.Int(wide(false, c as u64)))
+            }
+            Value.Agg(take out)
+        },
+        _ => panic("the interpreter has no aggregate primitive for this"),
+    }
 }
 
 /// `seq[lo..hi]`, checked as the C runtime's `and_check_range` does.
@@ -285,6 +304,28 @@ fn range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [Input]
     var out = List[Value].new()
     for k in lo..hi {
         out.push(items[k as! usize].clone())
+    }
+    Value.Agg(take out)
+}
+
+/// The pieces `s.split(sep)` gives: up to each occurrence of `sep`
+/// from where the last one ended, then the rest; all of `s` if `sep` is
+/// empty.
+fn split(s: str, sep: str) -> Value {
+    var out = List[Value].new()
+    var start: usize = 0
+    loop {
+        const at = if sep.is_empty() { None } else { s[start..s.len()].find(sep) }
+        match at {
+            Some(k) => {
+                out.push(Value.Str(s[start..start + k].to_string()))
+                start = start + k + sep.len()
+            },
+            None => {
+                out.push(Value.Str(s[start..s.len()].to_string()))
+                break
+            },
+        }
     }
     Value.Agg(take out)
 }

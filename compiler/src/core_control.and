@@ -4,7 +4,7 @@
 
 import self.ast.{Span, BinOp}
 import self.types.{Ty, IntTy}
-import self.ir.{Block, Expr}
+import self.ir.{Block, Expr, IterSrc}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input}
@@ -18,6 +18,7 @@ impl Lower {
         const (ty, span) = (x.ty, x.span)
         match x.kind {
             .Loop(id, body) => self.loop_expr(g, src, b, ty, span, id, body),
+            .ForEach(id, index, var_, it, body) => self.for_each(g, src, b, span, id, index, var_, it, body),
             .While(id, c, body) => self.while_expr(g, src, b, span, id, c, body),
             .For(id, var_, lo, hi, inclusive, body) => self.for_expr(g, src, b, span, id, var_, lo, hi, inclusive, body),
             .Break(id, v) => self.break_expr(g, src, b, span, id, v),
@@ -240,6 +241,65 @@ impl Lower {
             const more = self.compare_slots(Prim.Compare(BinOp.Lt), it, last, span)
             self.end(CoreTerm.Branch(more, trip, exit), span, Rule.For)
         }
+        self.fb.start(exit)
+        Ok(Out.Unit)
+    }
+
+    /// `for x in source`: the source's elements taken once before the
+    /// loop, as a value, then each in turn (`sem.desugar.for-each`). The
+    /// pieces of a `split` or the bytes of a `str` are all found first:
+    /// the text is a value that the loop cannot change. A `for` that
+    /// changes elements in place (`mut`) is refused.
+    pub fn for_each(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, index: u32?, var_: u32, it: IterSrc, body: Id[Block]) -> Result[Out, Unsupported] {
+        const seq = match it {
+            .Elems(p, false, _) => match self.read_place(g, src, b, p, span)? {
+                .Value(v) => v,
+                _ => return Ok(Out.Never),
+            },
+            .Split(x, sep) => {
+                const t = match self.operand(g, src, b, x)? {
+                    Some(v) => v,
+                    None => return Ok(Out.Never),
+                }
+                const s = match self.operand(g, src, b, sep)? {
+                    Some(v) => v,
+                    None => return Ok(Out.Never),
+                }
+                self.compute(Prim.Split, [self.fb.here(t, span), self.fb.here(s, span)][..], span, Rule.ForEach)
+            },
+            .Bytes(x) => match self.operand(g, src, b, x)? {
+                Some(v) => self.compute(Prim.Bytes, [self.fb.here(v, span)][..], span, Rule.ForEach),
+                None => return Ok(Out.Never),
+            },
+            _ => return Err(self.refuse(span, "a `for` over this source")),
+        }
+        const n = self.count(seq, span)
+        const (items, len, pos) = (self.fb.slot(), self.fb.slot(), self.fb.slot())
+        self.store(items, seq, span, Rule.ForEach)
+        self.store(len, n, span, Rule.ForEach)
+        self.store(pos, self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span), span, Rule.ForEach)
+        const (head, trip, step, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
+        self.end(CoreTerm.Goto(head), span, Rule.ForEach)
+        self.fb.start(head)
+        const more = self.compare_slots(Prim.Compare(BinOp.Lt), pos, len, span)
+        self.end(CoreTerm.Branch(more, trip, exit), span, Rule.ForEach)
+        self.fb.start(trip)
+        const (all, k) = (self.fb.value(), self.fb.value())
+        self.emit(CoreOp.Load(all, items), span, Rule.ForEach)
+        self.emit(CoreOp.Load(k, pos), span, Rule.ForEach)
+        if !(b.locals[var_ as usize].ty is .Unit) {
+            const x = self.compute(Prim.Element, [all, k][..], span, Rule.ForEach)
+            self.store(var_, x, span, Rule.ForEach)
+        }
+        // The elements are counted from 0 in order, so the index is the
+        // position.
+        if index is Some(i) {
+            self.store(i, k, span, Rule.ForEach)
+        }
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, defers: self.defers.len() }, body, step, Rule.ForEach)?
+        self.fb.start(step)
+        self.increment(pos, IntTy.Usize, span)
+        self.end(CoreTerm.Goto(head), span, Rule.ForEach)
         self.fb.start(exit)
         Ok(Out.Unit)
     }

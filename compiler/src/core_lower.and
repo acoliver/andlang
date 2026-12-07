@@ -321,14 +321,6 @@ impl Lower {
         self.emit(CoreOp.Store(slot, Input.Copy(r)), span, rule)
     }
 
-    /// A place that is a whole local, so far.
-    pub fn whole_local(self, p: Place, span: Span) -> Result[u32, Unsupported] {
-        match p.root {
-            .Local(id) if p.path.is_empty() => Ok(id),
-            _ => Err(self.refuse(span, "a place other than a local")),
-        }
-    }
-
     /// `place op= value`: the value, then the place read once, the
     /// checked operation at the statement, and the store
     /// (`sem.desugar.compound-assign`).
@@ -409,7 +401,7 @@ impl Lower {
             .Convert(wrapping, x) => self.convert(g, src, b, ty, span, wrapping, x),
             .Call(f, args) => self.call(g, src, b, ty, span, f as usize, args[..]),
             .Print(builtin, parts) => self.print(g, src, b, span, builtin, parts[..]),
-            .Loop(..) | .While(..) | .For(..) | .Break(..) | .Continue(_) | .Return(_) | .Panic(_) | .Exit(_) => self.control(g, src, b, e),
+            .Loop(..) | .While(..) | .For(..) | .ForEach(..) | .Break(..) | .Continue(_) | .Return(_) | .Panic(_) | .Exit(_) => self.control(g, src, b, e),
             _ => self.value_form(g, src, b, e),
         }
     }
@@ -526,58 +518,33 @@ impl Lower {
     }
 
     /// A text built-in: its arguments left to right, a `mut` one lent as
-    /// its slot, then the operation (`sem.desugar.intrinsic`).
+    /// a slot, then the operation (`sem.desugar.intrinsic`).
     pub fn text(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, prim: Prim, args: [CallArg]) -> Result[Out, Unsupported] {
-        var vals = List[u32?].new()
-        var loans = List[u32].new()
-        for a in args {
-            match a {
-                .Borrow(e) | .Take(e) => match self.operand(g, src, b, e)? {
-                    Some(v) => vals.push(Some(v)),
-                    None => return Ok(Out.Never),
-                },
-                .Mut(p, _) => {
-                    loans.push(self.whole_local(p, span)?)
-                    vals.push(None)
-                },
-                _ => return Err(self.refuse(span, "a borrowed view argument")),
-            }
-        }
-        var inputs = List[Input].new()
-        var k: usize = 0
-        for v in vals {
-            match v {
-                Some(x) => inputs.push(Input.Copy(self.fb.here(x, span))),
-                None => {
-                    inputs.push(Input.Loan(loans[k]))
-                    k += 1
-                },
-            }
+        var back = List[WriteBack].new()
+        const inputs = match self.arguments(g, src, b, span, args, mut back)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
         }
         const out = if ty is .Unit { None } else { Some(self.fb.value()) }
-        self.emit(CoreOp.Compute(out, prim, take inputs), span, Rule.Intrinsic)
+        self.emit(CoreOp.Compute(out, prim, inputs), span, Rule.Intrinsic)
+        self.write_back(back[..], span)
         Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
     }
 
-    /// A call of a function of the program: the arguments left to right,
-    /// then the call (`sem.desugar.call`, `sem.desugar.args`). Values of
-    /// these types are copied, whether the parameter borrows or takes.
-    pub fn call(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, f: usize, args: [CallArg]) -> Result[Out, Unsupported] {
-        // Each argument: a value, or (`mut`) the slot lent for it.
+    /// The arguments of a call or built-in, left to right: each a value,
+    /// or (`mut`) the slot lent for it, with what to write back after.
+    /// None if one never completes.
+    pub fn arguments(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg], mut back: List[WriteBack]) -> Result[List[Input]?, Unsupported] {
         var vals = List[Input].new()
-        var back = List[WriteBack].new()
-        for (k, a) in args.enumerate() {
-            if !held(g, g.sigs[f].params[k].ty) {
-                return Err(self.refuse(span, "a parameter of type `{g.ty_name(src, g.sigs[f].params[k].ty)}`".as_str()))
-            }
+        for a in args {
             match a {
                 .Borrow(e) | .Take(e) => match self.operand(g, src, b, e)? {
                     Some(v) => vals.push(Input.Copy(v)),
-                    None => return Ok(Out.Never),
+                    None => return Ok(None),
                 },
                 .Mut(p, at) => match self.loan(g, src, b, p, at, mut back)? {
                     Some(slot) => vals.push(Input.Loan(slot)),
-                    None => return Ok(Out.Never),
+                    None => return Ok(None),
                 },
                 .MutView(_, _, _) => return Err(self.refuse(span, "a `mut` view argument")),
             }
@@ -589,9 +556,26 @@ impl Lower {
                 l => inputs.push(l),
             }
         }
+        Ok(Some(inputs))
+    }
+
+    /// A call of a function of the program: the arguments left to right,
+    /// then the call (`sem.desugar.call`, `sem.desugar.args`). Values of
+    /// these types are copied, whether the parameter borrows or takes.
+    pub fn call(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, f: usize, args: [CallArg]) -> Result[Out, Unsupported] {
+        for p in g.sigs[f].params {
+            if !held(g, p.ty) {
+                return Err(self.refuse(span, "a parameter of type `{g.ty_name(src, p.ty)}`".as_str()))
+            }
+        }
+        var back = List[WriteBack].new()
+        const inputs = match self.arguments(g, src, b, span, args, mut back)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
         const callee = self.callee(f)
         const out = if ty is .Unit || ty is .Never { None } else { Some(self.fb.value()) }
-        self.emit(CoreOp.Call(out, callee, take inputs), span, Rule.Call)
+        self.emit(CoreOp.Call(out, callee, inputs), span, Rule.Call)
         self.write_back(back[..], span)
         if ty is .Never {
             self.end(CoreTerm.Unreachable, span, Rule.Call)
