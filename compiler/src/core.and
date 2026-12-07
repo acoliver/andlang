@@ -13,7 +13,7 @@
 
 import self.ast.{Span, BinOp, UnOp}
 import self.types.{IntTy}
-import self.value.{Wide}
+import self.value.{Wide, Value, show_value}
 import self.token.{quoted}
 
 /// A primitive with a fixed meaning (a closed set, not a user symbol).
@@ -64,6 +64,11 @@ pub copy enum Prim {
     Split,
     /// The bytes of a `str`, as `u8` values.
     Bytes,
+    /// A float operation; for `f32` (`.1`) the result is rounded to
+    /// `f32` (`const_ops.float_op`).
+    FloatArith(BinOp, bool),
+    /// The negation of a float.
+    FloatNeg,
     /// The `char`s of a `str`.
     Chars,
     /// The byte offset of each `char` of a `str`.
@@ -98,6 +103,8 @@ impl Prim {
             .TextRange(lo, hi) => "text_range.{lo}.{hi}",
             .Split => "split".to_string(),
             .Bytes => "bytes".to_string(),
+            .FloatArith(op, f32_) => "float_{op_name(op)}.f{if f32_ { 32 } else { 64 }}",
+            .FloatNeg => "float_neg".to_string(),
             .Chars => "chars".to_string(),
             .CharStarts => "char_starts".to_string(),
             .Lines => "lines".to_string(),
@@ -134,6 +141,11 @@ pub enum Lit {
     Bool(bool),
     /// A `char`, held as its scalar value, as constants hold it.
     Char(u32),
+    /// A float; an `f32` is held as the `f64` of the same value.
+    Float(f64),
+    /// The value of a static, evaluated when the program was checked
+    /// ([items.static]). Statics are immutable, so a copy is the object.
+    Static(Value),
 }
 
 /// An operand: a value read without consuming anything, or a slot lent
@@ -276,6 +288,8 @@ pub fn dump_core(p: CoreProgram) -> String {
             .Int(w, t) => out.push_str("  lit {i} int {w.to_string()} {t.name()}\n"),
             .Bool(b) => out.push_str("  lit {i} bool {b}\n"),
             .Char(c) => out.push_str("  lit {i} char {c}\n"),
+            .Float(f) => out.push_str("  lit {i} float {f}\n"),
+            .Static(v) => out.push_str("  lit {i} static {show_value(v)}\n"),
         }
     }
     for (i, f) in p.fns.enumerate() {

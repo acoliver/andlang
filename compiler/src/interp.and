@@ -9,7 +9,7 @@
 
 import self.core.{CoreProgram, CoreOp, CoreTerm, Lit, Prim, Input, Site, Step}
 import self.value.{Value, Wide, wide, wrap}
-import self.const_ops.{int_op, int_unary, compare_values, Stop}
+import self.const_ops.{int_op, int_unary, float_op, compare_values, Stop}
 import self.diag.{line_col}
 import std.process
 
@@ -75,6 +75,8 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
                 .Int(w, _) => Value.Int(w),
                 .Bool(x) => Value.Bool(x),
                 .Char(c) => Value.Int(wide(false, c as u64)),
+                .Float(f) => Value.Float(f),
+                .Static(v) => v.clone(),
             }
         },
         .Load(v, s) => {
@@ -219,6 +221,11 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
             return checked(p, site, int_op(op, a, b, t, site.span))
         },
         .Unary(op, t) => return checked(p, site, int_unary(op, int(get(inputs[0], vals)), t, site.span)),
+        .FloatArith(op, f32_) => {
+            const (a, b) = (float(get(inputs[0], vals)), float(get(inputs[1], vals)))
+            return checked(p, site, float_op(op, a, b, f32_, site.span))
+        },
+        .FloatNeg => return Value.Float(-float(get(inputs[0], vals))),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
         .Format => return Value.Str(text(inputs, vals)),
         .Build | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .Range(..) | .TextRange(..) | .Split | .Bytes => {
@@ -400,6 +407,10 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], mut slots:
         "StringNew" | "StringWithCapacity" => Value.Str(String.new()),
         "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => Value.Str(string(get(inputs[0], vals))),
         "Len" => Value.Int(wide(false, string(get(inputs[0], vals)).len() as u64)),
+        "F32ToString" => {
+            const x = float(get(inputs[0], vals)) as! f32
+            Value.Str("{x}")
+        },
         "CharToString" => {
             const code = int(get(inputs[0], vals)).mag as! u32
             var s = String.new()
@@ -477,6 +488,8 @@ fn text(inputs: [Input], vals: [Value]) -> String {
             .Str(s) => out.push_str(s.as_str()),
             .Int(w) => out.push_str(w.to_string().as_str()),
             .Bool(x) => out.push_str(if x { "true" } else { "false" }),
+            // As the program writes an `f64`; an `f32` was made text first.
+            .Float(f) => out.push_str("{f}".as_str()),
             _ => panic("the interpreter formatted v{v}, which has no text"),
         }
     }
@@ -497,6 +510,13 @@ fn truth(v: Value) -> bool {
     match v {
         .Bool(x) => x,
         _ => panic("the interpreter branched on a value that is not a bool"),
+    }
+}
+
+fn float(v: Value) -> f64 {
+    match v {
+        .Float(f) => f,
+        _ => panic("the interpreter read a value that is not a float"),
     }
 }
 

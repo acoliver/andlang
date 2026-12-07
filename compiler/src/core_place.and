@@ -24,7 +24,7 @@ import self.value.{wide}
 /// `Never` part has no values, so a local of it is never written.
 pub fn held(g: Globals, t: Ty) -> bool {
     match t {
-        .Int(_) | .Bool | .Char | .Str | .String | .Unit | .Never => true,
+        .Int(_) | .Float(_) | .Bool | .Char | .Str | .String | .Unit | .Never => true,
         .Array(a) => held(g, g.tables.arrays[a as usize].0),
         .Slice(s) => held(g, g.tables.slices[s as usize]),
         .Ref(r) => !g.tables.refs[r as usize].1 && held(g, g.tables.refs[r as usize].0),
@@ -57,6 +57,7 @@ pub fn place_in(b: Body, e: Id[Expr]) -> Place? {
     ref x = b.exprs.get(e)
     match x.kind {
         .Local(id) => Some(Place { root: .Local(id), path: List.new() }),
+        .Static(i) => Some(Place { root: .Static(i), path: List.new() }),
         .Field(base, i) => {
             var p = place_in(b, base)?
             p.path.push(Proj.Field(i))
@@ -97,11 +98,10 @@ impl Lower {
     /// to right, each against the length of what it indexes
     /// (`sem.desugar.place`). None if an index never completes.
     pub fn locate(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span) -> Result[Located?, Unsupported] {
-        const id = match p.root {
-            .Local(id) => id,
-            .Static(_) => return Err(self.refuse(span, "a static")),
+        var (id, t) = match p.root {
+            .Local(id) => (id, b.locals[id as usize].ty),
+            .Static(i) => self.static_slot(g, i, span)?,
         }
-        var t = b.locals[id as usize].ty
         var steps = List[Step].new()
         for pr in p.path {
             match pr {
@@ -126,6 +126,20 @@ impl Lower {
             t = g.proj_ty(t, pr)
         }
         Ok(Some(Located { slot: id, steps: self.steps_here(steps[..], span), ty: t }))
+    }
+
+    /// A new slot holding static `i`'s value, and its type. A static is
+    /// immutable, so its copy reads as the object would.
+    fn static_slot(mut self, g: Globals, i: u32, span: Span) -> Result[(u32, Ty), Unsupported] {
+        const (t, v) = match g.static_state[i as usize] {
+            .Done(t, v) if held(g, t) => (t, v.clone()),
+            .Done(t, _) => return Err(self.refuse(span, "a static of a type not held yet")),
+            _ => return Err(self.refuse(span, "a static that was not evaluated")),
+        }
+        const x = self.lit(Lit.Static(take v), span)
+        const slot = self.fb.slot()
+        self.store(slot, x, span, Rule.Read)
+        Ok((slot, t))
     }
 
     /// The steps, their index values made available in the current block.

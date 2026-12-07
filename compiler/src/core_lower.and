@@ -105,7 +105,7 @@ pub fn kind_name(k: ExprKind) -> str {
 /// that: a debug build reports memory still allocated at exit, but only a
 /// program that leaks (`forget`, a `Box`, raw memory) can have any, and
 /// none of those is lowered yet.
-pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Bool || t is .Char || t is .Str || t is .String }
+pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Bool || t is .Char || t is .Str || t is .String }
 
 /// The text built-ins the interpreter runs (`interp.and` `text_op`).
 pub fn text_builtin(n: str) -> bool {
@@ -333,11 +333,11 @@ impl Lower {
             Some(x) => x,
             None => return Ok(Out.Never),
         }
-        const t = match at.ty {
-            .Int(t) => t,
+        const prim = match at.ty {
+            .Int(t) => self.arith(op, t, span)?,
+            .Float(t) if op is .Add || op is .Sub || op is .Mul || op is .Div || op is .Rem => Prim.FloatArith(op, t is .F32),
             _ => return Err(self.refuse(span, "a compound assignment to this type")),
         }
-        const prim = self.arith(op, t, span)?
         const old = self.fb.value()
         if at.steps.is_empty() {
             self.emit(CoreOp.Load(old, at.slot), span, Rule.CompoundAssign)
@@ -384,6 +384,8 @@ impl Lower {
             },
             .Bool(v) => Ok(Out.Value(self.lit(Lit.Bool(v), span))),
             .Char(c) => Ok(Out.Value(self.lit(Lit.Char(c as u32), span))),
+            // The checker has already rounded an `f32` literal.
+            .Float(f) => Ok(Out.Value(self.lit(Lit.Float(f), span))),
             .Str(s) => Ok(Out.Value(self.lit(Lit.Str(s.clone()), span))),
             .Unit => Ok(Out.Unit),
             .Local(id) => {
@@ -423,7 +425,7 @@ impl Lower {
                 self.emit(CoreOp.Move(v, id), span, Rule.Move)
                 Ok(Out.Value(v))
             },
-            .Field(..) | .Index(..) | .Deref(_) => self.projection(g, src, b, e),
+            .Field(..) | .Index(..) | .Deref(_) | .Static(_) => self.projection(g, src, b, e),
             .AddrOf(p, false) => self.read_place(g, src, b, p, span),
             .Struct(_, fields) => self.build_struct(g, src, b, span, fields[..]),
             .Match(scrut, arms, moves) => self.match_expr(g, src, b, ty, span, scrut, arms[..], moves),
@@ -464,8 +466,9 @@ impl Lower {
         const lt = b.exprs.get(l).ty
         const compare = op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge
         const prim = match lt {
-            .Int(_) | .Bool | .Char | .Str | .String if compare => Prim.Compare(op),
+            .Int(_) | .Float(_) | .Bool | .Char | .Str | .String if compare => Prim.Compare(op),
             .Int(t) => self.arith(op, t, span)?,
+            .Float(t) if op is .Add || op is .Sub || op is .Mul || op is .Div || op is .Rem => Prim.FloatArith(op, t is .F32),
             _ => return Err(self.refuse(span, "this operator on this type")),
         }
         const lv = match self.operand(g, src, b, l)? {
@@ -502,6 +505,7 @@ impl Lower {
         const prim = match (op, ty) {
             (.Not, .Bool) => Prim.Not,
             (.Neg, .Int(t)) | (.WrappingNeg, .Int(t)) | (.BitNot, .Int(t)) => Prim.Unary(op, t),
+            (.Neg, .Float(_)) => Prim.FloatNeg,
             _ => return Err(self.refuse(span, "this unary operator on this type")),
         }
         self.apply(g, src, b, span, prim, x, Rule.Ops)
@@ -619,6 +623,10 @@ impl Lower {
                         // the character.
                         Some(v) if b.exprs.get(e).ty is .Char => {
                             vals.push(self.compute(Prim.Text("CharToString"), [self.fb.here(v, span)][..], span, Rule.Format))
+                        },
+                        // An `f32` is written with the digits of an `f32`.
+                        Some(v) if b.exprs.get(e).ty is .Float(.F32) => {
+                            vals.push(self.compute(Prim.Text("F32ToString"), [self.fb.here(v, span)][..], span, Rule.Format))
                         },
                         Some(v) => vals.push(v),
                         None => return Ok(false),
