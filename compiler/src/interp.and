@@ -74,6 +74,7 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
                 .Str(s) => Value.Str(s.clone()),
                 .Int(w, _) => Value.Int(w),
                 .Bool(x) => Value.Bool(x),
+                .Char(c) => Value.Int(wide(false, c as u64)),
             }
         },
         .Load(v, s) => {
@@ -223,6 +224,9 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
         .Build | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .Range(..) | .TextRange(..) | .Split | .Bytes => {
             return aggregate(p, prim, inputs, vals, site)
         },
+        .Chars | .CharStarts | .Lines => {
+            return aggregate(p, prim, inputs, vals, site)
+        },
         .Text(name) => return text_op(p, name, inputs, vals, mut slots, site),
         .Convert(wrapping, t) => {
             const w = match get(inputs[0], vals) {
@@ -282,8 +286,43 @@ fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: S
             }
             Value.Agg(take out)
         },
+        .Chars => {
+            var out = List[Value].new()
+            for c in string(get(inputs[0], vals)).as_str().chars() {
+                out.push(Value.Int(wide(false, c as u32 as u64)))
+            }
+            Value.Agg(take out)
+        },
+        .CharStarts => {
+            var out = List[Value].new()
+            for (k, _) in string(get(inputs[0], vals)).as_str().char_indices() {
+                out.push(Value.Int(wide(false, k as u64)))
+            }
+            Value.Agg(take out)
+        },
+        .Lines => lines(string(get(inputs[0], vals)).as_str()),
         _ => panic("the interpreter has no aggregate primitive for this"),
     }
+}
+
+/// The lines of `s` as `and_str_next_line` finds them: up to each `\n`,
+/// without a `\r` before it, and the rest if it is not empty.
+fn lines(s: str) -> Value {
+    var out = List[Value].new()
+    var pos: usize = 0
+    while pos < s.len() {
+        var i = pos
+        while i < s.len() && s.byte_at(i) != 10 {
+            i += 1
+        }
+        var end = i
+        if end > pos && s.byte_at(end - 1) == 13 && i < s.len() {
+            end -= 1
+        }
+        out.push(Value.Str(s[pos..end].to_string()))
+        pos = if i < s.len() { i + 1 } else { s.len() }
+    }
+    Value.Agg(take out)
 }
 
 /// `seq[lo..hi]`, checked as the C runtime's `and_check_range` does.
@@ -361,6 +400,12 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], mut slots:
         "StringNew" | "StringWithCapacity" => Value.Str(String.new()),
         "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => Value.Str(string(get(inputs[0], vals))),
         "Len" => Value.Int(wide(false, string(get(inputs[0], vals)).len() as u64)),
+        "CharToString" => {
+            const code = int(get(inputs[0], vals)).mag as! u32
+            var s = String.new()
+            s.push(char.from_u32(code).unwrap())
+            Value.Str(take s)
+        },
         "IsEmpty" => Value.Bool(string(get(inputs[0], vals)).is_empty()),
         "ByteAt" => {
             const s = string(get(inputs[0], vals))

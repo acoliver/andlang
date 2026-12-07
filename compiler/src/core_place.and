@@ -24,7 +24,7 @@ import self.value.{wide}
 /// `Never` part has no values, so a local of it is never written.
 pub fn held(g: Globals, t: Ty) -> bool {
     match t {
-        .Int(_) | .Bool | .Str | .String | .Unit | .Never => true,
+        .Int(_) | .Bool | .Char | .Str | .String | .Unit | .Never => true,
         .Array(a) => held(g, g.tables.arrays[a as usize].0),
         .Slice(s) => held(g, g.tables.slices[s as usize]),
         .Ref(r) => !g.tables.refs[r as usize].1 && held(g, g.tables.refs[r as usize].0),

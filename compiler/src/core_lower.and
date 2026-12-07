@@ -105,7 +105,7 @@ pub fn kind_name(k: ExprKind) -> str {
 /// that: a debug build reports memory still allocated at exit, but only a
 /// program that leaks (`forget`, a `Box`, raw memory) can have any, and
 /// none of those is lowered yet.
-pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Bool || t is .Str || t is .String }
+pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Bool || t is .Char || t is .Str || t is .String }
 
 /// The text built-ins the interpreter runs (`interp.and` `text_op`).
 pub fn text_builtin(n: str) -> bool {
@@ -383,6 +383,7 @@ impl Lower {
                 _ => Err(self.refuse(span, "an integer literal of another type")),
             },
             .Bool(v) => Ok(Out.Value(self.lit(Lit.Bool(v), span))),
+            .Char(c) => Ok(Out.Value(self.lit(Lit.Char(c as u32), span))),
             .Str(s) => Ok(Out.Value(self.lit(Lit.Str(s.clone()), span))),
             .Unit => Ok(Out.Unit),
             .Local(id) => {
@@ -463,7 +464,7 @@ impl Lower {
         const lt = b.exprs.get(l).ty
         const compare = op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge
         const prim = match lt {
-            .Int(_) | .Bool | .Str | .String if compare => Prim.Compare(op),
+            .Int(_) | .Bool | .Char | .Str | .String if compare => Prim.Compare(op),
             .Int(t) => self.arith(op, t, span)?,
             _ => return Err(self.refuse(span, "this operator on this type")),
         }
@@ -614,6 +615,11 @@ impl Lower {
                         return Err(self.refuse(span, "formatting a value of this type"))
                     }
                     match self.operand(g, src, b, e)? {
+                        // A `char` is held as its scalar value; its text is
+                        // the character.
+                        Some(v) if b.exprs.get(e).ty is .Char => {
+                            vals.push(self.compute(Prim.Text("CharToString"), [self.fb.here(v, span)][..], span, Rule.Format))
+                        },
                         Some(v) => vals.push(v),
                         None => return Ok(false),
                     }

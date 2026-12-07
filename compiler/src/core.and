@@ -64,6 +64,12 @@ pub copy enum Prim {
     Split,
     /// The bytes of a `str`, as `u8` values.
     Bytes,
+    /// The `char`s of a `str`.
+    Chars,
+    /// The byte offset of each `char` of a `str`.
+    CharStarts,
+    /// The lines of a `str`, as `and_str_next_line` finds them.
+    Lines,
     /// An integer or a boolean (0 or 1) converted to the type: by `as!`,
     /// wrapping (`true`), or by `as`, which only converts to a type
     /// holding every value.
@@ -92,6 +98,9 @@ impl Prim {
             .TextRange(lo, hi) => "text_range.{lo}.{hi}",
             .Split => "split".to_string(),
             .Bytes => "bytes".to_string(),
+            .Chars => "chars".to_string(),
+            .CharStarts => "char_starts".to_string(),
+            .Lines => "lines".to_string(),
             .Unary(op, t) => "{unop_name(op)}.{t.name()}",
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
         }
@@ -123,6 +132,8 @@ pub enum Lit {
     Str(String),
     Int(Wide, IntTy),
     Bool(bool),
+    /// A `char`, held as its scalar value, as constants hold it.
+    Char(u32),
 }
 
 /// An operand: a value read without consuming anything, or a slot lent
@@ -264,6 +275,7 @@ pub fn dump_core(p: CoreProgram) -> String {
             .Str(s) => out.push_str("  lit {i} str {quoted(s.as_str())}\n"),
             .Int(w, t) => out.push_str("  lit {i} int {w.to_string()} {t.name()}\n"),
             .Bool(b) => out.push_str("  lit {i} bool {b}\n"),
+            .Char(c) => out.push_str("  lit {i} char {c}\n"),
         }
     }
     for (i, f) in p.fns.enumerate() {
