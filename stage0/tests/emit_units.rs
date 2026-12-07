@@ -56,42 +56,38 @@ fn emit_c_units_compile_and_link_to_the_program() {
     assert_eq!(read(one.join("common.h")), "");
     assert!(read(one.join("unit-0000.c")).as_bytes() == printed.stdout, "the one unit differs from `emit-c`");
     assert_eq!(read(one.join("libraries")), "m\n");
+    assert_eq!(read(one.join("version")), "1\n");
+    assert_eq!(read(one.join("ldflags")), "-lm\n-lm\n", "the @link library, then the runtime's -lm");
 
     let split = tmp.join("split");
     emit("0", &split);
     assert_eq!(read(split.join("libraries")), "m\n");
     let units: Vec<String> = read(split.join("units")).lines().map(str::to_string).collect();
     assert!(units.len() > 1, "not split: {units:?}");
+    // Compiled and linked only with what the directory says.
+    let cflags: Vec<String> = read(split.join("cflags")).lines().map(str::to_string).collect();
+    let ldflags: Vec<String> = read(split.join("ldflags")).lines().map(str::to_string).collect();
+    assert!(cflags.contains(&"-DAND_CONTRACTS=2".to_string()), "debug contract level: {cflags:?}");
     let mut objects = Vec::new();
     for u in &units {
         let obj = format!("{u}.o");
         let mut cc = stage0::driver::cc_command();
         let out = Command::new(cc.remove(0))
             .args(cc)
-            .args([
-                "-std=c11",
-                "-fno-strict-aliasing",
-                "-fwrapv",
-                "-ffp-contract=off",
-                "-w",
-                "-c",
-                u.as_str(),
-                "-o",
-                obj.as_str(),
-            ])
+            .args(&cflags)
+            .args(["-c", u.as_str(), "-o", obj.as_str()])
             .current_dir(&split)
             .output()
             .unwrap();
         assert!(out.status.success(), "{u}: {}", String::from_utf8_lossy(&out.stderr));
         objects.push(obj);
     }
-    let libraries: Vec<String> = read(split.join("libraries")).lines().map(|l| format!("-l{l}")).collect();
     let mut cc = stage0::driver::cc_command();
     let out = Command::new(cc.remove(0))
         .args(cc)
         .args(&objects)
         .args(["-o", "program"])
-        .args(&libraries)
+        .args(&ldflags)
         .current_dir(&split)
         .output()
         .unwrap();
@@ -99,4 +95,85 @@ fn emit_c_units_compile_and_link_to_the_program() {
     let run = Command::new(split.join("program")).output().unwrap();
     assert!(run.status.success());
     assert_eq!(String::from_utf8_lossy(&run.stdout), "3.0000 5 1.5\n");
+}
+
+/// The profile and contract level reach `cflags`; the C is the same.
+#[test]
+fn emit_c_units_cflags_follow_the_profile() {
+    let root = fixtures::root();
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("emit-c-units-profile");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let emit = |extra: &[&str], dir: &str| {
+        let out = Command::new(compiler())
+            .args(["emit-c", "--units", "--error-format=short"])
+            .args(extra)
+            .arg("tests/run/hello.and")
+            .arg("-o")
+            .arg(tmp.join(dir))
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        std::fs::read_to_string(tmp.join(dir).join("cflags")).unwrap()
+    };
+    let debug = emit(&[], "debug");
+    let release = emit(&["--release", "--contracts=none"], "release");
+    assert!(
+        debug.contains("-O1\n")
+            && debug.contains("-DAND_COUNT_ALLOCS\n")
+            && debug.contains("-DAND_CONTRACTS=2\n"),
+        "{debug}"
+    );
+    assert!(
+        release.contains("-O2\n")
+            && !release.contains("AND_COUNT_ALLOCS")
+            && release.contains("-DAND_CONTRACTS=0\n"),
+        "{release}"
+    );
+    let unit = |d: &str| std::fs::read(tmp.join(d).join("unit-0000.c")).unwrap();
+    assert!(unit("debug") == unit("release"), "the C differs between profiles");
+}
+
+/// `DIR` is replaced whole or not at all: a directory that holds files is
+/// refused, its files are left alone, and nothing else is left behind.
+/// Usage errors exit 2.
+#[test]
+fn emit_c_units_refuses_a_used_directory_and_bad_usage() {
+    let root = fixtures::root();
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("emit-c-units-errors");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(tmp.join("used")).unwrap();
+    std::fs::write(tmp.join("used").join("unit-0005.c"), "old").unwrap();
+    let run = |args: &[&str]| Command::new(compiler()).args(args).current_dir(&root).output().unwrap();
+    let used = tmp.join("used");
+    let out = run(&[
+        "emit-c",
+        "--units",
+        "--error-format=short",
+        "tests/run/hello.and",
+        "-o",
+        used.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("must not exist or must be empty"));
+    assert_eq!(std::fs::read_to_string(used.join("unit-0005.c")).unwrap(), "old");
+    let names: Vec<_> = std::fs::read_dir(&tmp).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("used")], "a temporary directory was left behind");
+
+    let empty = tmp.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    assert!(run(&[
+        "emit-c",
+        "--units",
+        "--error-format=short",
+        "tests/run/hello.and",
+        "-o",
+        empty.to_str().unwrap()
+    ])
+    .status
+    .success());
+    assert!(empty.join("unit-0000.c").exists());
+
+    assert_eq!(run(&["emit-c", "--units", "tests/run/hello.and"]).status.code(), Some(2), "no -o");
+    assert_eq!(run(&["build", "--units", "tests/run/hello.and"]).status.code(), Some(2), "not emit-c");
 }

@@ -148,7 +148,7 @@ fn cc_command() -> List[String] {
 
 /// The C compiler flags of a build: `-O2` for release, `-O1` with
 /// allocation counting for debug, and the contract level.
-fn cc_flags(release: bool, contracts: i32) -> List[String] {
+pub fn cc_flags(release: bool, contracts: i32) -> List[String] {
     var flags = List[String].new()
     // No fused multiply-add: float results are exactly IEEE 754's.
     for f in ["-std=c11", "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"] {
@@ -190,6 +190,14 @@ fn link_args(libraries: [String]) -> List[String] {
         links.push("-l{l}")
     }
     links
+}
+
+/// The linker arguments after the objects: `-l` for each library, then
+/// the C math library, which the runtime uses.
+pub fn link_flags(libraries: [String]) -> List[String] {
+    var flags = link_args(libraries)
+    flags.push("-lm".to_string())
+    flags
 }
 
 /// The command for the C compiler with its own arguments (from `CC`).
