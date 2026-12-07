@@ -189,16 +189,18 @@ pub enum Lit {
 }
 
 /// An operand: a value read without consuming anything, or a slot lent
-/// for the operation to change in place (`mut`).
+/// for a text primitive to change in place. A `mut` argument of a call
+/// is a value: the address of its place.
 pub copy enum Input {
     Copy(u32),
     Loan(u32),
 }
 
 /// One step of a path into a slot: a field, an element at the index in a
-/// value already checked against the length, or the element a pointer
-/// value points at, moved by an offset (value `.0`).
-pub copy enum Step { Field(u32), Index(u32), Cell(u32) }
+/// value already checked against the length, what the pointer held
+/// there points at (`Deref`), or that moved by an offset in elements
+/// (`Cell`, value `.0`).
+pub copy enum Step { Field(u32), Index(u32), Cell(u32), Deref }
 
 pub enum CoreOp {
     /// Defines value `.0` as literal `.1`.
@@ -440,6 +442,7 @@ fn dump_path(path: [Step]) -> String {
             .Field(i) => out.push_str(".{i}".as_str()),
             .Index(v) => out.push_str("[v{v}]".as_str()),
             .Cell(v) => out.push_str("@[v{v}]".as_str()),
+            .Deref => out.push_str(".*"),
         }
     }
     out

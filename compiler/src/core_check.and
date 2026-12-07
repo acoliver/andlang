@@ -87,6 +87,7 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
         },
         .CallValue(out, fv, inputs) => {
             use_value(at, fv, defined[..], mut problems)
+            no_loans(at, inputs[..], mut problems)
             uses(f, at, out, inputs[..], mut defined, mut problems)
         },
         .Compute(out, prim, inputs) => {
@@ -104,8 +105,19 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
             } else if p.fns[callee as usize].env || p.fns[callee as usize].params.len() != inputs.len() {
                 problems.push("{at}: {inputs.len()} arguments for the {p.fns[callee as usize].params.len()} parameters of function {callee}")
             }
+            no_loans(at, inputs[..], mut problems)
             uses(f, at, out, inputs[..], mut defined, mut problems)
         },
+    }
+}
+
+/// The arguments of a call are values: a `mut` argument is the address
+/// of its place, not a slot lent.
+fn no_loans(at: str, inputs: [Input], mut problems: List[String]) {
+    for input in inputs {
+        if input is .Loan(s) {
+            problems.push("{at}: slot s{s} is lent to a call")
+        }
     }
 }
 
@@ -175,7 +187,7 @@ fn steps(at: str, path: [Step], defined: [bool], mut problems: List[String]) {
     for st in path {
         match st {
             .Index(v) | .Cell(v) => use_value(at, v, defined, mut problems),
-            .Field(_) => {},
+            .Field(_) | .Deref => {},
         }
     }
 }

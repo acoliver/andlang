@@ -1,0 +1,15 @@
+// spec: types.slice, own.param
+// since: v0.09
+// stdout: 9 2 9\n
+// A view held in a local and lent as `mut` is written through: the
+// elements it views change, not a copy of them.
+fn set(mut s: [i64], v: i64) {
+    s[0] = v
+}
+
+fn main() {
+    var a = [1, 2]
+    var s = a[..]
+    set(mut s, 9)
+    println("{a[0]} {a[1]} {s[0]}")
+}

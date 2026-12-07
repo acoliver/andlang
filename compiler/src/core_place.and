@@ -5,8 +5,9 @@
 // An aggregate is a value in its slot, and a view (`[T]`) is a copy of
 // the elements it views. The law of exclusivity ([own.excl]) makes
 // that the same as reading through the original: nothing can change
-// the viewed elements while the view is live, and a `mut` argument is
-// the only access to its place for the call (`interp.and` `call`).
+// the viewed elements while the view is live. Writing through a view
+// is a different matter: a copy would not reach the elements, so a
+// view lent as `mut` is refused (`core_fn.and` `call_arguments`).
 
 import self.ast.{Span}
 import self.types.{Ty, IntTy}
@@ -42,7 +43,9 @@ fn held_in(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
         .Formatter => true,
         .Array(a) => held_in(g, g.tables.arrays[a as usize].0, mut seen),
         .Slice(s) => held_in(g, g.tables.slices[s as usize], mut seen),
-        .Ref(r) => !g.tables.refs[r as usize].1 && held_in(g, g.tables.refs[r as usize].0, mut seen),
+        // A shared reference is a copy of what it refers to; a `mut ref`
+        // is its address (`core_fn.and`).
+        .Ref(r) => held_in(g, g.tables.refs[r as usize].0, mut seen),
         // A box is held as its contents: it is their only owner.
         .Boxed(x) => {
             const inner = g.tables.boxes[x as usize]
@@ -196,7 +199,9 @@ impl Lower {
                 // box as its contents.
                 .Deref if t is .Ref(r) && !g.tables.refs[r as usize].1 => {},
                 .Deref if t is .Boxed(_) => {},
-                .Deref if t is .Ptr(_) => steps.push(Step.Cell(self.lit(Lit.Int(wide(false, 0), IntTy.Isize), span))),
+                // A `mut ref` and a raw pointer are the address of what
+                // they refer to.
+                .Deref if t is .Ptr(_) || t is .Ref(_) => steps.push(Step.Deref),
                 .Deref => return Err(self.refuse(span, "a dereference of this type")),
             }
             t = g.proj_ty(t, pr)
@@ -250,6 +255,7 @@ impl Lower {
             match st {
                 .Index(v) => out.push(Step.Index(self.fb.here(v, span))),
                 .Cell(v) => out.push(Step.Cell(self.fb.here(v, span))),
+                .Deref => out.push(Step.Deref),
                 .Field(i) => out.push(Step.Field(i)),
             }
         }
@@ -348,8 +354,11 @@ impl Lower {
             // refers to.
             .Deref(base) if b.exprs.get(base).ty is .Boxed(_) => self.expr(g, src, b, base),
             .Deref(base) if b.exprs.get(base).ty is .Ref(r) && !g.tables.refs[r as usize].1 => self.expr(g, src, b, base),
-            // What a raw pointer that is not a place points at.
-            .Deref(base) if b.exprs.get(base).ty is .Ptr(_) => self.apply(g, src, b, span, Prim.Raw("PtrRead"), base, Rule.Place),
+            // What a raw pointer or a `mut ref` that is not a place
+            // points at.
+            .Deref(base) if b.exprs.get(base).ty is .Ptr(_) || b.exprs.get(base).ty is .Ref(_) => {
+                self.apply(g, src, b, span, Prim.Raw("PtrRead"), base, Rule.Place)
+            },
             _ => Err(self.refuse(span, "a projection of this expression")),
         }
     }

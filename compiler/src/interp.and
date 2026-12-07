@@ -14,7 +14,7 @@ import self.diag.{line_col}
 import self.ir.{ContractSide}
 import self.interp_fmt.{spec_text, debug_text, display_text}
 import self.int_methods.{int_method}
-import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, field_position, cells, raw, overflows}
+import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, cells, raw, overflows}
 import std.process
 
 /// The exit status of a panic ([err.panic]).
@@ -23,7 +23,7 @@ const PANIC_STATUS: i32 = 101
 /// Runs the program from its entry; returns the exit status.
 pub fn run_core(p: CoreProgram) -> i32 {
     var heap = new_heap()
-    const r = call(p, p.entry as usize, List.new(), None, mut heap).0
+    const r = call(p, p.entry as usize, List.new(), None, mut heap)
     if p.main_error is Some(class) && r is .Variant(1, _) {
         const e = match r {
             .Variant(_, payload) => payload[0].clone(),
@@ -40,15 +40,13 @@ pub fn run_core(p: CoreProgram) -> i32 {
     0
 }
 
-/// Runs function `i` with its arguments; its result (`()` if none), and
-/// the final values of its parameters. A `mut` argument is passed in and
-/// copied back out: the law of exclusivity ([own.excl]) leaves nothing
-/// else able to reach the place during the call, so that is the same as
-/// changing it in place. The call's slots are an allocation while it
+/// Runs function `i` with its arguments; its result (`()` if none). A
+/// `mut` argument is the address of its place, and the callee changes
+/// the place through it. The call's slots are an allocation while it
 /// runs (`interp_mem.enter`), so that a pointer can name one. `caller`
 /// is the call that entered the standard library, for a library
 /// function.
-fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut heap: Heap) -> (Value, List[Value]) {
+fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut heap: Heap) -> Value {
     ref f = p.fns[i]
     var slots = List[Value].with_capacity(f.slots as usize)
     while slots.len() < f.slots as usize {
@@ -81,12 +79,8 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut hea
                     Some(x) => vals[x as usize].clone(),
                     None => Value.Unit,
                 }
-                var after = leave(mut heap, frame)
-                var finals = List[Value].with_capacity(f.params.len())
-                for s in f.params {
-                    finals.push(std.mem.replace(mut after[s as usize], Value.Unit))
-                }
-                return (r, finals)
+                const _ = leave(mut heap, frame)
+                return r
             },
             .Goto(t) => { b = t as usize },
             .Branch(c, t, e) => { b = if truth(vals[c as usize]) { t as usize } else { e as usize } },
@@ -129,14 +123,14 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], frame: us
         // are reported; within it, `site` is already that call. The call
         // is also where a precondition of the callee fails.
         .Call(out, callee, inputs) => {
-            const r = call_with(p, callee as usize, None, inputs[..], vals[..], frame, moved[..], Some(site), mut heap)
+            const r = call_with(p, callee as usize, None, inputs[..], vals[..], Some(site), mut heap)
             if out is Some(v) {
                 vals[v as usize] = r
             }
         },
         .CallValue(out, fv, inputs) => {
             var (callee, first) = callee_of(p, vals[fv as usize])
-            const r = call_with(p, callee, take first, inputs[..], vals[..], frame, moved[..], Some(site), mut heap)
+            const r = call_with(p, callee, take first, inputs[..], vals[..], Some(site), mut heap)
             if out is Some(v) {
                 vals[v as usize] = r
             }
@@ -203,8 +197,9 @@ fn fn_value(f: u32, inputs: [Input], vals: [Value]) -> Value {
 }
 
 /// Destroys value `v` with glue `glue`, as its C drop function does: its
-/// `Drop` implementation, given the value to change, then the parts of
-/// what it leaves, each by its own glue. `()` is a part moved out.
+/// `Drop` implementation, given the address of the value (in a cell of
+/// its own, since it has been taken out of its place), then the parts
+/// of what it leaves, each by its own glue. `()` is a part moved out.
 fn destroy(p: CoreProgram, glue: u32, take v: Value, site: Site, mut heap: Heap) {
     if v is .Unit {
         return
@@ -212,9 +207,13 @@ fn destroy(p: CoreProgram, glue: u32, take v: Value, site: Site, mut heap: Heap)
     ref gl = p.glues[glue as usize]
     var x = v
     if gl.drop_fn is Some(f) {
+        var cell = List[Value].new()
+        cell.push(take x)
+        const at = enter(mut heap, take cell)
         var args = List[Value].new()
-        args.push(take x)
-        var (_, after) = call(p, f as usize, take args, Some(site), mut heap)
+        args.push(slot_address(at, 0))
+        const _ = call(p, f as usize, take args, Some(site), mut heap)
+        var after = leave(mut heap, at)
         x = std.mem.replace(mut after[0], Value.Unit)
     }
     match gl.parts {
@@ -264,32 +263,17 @@ fn reported(library: bool, site: Site, caller: Site?) -> Site {
     }
 }
 
-/// A call: each argument copied, or (`Loan`) moved out of its slot and
-/// copied back after the call; a closure's environment (`first`) comes
-/// first.
-fn call_with(p: CoreProgram, callee: usize, take first: Value?, inputs: [Input], vals: [Value], frame: usize, moved: [bool], caller: Site?, mut heap: Heap) -> Value {
+/// A call: its arguments, after a closure's environment (`first`).
+fn call_with(p: CoreProgram, callee: usize, take first: Value?, inputs: [Input], vals: [Value], caller: Site?, mut heap: Heap) -> Value {
     var args = List[Value].with_capacity(inputs.len() + 1)
-    const skip: usize = if first is Some(_) { 1 } else { 0 }
     var env = first
     if take env is Some(e) {
         args.push(take e)
     }
     for input in inputs {
-        match input {
-            .Copy(v) => args.push(vals[v as usize].clone()),
-            .Loan(s) => {
-                live(moved, s)
-                args.push(take_slot(mut heap, frame, s as usize))
-            },
-        }
+        args.push(get(input, vals))
     }
-    var (r, finals) = call(p, callee, take args, caller, mut heap)
-    for (k, input) in inputs.enumerate() {
-        if input is .Loan(s) {
-            set_slot(mut heap, frame, s as usize, std.mem.replace(mut finals[k + skip], Value.Unit))
-        }
-    }
-    r
+    call(p, callee, take args, caller, mut heap)
 }
 
 /// The parts of an aggregate value.

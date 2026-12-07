@@ -11,10 +11,11 @@ import self.types.{Ty, IntTy}
 import self.ir.{Expr, CallArg}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.core.{CoreOp, CoreTerm, CoreFn, Rule, Lit, Prim, Step}
+import self.core.{CoreOp, CoreTerm, CoreFn, Rule, Lit, Prim, Input, Step}
 import self.core_build.{new_builder}
 import self.core_lower.{Lower, Out, Unsupported, Pending}
-import self.core_place.{held, Located, WriteBack}
+import self.core_place.{held, Located}
+import self.core_mem.{place_type}
 import self.value.{wide}
 
 impl Lower {
@@ -83,20 +84,60 @@ impl Lower {
             Some(v) => v,
             None => return Ok(Out.Never),
         }
-        var back = List[WriteBack].new()
-        const inputs = match self.arguments(g, src, b, span, args, mut back)? {
+        const inputs = match self.call_arguments(g, src, b, span, args)? {
             Some(x) => x,
             None => return Ok(Out.Never),
         }
         const callee = self.fb.here(fv, span)
         const out = if ty is .Unit || ty is .Never { None } else { Some(self.fb.value()) }
         self.emit(CoreOp.CallValue(out, callee, inputs), span, Rule.Call)
-        self.write_back(back[..], span)
         if ty is .Never {
             self.end(CoreTerm.Unreachable, span, Rule.Call)
             return Ok(Out.Never)
         }
         Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
+    }
+
+    /// The arguments of a call, left to right: each a value, a `mut` one
+    /// the address of its place, its indices evaluated in turn, as the
+    /// compiled program passes a pointer (emit_types.and
+    /// `param_by_pointer`). None if one never completes.
+    pub fn call_arguments(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg]) -> Result[List[Input]?, Unsupported] {
+        var vals = List[u32].new()
+        for a in args {
+            match a {
+                .Borrow(e) | .Take(e) => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(None),
+                },
+                // A view is held as a copy of its elements, so a write
+                // through one lent as `mut` would not reach them.
+                .Mut(p, _) if place_type(g, b, p) is .Slice(_) => return Err(self.refuse(span, "a view lent as `mut`")),
+                .Mut(p, at) => match self.mut_ref(g, src, b, p, at)? {
+                    .Value(v) => vals.push(v),
+                    _ => return Ok(None),
+                },
+                .MutView(_, _, _) => return Err(self.refuse(span, "a `mut` view argument")),
+            }
+        }
+        var inputs = List[Input].new()
+        for v in vals {
+            inputs.push(Input.Copy(self.fb.here(v, span)))
+        }
+        Ok(Some(inputs))
+    }
+
+    /// A `mut` parameter holds the address of the argument's place: the
+    /// parameter names what that points at.
+    pub fn by_address(mut self, b: Body, params: [u32]) {
+        for p in params {
+            ref l = b.locals[p as usize]
+            if l.kind is .Param(.Mut) {
+                var steps = List[Step].new()
+                steps.push(Step.Deref)
+                self.aliases.push((p, Located { slot: p, steps, ty: l.ty }))
+            }
+        }
     }
 
     /// A closure's body as a function: the environment, then the
@@ -131,13 +172,13 @@ impl Lower {
             if t is .Unit {
                 continue
             }
-            const zero = self.lit(Lit.Int(wide(false, 0), IntTy.Isize), span)
             var steps = List[Step].new()
             steps.push(Step.Field(k))
-            steps.push(Step.Cell(zero))
+            steps.push(Step.Deref)
             self.aliases.push((c.0, Located { slot: env, steps, ty: t }))
             k += 1
         }
+        self.by_address(b, params)
         self.lifted_body(g, src, b, params, body)?
         const blocks = self.fb.take_blocks()
         Ok(CoreFn { source: self.cur_fn as! u32, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })

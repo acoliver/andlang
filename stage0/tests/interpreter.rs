@@ -109,8 +109,8 @@ fn interpreter_matches_compiled_run_fixtures() {
         differ.len()
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(same + pending, 532, "applicable run fixtures");
-    assert_eq!(same, 490, "run fixtures identical when interpreted");
+    assert_eq!(same + pending, 534, "applicable run fixtures");
+    assert_eq!(same, 499, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -127,7 +127,7 @@ fn contract_levels_match_compiled() {
 /// the interpreter and a release build agree on the box fixtures.
 #[test]
 fn release_builds_match_compiled() {
-    assert_eq!(builds_match("box", &[&["--release"]]), 4, "release box fixture runs compared");
+    assert_eq!(builds_match("box", &[&["--release"]]), 5, "release box fixture runs compared");
 }
 
 /// Compares the fixtures in `tests/run/{dir}` the interpreter runs,

@@ -245,10 +245,15 @@ impl Lower {
         self.aliases.clear()
         self.fb.slots = b.locals.len() as! u32
         const end = Span { start: 0, end: 0 }
+        var params = List[u32].new()
+        for k in 0..g.sigs[i].params.len() {
+            params.push(k as! u32)
+        }
+        self.by_address(b, params[..])
         // The `take` parameters are owned by the function.
         const depth = self.push_scope()
-        for k in 0..g.sigs[i].params.len() {
-            self.scope_add(g, b, k as! u32)
+        for k in params {
+            self.scope_add(g, b, k)
         }
         if b.root is Some(root) {
             const out = self.block(g, src, b, root)?
@@ -264,10 +269,6 @@ impl Lower {
         }
         const blocks = self.fb.take_blocks()
         const library = g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:")
-        var params = List[u32].new()
-        for k in 0..g.sigs[i].params.len() {
-            params.push(k as! u32)
-        }
         Ok(CoreFn { source: i as! u32, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library })
     }
 
@@ -535,6 +536,7 @@ impl Lower {
             },
             .Field(..) | .Index(..) | .Deref(_) | .Static(_) => self.projection(g, src, b, e),
             .AddrOf(p, false) => self.read_place(g, src, b, p, span),
+            .AddrOf(p, true) => self.mut_ref(g, src, b, p, span),
             .Struct(_, fields) => self.build_struct(g, src, b, span, Prim.Build, fields[..]),
             .Variant(_, v, fields) => self.build_struct(g, src, b, span, Prim.Variant(v), fields[..]),
             .Match(scrut, arms, moves) => self.match_expr(g, src, b, ty, span, scrut, arms[..], moves),
@@ -655,9 +657,9 @@ impl Lower {
         Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
     }
 
-    /// The arguments of a call or built-in, left to right: each a value,
-    /// or (`mut`) the slot lent for it, with what to write back after.
-    /// None if one never completes.
+    /// The arguments of a text built-in, left to right: each a value, or
+    /// (`mut`) the slot lent for it, with what to write back after. None
+    /// if one never completes.
     pub fn arguments(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg], mut back: List[WriteBack]) -> Result[List[Input]?, Unsupported] {
         var vals = List[Input].new()
         for a in args {
@@ -685,22 +687,21 @@ impl Lower {
 
     /// A call of a function of the program: the arguments left to right,
     /// then the call (`sem.desugar.call`, `sem.desugar.args`). Values of
-    /// these types are copied, whether the parameter borrows or takes.
+    /// these types are copied, whether the parameter borrows or takes; a
+    /// `mut` argument is the address of its place (`call_arguments`).
     pub fn call(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, f: usize, args: [CallArg]) -> Result[Out, Unsupported] {
         for p in g.sigs[f].params {
             if !held(g, p.ty) {
                 return Err(self.refuse(span, "a parameter of type `{g.ty_name(src, p.ty)}`".as_str()))
             }
         }
-        var back = List[WriteBack].new()
-        const inputs = match self.arguments(g, src, b, span, args, mut back)? {
+        const inputs = match self.call_arguments(g, src, b, span, args)? {
             Some(x) => x,
             None => return Ok(Out.Never),
         }
         const callee = self.callee(f)
         const out = if ty is .Unit || ty is .Never { None } else { Some(self.fb.value()) }
         self.emit(CoreOp.Call(out, callee, inputs), span, Rule.Call)
-        self.write_back(back[..], span)
         if ty is .Never {
             self.end(CoreTerm.Unreachable, span, Rule.Call)
             return Ok(Out.Never)
@@ -751,8 +752,8 @@ impl Lower {
 
     /// The text user function `f` (a `fmt(self, mut f: Formatter)`)
     /// writes for value `v`: a formatter is a slot holding the text so
-    /// far, lent to the call. Its result is not looked at, as in the
-    /// compiled program.
+    /// far, whose address the call is given. Its result is not looked
+    /// at, as in the compiled program.
     fn user_fmt(mut self, g: Globals, f: usize, v: u32, span: Span) -> Result[u32, Unsupported] {
         const slot = self.fb.slot()
         const empty = self.lit(Lit.Str(String.new()), span)
@@ -761,7 +762,7 @@ impl Lower {
         if !(g.sigs[f].params[0].ty is .Unit) {
             inputs.push(Input.Copy(self.fb.here(v, span)))
         }
-        inputs.push(Input.Loan(slot))
+        inputs.push(Input.Copy(self.addr_at(slot, [][..], span)))
         const r = self.fb.value()
         const callee = self.callee(f)
         self.emit(CoreOp.Call(Some(r), callee, inputs), span, Rule.Format)

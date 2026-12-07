@@ -52,6 +52,10 @@ pub fn leave(mut heap: Heap, frame: usize) -> List[Value] {
     std.mem.replace(mut heap.allocs[frame], List.new())
 }
 
+/// The address of slot `s` of the call whose slots are allocation
+/// `frame`.
+pub fn slot_address(frame: usize, s: usize) -> Value { Value.Ptr(frame as! u32, s as! i64, List.new()) }
+
 /// A copy of slot `s` of the call whose slots are allocation `frame`.
 pub fn slot(heap: Heap, frame: usize, s: usize) -> Value { heap.allocs[frame][s].clone() }
 
@@ -89,14 +93,15 @@ pub fn field_position(i: u32) -> u32 {
 }
 
 /// The address of the part at `steps` of slot `s` of the call whose
-/// slots are allocation `frame`: a `Cell` step goes on from what the
-/// pointer held there points at.
+/// slots are allocation `frame`: a `Deref` or `Cell` step goes on from
+/// what the pointer held there points at.
 pub fn locate(heap: Heap, frame: usize, s: usize, steps: [Step], vals: [Value]) -> Value {
-    var at = Value.Ptr(frame as! u32, s as! i64, List.new())
+    var at = slot_address(frame, s)
     for st in steps {
         at = match st {
             .Field(i) => member(take at, Part.Field(field_position(i))),
             .Index(v) => member(take at, Part.Elem(signed(int_of(vals[v as usize])))),
+            .Deref => load(heap, at),
             .Cell(off) => offset(heap, load(heap, at), signed(int_of(vals[off as usize]))),
         }
     }

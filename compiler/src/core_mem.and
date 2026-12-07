@@ -294,6 +294,16 @@ impl Lower {
         }
     }
 
+    /// `mut ref` to place `p`: its address, the indices of the place
+    /// evaluated now.
+    pub fn mut_ref(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span) -> Result[Out, Unsupported] {
+        var found = self.locate(g, src, b, p, span)?
+        match take found {
+            Some(x) => Ok(Out.Value(self.addr_at(x.slot, x.steps[..], span))),
+            None => Ok(Out.Never),
+        }
+    }
+
     /// A pointer conversion. A `*mut T` where a `*T` is expected is the
     /// same address. A shared reference to what a raw pointer points at
     /// is a copy of it, as every shared reference is held.
@@ -304,7 +314,8 @@ impl Lower {
         }
         match ty {
             .Ptr(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
-            .Ref(r) if g.tables.refs[r as usize].1 => Err(self.refuse(span, "a `mut ref` to what a raw pointer points at")),
+            // A `mut ref` to what a raw pointer points at is the address.
+            .Ref(r) if g.tables.refs[r as usize].1 && g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
             .Ref(r) if g.tables.refs[r as usize].0 == pointee && !(pointee is .Unit) => {
                 self.apply(g, src, b, span, Prim.Raw("PtrRead"), x, Rule.Place)
             },
