@@ -228,7 +228,7 @@ impl Lower {
                 GlueParts.Variants(take vs)
             },
             .Array(a) => GlueParts.Elements(self.glue(g, src, g.tables.arrays[a as usize].0)),
-            .Boxed(x) if g.needs_drop(g.tables.boxes[x as usize]) => GlueParts.Contents(self.glue(g, src, g.tables.boxes[x as usize])),
+            .Boxed(x) => GlueParts.Contents(self.part_glues(g, src, [g.tables.boxes[x as usize]][..])[0]),
             _ => GlueParts.Leaf,
         }
         self.glues[k] = Glue { drop_fn, parts }

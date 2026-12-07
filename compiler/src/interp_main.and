@@ -55,5 +55,7 @@ pub fn interp_command(o: Options) -> i32 {
         Some(c) => c,
         None => if o.release { 1 } else { 2 },
     }
+    // A debug build counts its allocations (driver.and `cc_flags`).
+    p.count_allocs = !o.release
     run_core(p)
 }

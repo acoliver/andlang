@@ -1,0 +1,16 @@
+// spec: mem.collections, expr.index, err.panic
+// since: v0.09
+// exit: 101
+// stderr: panic: index out of bounds: the len is 3 but the index is 3\n  at list_index.and:15:15\n
+// stdout: 6 3\n
+// A `List`'s index is checked against its length, not its capacity:
+// after three pushes there is room for a fourth value, but no value.
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(2)
+    xs.push(3)
+    xs[0] = 5
+    println("{xs[0] + xs[2] - xs[1]} {xs.len()}")
+    const _ = xs[3]
+}

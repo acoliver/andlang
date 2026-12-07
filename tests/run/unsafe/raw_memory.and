@@ -1,0 +1,47 @@
+// spec: mem.manual, mem.collections
+// since: v0.09
+// stdout-file: raw_memory.out
+// Raw memory as the standard library's own code uses it, and directly:
+// a list grown, shifted by `insert` and `remove` (overlapping copies),
+// `swap` and `replace` of places, `Option.take_out`, a null pointer,
+// and an allocation written, read, grown and freed.
+fn show(xs: List[i64]) -> String {
+    var out = String.new()
+    for x in xs.iter() {
+        out.push_str(" {x}")
+    }
+    out
+}
+
+fn main() {
+    var xs = List[i64].new()
+    for i in 0..6 {
+        xs.push(i * 10)
+    }
+    xs.insert(1, 5)
+    xs.insert(0, -1)
+    println(show(xs))
+    const r = xs.remove(2)
+    println("removed {r}:{show(xs)}")
+    xs.swap(0, 6)
+    println("swapped:{show(xs)}")
+    var a = 1
+    var b = 2
+    std.mem.swap(mut a, mut b)
+    const old = std.mem.replace(mut a, 7)
+    println("{a} {b} {old}")
+    var o: i64? = Some(4)
+    const t = o.take_out()
+    println("{t.unwrap_or(0)} {o.is_none()}")
+    unsafe {
+        const none = std.ptr.null[i64]()
+        var p: *mut i64 = std.mem.realloc(std.ptr.null[i64](), 2)
+        println("{none.is_null()} {p.is_null()}")
+        std.ptr.write(p, 3)
+        std.ptr.write(p.add(1), 4)
+        p = std.mem.realloc(p, 3)
+        std.ptr.write(p.add(2), std.ptr.read(p) + std.ptr.read(p.add(1)))
+        println("{std.ptr.read(p.add(2))}")
+        std.mem.free(p)
+    }
+}

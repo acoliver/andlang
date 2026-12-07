@@ -1,0 +1,296 @@
+// Raw memory in the executable core ([mem.manual]; docs/design/
+// executable-core.md, section 9, slice 4): the standard library's own
+// bodies run over allocations the interpreter models, rather than
+// `List` and `Map` being special cases. An allocation is a sequence of
+// elements, and a pointer an allocation and an element in it
+// (`value.Value.Ptr`), so a program can only reach memory through what
+// it allocated. A `List` is indexed, sliced and iterated through its
+// pointer and length, as the compiled program does (`Prim.Cells`,
+// `Step.Cell`).
+
+import self.ast.{Span}
+import self.types.{Ty, IntTy, FloatTy}
+import self.ir.{CallArg, Place}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
+import self.core_lower.{Lower, Out, Unsupported}
+import self.value.{wide}
+
+/// Whether `t` is a `List` instance (`@lang("list")`).
+pub fn is_list(g: Globals, t: Ty) -> bool {
+    g.list_tpl is Some(l) && g.nominal_template(t) == Ty.Struct(l)
+}
+
+/// The type of place `p` of body `b`.
+pub fn place_type(g: Globals, b: Body, p: Place) -> Ty {
+    var t = match p.root {
+        .Local(id) => b.locals[id as usize].ty,
+        .Static(i) => match g.static_state[i as usize] {
+            .Done(t, _) => t,
+            _ => Ty.Error,
+        },
+    }
+    for pr in p.path {
+        t = g.proj_ty(t, pr)
+    }
+    t
+}
+
+/// Whether a value of type `t` may own a `String`'s buffer, directly or
+/// through a box or raw memory.
+fn owns_text(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
+    for s in seen {
+        if s == t {
+            return false
+        }
+    }
+    seen.push(t)
+    match t {
+        .String => true,
+        .Array(a) => owns_text(g, g.tables.arrays[a as usize].0, mut seen),
+        .Boxed(x) => owns_text(g, g.tables.boxes[x as usize], mut seen),
+        .Ptr(r) => owns_text(g, g.tables.refs[r as usize].0, mut seen),
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                if owns_text(g, e, mut seen) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(s) => {
+            for f in g.structs[s as usize].fields {
+                if owns_text(g, f.ty, mut seen) {
+                    return true
+                }
+            }
+            false
+        },
+        .Enum(e) => {
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    if owns_text(g, f.ty, mut seen) {
+                        return true
+                    }
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// The raw operations the interpreter runs.
+pub fn raw_builtin(n: str) -> bool {
+    match n {
+        "PtrNull" | "PtrIsNull" | "PtrAdd" | "PtrOffset" | "PtrRead" | "PtrWrite" => true,
+        "PtrCopy" | "PtrCopyNonoverlapping" | "MemAlloc" | "MemRealloc" | "MemFree" => true,
+        "MemSwap" | "MemReplace" | "MemForget" => true,
+        _ => false,
+    }
+}
+
+fn round_up(n: u64, align: u64) -> u64 { (n + align - 1) / align * align }
+
+/// The size and alignment of the C type of `t` (LP64, as the C emitter
+/// lays it out: fields in order, an enum as its tag and a union of its
+/// payloads); (0, 1) for a type with no storage, None for one not
+/// computed.
+pub fn c_layout(g: Globals, t: Ty) -> (u64, u64)? {
+    match t {
+        .Int(i) => Some(match i {
+            .I8 | .U8 => (1, 1),
+            .I16 | .U16 => (2, 2),
+            .I32 | .U32 => (4, 4),
+            _ => (8, 8),
+        }),
+        .Float(f) => Some(if f is .F32 { (4, 4) } else { (8, 8) }),
+        .Bool => Some((1, 1)),
+        .Char => Some((4, 4)),
+        .Ptr(_) | .Ref(_) | .Boxed(_) => Some((8, 8)),
+        .Str | .Slice(_) => Some((16, 8)),
+        .String => Some((24, 8)),
+        .Unit | .Never => Some((0, 1)),
+        .Array(a) => {
+            const (et, n) = g.tables.arrays[a as usize]
+            const (s, al) = c_layout(g, et)?
+            Some((s * n, al))
+        },
+        .Struct(_) | .Tuple(_) => {
+            var tys = List[Ty].new()
+            const n = match t {
+                .Struct(s) => g.structs[s as usize].fields.len(),
+                .Tuple(id) => g.tables.tuples[id as usize].len(),
+                _ => 0,
+            }
+            for i in 0..n {
+                tys.push(g.ir_field_ty(t, i as! u32))
+            }
+            const (s, al) = record(g, tys[..])?
+            // C has no empty structs: one placeholder byte.
+            Some(if s == 0 { (1, 1) } else { (s, al) })
+        },
+        .Enum(e) => {
+            const tag = c_layout(g, Ty.Int(g.enums[e as usize].tag_ty))?
+            var (u, ua): (u64, u64) = (0, 1)
+            for v in g.enums[e as usize].variants {
+                var tys = List[Ty].new()
+                for f in v.fields {
+                    tys.push(f.ty)
+                }
+                const (s, al) = record(g, tys[..])?
+                if s > u {
+                    u = s
+                }
+                if al > ua {
+                    ua = al
+                }
+            }
+            const al = if ua > tag.1 { ua } else { tag.1 }
+            if u == 0 {
+                return Some(tag)
+            }
+            Some((round_up(round_up(tag.0, ua) + round_up(u, ua), al), al))
+        },
+        _ => None,
+    }
+}
+
+/// A C struct of the fields of types `tys` that have storage.
+fn record(g: Globals, tys: [Ty]) -> (u64, u64)? {
+    var (off, al): (u64, u64) = (0, 1)
+    for t in tys {
+        const (s, a) = c_layout(g, t)?
+        if s == 0 {
+            continue
+        }
+        off = round_up(off, a) + s
+        if a > al {
+            al = a
+        }
+    }
+    Some((round_up(off, al), al))
+}
+
+impl Lower {
+    /// The values of `v`, of type `t`, as a sequence: a `List`'s live
+    /// values as a view, anything else itself.
+    pub fn cells_of(mut self, g: Globals, v: u32, t: Ty, span: Span) -> u32 {
+        if !is_list(g, t) {
+            return v
+        }
+        self.compute(Prim.Cells, [self.fb.here(v, span)][..], span, Rule.Place)
+    }
+
+    /// A raw operation: its arguments left to right, then the operation;
+    /// `std.mem.swap` and `std.mem.replace` read and write their places
+    /// as the C program does through their addresses, destroying nothing.
+    pub fn raw(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, prim: Prim, args: [CallArg]) -> Result[Out, Unsupported] {
+        const n = match prim {
+            .Raw(n) => n,
+            _ => panic("a raw operation of another primitive"),
+        }
+        if n == "MemSwap" || n == "MemReplace" {
+            return self.exchange(g, src, b, span, n == "MemSwap", args)
+        }
+        // The interpreter counts the allocations of boxes and of raw
+        // memory, not a `String`'s, which the C program also counts.
+        var seen = List[Ty].new()
+        if n == "MemForget" && args[0] is .Take(x) && owns_text(g, b.exprs.get(x).ty, mut seen) {
+            return Err(self.refuse(span, "forgetting a value that owns text"))
+        }
+        var vals = List[u32].new()
+        for a in args {
+            match a {
+                .Borrow(e) | .Take(e) => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(Out.Never),
+                },
+                _ => return Err(self.refuse(span, "a raw operation on a place")),
+            }
+        }
+        if n == "MemAlloc" || n == "MemRealloc" {
+            // The element's size, as `sizeof` gives it.
+            const elem = match ty {
+                .Ptr(r) => g.tables.refs[r as usize].0,
+                _ => Ty.Unit,
+            }
+            const size = match c_layout(g, elem) {
+                Some(l) => l.0,
+                None => return Err(self.refuse(span, "an allocation of type `{g.ty_name(src, elem)}`".as_str())),
+            }
+            vals.push(self.lit(Lit.Int(wide(false, size), IntTy.Usize), span))
+        }
+        var inputs = List[Input].new()
+        for v in vals {
+            inputs.push(Input.Copy(self.fb.here(v, span)))
+        }
+        const out = if ty is .Unit { None } else { Some(self.fb.value()) }
+        self.emit(CoreOp.Compute(out, prim, take inputs), span, Rule.Intrinsic)
+        Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
+    }
+
+    /// `swap(mut a, mut b)` or `replace(mut a, v)` (the old value).
+    fn exchange(mut self, g: Globals, src: Sources, b: Body, span: Span, swap: bool, args: [CallArg]) -> Result[Out, Unsupported] {
+        var pa = match args[0] {
+            .Mut(p, _) => self.locate(g, src, b, p, span)?,
+            _ => return Err(self.refuse(span, "an exchange of a view")),
+        }
+        var a = match take pa {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        var second: u32 = 0
+        var other: (u32, List[Step])? = None
+        match args[1] {
+            .Mut(p, _) if swap => {
+                var at = match self.locate(g, src, b, p, span)? {
+                    Some(x) => x,
+                    None => return Ok(Out.Never),
+                }
+                second = self.get_at(at.slot, at.steps[..], span)
+                other = Some((at.slot, std.mem.replace(mut at.steps, List.new())))
+            },
+            .Borrow(e) | .Take(e) if !swap => {
+                second = match self.operand(g, src, b, e)? {
+                    Some(v) => v,
+                    None => return Ok(Out.Never),
+                }
+            },
+            _ => return Err(self.refuse(span, "an exchange of a view")),
+        }
+        const first = self.get_at(a.slot, a.steps[..], span)
+        self.set_at(a.slot, a.steps[..], second, span)
+        match other {
+            Some(o) => {
+                self.set_at(o.0, o.1[..], first, span)
+                Ok(Out.Unit)
+            },
+            None => Ok(Out.Value(first)),
+        }
+    }
+
+    /// The value at `steps` into `slot`.
+    pub fn get_at(mut self, slot: u32, steps: [Step], span: Span) -> u32 {
+        const v = self.fb.value()
+        if steps.is_empty() {
+            self.emit(CoreOp.Load(v, slot), span, Rule.Read)
+        } else {
+            const path = self.steps_here(steps, span)
+            self.emit(CoreOp.Get(v, slot, take path), span, Rule.Place)
+        }
+        v
+    }
+
+    /// Sets the part at `steps` into `slot` to `v`, destroying nothing.
+    pub fn set_at(mut self, slot: u32, steps: [Step], v: u32, span: Span) {
+        const x = self.fb.here(v, span)
+        if steps.is_empty() {
+            self.emit(CoreOp.Store(slot, Input.Copy(x)), span, Rule.Assign)
+        } else {
+            const path = self.steps_here(steps, span)
+            self.emit(CoreOp.Set(slot, take path, Input.Copy(x)), span, Rule.Assign)
+        }
+    }
+}

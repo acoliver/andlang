@@ -149,6 +149,9 @@ pub enum Value {
     Agg(List[Value]),
     /// An enum value: the variant index and its payload.
     Variant(u32, List[Value]),
+    /// A raw pointer, in the interpreter only: an allocation (0 for none,
+    /// the null pointer) and the element it points at.
+    Ptr(u32, i64),
 }
 
 impl Clone for Value {
@@ -161,6 +164,7 @@ impl Clone for Value {
             .Unit => Value.Unit,
             .Agg(vs) => Value.Agg(clone_values(vs[..])),
             .Variant(i, vs) => Value.Variant(i, clone_values(vs[..])),
+            .Ptr(a, k) => Value.Ptr(a, k),
         }
     }
 }
@@ -183,6 +187,7 @@ pub fn show_value(v: Value) -> String {
         .Unit => "()".to_string(),
         .Agg(vs) => "[{show_values(vs[..])}]",
         .Variant(i, vs) => "variant {i}[{show_values(vs[..])}]",
+        .Ptr(a, k) => "ptr {a}+{k}",
     }
 }
 

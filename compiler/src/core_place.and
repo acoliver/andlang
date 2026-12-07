@@ -16,6 +16,7 @@ import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
 import self.value.{wide, Value}
+import self.core_mem.{is_list}
 
 /// A type whose values the core holds so far: integers, booleans, text,
 /// tuples, arrays and views of them, structs whose destruction and
@@ -32,6 +33,8 @@ pub fn held(g: Globals, t: Ty) -> bool {
 fn held_in(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
     match t {
         .Int(_) | .Float(_) | .Bool | .Char | .Str | .String | .Unit | .Never => true,
+        // A raw pointer is an allocation and an element in it (`core_mem.and`).
+        .Ptr(_) => true,
         // A formatter is held as the text written to it so far.
         .Formatter => true,
         .Array(a) => held_in(g, g.tables.arrays[a as usize].0, mut seen),
@@ -166,6 +169,18 @@ impl Lower {
                         Some(v) => v,
                         None => return Ok(None),
                     }
+                    // A `List`'s element is reached through its pointer,
+                    // checked against its length.
+                    if is_list(g, t) {
+                        steps.push(Step.Field(1))
+                        const len = self.get_at(id, steps[..], at)
+                        const _ = steps.pop()
+                        const checked = self.compute(Prim.Bound, [self.fb.here(k, at), len][..], at, Rule.Place)
+                        steps.push(Step.Field(0))
+                        steps.push(Step.Cell(checked))
+                        t = g.proj_ty(t, pr)
+                        continue
+                    }
                     const len = self.length_at(g, id, steps[..], t, at)
                     var inputs = List[Input].new()
                     inputs.push(Input.Copy(self.fb.here(k, at)))
@@ -178,6 +193,7 @@ impl Lower {
                 // box as its contents.
                 .Deref if t is .Ref(r) && !g.tables.refs[r as usize].1 => {},
                 .Deref if t is .Boxed(_) => {},
+                .Deref if t is .Ptr(_) => steps.push(Step.Cell(self.lit(Lit.Int(wide(false, 0), IntTy.Isize), span))),
                 .Deref => return Err(self.refuse(span, "a dereference of this type")),
             }
             t = g.proj_ty(t, pr)
@@ -215,6 +231,7 @@ impl Lower {
         for st in steps {
             match st {
                 .Index(v) => out.push(Step.Index(self.fb.here(v, span))),
+                .Cell(v) => out.push(Step.Cell(self.fb.here(v, span))),
                 .Field(i) => out.push(Step.Field(i)),
             }
         }
@@ -304,6 +321,7 @@ impl Lower {
                     Some(v) => v,
                     None => return Ok(Out.Never),
                 }
+                const seq = self.cells_of(g, seq, b.exprs.get(base).ty, span)
                 const n = self.count(seq, span)
                 const checked = self.compute(Prim.Bound, [self.fb.here(k, span), n][..], span, Rule.Place)
                 Ok(Out.Value(self.compute(Prim.Element, [self.fb.here(seq, span), checked][..], span, Rule.Place)))
@@ -383,7 +401,7 @@ impl Lower {
         const bt = b.exprs.get(base).ty
         const text = bt is .Str || bt is .String
         const seq = match self.operand(g, src, b, base)? {
-            Some(v) => v,
+            Some(v) => self.cells_of(g, v, bt, span),
             None => return Ok(Out.Never),
         }
         var l = self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)

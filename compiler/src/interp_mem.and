@@ -1,0 +1,183 @@
+// The reference interpreter's memory for raw pointers ([mem.manual];
+// `core_mem.and`): each allocation is a sequence of elements, a pointer
+// an allocation and an element in it. What the C program would do as
+// undefined behavior here (a null, freed or out-of-range access) stops
+// the interpreter as its own error, so a program that does it is not
+// run as if it were defined.
+//
+// A debug build counts the allocations live, as the runtime's
+// `AND_COUNT_ALLOCS` does: `and_alloc` and `and_realloc` of no
+// allocation add one, `and_free` of one removes it.
+
+import self.core.{Input}
+import self.value.{Value, Wide, wide}
+
+/// The allocations of a run; allocation 0 is the null pointer's, which
+/// holds nothing.
+pub struct Heap {
+    pub allocs: List[List[Value]?]
+    pub live: i64
+}
+
+pub fn new_heap() -> Heap {
+    var allocs = List[List[Value]?].new()
+    allocs.push(None)
+    Heap { allocs, live: 0 }
+}
+
+/// What the C program would do as undefined behavior.
+fn undefined(what: str) -> Never {
+    panic("the interpreter met undefined behavior: {what}")
+}
+
+fn signed(w: Wide) -> i64 {
+    if w.neg { -(w.mag as! i64) } else { w.mag as! i64 }
+}
+
+/// The allocation and element of pointer `v` moved by `off` elements.
+fn cell_at(heap: Heap, v: Value, off: Wide) -> (usize, usize) {
+    const (a, k) = match v {
+        .Ptr(a, k) => (a, k + signed(off)),
+        _ => undefined("a pointer that is not one"),
+    }
+    match heap.allocs[a as usize] {
+        Some(cells) if k >= 0 && (k as! usize) < cells.len() => (a as usize, k as! usize),
+        Some(_) => undefined("an access outside its allocation"),
+        None if a == 0 => undefined("an access through a null pointer"),
+        None => undefined("an access to freed memory"),
+    }
+}
+
+/// The element pointer `v` points at, moved by `off` elements.
+pub fn cell(heap: Heap, v: Value, off: Wide) -> Value {
+    const (a, k) = cell_at(heap, v, off)
+    match heap.allocs[a] {
+        Some(cells) => cells[k].clone(),
+        None => undefined("an access to freed memory"),
+    }
+}
+
+/// Sets the element pointer `v` points at, moved by `off` elements.
+pub fn set_cell(mut heap: Heap, v: Value, off: Wide, take x: Value) {
+    const (a, k) = cell_at(heap, v, off)
+    var cells = std.mem.replace(mut heap.allocs[a], None).unwrap()
+    cells[k] = x
+    heap.allocs[a] = Some(take cells)
+}
+
+/// The live values of a `List` value (its pointer, length and capacity)
+/// as a view.
+pub fn cells(heap: Heap, list: Value) -> Value {
+    const (ptr, len) = match list {
+        .Agg(fields) => (fields[0].clone(), int_of(fields[1]).mag),
+        _ => undefined("a list that is not one"),
+    }
+    var out = List[Value].with_capacity(len as! usize)
+    for k in 0..len {
+        out.push(cell(heap, ptr, wide(false, k)))
+    }
+    Value.Agg(take out)
+}
+
+fn int_of(v: Value) -> Wide {
+    match v {
+        .Int(w) => w,
+        _ => undefined("an integer that is not one"),
+    }
+}
+
+fn arg(inputs: [Input], vals: [Value], k: usize) -> Value {
+    match inputs[k] {
+        .Copy(v) => vals[v as usize].clone(),
+        .Loan(s) => panic("the interpreter lent slot s{s} to a raw operation"),
+    }
+}
+
+/// Whether an allocation's element count (input `k`) and size (the last
+/// input) overflow, which `and_mem_realloc` reports as a panic.
+pub fn overflows(inputs: [Input], vals: [Value], k: usize) -> bool {
+    const (n, s) = (int_of(arg(inputs, vals, k)).mag, int_of(arg(inputs, vals, inputs.len() - 1)).mag)
+    s != 0 && n > u64.MAX / s
+}
+
+/// A raw operation of `std.ptr` or `std.mem` (`Prim.Raw`), as the C
+/// runtime and emitter do it; an allocation's overflow is checked first
+/// (`overflows`).
+pub fn raw(name: str, inputs: [Input], vals: [Value], mut heap: Heap) -> Value {
+    match name {
+        "PtrNull" => Value.Ptr(0, 0),
+        // A box is held as its contents; its allocation is counted.
+        "BoxNew" => {
+            heap.live += 1
+            arg(inputs, vals, 0)
+        },
+        "BoxIntoInner" => {
+            heap.live -= 1
+            arg(inputs, vals, 0)
+        },
+        "MemForget" => Value.Unit,
+        "PtrIsNull" => Value.Bool(arg(inputs, vals, 0) is .Ptr(0, _)),
+        "PtrAdd" | "PtrOffset" => match arg(inputs, vals, 0) {
+            .Ptr(a, k) => Value.Ptr(a, k + signed(int_of(arg(inputs, vals, 1)))),
+            _ => undefined("arithmetic on a pointer that is not one"),
+        },
+        "PtrRead" => cell(heap, arg(inputs, vals, 0), wide(false, 0)),
+        "PtrWrite" => {
+            set_cell(mut heap, arg(inputs, vals, 0), wide(false, 0), arg(inputs, vals, 1))
+            Value.Unit
+        },
+        "PtrCopy" | "PtrCopyNonoverlapping" => {
+            const (from, to) = (arg(inputs, vals, 0), arg(inputs, vals, 1))
+            const n = int_of(arg(inputs, vals, 2)).mag
+            // Read all, then write all: `memmove`, and for `memcpy` the
+            // same, since the ranges do not overlap.
+            var moved = List[Value].with_capacity(n as! usize)
+            for k in 0..n {
+                moved.push(cell(heap, from, wide(false, k)))
+            }
+            for k in 0..n {
+                set_cell(mut heap, to, wide(false, k), moved[k as! usize].clone())
+            }
+            Value.Unit
+        },
+        "MemAlloc" => allocate(mut heap, Value.Ptr(0, 0), int_of(arg(inputs, vals, 0)).mag),
+        "MemRealloc" => allocate(mut heap, arg(inputs, vals, 0), int_of(arg(inputs, vals, 1)).mag),
+        "MemFree" => {
+            match arg(inputs, vals, 0) {
+                .Ptr(0, _) => {},
+                .Ptr(a, 0) if heap.allocs[a as usize] is Some(_) => {
+                    heap.allocs[a as usize] = None
+                    heap.live -= 1
+                },
+                _ => undefined("a free of memory that is not an allocation"),
+            }
+            Value.Unit
+        },
+        _ => panic("the interpreter has no raw operation `{name}`"),
+    }
+}
+
+/// `and_mem_realloc(old, n, size)`: room for `n` elements, those of `old`
+/// kept; a new allocation if `old` is null.
+fn allocate(mut heap: Heap, old: Value, n: u64) -> Value {
+    var cells = match old {
+        .Ptr(0, _) => {
+            heap.allocs.push(Some(List.new()))
+            heap.live += 1
+            Value.Ptr((heap.allocs.len() - 1) as! u32, 0)
+        },
+        .Ptr(a, 0) if heap.allocs[a as usize] is Some(_) => Value.Ptr(a, 0),
+        _ => undefined("a reallocation of memory that is not an allocation"),
+    }
+    const a = match cells {
+        .Ptr(a, _) => a as usize,
+        _ => 0,
+    }
+    var items = std.mem.replace(mut heap.allocs[a], None).unwrap()
+    items.truncate(n as! usize)
+    while (items.len() as u64) < n {
+        items.push(Value.Unit)
+    }
+    heap.allocs[a] = Some(take items)
+    std.mem.replace(mut cells, Value.Unit)
+}

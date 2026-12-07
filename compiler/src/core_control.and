@@ -10,6 +10,7 @@ import self.globals.{Globals, Sources}
 import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input}
 import self.core_lower.{Lower, Out, LoopTarget, Unsupported, kind_name}
 import self.value.{wide}
+import self.core_mem.{place_type}
 
 impl Lower {
     /// Loops, jumps, `panic` and `exit`.
@@ -353,7 +354,7 @@ impl Lower {
     fn iter_source(mut self, g: Globals, src: Sources, b: Body, span: Span, it: IterSrc) -> Result[(u32, u32?)?, Unsupported] {
         match it {
             .Elems(p, false, _) => match self.read_place(g, src, b, p, span)? {
-                .Value(v) => Ok(Some((v, None))),
+                .Value(v) => Ok(Some((self.cells_of(g, v, place_type(g, b, p), span), None))),
                 _ => Ok(None),
             },
             .Split(x, sep) => {

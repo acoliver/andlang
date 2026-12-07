@@ -18,6 +18,7 @@ import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
 import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
 import self.core_drop.{Frame}
+import self.core_mem.{raw_builtin, c_layout}
 import self.core_build.{FnBuilder, new_builder}
 import self.core_place.{held, WriteBack, Located}
 import self.value.{wide, signed, bits}
@@ -86,7 +87,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Re
         .Enum(e) => fmt_class(g.enums[e as usize].variants[1].fields[0].ty),
         _ => None,
     }
-    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), entry: 0, contracts: 2, main_error })
+    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), count_allocs: false, entry: 0, contracts: 2, main_error })
 }
 
 /// The name of an expression kind, for a refusal.
@@ -443,9 +444,51 @@ impl Lower {
         }
     }
 
+    /// A call of a built-in function.
+    fn intrinsic(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, e: Id[Expr]) -> Result[Out, Unsupported] {
+        ref x = b.exprs.get(e)
+        const (n, args) = match x.kind {
+            .Intrinsic(n, args) => (n, args[..]),
+            _ => panic("a built-in call of another kind"),
+        }
+        match n {
+            "SliceLen" | "SliceIsEmpty" => self.seq_length(g, src, b, span, n == "SliceIsEmpty", args[0]),
+            // A box is held as its contents (`held`); its allocation is
+            // counted (`interp_mem.raw`).
+            "BoxNew" | "BoxIntoInner" if args.len() == 1 => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
+            _ if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args),
+            _ if raw_builtin(n) => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
+            _ if int_builtin(n) && !args.is_empty() => match args[0] {
+                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Int(t) => self.text(g, src, b, ty, span, Prim.IntMethod(n, t), args),
+                _ => Err(self.refuse(span, "an integer method of this receiver")),
+            },
+            _ => Err(self.refuse(span, "the built-in `{n}`".as_str())),
+        }
+    }
+
     /// A temporary: held until its statement ends, if it needs
     /// destroying (`sem.desugar.temp`).
+    /// A part of a temporary (`make().name`, `*r`) holds the temporary
+    /// it is part of instead (emit_expr.and `em_part_of_temp`).
     fn temporary(mut self, g: Globals, src: Sources, b: Body, inner: Id[Expr], ty: Ty, span: Span) -> Result[Out, Unsupported] {
+        var root = inner
+        var part = false
+        loop {
+            ref x = b.exprs.get(root)
+            match x.kind {
+                .Field(base, _) | .Index(base, _) | .Deref(base) => {
+                    root = base
+                    part = true
+                },
+                _ => break,
+            }
+        }
+        if part {
+            if g.needs_drop(b.exprs.get(root).ty) {
+                return Err(self.refuse(span, "a part of a temporary that needs destroying"))
+            }
+            return self.expr(g, src, b, inner)
+        }
         const out = self.expr(g, src, b, inner)?
         if out is .Value(v) && g.needs_drop(ty) {
             const _ = self.temp_slot(v, ty, span)
@@ -478,17 +521,11 @@ impl Lower {
             .Tuple(xs) | .Array(xs) => self.build(g, src, b, span, xs[..]),
             .Repeat(x, n) => self.apply(g, src, b, span, Prim.Repeat(n), x, Rule.Aggregate),
             .Slice(base, lo, hi, inclusive) => self.slice(g, src, b, span, base, lo, hi, inclusive),
-            .Intrinsic(n, args) if n == "SliceLen" || n == "SliceIsEmpty" => self.seq_length(g, src, b, span, n == "SliceIsEmpty", args[0]),
+            .Intrinsic(_, _) => self.intrinsic(g, src, b, ty, span, e),
             .Temp(inner) => self.temporary(g, src, b, inner, ty, span),
-            // A box is held as its contents (`held`).
-            .Intrinsic(n, args) if (n == "BoxNew" || n == "BoxIntoInner") && args.len() == 1 => match args[0] {
-                .Take(x) | .Borrow(x) => self.expr(g, src, b, x),
-                _ => Err(self.refuse(span, "a box of a borrowed argument")),
-            },
-            .Intrinsic(n, args) if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args[..]),
-            .Intrinsic(n, args) if int_builtin(n) && !args.is_empty() => match args[0] {
-                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Int(t) => self.text(g, src, b, ty, span, Prim.IntMethod(n, t), args[..]),
-                _ => Err(self.refuse(span, "an integer method of this receiver")),
+            .SizeOf(t, align) => match c_layout(g, t) {
+                Some(l) => Ok(Out.Value(self.lit(Lit.Int(wide(false, if align { l.1 } else { l.0 }), IntTy.Usize), span))),
+                None => Err(self.refuse(span, "the size of type `{g.ty_name(src, t)}`".as_str())),
             },
             .StrCall(n, args) if text_builtin(n) => {
                 var call_args = List[CallArg].new()
@@ -506,7 +543,6 @@ impl Lower {
                 self.emit(CoreOp.Compute(Some(out), Prim.Format, take inputs), span, Rule.Format)
                 Ok(Out.Value(out))
             },
-            .Intrinsic(n, _) => Err(self.refuse(span, "the built-in `{n}`".as_str())),
             .StrCall(n, _) => Err(self.refuse(span, "the `str` method `{n}`".as_str())),
             k => Err(self.refuse(span, "the expression `{kind_name(k)}`".as_str())),
         }

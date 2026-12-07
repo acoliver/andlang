@@ -99,6 +99,14 @@ pub copy enum Prim {
     /// wrapping (`true`), or by `as`, which only converts to a type
     /// holding every value.
     Convert(bool, IntTy),
+    /// The values of a `List` (input 0) as a view, as the compiled program
+    /// indexes, slices and iterates one through its pointer and length.
+    Cells,
+    /// A raw memory operation of `std.ptr` or `std.mem` by its checked
+    /// name (`PtrRead`, `MemRealloc`, ...), on allocations of elements;
+    /// an allocation also takes the element's size in bytes, which only
+    /// decides when a capacity overflows ([mem.manual]).
+    Raw(ref(static) str),
 }
 
 impl Prim {
@@ -136,6 +144,8 @@ impl Prim {
             .Lines => "lines".to_string(),
             .Unary(op, t) => "{unop_name(op)}.{t.name()}",
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
+            .Cells => "cells".to_string(),
+            .Raw(n) => "raw.{n}",
         }
     }
 }
@@ -181,9 +191,10 @@ pub copy enum Input {
     Loan(u32),
 }
 
-/// One step of a path into a slot: a field, or an element at the index
-/// in a value already checked against the length.
-pub copy enum Step { Field(u32), Index(u32) }
+/// One step of a path into a slot: a field, an element at the index in a
+/// value already checked against the length, or the element a pointer
+/// value points at, moved by an offset (value `.0`).
+pub copy enum Step { Field(u32), Index(u32), Cell(u32) }
 
 pub enum CoreOp {
     /// Defines value `.0` as literal `.1`.
@@ -232,8 +243,9 @@ pub enum GlueParts {
     Variants(List[List[u32?]]),
     /// Each element of an array, in index order.
     Elements(u32),
-    /// The contents of a box, held as the box.
-    Contents(u32),
+    /// A box, held as its contents, destroyed by their glue if they need
+    /// it; then the box's allocation is freed.
+    Contents(u32?),
 }
 
 pub enum CoreTerm {
@@ -341,6 +353,9 @@ pub struct CoreProgram {
     pub files: List[SourceFile]
     /// The drop glue of the types destroyed.
     pub glues: List[Glue]
+    /// Whether allocations still live when `main` returns are reported,
+    /// as a debug build reports them (status 102).
+    pub count_allocs: bool
     /// The function the program starts in (`main`).
     pub entry: u32
     /// The contracts checked: 2 all, 1 only `requires(safety)`, 0 none
@@ -396,6 +411,7 @@ fn dump_path(path: [Step]) -> String {
         match st {
             .Field(i) => out.push_str(".{i}".as_str()),
             .Index(v) => out.push_str("[v{v}]".as_str()),
+            .Cell(v) => out.push_str("@[v{v}]".as_str()),
         }
     }
     out

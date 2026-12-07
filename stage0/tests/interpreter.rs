@@ -109,8 +109,8 @@ fn interpreter_matches_compiled_run_fixtures() {
         differ.len()
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(same + pending, 527, "applicable run fixtures");
-    assert_eq!(same, 456, "run fixtures identical when interpreted");
+    assert_eq!(same + pending, 529, "applicable run fixtures");
+    assert_eq!(same, 474, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -119,11 +119,24 @@ fn interpreter_matches_compiled_run_fixtures() {
 /// the interpreter runs.
 #[test]
 fn contract_levels_match_compiled() {
+    let levels: &[&[&str]] = &[&["--release"], &["--contracts=safety"], &["--contracts=none"]];
+    assert_eq!(builds_match("contract", levels), 18, "contract fixture runs compared");
+}
+
+/// Only a debug build reports the heap allocations still live at exit:
+/// the interpreter and a release build agree on the box fixtures.
+#[test]
+fn release_builds_match_compiled() {
+    assert_eq!(builds_match("box", &[&["--release"]]), 4, "release box fixture runs compared");
+}
+
+/// Compares the fixtures in `tests/run/{dir}` the interpreter runs,
+/// interpreted and compiled, with each set of flags; the runs compared.
+fn builds_match(dir: &str, levels: &[&[&str]]) -> usize {
     let root = fixtures::root();
     let mut programs = Vec::new();
-    fixtures::collect(&root.join("tests").join("run").join("contract"), &mut programs);
-    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-levels-cache");
-    let levels: [&[&str]; 3] = [&["--release"], &["--contracts=safety"], &["--contracts=none"]];
+    fixtures::collect(&root.join("tests").join("run").join(dir), &mut programs);
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("andlang-interp-{dir}-cache"));
     let compared = par_map(&programs, |p| {
         let rel = fixtures::rel(p);
         let observe = |command: &str, flags: &[&str]| {
@@ -152,5 +165,5 @@ fn contract_levels_match_compiled() {
         }
         Some(n)
     });
-    assert_eq!(compared.iter().sum::<usize>(), 15, "contract fixture runs compared");
+    compared.iter().sum()
 }

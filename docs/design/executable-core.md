@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 456 of the 527 applicable run fixtures** give the
+in slices. **Progress: 474 of the 529 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
 refused before running, and none differs. Implemented so far: functions
@@ -46,7 +46,15 @@ every exit; the temporaries of a statement, a condition, a guard or an
 arm are destroyed when it ends; an assignment destroys the old value
 after computing the new one; a match or `is` that owns its value gives
 its bindings their parts and destroys the rest; a value is destroyed by
-its `Drop` implementation, then its parts in order.
+its `Drop` implementation, then its parts in order; raw memory
+(`compiler/src/core_mem.and`, `compiler/src/interp_mem.and`), so that
+the standard library's own `List` and `Map` code runs unchanged: an
+allocation is a sequence of elements and a pointer an allocation and an
+element in it, `std.ptr` and `std.mem` operate on them, a `List` is
+indexed, sliced and iterated through its pointer and length as the
+compiled program does, `size_of` gives the C layout's size, and a debug
+build reports the allocations still live when `main` returns (boxes and
+raw memory; a box is still held as its contents).
 
 Two simplifications rest on the law of exclusivity ([own.excl]) and are
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
@@ -55,27 +63,28 @@ its contents, which is exact, since it is their only owner), and a `mut`
 argument is copied in and back out, since nothing else can change the
 place while the borrow or the call is live. A program that breaks the
 law would show up as a difference from the compiled program, not be
-hidden. Raw pointers will need the addresses of section 2. Where the C
-program keeps a drop flag for an owned local or a moved part, the
+hidden. A pointer reaches only memory the program allocated: what would
+be undefined behavior in C (a null, freed or out-of-range access) stops
+the interpreter with an error of its own instead of running on. Where
+the C program keeps a drop flag for an owned local or a moved part, the
 interpreter leaves `()` in the slot or part, which a destruction skips
-(no type that needs destroying is `()`). Destroying a `String` does
-nothing the interpreter can observe: a debug build reports memory still
-allocated at exit, but only a program that leaks (`forget`, raw memory)
-can have any, and nothing that leaks is lowered yet; allocations are
-counted when raw memory is.
+(no type that needs destroying is `()`). A `String`'s buffer is not
+counted as an allocation, so forgetting a value that owns text is
+refused rather than reported differently.
 
-Mutants of each slice's rules (140 so far; one more, the value standing
+Mutants of each slice's rules (158 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
-it stopped at: of the 71 refused, the largest groups are `List` and
-`Map` (8 in all) and modules in a standalone file (5). The schema in the
-code (`compiler/src/core.and`) is the part of section 2 those need: a
-call is still an operation, since nothing unwinds. Repository audit:
-`37063e41`. The design is for the self-hosted compiler, not Rust stage0.
-It does not approve #17(a), D023, or an assurance profile. “Core” below
-means the **executable** core of [sem.core], not the smaller ownership
-proof calculus or the user-facing `[core]` feature tier. No new surface
-syntax.
+it stopped at: of the 55 refused, the largest groups are function values
+(about 15, as locals and parameters), `mut ref` locals of several types
+(9), taking the address of a place (`PtrAddrOf`, 5) and modules in a
+standalone file (5). The schema in the code (`compiler/src/core.and`) is
+the part of section 2 those need: a call is still an operation, since
+nothing unwinds. Repository audit: `37063e41`. The design is for the
+self-hosted compiler, not Rust stage0. It does not approve #17(a), D023,
+or an assurance profile. “Core” below means the **executable** core of
+[sem.core], not the smaller ownership proof calculus or the user-facing
+`[core]` feature tier. No new surface syntax.
 
 ## 1. Boundary and decision
 

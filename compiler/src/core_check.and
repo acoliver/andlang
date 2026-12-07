@@ -161,8 +161,9 @@ fn use_input(f: CoreFn, at: str, input: Input, defined: [bool], mut problems: Li
 
 fn steps(at: str, path: [Step], defined: [bool], mut problems: List[String]) {
     for st in path {
-        if st is .Index(v) {
-            use_value(at, v, defined, mut problems)
+        match st {
+            .Index(v) | .Cell(v) => use_value(at, v, defined, mut problems),
+            .Field(_) => {},
         }
     }
 }
