@@ -149,10 +149,15 @@ pub enum Value {
     Agg(List[Value]),
     /// An enum value: the variant index and its payload.
     Variant(u32, List[Value]),
-    /// A raw pointer, in the interpreter only: an allocation (0 for none,
-    /// the null pointer) and the element it points at.
-    Ptr(u32, i64),
+    /// A pointer, in the interpreter only: an allocation (0 for none, the
+    /// null pointer), an element of it, and the path from that element
+    /// to the part pointed at.
+    Ptr(u32, i64, List[Part]),
 }
+
+/// One step of a pointer's path: a field of a struct, tuple or variant
+/// payload, or an element of an array.
+pub copy enum Part { Field(u32), Elem(i64) }
 
 impl Clone for Value {
     fn clone(self) -> Value {
@@ -164,7 +169,13 @@ impl Clone for Value {
             .Unit => Value.Unit,
             .Agg(vs) => Value.Agg(clone_values(vs[..])),
             .Variant(i, vs) => Value.Variant(i, clone_values(vs[..])),
-            .Ptr(a, k) => Value.Ptr(a, k),
+            .Ptr(a, k, path) => {
+                var parts = List[Part].with_capacity(path.len())
+                for x in path {
+                    parts.push(x)
+                }
+                Value.Ptr(a, k, take parts)
+            },
         }
     }
 }
@@ -187,7 +198,7 @@ pub fn show_value(v: Value) -> String {
         .Unit => "()".to_string(),
         .Agg(vs) => "[{show_values(vs[..])}]",
         .Variant(i, vs) => "variant {i}[{show_values(vs[..])}]",
-        .Ptr(a, k) => "ptr {a}+{k}",
+        .Ptr(a, k, _) => "ptr {a}+{k}",
     }
 }
 

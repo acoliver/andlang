@@ -545,6 +545,7 @@ impl Lower {
             .Intrinsic(_, _) => self.intrinsic(g, src, b, ty, span, e),
             .Temp(inner) => self.temporary(g, src, b, inner, ty, span),
             .FnRef(f) => self.fn_ref(g, ty, span, f),
+            .PtrCast(x) => self.ptr_cast(g, src, b, ty, span, x),
             .Closure(_, _, captures, _, _) => self.closure(g, b, span, e, captures[..]),
             .CallValue(c, args) => self.call_value(g, src, b, ty, span, c, args[..]),
             .SizeOf(t, align) => match c_layout(g, t) {
@@ -580,6 +581,8 @@ impl Lower {
         const compare = op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge
         const prim = match lt {
             .Int(_) | .Float(_) | .Bool | .Char | .Str | .String if compare => Prim.Compare(op),
+            // Pointers are equal when they are the same address.
+            .Ptr(_) if op is .Eq || op is .Ne => Prim.Raw("PtrEq"),
             .Int(t) => self.arith(op, t, span)?,
             .Float(t) if op is .Add || op is .Sub || op is .Mul || op is .Div || op is .Rem => Prim.FloatArith(op, t is .F32),
             _ => return Err(self.refuse(span, "this operator on this type")),
@@ -597,6 +600,9 @@ impl Lower {
         inputs.push(Input.Copy(self.fb.here(rv, span)))
         const out = self.fb.value()
         self.emit(CoreOp.Compute(Some(out), prim, take inputs), span, Rule.Ops)
+        if lt is .Ptr(_) && op is .Ne {
+            return Ok(Out.Value(self.compute(Prim.Not, [out][..], span, Rule.Ops)))
+        }
         Ok(Out.Value(out))
     }
 

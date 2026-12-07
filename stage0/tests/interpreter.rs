@@ -109,8 +109,8 @@ fn interpreter_matches_compiled_run_fixtures() {
         differ.len()
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(same + pending, 530, "applicable run fixtures");
-    assert_eq!(same, 483, "run fixtures identical when interpreted");
+    assert_eq!(same + pending, 531, "applicable run fixtures");
+    assert_eq!(same, 489, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -120,7 +120,7 @@ fn interpreter_matches_compiled_run_fixtures() {
 #[test]
 fn contract_levels_match_compiled() {
     let levels: &[&[&str]] = &[&["--release"], &["--contracts=safety"], &["--contracts=none"]];
-    assert_eq!(builds_match("contract", levels), 18, "contract fixture runs compared");
+    assert_eq!(builds_match("contract", levels), 21, "contract fixture runs compared");
 }
 
 /// Only a debug build reports the heap allocations still live at exit:

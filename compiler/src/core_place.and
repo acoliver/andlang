@@ -333,6 +333,8 @@ impl Lower {
             // refers to.
             .Deref(base) if b.exprs.get(base).ty is .Boxed(_) => self.expr(g, src, b, base),
             .Deref(base) if b.exprs.get(base).ty is .Ref(r) && !g.tables.refs[r as usize].1 => self.expr(g, src, b, base),
+            // What a raw pointer that is not a place points at.
+            .Deref(base) if b.exprs.get(base).ty is .Ptr(_) => self.apply(g, src, b, span, Prim.Raw("PtrRead"), base, Rule.Place),
             _ => Err(self.refuse(span, "a projection of this expression")),
         }
     }

@@ -10,7 +10,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty, IntTy, FloatTy}
-import self.ir.{CallArg, Place}
+import self.ir.{CallArg, Place, Expr}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
@@ -86,7 +86,7 @@ pub fn raw_builtin(n: str) -> bool {
     match n {
         "PtrNull" | "PtrIsNull" | "PtrAdd" | "PtrOffset" | "PtrRead" | "PtrWrite" => true,
         "PtrCopy" | "PtrCopyNonoverlapping" | "MemAlloc" | "MemRealloc" | "MemFree" => true,
-        "MemSwap" | "MemReplace" | "MemForget" => true,
+        "MemSwap" | "MemReplace" | "MemForget" | "PtrAddrOf" => true,
         _ => false,
     }
 }
@@ -194,6 +194,9 @@ impl Lower {
         if n == "MemSwap" || n == "MemReplace" {
             return self.exchange(g, src, b, span, n == "MemSwap", args)
         }
+        if n == "PtrAddrOf" {
+            return self.addr_of(g, src, b, span, args[0])
+        }
         // The interpreter counts the allocations of boxes and of raw
         // memory, not a `String`'s, which the C program also counts.
         var seen = List[Ty].new()
@@ -269,6 +272,52 @@ impl Lower {
             },
             None => Ok(Out.Value(first)),
         }
+    }
+
+    /// `std.ptr.addr_of(place)` and `addr_of_mut(mut place)`: the address
+    /// of the place, its indices checked as a read of it would check
+    /// them. A static is held as a copy and a place with no storage has
+    /// no address of its own in the compiled program; neither is given
+    /// one here.
+    fn addr_of(mut self, g: Globals, src: Sources, b: Body, span: Span, a: CallArg) -> Result[Out, Unsupported] {
+        var found = match a {
+            .Mut(p, at) if p.root is .Local(_) => self.locate(g, src, b, p, at)?,
+            _ => return Err(self.refuse(span, "the address of a static or a value")),
+        }
+        const x = match take found {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        match c_layout(g, x.ty) {
+            Some(l) if l.0 > 0 => Ok(Out.Value(self.addr_at(x.slot, x.steps[..], span))),
+            _ => Err(self.refuse(span, "the address of a place of type `{g.ty_name(src, x.ty)}`".as_str())),
+        }
+    }
+
+    /// A pointer conversion. A `*mut T` where a `*T` is expected is the
+    /// same address. A shared reference to what a raw pointer points at
+    /// is a copy of it, as every shared reference is held.
+    pub fn ptr_cast(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, x: Id[Expr]) -> Result[Out, Unsupported] {
+        const pointee = match b.exprs.get(x).ty {
+            .Ptr(r) => g.tables.refs[r as usize].0,
+            _ => return Err(self.refuse(span, "a pointer made from a value of another type")),
+        }
+        match ty {
+            .Ptr(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
+            .Ref(r) if g.tables.refs[r as usize].1 => Err(self.refuse(span, "a `mut ref` to what a raw pointer points at")),
+            .Ref(r) if g.tables.refs[r as usize].0 == pointee && !(pointee is .Unit) => {
+                self.apply(g, src, b, span, Prim.Raw("PtrRead"), x, Rule.Place)
+            },
+            _ => Err(self.refuse(span, "a pointer cast that changes what is pointed at")),
+        }
+    }
+
+    /// The address of the part at `steps` of `slot`.
+    pub fn addr_at(mut self, slot: u32, steps: [Step], span: Span) -> u32 {
+        const v = self.fb.value()
+        const path = self.steps_here(steps, span)
+        self.emit(CoreOp.AddrOf(v, slot, take path), span, Rule.Place)
+        v
     }
 
     /// The value at `steps` into `slot`.

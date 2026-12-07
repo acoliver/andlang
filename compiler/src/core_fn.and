@@ -35,7 +35,7 @@ impl Lower {
             if b.locals[c.0 as usize].ty is .Unit {
                 continue
             }
-            ptrs.push(self.capture_ptr(c.0, span)?)
+            ptrs.push(self.capture_ptr(c.0, span))
         }
         self.pending.push(Pending.Closure(self.cur_fn, e))
         const lifted = (self.pending.len() - 1) as! u32
@@ -46,20 +46,22 @@ impl Lower {
         Ok(Out.Value(self.compute(Prim.FnValue(lifted), here[..], span, Rule.Call)))
     }
 
-    /// A pointer to local `id`: its slot, or, for a local captured by an
-    /// enclosing closure, the pointer that closure was given.
-    fn capture_ptr(mut self, id: u32, span: Span) -> Result[u32, Unsupported] {
+    /// A pointer to local `id`: the address of its slot, or of the place
+    /// it names (a `mut ref` binding, or a local captured by an enclosing
+    /// closure, which is reached through the pointer that closure was
+    /// given).
+    fn capture_ptr(mut self, id: u32, span: Span) -> u32 {
+        var slot = id
+        var steps = List[Step].new()
         for a in self.aliases {
-            if a.0 != id {
-                continue
+            if a.0 == id {
+                slot = a.1.slot
+                for st in a.1.steps {
+                    steps.push(st)
+                }
             }
-            const n = a.1.steps.len()
-            if n == 0 || !(a.1.steps[n - 1] is .Cell(_)) {
-                return Err(self.refuse(span, "a capture of a `mut ref` binding"))
-            }
-            return Ok(self.get_at(a.1.slot, a.1.steps[..n - 1], span))
         }
-        Ok(self.compute(Prim.Addr(id), [][..], span, Rule.Call))
+        self.addr_at(slot, steps[..], span)
     }
 
     /// A call of a function value: the value, the arguments left to

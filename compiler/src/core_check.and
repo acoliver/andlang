@@ -64,7 +64,7 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
             slot(f, at, s, mut problems)
             define(at, v, mut defined, mut problems)
         },
-        .Get(v, s, path) => {
+        .Get(v, s, path) | .AddrOf(v, s, path) => {
             slot(f, at, s, mut problems)
             steps(at, path[..], defined[..], mut problems)
             define(at, v, mut defined, mut problems)
@@ -94,7 +94,6 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
                 .FnValue(callee) if callee as usize >= p.fns.len() || !p.fns[callee as usize].env && !inputs.is_empty() => {
                     problems.push("{at}: function value of function {callee} with {inputs.len()} captures")
                 },
-                .Addr(s) => slot(f, at, s, mut problems),
                 _ => {},
             }
             uses(f, at, out, inputs[..], mut defined, mut problems)

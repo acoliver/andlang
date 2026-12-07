@@ -110,8 +110,6 @@ pub copy enum Prim {
     /// A function value, as C holds one: core function `.0` and its
     /// environment, the inputs (pointers to the captured slots).
     FnValue(u32),
-    /// A pointer to slot `.0` of the running function.
-    Addr(u32),
 }
 
 impl Prim {
@@ -152,7 +150,6 @@ impl Prim {
             .Cells => "cells".to_string(),
             .Raw(n) => "raw.{n}",
             .FnValue(f) => "fn_value.f{f}",
-            .Addr(s) => "addr.s{s}",
         }
     }
 }
@@ -218,6 +215,9 @@ pub enum CoreOp {
     Get(u32, u32, List[Step]),
     /// Sets the part of slot `.0` at a path.
     Set(u32, List[Step], Input),
+    /// Defines value `.0` as the address of the part of slot `.1` at a
+    /// path: a pointer to it, valid until the function returns.
+    AddrOf(u32, u32, List[Step]),
     /// Applies a primitive to its inputs, defining value `.0` if it has one.
     Compute(u32?, Prim, List[Input]),
     /// Calls function `.1` with its arguments in parameter order,
@@ -451,6 +451,7 @@ fn dump_op(op: CoreOp) -> String {
         .Load(v, s) => "v{v} = load s{s}",
         .Move(v, s) => "v{v} = move s{s}",
         .Get(v, s, path) => "v{v} = get s{s}{dump_path(path[..])}",
+        .AddrOf(v, s, path) => "v{v} = addr s{s}{dump_path(path[..])}",
         .Set(s, path, input) => match input {
             .Copy(v) => "set s{s}{dump_path(path[..])}, v{v}",
             .Loan(x) => "set s{s}{dump_path(path[..])}, mut s{x}",
