@@ -155,3 +155,35 @@ fn main() {
         b"true hello\0world\nfalse hello\0world\nfalse hello\0world\nfalse hello\0world\ntrue \n"
     );
 }
+
+/// `fs.read_dir`'s runtime half fails with EILSEQ on a name that is not
+/// UTF-8 rather than skipping or altering it. Linux only: APFS refuses to
+/// create such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn read_dir_rejects_a_name_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let temp = temp_dir();
+    let listed = temp.0.join("listed");
+    std::fs::create_dir(&listed).unwrap();
+    std::fs::write(listed.join("fine"), b"").unwrap();
+    std::fs::write(listed.join(std::ffi::OsStr::from_bytes(b"bad\xff")), b"").unwrap();
+    let program = r#"import std.fs
+fn main() {
+    match fs.read_dir("listed") {
+        Ok(names) => println("listed {names.len()}"),
+        Err(e) => println("error {e.code()}"),
+    }
+}
+"#;
+    std::fs::write(temp.0.join("list.and"), program).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .current_dir(&temp.0)
+        .env("ANDLANG_CACHE_DIR", temp.0.join("cache"))
+        .args(["run", "list.and"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    // 84 is EILSEQ on Linux.
+    assert_eq!(output.stdout, b"error 84\n");
+}
