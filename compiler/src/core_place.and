@@ -23,41 +23,35 @@ import self.value.{wide}
 /// references, held as a copy of what they refer to. A type with a
 /// `Never` part has no values, so a local of it is never written.
 pub fn held(g: Globals, t: Ty) -> bool {
+    var seen = List[Ty].new()
+    held_in(g, t, mut seen)
+}
+
+/// `held`, assuming the structs and enums in `seen` (being checked
+/// further out) are, so that a type that holds itself in a `Box` ends.
+fn held_in(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
     match t {
         .Int(_) | .Float(_) | .Bool | .Char | .Str | .String | .Unit | .Never => true,
-        .Array(a) => held(g, g.tables.arrays[a as usize].0),
-        .Slice(s) => held(g, g.tables.slices[s as usize]),
-        .Ref(r) => !g.tables.refs[r as usize].1 && held(g, g.tables.refs[r as usize].0),
-        // An enum whose destruction runs nothing.
-        .Enum(e) => {
-            ref info = g.enums[e as usize]
-            if info.drop_fn is Some(_) {
-                return false
-            }
-            for v in info.variants {
-                for f in v.fields {
-                    if !held(g, f.ty) || f.ty is .Unit {
-                        return false
-                    }
-                }
-            }
-            true
+        .Array(a) => held_in(g, g.tables.arrays[a as usize].0, mut seen),
+        .Slice(s) => held_in(g, g.tables.slices[s as usize], mut seen),
+        .Ref(r) => !g.tables.refs[r as usize].1 && held_in(g, g.tables.refs[r as usize].0, mut seen),
+        // A box is held as its contents: it is their only owner.
+        .Boxed(x) => {
+            const inner = g.tables.boxes[x as usize]
+            !(inner is .Unit) && held_in(g, inner, mut seen)
         },
-        .Struct(s) => {
-            ref info = g.structs[s as usize]
-            if info.drop_fn is Some(_) || !info.invariants.is_empty() {
-                return false
-            }
-            for f in info.fields {
-                if !held(g, f.ty) || f.ty is .Unit {
-                    return false
+        .Enum(_) | .Struct(_) => {
+            for s in seen {
+                if s == t {
+                    return true
                 }
             }
-            true
+            seen.push(t)
+            parts_held(g, t, mut seen)
         },
         .Tuple(id) => {
             for x in g.tables.tuples[id as usize] {
-                if !held(g, x) {
+                if !held_in(g, x, mut seen) {
                     return false
                 }
             }
@@ -65,6 +59,41 @@ pub fn held(g: Globals, t: Ty) -> bool {
         },
         _ => false,
     }
+}
+
+/// The fields of struct or enum `t` are held, and destroying it runs
+/// nothing (no `Drop`, and for a struct no `invariant`).
+fn parts_held(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
+    var fields = List[Ty].new()
+    match t {
+        .Enum(e) => {
+            ref info = g.enums[e as usize]
+            if info.drop_fn is Some(_) {
+                return false
+            }
+            for v in info.variants {
+                for f in v.fields {
+                    fields.push(f.ty)
+                }
+            }
+        },
+        .Struct(s) => {
+            ref info = g.structs[s as usize]
+            if info.drop_fn is Some(_) || !info.invariants.is_empty() {
+                return false
+            }
+            for f in info.fields {
+                fields.push(f.ty)
+            }
+        },
+        _ => return false,
+    }
+    for f in fields {
+        if f is .Unit || !held_in(g, f, mut seen) {
+            return false
+        }
+    }
+    true
 }
 
 /// The place an expression names, if it is one.
@@ -146,8 +175,10 @@ impl Lower {
                     self.emit(CoreOp.Compute(Some(checked), Prim.Bound, take inputs), at, Rule.Place)
                     steps.push(Step.Index(checked))
                 },
-                // A shared reference is held as what it refers to.
+                // A shared reference is held as what it refers to, and a
+                // box as its contents.
                 .Deref if t is .Ref(r) && !g.tables.refs[r as usize].1 => {},
+                .Deref if t is .Boxed(_) => {},
                 .Deref => return Err(self.refuse(span, "a dereference of this type")),
             }
             t = g.proj_ty(t, pr)
@@ -273,6 +304,10 @@ impl Lower {
                 const checked = self.compute(Prim.Bound, [self.fb.here(k, span), n][..], span, Rule.Place)
                 Ok(Out.Value(self.compute(Prim.Element, [self.fb.here(seq, span), checked][..], span, Rule.Place)))
             },
+            // A box is its contents, and a shared reference what it
+            // refers to.
+            .Deref(base) if b.exprs.get(base).ty is .Boxed(_) => self.expr(g, src, b, base),
+            .Deref(base) if b.exprs.get(base).ty is .Ref(r) && !g.tables.refs[r as usize].1 => self.expr(g, src, b, base),
             _ => Err(self.refuse(span, "a projection of this expression")),
         }
     }

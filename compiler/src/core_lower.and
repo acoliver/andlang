@@ -446,6 +446,11 @@ impl Lower {
             .Intrinsic(n, args) if n == "SliceLen" || n == "SliceIsEmpty" => self.seq_length(g, src, b, span, n == "SliceIsEmpty", args[0]),
             // The temporary's end is not observable for these types.
             .Temp(inner) => self.expr(g, src, b, inner),
+            // A box is held as its contents (`held`).
+            .Intrinsic(n, args) if (n == "BoxNew" || n == "BoxIntoInner") && args.len() == 1 => match args[0] {
+                .Take(x) | .Borrow(x) => self.expr(g, src, b, x),
+                _ => Err(self.refuse(span, "a box of a borrowed argument")),
+            },
             .Intrinsic(n, args) if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args[..]),
             .StrCall(n, args) if text_builtin(n) => {
                 var call_args = List[CallArg].new()

@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 421 of the 522 applicable run fixtures** give the
+in slices. **Progress: 432 of the 523 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
 refused before running, and none differs. Implemented so far: functions
@@ -10,16 +10,17 @@ of the program over integers, floats (each `f32` operation rounded to
 `f32`, as `const_ops.float_op` does for constants), booleans, `char`,
 `str`, `String`, and tuples, arrays, views and structs of them (structs
 without `Drop` or an `invariant`), and enums of them without `Drop`,
-`Option` and `Result` among them; shared references and `ref` bindings;
-`mut ref` bindings, which name their place with its indices as they were
-when bound; statics, read as the value they were checked to have;
-locals; calls, with `mut` arguments, of functions of the program and of
-the standard library (a panic in the library is reported at the call
-that entered it, as in the compiled program); checked arithmetic, unary
-operators and comparisons; `as` and `as!` to integers; `&&` and `||`;
-`if`, `loop`, `while`, and `for` over a range, the elements of an array
-or view, the bytes, characters (with their offsets) or lines of a `str`,
-or the pieces of `split`; `break` (with a value), `continue` and
+`Option` and `Result` among them; boxes, held as their contents, so that
+a type can hold itself through one; shared references and `ref`
+bindings; `mut ref` bindings, which name their place with its indices as
+they were when bound; statics, read as the value they were checked to
+have; locals; calls, with `mut` arguments, of functions of the program
+and of the standard library (a panic in the library is reported at the
+call that entered it, as in the compiled program); checked arithmetic,
+unary operators and comparisons; `as` and `as!` to integers; `&&` and
+`||`; `if`, `loop`, `while`, and `for` over a range, the elements of an
+array or view, the bytes, characters (with their offsets) or lines of a
+`str`, or the pieces of `split`; `break` (with a value), `continue` and
 `return`; `defer`, run on every exit but a panic; `match` and `is` with
 guards and literal, range, tuple, struct, variant, or- and binding
 patterns; reads and writes of a path into a local, each index checked in
@@ -31,28 +32,31 @@ specifications and `Debug` of the primitive types
 its exact value); the `String` built-ins but `push` and `pop`; `panic`;
 `exit`.
 
-Two simplifications rest on the law of exclusivity ([own.excl]) and
-are stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
-reference and a `ref` binding are copies of what they refer to, and a
-`mut` argument is copied in and back out, since nothing else can change
-the place while the borrow or the call is live. A program that breaks the law would show up as a difference
-from the compiled program, not be hidden. Raw pointers will need the
-addresses of section 2. A `String` is moved out of its slot (reading it
-again is an interpreter error) but not dropped: no admitted program can
-observe a drop, since only one that leaks can make a debug build report
-memory at exit, and nothing that leaks is lowered yet. Drops come with
-the first type whose destruction is observable.
+Two simplifications rest on the law of exclusivity ([own.excl]) and are
+stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
+reference and a `ref` binding are copies of what they refer to (a box is
+its contents, which is exact, since it is their only owner), and a `mut`
+argument is copied in and back out, since nothing else can change the
+place while the borrow or the call is live. A program that breaks the
+law would show up as a difference from the compiled program, not be
+hidden. Raw pointers will need the addresses of section 2. A `String` is
+moved out of its slot (reading it again is an interpreter error) but not
+dropped: no admitted program can observe a drop, since only one that
+leaks can make a debug build report memory at exit, and nothing that
+leaks is lowered yet. Drops come with the first type whose destruction
+is observable.
 
-Mutants of each slice's rules (92 so far) each changed the output of an
-interpreted fixture. A refusal names the type or the form it stopped
-at: of the 101 refused, the largest groups are `Box` (8), `List` (8 in
-all), user `Debug` and `Display` (4) and modules (5). The schema in the
-code (`compiler/src/core.and`) is the part of section 2 those need: a
-call is still an operation, since nothing unwinds.
-Repository audit: `37063e41`. The design is for the self-hosted compiler, not
-Rust stage0. It does not approve #17(a), D023, or an assurance profile. “Core”
-below means the **executable** core of [sem.core], not the smaller ownership
-proof calculus or the user-facing `[core]` feature tier. No new surface syntax.
+Mutants of each slice's rules (96 so far) each changed the output of an
+interpreted fixture. A refusal names the type or the form it stopped at:
+of the 91 refused, the largest groups are `List` and `Map` (8 in all),
+modules (5), user `Debug` and `Display` (4) and contracts (5). The
+schema in the code (`compiler/src/core.and`) is the part of section 2
+those need: a call is still an operation, since nothing unwinds.
+Repository audit: `37063e41`. The design is for the self-hosted
+compiler, not Rust stage0. It does not approve #17(a), D023, or an
+assurance profile. “Core” below means the **executable** core of
+[sem.core], not the smaller ownership proof calculus or the user-facing
+`[core]` feature tier. No new surface syntax.
 
 ## 1. Boundary and decision
 
