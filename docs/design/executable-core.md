@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 441 of the 525 applicable run fixtures** give the
+in slices. **Progress: 447 of the 525 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
 refused before running, and none differs. Implemented so far: functions
@@ -10,18 +10,20 @@ of the program over integers, floats (each `f32` operation rounded to
 `f32`, as `const_ops.float_op` does for constants), booleans, `char`,
 `str`, `String`, and tuples, arrays, views and structs of them (structs
 without `Drop` or an `invariant`), and enums of them without `Drop`,
-`Option` and `Result` among them; boxes, held as their contents, so that
-a type can hold itself through one; shared references and `ref`
-bindings; `mut ref` bindings, which name their place with its indices as
-they were when bound; statics, read as the value they were checked to
-have; locals; calls, with `mut` arguments, of functions of the program
-and of the standard library (a panic in the library is reported at the
-call that entered it, as in the compiled program); checked arithmetic,
-unary operators and comparisons; the integer methods (`abs`, `pow`,
-`min`, `max`, `wrapping_*`, `checked_*`, `saturating_*`, the bit counts)
-in `compiler/src/int_methods.and`, as the runtime's helpers compute
-them; `as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`,
-and `for` over a range, the elements of an array or view, the bytes,
+`Option` and `Result` among them (a `()` payload is held as the unit
+value); boxes, held as their contents, so that a type can hold itself
+through one; shared references and `ref` bindings; `mut ref` bindings,
+which name their place with its indices as they were when bound;
+statics, read as the value they were checked to have; locals; `main`
+returning `Result`, whose `Err` is written as the compiled program
+writes it; calls, with `mut` arguments, of functions of the program and
+of the standard library (a panic in the library is reported at the call
+that entered it, as in the compiled program); checked arithmetic, unary
+operators and comparisons; the integer methods (`abs`, `pow`, `min`,
+`max`, `wrapping_*`, `checked_*`, `saturating_*`, the bit counts) in
+`compiler/src/int_methods.and`, as the runtime's helpers compute them;
+`as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`, and
+`for` over a range, the elements of an array or view, the bytes,
 characters (with their offsets) or lines of a `str`, or the pieces of
 `split`; `break` (with a value), `continue` and `return`; `defer`, run
 on every exit but a panic; `match` and `is` with guards and literal,
@@ -29,10 +31,12 @@ range, tuple, struct, variant, or- and binding patterns; reads and
 writes of a path into a local, each index checked in order; slicing of
 sequences and of text with the runtime's range and boundary checks;
 formatted strings and output, with format specifications and `Debug` of
-the primitive types (`compiler/src/interp_fmt.and`, which writes what
-the runtime's `and_fmt_*` functions write; a float with a precision is
-rounded from its exact value); the `String` built-ins, `to_string` of an
-integer, and `to_digit`; `panic`; `exit`.
+the primitive types, and user `Display` and `Debug` implementations, a
+formatter held as the text written to it (the primitive
+types'`compiler/src/interp_fmt.and`, which writes what the runtime's
+`and_fmt_*` functions write; a float with a precision is rounded from
+its exact value); the `String` built-ins, `to_string` of an integer, and
+`to_digit`; `panic`; `exit`.
 
 Two simplifications rest on the law of exclusivity ([own.excl]) and are
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
@@ -48,17 +52,18 @@ leaks can make a debug build report memory at exit, and nothing that
 leaks is lowered yet. Drops come with the first type whose destruction
 is observable.
 
-Mutants of each slice's rules (113 so far) each changed the output of an
-interpreted fixture. A refusal names the type or the form it stopped at:
-of the 84 refused, the largest groups are `List` and `Map` (8 in all),
-modules (5), user `Debug` and `Display` (4) and contracts (5). The
-schema in the code (`compiler/src/core.and`) is the part of section 2
-those need: a call is still an operation, since nothing unwinds.
-Repository audit: `37063e41`. The design is for the self-hosted
-compiler, not Rust stage0. It does not approve #17(a), D023, or an
-assurance profile. “Core” below means the **executable** core of
-[sem.core], not the smaller ownership proof calculus or the user-facing
-`[core]` feature tier. No new surface syntax.
+Mutants of each slice's rules (117 so far; one more, the value standing
+for a `()` part, is equivalent, since nothing reads it) each changed the
+output of an interpreted fixture. A refusal names the type or the form
+it stopped at: of the 78 refused, the largest groups are `List` and
+`Map` (8 in all), modules (5) and contracts (5). The schema in the code
+(`compiler/src/core.and`) is the part of section 2 those need: a call is
+still an operation, since nothing unwinds. Repository audit: `37063e41`.
+The design is for the self-hosted compiler, not Rust stage0. It does not
+approve #17(a), D023, or an assurance profile. “Core” below means the
+**executable** core of [sem.core], not the smaller ownership proof
+calculus or the user-facing `[core]` feature tier. No new surface
+syntax.
 
 ## 1. Boundary and decision
 

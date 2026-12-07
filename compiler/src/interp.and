@@ -12,7 +12,7 @@ import self.value.{Value, Wide, wide, wrap}
 import self.const_ops.{int_op, int_unary, float_op, compare_values, Stop}
 import self.diag.{line_col}
 import self.ir_types.{decode_variant_field}
-import self.interp_fmt.{spec_text, debug_text}
+import self.interp_fmt.{spec_text, debug_text, display_text}
 import self.int_methods.{int_method}
 import std.process
 
@@ -21,7 +21,15 @@ const PANIC_STATUS: i32 = 101
 
 /// Runs the program from its entry; returns the exit status.
 pub fn run_core(p: CoreProgram) -> i32 {
-    const _ = call(p, p.entry as usize, List.new(), None)
+    const r = call(p, p.entry as usize, List.new(), None).0
+    if p.main_error is Some(class) && r is .Variant(1, _) {
+        const e = match r {
+            .Variant(_, payload) => payload[0].clone(),
+            _ => Value.Unit,
+        }
+        eprint("error: {display_text(e, class)}\n")
+        return 1
+    }
     0
 }
 
@@ -482,7 +490,7 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], mut slots:
             const c = char.from_u32(int(get(inputs[0], vals)).mag as! u32).unwrap()
             option_of(digit(c, radix))
         },
-        "StringPushStr" | "StringPush" | "StringPop" | "StringClear" | "StringTruncate" => edit_text(p, name, inputs, vals, mut slots, site),
+        "StringPushStr" | "StringPush" | "StringPop" | "StringClear" | "StringTruncate" | "FormatterWriteStr" => edit_text(p, name, inputs, vals, mut slots, site),
         _ => panic("the interpreter has no text built-in `{name}`"),
     }
 }
@@ -512,6 +520,17 @@ fn edit_text(p: CoreProgram, name: str, inputs: [Input], vals: [Value], mut slot
             const c = s.pop()
             slots[k] = Value.Str(take s)
             option_of(if c is Some(x) { Some(x as u32 as u64) } else { None })
+        },
+        // `Ok(())`: `Ok` is the first variant of `Result`.
+        "FormatterWriteStr" => {
+            const tail = string(get(inputs[1], vals))
+            const k = lent(inputs[0])
+            var s = string(std.mem.replace(mut slots[k], Value.Unit))
+            s.push_str(tail.as_str())
+            slots[k] = Value.Str(take s)
+            var ok = List[Value].new()
+            ok.push(Value.Unit)
+            Value.Variant(0, take ok)
         },
         "StringClear" => {
             slots[lent(inputs[0])] = Value.Str(String.new())

@@ -31,6 +31,27 @@ pub fn spec_text(v: Value, class: FmtClass, s: FmtSpec) -> String {
     }
 }
 
+/// `v` written as `Display` writes a primitive value.
+pub fn display_text(v: Value, class: FmtClass) -> String {
+    match class {
+        .Int(_, _) => wide_of(v).to_string(),
+        .F64 => {
+            const f = float_of(v)
+            "{f}"
+        },
+        .F32 => {
+            const f = float_of(v) as! f32
+            "{f}"
+        },
+        .Text => text_of(v).to_string(),
+        .Bool => if v is .Bool(true) { "true".to_string() } else { "false".to_string() },
+        .Char => {
+            const c = char_of(v)
+            "{c}"
+        },
+    }
+}
+
 /// `v` written as `Debug` writes a primitive value.
 pub fn debug_text(v: Value, class: FmtClass) -> String {
     match class {

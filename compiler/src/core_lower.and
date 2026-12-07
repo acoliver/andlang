@@ -76,7 +76,12 @@ pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Re
         fns.push(cx.function(g, src, bodies, i)?)
         k += 1
     }
-    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), entry: 0 })
+    const main_error = match g.sigs[main as usize].ret {
+        // The checker allows only a displayable primitive error type.
+        .Enum(e) => fmt_class(g.enums[e as usize].variants[1].fields[0].ty),
+        _ => None,
+    }
+    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), entry: 0, main_error })
 }
 
 /// The name of an expression kind, for a refusal.
@@ -110,6 +115,20 @@ pub fn kind_name(k: ExprKind) -> str {
 /// none of those is lowered yet.
 pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Bool || t is .Char || t is .Str || t is .String }
 
+/// How formatting writes a value of primitive type `t`; None for any
+/// other type.
+fn fmt_class(t: Ty) -> FmtClass? {
+    match t {
+        .Int(it) => Some(FmtClass.Int(signed(it), bits(it) as! u32)),
+        .Float(.F64) => Some(FmtClass.F64),
+        .Float(.F32) => Some(FmtClass.F32),
+        .Str | .String => Some(FmtClass.Text),
+        .Bool => Some(FmtClass.Bool),
+        .Char => Some(FmtClass.Char),
+        _ => None,
+    }
+}
+
 /// The integer methods the interpreter runs (`int_methods.int_method`).
 fn int_builtin(n: str) -> bool {
     match n {
@@ -123,7 +142,7 @@ pub fn text_builtin(n: str) -> bool {
     match n {
         "StringNew" | "StringWithCapacity" | "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => true,
         "StringPushStr" | "StringClear" | "StringTruncate" | "Len" | "IsEmpty" | "ByteAt" => true,
-        "StringPush" | "StringPop" | "IntToString" | "ToDigit" => true,
+        "StringPush" | "StringPop" | "IntToString" | "ToDigit" | "FormatterWriteStr" => true,
         _ => false,
     }
 }
@@ -646,14 +665,9 @@ impl Lower {
             .Spec(e, s) => (e, Some(s)),
             _ => return Err(self.refuse(span, "this kind of formatting")),
         }
-        const class = match b.exprs.get(e).ty {
-            .Int(t) => FmtClass.Int(signed(t), bits(t) as! u32),
-            .Float(.F64) => FmtClass.F64,
-            .Float(.F32) => FmtClass.F32,
-            .Str | .String => FmtClass.Text,
-            .Bool => FmtClass.Bool,
-            .Char => FmtClass.Char,
-            _ => return Err(self.refuse(span, "formatting a value of this type")),
+        const class = match fmt_class(b.exprs.get(e).ty) {
+            Some(c) => c,
+            None => return Err(self.refuse(span, "formatting a value of this type")),
         }
         const v = match self.operand(g, src, b, e)? {
             Some(v) => self.fb.here(v, span),
@@ -661,6 +675,27 @@ impl Lower {
         }
         const op = if prim is Some(s) { Prim.Spec(s, class) } else { Prim.Debug(class) }
         Ok(Some(self.compute(op, [v][..], span, Rule.Format)))
+    }
+
+    /// The text user function `f` (a `fmt(self, mut f: Formatter)`)
+    /// writes for value `v`: a formatter is a slot holding the text so
+    /// far, lent to the call. Its result is not looked at, as in the
+    /// compiled program.
+    fn user_fmt(mut self, g: Globals, f: usize, v: u32, span: Span) -> Result[u32, Unsupported] {
+        const slot = self.fb.slot()
+        const empty = self.lit(Lit.Str(String.new()), span)
+        self.store(slot, empty, span, Rule.Format)
+        var inputs = List[Input].new()
+        if !(g.sigs[f].params[0].ty is .Unit) {
+            inputs.push(Input.Copy(self.fb.here(v, span)))
+        }
+        inputs.push(Input.Loan(slot))
+        const r = self.fb.value()
+        const callee = self.callee(f)
+        self.emit(CoreOp.Call(Some(r), callee, inputs), span, Rule.Format)
+        const out = self.fb.value()
+        self.emit(CoreOp.Load(out, slot), span, Rule.Format)
+        Ok(out)
     }
 
     pub fn parts(mut self, g: Globals, src: Sources, b: Body, span: Span, parts: [FmtPart], mut inputs: List[Input]) -> Result[bool, Unsupported] {
@@ -690,10 +725,26 @@ impl Lower {
                         None => return Ok(false),
                     }
                 },
+                // Its value now; its `fmt` once every value is computed, as
+                // the compiled program calls it while writing the message.
+                .User(e, _, targs) if targs.is_empty() => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(false),
+                },
                 _ => return Err(self.refuse(span, "this kind of formatting")),
             }
         }
         var k: usize = 0
+        for p in parts {
+            if p is .Text(_) {
+                continue
+            }
+            if p is .User(_, f, _) {
+                vals[k] = self.user_fmt(g, f as usize, vals[k], span)?
+            }
+            k += 1
+        }
+        k = 0
         for p in parts {
             match p {
                 .Text(t) => inputs.push(Input.Copy(self.lit(Lit.Str(t.clone()), span))),

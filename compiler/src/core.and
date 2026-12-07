@@ -303,6 +303,9 @@ pub struct CoreProgram {
     pub files: List[SourceFile]
     /// The function the program starts in (`main`).
     pub entry: u32
+    /// For a `main` returning a `Result`, how its error is written:
+    /// `Err(e)` prints `error: {e}` and exits with 1.
+    pub main_error: FmtClass?
 }
 
 /// The core program as text: deterministic, one operation per line, for

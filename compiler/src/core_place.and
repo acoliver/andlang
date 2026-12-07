@@ -15,7 +15,7 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
-import self.value.{wide}
+import self.value.{wide, Value}
 
 /// A type whose values the core holds so far: integers, booleans, text,
 /// tuples, arrays and views of them, structs whose destruction and
@@ -32,6 +32,8 @@ pub fn held(g: Globals, t: Ty) -> bool {
 fn held_in(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
     match t {
         .Int(_) | .Float(_) | .Bool | .Char | .Str | .String | .Unit | .Never => true,
+        // A formatter is held as the text written to it so far.
+        .Formatter => true,
         .Array(a) => held_in(g, g.tables.arrays[a as usize].0, mut seen),
         .Slice(s) => held_in(g, g.tables.slices[s as usize], mut seen),
         .Ref(r) => !g.tables.refs[r as usize].1 && held_in(g, g.tables.refs[r as usize].0, mut seen),
@@ -89,7 +91,7 @@ fn parts_held(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
         _ => return false,
     }
     for f in fields {
-        if f is .Unit || !held_in(g, f, mut seen) {
+        if !held_in(g, f, mut seen) {
             return false
         }
     }
@@ -327,7 +329,7 @@ impl Lower {
     pub fn build(mut self, g: Globals, src: Sources, b: Body, span: Span, xs: [Id[Expr]]) -> Result[Out, Unsupported] {
         var vals = List[u32].new()
         for x in xs {
-            match self.operand(g, src, b, x)? {
+            match self.part_operand(g, src, b, x)? {
                 Some(v) => vals.push(v),
                 None => return Ok(Out.Never),
             }
@@ -339,12 +341,22 @@ impl Lower {
         Ok(Out.Value(self.compute(Prim.Build, here[..], span, Rule.Aggregate)))
     }
 
+    /// The value of a part of an aggregate; a `()` part is held as the
+    /// unit value. None if it never completes.
+    fn part_operand(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[u32?, Unsupported] {
+        match self.expr(g, src, b, e)? {
+            .Value(v) => Ok(Some(v)),
+            .Unit => Ok(Some(self.lit(Lit.Static(Value.Unit), b.exprs.get(e).span))),
+            .Never => Ok(None),
+        }
+    }
+
     /// A struct or variant value: its fields evaluated in source order,
     /// then put in declaration order (`sem.desugar.aggregate`).
     pub fn build_struct(mut self, g: Globals, src: Sources, b: Body, span: Span, prim: Prim, fields: [(u32, Id[Expr])]) -> Result[Out, Unsupported] {
         var vals = List[(u32, u32)].new()
         for f in fields {
-            match self.operand(g, src, b, f.1)? {
+            match self.part_operand(g, src, b, f.1)? {
                 Some(v) => vals.push((f.0, v)),
                 None => return Ok(Out.Never),
             }
