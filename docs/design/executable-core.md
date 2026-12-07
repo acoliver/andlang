@@ -14,15 +14,15 @@ rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
 (structs without an `invariant`), and enums of them, `Option` and
 `Result` among them (a `()` payload is held as the unit value); boxes,
 held as their contents, so that a type can hold itself through one;
-shared references and `ref` bindings; `mut ref` bindings, which name
-their place with its indices as they were when bound; statics, read as
-the value they were checked to have; locals; `main` returning `Result`,
-whose `Err` is written as the compiled program writes it; calls, with
-`mut` arguments, of functions of the program and of the standard library
-(a panic in the library is reported at the call that entered it, as in
-the compiled program); checked arithmetic, unary operators and
-comparisons; the integer methods (`abs`, `pow`, `min`, `max`,
-`wrapping_*`, `checked_*`, `saturating_*`, the bit counts) in
+shared references; `ref` and `mut ref` bindings, which name their place
+with its indices as they were when bound; statics, read as the value
+they were checked to have; locals; `main` returning `Result`, whose
+`Err` is written as the compiled program writes it; calls, with `mut`
+arguments, of functions of the program and of the standard library (a
+panic in the library is reported at the call that entered it, as in the
+compiled program); checked arithmetic, unary operators and comparisons;
+the integer methods (`abs`, `pow`, `min`, `max`, `wrapping_*`,
+`checked_*`, `saturating_*`, the bit counts) in
 `compiler/src/int_methods.and`, as the runtime's helpers compute them;
 `as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`, and
 `for` over a range, the elements of an array or view, the bytes,
@@ -86,31 +86,32 @@ and `from_tag`; the float methods (`powi` as the runtime multiplies;
 
 One simplification rests on the law of exclusivity ([own.excl]) and is
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
-reference, a `ref` binding and a borrowed parameter the compiled program
-takes by value are copies of what they refer to (a box is its contents,
-which is exact, since it is their only owner), since nothing else can
-change the place while the borrow is live. Only `unsafe` code can break
-the law, by writing through a raw pointer while a borrow of the place is
-live, which is undefined behavior ([ub.alias]). The interpreter does not
-detect that: it reads its copy where the compiled program reads the
-place, so the two can print different values (a write through a pointer
-to `x` while `ref r = x` is live gave `r` as 1 interpreted and 5
-compiled). The copy is only right for reading: a view lent as `mut` is
-written through, so it is refused until views are held as addresses. A
-pointer reaches only memory the program allocated and the slots of calls
-still running: what would be undefined behavior in C (a null, freed or
-out-of-range access, a pointer to a local of a call that has returned,
-arithmetic that leaves the array a pointer points into) stops the
-interpreter with an error of its own instead of running on. A pointer
-has no numeric value: only `==` and `!=` compare two, and a cast that
-changes what is pointed at is refused. Where the C program keeps a drop
-flag for an owned local or a moved part, the interpreter leaves `()` in
-the slot or part, which a destruction skips (no type that needs
-destroying is `()`). A `String`'s buffer is not counted as an
+reference held as a value (a result, a field, a pattern binding) and a
+borrowed parameter the compiled program takes by value are copies of
+what they refer to (a box is its contents, which is exact, since it is
+their only owner), since nothing else can change the place while the
+borrow is live. Only `unsafe` code can break the law, by writing through
+a raw pointer while a borrow of the place is live, which is undefined
+behavior ([ub.alias]). The interpreter does not detect that: it reads
+its copy where the compiled program reads the place, so the two can
+print different values (a write through a pointer to `c.v` while `const
+held = get(c)` is live, where `get` returns `ref i64`, gave `held` as 1
+interpreted and 5 compiled). The copy is only right for reading: a view
+lent as `mut` is written through, so it is refused until views are held
+as addresses. A pointer reaches only memory the program allocated and
+the slots of calls still running: what would be undefined behavior in C
+(a null, freed or out-of-range access, a pointer to a local of a call
+that has returned, arithmetic that leaves the array a pointer points
+into) stops the interpreter with an error of its own instead of running
+on. A pointer has no numeric value: only `==` and `!=` compare two, and
+a cast that changes what is pointed at is refused. Where the C program
+keeps a drop flag for an owned local or a moved part, the interpreter
+leaves `()` in the slot or part, which a destruction skips (no type that
+needs destroying is `()`). A `String`'s buffer is not counted as an
 allocation, so forgetting a value that owns text is refused rather than
 reported differently.
 
-Mutants of each slice's rules (222 so far; one more, the value standing
+Mutants of each slice's rules (223 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
 it stopped at: of the 23 refused, the largest groups are `as_ptr` of an

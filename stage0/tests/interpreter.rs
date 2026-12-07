@@ -199,15 +199,16 @@ fn main() {
     assert_eq!(fixtures::show(&out.stdout), fixtures::show(b"2499950000 1249975000\n"));
 }
 
-/// A borrowed parameter the compiled program takes by pointer (an array,
-/// and every borrowed parameter of a function whose result may borrow from
-/// its parameters; emit_types.and `param_by_pointer`) is the caller's
-/// value in the interpreter too, so its address is the argument's, and one
-/// taken by value is a copy at another address. The language leaves the
-/// choice open for copy values ([own.param]), so this compares the
-/// interpreter with the compiled program and is not a run fixture.
+/// A borrow has the address it has in the compiled program. A borrowed
+/// parameter the compiled program takes by pointer (an array, and every
+/// borrowed parameter of a function whose result may borrow from its
+/// parameters; emit_types.and `param_by_pointer`) is the caller's value,
+/// and one taken by value is a copy at another address. A `ref` binding
+/// is its place. The language leaves a parameter's address open for copy
+/// values ([own.param]), so this compares the interpreter with the
+/// compiled program and is not a run fixture.
 #[test]
-fn borrowed_parameters_have_the_compiled_addresses() {
+fn borrows_have_the_compiled_addresses() {
     const PROGRAM: &str = r#"struct Pair { a: i64, b: i64 }
 
 fn same_array(xs: [i64; 3], p: *i64) -> bool {
@@ -238,6 +239,14 @@ fn main() {
     const closure = (ys: [i64; 3], p: *i64) => unsafe { std.ptr.addr_of(ys[0]) == p }
     const borrowing = (t: Pair, p: *i64) => if unsafe { std.ptr.addr_of(t.a) == p } { t.a } else { t.b }
     println("{via(same_array, xs, px)} {via(closure, xs, px)} {closure(grid[1], pg)} {borrowing(s, ps)}")
+    // A `ref` binding is its place, with the index it had when bound.
+    var i: usize = 0
+    ref r = xs[i]
+    i = 2
+    ref whole = s
+    const pr = unsafe { std.ptr.addr_of(r) }
+    const pw = unsafe { std.ptr.addr_of(whole.a) }
+    println("{r} {xs[i]} {pr == px} {pw == ps}")
 }
 "#;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-addresses");
@@ -257,7 +266,7 @@ fn main() {
     assert!(run.status.success(), "{}", fixtures::show(&run.stderr));
     assert_eq!(
         fixtures::show(&run.stdout),
-        fixtures::show(b"true false 10\ntrue false false\ntrue true true 20\n")
+        fixtures::show(b"true false 10\ntrue false false\ntrue true true 20\n1 3 true true\n")
     );
     assert_eq!(
         (run.status.code(), fixtures::show(&run.stdout), fixtures::show(&run.stderr)),

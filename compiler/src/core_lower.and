@@ -332,23 +332,14 @@ impl Lower {
                 self.scope_add(g, b, id)
                 Ok(Out.Unit)
             },
-            // A `mut ref` binding names its place: its uses are the place's,
-            // with the indices of the place as they were when it was bound.
-            .LetRef(id, p) if b.locals[id as usize].kind is .Ref(true) => {
+            // A `ref` or `mut ref` binding names its place: its uses are
+            // the place's, with the indices of the place as they were when
+            // it was bound, as the compiled program holds a pointer to it
+            // (emit_block.and `LetRef`).
+            .LetRef(id, p) => {
                 match self.locate(g, src, b, p, b.locals[id as usize].decl)? {
                     Some(at) => self.bind_alias(id, take at),
                     None => return Ok(Out.Never),
-                }
-                Ok(Out.Unit)
-            },
-            // A shared `ref` binding holds a copy of the place: the law of
-            // exclusivity keeps the place unchanged while it is live.
-            .LetRef(id, p) => {
-                const span = b.locals[id as usize].decl
-                match self.read_place(g, src, b, p, span)? {
-                    .Value(v) => self.store(id, v, span, Rule.Let),
-                    .Unit => {},
-                    .Never => return Ok(Out.Never),
                 }
                 Ok(Out.Unit)
             },
