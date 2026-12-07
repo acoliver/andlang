@@ -22,7 +22,7 @@ import self.core_mem.{raw_builtin, c_layout}
 import self.core_build.{FnBuilder, new_builder}
 import self.core_place.{held, WriteBack, Located}
 import self.core_fn.{borrowed_by_address}
-import self.value.{wide, signed, bits}
+import self.value.{wide, signed, bits, Value}
 
 /// A form the lowering does not handle yet, where it is.
 pub struct Unsupported {
@@ -58,6 +58,10 @@ pub struct Lower {
     /// The functions lowered or waiting, in core order.
     pub pending: List[Pending]
     pub lits: List[Lit]
+    /// The checked static of each of the core program's statics, and
+    /// their values.
+    pub statics: List[u32]
+    pub static_vals: List[Value]
     /// The checked file of each of the core program's files.
     pub file_ids: List[u32]
     pub files: List[SourceFile]
@@ -80,7 +84,7 @@ pub struct Lower {
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Result[CoreProgram, Unsupported] {
-    var cx = Lower { pending: List.new(), lits: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new() }
+    var cx = Lower { pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new() }
     cx.pending.push(Pending.Fn(main as usize))
     var fns = List[CoreFn].new()
     var k: usize = 0
@@ -105,7 +109,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Re
         .Enum(e) => fmt_class(g.enums[e as usize].variants[1].fields[0].ty),
         _ => None,
     }
-    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), count_allocs: false, entry: 0, contracts: 2, main_error })
+    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), statics: std.mem.replace(mut cx.static_vals, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), count_allocs: false, entry: 0, contracts: 2, main_error })
 }
 
 /// The name of an expression kind, for a refusal.

@@ -5,7 +5,7 @@
 // ownership check; that is done on the checked IR before lowering. A
 // violation is a bug in the lowering, so it is reported instead of run.
 
-import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Input, Step}
+import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Input, Step, Prim}
 
 /// The problems of `p`, each naming the function and block.
 pub fn validate(p: CoreProgram) -> List[String] {
@@ -52,6 +52,20 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
     }
 }
 
+/// What a primitive names exists: the function of a function value
+/// (with captures only if it takes an environment) and a static.
+fn validate_prim(p: CoreProgram, at: str, prim: Prim, inputs: usize, mut problems: List[String]) {
+    match prim {
+        .FnValue(callee) if callee as usize >= p.fns.len() || !p.fns[callee as usize].env && inputs != 0 => {
+            problems.push("{at}: function value of function {callee} with {inputs} captures")
+        },
+        .StaticAddr(k) if k as usize >= p.statics.len() => {
+            problems.push("{at}: static {k} of {p.statics.len()} statics")
+        },
+        _ => {},
+    }
+}
+
 fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List[bool], mut problems: List[String]) {
     match op {
         .Const(v, l) => {
@@ -91,12 +105,7 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
             uses(f, at, out, inputs[..], mut defined, mut problems)
         },
         .Compute(out, prim, inputs) => {
-            match prim {
-                .FnValue(callee) if callee as usize >= p.fns.len() || !p.fns[callee as usize].env && !inputs.is_empty() => {
-                    problems.push("{at}: function value of function {callee} with {inputs.len()} captures")
-                },
-                _ => {},
-            }
+            validate_prim(p, at, prim, inputs.len(), mut problems)
             uses(f, at, out, inputs[..], mut defined, mut problems)
         },
         .Call(out, callee, inputs) => {

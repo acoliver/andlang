@@ -106,6 +106,9 @@ pub copy enum Prim {
     /// The number of elements of the array or slice at an address (input
     /// 0): `Count` of what is there, without copying it.
     CountAt,
+    /// The address of static `.0` of the program (`CoreProgram.statics`),
+    /// the same for the whole run ([items.static]).
+    StaticAddr(u32),
     /// A raw memory operation of `std.ptr` or `std.mem` by its checked
     /// name (`PtrRead`, `MemRealloc`, ...), on allocations of elements;
     /// an allocation also takes the element's size in bytes, which only
@@ -167,6 +170,7 @@ impl Prim {
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
             .Cells => "cells".to_string(),
             .CountAt => "count_at".to_string(),
+            .StaticAddr(k) => "static_addr.{k}",
             .Raw(n) => "raw.{n}",
             .FnValue(f) => "fn_value.f{f}",
             .ConvertFloat(t) => match t {
@@ -393,6 +397,9 @@ pub struct CoreFn {
 pub struct CoreProgram {
     pub fns: List[CoreFn]
     pub lits: List[Lit]
+    /// The statics the program uses, each one object for the whole run,
+    /// with the value it was checked to have ([items.static]).
+    pub statics: List[Value]
     /// The files of the sites.
     pub files: List[SourceFile]
     /// The drop glue of the types destroyed.
@@ -423,6 +430,9 @@ pub fn dump_core(p: CoreProgram) -> String {
             .Float(f) => out.push_str("  lit {i} float {f}\n"),
             .Static(v) => out.push_str("  lit {i} static {show_value(v)}\n"),
         }
+    }
+    for (i, v) in p.statics.enumerate() {
+        out.push_str("  static {i} {show_value(v)}\n")
     }
     for (i, f) in p.fns.enumerate() {
         const env = if f.env { " env" } else { "" }

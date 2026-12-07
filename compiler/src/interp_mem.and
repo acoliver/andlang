@@ -18,8 +18,8 @@ import self.ir_types.{decode_variant_field}
 import self.value.{Value, Wide, Part, wide}
 
 /// What an allocation is: memory the program allocated, the slots of a
-/// running call, or neither any more.
-pub copy enum AllocKind { Freed, Memory, Frame }
+/// running call, a static, or none of them any more.
+pub copy enum AllocKind { Freed, Memory, Frame, Static }
 
 /// The allocations of a run, never renumbered; allocation 0 is the null
 /// pointer's, which holds nothing.
@@ -29,13 +29,25 @@ pub struct Heap {
     pub live: i64
 }
 
-pub fn new_heap() -> Heap {
+/// The memory a run starts with: each static of the program is an
+/// allocation of its own, for the whole run (`static_address`).
+pub fn new_heap(statics: [Value]) -> Heap {
     var allocs = List[List[Value]].new()
     allocs.push(List.new())
     var kinds = List[AllocKind].new()
     kinds.push(AllocKind.Freed)
+    for v in statics {
+        var cell = List[Value].new()
+        cell.push(v.clone())
+        allocs.push(take cell)
+        kinds.push(AllocKind.Static)
+    }
     Heap { allocs, kinds, live: 0 }
 }
+
+/// The address of static `k` of the program: allocation 0 is the null
+/// pointer's, and the statics follow it.
+pub fn static_address(k: u32) -> Value { Value.Ptr(k + 1, 0, List.new()) }
 
 /// Begins a call: its slots are an allocation until it returns, so that
 /// a pointer can name one (`CoreOp.AddrOf`).
@@ -174,6 +186,10 @@ pub fn load(heap: Heap, at: Value) -> Value {
 /// Sets the value at address `at`.
 pub fn store(mut heap: Heap, at: Value, take x: Value) {
     const (a, k) = target(heap, at)
+    // A static is immutable, and the compiled program's is a C `const`.
+    if heap.kinds[a] is .Static {
+        undefined("a write to a static")
+    }
     put(mut heap.allocs[a][k], path_of(at), take x)
 }
 

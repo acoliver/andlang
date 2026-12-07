@@ -286,8 +286,8 @@ impl Lower {
     /// one here.
     fn addr_of(mut self, g: Globals, src: Sources, b: Body, span: Span, a: CallArg) -> Result[Out, Unsupported] {
         var found = match a {
-            .Mut(p, at) if p.root is .Local(_) => self.locate(g, src, b, p, at)?,
-            _ => return Err(self.refuse(span, "the address of a static or a value")),
+            .Mut(p, at) => self.locate(g, src, b, p, at)?,
+            _ => return Err(self.refuse(span, "the address of a value")),
         }
         const x = match take found {
             Some(x) => x,

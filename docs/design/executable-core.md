@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 509 of the 536 applicable run fixtures** give the
+in slices. **Progress: 510 of the 537 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); 26 are not
 interpreted (23 refused before running, and the 3 `andlang test`
@@ -15,14 +15,15 @@ rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
 `Result` among them (a `()` payload is held as the unit value); boxes,
 held as their contents, so that a type can hold itself through one;
 shared references; `ref` and `mut ref` bindings, which name their place
-with its indices as they were when bound; statics, read as the value
-they were checked to have; locals; `main` returning `Result`, whose
-`Err` is written as the compiled program writes it; calls, with `mut`
-arguments, of functions of the program and of the standard library (a
-panic in the library is reported at the call that entered it, as in the
-compiled program); checked arithmetic, unary operators and comparisons;
-the integer methods (`abs`, `pow`, `min`, `max`, `wrapping_*`,
-`checked_*`, `saturating_*`, the bit counts) in
+with its indices as they were when bound; statics, each one object for
+the whole run with the value it was checked to have, so that its address
+is the same from every function ([items.static]); locals; `main`
+returning `Result`, whose `Err` is written as the compiled program
+writes it; calls, with `mut` arguments, of functions of the program and
+of the standard library (a panic in the library is reported at the call
+that entered it, as in the compiled program); checked arithmetic, unary
+operators and comparisons; the integer methods (`abs`, `pow`, `min`,
+`max`, `wrapping_*`, `checked_*`, `saturating_*`, the bit counts) in
 `compiler/src/int_methods.and`, as the runtime's helpers compute them;
 `as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`, and
 `for` over a range, the elements of an array or view, the bytes,
@@ -98,20 +99,23 @@ print different values (a write through a pointer to `c.v` while `const
 held = get(c)` is live, where `get` returns `ref i64`, gave `held` as 1
 interpreted and 5 compiled). The copy is only right for reading: a view
 lent as `mut` is written through, so it is refused until views are held
-as addresses. A pointer reaches only memory the program allocated and
-the slots of calls still running: what would be undefined behavior in C
-(a null, freed or out-of-range access, a pointer to a local of a call
-that has returned, arithmetic that leaves the array a pointer points
-into) stops the interpreter with an error of its own instead of running
-on. A pointer has no numeric value: only `==` and `!=` compare two, and
-a cast that changes what is pointed at is refused. Where the C program
-keeps a drop flag for an owned local or a moved part, the interpreter
-leaves `()` in the slot or part, which a destruction skips (no type that
-needs destroying is `()`). A `String`'s buffer is not counted as an
-allocation, so forgetting a value that owns text is refused rather than
-reported differently.
+as addresses. A pointer reaches only memory the program allocated, its
+statics and the slots of calls still running: what would be undefined
+behavior in C (a null, freed or out-of-range access, a pointer to a
+local of a call that has returned, a write to a static) stops the
+interpreter with an error of its own instead of running on. It also
+stops, more strictly than the language requires, at arithmetic on a
+pointer to a local or a field, which have no neighbours it knows: one
+past such an object may be computed and compared ([ub.bounds]), and the
+compiled program does so. A pointer has no numeric value: only `==` and
+`!=` compare two, and a cast that changes what is pointed at is refused.
+Where the C program keeps a drop flag for an owned local or a moved
+part, the interpreter leaves `()` in the slot or part, which a
+destruction skips (no type that needs destroying is `()`). A `String`'s
+buffer is not counted as an allocation, so forgetting a value that owns
+text is refused rather than reported differently.
 
-Mutants of each slice's rules (223 so far; one more, the value standing
+Mutants of each slice's rules (226 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
 it stopped at: of the 23 refused, the largest groups are `as_ptr` of an
