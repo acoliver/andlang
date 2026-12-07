@@ -18,6 +18,7 @@ they are designed as carefully as the language.
 | `andlang types FILE` | Print the struct and enum tables as the checker resolves them, before impls and signatures (the first slice of the checker comparison) | v0.1 |
 | `andlang decls FILE` | Print the IR of the declarations only: type tables and function signatures, without bodies (the second slice of the checker comparison) | v0.1 |
 | `andlang fmt [--check] FILE...` | Canonical formatter, no options; `--check` lists the files that would change (status 1). In the self-hosted compiler only | v0.2 |
+| `andlang emit-c --units FILE -o DIR` | Write the C as `build` compiles it, for another build driver: `DIR/common.h`, the units listed one per line in `DIR/units` in link order, and the `@link` libraries one per line in `DIR/libraries`. A program built as one unit has an empty `common.h` and one unit, which is the C `emit-c` prints. In the self-hosted compiler only ([#29](https://github.com/acoliver/andlang/issues/29)) | v0.2 |
 | `andlang doc` | Generate docs from `///` comments | after v0.1 |
 | `andlang explain E0412` | Long-form explanation of an error code | v0.09 |
 | `andlang explain --costs FILE` | Show allocations, refcount operations, copies and dynamic dispatch per function | after v0.1 |

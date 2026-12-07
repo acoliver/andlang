@@ -25,6 +25,9 @@ pub struct Options {
     /// `check --fix`: apply the machine-applicable fixes to the user's
     /// files.
     pub fix: bool
+    /// `emit-c --units`: write the C as a build compiles it, as units in
+    /// the `-o` directory, for another build driver.
+    pub units: bool
 }
 
 /// What `--lib` builds: an archive for the linker (`--lib` or
@@ -35,7 +38,7 @@ const COMMANDS: [str; 11] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false }
+    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false, units: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -63,6 +66,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.lib = Some(LibKind.Shared)
         } else if a == "--fix" {
             o.fix = true
+        } else if a == "--units" {
+            o.units = true
         } else if a == "--error-format=short" {
             o.short = true
         } else if a == "--error-format=human" {
@@ -106,6 +111,12 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     }
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
+    }
+    if o.units && c != "emit-c" {
+        return Some("`--units` applies to emit-c, not `{c}`")
+    }
+    if o.units && o.out is None {
+        return Some("`--units` needs `-o` with the directory to write".to_string())
     }
     None
 }
@@ -300,6 +311,13 @@ struct Running {
     job: usize
 }
 
+/// Unit `k` of a split program as a C file that includes the common
+/// header `header`. The first unit defines the runtime's shared state.
+pub fn unit_text(k: usize, header: str, unit: str) -> String {
+    const define = if k == 0 { "" } else { "#define AND_SECONDARY_UNIT\n" }
+    "{define}#include \"{header}\"\n{unit}"
+}
+
 /// Builds a program from units (emit_split.and): each unit is compiled
 /// to an object in the cache's `objects` directory, named by the hash of
 /// its text (which names the common header's hash), the C compiler and
@@ -317,8 +335,7 @@ pub fn build_units(source: str, common: str, units: [String], libraries: [String
     var key = FNV_BASIS
     var texts = List[String].new()
     for k in 0..units.len() {
-        const define = if k == 0 { "" } else { "#define AND_SECONDARY_UNIT\n" }
-        const t = "{define}#include \"common-{common_key:016x}.h\"\n{units[k]}"
+        const t = unit_text(k, "common-{common_key:016x}.h".as_str(), units[k].as_str())
         fnv_part(mut key, t.as_str())
         texts.push(take t)
     }
