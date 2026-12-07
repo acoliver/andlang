@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 432 of the 523 applicable run fixtures** give the
+in slices. **Progress: 441 of the 525 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
 refused before running, and none differs. Implemented so far: functions
@@ -17,20 +17,22 @@ they were when bound; statics, read as the value they were checked to
 have; locals; calls, with `mut` arguments, of functions of the program
 and of the standard library (a panic in the library is reported at the
 call that entered it, as in the compiled program); checked arithmetic,
-unary operators and comparisons; `as` and `as!` to integers; `&&` and
-`||`; `if`, `loop`, `while`, and `for` over a range, the elements of an
-array or view, the bytes, characters (with their offsets) or lines of a
-`str`, or the pieces of `split`; `break` (with a value), `continue` and
-`return`; `defer`, run on every exit but a panic; `match` and `is` with
-guards and literal, range, tuple, struct, variant, or- and binding
-patterns; reads and writes of a path into a local, each index checked in
-order; slicing of sequences and of text with the runtime's range and
-boundary checks; formatted strings and output, with format
-specifications and `Debug` of the primitive types
-(`compiler/src/interp_fmt.and`, which writes what the runtime's
-`and_fmt_*` functions write; a float with a precision is rounded from
-its exact value); the `String` built-ins but `push` and `pop`; `panic`;
-`exit`.
+unary operators and comparisons; the integer methods (`abs`, `pow`,
+`min`, `max`, `wrapping_*`, `checked_*`, `saturating_*`, the bit counts)
+in `compiler/src/int_methods.and`, as the runtime's helpers compute
+them; `as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`,
+and `for` over a range, the elements of an array or view, the bytes,
+characters (with their offsets) or lines of a `str`, or the pieces of
+`split`; `break` (with a value), `continue` and `return`; `defer`, run
+on every exit but a panic; `match` and `is` with guards and literal,
+range, tuple, struct, variant, or- and binding patterns; reads and
+writes of a path into a local, each index checked in order; slicing of
+sequences and of text with the runtime's range and boundary checks;
+formatted strings and output, with format specifications and `Debug` of
+the primitive types (`compiler/src/interp_fmt.and`, which writes what
+the runtime's `and_fmt_*` functions write; a float with a precision is
+rounded from its exact value); the `String` built-ins, `to_string` of an
+integer, and `to_digit`; `panic`; `exit`.
 
 Two simplifications rest on the law of exclusivity ([own.excl]) and are
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
@@ -46,9 +48,9 @@ leaks can make a debug build report memory at exit, and nothing that
 leaks is lowered yet. Drops come with the first type whose destruction
 is observable.
 
-Mutants of each slice's rules (96 so far) each changed the output of an
+Mutants of each slice's rules (113 so far) each changed the output of an
 interpreted fixture. A refusal names the type or the form it stopped at:
-of the 91 refused, the largest groups are `List` and `Map` (8 in all),
+of the 84 refused, the largest groups are `List` and `Map` (8 in all),
 modules (5), user `Debug` and `Display` (4) and contracts (5). The
 schema in the code (`compiler/src/core.and`) is the part of section 2
 those need: a call is still an operation, since nothing unwinds.

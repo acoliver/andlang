@@ -153,6 +153,7 @@ import self.core_place
 import self.core_match
 import self.interp
 import self.interp_fmt
+import self.int_methods
 import self.interp_main.{interp_command}
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS] | andlang build --lib[=static|shared] FILE -o LIBRARY"

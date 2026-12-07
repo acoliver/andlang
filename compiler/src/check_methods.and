@@ -87,6 +87,11 @@ impl Globals {
         if rt is .String && string_sig(m) is Some(sig) {
             return self.intrinsic_method(src, base, p, rspan, m, sig, args, span)
         }
+        // Its `Option[char]` is made before any of `str`'s, as stage0's
+        // `string_sig` makes it.
+        if rt is .String && m == "pop" {
+            return self.intrinsic_method(src, base, p, rspan, m, self.pop_sig(src), args, span)
+        }
         if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
             return match self.place_expr(p, rspan) {
                 Some(v) => self.str_call(src, v, m, args, span),
@@ -98,9 +103,6 @@ impl Globals {
                 Some(v) => self.str_method(src, v, rt is .String, m, sig, args, span),
                 None => self.error_expr(span),
             }
-        }
-        if rt is .String && m == "pop" {
-            return self.intrinsic_method(src, base, p, rspan, m, self.pop_sig(src), args, span)
         }
         if rt is .Boxed(_) && (m == "get" || m == "get_mut") {
             return self.box_get(src, take p, rt, m == "get_mut", rspan, args, span)

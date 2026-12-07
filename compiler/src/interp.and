@@ -13,6 +13,7 @@ import self.const_ops.{int_op, int_unary, float_op, compare_values, Stop}
 import self.diag.{line_col}
 import self.ir_types.{decode_variant_field}
 import self.interp_fmt.{spec_text, debug_text}
+import self.int_methods.{int_method}
 import std.process
 
 /// The exit status of a panic ([err.panic]).
@@ -256,6 +257,11 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
             return checked(p, site, float_op(op, a, b, f32_, site.span))
         },
         .FloatNeg => return Value.Float(-float(get(inputs[0], vals))),
+        .IntMethod(n, t) => {
+            const a = int(get(inputs[0], vals))
+            const x = if inputs.len() > 1 { int(get(inputs[1], vals)) } else { wide(false, 0) }
+            return checked(p, site, int_method(n, a, x, t, site.span))
+        },
         .Spec(s, class) => return Value.Str(spec_text(get(inputs[0], vals), class, s)),
         .Debug(class) => return Value.Str(debug_text(get(inputs[0], vals), class)),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
@@ -467,6 +473,23 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], mut slots:
             }
             Value.Int(wide(false, s.as_str().byte_at(i.mag as! usize) as u64))
         },
+        "IntToString" => Value.Str(int(get(inputs[0], vals)).to_string()),
+        "ToDigit" => {
+            const radix = int(get(inputs[1], vals)).mag
+            if radix < 2 || radix > 36 {
+                abort(p, site, "to_digit: radix must be between 2 and 36")
+            }
+            const c = char.from_u32(int(get(inputs[0], vals)).mag as! u32).unwrap()
+            option_of(digit(c, radix))
+        },
+        "StringPushStr" | "StringPush" | "StringPop" | "StringClear" | "StringTruncate" => edit_text(p, name, inputs, vals, mut slots, site),
+        _ => panic("the interpreter has no text built-in `{name}`"),
+    }
+}
+
+/// A `String` built-in that changes the lent string in place.
+fn edit_text(p: CoreProgram, name: str, inputs: [Input], vals: [Value], mut slots: List[Value], site: Site) -> Value {
+    match name {
         "StringPushStr" => {
             const tail = string(get(inputs[1], vals))
             const k = lent(inputs[0])
@@ -474,6 +497,21 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], mut slots:
             s.push_str(tail.as_str())
             slots[k] = Value.Str(take s)
             Value.Unit
+        },
+        "StringPush" => {
+            const c = char.from_u32(int(get(inputs[1], vals)).mag as! u32).unwrap()
+            const k = lent(inputs[0])
+            var s = string(std.mem.replace(mut slots[k], Value.Unit))
+            s.push(c)
+            slots[k] = Value.Str(take s)
+            Value.Unit
+        },
+        "StringPop" => {
+            const k = lent(inputs[0])
+            var s = string(std.mem.replace(mut slots[k], Value.Unit))
+            const c = s.pop()
+            slots[k] = Value.Str(take s)
+            option_of(if c is Some(x) { Some(x as u32 as u64) } else { None })
         },
         "StringClear" => {
             slots[lent(inputs[0])] = Value.Str(String.new())
@@ -495,6 +533,33 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], mut slots:
         },
         _ => panic("the interpreter has no text built-in `{name}`"),
     }
+}
+
+/// An `Option` value of an integer: `None` is variant 0, `Some` 1.
+fn option_of(x: u64?) -> Value {
+    var payload = List[Value].new()
+    match x {
+        Some(n) => {
+            payload.push(Value.Int(wide(false, n)))
+            Value.Variant(1, take payload)
+        },
+        None => Value.Variant(0, take payload),
+    }
+}
+
+/// The value of digit `c` in `radix`, as `and_char_to_digit` finds it.
+fn digit(c: char, radix: u64) -> u64? {
+    const n = c as u32 as u64
+    const d: u64 = if n >= 48 && n <= 57 {
+        n - 48
+    } else if n >= 97 && n <= 122 {
+        n - 87
+    } else if n >= 65 && n <= 90 {
+        n - 55
+    } else {
+        return None
+    }
+    if d < radix { Some(d) } else { None }
 }
 
 fn string(take v: Value) -> String {

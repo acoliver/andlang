@@ -110,11 +110,20 @@ pub fn kind_name(k: ExprKind) -> str {
 /// none of those is lowered yet.
 pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Bool || t is .Char || t is .Str || t is .String }
 
+/// The integer methods the interpreter runs (`int_methods.int_method`).
+fn int_builtin(n: str) -> bool {
+    match n {
+        "IntAbs" | "IntPow" | "IntMin" | "IntMax" | "CountOnes" | "LeadingZeros" | "TrailingZeros" => true,
+        _ => n.starts_with("Wrapping") || n.starts_with("Checked") || n.starts_with("Saturating"),
+    }
+}
+
 /// The text built-ins the interpreter runs (`interp.and` `text_op`).
 pub fn text_builtin(n: str) -> bool {
     match n {
         "StringNew" | "StringWithCapacity" | "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => true,
         "StringPushStr" | "StringClear" | "StringTruncate" | "Len" | "IsEmpty" | "ByteAt" => true,
+        "StringPush" | "StringPop" | "IntToString" | "ToDigit" => true,
         _ => false,
     }
 }
@@ -452,6 +461,10 @@ impl Lower {
                 _ => Err(self.refuse(span, "a box of a borrowed argument")),
             },
             .Intrinsic(n, args) if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args[..]),
+            .Intrinsic(n, args) if int_builtin(n) && !args.is_empty() => match args[0] {
+                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Int(t) => self.text(g, src, b, ty, span, Prim.IntMethod(n, t), args[..]),
+                _ => Err(self.refuse(span, "an integer method of this receiver")),
+            },
             .StrCall(n, args) if text_builtin(n) => {
                 var call_args = List[CallArg].new()
                 for a in args {

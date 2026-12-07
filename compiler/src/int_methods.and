@@ -1,0 +1,134 @@
+// The integer methods (`abs`, `pow`, `wrapping_*`, `checked_*`,
+// `saturating_*`, `min`, `max`, the bit counts) on values, with the
+// results and panics of the C runtime's `and_*` helpers (andlang_rt.h
+// `AND_INT_OPS`, `AND_INT_METHODS`): for the reference interpreter, and
+// for constant evaluation when it comes to need them.
+
+import self.ast.{Span}
+import self.types.{IntTy}
+import self.value.{Value, Wide, wide, bits, signed, wrap_bits, wrap, int_min, int_max}
+import self.const_ops.{Stop}
+
+/// Method `name` (its IR name, `IntAbs`, ...) on `a` of type `t`, with
+/// `b` the argument of a method that takes one (else zero). A `checked_*` result is
+/// an `Option` value (`None` is variant 0, `Some` variant 1).
+pub fn int_method(name: str, a: Wide, b: Wide, t: IntTy, span: Span) -> Result[Value, Stop] {
+    match name {
+        "IntAbs" => {
+            if signed(t) && a.cmp(int_min(t)) == 0 {
+                return Err(Stop.Panic("attempt to negate with overflow", span))
+            }
+            Ok(Value.Int(wide(false, a.mag)))
+        },
+        "IntPow" => pow(a, b.mag, t, span),
+        "IntMin" => Ok(Value.Int(if a.cmp(b) < 0 { a } else { b })),
+        "IntMax" => Ok(Value.Int(if a.cmp(b) > 0 { a } else { b })),
+        "WrappingAdd" => Ok(Value.Int(wrap_bits(a.to_bits().wrapping_add(b.to_bits()), t))),
+        "WrappingSub" => Ok(Value.Int(wrap_bits(a.to_bits().wrapping_sub(b.to_bits()), t))),
+        "WrappingMul" => Ok(Value.Int(wrap_bits(a.to_bits().wrapping_mul(b.to_bits()), t))),
+        "WrappingNeg" => Ok(Value.Int(wrap(a.negate(), t))),
+        // The shift amount is taken modulo the width.
+        "WrappingShl" => Ok(Value.Int(wrap_bits(a.to_bits() << (b.mag & (bits(t) - 1)), t))),
+        // Arithmetic for a signed type, as C's `>>` of a signed value.
+        "WrappingShr" => Ok(Value.Int(wrap(a.shr(b.mag & (bits(t) - 1)), t))),
+        "SaturatingAdd" => Ok(Value.Int(saturate(a.add(b), t, b.neg))),
+        "SaturatingSub" => Ok(Value.Int(saturate(a.sub(b), t, !b.neg))),
+        "SaturatingMul" => Ok(Value.Int(saturate(a.mul(b), t, a.neg != b.neg))),
+        "CountOnes" | "LeadingZeros" | "TrailingZeros" => Ok(Value.Int(wide(false, bit_count(name, a, t)))),
+        _ => checked(name, a, b, t, span),
+    }
+}
+
+/// `and_pow_*`: one multiplication per step, each checked.
+fn pow(a: Wide, e: u64, t: IntTy, span: Span) -> Result[Value, Stop] {
+    // 0, 1 and -1 never overflow; their powers are found directly, so a
+    // large exponent ends.
+    if a.mag <= 1 {
+        if e == 0 {
+            return Ok(Value.Int(wide(false, 1)))
+        }
+        return Ok(Value.Int(wide(a.neg && e % 2 == 1, a.mag)))
+    }
+    var r = wide(false, 1)
+    for _ in 0..e {
+        match r.mul(a) {
+            Some(x) if x.fits(t) => { r = x },
+            _ => return Err(Stop.Panic("attempt to multiply with overflow", span)),
+        }
+    }
+    Ok(Value.Int(r))
+}
+
+/// The exact result if it fits, else the bound it passed: the minimum if
+/// `down`, else the maximum.
+fn saturate(r: Wide?, t: IntTy, down: bool) -> Wide {
+    match r {
+        Some(x) if x.fits(t) => x,
+        _ => if down { int_min(t) } else { int_max(t) },
+    }
+}
+
+fn bit_count(name: str, a: Wide, t: IntTy) -> u64 {
+    // Only the type's low `w` bits are read.
+    const w = bits(t)
+    const x = a.to_bits()
+    var n: u64 = 0
+    match name {
+        "CountOnes" => {
+            for i in 0..w {
+                n += (x >> i) & 1
+            }
+        },
+        "LeadingZeros" => {
+            var i = w
+            while i > 0 && ((x >> (i - 1)) & 1) == 0 {
+                n += 1
+                i -= 1
+            }
+        },
+        _ => {
+            while n < w && ((x >> n) & 1) == 0 {
+                n += 1
+            }
+        },
+    }
+    n
+}
+
+/// The `checked_*` methods: `Some` of the result, or `None` where the
+/// operation would panic.
+fn checked(name: str, a: Wide, b: Wide, t: IntTy, span: Span) -> Result[Value, Stop] {
+    const r: Wide? = match name {
+        "CheckedAdd" => fitting(a.add(b), t),
+        "CheckedSub" => fitting(a.sub(b), t),
+        "CheckedMul" => fitting(a.mul(b), t),
+        "CheckedNeg" => fitting(Some(a.negate()), t),
+        "CheckedDiv" | "CheckedRem" => {
+            const overflow = signed(t) && a.cmp(int_min(t)) == 0 && b.cmp(wide(true, 1)) == 0
+            if b.is_zero() || overflow {
+                None
+            } else if name == "CheckedDiv" {
+                Some(a.div(b))
+            } else {
+                Some(a.rem(b))
+            }
+        },
+        "CheckedShl" => if b.mag >= bits(t) { None } else { Some(wrap_bits(a.to_bits() << b.mag, t)) },
+        _ => return Err(Stop.NotConstant(span)),
+    }
+    var payload = List[Value].new()
+    match r {
+        Some(x) => {
+            payload.push(Value.Int(x))
+            Ok(Value.Variant(1, take payload))
+        },
+        None => Ok(Value.Variant(0, take payload)),
+    }
+}
+
+fn fitting(r: Wide?, t: IntTy) -> Wide? {
+    match r {
+        Some(x) if x.fits(t) => Some(x),
+        _ => None,
+    }
+}

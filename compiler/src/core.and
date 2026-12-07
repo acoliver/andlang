@@ -40,6 +40,9 @@ pub copy enum Prim {
     /// (`StringFrom`, `StringPushStr`, `Len`, ...); a `String` changed in
     /// place is a `Loan` input.
     Text(ref(static) str),
+    /// An integer method (`int_methods.int_method`) of a value of the
+    /// type.
+    IntMethod(ref(static) str, IntTy),
     /// The text of the inputs, as `Display` writes them, as a new `String`
     /// (a formatted string literal).
     Format,
@@ -107,6 +110,7 @@ impl Prim {
             .Compare(op) => op_name(op).to_string(),
             .Not => "not".to_string(),
             .Text(n) => "text.{n}",
+            .IntMethod(n, t) => "int.{n}.{t.name()}",
             .Format => "format".to_string(),
             .Build => "build".to_string(),
             .Variant(v) => "variant.{v}",
