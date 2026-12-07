@@ -35,6 +35,9 @@ fn held_in(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
         .Int(_) | .Float(_) | .Bool | .Char | .Str | .String | .Unit | .Never => true,
         // A raw pointer is an allocation and an element in it (`core_mem.and`).
         .Ptr(_) => true,
+        // A function value is a function and pointers to what it
+        // captured (`core_fn.and`); a C function pointer is not held.
+        .Fn(f) => !g.tables.fn_types[f as usize].c_abi,
         // A formatter is held as the text written to it so far.
         .Formatter => true,
         .Array(a) => held_in(g, g.tables.arrays[a as usize].0, mut seen),

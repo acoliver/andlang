@@ -156,6 +156,7 @@ import self.interp_fmt
 import self.int_methods
 import self.core_drop
 import self.core_mem
+import self.core_fn
 import self.interp_mem
 import self.interp_main.{interp_command}
 

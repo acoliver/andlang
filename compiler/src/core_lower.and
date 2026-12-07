@@ -46,9 +46,16 @@ pub copy struct LoopTarget {
 }
 
 /// The program as it is lowered.
+/// A function of the core: a checked function, or a closure in the
+/// body of checked function `.0` lifted into a function of its own.
+pub copy enum Pending {
+    Fn(usize),
+    Closure(usize, Id[Expr]),
+}
+
 pub struct Lower {
-    /// The checked functions lowered or waiting, in core order.
-    pub pending: List[usize]
+    /// The functions lowered or waiting, in core order.
+    pub pending: List[Pending]
     pub lits: List[Lit]
     /// The checked file of each of the core program's files.
     pub file_ids: List[u32]
@@ -73,13 +80,23 @@ pub struct Lower {
 /// checked body (in function order).
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Result[CoreProgram, Unsupported] {
     var cx = Lower { pending: List.new(), lits: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new() }
-    cx.pending.push(main as usize)
+    cx.pending.push(Pending.Fn(main as usize))
     var fns = List[CoreFn].new()
     var k: usize = 0
     while k < cx.pending.len() {
-        const i = cx.pending[k]
-        cx.cur_fn = i
-        fns.push(cx.function(g, src, bodies, i)?)
+        match cx.pending[k] {
+            .Fn(i) => {
+                cx.cur_fn = i
+                fns.push(cx.function(g, src, bodies, i)?)
+            },
+            .Closure(i, e) => {
+                cx.cur_fn = i
+                match bodies[i] {
+                    Some(b) => fns.push(cx.lifted(g, src, b, e)?),
+                    None => panic("a closure in a function without a body"),
+                }
+            },
+        }
         k += 1
     }
     const main_error = match g.sigs[main as usize].ret {
@@ -169,11 +186,11 @@ impl Lower {
     /// not been met.
     pub fn callee(mut self, i: usize) -> u32 {
         for (k, p) in self.pending.enumerate() {
-            if p == i {
+            if p is .Fn(j) && j == i {
                 return k as! u32
             }
         }
-        self.pending.push(i)
+        self.pending.push(Pending.Fn(i))
         (self.pending.len() - 1) as! u32
     }
 
@@ -247,7 +264,11 @@ impl Lower {
         }
         const blocks = self.fb.take_blocks()
         const library = g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:")
-        Ok(CoreFn { source: i as! u32, name: g.fn_ir_name(src, i), params: g.sigs[i].params.len() as! u32, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library })
+        var params = List[u32].new()
+        for k in 0..g.sigs[i].params.len() {
+            params.push(k as! u32)
+        }
+        Ok(CoreFn { source: i as! u32, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library })
     }
 
     /// A block, a scope: its statements, each with its temporaries, then
@@ -523,6 +544,9 @@ impl Lower {
             .Slice(base, lo, hi, inclusive) => self.slice(g, src, b, span, base, lo, hi, inclusive),
             .Intrinsic(_, _) => self.intrinsic(g, src, b, ty, span, e),
             .Temp(inner) => self.temporary(g, src, b, inner, ty, span),
+            .FnRef(f) => self.fn_ref(g, ty, span, f),
+            .Closure(_, _, captures, _, _) => self.closure(g, b, span, e, captures[..]),
+            .CallValue(c, args) => self.call_value(g, src, b, ty, span, c, args[..]),
             .SizeOf(t, align) => match c_layout(g, t) {
                 Some(l) => Ok(Out.Value(self.lit(Lit.Int(wide(false, if align { l.1 } else { l.0 }), IntTy.Usize), span))),
                 None => Err(self.refuse(span, "the size of type `{g.ty_name(src, t)}`".as_str())),

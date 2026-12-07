@@ -107,6 +107,11 @@ pub copy enum Prim {
     /// an allocation also takes the element's size in bytes, which only
     /// decides when a capacity overflows ([mem.manual]).
     Raw(ref(static) str),
+    /// A function value, as C holds one: core function `.0` and its
+    /// environment, the inputs (pointers to the captured slots).
+    FnValue(u32),
+    /// A pointer to slot `.0` of the running function.
+    Addr(u32),
 }
 
 impl Prim {
@@ -146,6 +151,8 @@ impl Prim {
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
             .Cells => "cells".to_string(),
             .Raw(n) => "raw.{n}",
+            .FnValue(f) => "fn_value.f{f}",
+            .Addr(s) => "addr.s{s}",
         }
     }
 }
@@ -216,6 +223,10 @@ pub enum CoreOp {
     /// Calls function `.1` with its arguments in parameter order,
     /// defining value `.0` if it returns one.
     Call(u32?, u32, List[Input]),
+    /// Calls the function value `.1` with its arguments in parameter
+    /// order, defining value `.0` if it returns one; a closure is given
+    /// the value's environment first.
+    CallValue(u32?, u32, List[Input]),
     /// Destroys the part of slot `.0` at a path with drop glue `.2`
     /// ([own.drop]), leaving `()` there. A part that is `()` was moved
     /// out or never set and is not destroyed: no type that needs
@@ -333,8 +344,12 @@ pub struct CoreFn {
     /// The function's index in the checked program.
     pub source: u32
     pub name: String
-    /// The first `params` slots are the parameters.
-    pub params: u32
+    /// The slots of the parameters, in order.
+    pub params: List[u32]
+    /// A closure lifted from the function `source`: its first parameter
+    /// is the environment of the function value it is called through
+    /// ([abi.closure]).
+    pub env: bool
     pub slots: u32
     /// How many values the function defines.
     pub values: u32
@@ -381,7 +396,8 @@ pub fn dump_core(p: CoreProgram) -> String {
         }
     }
     for (i, f) in p.fns.enumerate() {
-        out.push_str("  fn {i} {f.name} source={f.source} params={f.params} slots={f.slots} values={f.values} entry={f.entry}\n")
+        const env = if f.env { " env" } else { "" }
+        out.push_str("  fn {i} {f.name} source={f.source} params={dump_slots(f.params[..])}{env} slots={f.slots} values={f.values} entry={f.entry}\n")
         for (b, blk) in f.blocks.enumerate() {
             out.push_str("    block {b}\n")
             for (k, op) in blk.ops.enumerate() {
@@ -403,6 +419,18 @@ fn dump_inputs(inputs: [Input]) -> String {
     }
     const sep = ", "
     args.join(sep)
+}
+
+fn dump_slots(slots: [u32]) -> String {
+    var out = "[".to_string()
+    for (k, s) in slots.enumerate() {
+        if k > 0 {
+            out.push_str(" ")
+        }
+        out.push_str("s{s}".as_str())
+    }
+    out.push_str("]")
+    out
 }
 
 fn dump_path(path: [Step]) -> String {
@@ -439,6 +467,10 @@ fn dump_op(op: CoreOp) -> String {
         .Call(out, f, inputs) => {
             const head = if out is Some(v) { "v{v} = " } else { "".to_string() }
             "{head}call f{f}({dump_inputs(inputs[..])})"
+        },
+        .CallValue(out, f, inputs) => {
+            const head = if out is Some(v) { "v{v} = " } else { "".to_string() }
+            "{head}call v{f}({dump_inputs(inputs[..])})"
         },
     }
 }

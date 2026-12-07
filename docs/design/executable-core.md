@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 474 of the 529 applicable run fixtures** give the
+in slices. **Progress: 483 of the 530 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); the rest are
 refused before running, and none differs. Implemented so far: functions
@@ -54,7 +54,12 @@ element in it, `std.ptr` and `std.mem` operate on them, a `List` is
 indexed, sliced and iterated through its pointer and length as the
 compiled program does, `size_of` gives the C layout's size, and a debug
 build reports the allocations still live when `main` returns (boxes and
-raw memory; a box is still held as its contents).
+raw memory; a box is still held as its contents); function values
+(`compiler/src/core_fn.and`), held as C holds them, a function and an
+environment: a closure's body is lifted into a function that takes the
+environment first, and the environment points at each captured local, so
+the closure reads and changes the local itself; while a function calls
+another, its slots are where such a pointer finds them.
 
 Two simplifications rest on the law of exclusivity ([own.excl]) and are
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
@@ -72,19 +77,19 @@ interpreter leaves `()` in the slot or part, which a destruction skips
 counted as an allocation, so forgetting a value that owns text is
 refused rather than reported differently.
 
-Mutants of each slice's rules (158 so far; one more, the value standing
+Mutants of each slice's rules (170 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
-it stopped at: of the 55 refused, the largest groups are function values
-(about 15, as locals and parameters), `mut ref` locals of several types
-(9), taking the address of a place (`PtrAddrOf`, 5) and modules in a
-standalone file (5). The schema in the code (`compiler/src/core.and`) is
-the part of section 2 those need: a call is still an operation, since
-nothing unwinds. Repository audit: `37063e41`. The design is for the
-self-hosted compiler, not Rust stage0. It does not approve #17(a), D023,
-or an assurance profile. “Core” below means the **executable** core of
-[sem.core], not the smaller ownership proof calculus or the user-facing
-`[core]` feature tier. No new surface syntax.
+it stopped at: of the 47 refused, the largest groups are `mut ref`
+locals of several types (9), taking the address of a place (`PtrAddrOf`,
+5) and modules in a standalone file (5). The schema in the code
+(`compiler/src/core.and`) is the part of section 2 those need: a call is
+still an operation, since nothing unwinds. Repository audit: `37063e41`.
+The design is for the self-hosted compiler, not Rust stage0. It does not
+approve #17(a), D023, or an assurance profile. “Core” below means the
+**executable** core of [sem.core], not the smaller ownership proof
+calculus or the user-facing `[core]` feature tier. No new surface
+syntax.
 
 ## 1. Boundary and decision
 

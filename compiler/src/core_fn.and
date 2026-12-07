@@ -1,0 +1,166 @@
+// Function values in the executable core ([types.fn], [expr.closure];
+// emit_closure.and, emit_misc.and `em_fn_value`). A function value is
+// held as C holds one: a function and an environment. A closure's body
+// is lifted into a function of its own that takes the environment
+// first; the environment is a pointer to each captured local, so the
+// closure reads and changes the local itself, as the compiled one does.
+// A function named as a value has no environment.
+
+import self.ast.{Span}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core.{CoreOp, CoreTerm, CoreFn, Rule, Lit, Prim, Step}
+import self.core_build.{new_builder}
+import self.core_lower.{Lower, Out, Unsupported, Pending}
+import self.core_place.{held, Located, WriteBack}
+import self.value.{wide}
+
+impl Lower {
+    /// The value of function `f` of the checked program.
+    pub fn fn_ref(mut self, g: Globals, ty: Ty, span: Span, f: u32) -> Result[Out, Unsupported] {
+        if ty is .Fn(t) && g.tables.fn_types[t as usize].c_abi {
+            return Err(self.refuse(span, "a C function pointer"))
+        }
+        const callee = self.callee(f as usize)
+        Ok(Out.Value(self.compute(Prim.FnValue(callee), [][..], span, Rule.Call)))
+    }
+
+    /// A closure's value: its lifted function, and a pointer to each
+    /// captured local that has a value, in order.
+    pub fn closure(mut self, g: Globals, b: Body, span: Span, e: Id[Expr], captures: [(u32, bool)]) -> Result[Out, Unsupported] {
+        var ptrs = List[u32].new()
+        for c in captures {
+            if b.locals[c.0 as usize].ty is .Unit {
+                continue
+            }
+            ptrs.push(self.capture_ptr(c.0, span)?)
+        }
+        self.pending.push(Pending.Closure(self.cur_fn, e))
+        const lifted = (self.pending.len() - 1) as! u32
+        var here = List[u32].new()
+        for v in ptrs {
+            here.push(self.fb.here(v, span))
+        }
+        Ok(Out.Value(self.compute(Prim.FnValue(lifted), here[..], span, Rule.Call)))
+    }
+
+    /// A pointer to local `id`: its slot, or, for a local captured by an
+    /// enclosing closure, the pointer that closure was given.
+    fn capture_ptr(mut self, id: u32, span: Span) -> Result[u32, Unsupported] {
+        for a in self.aliases {
+            if a.0 != id {
+                continue
+            }
+            const n = a.1.steps.len()
+            if n == 0 || !(a.1.steps[n - 1] is .Cell(_)) {
+                return Err(self.refuse(span, "a capture of a `mut ref` binding"))
+            }
+            return Ok(self.get_at(a.1.slot, a.1.steps[..n - 1], span))
+        }
+        Ok(self.compute(Prim.Addr(id), [][..], span, Rule.Call))
+    }
+
+    /// A call of a function value: the value, the arguments left to
+    /// right, then the call (emit_misc.and `em_call_value`).
+    pub fn call_value(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, c: Id[Expr], args: [CallArg]) -> Result[Out, Unsupported] {
+        const f = match b.exprs.get(c).ty {
+            .Fn(f) => f as usize,
+            _ => return Err(self.refuse(span, "a call of this value")),
+        }
+        if g.tables.fn_types[f].c_abi {
+            return Err(self.refuse(span, "a call of a C function pointer"))
+        }
+        for p in g.tables.fn_types[f].params {
+            if !held(g, p.ty) {
+                return Err(self.refuse(span, "a parameter of type `{g.ty_name(src, p.ty)}`".as_str()))
+            }
+        }
+        const fv = match self.operand(g, src, b, c)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        var back = List[WriteBack].new()
+        const inputs = match self.arguments(g, src, b, span, args, mut back)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        const callee = self.fb.here(fv, span)
+        const out = if ty is .Unit || ty is .Never { None } else { Some(self.fb.value()) }
+        self.emit(CoreOp.CallValue(out, callee, inputs), span, Rule.Call)
+        self.write_back(back[..], span)
+        if ty is .Never {
+            self.end(CoreTerm.Unreachable, span, Rule.Call)
+            return Ok(Out.Never)
+        }
+        Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
+    }
+
+    /// A closure's body as a function: the environment, then the
+    /// parameters; each captured local is reached through its pointer.
+    pub fn lifted(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[CoreFn, Unsupported] {
+        ref x = b.exprs.get(e)
+        const span = x.span
+        const (params, body, captures) = match x.kind {
+            .Closure(ps, body, caps, _, _) => (ps[..], body, caps[..]),
+            _ => panic("a lifted closure of another kind"),
+        }
+        const ret = match x.ty {
+            .Fn(f) => g.tables.fn_types[f as usize].ret,
+            _ => Ty.Error,
+        }
+        if !(held(g, ret) || ret is .Never) {
+            return Err(self.refuse(span, "a closure returning `{g.ty_name(src, ret)}`".as_str()))
+        }
+        self.fb = new_builder(self.file(src, b.file))
+        self.frames.clear()
+        self.aliases.clear()
+        self.fb.slots = b.locals.len() as! u32
+        const env = self.fb.slot()
+        var slots = List[u32].new()
+        slots.push(env)
+        for p in params {
+            slots.push(p)
+        }
+        var k: u32 = 0
+        for c in captures {
+            const t = b.locals[c.0 as usize].ty
+            if t is .Unit {
+                continue
+            }
+            const zero = self.lit(Lit.Int(wide(false, 0), IntTy.Isize), span)
+            var steps = List[Step].new()
+            steps.push(Step.Field(k))
+            steps.push(Step.Cell(zero))
+            self.aliases.push((c.0, Located { slot: env, steps, ty: t }))
+            k += 1
+        }
+        self.lifted_body(g, src, b, params, body)?
+        const blocks = self.fb.take_blocks()
+        Ok(CoreFn { source: self.cur_fn as! u32, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })
+    }
+
+    /// The body of a lifted closure: a scope owning its `take`
+    /// parameters, and the body's value with its temporaries.
+    fn lifted_body(mut self, g: Globals, src: Sources, b: Body, params: [u32], body: Id[Expr]) -> Result[(), Unsupported] {
+        const end = Span { start: 0, end: 0 }
+        const depth = self.push_scope()
+        for p in params {
+            self.scope_add(g, b, p)
+        }
+        const td = self.push_temps()
+        const out = self.expr(g, src, b, body)?
+        if out is .Never || !self.close(g, src, b, td, b.exprs.get(body).span)? || !self.close(g, src, b, depth, end)? {
+            return Ok(())
+        }
+        match out {
+            .Value(v) => {
+                const r = self.fb.here(v, end)
+                self.end(CoreTerm.Ret(Some(r)), end, Rule.Jump)
+            },
+            _ => self.end(CoreTerm.Ret(None), end, Rule.Jump),
+        }
+        Ok(())
+    }
+}

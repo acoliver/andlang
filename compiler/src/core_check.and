@@ -23,8 +23,10 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
     if f.entry as usize >= f.blocks.len() {
         problems.push("fn {i}: entry block {f.entry} does not exist")
     }
-    if f.params > f.slots {
-        problems.push("fn {i}: {f.params} parameters in {f.slots} slots")
+    for s in f.params {
+        if s >= f.slots {
+            problems.push("fn {i}: parameter slot s{s} of {f.slots} slots")
+        }
     }
     for (b, blk) in f.blocks.enumerate() {
         const at = "fn {i} block {b}"
@@ -83,27 +85,38 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
             slot(f, at, s, mut problems)
             use_input(f, at, input, defined[..], mut problems)
         },
-        .Compute(out, _, inputs) => {
-            for input in inputs {
-                use_input(f, at, input, defined[..], mut problems)
+        .CallValue(out, fv, inputs) => {
+            use_value(at, fv, defined[..], mut problems)
+            uses(f, at, out, inputs[..], mut defined, mut problems)
+        },
+        .Compute(out, prim, inputs) => {
+            match prim {
+                .FnValue(callee) if callee as usize >= p.fns.len() || !p.fns[callee as usize].env && !inputs.is_empty() => {
+                    problems.push("{at}: function value of function {callee} with {inputs.len()} captures")
+                },
+                .Addr(s) => slot(f, at, s, mut problems),
+                _ => {},
             }
-            if out is Some(v) {
-                define(at, v, mut defined, mut problems)
-            }
+            uses(f, at, out, inputs[..], mut defined, mut problems)
         },
         .Call(out, callee, inputs) => {
             if callee as usize >= p.fns.len() {
                 problems.push("{at}: function {callee} does not exist")
-            } else if p.fns[callee as usize].params as usize != inputs.len() {
-                problems.push("{at}: {inputs.len()} arguments for the {p.fns[callee as usize].params} parameters of function {callee}")
+            } else if p.fns[callee as usize].env || p.fns[callee as usize].params.len() != inputs.len() {
+                problems.push("{at}: {inputs.len()} arguments for the {p.fns[callee as usize].params.len()} parameters of function {callee}")
             }
-            for input in inputs {
-                use_input(f, at, input, defined[..], mut problems)
-            }
-            if out is Some(v) {
-                define(at, v, mut defined, mut problems)
-            }
+            uses(f, at, out, inputs[..], mut defined, mut problems)
         },
+    }
+}
+
+/// An operation's inputs, then the value it defines, if any.
+fn uses(f: CoreFn, at: str, out: u32?, inputs: [Input], mut defined: List[bool], mut problems: List[String]) {
+    for input in inputs {
+        use_input(f, at, input, defined[..], mut problems)
+    }
+    if out is Some(v) {
+        define(at, v, mut defined, mut problems)
     }
 }
 

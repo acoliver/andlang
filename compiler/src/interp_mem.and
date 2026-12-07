@@ -17,12 +17,28 @@ import self.value.{Value, Wide, wide}
 pub struct Heap {
     pub allocs: List[List[Value]?]
     pub live: i64
+    /// For each running call, innermost last, the allocation its slots
+    /// are parked in while it calls another function, or 0 if nothing
+    /// points at them. The slots are an allocation only for pointers:
+    /// one that outlives its call points at freed memory.
+    pub frames: List[u32]
 }
 
 pub fn new_heap() -> Heap {
     var allocs = List[List[Value]?].new()
     allocs.push(None)
-    Heap { allocs, live: 0 }
+    Heap { allocs, live: 0, frames: List.new() }
+}
+
+/// A pointer to slot `s` of the running call; it is not counted as an
+/// allocation.
+pub fn frame_ptr(mut heap: Heap, s: u32) -> Value {
+    const top = heap.frames.len() - 1
+    if heap.frames[top] == 0 {
+        heap.allocs.push(None)
+        heap.frames[top] = (heap.allocs.len() - 1) as! u32
+    }
+    Value.Ptr(heap.frames[top], s as i64)
 }
 
 /// What the C program would do as undefined behavior.

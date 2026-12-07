@@ -15,7 +15,7 @@ import self.ir.{ContractSide}
 import self.ir_types.{decode_variant_field}
 import self.interp_fmt.{spec_text, debug_text, display_text}
 import self.int_methods.{int_method}
-import self.interp_mem.{Heap, new_heap, cell, set_cell, cells, raw, overflows}
+import self.interp_mem.{Heap, new_heap, cell, set_cell, cells, raw, overflows, frame_ptr}
 import std.process
 
 /// The exit status of a panic ([err.panic]).
@@ -49,10 +49,16 @@ pub fn run_core(p: CoreProgram) -> i32 {
 /// library, for a library function.
 fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut heap: Heap) -> (Value, List[Value]) {
     ref f = p.fns[i]
-    var slots = args
+    var slots = List[Value].with_capacity(f.slots as usize)
     while slots.len() < f.slots as usize {
         slots.push(Value.Unit)
     }
+    var given = args
+    for (k, s) in f.params.enumerate() {
+        slots[s as usize] = std.mem.replace(mut given[k], Value.Unit)
+    }
+    // No pointer to the frame's slots yet (`Prim.Addr`).
+    heap.frames.push(0)
     var vals = List[Value].with_capacity(f.values as usize)
     for _ in 0..f.values {
         vals.push(Value.Unit)
@@ -75,8 +81,12 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut hea
                     Some(x) => vals[x as usize].clone(),
                     None => Value.Unit,
                 }
-                slots.truncate(f.params as usize)
-                return (r, slots)
+                const _ = heap.frames.pop()
+                var finals = List[Value].with_capacity(f.params.len())
+                for s in f.params {
+                    finals.push(std.mem.replace(mut slots[s as usize], Value.Unit))
+                }
+                return (r, finals)
             },
             .Goto(t) => { b = t as usize },
             .Branch(c, t, e) => { b = if truth(vals[c as usize]) { t as usize } else { e as usize } },
@@ -90,16 +100,7 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut hea
 
 fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots: List[Value], mut moved: List[bool], mut heap: Heap) {
     match op {
-        .Const(v, l) => {
-            vals[v as usize] = match p.lits[l as usize] {
-                .Str(s) => Value.Str(s.clone()),
-                .Int(w, _) => Value.Int(w),
-                .Bool(x) => Value.Bool(x),
-                .Char(c) => Value.Int(wide(false, c as u64)),
-                .Float(f) => Value.Float(f),
-                .Static(v) => v.clone(),
-            }
-        },
+        .Const(v, l) => { vals[v as usize] = literal(p.lits[l as usize]) },
         .Load(v, s) => {
             live(moved[..], s)
             vals[v as usize] = slots[s as usize].clone()
@@ -124,12 +125,18 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
                 vals[v as usize] = r
             }
         },
+        // A call into the library from outside it is where its panics
+        // are reported; within it, `site` is already that call. The call
+        // is also where a precondition of the callee fails.
         .Call(out, callee, inputs) => {
-            // A call into the library from outside it is where its panics
-            // are reported; within it, `site` is already that call.
-            // The call is also where a precondition of the callee fails.
-            const caller = Some(site)
-            const r = call_with(p, callee as usize, inputs[..], vals[..], mut slots, moved[..], caller, mut heap)
+            const r = call_with(p, callee as usize, None, inputs[..], vals[..], mut slots, moved[..], Some(site), mut heap)
+            if out is Some(v) {
+                vals[v as usize] = r
+            }
+        },
+        .CallValue(out, fv, inputs) => {
+            var (callee, first) = callee_of(p, vals[fv as usize])
+            const r = call_with(p, callee, take first, inputs[..], vals[..], mut slots, moved[..], Some(site), mut heap)
             if out is Some(v) {
                 vals[v as usize] = r
             }
@@ -145,6 +152,42 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], mut slots
         },
         .Drop(s, path, glue) => drop_part(p, glue, mut slots[s as usize], path[..], vals[..], site, mut heap),
     }
+}
+
+/// The value of a literal.
+fn literal(l: Lit) -> Value {
+    match l {
+        .Str(s) => Value.Str(s.clone()),
+        .Int(w, _) => Value.Int(w),
+        .Bool(x) => Value.Bool(x),
+        .Char(c) => Value.Int(wide(false, c as u64)),
+        .Float(f) => Value.Float(f),
+        .Static(v) => v.clone(),
+    }
+}
+
+/// The function a function value calls, and what it is given first: a
+/// closure its environment (`Prim.FnValue`).
+fn callee_of(p: CoreProgram, fv: Value) -> (usize, Value?) {
+    match fv {
+        .Agg(parts) => {
+            const callee = int(parts[0]).mag as! usize
+            (callee, if p.fns[callee].env { Some(parts[1].clone()) } else { None })
+        },
+        _ => panic("the interpreter called a value that is not a function"),
+    }
+}
+
+/// A function value of core function `f`, its environment the inputs.
+fn fn_value(f: u32, inputs: [Input], vals: [Value]) -> Value {
+    var env = List[Value].with_capacity(inputs.len())
+    for input in inputs {
+        env.push(get(input, vals))
+    }
+    var parts = List[Value].new()
+    parts.push(Value.Int(wide(false, f as u64)))
+    parts.push(Value.Agg(take env))
+    Value.Agg(take parts)
 }
 
 /// Destroys the part of `slot` at `path` with glue `glue`.
@@ -226,9 +269,16 @@ fn reported(library: bool, site: Site, caller: Site?) -> Site {
 }
 
 /// A call: each argument copied, or (`Loan`) moved out of its slot and
-/// copied back after the call.
-fn call_with(p: CoreProgram, callee: usize, inputs: [Input], vals: [Value], mut slots: List[Value], moved: [bool], caller: Site?, mut heap: Heap) -> Value {
-    var args = List[Value].with_capacity(inputs.len())
+/// copied back after the call; a closure's environment (`first`) comes
+/// first. While the callee runs, the caller's slots are where a pointer
+/// to them finds them (`Prim.Addr`).
+fn call_with(p: CoreProgram, callee: usize, take first: Value?, inputs: [Input], vals: [Value], mut slots: List[Value], moved: [bool], caller: Site?, mut heap: Heap) -> Value {
+    var args = List[Value].with_capacity(inputs.len() + 1)
+    const skip: usize = if first is Some(_) { 1 } else { 0 }
+    var env = first
+    if take env is Some(e) {
+        args.push(take e)
+    }
     for input in inputs {
         match input {
             .Copy(v) => args.push(vals[v as usize].clone()),
@@ -238,10 +288,17 @@ fn call_with(p: CoreProgram, callee: usize, inputs: [Input], vals: [Value], mut 
             },
         }
     }
+    const frame = heap.frames[heap.frames.len() - 1] as usize
+    if frame != 0 {
+        heap.allocs[frame] = Some(std.mem.replace(mut slots, List.new()))
+    }
     var (r, finals) = call(p, callee, take args, caller, mut heap)
+    if frame != 0 {
+        slots = std.mem.replace(mut heap.allocs[frame], None).unwrap()
+    }
     for (k, input) in inputs.enumerate() {
         if input is .Loan(s) {
-            slots[s as usize] = std.mem.replace(mut finals[k], Value.Unit)
+            slots[s as usize] = std.mem.replace(mut finals[k + skip], Value.Unit)
         }
     }
     r
@@ -372,6 +429,8 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], mut slots
         .Bytes | .Chars | .CharStarts | .Lines => return pieces(prim, string(get(inputs[0], vals)).as_str()),
         .Text(name) => return text_op(p, name, inputs, vals, mut slots, site),
         .Cells => return cells(heap, get(inputs[0], vals)),
+        .FnValue(f) => return fn_value(f, inputs, vals),
+        .Addr(s) => return frame_ptr(mut heap, s),
         .Raw(name) => {
             if (name == "MemAlloc" && overflows(inputs, vals, 0)) || (name == "MemRealloc" && overflows(inputs, vals, 1)) {
                 abort(p, site, "capacity overflow")
