@@ -28,6 +28,10 @@ pub struct Options {
     /// `emit-c --units`: write the C as a build compiles it, as units in
     /// the `-o` directory, for another build driver.
     pub units: bool
+    /// `emit-c --test`, `check --test`: the program as `andlang test`
+    /// builds it, with `@test` functions and `cfg(test)` items and a `main`
+    /// that lists and runs them.
+    pub test: bool
 }
 
 /// What `--lib` builds: an archive for the linker (`--lib` or
@@ -38,7 +42,7 @@ const COMMANDS: [str; 11] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false, units: false }
+    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false, units: false, test: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -68,6 +72,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.fix = true
         } else if a == "--units" {
             o.units = true
+        } else if a == "--test" {
+            o.test = true
         } else if a == "--error-format=short" {
             o.short = true
         } else if a == "--error-format=human" {
@@ -111,6 +117,9 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     }
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
+    }
+    if o.test && c != "emit-c" && c != "check" {
+        return Some("`--test` applies to emit-c and check, not `{c}`")
     }
     if o.units && c != "emit-c" {
         return Some("`--units` applies to emit-c, not `{c}`")

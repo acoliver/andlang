@@ -202,3 +202,75 @@ fn emit_c_units_refuses_a_used_directory_and_bad_usage() {
     assert_eq!(run(&["emit-c", "--units", "tests/run/hello.and"]).status.code(), Some(2), "no -o");
     assert_eq!(run(&["build", "--units", "tests/run/hello.and"]).status.code(), Some(2), "not emit-c");
 }
+
+/// `emit-c --units --test` writes the program `andlang test` builds: run
+/// with no arguments it lists the `@test` functions (a `should_panic` test
+/// marked), and run with a name it runs that test. `cfg(test)` items are
+/// compiled in. `--test` applies only to `emit-c` and `check`.
+#[test]
+fn emit_c_units_test_writes_the_test_program() {
+    let root = fixtures::root();
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("emit-c-units-test");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let dir = tmp.join("units");
+    let out = Command::new(compiler())
+        .args([
+            "emit-c",
+            "--units",
+            "--test",
+            "--error-format=short",
+            "tests/run/test/test_functions.and",
+            "-o",
+        ])
+        .arg(&dir)
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let flags = |name: &str| read(name).lines().map(str::to_string).collect::<Vec<_>>();
+    let mut objects = Vec::new();
+    for u in read("units").lines() {
+        let obj = format!("{u}.o");
+        let mut cc = stage0::driver::cc_command();
+        let st = Command::new(cc.remove(0))
+            .args(cc)
+            .args(flags("cflags"))
+            .args(["-c", u, "-o", obj.as_str()])
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(st.success(), "compiling {u}");
+        objects.push(obj);
+    }
+    let mut cc = stage0::driver::cc_command();
+    let st = Command::new(cc.remove(0))
+        .args(cc)
+        .args(&objects)
+        .args(["-o", "tests"])
+        .args(flags("ldflags"))
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    assert!(st.success(), "linking");
+    let program = dir.join("tests");
+    let listing = Command::new(&program).output().unwrap();
+    assert!(listing.status.success());
+    let names = String::from_utf8_lossy(&listing.stdout).to_string();
+    assert_eq!(names.lines().count(), 7, "{names}");
+    assert!(names.lines().any(|l| l == "overflow_panics should_panic"), "{names}");
+    assert!(
+        Command::new(&program).arg("uses_cfg_test_helper").status().unwrap().success(),
+        "a cfg(test) helper"
+    );
+    assert_eq!(Command::new(&program).arg("fails").output().unwrap().status.code(), Some(101));
+
+    let rejected = Command::new(compiler())
+        .args(["run", "--test", "tests/run/test/test_functions.and"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(2), "--test on run");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("`--test` applies to emit-c and check"));
+}
