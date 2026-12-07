@@ -6,17 +6,28 @@
 // closure reads and changes the local itself, as the compiled one does.
 // A function named as a value has no environment.
 
-import self.ast.{Span}
+import self.ast.{Span, ParamMode}
 import self.types.{Ty, IntTy}
-import self.ir.{Expr, CallArg}
+import self.ir.{Expr, CallArg, LocalKind}
+import self.emit_types.{param_by_pointer}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, CoreTerm, CoreFn, Rule, Lit, Prim, Input, Step}
 import self.core_build.{new_builder}
 import self.core_lower.{Lower, Out, Unsupported, Pending}
-import self.core_place.{held, Located}
+import self.core_place.{held, Located, place_in}
 import self.core_mem.{place_type}
 import self.value.{wide, Value}
+
+/// Whether the argument for a borrowed parameter of type `ty` is the
+/// address of its place, by the C emitter's own rule (emit_types.and
+/// `param_by_pointer`): an array, and every borrowed parameter of a
+/// function whose result may borrow from its parameters, so that the
+/// borrow points at the caller's value and not at a copy. A `()` has no
+/// place.
+pub fn borrowed_by_address(mode: ParamMode, ty: Ty, ret_borrows: bool) -> bool {
+    mode is .Borrow && !(ty is .Unit) && param_by_pointer(LocalKind.Param(mode), ty, ret_borrows)
+}
 
 impl Lower {
     /// The value of function `f` of the checked program.
@@ -84,7 +95,12 @@ impl Lower {
             Some(v) => v,
             None => return Ok(Out.Never),
         }
-        const inputs = match self.call_arguments(g, src, b, span, args)? {
+        const ret_ref = g.holds_ref(g.tables.fn_types[f].ret)
+        var by_addr = List[bool].new()
+        for p in g.tables.fn_types[f].params {
+            by_addr.push(borrowed_by_address(p.mode, p.ty, ret_ref))
+        }
+        const inputs = match self.call_arguments(g, src, b, span, args, by_addr[..])? {
             Some(x) => x,
             None => return Ok(Out.Never),
         }
@@ -98,14 +114,19 @@ impl Lower {
         Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
     }
 
-    /// The arguments of a call, left to right: each a value, a `mut` one
-    /// the address of its place, its indices evaluated in turn, as the
-    /// compiled program passes a pointer (emit_types.and
-    /// `param_by_pointer`). None if one never completes.
-    pub fn call_arguments(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg]) -> Result[List[Input]?, Unsupported] {
+    /// The arguments of a call, left to right: each a value; a `mut` one,
+    /// and a borrowed one the callee takes by address (`by_addr`, one flag
+    /// per parameter), the address of its place, its indices evaluated in
+    /// turn, as the compiled program passes a pointer. None if one never
+    /// completes.
+    pub fn call_arguments(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg], by_addr: [bool]) -> Result[List[Input]?, Unsupported] {
         var vals = List[u32].new()
-        for a in args {
+        for (k, a) in args.enumerate() {
             match a {
+                .Borrow(e) if by_addr[k] => match self.borrowed_address(g, src, b, e, span)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(None),
+                },
                 // A `()` argument is evaluated, and passed as the unit
                 // value: the parameter holds nothing.
                 .Borrow(e) | .Take(e) => match self.expr(g, src, b, e)? {
@@ -130,12 +151,39 @@ impl Lower {
         Ok(Some(inputs))
     }
 
-    /// A `mut` parameter holds the address of the argument's place: the
-    /// parameter names what that points at.
-    pub fn by_address(mut self, b: Body, params: [u32]) {
+    /// The address a borrowed argument is passed as: of its place, or,
+    /// for any other expression, of a new slot holding its value (the C
+    /// emitter's temporary, emit_expr.and `em_addr_of`). None if it never
+    /// completes.
+    fn borrowed_address(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr], span: Span) -> Result[u32?, Unsupported] {
+        if place_in(b, e) is Some(p) {
+            var found = self.locate(g, src, b, p, span)?
+            return Ok(match take found {
+                Some(at) => Some(self.addr_at(at.slot, at.steps[..], span)),
+                None => None,
+            })
+        }
+        const v = match self.operand(g, src, b, e)? {
+            Some(v) => v,
+            None => return Ok(None),
+        }
+        const slot = self.fb.slot()
+        self.store(slot, v, span, Rule.Call)
+        Ok(Some(self.addr_at(slot, [][..], span)))
+    }
+
+    /// A `mut` parameter, and a borrowed one taken by address
+    /// (`borrowed_by_address`), holds the address of the argument's
+    /// place: the parameter names what that points at.
+    pub fn by_address(mut self, b: Body, params: [u32], ret_borrows: bool) {
         for p in params {
             ref l = b.locals[p as usize]
-            if l.kind is .Param(.Mut) {
+            const lent = match l.kind {
+                .Param(.Mut) => true,
+                .Param(mode) => borrowed_by_address(mode, l.ty, ret_borrows),
+                _ => false,
+            }
+            if lent {
                 var steps = List[Step].new()
                 steps.push(Step.Deref)
                 self.aliases.push((p, Located { slot: p, steps, ty: l.ty }))
@@ -181,7 +229,7 @@ impl Lower {
             self.aliases.push((c.0, Located { slot: env, steps, ty: t }))
             k += 1
         }
-        self.by_address(b, params)
+        self.by_address(b, params, g.holds_ref(ret))
         self.lifted_body(g, src, b, params, body)?
         const blocks = self.fb.take_blocks()
         Ok(CoreFn { source: self.cur_fn as! u32, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })

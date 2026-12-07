@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 508 of the 535 applicable run fixtures** give the
+in slices. **Progress: 509 of the 536 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); 26 are not
 interpreted (23 refused before running, and the 3 `andlang test`
@@ -72,7 +72,13 @@ allocation; `mut` arguments and `mut ref` values, which are the address
 of their place, as the compiled program passes a pointer: a `mut`
 parameter names what its address points at, a function returning `mut
 ref` returns the address, and the place is chosen when the argument is
-passed or the reference made. Also conversions between integers, `char`
+passed or the reference made; borrowed arguments the compiled program
+passes by pointer (an array, and every borrowed parameter of a function
+whose result may borrow from its parameters: the C emitter's own rule,
+`emit_types.param_by_pointer`), which are the address of the argument's
+place, or of a slot holding a temporary argument for the call, so that a
+returned borrow is of the caller's value and the parameter has the
+address it has when compiled. Also conversions between integers, `char`
 and floats, as the constant evaluator converts; the tag of a C-like enum
 and `from_tag`; the float methods (`powi` as the runtime multiplies;
 `powf` for `f64` only); the wrapping operators of `@unchecked` code;
@@ -80,30 +86,31 @@ and `from_tag`; the float methods (`powi` as the runtime multiplies;
 
 One simplification rests on the law of exclusivity ([own.excl]) and is
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
-reference and a `ref` binding are copies of what they refer to (a box is
-its contents, which is exact, since it is their only owner), since
-nothing else can change the place while the borrow is live. Only
-`unsafe` code can break the law, by writing through a raw pointer while
-a borrow of the place is live, which is undefined behavior ([ub.alias]).
-The interpreter does not detect that: it reads its copy where the
-compiled program reads the place, so the two can print different values
-(a write through a pointer to `x` while `ref r = x` is live gave `r` as
-1 interpreted and 5 compiled). The copy is only right for reading: a
-view lent as `mut` is written through, so it is refused until views are
-held as addresses. A pointer reaches only memory the program allocated
-and the slots of calls still running: what would be undefined behavior
-in C (a null, freed or out-of-range access, a pointer to a local of a
-call that has returned, arithmetic that leaves the array a pointer
-points into) stops the interpreter with an error of its own instead of
-running on. A pointer has no numeric value: only `==` and `!=` compare
-two, and a cast that changes what is pointed at is refused. Where the C
-program keeps a drop flag for an owned local or a moved part, the
-interpreter leaves `()` in the slot or part, which a destruction skips
-(no type that needs destroying is `()`). A `String`'s buffer is not
-counted as an allocation, so forgetting a value that owns text is
-refused rather than reported differently.
+reference, a `ref` binding and a borrowed parameter the compiled program
+takes by value are copies of what they refer to (a box is its contents,
+which is exact, since it is their only owner), since nothing else can
+change the place while the borrow is live. Only `unsafe` code can break
+the law, by writing through a raw pointer while a borrow of the place is
+live, which is undefined behavior ([ub.alias]). The interpreter does not
+detect that: it reads its copy where the compiled program reads the
+place, so the two can print different values (a write through a pointer
+to `x` while `ref r = x` is live gave `r` as 1 interpreted and 5
+compiled). The copy is only right for reading: a view lent as `mut` is
+written through, so it is refused until views are held as addresses. A
+pointer reaches only memory the program allocated and the slots of calls
+still running: what would be undefined behavior in C (a null, freed or
+out-of-range access, a pointer to a local of a call that has returned,
+arithmetic that leaves the array a pointer points into) stops the
+interpreter with an error of its own instead of running on. A pointer
+has no numeric value: only `==` and `!=` compare two, and a cast that
+changes what is pointed at is refused. Where the C program keeps a drop
+flag for an owned local or a moved part, the interpreter leaves `()` in
+the slot or part, which a destruction skips (no type that needs
+destroying is `()`). A `String`'s buffer is not counted as an
+allocation, so forgetting a value that owns text is refused rather than
+reported differently.
 
-Mutants of each slice's rules (215 so far; one more, the value standing
+Mutants of each slice's rules (222 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
 it stopped at: of the 23 refused, the largest groups are `as_ptr` of an

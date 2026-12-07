@@ -138,8 +138,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 535, "applicable run fixtures");
-    assert_eq!(same, 508, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 536, "applicable run fixtures");
+    assert_eq!(same, 509, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -197,6 +197,73 @@ fn main() {
         .unwrap_or_else(|| panic!("the interpreter was still running after {INTERP_LIMIT:?}"));
     assert!(out.status.success(), "{}", fixtures::show(&out.stderr));
     assert_eq!(fixtures::show(&out.stdout), fixtures::show(b"2499950000 1249975000\n"));
+}
+
+/// A borrowed parameter the compiled program takes by pointer (an array,
+/// and every borrowed parameter of a function whose result may borrow from
+/// its parameters; emit_types.and `param_by_pointer`) is the caller's
+/// value in the interpreter too, so its address is the argument's, and one
+/// taken by value is a copy at another address. The language leaves the
+/// choice open for copy values ([own.param]), so this compares the
+/// interpreter with the compiled program and is not a run fixture.
+#[test]
+fn borrowed_parameters_have_the_compiled_addresses() {
+    const PROGRAM: &str = r#"struct Pair { a: i64, b: i64 }
+
+fn same_array(xs: [i64; 3], p: *i64) -> bool {
+    unsafe { std.ptr.addr_of(xs[0]) == p }
+}
+
+fn same_struct(s: Pair, p: *i64) -> bool {
+    unsafe { std.ptr.addr_of(s.a) == p }
+}
+
+fn same_borrowing(s: Pair, p: *i64) -> ref i64 {
+    if unsafe { std.ptr.addr_of(s.a) == p } { s.a } else { s.b }
+}
+
+fn make() -> [i64; 3] { [4, 5, 6] }
+
+fn via(f: fn([i64; 3], *i64) -> bool, xs: [i64; 3], p: *i64) -> bool { f(xs, p) }
+
+fn main() {
+    const xs = [1, 2, 3]
+    const s = Pair { a: 10, b: 20 }
+    const grid = [[1, 2, 3], [4, 5, 6]]
+    const px = unsafe { std.ptr.addr_of(xs[0]) }
+    const ps = unsafe { std.ptr.addr_of(s.a) }
+    const pg = unsafe { std.ptr.addr_of(grid[1][0]) }
+    println("{same_array(xs, px)} {same_struct(s, ps)} {same_borrowing(s, ps)}")
+    println("{same_array(grid[1], pg)} {same_array(grid[0], pg)} {same_array(make(), px)}")
+    const closure = (ys: [i64; 3], p: *i64) => unsafe { std.ptr.addr_of(ys[0]) == p }
+    const borrowing = (t: Pair, p: *i64) => if unsafe { std.ptr.addr_of(t.a) == p } { t.a } else { t.b }
+    println("{via(same_array, xs, px)} {via(closure, xs, px)} {closure(grid[1], pg)} {borrowing(s, ps)}")
+}
+"#;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-addresses");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("borrowed_addresses.and");
+    std::fs::write(&program, PROGRAM).unwrap();
+    let observe = |command: &str| {
+        Command::new(compiler())
+            .current_dir(fixtures::root())
+            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+            .args([command, "--error-format=short"])
+            .arg(&program)
+            .output()
+            .unwrap_or_else(|e| panic!("{command}: {e}"))
+    };
+    let (run, interp) = (observe("run"), observe("interp"));
+    assert!(run.status.success(), "{}", fixtures::show(&run.stderr));
+    assert_eq!(
+        fixtures::show(&run.stdout),
+        fixtures::show(b"true false 10\ntrue false false\ntrue true true 20\n")
+    );
+    assert_eq!(
+        (run.status.code(), fixtures::show(&run.stdout), fixtures::show(&run.stderr)),
+        (interp.status.code(), fixtures::show(&interp.stdout), fixtures::show(&interp.stderr)),
+        "compiled, interpreted"
+    );
 }
 
 /// Only a debug build reports the heap allocations still live at exit:

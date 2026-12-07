@@ -1,0 +1,56 @@
+// spec: own.param, own.ref.return, expr.closure
+// since: v0.09
+// exit: 101
+// stdout-file: borrowed_arguments.out
+// stderr: panic: index out of bounds: the len is 2 but the index is 2\n  at borrowed_arguments.and:55:19\n
+// Borrowed arguments: a result that borrows from a parameter is a borrow
+// of the caller's value, a temporary argument lives for the call, an
+// index in an argument is evaluated once, before the call, and a bad one
+// panics there. The same through a function value and a closure.
+struct Pair { a: i64, b: [i64; 3] }
+
+struct Bag { items: [Pair; 2], tag: i64 }
+
+fn first(xs: [i64; 3]) -> ref i64 { xs[0] }
+
+fn inner(p: Pair) -> ref [i64; 3] { p.b }
+
+fn tail(xs: [i64; 3]) -> [i64] { xs[1..] }
+
+fn sum(xs: [i64; 3]) -> i64 { xs[0] + xs[1] + xs[2] }
+
+fn after_nothing(nothing: (), xs: [i64; 3]) -> ref i64 { xs[2] }
+
+fn make() -> [i64; 3] {
+    println("make")
+    [7, 8, 9]
+}
+
+fn index() -> usize {
+    println("index")
+    1
+}
+
+fn longer(a: [i64; 3], b: [i64; 3]) -> ref [i64; 3] {
+    if sum(a) >= sum(b) { a } else { b }
+}
+
+fn apply(f: fn([i64; 3]) -> i64, xs: [i64; 3]) -> i64 { f(xs) }
+
+fn main() {
+    println("{sum(make())} {first(make())}")
+    var bag = Bag { items: [Pair { a: 1, b: [1, 2, 3] }, Pair { a: 2, b: [4, 5, 6] }], tag: 0 }
+    println("{sum(bag.items[index()].b)} {inner(bag.items[0])[2]}")
+    const t = tail(bag.items[1].b)
+    println("{t.len()} {t[0]} {t[1]}")
+    const xs = [9, 9, 9]
+    const l = longer(bag.items[0].b, xs)
+    println("{l[0]} {sum(longer(xs, bag.items[1].b))} {after_nothing((), xs)}")
+    bag.items[0].b[0] = 100
+    println("{first(bag.items[0].b)} {sum(bag.items[0].b)}")
+    const twice = (ys: [i64; 3]) => ys[0] * 2
+    const view = (p: Pair) => p.b[1..]
+    println("{apply(sum, xs)} {apply(twice, bag.items[1].b)} {view(bag.items[1]).len()}")
+    var k: usize = 2
+    println("{sum(bag.items[k].b)}")
+}
