@@ -12,7 +12,7 @@
 // the callee ends the process (D010), so there is no second edge yet.
 
 import self.ast.{Span, BinOp, UnOp}
-import self.types.{IntTy}
+import self.types.{Ty, IntTy}
 import self.value.{Wide, Value, show_value}
 import self.token.{quoted}
 import self.ir.{FmtSpec, ContractSide}
@@ -41,7 +41,8 @@ pub copy enum Prim {
     /// place is a `Loan` input.
     Text(ref(static) str),
     /// An integer method (`int_methods.int_method`) of a value of the
-    /// type.
+    /// type; also the operators of `@unchecked` code, which wrap as the
+    /// `wrapping_*` methods do.
     IntMethod(ref(static) str, IntTy),
     /// The text of the inputs, as `Display` writes them, as a new `String`
     /// (a formatted string literal).
@@ -110,6 +111,20 @@ pub copy enum Prim {
     /// A function value, as C holds one: core function `.0` and its
     /// environment, the inputs (pointers to the captured slots).
     FnValue(u32),
+    /// A conversion to the float type `.0`, or from a float to the
+    /// integer type `.0`, as the constant evaluator converts
+    /// (`const_expr.convert`): a float to an integer truncates toward
+    /// zero and saturates, NaN to 0 ([types.conv]).
+    ConvertFloat(Ty),
+    /// A float method (`interp_num.float_method`) of a receiver that is
+    /// an `f32` (`.1`) or an `f64`.
+    FloatMethod(ref(static) str, bool),
+    /// The index of the variant an enum value is of.
+    VariantIndex,
+    /// `E.from_tag(x)`: `Some` of the variant of a C-like enum whose tag
+    /// (in input 1, the tags of the variants in order) is input 0, or
+    /// `None`.
+    FromTag,
 }
 
 impl Prim {
@@ -150,6 +165,14 @@ impl Prim {
             .Cells => "cells".to_string(),
             .Raw(n) => "raw.{n}",
             .FnValue(f) => "fn_value.f{f}",
+            .ConvertFloat(t) => match t {
+                .Int(i) => "float_to.{i.name()}",
+                .Float(.F32) => "to.f32".to_string(),
+                _ => "to.f64".to_string(),
+            },
+            .FloatMethod(n, f32_) => "float_{n}.f{if f32_ { 32 } else { 64 }}",
+            .VariantIndex => "variant_index".to_string(),
+            .FromTag => "from_tag".to_string(),
         }
     }
 }

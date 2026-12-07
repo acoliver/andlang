@@ -14,6 +14,8 @@ import self.diag.{line_col}
 import self.ir.{ContractSide}
 import self.interp_fmt.{spec_text, debug_text, display_text}
 import self.int_methods.{int_method}
+import self.interp_num.{float_method}
+import self.const_expr.{convert}
 import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, cells, raw, overflows}
 import std.process
 
@@ -276,6 +278,28 @@ fn call_with(p: CoreProgram, callee: usize, take first: Value?, inputs: [Input],
     call(p, callee, take args, caller, mut heap)
 }
 
+/// `Some` of the variant whose tag in `tags` is `x`, or `None` (`None`
+/// is variant 0 of `Option`, `Some` variant 1).
+fn from_tag(x: Wide, tags: [Value]) -> Value {
+    for (k, t) in tags.enumerate() {
+        if int(t).cmp(x) == 0 {
+            var some = List[Value].new()
+            some.push(Value.Variant(k as! u32, List.new()))
+            return Value.Variant(1, take some)
+        }
+    }
+    Value.Variant(0, List.new())
+}
+
+/// The values of the inputs.
+fn values(inputs: [Input], vals: [Value]) -> List[Value] {
+    var out = List[Value].with_capacity(inputs.len())
+    for input in inputs {
+        out.push(get(input, vals))
+    }
+    out
+}
+
 /// The parts of an aggregate value.
 fn parts_of(v: Value) -> [Value] {
     match v {
@@ -332,13 +356,15 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], frame: us
         .Debug(class) => return Value.Str(debug_text(get(inputs[0], vals), class)),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
         .Format => return Value.Str(text(inputs, vals)),
-        .Build | .Variant(_) | .IsVariant(_) | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .Range(..) | .TextRange(..) | .Split => {
+        .Build | .Variant(_) | .IsVariant(_) | .VariantIndex | .FromTag | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .Range(..) | .TextRange(..) | .Split => {
             return aggregate(p, prim, inputs, vals, site)
         },
         .Bytes | .Chars | .CharStarts | .Lines => return pieces(prim, string(get(inputs[0], vals)).as_str()),
         .Text(name) => return text_op(p, name, inputs, vals, frame, site, mut heap),
         .Cells => return cells(heap, get(inputs[0], vals)),
         .FnValue(f) => return fn_value(f, inputs, vals),
+        .ConvertFloat(t) => return convert(get(inputs[0], vals), t),
+        .FloatMethod(name, f32_) => return float_method(name, f32_, values(inputs, vals)[..]),
         .Raw(name) => {
             if (name == "MemAlloc" && overflows(inputs, vals, 0)) || (name == "MemRealloc" && overflows(inputs, vals, 1)) {
                 abort(p, site, "capacity overflow")
@@ -375,6 +401,11 @@ fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: S
             .Variant(i, _) => Value.Bool(i == v),
             _ => panic("the interpreter tested the variant of a value that is not an enum"),
         },
+        .VariantIndex => match get(inputs[0], vals) {
+            .Variant(i, _) => Value.Int(wide(false, i as u64)),
+            _ => panic("the interpreter took the variant of a value that is not an enum"),
+        },
+        .FromTag => from_tag(int(get(inputs[0], vals)), parts_of(get(inputs[1], vals))),
         .Repeat(n) => {
             const x = get(inputs[0], vals)
             var items = List[Value].new()
@@ -542,6 +573,10 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usi
             Value.Str(take s)
         },
         "IsEmpty" => Value.Bool(string(get(inputs[0], vals)).is_empty()),
+        // The library's own trimming: the runtime's `and_str_trim*`.
+        "Trim" => Value.Str(string(get(inputs[0], vals)).as_str().trim().to_string()),
+        "TrimStart" => Value.Str(string(get(inputs[0], vals)).as_str().trim_start().to_string()),
+        "TrimEnd" => Value.Str(string(get(inputs[0], vals)).as_str().trim_end().to_string()),
         "ByteAt" => {
             const s = string(get(inputs[0], vals))
             const i = int(get(inputs[1], vals))

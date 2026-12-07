@@ -1,0 +1,83 @@
+// Lowering conversions, enum tags and float methods to the executable
+// core (docs/design/executable-core.md, section 4). The values are the
+// constant evaluator's and the C runtime's: a `char` is its scalar
+// value, an `f32` the `f64` of the same value.
+
+import self.ast.{Span}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core.{CoreOp, Rule, Lit, Prim, Input}
+import self.core_lower.{Lower, Out, Unsupported}
+import self.value.{Value, small}
+
+impl Lower {
+    /// `as` and `as!` between integers, booleans, `char` and floats
+    /// (`sem.desugar.convert`).
+    pub fn convert(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, wrapping: bool, x: Id[Expr]) -> Result[Out, Unsupported] {
+        const prim = match (b.exprs.get(x).ty, ty) {
+            (.Int(_), .Int(t)) | (.Bool, .Int(t)) | (.Char, .Int(t)) => Prim.Convert(wrapping, t),
+            // A `char` is a `uint32_t` in the compiled program.
+            (.Int(_), .Char) => Prim.Convert(wrapping, IntTy.U32),
+            (.Int(_), .Float(_)) | (.Float(_), .Float(_)) | (.Float(_), .Int(_)) => Prim.ConvertFloat(ty),
+            _ => return Err(self.refuse(span, "a conversion of this type")),
+        }
+        self.apply(g, src, b, span, prim, x, Rule.Convert)
+    }
+
+    /// The tag of a C-like enum value: the tag of its variant, from the
+    /// tags of the enum's variants in order.
+    pub fn tag(mut self, g: Globals, src: Sources, b: Body, span: Span, x: Id[Expr], tags: [i64]) -> Result[Out, Unsupported] {
+        const v = match self.operand(g, src, b, x)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        var all = List[Value].new()
+        for t in tags {
+            all.push(Value.Int(small(t)))
+        }
+        const index = self.compute(Prim.VariantIndex, [self.fb.here(v, span)][..], span, Rule.Convert)
+        const table = self.lit(Lit.Static(Value.Agg(take all)), span)
+        Ok(Out.Value(self.compute(Prim.Element, [table, index][..], span, Rule.Convert)))
+    }
+
+    /// `E.from_tag(x)` of C-like enum `e`.
+    pub fn from_tag(mut self, g: Globals, src: Sources, b: Body, span: Span, e: u32, x: Id[Expr]) -> Result[Out, Unsupported] {
+        const v = match self.operand(g, src, b, x)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        var all = List[Value].new()
+        for variant in g.enums[e as usize].variants {
+            all.push(Value.Int(small(variant.tag)))
+        }
+        const table = self.lit(Lit.Static(Value.Agg(take all)), span)
+        Ok(Out.Value(self.compute(Prim.FromTag, [self.fb.here(v, span), table][..], span, Rule.Convert)))
+    }
+
+    /// A built-in float method (`sqrt`, `min`, ...): the receiver, then
+    /// the arguments, then the method (`sem.desugar.intrinsic`).
+    pub fn float_call(mut self, g: Globals, src: Sources, b: Body, span: Span, e: Id[Expr]) -> Result[Out, Unsupported] {
+        ref x = b.exprs.get(e)
+        const (n, xs) = match x.kind {
+            .FloatCall(n, xs) => (n, xs[..]),
+            _ => panic("a float method call of another kind"),
+        }
+        var vals = List[u32].new()
+        for y in xs {
+            match self.operand(g, src, b, y)? {
+                Some(v) => vals.push(v),
+                None => return Ok(Out.Never),
+            }
+        }
+        var inputs = List[Input].new()
+        for v in vals {
+            inputs.push(Input.Copy(self.fb.here(v, span)))
+        }
+        const out = self.fb.value()
+        const f32_ = b.exprs.get(xs[0]).ty is .Float(.F32)
+        self.emit(CoreOp.Compute(Some(out), Prim.FloatMethod(n, f32_), take inputs), span, Rule.Intrinsic)
+        Ok(Out.Value(out))
+    }
+}

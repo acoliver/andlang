@@ -163,6 +163,7 @@ pub fn text_builtin(n: str) -> bool {
         "StringNew" | "StringWithCapacity" | "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => true,
         "StringPushStr" | "StringClear" | "StringTruncate" | "Len" | "IsEmpty" | "ByteAt" => true,
         "StringPush" | "StringPop" | "IntToString" | "ToDigit" | "FormatterWriteStr" => true,
+        "Trim" | "TrimStart" | "TrimEnd" => true,
         _ => false,
     }
 }
@@ -409,10 +410,16 @@ impl Lower {
         Ok(Out.Unit)
     }
 
-    /// The checked arithmetic primitive of `op` on `t`.
+    /// The arithmetic primitive of `op` on `t`.
     pub fn arith(self, op: BinOp, t: IntTy, span: Span) -> Result[Prim, Unsupported] {
         match op {
             .Add | .Sub | .Mul | .Div | .Rem | .Shl | .Shr | .BitAnd | .BitOr | .BitXor => Ok(Prim.Arith(op, t)),
+            // The operators of `@unchecked` code wrap ([attr.unchecked]).
+            .WrappingAdd => Ok(Prim.IntMethod("WrappingAdd", t)),
+            .WrappingSub => Ok(Prim.IntMethod("WrappingSub", t)),
+            .WrappingMul => Ok(Prim.IntMethod("WrappingMul", t)),
+            .WrappingShl => Ok(Prim.IntMethod("WrappingShl", t)),
+            .WrappingShr => Ok(Prim.IntMethod("WrappingShr", t)),
             _ => Err(self.refuse(span, "this operator")),
         }
     }
@@ -480,6 +487,18 @@ impl Lower {
             "BoxNew" | "BoxIntoInner" if args.len() == 1 => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
             _ if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args),
             _ if raw_builtin(n) => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
+            // `powf` of an `f32` has no one compiled result to agree with:
+            // the C compiler folds a call with constant arguments to `pow`
+            // rounded to `f32`, and the C library's `powf` at run time can
+            // give the neighbouring value (0.730121374 to the power
+            // 1.50217581, read as an `f64`, was 0.6234410405158997 folded
+            // and 0.6234409809112549 at run time).
+            "Powi" | "Powf" if !args.is_empty() => match args[0] {
+                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Float(t) && (n == "Powi" || t is .F64) => {
+                    self.text(g, src, b, ty, span, Prim.FloatMethod(n, t is .F32), args)
+                },
+                _ => Err(self.refuse(span, "`powf` of an `f32`")),
+            },
             _ if int_builtin(n) && !args.is_empty() => match args[0] {
                 .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Int(t) => self.text(g, src, b, ty, span, Prim.IntMethod(n, t), args),
                 _ => Err(self.refuse(span, "an integer method of this receiver")),
@@ -548,6 +567,9 @@ impl Lower {
             .Temp(inner) => self.temporary(g, src, b, inner, ty, span),
             .FnRef(f) => self.fn_ref(g, ty, span, f),
             .PtrCast(x) => self.ptr_cast(g, src, b, ty, span, x),
+            .Tag(x, tags) => self.tag(g, src, b, span, x, tags[..]),
+            .FromTag(eid, x) => self.from_tag(g, src, b, span, eid, x),
+            .FloatCall(_, _) => self.float_call(g, src, b, span, e),
             .Closure(_, _, captures, _, _) => self.closure(g, b, span, e, captures[..]),
             .CallValue(c, args) => self.call_value(g, src, b, ty, span, c, args[..]),
             .SizeOf(t, align) => match c_layout(g, t) {
@@ -630,17 +652,6 @@ impl Lower {
             _ => return Err(self.refuse(span, "this unary operator on this type")),
         }
         self.apply(g, src, b, span, prim, x, Rule.Ops)
-    }
-
-    /// `as` and `as!` to an integer type, from an integer or a boolean
-    /// (`sem.desugar.convert`).
-    pub fn convert(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, wrapping: bool, x: Id[Expr]) -> Result[Out, Unsupported] {
-        const from = b.exprs.get(x).ty
-        const t = match (from, ty) {
-            (.Int(_), .Int(t)) | (.Bool, .Int(t)) => t,
-            _ => return Err(self.refuse(span, "a conversion of this type")),
-        }
-        self.apply(g, src, b, span, Prim.Convert(wrapping, t), x, Rule.Convert)
     }
 
     /// A text built-in: its arguments left to right, a `mut` one lent as

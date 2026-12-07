@@ -2,51 +2,54 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 499 of the 534 applicable run fixtures** give the
+in slices. **Progress: 508 of the 535 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); the rest are
-refused before running, and none differs. Implemented so far: functions
-of the program over integers, floats (each `f32` operation rounded to
-`f32`, as `const_ops.float_op` does for constants), booleans, `char`,
-`str`, `String`, and tuples, arrays, views and structs of them (structs
-without an `invariant`), and enums of them, `Option` and `Result` among
-them (a `()` payload is held as the unit value); boxes, held as their
-contents, so that a type can hold itself through one; shared references
-and `ref` bindings; `mut ref` bindings, which name their place with its
-indices as they were when bound; statics, read as the value they were
-checked to have; locals; `main` returning `Result`, whose `Err` is
-written as the compiled program writes it; calls, with `mut` arguments,
-of functions of the program and of the standard library (a panic in the
-library is reported at the call that entered it, as in the compiled
-program); checked arithmetic, unary operators and comparisons; the
-integer methods (`abs`, `pow`, `min`, `max`, `wrapping_*`, `checked_*`,
-`saturating_*`, the bit counts) in `compiler/src/int_methods.and`, as
-the runtime's helpers compute them; `as` and `as!` to integers; `&&` and
-`||`; `if`, `loop`, `while`, and `for` over a range, the elements of an
-array or view, the bytes, characters (with their offsets) or lines of a
-`str`, or the pieces of `split`; `break` (with a value), `continue` and
-`return`; `defer`, run on every exit but a panic; `match` and `is` with
-guards and literal, range, tuple, struct, variant, or- and binding
-patterns; reads and writes of a path into a local, each index checked in
-order; slicing of sequences and of text with the runtime's range and
-boundary checks; formatted strings and output, with format
-specifications and `Debug` of the primitive types, and user `Display`
-and `Debug` implementations, a formatter held as the text written to it
-(the primitive types'`compiler/src/interp_fmt.and`, which writes what
-the runtime's `and_fmt_*` functions write; a float with a precision is
-rounded from its exact value); the `String` built-ins, `to_string` of an
-integer, and `to_digit`; `panic`; `exit`; contracts, checked at the
-level the program is built with (a failed `requires` is reported at the
-call, as `and_contract_failed` reports it; `stage0/tests/interpreter.rs`
-also compares the contract fixtures at each level); destruction
-([own.drop]) at the points and in the order the C emitter destroys
-values, with the same frames (`compiler/src/core_drop.and`): a scope
-runs its `defer` blocks then destroys its owned locals, last first, on
-every exit; the temporaries of a statement, a condition, a guard or an
-arm are destroyed when it ends; an assignment destroys the old value
-after computing the new one; a match or `is` that owns its value gives
-its bindings their parts and destroys the rest; a value is destroyed by
-its `Drop` implementation, then its parts in order; raw memory
+(`stage0/tests/interpreter.rs` asserts the exact count); 26 are not
+interpreted (23 refused before running, and the 3 `andlang test`
+fixtures, which the interpreter does not run yet), one is started and
+stopped as too slow (below), and none differs. Implemented so far:
+functions of the program over integers, floats (each `f32` operation
+rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
+`char`, `str`, `String`, and tuples, arrays, views and structs of them
+(structs without an `invariant`), and enums of them, `Option` and
+`Result` among them (a `()` payload is held as the unit value); boxes,
+held as their contents, so that a type can hold itself through one;
+shared references and `ref` bindings; `mut ref` bindings, which name
+their place with its indices as they were when bound; statics, read as
+the value they were checked to have; locals; `main` returning `Result`,
+whose `Err` is written as the compiled program writes it; calls, with
+`mut` arguments, of functions of the program and of the standard library
+(a panic in the library is reported at the call that entered it, as in
+the compiled program); checked arithmetic, unary operators and
+comparisons; the integer methods (`abs`, `pow`, `min`, `max`,
+`wrapping_*`, `checked_*`, `saturating_*`, the bit counts) in
+`compiler/src/int_methods.and`, as the runtime's helpers compute them;
+`as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`, and
+`for` over a range, the elements of an array or view, the bytes,
+characters (with their offsets) or lines of a `str`, or the pieces of
+`split`; `break` (with a value), `continue` and `return`; `defer`, run
+on every exit but a panic; `match` and `is` with guards and literal,
+range, tuple, struct, variant, or- and binding patterns; reads and
+writes of a path into a local, each index checked in order; slicing of
+sequences and of text with the runtime's range and boundary checks;
+formatted strings and output, with format specifications and `Debug` of
+the primitive types, and user `Display` and `Debug` implementations, a
+formatter held as the text written to it (the primitive
+types'`compiler/src/interp_fmt.and`, which writes what the runtime's
+`and_fmt_*` functions write; a float with a precision is rounded from
+its exact value); the `String` built-ins, `to_string` of an integer, and
+`to_digit`; `panic`; `exit`; contracts, checked at the level the program
+is built with (a failed `requires` is reported at the call, as
+`and_contract_failed` reports it; `stage0/tests/interpreter.rs` also
+compares the contract fixtures at each level); destruction ([own.drop])
+at the points and in the order the C emitter destroys values, with the
+same frames (`compiler/src/core_drop.and`): a scope runs its `defer`
+blocks then destroys its owned locals, last first, on every exit; the
+temporaries of a statement, a condition, a guard or an arm are destroyed
+when it ends; an assignment destroys the old value after computing the
+new one; a match or `is` that owns its value gives its bindings their
+parts and destroys the rest; a value is destroyed by its `Drop`
+implementation, then its parts in order; raw memory
 (`compiler/src/core_mem.and`, `compiler/src/interp_mem.and`), so that
 the standard library's own `List` and `Map` code runs unchanged: an
 allocation is a sequence of elements and a pointer an allocation and an
@@ -69,7 +72,11 @@ allocation; `mut` arguments and `mut ref` values, which are the address
 of their place, as the compiled program passes a pointer: a `mut`
 parameter names what its address points at, a function returning `mut
 ref` returns the address, and the place is chosen when the argument is
-passed or the reference made.
+passed or the reference made. Also conversions between integers, `char`
+and floats, as the constant evaluator converts; the tag of a C-like enum
+and `from_tag`; the float methods (`powi` as the runtime multiplies;
+`powf` for `f64` only); the wrapping operators of `@unchecked` code;
+`trim` and its relatives; and `()` passed or exchanged as a value.
 
 One simplification rests on the law of exclusivity ([own.excl]) and is
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
@@ -96,18 +103,34 @@ interpreter leaves `()` in the slot or part, which a destruction skips
 counted as an allocation, so forgetting a value that owns text is
 refused rather than reported differently.
 
-Mutants of each slice's rules (193 so far; one more, the value standing
+Mutants of each slice's rules (211 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
-it stopped at: of the 35 refused, the largest groups are modules in a
-standalone file (5), foreign functions (4) and `as_ptr` of an array or a
-string (4). The schema in the code (`compiler/src/core.and`) is the part
-of section 2 those need: a call is still an operation, since nothing
-unwinds. Repository audit: `37063e41`. The design is for the self-hosted
-compiler, not Rust stage0. It does not approve #17(a), D023, or an
-assurance profile. “Core” below means the **executable** core of
+it stopped at: of the 23 refused, the largest groups are `as_ptr` of an
+array or a string (6), foreign functions (4), and writing through a view
+(4: a `mut` view argument, a view lent as `mut`, a `for` that changes
+elements in place). The schema in the code (`compiler/src/core.and`) is
+the part of section 2 those need: a call is still an operation, since
+nothing unwinds. Repository audit: `37063e41`. The design is for the
+self-hosted compiler, not Rust stage0. It does not approve #17(a), D023,
+or an assurance profile. “Core” below means the **executable** core of
 [sem.core], not the smaller ownership proof calculus or the user-facing
 `[core]` feature tier. No new surface syntax.
+
+Two things are neither a match nor a refusal.
+`tests/run/std/map_set.and` is started and not finished: it puts 100000
+entries in a map and removes 50000, and the test stops the interpreter
+after 30 seconds and lists the fixture by name. On copies with 500, 1000
+and 2000 entries the interpreter agreed with the compiled program and
+took 0.7, 4.1 and 32 seconds, where the compiled program took under half
+a second each, so its cost grows faster than the program's; the cause is
+not yet found. And `powf` of an `f32` is refused because the compiled
+program has no single answer: with constant arguments the C compiler
+computes `pow` rounded to `f32`, and at run time the C library's `powf`
+can give the neighbouring value (0.730121374 to the power 1.50217581,
+read as an `f64`, printed 0.6234410405158997 from the first and
+0.6234409809112549 from the second, from both compilers, in debug and
+release builds).
 
 ## 1. Boundary and decision
 

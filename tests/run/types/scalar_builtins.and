@@ -1,0 +1,72 @@
+// spec: types.conv, types.float, types.int, attr.unchecked, items.enum, types.string
+// since: v0.09
+// exit: 101
+// stdout-file: scalar_builtins.out
+// stderr: panic: index out of bounds: the len is 2 but the index is 5\n  at scalar_builtins.and:70:25\n
+// Conversions between integers, `char` and floats, the tag of an enum
+// and the enum of a tag, float methods on `f32` and `f64`, the wrapping
+// operators of `@unchecked` code (a shift count is masked, also a
+// negative one), trimming, and `()` passed and exchanged as a value.
+enum Level: u8 { Low = 1, Mid = 2, High = 10 }
+
+fn name(l: Level?) -> str {
+    match l {
+        Some(.Low) => "low",
+        Some(.Mid) => "mid",
+        Some(.High) => "high",
+        None => "none",
+    }
+}
+
+fn kind(c: char) -> i64 {
+    match c {
+        'a' => 1,
+        'z' => 26,
+        _ => (c as i64) - 96,
+    }
+}
+
+@unchecked
+fn shifts(x: u8, n: i32, m: i64) -> (u8, u8, i8) {
+    const a = x << n
+    const b = x >> m
+    var c: i8 = -64
+    c = c >> n
+    (a, b, c)
+}
+
+@unchecked
+fn mix(x: u32, y: i8) -> (u32, i8, i8) {
+    (x * 2654435761 + 7, y - 100, -y)
+}
+
+fn count(take unit: (), n: i64) -> i64 { n + 1 }
+
+fn main() {
+    const third: f32 = 1.0 / 3.0
+    println("{7 as f64} {third as f64} {16777217 as! f32} {2.9 as! i32} {-2.9 as! i8} {300.7 as! u8} {1e20 as! i64}")
+    println("{'a' as u32} {97u8 as char} {kind('a')} {kind('z')} {kind('c')}")
+    println("{Level.High as u8} {Level.Low as i32 + 1} {name(Level.from_tag(2))} {name(Level.from_tag(10))} {name(Level.from_tag(3))}")
+    const x: f64 = -2.5
+    println("{x.abs()} {x.floor()} {x.ceil()} {x.round()} {x.trunc()} {x.min(1.0)} {x.max(1.0)} {x.is_nan()} {x.is_finite()}")
+    const nan: f64 = 0.0 / 0.0
+    const inf: f64 = 1.0 / 0.0
+    const two: f64 = 2.0
+    println("{nan.is_nan()} {nan.min(3.0)} {two.sqrt()} {third.sqrt()} {third.sqrt() as f64} {inf.is_finite()}")
+    println("{two.powi(10)} {two.powi(-2)} {third.powi(3)} {third.powi(-3)} {two.powf(3.0)}")
+    println("{third.powi(7) as f64} {third.powi(-9) as f64}")
+    const (a, b, c) = shifts(3, -1, -6)
+    const (d, e, f) = shifts(200, 9, 65)
+    println("{a} {b} {c} {d} {e} {f} {mix(4000000000, -100).0} {mix(1, -100).1} {mix(1, -128).2}")
+    const text = "\t  padded text \n"
+    const empty = ""
+    const wide = " \u{3000}x\u{a0}"
+    println("[{text.trim()}] [{text.trim_start().len()}] [{text.trim_end().len()}] [{empty.trim()}] [{wide.trim()}]")
+    var units: [(i64, ()); 2] = [(1, ()), (2, ())]
+    var i: usize = 1
+    std.mem.replace(mut units[i].1, ())
+    println("{count((), 4)} {units[i].0}")
+    i = 5
+    std.mem.replace(mut units[i].1, ())
+    println("not reached")
+}

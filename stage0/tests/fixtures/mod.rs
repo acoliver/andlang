@@ -3,9 +3,10 @@
 //! harness (stage0) and the self-hosting tests (the self-hosted compiler).
 #![allow(dead_code)]
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 /// The milestone in progress. Its fixtures run too: a fixture is committed
 /// with the feature it tests, so one that is "not yet due" would only go
@@ -237,7 +238,13 @@ pub fn check_run(compiler: Command, path: &Path, h: &Headers) -> Result<(), Stri
 
 /// Runs `compiler COMMAND FILE -- ARGS` on a run fixture with its stdin,
 /// as `andlang run` would be run on it.
-pub fn observe(mut compiler: Command, command: &str, path: &Path, h: &Headers) -> Result<Output, String> {
+pub fn observe(compiler: Command, command: &str, path: &Path, h: &Headers) -> Result<Output, String> {
+    start(compiler, command, path, h)?.wait_with_output().map_err(|e| e.to_string())
+}
+
+/// Starts `compiler COMMAND FILE -- ARGS` on a run fixture and gives it
+/// its stdin.
+fn start(mut compiler: Command, command: &str, path: &Path, h: &Headers) -> Result<Child, String> {
     let mut child = compiler
         .args([command, "--error-format=short", &rel(path), "--"])
         .env_remove("ANDLANG_BACKTRACE")
@@ -251,7 +258,49 @@ pub fn observe(mut compiler: Command, command: &str, path: &Path, h: &Headers) -
     let mut stdin = child.stdin.take().expect("piped stdin");
     stdin.write_all(&h.stdin).map_err(|e| e.to_string())?;
     drop(stdin);
-    child.wait_with_output().map_err(|e| e.to_string())
+    Ok(child)
+}
+
+/// As `observe`, with a watchdog: a run still going after `limit` is
+/// stopped and gives `None`. That is the harness giving up, not a result
+/// of the program.
+pub fn observe_within(
+    compiler: Command,
+    command: &str,
+    path: &Path,
+    h: &Headers,
+    limit: Duration,
+) -> Result<Option<Output>, String> {
+    let mut child = start(compiler, command, path, h)?;
+    // The streams are read as the program writes them, so a full pipe
+    // cannot stall it.
+    let stdout = drain(child.stdout.take().expect("piped stdout"));
+    let stderr = drain(child.stderr.take().expect("piped stderr"));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break Some(status);
+        }
+        if started.elapsed() >= limit {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    if status.is_none() {
+        child.kill().map_err(|e| e.to_string())?;
+        child.wait().map_err(|e| e.to_string())?;
+    }
+    let stdout = stdout.join().expect("the stdout reader").map_err(|e| e.to_string())?;
+    let stderr = stderr.join().expect("the stderr reader").map_err(|e| e.to_string())?;
+    Ok(status.map(|status| Output { status, stdout, stderr }))
+}
+
+/// Reads a stream to its end on another thread.
+fn drain(mut stream: impl Read + Send + 'static) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).map(|_| bytes)
+    })
 }
 
 /// Whether a run's exit code and output are the ones the fixture expects.

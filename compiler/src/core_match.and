@@ -227,6 +227,8 @@ impl Lower {
     fn int_lit(mut self, w: Wide, t: Ty, span: Span) -> Result[u32, Unsupported] {
         match t {
             .Int(it) => Ok(self.lit(Lit.Int(w, it), span)),
+            // A `char` is held as its scalar value.
+            .Char => Ok(self.lit(Lit.Char(w.mag as! u32), span)),
             _ => Err(self.refuse(span, "a pattern literal of this type")),
         }
     }

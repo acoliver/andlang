@@ -1,0 +1,72 @@
+// The reference interpreter's float methods ([sem.interp]), with the
+// results of the compiled program.
+//
+// `sqrt` is correctly rounded and `abs`, `floor`, `ceil`, `round`,
+// `trunc`, `min` and `max` are exact, so for an `f32` each is computed on
+// the `f64` of the same value and rounded to `f32`: `f64` has more than
+// twice the digits of `f32`, so rounding twice gives the `f32` result.
+// `powi` is the runtime's own loop of multiplications. `powf` is the C
+// library's `pow`, which the language does not promise to be the same on
+// every target; it is lowered for `f64` only (`core_lower.and`).
+
+import self.value.{Value, Wide, round_f32}
+
+fn float_of(v: Value) -> f64 {
+    match v {
+        .Float(f) => f,
+        _ => panic("the interpreter read a value that is not a float"),
+    }
+}
+
+fn int_of(v: Value) -> Wide {
+    match v {
+        .Int(w) => w,
+        _ => panic("the interpreter read a value that is not an integer"),
+    }
+}
+
+/// Float method `name` (its IR name, `Sqrt`, ...) of the receiver
+/// `args[0]`, an `f32` if `f32_`, with the method's argument if it has
+/// one (`Prim.FloatMethod`).
+pub fn float_method(name: str, f32_: bool, args: [Value]) -> Value {
+    const a = float_of(args[0])
+    const r = match name {
+        "Sqrt" => a.sqrt(),
+        "Abs" => a.abs(),
+        "Floor" => a.floor(),
+        "Ceil" => a.ceil(),
+        "Round" => a.round(),
+        "Trunc" => a.trunc(),
+        "Min" => a.min(float_of(args[1])),
+        "Max" => a.max(float_of(args[1])),
+        "IsNan" => return Value.Bool(a.is_nan()),
+        "IsFinite" => return Value.Bool(a.is_finite()),
+        "Powi" => return Value.Float(powi(a, int_of(args[1]), f32_)),
+        "Powf" => a.powf(float_of(args[1])),
+        _ => panic("the interpreter has no float method `{name}`"),
+    }
+    Value.Float(if f32_ { round_f32(r) } else { r })
+}
+
+/// `base.powi(exp)`, as the runtime's `and_powi` multiplies: by squaring,
+/// each product rounded to the type, and one division for a negative
+/// exponent. Halving the magnitude visits the same bits as C's `b / 2`
+/// and `b & 1` on the signed exponent.
+fn powi(base: f64, exp: Wide, f32_: bool) -> f64 {
+    var a = base
+    var r = 1.0
+    var n = exp.mag
+    loop {
+        if (n & 1) == 1 {
+            r = rounded(r * a, f32_)
+        }
+        n = n / 2
+        if n == 0 {
+            break
+        }
+        a = rounded(a * a, f32_)
+    }
+    if exp.neg { rounded(1.0 / r, f32_) } else { r }
+}
+
+fn rounded(x: f64, f32_: bool) -> f64 { if f32_ { round_f32(x) } else { x } }

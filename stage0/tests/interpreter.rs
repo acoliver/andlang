@@ -7,6 +7,12 @@ mod fixtures;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use std::time::Duration;
+
+/// How long the interpreter may run one fixture before the harness stops
+/// it. The fixtures it finishes take under a second each; this is for a
+/// program it cannot finish at all, which would otherwise hang the test.
+const INTERP_LIMIT: Duration = Duration::from_secs(30);
 
 /// The self-hosted compiler, built once by stage0 with `--release`.
 fn compiler() -> &'static Path {
@@ -39,6 +45,8 @@ enum Interpreted {
     Same,
     /// Refused with "not yet ported" (status 3) before running anything.
     Pending,
+    /// Still running at `INTERP_LIMIT` and stopped: no result to compare.
+    TimedOut(String),
     Differs(String),
 }
 
@@ -54,13 +62,14 @@ fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
         // `andlang test --interp` is a later slice.
         return Some(Interpreted::Pending);
     }
-    let command = |name: &str| {
+    let command = || {
         let mut c = Command::new(compiler());
         c.current_dir(fixtures::root()).env("ANDLANG_CACHE_DIR", cache);
-        fixtures::observe(c, name, p, &h)
+        c
     };
-    let interp = match command("interp") {
-        Ok(o) => o,
+    let interp = match fixtures::observe_within(command(), "interp", p, &h, INTERP_LIMIT) {
+        Ok(Some(o)) => o,
+        Ok(None) => return Some(Interpreted::TimedOut(fixtures::rel(p))),
         Err(e) => return Some(Interpreted::Differs(format!("{}: {e}", fixtures::rel(p)))),
     };
     if interp.status.code() == Some(3) && interp.stderr.starts_with(b"not yet ported: ") {
@@ -70,7 +79,7 @@ fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
     if let Err(e) = fixtures::check_output(&interp, &h) {
         return Some(Interpreted::Differs(format!("{rel} (interpreted): {e}")));
     }
-    let run = match command("run") {
+    let run = match fixtures::observe(command(), "run", p, &h) {
         Ok(o) => o,
         Err(e) => return Some(Interpreted::Differs(format!("{rel}: {e}"))),
     };
@@ -89,10 +98,21 @@ fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
     Some(Interpreted::Same)
 }
 
+/// The run fixtures the interpreter starts and cannot finish within
+/// `INTERP_LIMIT`: neither identical nor refused, and listed by name so
+/// that the set cannot grow unnoticed. `std/map_set.and` fills a map with
+/// 100000 entries and removes 50000 of them, each removal rebuilding the
+/// table. Measured on copies of it with fewer entries, the interpreter
+/// agreed with the compiled program and took 0.7, 4.1 and 32 seconds for
+/// 500, 1000 and 2000 entries, where the compiled program took under half
+/// a second for each.
+const TOO_SLOW: [&str; 1] = ["tests/run/std/map_set.and"];
+
 /// The executable core, so far (`docs/design/executable-core.md`, v0.2
 /// gate 2): every run fixture the interpreter does not refuse as not yet
-/// ported gives exactly the compiled program's output and status. The
-/// count only grows as the lowering and interpreter cover more forms.
+/// ported, and finishes, gives exactly the compiled program's output and
+/// status. The count only grows as the lowering and interpreter cover
+/// more forms.
 #[test]
 fn interpreter_matches_compiled_run_fixtures() {
     let root = fixtures::root();
@@ -104,13 +124,20 @@ fn interpreter_matches_compiled_run_fixtures() {
     let pending = results.iter().filter(|r| matches!(r, Interpreted::Pending)).count();
     let differ: Vec<&String> =
         results.iter().filter_map(|r| if let Interpreted::Differs(d) = r { Some(d) } else { None }).collect();
+    let mut slow: Vec<&str> = results
+        .iter()
+        .filter_map(|r| if let Interpreted::TimedOut(f) = r { Some(f.as_str()) } else { None })
+        .collect();
+    slow.sort_unstable();
     eprintln!(
-        "interp: {same} run fixtures identical, {pending} not yet interpreted, {} different",
+        "interp: {same} run fixtures identical, {pending} not yet interpreted, {} stopped as too slow, {} different",
+        slow.len(),
         differ.len()
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(same + pending, 534, "applicable run fixtures");
-    assert_eq!(same, 499, "run fixtures identical when interpreted");
+    assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
+    assert_eq!(same + pending + slow.len(), 535, "applicable run fixtures");
+    assert_eq!(same, 508, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -120,7 +147,7 @@ fn interpreter_matches_compiled_run_fixtures() {
 #[test]
 fn contract_levels_match_compiled() {
     let levels: &[&[&str]] = &[&["--release"], &["--contracts=safety"], &["--contracts=none"]];
-    assert_eq!(builds_match("contract", levels), 21, "contract fixture runs compared");
+    assert_eq!(builds_match("contract", levels), 24, "contract fixture runs compared");
 }
 
 /// Only a debug build reports the heap allocations still live at exit:

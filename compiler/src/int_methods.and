@@ -27,10 +27,11 @@ pub fn int_method(name: str, a: Wide, b: Wide, t: IntTy, span: Span) -> Result[V
         "WrappingSub" => Ok(Value.Int(wrap_bits(a.to_bits().wrapping_sub(b.to_bits()), t))),
         "WrappingMul" => Ok(Value.Int(wrap_bits(a.to_bits().wrapping_mul(b.to_bits()), t))),
         "WrappingNeg" => Ok(Value.Int(wrap(a.negate(), t))),
-        // The shift amount is taken modulo the width.
-        "WrappingShl" => Ok(Value.Int(wrap_bits(a.to_bits() << (b.mag & (bits(t) - 1)), t))),
+        // The shift amount is taken modulo the width: its low bits, also
+        // of a negative amount (the `<<` of `@unchecked` code takes one).
+        "WrappingShl" => Ok(Value.Int(wrap_bits(a.to_bits() << (b.to_bits() & (bits(t) - 1)), t))),
         // Arithmetic for a signed type, as C's `>>` of a signed value.
-        "WrappingShr" => Ok(Value.Int(wrap(a.shr(b.mag & (bits(t) - 1)), t))),
+        "WrappingShr" => Ok(Value.Int(wrap(a.shr(b.to_bits() & (bits(t) - 1)), t))),
         "SaturatingAdd" => Ok(Value.Int(saturate(a.add(b), t, b.neg))),
         "SaturatingSub" => Ok(Value.Int(saturate(a.sub(b), t, !b.neg))),
         "SaturatingMul" => Ok(Value.Int(saturate(a.mul(b), t, a.neg != b.neg))),

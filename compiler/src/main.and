@@ -154,9 +154,11 @@ import self.core_match
 import self.interp
 import self.interp_fmt
 import self.int_methods
+import self.interp_num
 import self.core_drop
 import self.core_mem
 import self.core_fn
+import self.core_num
 import self.interp_mem
 import self.interp_main.{interp_command}
 
