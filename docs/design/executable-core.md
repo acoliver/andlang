@@ -75,22 +75,26 @@ One simplification rests on the law of exclusivity ([own.excl]) and is
 stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
 reference and a `ref` binding are copies of what they refer to (a box is
 its contents, which is exact, since it is their only owner), since
-nothing else can change the place while the borrow is live. A program
-that breaks the law would show up as a difference from the compiled
-program, not be hidden. The copy is only right for reading: a view lent
-as `mut` is written through, so it is refused until views are held as
-addresses. A pointer reaches only memory the program allocated and the
-slots of calls still running: what would be undefined behavior in C (a
-null, freed or out-of-range access, a pointer to a local of a call that
-has returned, arithmetic that leaves the array a pointer points into)
-stops the interpreter with an error of its own instead of running on. A
-pointer has no numeric value: only `==` and `!=` compare two, and a cast
-that changes what is pointed at is refused. Where the C program keeps a
-drop flag for an owned local or a moved part, the interpreter leaves
-`()` in the slot or part, which a destruction skips (no type that needs
-destroying is `()`). A `String`'s buffer is not counted as an
-allocation, so forgetting a value that owns text is refused rather than
-reported differently.
+nothing else can change the place while the borrow is live. Only
+`unsafe` code can break the law, by writing through a raw pointer while
+a borrow of the place is live, which is undefined behavior ([ub.alias]).
+The interpreter does not detect that: it reads its copy where the
+compiled program reads the place, so the two can print different values
+(a write through a pointer to `x` while `ref r = x` is live gave `r` as
+1 interpreted and 5 compiled). The copy is only right for reading: a
+view lent as `mut` is written through, so it is refused until views are
+held as addresses. A pointer reaches only memory the program allocated
+and the slots of calls still running: what would be undefined behavior
+in C (a null, freed or out-of-range access, a pointer to a local of a
+call that has returned, arithmetic that leaves the array a pointer
+points into) stops the interpreter with an error of its own instead of
+running on. A pointer has no numeric value: only `==` and `!=` compare
+two, and a cast that changes what is pointed at is refused. Where the C
+program keeps a drop flag for an owned local or a moved part, the
+interpreter leaves `()` in the slot or part, which a destruction skips
+(no type that needs destroying is `()`). A `String`'s buffer is not
+counted as an allocation, so forgetting a value that owns text is
+refused rather than reported differently.
 
 Mutants of each slice's rules (193 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
