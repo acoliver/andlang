@@ -111,6 +111,8 @@ impl Lower {
     fn pat(mut self, g: Globals, src: Sources, b: Body, v: u32, t: Ty, p: Pat, fail: u32, span: Span) -> Result[(), Unsupported] {
         match p {
             .Wild => Ok(()),
+            // A copy would not write through.
+            .Bind(id, _) if b.locals[id as usize].kind is .Ref(true) => Err(self.refuse(span, "a `mut ref` pattern binding")),
             .Bind(id, sub) => {
                 if sub is Some(s) {
                     self.pat(g, src, b, v, t, b.pats.get(s), fail, span)?

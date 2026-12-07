@@ -18,7 +18,7 @@ import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
 import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass}
 import self.core_build.{FnBuilder, new_builder}
-import self.core_place.{held, WriteBack}
+import self.core_place.{held, WriteBack, Located}
 import self.value.{wide, signed, bits}
 
 /// A form the lowering does not handle yet, where it is.
@@ -58,12 +58,15 @@ pub struct Lower {
     pub loops: List[LoopTarget]
     /// The deferred blocks registered and not yet left, in order.
     pub defers: List[Id[Block]]
+    /// The `mut ref` bindings of the function and the places they name,
+    /// their indices evaluated where they were bound.
+    pub aliases: List[(u32, Located)]
 }
 
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Result[CoreProgram, Unsupported] {
-    var cx = Lower { pending: List.new(), lits: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), defers: List.new() }
+    var cx = Lower { pending: List.new(), lits: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), defers: List.new(), aliases: List.new() }
     cx.pending.push(main as usize)
     var fns = List[CoreFn].new()
     var k: usize = 0
@@ -192,13 +195,11 @@ impl Lower {
             if !held(g, l.ty) {
                 return Err(self.refuse(l.decl, "a local of type `{g.ty_name(src, l.ty)}`".as_str()))
             }
-            if l.kind is .Ref(true) {
-                return Err(self.refuse(l.decl, "a `mut ref` binding"))
-            }
         }
         const file = self.file(src, b.file)
         self.fb = new_builder(file)
         self.defers.clear()
+        self.aliases.clear()
         self.fb.slots = b.locals.len() as! u32
         const end = Span { start: 0, end: 0 }
         if b.root is Some(root) {
@@ -279,6 +280,15 @@ impl Lower {
                     .Value(v) => self.store(id, v, span, Rule.Let),
                     .Unit => {},
                     .Never => return Ok(Out.Never),
+                }
+                Ok(Out.Unit)
+            },
+            // A `mut ref` binding names its place: its uses are the place's,
+            // with the indices of the place as they were when it was bound.
+            .LetRef(id, p) if b.locals[id as usize].kind is .Ref(true) => {
+                match self.locate(g, src, b, p, b.locals[id as usize].decl)? {
+                    Some(at) => self.aliases.push((id, at)),
+                    None => return Ok(Out.Never),
                 }
                 Ok(Out.Unit)
             },
@@ -386,6 +396,7 @@ impl Lower {
             .Float(f) => Ok(Out.Value(self.lit(Lit.Float(f), span))),
             .Str(s) => Ok(Out.Value(self.lit(Lit.Str(s.clone()), span))),
             .Unit => Ok(Out.Unit),
+            .Local(id) if self.is_alias(id) => self.read_place(g, src, b, Place { root: .Local(id), path: List.new() }, span),
             .Local(id) => {
                 if ty is .Unit {
                     return Ok(Out.Unit)
@@ -416,7 +427,7 @@ impl Lower {
             .Move(p) | .Take(p) if g.is_copy(src, ty) => self.read_place(g, src, b, p, span),
             .Move(p) | .Take(p) => {
                 const id = match p.root {
-                    .Local(id) if p.path.is_empty() => id,
+                    .Local(id) if p.path.is_empty() && !self.is_alias(id) => id,
                     _ => return Err(self.refuse(span, "a move out of part of a value")),
                 }
                 const v = self.fb.value()

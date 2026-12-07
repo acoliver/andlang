@@ -118,6 +118,18 @@ impl Lower {
             .Static(i) => self.static_slot(g, i, span)?,
         }
         var steps = List[Step].new()
+        // A `mut ref` binding is the place it was bound to.
+        if p.root is .Local(l) {
+            for a in self.aliases {
+                if a.0 == l {
+                    id = a.1.slot
+                    t = a.1.ty
+                    for st in a.1.steps {
+                        steps.push(st)
+                    }
+                }
+            }
+        }
         for pr in p.path {
             match pr {
                 .Field(i) => steps.push(Step.Field(i)),
@@ -141,6 +153,16 @@ impl Lower {
             t = g.proj_ty(t, pr)
         }
         Ok(Some(Located { slot: id, steps: self.steps_here(steps[..], span), ty: t }))
+    }
+
+    /// Whether local `id` is a `mut ref` binding.
+    pub fn is_alias(self, id: u32) -> bool {
+        for a in self.aliases {
+            if a.0 == id {
+                return true
+            }
+        }
+        false
     }
 
     /// A new slot holding static `i`'s value, and its type. A static is
@@ -365,7 +387,7 @@ impl Lower {
     /// back after the call (`write_back`). None if an index never
     /// completes.
     pub fn loan(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span, mut back: List[WriteBack]) -> Result[u32?, Unsupported] {
-        if p.path.is_empty() && p.root is .Local(id) {
+        if p.path.is_empty() && p.root is .Local(id) && !self.is_alias(id) {
             return Ok(Some(id))
         }
         var at = match self.locate(g, src, b, p, span)? {
