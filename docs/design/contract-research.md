@@ -59,6 +59,21 @@ These examples exercise general proof facilities. No particular algorithm, libra
 | F1 | [Verified Software Toolchain](https://vst.cs.princeton.edu/), [Verifiable C](https://vst.cs.princeton.edu/veric/) | Evaluate how a C specification, memory ownership and implementation theorem could connect to Andlang. Require agreement on concrete layout, calls, external effects and the compiled artifact. VST is a precedent, no mandatory backend change. |
 | F2 | SQLite [opening](https://www.sqlite.org/c3ref/open.html) and [closing](https://www.sqlite.org/c3ref/close.html) contracts | Real counterexample to error implying no resource. Distinguish null, failed open with handle, close busy and deferred reclamation. Documentation supplies premises until independently discharged. |
 
+## G. Symbolic protocols and modular refinement
+
+The [protocol design](protocols.md) combines these techniques. The [18 protocol queries](protocol-examples.smt2) isolate selected obligations. File placement and review policy are Andlang engineering decisions.
+
+| ID | Source | Mechanism adopted and test of its limits |
+|---|---|---|
+| G1 | [Event-B proof obligations, appendix B](https://wiki.event-b.org/images/SM%26D-KAR.pdf), [Rodin handbook](https://www.csa.iisc.ac.in/~deepakd/fmse-2024/refinement/rodin-doc.pdf) | Generate distinct well-definedness, initialization, feasibility, invariant, guard, simulation and convergence goals. Test a refined guard disabling a required service. Add explicit input availability. |
+| G2 | Abadi and Lamport, [The Existence of Refinement Mappings](https://www.microsoft.com/en-us/research/publication/the-existence-of-refinement-mappings/), Lamport, [Specifying Systems](https://lamport.azurewebsites.net/tla/science.pdf) | Model invisible steps, histories and temporal behavior. A simple forward mapping may be insufficient. Check divergence and observable events independently. |
+| G3 | de Alfaro and Henzinger, [Interface Automata](https://web.cs.wpi.edu/~heineman/html/teaching_/CS562/p109-de_alfaro.pdf) | Distinguish environment inputs from provider outputs. Name the admissible environment. Compatibility with some environment is too weak for claims over every required deployment. |
+| G4 | Hawblitzel et al., [IronFleet](https://www.microsoft.com/en-us/research/wp-content/uploads/2015/10/ironfleet.pdf) (SOSP 2015) | Separate system laws, protocol and implementation. Check the refinement links and liveness assumptions. Reject a locally correct implementation that never serves a pending request. |
+| G5 | Hance et al., [Sharding the State Machine](https://www.usenix.org/conference/osdi23/presentation/hance) (OSDI 2023) | Localize global state ownership. Exercise a cross-worker exclusive grant and prove that a locally authorized action preserves the global invariant. |
+| G6 | [Verus transition systems](https://verus-lang.github.io/verus/state_machines/), [generated token API](https://verus-lang.github.io/verus/state_machines/examples/counting-to-2.html) | Derive tracked permissions from transitions. Add a separate non-discardable duty where eventual disposal is required. Test token duplication, stale use and a live loop retaining authority. |
+| G7 | [SPARK package contracts](https://docs.adacore.com/spark2014-docs/html/ug/en/source/package_contracts.html) | Publish abstract state, initialization and dependencies. Keep the representation relation local and checked. Replace a free list without invalidating consumers of the abstract state. |
+| G8 | [Dafny reference](https://dafny.org/dafny/DafnyRef/DafnyRef), [module exports](https://dafny.org/latest/OnlineTutorial/Modules) | Support predicate-constrained values, structured calculations, module refinement, private definitions and explicit reveals. Test a caller that can prove its goal only by depending on a private implementation detail. |
+
 ## Evaluation practice
 
 For each adopted technique record the exact source version, theorem used, applicability conditions, independent replay route, unsupported constructs, negative fixture and cost on real Andlang code. A paper, third-party verifier success, bounded exploration or benchmark is evidence about feasibility. Only D023-compatible replay earns an unconditional checked label within the declared model. See the [solver examples](contract-examples.smt2) for small discriminating queries.

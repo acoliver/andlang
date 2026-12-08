@@ -1,6 +1,6 @@
 # Contract adequacy, resource obligations and whole-program requirements
 
-**Proposed extension to [D023](formal-verification.md).** [Issue 11](https://github.com/acoliver/andlang/issues/11) records the requirements. This document proposes implementation choices. Examples use mathematical notation and pseudocode. No new syntax, release matrix or compiler capability is implied. See the [annotated research corpus](contract-research.md) for sources A1–F2 and the [19 executable solver queries](contract-examples.smt2) for examples.
+**Proposed extension to [D023](formal-verification.md).** [Issue 11](https://github.com/acoliver/andlang/issues/11) records the requirements. This document proposes implementation choices. Examples use mathematical notation and pseudocode. No new syntax, release matrix or compiler capability is implied. See the [annotated research corpus](contract-research.md) for sources A1–G8. The companion [protocol and refinement design](protocols.md) defines the common state model, interface, approval and conflict rules used below. Run the [19 contract queries](contract-examples.smt2) and [18 protocol queries](protocol-examples.smt2) separately.
 
 ## The guarantee we want
 
@@ -66,6 +66,8 @@ Permitted         Ok(0) and Ok(1)
 Source            successful case constrains only the range
 Scope             abstract contract witnesses, no execution claimed
 ```
+
+For stateful APIs apply these checks to enabled events, reachable histories and composed machines. A public method bound to a transition inherits its cases, authority and frame. Compare claims under the same observers and distinguish infeasible intersections from disjoint branches and intentional choice. The [protocol rules](protocols.md) define the generated obligations and conflict triage.
 
 ## 3. Proof coverage and inadequacy diagnostics (B1–B3)
 
@@ -186,6 +188,8 @@ For the lock theorem, a circular wait would imply r₁ < r₂ < … < r₁, impo
 For the lease pool, prove acquisition behaves as one atomic removal from the free set, creates one duty for a fresh generation, and publishes initialized state. Prove cancellation before that transition creates no duty and cancellation afterwards runs settlement or transfers recovery. Then prove distinct successful outstanding acquisitions cannot own the same slot. Check conflicting worker claims independently of memory safety. Deadlock freedom alone implies neither fairness nor bounded latency.
 
 ## 7. Implementation, cost and acceptance
+
+Publish abstract protocols and contract statements through the existing .andi projections. Resolve evidence separately for the selected provider. Follow the [authorship and approval rules](protocols.md) for inline .and or optional typed .andf sources. Keep a single authoritative declaration for each promise.
 
 Reuse D023 typed clauses before runtime lowering, the checked core, verification condition generator, independent replay, interface projections and artifact binding. Extend the logical IR with guarded outcomes, observations, traces, duties, history and relational goals. Keep these separate from executable contracts. Preserve source IDs through elaboration and generated cleanup. Add a requirement manifest to the build graph with explicit roots, claims and protected policy. Export checked summaries and proof dependencies through package interfaces. Avoid global inlining. A caller using an unchanged summary may reuse its proof once the replacement provider establishes that same summary.
 
