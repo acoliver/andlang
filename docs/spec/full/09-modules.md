@@ -73,6 +73,14 @@ libraries = ["sqlite3"]
 
 - **[core]** supports `[package]` and `path` dependencies only, plus the
   implicit `std` dependency.
+- **`[workspace]`** (D029). A manifest may have one `[workspace]` table.
+  The compiler reads past it and does not interpret it; a build driver
+  gives it its meaning, and a member list is not compiler input. Each
+  entry is a bare key and a value: a string, a bare word such as `2` or
+  `true`, or an array or inline table of such values. A manifest with a
+  `[workspace]` table still needs its `[package]` table to be compiled.
+- A byte order mark at the start of `andlang.toml` is ignored, as at the
+  start of a source file ([lex.source]).
 - **[full]** git dependencies are pinned by revision and content hash.
   There is no version solving across a registry until a registry exists.
 - **Provider dependencies** (D025) name a package another tool builds:

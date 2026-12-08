@@ -11,6 +11,9 @@
 //! (E0200, in `main.rs`, after the manifests are read), and the self-hosted
 //! compiler does not. Every `kind` in the table below includes `bin`.
 //! Library packages change that rule (#33).
+//!
+//! A `[workspace]` table is in both lists: read past when well formed, and
+//! an error when its values cannot be read.
 
 mod fixtures;
 
@@ -89,13 +92,30 @@ fn accepted() -> Vec<(&'static str, String)> {
             with_deps("glue = { provider = \"cargo\", path = \"rust/glue\", features = [\n    \"std\",\n] }"),
         ),
         ("a provider beside a path dependency", with_deps("glue = { provider = \"cargo\", path = \"g\" }\ndep = { path = \"dep\" }")),
+        // [workspace] is read past, not interpreted (D029).
+        ("a workspace table", format!("{PACKAGE}\n[workspace]\nmembers = [\"dep\"]\n")),
+        ("a workspace table first", format!("[workspace]\nmembers = [\"dep\", \"tools/*\"]\nexclude = []\n\n{PACKAGE}")),
+        ("an empty workspace table", format!("{PACKAGE}\n[workspace]\n")),
+        (
+            "workspace values of every kind",
+            format!(
+                "{PACKAGE}\n[workspace]\nresolver = 2\nstrict = true\nname = \"ws\"\n\
+                 shared = {{ edition = \"2027\", depth = 3, tags = [\"a\", 1] }}\nempty = {{}}\nnested = [[1, 2], [\"x\"]]\n"
+            ),
+        ),
+        (
+            "a workspace array over several lines",
+            format!("{PACKAGE}\n[workspace]\nmembers = [\n    \"dep\", # one\n    \"other\",\n]\n\n[dependencies]\ndep = {{ path = \"dep\" }}\n"),
+        ),
+        ("a workspace key repeated", format!("{PACKAGE}\n[workspace]\nmembers = []\nmembers = [\"dep\"]\n")),
+        ("a byte order mark", format!("\u{feff}{PACKAGE}")),
+        ("a byte order mark before a comment", format!("\u{feff}# first\n{PACKAGE}")),
     ]
 }
 
-/// Manifests stage0 rejects, each for a different reason.
-fn rejected() -> Vec<(&'static str, String)> {
+/// Manifests rejected for their `[package]` table.
+fn rejected_package() -> Vec<(&'static str, String)> {
     vec![
-        // [package]
         ("no version", package_of("name = \"app\"\nedition = \"2027\"")),
         ("no edition", package_of("name = \"app\"\nversion = \"0.1.0\"")),
         ("no name", package_of("version = \"0.1.0\"\nedition = \"2027\"")),
@@ -118,12 +138,28 @@ fn rejected() -> Vec<(&'static str, String)> {
         ("a kind twice", with_package("kind = [\"bin\", \"bin\"]")),
         ("kind twice", with_package("kind = [\"bin\"]\nkind = [\"lib\"]")),
         ("a key with no value", with_package("kind")),
-        // Tables
+    ]
+}
+
+/// Manifests rejected for their tables, the `[workspace]` table among them.
+fn rejected_tables() -> Vec<(&'static str, String)> {
+    vec![
         ("no package table", "[dependencies]\ndep = { path = \"dep\" }\n".to_string()),
         ("a key before any table", format!("name = \"app\"\n{PACKAGE}")),
         ("package twice", format!("{PACKAGE}[package]\n")),
         ("an unknown table", format!("{PACKAGE}\n[features]\n")),
-        ("a workspace table", format!("{PACKAGE}\n[workspace]\nmembers = [\"dep\"]\n")),
+        ("workspace twice", format!("{PACKAGE}\n[workspace]\n[workspace]\n")),
+        ("a workspace table and no package", "[workspace]\nmembers = [\"dep\"]\n".to_string()),
+        ("a dotted workspace table", format!("{PACKAGE}\n[workspace.dependencies]\n")),
+        ("a workspace key with no value", format!("{PACKAGE}\n[workspace]\nmembers =\n")),
+        ("a workspace array left open", format!("{PACKAGE}\n[workspace]\nmembers = [\"dep\"\n")),
+        (
+            "a workspace array with no comma",
+            format!("{PACKAGE}\n[workspace]\nmembers = [\"dep\" \"other\"]\n"),
+        ),
+        ("a workspace inline table left open", format!("{PACKAGE}\n[workspace]\nshared = {{ a = 1\n")),
+        ("two workspace values on a line", format!("{PACKAGE}\n[workspace]\nresolver = 2 3\n")),
+        ("a byte order mark that is not first", format!("{PACKAGE}\u{feff}\n")),
         ("dependencies twice", format!("{}[dependencies]\n", with_deps("dep = { path = \"dep\" }"))),
         (
             "text after a table header",
@@ -134,7 +170,12 @@ fn rejected() -> Vec<(&'static str, String)> {
             "[package\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2027\"\n".to_string(),
         ),
         ("an empty file", String::new()),
-        // Path dependencies
+    ]
+}
+
+/// Manifests rejected for a path dependency.
+fn rejected_paths() -> Vec<(&'static str, String)> {
+    vec![
         ("a trailing comma", with_deps("dep = { path = \"dep\", }")),
         ("an unknown key after path", with_deps("dep = { path = \"dep\", optional = \"x\" }")),
         ("an unknown key before path", with_deps("dep = { optional = \"x\", path = \"dep\" }")),
@@ -153,7 +194,12 @@ fn rejected() -> Vec<(&'static str, String)> {
         ("an alias with a dot", with_deps("de.p = { path = \"dep\" }")),
         ("a quoted alias", with_deps("\"dep\" = { path = \"dep\" }")),
         ("an error after a line outside ASCII", with_deps("# caf\u{e9}\ndep = { path = \"dep\", }")),
-        // Provider dependencies
+    ]
+}
+
+/// Manifests rejected for a provider dependency.
+fn rejected_providers() -> Vec<(&'static str, String)> {
+    vec![
         ("another provider", with_deps("x = { provider = \"npm\", path = \"a\" }")),
         ("a provider with neither path nor package", with_deps("x = { provider = \"cargo\" }")),
         ("a provider with both", with_deps("x = { provider = \"cargo\", path = \"a\", package = \"b\" }")),
@@ -178,6 +224,11 @@ fn rejected() -> Vec<(&'static str, String)> {
             with_deps("dep = { provider = \"cargo\", path = \"a\" }\ndep = { path = \"dep\" }"),
         ),
     ]
+}
+
+/// Manifests stage0 rejects, each for a different reason.
+fn rejected() -> Vec<(&'static str, String)> {
+    [rejected_package(), rejected_tables(), rejected_paths(), rejected_providers()].concat()
 }
 
 /// A package `app` in a fresh directory `name`, with the packages `dep`

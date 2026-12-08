@@ -72,7 +72,10 @@ impl Error for ManifestError {}
 /// Parse the core `[package]` metadata and simple `[dependencies]` path tables.
 ///
 /// Git dependencies, other manifest tables, and extension keys are rejected
-/// rather than ignored. Strings use TOML basic-string escapes.
+/// rather than ignored, with one exception: a `[workspace]` table is read
+/// past and not interpreted, since a build driver owns its meaning (D029).
+/// Strings use TOML basic-string escapes. A leading byte order mark is
+/// ignored, as in a source file.
 pub fn parse_manifest(input: &str) -> Result<Manifest, ManifestError> {
     Parser::new(input).parse()
 }
@@ -81,6 +84,7 @@ pub fn parse_manifest(input: &str) -> Result<Manifest, ManifestError> {
 enum Section {
     Package,
     Dependencies,
+    Workspace,
 }
 
 #[derive(Default)]
@@ -97,6 +101,7 @@ struct Parser<'a> {
     section: Option<Section>,
     package_seen: bool,
     dependencies_seen: bool,
+    workspace_seen: bool,
     package: PackageFields,
     dependencies: Vec<PathDependency>,
     providers: Vec<ProviderDependency>,
@@ -105,11 +110,12 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn new(input: &'a str) -> Self {
         Self {
-            input,
+            input: input.strip_prefix('\u{feff}').unwrap_or(input),
             pos: 0,
             section: None,
             package_seen: false,
             dependencies_seen: false,
+            workspace_seen: false,
             package: PackageFields::default(),
             dependencies: Vec::new(),
             providers: Vec::new(),
@@ -164,6 +170,12 @@ impl<'a> Parser<'a> {
                 }
                 Section::Dependencies
             }
+            "workspace" => {
+                if std::mem::replace(&mut self.workspace_seen, true) {
+                    return self.fail_at(start, "duplicate [workspace] table");
+                }
+                Section::Workspace
+            }
             _ => return self.fail_at(start, format!("unsupported table `[{name}]`")),
         });
         Ok(())
@@ -178,8 +190,79 @@ impl<'a> Parser<'a> {
         match section {
             Section::Package => self.parse_package_field(&key, key_offset)?,
             Section::Dependencies => self.parse_dependency(&key, key_offset)?,
+            Section::Workspace => self.skip_value()?,
         }
         self.finish_line()
+    }
+
+    /// A value of the `[workspace]` table, which the compiler reads past
+    /// and does not interpret: a string, a bare word such as a number or
+    /// `true`, or an array or inline table of such values.
+    fn skip_value(&mut self) -> Result<(), ManifestError> {
+        match self.peek() {
+            Some(b'"') => self.parse_string().map(|_| ()),
+            Some(b'[') => self.skip_array(),
+            Some(b'{') => self.skip_inline_table(),
+            _ => self.skip_bare_value(),
+        }
+    }
+
+    /// An array of values, which may span lines.
+    fn skip_array(&mut self) -> Result<(), ManifestError> {
+        self.pos += 1;
+        loop {
+            self.skip_array_space();
+            if self.peek() == Some(b']') {
+                self.pos += 1;
+                return Ok(());
+            }
+            self.skip_value()?;
+            self.skip_array_space();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {}
+                _ => return self.fail("expected `,` or `]` in an array"),
+            }
+        }
+    }
+
+    fn skip_inline_table(&mut self) -> Result<(), ManifestError> {
+        self.pos += 1;
+        self.skip_horizontal_space();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(());
+        }
+        loop {
+            self.skip_horizontal_space();
+            self.parse_key()?;
+            self.skip_horizontal_space();
+            self.expect(b'=')?;
+            self.skip_horizontal_space();
+            self.skip_value()?;
+            self.skip_horizontal_space();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                _ => return self.fail("expected `,` or `}` in an inline table"),
+            }
+        }
+    }
+
+    /// A run of bytes up to a space, a line end, a comment or the `,`, `]`
+    /// or `}` that ends it in an array or inline table.
+    fn skip_bare_value(&mut self) -> Result<(), ManifestError> {
+        let start = self.pos;
+        while self.peek().is_some_and(|byte| !is_value_end(byte)) {
+            self.pos += 1;
+        }
+        if self.pos == start {
+            return self.fail("expected a value");
+        }
+        Ok(())
     }
 
     fn parse_package_field(&mut self, key: &str, offset: usize) -> Result<(), ManifestError> {
@@ -686,6 +769,10 @@ fn is_key_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
 }
 
+fn is_value_end(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}' | b'#')
+}
+
 #[cfg(test)]
 mod tests {
     use super::{parse_manifest, Manifest, PackageKind};
@@ -806,6 +893,27 @@ mod tests {
             .contains("unsupported dependency key `providers`"));
         assert!(deps("x = { path = \"a\", providers = \"cargo\" }")
             .contains("unsupported dependency key `providers`"));
+    }
+
+    #[test]
+    fn reads_past_a_workspace_table_and_a_byte_order_mark() {
+        let parsed = parse_manifest(&format!(
+            "\u{feff}[workspace]\nmembers = [\n    \"a\", # one\n    \"tools/*\",\n]\nresolver = 2\nshared = {{ edition = \"2027\", strict = true }}\n\n{}\n[dependencies]\nlocal = {{ path = \"../local\" }}\n",
+            minimal()
+        ))
+        .unwrap();
+        assert_eq!(parsed.package.name, "sample");
+        assert_eq!(parsed.dependencies.len(), 1);
+        // A workspace table does not make a package.
+        assert!(error("[workspace]\nmembers = [\"a\"]\n").contains("missing required [package] table"));
+        assert!(error(&format!("{}[workspace]\n[workspace]\n", minimal()))
+            .contains("duplicate [workspace] table"));
+        assert!(
+            error(&format!("{}[workspace]\nmembers = [\"a\"\n", minimal())).contains("expected `,` or `]`")
+        );
+        assert!(error(&format!("{}[workspace]\nmembers =\n", minimal())).contains("expected a value"));
+        // The mark is ignored only at the start.
+        assert!(error(&format!("{}\u{feff}\n", minimal())).contains("expected a bare key"));
     }
 
     #[test]
