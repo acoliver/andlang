@@ -2,43 +2,44 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 535 of the 550 applicable run fixtures** give the
+in slices. **Progress: 538 of the 551 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 15 are not
-interpreted (11 refused, and the 4 `andlang test` fixtures, which the
+(`stage0/tests/interpreter.rs` asserts the exact count); 13 are not
+interpreted (9 refused, and the 4 `andlang test` fixtures, which the
 interpreter does not run yet), and none differs. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
 `char`, `str`, `String`, and tuples, arrays, views and structs of them
-(structs without an `invariant`), and enums of them, `Option` and
-`Result` among them (a `()` payload is held as the unit value); boxes,
-held as their contents, so that a type can hold itself through one;
-references, shared and `mut`, which are the address of their place, as
-are `ref` and `mut ref` bindings, with the indices of the place as they
-were when the reference was made; views (`[T]`), which are a pointer to
-their first element and a length, so that an element of a view, and the
-variable of a `for` over one, is the element viewed, to read and
-(through a `mut` view, or in `for x in mut xs`) to write; pattern
-bindings, which are a copy of the matched part if its type is copy and
-otherwise the part itself, where the compiled program binds a pointer (a
-place matched without moving, or what a reference refers to); statics,
-each one object for the whole run with the value it was checked to have,
-so that its address is the same from every function ([items.static]);
-locals; `main` returning `Result`, whose `Err` is written as the
-compiled program writes it; calls, with `mut` arguments, of functions of
-the program and of the standard library (a panic in the library is
-reported at the call that entered it, as in the compiled program);
-checked arithmetic, unary operators and comparisons; the integer methods
-(`abs`, `pow`, `min`, `max`, `wrapping_*`, `checked_*`, `saturating_*`,
-the bit counts) in `compiler/src/int_methods.and`, as the runtime's
-helpers compute them; `as` and `as!` to integers; `&&` and `||`; `if`,
-`loop`, `while`, and `for` over a range, the elements of an array or
-view, the bytes, characters (with their offsets) or lines of a `str`, or
-the pieces of `split`; `break` (with a value), `continue` and `return`;
-`defer`, run on every exit but a panic; `match` and `is` with guards and
-literal, range, tuple, struct, variant, or- and binding patterns; reads
-and writes of a path into a local, each index checked in order; slicing
-of sequences and of text with the runtime's range and boundary checks;
+(a struct with invariants among them: its checks are calls the checker
+puts in its `pub` methods), and enums of them, `Option` and `Result`
+among them (a `()` payload is held as the unit value); boxes, held as
+their contents, so that a type can hold itself through one; references,
+shared and `mut`, which are the address of their place, as are `ref` and
+`mut ref` bindings, with the indices of the place as they were when the
+reference was made; views (`[T]`), which are a pointer to their first
+element and a length, so that an element of a view, and the variable of
+a `for` over one, is the element viewed, to read and (through a `mut`
+view, or in `for x in mut xs`) to write; pattern bindings, which are a
+copy of the matched part if its type is copy and otherwise the part
+itself, where the compiled program binds a pointer (a place matched
+without moving, or what a reference refers to); statics, each one object
+for the whole run with the value it was checked to have, so that its
+address is the same from every function ([items.static]); locals; `main`
+returning `Result`, whose `Err` is written as the compiled program
+writes it; calls, with `mut` arguments, of functions of the program and
+of the standard library (a panic in the library is reported at the call
+that entered it, as in the compiled program); checked arithmetic, unary
+operators and comparisons; the integer methods (`abs`, `pow`, `min`,
+`max`, `wrapping_*`, `checked_*`, `saturating_*`, the bit counts) in
+`compiler/src/int_methods.and`, as the runtime's helpers compute them;
+`as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`, and
+`for` over a range, the elements of an array or view, the bytes,
+characters (with their offsets) or lines of a `str`, or the pieces of
+`split`; `break` (with a value), `continue` and `return`; `defer`, run
+on every exit but a panic; `match` and `is` with guards and literal,
+range, tuple, struct, variant, or- and binding patterns; reads and
+writes of a path into a local, each index checked in order; slicing of
+sequences and of text with the runtime's range and boundary checks;
 formatted strings and output, with format specifications and `Debug` of
 the primitive types, and user `Display` and `Debug` implementations, a
 formatter held as the text written to it (the primitive
@@ -130,12 +131,12 @@ destroying is `()`). A `String`'s buffer is not counted as an
 allocation, so forgetting a value that owns text is refused rather than
 reported differently.
 
-Mutants of each slice's rules (346 so far; one more, the value standing
+Mutants of each slice's rules (352 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed
 what the interpreter does with a run fixture or, where no fixture can
 show the rule (an address the language leaves open, a stop at undefined
 behavior, a refusal), with a program in `stage0/tests/interpreter.rs`. A
-refusal names the type or the form it stopped at: of the 11 refused, 5
+refusal names the type or the form it stopped at: of the 9 refused, 5
 name a C library function that a fixture declares itself and that has no
 model yet (`abs` twice, `strlen`, `ldexp`, `div`). The schema in the
 code (`compiler/src/core.and`) is the part of section 2 those need: a
@@ -192,11 +193,11 @@ loop is taken off the list of enclosing loops whether or not its body
 could be lowered; and the lists the functions share (functions waiting,
 literals, files, statics, drop glue) only gain whole entries. A function
 that was refused part way can leave entries nothing uses, among them
-functions only it would have called. The 11 refused fixtures give the
-same bytes and status as before the change: none writes anything before
-it reaches its refusal. A test pins a refusal reached after output, one
-in a closure, one never reached, and the function that stands for a
-refused closure in the core.
+functions only it would have called. The 11 fixtures refused at the time
+gave the same bytes and status as before the change: none writes
+anything before it reaches its refusal. A test pins a refusal reached
+after output, one in a closure, one never reached, and the function that
+stands for a refused closure in the core.
 
 One fixture was neither a match nor a refusal until `Map.remove` was
 fixed. `tests/run/std/map_set.and` removes 50000 of a map's 100000

@@ -1,0 +1,33 @@
+// spec: contract.meaning, contract.syntax, contract.check
+// since: v0.08
+// exit: 101
+// stdout: a 2 1 3 1\n
+// stderr: panic: invariant failed: level >= 0\n  in Tank.drained, on exit, at invariant_of_result.and:9:5\n
+// A value with an invariant is held in a struct and in a list like any
+// other, and a `pub` method checks the invariant of the value it returns.
+struct Tank { level: i64, cap: i64 }
+    invariant level >= 0
+    invariant level <= cap
+
+impl Tank {
+    pub fn new(cap: i64) -> Tank { Tank { level: 0, cap } }
+
+    pub fn fill(mut self, n: i64) { self.level += n }
+
+    pub fn drained(self, n: i64) -> Tank { Tank { level: self.level - n, cap: self.cap } }
+
+    pub pure fn free(self) -> i64 { self.cap - self.level }
+}
+
+struct Named { name: String, tank: Tank }
+
+fn main() {
+    var held = Named { name: "a".to_string(), tank: Tank.new(3) }
+    held.tank.fill(2)
+    var tanks = List[Tank].new()
+    tanks.push(held.tank.drained(1))
+    tanks[0].fill(2)
+    println("{held.name} {held.tank.level} {held.tank.free()} {tanks[0].level} {tanks.len()}")
+    const d = tanks[0].drained(9)
+    println("unreachable {d.level}")
+}

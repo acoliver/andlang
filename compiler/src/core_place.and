@@ -17,9 +17,8 @@ import self.core_lower.{Lower, Out, Unsupported}
 import self.value.{wide, Value}
 
 /// A type whose values the core holds so far: integers, booleans, text,
-/// tuples, arrays and views of them, structs whose destruction and
-/// construction run nothing (no `Drop`, no `invariant`), and shared
-/// references, held as a copy of what they refer to. A type with a
+/// tuples, arrays and views of them, structs and enums of them, and
+/// shared references, held as a copy of what they refer to. A type with a
 /// `Never` part has no values, so a local of it is never written.
 pub fn held(g: Globals, t: Ty) -> bool {
     var seen = List[Ty].new()
@@ -69,8 +68,9 @@ fn held_in(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
     }
 }
 
-/// The fields of struct or enum `t` are held, and a struct has no
-/// `invariant`.
+/// The fields of struct or enum `t` are held. A struct with invariants
+/// is held like any other: its checks are calls in the bodies of its
+/// `pub` methods, put there by the checker.
 fn parts_held(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
     var fields = List[Ty].new()
     match t {
@@ -84,9 +84,6 @@ fn parts_held(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
         },
         .Struct(s) => {
             ref info = g.structs[s as usize]
-            if !info.invariants.is_empty() {
-                return false
-            }
             for f in info.fields {
                 fields.push(f.ty)
             }
