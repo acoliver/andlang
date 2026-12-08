@@ -2,10 +2,10 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 533 of the 547 applicable run fixtures** give the
+in slices. **Progress: 533 of the 548 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 14 are not
-interpreted (11 refused before running, and the 3 `andlang test`
+(`stage0/tests/interpreter.rs` asserts the exact count); 15 are not
+interpreted (11 refused before running, and the 4 `andlang test`
 fixtures, which the interpreter does not run yet), and none differs.
 Implemented so far: functions of the program over integers, floats (each
 `f32` operation rounded to `f32`, as `const_ops.float_op` does for
