@@ -510,7 +510,10 @@ compiler are correct.
   170 MiB budget for 10% of a standalone GPUI build: that target is at
   risk whatever implements the engine.
 - **Status:** the direction is approved by Andrew ([#17](https://github.com/acoliver/andlang/issues/17#issuecomment-7453910050),
-  2026-12-06); nothing of the generator is built. Both experiments of
+  2026-12-06); nothing of the generator is built. Both compilers accept
+  `provider = "cargo"` dependencies in `[dependencies]` and leave them to
+  the build driver ([pkg.manifest]); no declarations are projected yet,
+  so the alias is not importable. Both experiments of
   `rust-interop.md` section 9 run alongside the v0.2 core work, outside
   its gates; the interface records are reserved before v0.3 freezes,
   containment (#10) is settled before the v0.4 ABI, and the full

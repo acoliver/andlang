@@ -71,6 +71,16 @@ libraries = ["sqlite3"]
   implicit `std` dependency.
 - **[full]** git dependencies are pinned by revision and content hash.
   There is no version solving across a registry until a registry exists.
+- **Provider dependencies** (D025) name a package another tool builds:
+  `glue = { provider = "cargo", path = "rust/glue" }`, or
+  `search = { provider = "cargo", package = "memchr", version = "2" }`,
+  with optional `features` (Cargo's, passed to Cargo) and `import` arrays
+  of strings. The keys may be in any order: an entry with a `provider` key
+  is a provider dependency. `cargo` is the only provider. The compiler records the
+  dependency and does not resolve it as an Andlang package, so its alias is
+  not importable (E0305); a build driver builds it and supplies the link
+  inputs. Until D025's projected declarations exist, Andlang code calls a
+  provider through `extern "C"` declarations ([ffi.extern]).
 - **No features or conditional dependencies that change how a dependency is
   compiled.** Platform-specific code uses `@cfg(target_os = "linux")` on
   items ([ct.cfg]), evaluated identically for every dependent.
