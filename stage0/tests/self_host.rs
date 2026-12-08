@@ -692,7 +692,7 @@ fn stage2_passes_the_run_fixtures() {
     let failed: Vec<&String> = results.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
     eprintln!("stage2: {passed} run fixtures passed as units, {} builds failed", failed.len());
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(passed, 585, "run fixtures");
+    assert_eq!(passed, 586, "run fixtures");
     let objects = std::fs::read_dir(cache.join("objects")).unwrap();
     let units = objects.filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "o")).count();
     assert!(units > 536, "only {units} units compiled: the programs were not split");
@@ -792,7 +792,8 @@ fn copy_sources(from: &Path, to: &Path) {
 /// stage2 compiles the compiler, from a copy in another directory, and
 /// every run and maturity fixture, from its own directory, with other
 /// environment variables and another hash seed, to the same C as from the
-/// repository root, and the C names no absolute path.
+/// repository root, and the C names no absolute path. For a library
+/// package that is its test program, the only one it has.
 #[test]
 fn stage2_c_is_deterministic() {
     let root = repo_root();
@@ -800,8 +801,7 @@ fn stage2_c_is_deterministic() {
     let _ = std::fs::remove_dir_all(&elsewhere);
     copy_sources(&root.join("compiler"), &elsewhere.join("compiler"));
     let emit = |dir: &Path, file: &Path, moved: bool| {
-        let mut c = Command::new(stage2());
-        c.current_dir(dir).args(["emit-c", "--error-format=short"]).arg(file);
+        let mut c = fixtures::emit_c(stage2(), dir, file);
         if moved {
             c.env("ANDLANG_STD_DIR", root.join("stage0/std"))
                 .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
@@ -905,7 +905,7 @@ fn test_command_matches_stage0() {
     });
     let differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(results.len(), 7, "fixtures that use `andlang test`");
+    assert_eq!(results.len(), 8, "fixtures that use `andlang test`");
 }
 
 /// `andlang fmt` ([`docs/design/tooling.md`], "The formatter"): each

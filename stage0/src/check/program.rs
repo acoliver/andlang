@@ -20,6 +20,7 @@ pub(crate) fn check(
     sources: &SourceMap,
     names: [&str; 2],
     depth: ir::Depth,
+    no_main: bool,
 ) -> (Option<ir::Program>, Diagnostics) {
     let [package, file_name] = names;
     let mut g = Globals::new(sources, modules, derived.map(|(id, _)| id), prelude);
@@ -66,7 +67,10 @@ pub(crate) fn check(
     for i in 0..g.fns.len() {
         g.compute_sig(i);
     }
-    let main = g.find_main();
+    // A library package checked on its own has no entry point and needs
+    // none. Function 0 stands in for it; nothing reads it, since `check`
+    // emits nothing.
+    let main = if no_main { Some(0) } else { g.find_main() };
     g.eval_items();
     let fns = match depth {
         ir::Depth::Types => unreachable!("returned above"),

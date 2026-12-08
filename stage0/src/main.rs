@@ -27,6 +27,7 @@ Usage:
   andlang explain <CODE>                    explain a diagnostic code, such as E0401
 
 A package directory containing andlang.toml and src/main.and may replace <file.and>.
+A library package (src/lib.and and no src/main.and) can be checked and tested.
 
 Options:
   --release              optimize (-O2) instead of the debug default (-O1)
@@ -252,11 +253,19 @@ fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> 
         Err(error) => return report_dependency_error(opts, &error),
     };
     let manifest = &dependencies.get(dependencies.root()).expect("loaded root").manifest;
-    if manifest.package.kind.as_ref().is_some_and(|kinds| !kinds.contains(&PackageKind::Binary)) {
-        return opts.driver_error("E0200", "only executable packages are currently supported", &opts.file);
+    let library = is_library(root, manifest.package.kind.as_deref());
+    if library && !matches!(opts.command.as_str(), "check" | "test") {
+        let msg = format!(
+            "`{}` needs a program, and this package is a library; a library can be checked and tested",
+            opts.command
+        );
+        return opts.driver_error("E0200", &msg, &opts.file);
     }
-    let graph = timings
-        .measure("load-package", || ModuleGraph::load_with_dependencies(&dependencies, "main", opts.cfg()));
+    let entry = if library { "lib" } else { "main" };
+    let mut config = opts.cfg();
+    config.library_package = library;
+    let graph =
+        timings.measure("load-package", || ModuleGraph::load_with_dependencies(&dependencies, entry, config));
     let graph = match graph {
         Ok(graph) => graph,
         Err(e) => return opts.driver_error("E0003", &e.to_string(), &opts.file),
@@ -266,8 +275,18 @@ fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> 
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
     }
-    let source = root.join("src/main.and");
+    let source = root.join("src").join(entry).with_extension("and");
     finish(opts, compiled.output.clone(), compiled.link_libraries(), &source.to_string_lossy(), timings)
+}
+
+/// Whether the package in `root` is a library package ([pkg.manifest]):
+/// its `kind` lists no `bin`, or it gives no `kind` and has `src/lib.and`
+/// and no `src/main.and`.
+fn is_library(root: &Path, kind: Option<&[PackageKind]>) -> bool {
+    match kind {
+        Some(kinds) => !kinds.contains(&PackageKind::Binary),
+        None => !root.join("src/main.and").is_file() && root.join("src/lib.and").is_file(),
+    }
 }
 
 fn report_dependency_error(opts: &Options, error: &DependencyError) -> ExitCode {

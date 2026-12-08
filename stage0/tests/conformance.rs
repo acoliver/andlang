@@ -106,6 +106,8 @@ fn deterministic_c_output() {
     let mut run = Vec::new();
     collect(&root.join("tests/run"), &mut run);
     collect(&root.join("tests/maturity"), &mut run);
+    // A library package has no program, so stage0 has no C to emit for it.
+    run.retain(|p| !fixtures::library_package(p));
     for p in run.iter().filter(|p| headers(p).is_ok_and(|h| applies(&h))) {
         let a = andlang().args(["emit-c", &rel(p)]).output().unwrap();
         let b = Command::new(env!("CARGO_BIN_EXE_andlang"))

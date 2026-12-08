@@ -87,6 +87,18 @@ pub fn foreign_tests(ast: Ast, file: usize, mut problems: List[Problem]) {
     }
 }
 
+/// E0200 for a function named `main` in the root module of a library
+/// package being tested: the harness's `main` replaces it, and unlike a
+/// program's, the library's own code and its tests may call it.
+pub fn library_main(ast: Ast, mut problems: List[Problem]) {
+    for item in ast.items {
+        if item.kind is .Fn(f) && f.name.name.as_str() == "main" {
+            const message = "the test harness takes the name `main`: a library's root module cannot declare a function named `main` when it is tested".to_string()
+            problems.push(Problem { file: 0, code: "E0200".to_string(), span: f.name.span, message })
+        }
+    }
+}
+
 /// Removes the entry module's `main`, which the harness replaces.
 pub fn remove_main(mut ast: Ast) {
     var kept = List[Item].new()

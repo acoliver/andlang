@@ -53,14 +53,17 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
     g.check_assoc_bounds(src)
     g.check_derives(src)
     g.compute_sigs(src)
-    const main = if src.library { g.library_root(src) } else { g.find_main(src) }
+    // A library package checked on its own has no entry point and needs
+    // none. Function 0 stands in for it; `check` emits nothing, so nothing
+    // reads it.
+    const main = if src.library { g.library_root(src) } else if src.no_main { Some(0) } else { g.find_main(src) }
     g.eval_items(src)
     main
 }
 
 /// The sources of `file`, or the exit status after reporting why not.
 pub fn program_sources(o: Options) -> Result[Sources, i32] {
-    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test) {
+    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_)) {
         Ok(s) => {
             var s = s
             s.human = !o.short
@@ -93,11 +96,13 @@ fn driver_error(code: str, msg: str) -> i32 {
 /// the cache; `build` copies it to `-o` (or the program's name), `run`
 /// runs it with the arguments after the file and exits with its status.
 pub fn exec_command(o: Options) -> i32 {
-    var built = match build_c(o) {
+    var (built, entry) = match build_c(o) {
         Ok(b) => b,
         Err(status) => return status,
     }
-    const source = if o.file.as_str().ends_with(".and") { o.file.clone() } else { path.join(o.file.as_str(), "src/main.and") }
+    // A package's entry, from its root: `src/main.and`, or `src/lib.and`
+    // for the tests of a library package.
+    const source = if o.file.as_str().ends_with(".and") { o.file.clone() } else { path.join(o.file.as_str(), entry.as_str()) }
     const contracts = match o.contracts {
         Some(c) => c,
         None => if o.release { 1 } else { 2 },
@@ -556,7 +561,7 @@ const UNITS_VERSION: str = "1"
 /// `DIR` that is then renamed to it, so `DIR` must not exist or must be
 /// empty, and a reader never sees units of two programs.
 fn emit_units_command(o: Options) -> i32 {
-    const built = match build_c(o) {
+    const (built, _) = match build_c(o) {
         Ok(b) => b,
         Err(status) => return status,
     }
@@ -668,9 +673,11 @@ pub fn compile_c(o: Options) -> Result[CUnit, i32] {
 
 /// The program as C to compile for a build: one unit, as `emit-c` prints
 /// it, or for a program with many functions, units compiled separately
-/// (emit_split.and).
-fn build_c(o: Options) -> Result[BuildC, i32] {
+/// (emit_split.and). With it, how the entry file is named: a standalone
+/// file by its name, a package's by its path from the package root.
+fn build_c(o: Options) -> Result[(BuildC, String), i32] {
     const src = program_sources(o)?
+    const entry = src.file_name.clone()
     var g = new_globals(src)
     var bodies = List[Body?].new()
     const main = owned(mut g, src, mut bodies)?
@@ -683,13 +690,13 @@ fn build_c(o: Options) -> Result[BuildC, i32] {
     }
     // A library is one unit, so far.
     if src.library || !split_build(n) {
-        return Ok(BuildC.One(one_unit(mut g, src, mut bodies, live[..], main)?))
+        return Ok((BuildC.One(one_unit(mut g, src, mut bodies, live[..], main)?), entry))
     }
     const units = g.split_units(src, mut bodies, live[..], main as usize)?
     if warned_unported(g, src) {
         return Err(3)
     }
-    Ok(BuildC.Units(units))
+    Ok((BuildC.Units(units), entry))
 }
 
 /// The C of a build.

@@ -214,9 +214,19 @@ fn check_modules(
     mode: CompileMode,
     timings: &mut Timings,
 ) -> (Option<ir::Program>, Diagnostics) {
+    // A library package ([pkg.manifest]) has no program. Checking it needs
+    // no `main`, and its tests get the harness's. Nothing else is made from
+    // it, so the stand-in root its check is given is never emitted.
+    if config.library_package && !config.test && mode != CompileMode::Check {
+        let span = Span { source: modules[0].source, start: 0, end: 0 };
+        let msg = "a library package has no program: it can be checked and tested";
+        return (None, Diagnostics { items: vec![Diagnostic::error("E0200", span, msg)] });
+    }
     // `andlang test`: the entry module's `main` is replaced by the harness.
     let (test_entry, mut diags) = match config.test {
-        true => (Some(testgen::without_main(modules[0].file)), test_diagnostics(modules)),
+        true => {
+            (Some(testgen::without_main(modules[0].file)), test_diagnostics(modules, config.library_package))
+        }
         false => (None, Diagnostics::default()),
     };
     let test_modules: Vec<check::ModuleInput<'_>>;
@@ -254,8 +264,11 @@ fn check_modules(
         CompileMode::Ir(depth) => depth,
         _ => ir::Depth::Bodies,
     };
-    let (program, cdiags) = timings
-        .measure("check", || check::check(modules, ast, &prelude, sources, [package, file_name], depth));
+    // Under `andlang test` the harness supplies `main`, for a library too.
+    let no_main = config.library_package && !config.test;
+    let (program, cdiags) = timings.measure("check", || {
+        check::check(modules, ast, &prelude, sources, [package, file_name], depth, no_main)
+    });
     diags.extend(cdiags);
     // The IR dumps show the checker's output: ownership analysis rewrites it.
     let program = program.and_then(|mut p| {
@@ -339,9 +352,19 @@ fn output(
 /// attribute. If the checker already explained why the trait cannot be
 /// derived (E0715), the consequences inside the generated code are dropped.
 /// E0921 for the entry module's malformed tests, and E0200 for tests in
-/// other modules, which stage0 does not run.
-fn test_diagnostics(modules: &[check::ModuleInput<'_>]) -> Diagnostics {
+/// other modules, which stage0 does not run. In a library being tested,
+/// E0200 for a function named `main` in the root module: the harness's
+/// `main` replaces it, and unlike a program's, the library's own code and
+/// its tests may call it.
+fn test_diagnostics(modules: &[check::ModuleInput<'_>], library: bool) -> Diagnostics {
     let mut diags = testgen::collect(modules[0].file).1;
+    for item in modules[0].file.items.iter().filter(|_| library) {
+        if let ast::ItemKind::Fn(f) = &item.kind {
+            if f.name.name == "main" {
+                diags.push(Diagnostic::error("E0200", f.name.span, LIBRARY_MAIN));
+            }
+        }
+    }
     for module in &modules[1..] {
         for item in &module.file.items {
             if let ast::ItemKind::Fn(f) = &item.kind {
@@ -354,6 +377,8 @@ fn test_diagnostics(modules: &[check::ModuleInput<'_>]) -> Diagnostics {
     }
     diags
 }
+
+const LIBRARY_MAIN: &str = "the test harness takes the name `main`: a library's root module cannot declare a function named `main` when it is tested";
 
 fn remap_derived(diags: &mut Diagnostics, derived: &[derive::Derived], source: SourceId) {
     let explained: Vec<Span> = diags.items.iter().filter(|d| d.code == "E0715").map(|d| d.span).collect();
@@ -554,7 +579,7 @@ mod tests {
         let id = ModuleId { package: PackageId::ROOT, name: "user".into() };
         let modules = [check::ModuleInput { id: &id, source: user, file: &ast, bindings: None }];
         let (_, diags) =
-            check::check(&modules, None, &prelude, &sources, ["user", "user.and"], ir::Depth::Bodies);
+            check::check(&modules, None, &prelude, &sources, ["user", "user.and"], ir::Depth::Bodies, false);
         let codes: Vec<_> = diags.items.iter().map(|d| (d.code, d.message.as_str())).collect();
         assert_eq!(codes, [("E1102", "the public `unsafe fn unstated` does not state its safety condition")]);
     }

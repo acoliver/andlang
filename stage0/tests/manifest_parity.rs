@@ -7,10 +7,9 @@
 //! column. A manifest rule added to one compiler and not the other fails
 //! here.
 //!
-//! Not covered: stage0 refuses a root package whose `kind` has no `bin`
-//! (E0200, in `main.rs`, after the manifests are read), and the self-hosted
-//! compiler does not. Every `kind` in the table below includes `bin`.
-//! Library packages change that rule (#33).
+//! Every `kind` in the table below includes `bin`: one that does not
+//! makes the package a library package, whose root module is `src/lib.and`
+//! (`library_packages.rs`).
 //!
 //! A `[workspace]` table is in both lists: read past when well formed, and
 //! an error when its values cannot be read.
