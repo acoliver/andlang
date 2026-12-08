@@ -4,6 +4,13 @@
 //! under 10 seconds. Fixtures are independent, so they are compiled in
 //! parallel on all available cores, as a build would.
 //!
+//! The time is the best of up to three passes. A pass on a shared CI
+//! runner measures the runner as much as the compiler: on six commits in
+//! a row the same test took from 4.77 to 12.40 seconds there, and the
+//! slowest and one of the fastest (4.93) were of identical compiler
+//! sources and fixtures. A compiler that is too slow is too slow in every
+//! pass.
+//!
 //! The limit applies to an optimized compiler: run with
 //! `cargo test --release --test compile_speed` (CI does). A debug build
 //! skips the test, which would only slow the debug suite down.
@@ -18,6 +25,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(10);
+
+/// How many passes may be timed before the test fails.
+const PASSES: usize = 3;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -90,6 +100,25 @@ fn stage0_compiles_the_test_suite_in_under_ten_seconds() {
     }
     assert!(jobs.len() > 1000, "only {} fixtures found", jobs.len());
 
+    let mut times = Vec::new();
+    while times.len() < PASSES && times.last().is_none_or(|t| *t >= LIMIT) {
+        let (elapsed, wrong) = pass(&jobs);
+        // The conformance test checks the diagnostics; this only confirms
+        // that the fixtures were really compiled.
+        assert!(wrong.is_empty(), "unexpected result for:\n{}", wrong.join("\n"));
+        times.push(elapsed);
+    }
+    let shown: Vec<String> = times.iter().map(|t| format!("{:.2} s", t.as_secs_f64())).collect();
+    assert!(
+        times.iter().any(|t| *t < LIMIT),
+        "compiling the test suite took {} in {PASSES} passes",
+        shown.join(", ")
+    );
+}
+
+/// Compiles every job once, on all cores: how long it took, and the
+/// fixtures that did not compile or fail to as their directory says.
+fn pass(jobs: &[(PathBuf, CompileMode, bool)]) -> (Duration, Vec<String>) {
     // Relative paths in fixtures (`args:`, data files) do not matter here:
     // nothing is run.
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -109,9 +138,5 @@ fn stage0_compiles_the_test_suite_in_under_ten_seconds() {
     });
     let elapsed = start.elapsed();
     eprintln!("compiled {} fixtures in {:.2} s on {workers} threads", jobs.len(), elapsed.as_secs_f64());
-    // The conformance test checks the diagnostics; this only confirms that
-    // the fixtures were really compiled.
-    let wrong = wrong.into_inner().unwrap();
-    assert!(wrong.is_empty(), "unexpected result for:\n{}", wrong.join("\n"));
-    assert!(elapsed < LIMIT, "compiling the test suite took {:.2} s", elapsed.as_secs_f64());
+    (elapsed, wrong.into_inner().unwrap())
 }

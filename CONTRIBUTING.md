@@ -150,10 +150,11 @@ Set `ANDLANG_CACHE_DIR` when running fixtures by hand, or each run
 leaves an `.andlang-cache` directory beside the source.
 
 `compile_speed` compiles every fixture under `tests/` with an optimized
-stage0, in under 10 seconds, and requires each one to compile or to be
-rejected, as its directory says. In a debug build the test returns at
-once, so `cargo test` alone does not run it: a new kind of fixture can
-pass everything above and fail there (#45 did).
+stage0, in under 10 seconds (the best of up to three passes: one pass on
+a shared runner is too noisy to gate on), and requires each one to
+compile or to be rejected, as its directory says. In a debug build the
+test returns at once, so `cargo test` alone does not run it: a new kind
+of fixture can pass everything above and fail there (#45 did).
 
 Two more things CI checks that are easy to miss:
 
