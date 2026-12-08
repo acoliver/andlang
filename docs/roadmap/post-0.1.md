@@ -9,6 +9,11 @@ gets a detailed plan when it starts.
 The detailed plan, with acceptance evidence and the decisions that come
 first, is [`v0.2-plan.md`](v0.2-plan.md) (approved 2026-12-06).
 
+The formal work of every milestone below, and what each owes to the
+requirements of [#11](https://github.com/acoliver/andlang/issues/11), is
+in [`formal-plan.md`](formal-plan.md) (D028). Where the two disagree on a
+formal deliverable, that plan and D023's ledger are current.
+
 - Law of exclusivity checker ([own.excl]); fix violations in the compiler
   and std.
 - `andlang fmt` (canonical, no options).

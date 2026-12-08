@@ -5,7 +5,7 @@ For the additional requirements in [#11](https://github.com/acoliver/andlang/iss
 [protocols, refinement and package interfaces](protocols.md), [research corpus](contract-research.md),
 [contract examples](contract-examples.smt2) and [protocol examples](protocol-examples.smt2).
 The extension distinguishes proving a contract from proving that it covers the required behavior.
-Its implementation choices and delivery order remain open for review.
+They are adopted as D028; [the formal plan](../roadmap/formal-plan.md) records the amendments, the coverage matrix and the delivery order.
 
 ## Executive summary
 

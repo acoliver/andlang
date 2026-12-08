@@ -604,3 +604,74 @@ compiler are correct.
   other site.
   The diagnostic naming a consuming receiver at a later use (E0505) is
   not done yet.
+
+## D028. Checked intent: adequacy, protocols and protected claims (#11)
+
+- **Status:** adopted on 2026-12-08 by the compiler lead, to whom Andrew
+  delegated design and merge decisions for this repository. Extends
+  D023; the 1.0 proof boundary is unchanged. The plan, with the coverage
+  matrix for the requirements Andrew added to
+  [#11](https://github.com/acoliver/andlang/issues/11), is
+  [`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). The designs
+  merged from #36 ([`contract-adequacy.md`](contract-adequacy.md),
+  [`protocols.md`](protocols.md)) are adopted with the amendments below.
+- **Decision:**
+  - Three judgments are reported separately and never substituted:
+    implementation (the body meets its contract), adequacy (the contract
+    covers what is required) and requirements (the contracts compose to
+    independently stated laws).
+  - One logic and one grammar. Specifications and proofs are Andlang
+    modules of `ghost` and `proof` items; there is no second file type.
+  - Evidence: proved only by Rocq replay; refuted or weak only by a
+    witness that `andlang interp` (or the Rocq model, for proof-only
+    clauses) has run. An unreplayed solver answer is a candidate.
+  - Outcomes, clause and site identities, and duties are part of the
+    executable core. A duty is a must-settle value the ownership checker
+    enforces on every exit.
+  - Foreign functions are host bindings, declared models or unsupported;
+    every result that rests on a model is conditional on it by name.
+  - Protected intent: a package's claim set is compared with the one at
+    the merge base, under a policy the candidate cannot edit. The
+    compiler reports; the build driver enforces.
+  - Mutation is used to measure our own tests, never as proof evidence.
+- **Changes to v0.2:** #35 joins #15 and #16 as mandatory rejections;
+  the lexer pilot gains an adequacy check; the interpreter runs foreign
+  functions through bindings and models.
+- **Why:** an agent can write a body, its tests and its contract from
+  one misunderstanding, and they will agree. Evidence is worth having
+  when the question was fixed before the answer, when a pass says what
+  it covered, and when nothing is believed because a tool said so.
+
+## D029. Smaller decisions of 2026-12-08
+
+Decided by the compiler lead under the same delegation; each was open
+on an issue or in the interpreter's design note.
+
+- **Writing to an immutable `static` through a raw pointer is undefined
+  behavior** ([ub.immutable]). Measured: the compiled program keeps
+  printing the old value at both optimization levels; the interpreter
+  stops.
+- **Pointer arithmetic on a pointer to a local or a field:** one past
+  the end may be computed ([ub.bounds]); whether that pointer equals a
+  pointer to another object is unspecified, since layout is
+  ([abi.layout]). The interpreter stops instead of answering, and that
+  stays.
+- **`powf` of an `f32`** stays refused by the interpreter: the C
+  compiler's folded result and the library's run-time result differ
+  (0.6234410405158997 and 0.6234409809112549 for one pair of operands),
+  so there is no one compiled answer. It is a row of the
+  floating-point coverage, not an interpreter gap.
+- **`Map.remove`** being linear per call is a defect of `std`, to be
+  fixed there (#37); the fixture is not shrunk.
+- **Manifests:** the self-hosted reader must reject what stage0 rejects
+  (#37). `[workspace]` is accepted and ignored by both compilers; the
+  build driver owns it. A library package is checked and tested from
+  `src/lib.and` (#33).
+- **Instance names** become a function of declaration identity and type
+  arguments, with the v0.3 interface work (#31).
+- **`test` with a filter that matches nothing** is an error (#37).
+- **A provider dependency on a registry package** must give a `version`
+  (#37).
+- **Standard library:** [`../spec/core/stdlib.md`](../spec/core/stdlib.md)
+  is the reference for #25; `std` changes to match it unless a PR
+  changes both.

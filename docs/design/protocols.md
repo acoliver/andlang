@@ -1,6 +1,6 @@
 # Protocols, refinement and contract ownership
 
-**Design proposal for [#11](https://github.com/acoliver/andlang/issues/11).** This defines the stateful part of [contract adequacy](contract-adequacy.md) using [D023](formal-verification.md) and the existing [package projections](build-architecture.md). The capability is required. Spelling, file suffixes and staging are proposed. Examples are design notation. The compiler does not implement them today.
+**Adopted as D028, with the amendments in [the formal plan](../roadmap/formal-plan.md) section 2: where this text says `.andf`, read "a module of ghost items" in the one grammar.** Design for [#11](https://github.com/acoliver/andlang/issues/11). This defines the stateful part of [contract adequacy](contract-adequacy.md) using [D023](formal-verification.md) and the existing [package projections](build-architecture.md). The capability is required. Spelling, file suffixes and staging are proposed. Examples are design notation. The compiler does not implement them today.
 
 ## What belongs in the language
 

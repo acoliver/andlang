@@ -2,10 +2,10 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 521 of the 542 applicable run fixtures** give the
+in slices. **Progress: 521 of the 544 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 20 are not
-interpreted (17 refused before running, and the 3 `andlang test`
+(`stage0/tests/interpreter.rs` asserts the exact count); 22 are not
+interpreted (19 refused before running, and the 3 `andlang test`
 fixtures, which the interpreter does not run yet), one is started and
 stopped as too slow (below), and none differs. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
@@ -134,17 +134,19 @@ for a `()` part, is equivalent, since nothing reads it) each changed
 what the interpreter does with a run fixture or, where no fixture can
 show the rule (an address the language leaves open, a stop at undefined
 behavior, a refusal), with a program in `stage0/tests/interpreter.rs`. A
-refusal names the type or the form it stopped at: of the 17 refused, the
-largest groups are a pointer to the bytes of text (5: `as_ptr` of a
-`str` or a `String`, whose text the interpreter holds as a value; each
-of these passes the pointer to a foreign function) and foreign functions
-(4). The schema in the code (`compiler/src/core.and`) is the part of
-section 2 those need: a call is still an operation, since nothing
-unwinds. Repository audit: `37063e41`. The design is for the self-hosted
-compiler, not Rust stage0. It does not approve #17(a), D023, or an
-assurance profile. “Core” below means the **executable** core of
-[sem.core], not the smaller ownership proof calculus or the user-facing
-`[core]` feature tier. No new surface syntax.
+refusal names the type or the form it stopped at: of the 19 refused, the
+largest groups are a pointer to the bytes of text (7: `as_ptr` of a
+`str` or a `String`, whose text the interpreter holds as a value, on its
+way to a foreign function) and foreign functions (4). Foreign functions
+are to be run as host bindings or declared models
+(`docs/roadmap/formal-plan.md`, section 2.5). The schema in the code
+(`compiler/src/core.and`) is the part of section 2 those need: a call is
+still an operation, since nothing unwinds. Repository audit: `37063e41`.
+The design is for the self-hosted compiler, not Rust stage0. It does not
+approve #17(a), D023, or an assurance profile. “Core” below means the
+**executable** core of [sem.core], not the smaller ownership proof
+calculus or the user-facing `[core]` feature tier. No new surface
+syntax.
 
 Two things are neither a match nor a refusal.
 `tests/run/std/map_set.and` is started and not finished: the test stops
