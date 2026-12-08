@@ -20,15 +20,19 @@ import self.derive.{generate, Derived}
 import self.globals.{Sources}
 import self.packages.{Package, packages}
 import self.diag.{short}
-import self.testgen.{Test, Problem, collect, remove_main, harness, foreign_tests}
+import self.testgen.{Test, Problem, collect, remove_main, harness, foreign_tests, library_main}
 
 /// The derived impls, generated from the entry file as stage0's driver
 /// does before the library is loaded, and for `andlang test` the harness
 /// that replaces the entry file's `main` (whose problems are collected).
-fn generated_source(mut user: Ast, text: str, test: bool, mut problems: List[Problem]) -> (String, List[Derived]) {
+/// `library`: the file is the root module of a library package.
+fn generated_source(mut user: Ast, text: str, test: bool, library: bool, mut problems: List[Problem]) -> (String, List[Derived]) {
     var tests = List[Test].new()
     if test {
         tests = collect(user, mut problems)
+        if library {
+            library_main(user, mut problems)
+        }
         remove_main(mut user)
     }
     var (derived, generated) = generate(user, text)
@@ -157,7 +161,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     const no_main = pkgs[0].library && !test
     var (user, text, warnings) = load(file, shown.as_str(), debug, test)?
     var problems = List[Problem].new()
-    const (derived, generated) = generated_source(mut user, text.as_str(), test, mut problems)
+    const (derived, generated) = generated_source(mut user, text.as_str(), test, pkgs[0].library, mut problems)
     var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), disk: List.new(), warnings, debug, test }
     m.paths.push(take shown)
     m.disk.push(file.to_string())

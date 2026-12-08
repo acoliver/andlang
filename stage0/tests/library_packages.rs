@@ -31,6 +31,11 @@ const LIBRARY: &str = "pub fn double(x: i32) -> i32 { x * 2 }\n\n\
 
 const PROGRAM: &str = "fn main() {\n    println(\"ran\")\n}\n";
 
+/// A library whose root module declares a function named `main`, which
+/// another function and a test call.
+const LIBRARY_MAIN: &str = "pub fn main() -> i32 { 1 }\n\npub fn twice() -> i32 { main() + main() }\n\n\
+    @test\nfn one() {\n    assert_eq(main(), 1)\n}\n";
+
 /// A package `name` in a fresh directory under `group`, with the given
 /// extra `[package]` line and files in `src`.
 fn package(group: &str, name: &str, kind: &str, files: &[(&str, &str)]) -> PathBuf {
@@ -135,8 +140,9 @@ fn the_kind_of_a_package_is_decided_the_same_way_by_both_compilers() {
         &[("lib.and", LIBRARY), ("main.and", PROGRAM)],
     );
     assert_eq!(both("run", &dir), (Some(0), "ran\n".to_string(), String::new()));
-    // A library may declare a function named `main`; it is not an entry point.
-    let dir = package(group, "libmain", "", &[("lib.and", "pub fn main() -> i32 { 1 }\n")]);
+    // A library may declare a function named `main`; `check` does not take
+    // it for an entry point.
+    let dir = package(group, "libmain", "", &[("lib.and", LIBRARY_MAIN)]);
     assert_eq!(both("check", &dir), (Some(0), String::new(), String::new()));
     // `kind` says program and there is no `main.and`: both fail to find it
     // (E0003; they word the path differently, as for any missing file).
@@ -147,6 +153,68 @@ fn the_kind_of_a_package_is_decided_the_same_way_by_both_compilers() {
         assert!(out.status.code() == Some(1) && stderr.starts_with("error[E0003]: "), "{stderr}");
         assert!(stderr.contains("src/main.and"), "{stderr}");
     }
+}
+
+/// Under `andlang test` the harness's `main` replaces the root module's.
+/// In a program nothing else can depend on that function; in a library
+/// its own code and its tests can, and they would silently call the
+/// harness. So a library that declares `main` is not tested: E0200 at the
+/// name, the same in both compilers, and nothing is built.
+#[test]
+fn a_library_that_declares_main_is_not_tested() {
+    let dir = package("libpkg-main", "libmain", "", &[("lib.and", LIBRARY_MAIN)]);
+    let refusal = "src/lib.and:1:8: error[E0200]: the test harness takes the name `main`: \
+        a library's root module cannot declare a function named `main` when it is tested\n";
+    assert_eq!(both("test", &dir), (Some(1), String::new(), refusal.to_string()));
+    // The same package is fine to check, and a module other than the root
+    // may declare `main`: the harness does not replace that one.
+    assert_eq!(both("check", &dir), (Some(0), String::new(), String::new()));
+    let root = "import self.inner\n\n@test\nfn one() {\n    assert_eq(inner.main(), 1)\n}\n";
+    let dir = package(
+        "libpkg-main",
+        "inner",
+        "",
+        &[("lib.and", root), ("inner.and", "pub fn main() -> i32 { 1 }\n")],
+    );
+    let (status, stdout, stderr) = both("test", &dir);
+    assert!(status == Some(0) && stdout.starts_with("running 1 test\ntest one ... ok\n"), "{stdout}{stderr}");
+}
+
+/// The command line refuses every command on a library package that would
+/// emit something. stage0's driver refuses too, for a caller that reaches
+/// it without the command line: the root a library is checked with is a
+/// stand-in, and no dump or C is ever made from it.
+#[test]
+fn stage0s_driver_makes_nothing_from_a_library_package_but_its_tests() {
+    use stage0::driver::{self, CompileMode, Timings};
+    use stage0::ir::Depth;
+    use stage0::package::{DependencyGraph, ModuleGraph};
+    let compile = |fixture: &str, test: bool, mode: CompileMode| {
+        let deps = DependencyGraph::load(fixtures::root().join(fixture)).unwrap();
+        let mut config = stage0::cfg::Config::host(true);
+        (config.library_package, config.test) = (true, test);
+        let graph = ModuleGraph::load_with_dependencies(&deps, "lib", config).unwrap();
+        let c = driver::compile_package(&graph, "library", mode, &mut Timings::new(false));
+        let codes: Vec<&str> = c.diags.items.iter().map(|d| d.code).collect();
+        (c.output.map(|o| o.matches("int main(").count()), c.program.is_some(), codes.join(","))
+    };
+    let library = "tests/check/library_package";
+    // Checked: accepted, and nothing is written.
+    assert_eq!(compile(library, false, CompileMode::Check), (None, true, String::new()));
+    // Anything else: no program, no output, and E0200.
+    let modes = [
+        CompileMode::EmitC,
+        CompileMode::Flow,
+        CompileMode::Ir(Depth::Bodies),
+        CompileMode::Ir(Depth::Declarations),
+        CompileMode::Ir(Depth::Types),
+    ];
+    for mode in modes {
+        assert_eq!(compile(library, false, mode), (None, false, "E0200".to_string()));
+    }
+    // Its tests: C with one `main`, the harness's.
+    let tested = compile("tests/run/test/library_package", true, CompileMode::EmitC);
+    assert_eq!(tested, (Some(1), true, String::new()));
 }
 
 /// `emit-c --test` (self-hosted compiler only) writes a library's test

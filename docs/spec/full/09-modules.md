@@ -80,7 +80,9 @@ libraries = ["sqlite3"]
   also has `src/lib.and`, that file is the module `lib`, imported as
   `self.lib`.
   - A library package has no `main` and needs none. A function named
-    `main` in it is an ordinary function.
+    `main` in it is an ordinary function to `andlang check` and to the
+    packages that depend on it. `andlang test` does not accept one in
+    the root module (E0200): the test harness takes that name.
   - `andlang check` checks a library package from `src/lib.and`, and
     `andlang test` runs the `@test` functions of `src/lib.and`
     ([items.test]); the test harness is the program's `main`.
