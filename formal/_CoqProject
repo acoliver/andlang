@@ -22,3 +22,5 @@ theories/IndexExamples.v
 theories/IndexAssumptions.v
 theories/Exit.v
 theories/ExitAssumptions.v
+theories/Deferred.v
+theories/DeferredAssumptions.v

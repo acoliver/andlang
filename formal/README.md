@@ -309,6 +309,23 @@ already saved. Action execution, the origin of saved loans, and the
 connection to Core2 caller frames need separate evidence. Scheduling
 does not imply that cleanup finishes.
 
+## execute reached defers on the exit edge
+
+[Model and examples](theories/Deferred.v). The assumptions audit checks `defer_safety`.
+
+Register only reached bodies. Prove reverse registration order with
+source order inside each body. The same exit route executes the resulting
+jobs against current storage and exposes its saved target only at the
+end. Core0 expression and write soundness give a matching final store for
+every typed cleanup sequence. The returned-view mask can reject a write
+that would otherwise type. The examples also distinguish a read before
+a move from a read after it.
+
+Bodies here use owner reads, moves and integer writes. Calls, nested
+control inside a defer, divergence and inferring the exact result loans
+remain integration work. Registration and loan origins are inputs from
+the surrounding elaboration.
+
 ## Not modeled yet
 
 Still outside Core2: collection index paths; general local declarations
