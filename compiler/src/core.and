@@ -384,6 +384,9 @@ pub enum CoreTerm {
     ContractFail(ContractSide, String, String),
     /// Control cannot reach here.
     Unreachable,
+    /// The function has a form the interpreter does not run yet, which
+    /// `.0` names: a call of it stops the run, with status 3.
+    Refuse(String),
 }
 
 /// The desugaring rule that produced an operation (`sem.desugar.*`).
@@ -604,5 +607,6 @@ fn dump_term(t: CoreTerm) -> String {
         .ContractFail(_, text, f) => "contract_fail({quoted(text.as_str())}, {f})",
         .Exit(v) => "exit v{v}",
         .Unreachable => "unreachable".to_string(),
+        .Refuse(what) => "refuse({quoted(what.as_str())})",
     }
 }

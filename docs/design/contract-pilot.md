@@ -3,8 +3,9 @@
 Status: design, adopted as D030 on 2026-12-08 by the compiler lead. It
 is for gate (b)4 of [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md)
 and item 2 of section 4 of
-[`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). Nothing here
-is implemented except what a sentence marks as measured.
+[`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). Step 1 of the
+order of work is implemented. Nothing else is, except what a sentence
+marks as measured.
 
 ## What the gate asks
 
@@ -37,11 +38,12 @@ kind, its text and the name of its function. A site is a file, a span
 and a desugaring rule; `andlang core` prints only the rule.
 
 **The three functions in the core.** `andlang core compiler` stopped at
-`the foreign function and_rt_arg_count, which has no model` (since the
-runtime's last four functions were bound, at `realpath`), so these
-numbers are from a standalone copy of the three functions with a `main`
-that calls them. Compiled by stage0, compiled by the self-hosted
-compiler and interpreted, the copy prints the same line.
+a foreign function when these numbers were taken, so they are from a
+standalone copy of the three functions with a `main` that calls them.
+Compiled by stage0, compiled by the self-hosted compiler and
+interpreted, the copy prints the same line. Since a refusal became a
+matter of one function (step 1), the dump of the compiler itself gives
+the same numbers for all three, and the same operations and statements.
 
 | Function | Blocks | `add.usize` | `sub.usize` | `text.ByteAt` | Calls | `contract_fail` |
 |---|---|---|---|---|---|---|
@@ -80,33 +82,34 @@ reading: of the nine run fixtures with a clause or an invariant, none
 expects a panic from inside a clause, and the two maturity programs
 with clauses have no expected standard error.
 
-**The interpreter cannot run the compiler yet.** The compiler is refused
-before running, at `realpath`, a C function `packages.and` declares
-itself. It declares three more (`free`, `atof`, `strtof`), and its own
-interpreter declares 20 of the runtime's functions in `interp_host.and`,
-where only the library's declarations of them are bindings. Two scratch
-copies were measured, each with the three functions that call those four
-C functions replaced by stubs:
+**Running the compiler under the interpreter.** At first the compiler
+was refused before running, at `realpath`, a C function `packages.and`
+declares itself. It declares three more (`free`, `atof`, `strtof`), and
+its own interpreter declares 20 of the runtime's functions in
+`interp_host.and`, where only the library's declarations of them are
+bindings. Two scratch copies were measured, each with the three
+functions that call those four C functions replaced by stubs:
 
 - With the code of `interp_host.and` removed as well, and one stub in
   place of `host_call` that stops if it is called, `andlang interp COPY
-  -- lex FILE` runs. On four files it prints exactly what the compiled
-  `lex` prints, with the same status: the two run fixtures whose tokens
-  include raw and multi-line strings (`escapes.and` and
-  `string/strings.and`, 2 raw and 1 multi-line each), which are the
-  tokens whose lexing calls `bytes_at`, and two of the compiler's
-  sources that have neither (`lex_strings.and`, 11914 bytes, and
-  `lexer.and`, 23146 bytes). The interpreted runs took 1.6 to 2.9
-  seconds a file.
+  -- lex FILE` ran, and printed what the compiled `lex` prints.
 - With `interp_host.and` kept, and only its 20 declarations replaced by
-  ordinary functions, the copy is refused before running: `a pointer to
-  the bytes of text`, in `interp_host.span`. The first copy shows that
-  `lex` does not call that code. A program is refused if any function it
-  could call has a form the interpreter does not run.
+  ordinary functions, the copy was refused before running: `a pointer to
+  the bytes of text`, in `interp_host.span`, which `lex` never calls.
 
-So foreign functions are not all that stands in the way. Either the
-forms the compiler's own interpreter uses are interpreted too, or a
-function that cannot be lowered stops the run only when it is called.
+So a program was refused for having a function the interpreter could not
+run, called or not. That rule is changed (step 1): a function is refused
+when a run calls it. Of the 4022 functions in the compiler's core, 8
+refuse: `canonical`, `parse_float` and `parse_f32` (at `realpath`,
+`atof` and `strtof`), and in `interp_host.and` `span`, `host_call`,
+`host_env`, `host_fs` and `host_command`. `andlang interp compiler --
+lex FILE` runs the compiler as it is. On four files it prints exactly
+what the compiled `lex` prints, with the same status: the two run
+fixtures whose tokens include raw and multi-line strings (`escapes.and`
+and `string/strings.and`, 2 raw and 1 multi-line each), which are the
+tokens whose lexing calls `bytes_at`, and two of the compiler's sources
+that have neither (`lex_strings.and`, 11914 bytes, and `lexer.and`,
+23146 bytes). The interpreted runs took 1.6 to 3.0 seconds a file.
 
 **A Rocq spike.** Outside the repository: a semantics for the 9
 operations and 4 terminators `byte_is` uses, its 13 blocks copied by
@@ -227,11 +230,11 @@ whether each returned true.
   Rocq semantics is compared with the interpreter (premise 1 below).
 - Finding no witness proves nothing. Determination is established by
   the goal of decision 3, not by the search.
+- A run that ends in a refusal has no result, and is no witness.
 
 For the pilot the program is the compiler lexing a file, through the
 callers in `lex_strings.and` (D023 section 6.1), so the interpreter has
-to run the compiler. That needs the rest of gate 2's foreign functions
-first (step 1 below).
+to run the compiler (step 1 below).
 
 ### 6. The report
 
@@ -275,16 +278,15 @@ section 1.4 requires of a report without `E`.
 Each step ends with its tests, mutants of the new rules, and every run
 fixture still identical interpreted and compiled.
 
-1. The interpreter runs the compiler's `lex` command. Done: host
-   bindings for the runtime's last four functions (arguments, the
-   environment, and the conversion `CStr.to_string` uses). Known to be
-   needed still: declared models (formal plan 2.5) for `realpath`,
-   `free`, `atof` and `strtof`; a rule for a program that declares the
-   runtime's functions itself, as the compiler's interpreter does; and
-   a way past the forms in that interpreter's own code that are refused
-   today (a pointer to the bytes of text is the first), by interpreting
-   them or by refusing a function only when it is called. These are one
-   design, written first.
+1. The interpreter runs the compiler's `lex` command. Done, in two
+   parts: host bindings for the runtime's last four functions
+   (arguments, the environment, and the conversion `CStr.to_string`
+   uses), and refusal by function, when a run calls it. A test compares
+   the interpreted `lex` with the compiled one on three sources.
+   Declared models (formal plan 2.5) for `realpath`, `free`, `atof` and
+   `strtof`, and a rule for a program that declares the runtime's
+   functions itself, are still gate 2's work; the pilot does not wait
+   for them, since `lex` calls none of those functions.
 2. Identities: clause and check-site identities in the core and its
    dump (decision 2), with the clause records of decision 1.
 3. Clause functions (decision 1).

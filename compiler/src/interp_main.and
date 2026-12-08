@@ -31,15 +31,7 @@ pub fn interp_command(o: Options) -> i32 {
     if warned_unported(g, src) {
         return 3
     }
-    var lowered = lower_program(g, src, bodies[..], main)
-    var p = match take lowered {
-        Ok(p) => p,
-        Err(u) => {
-            const what = u.what
-            eprintln("not yet ported: interpreting {what} (in function {u.fn_index})")
-            return 3
-        },
-    }
+    var p = lower_program(g, src, bodies[..], main)
     const problems = validate(p)
     if !problems.is_empty() {
         for m in problems {

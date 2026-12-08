@@ -43,11 +43,20 @@ fn par_map<R: Send>(programs: &[PathBuf], f: impl Fn(&Path) -> Option<R> + Sync)
 enum Interpreted {
     /// Same output and status as the compiled program and the fixture.
     Same,
-    /// Refused with "not yet ported" (status 3) before running anything.
+    /// Refused as not yet ported (`refused`).
     Pending,
     /// Still running at `INTERP_LIMIT` and stopped: no result to compare.
     TimedOut(String),
     Differs(String),
+}
+
+/// Whether the interpreter refused the program: status 3 and, as the last
+/// line of standard error, what is not ported yet. The run stops at the
+/// first function it calls that has such a form, so the program may have
+/// written something before that line.
+fn refused(out: &std::process::Output) -> bool {
+    let last = out.stderr.split(|b| *b == b'\n').rev().find(|line| !line.is_empty());
+    out.status.code() == Some(3) && last.is_some_and(|line| line.starts_with(b"not yet ported: "))
 }
 
 /// Runs a run fixture with `interp` and, unless the interpreter refuses
@@ -72,7 +81,7 @@ fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
         Ok(None) => return Some(Interpreted::TimedOut(fixtures::rel(p))),
         Err(e) => return Some(Interpreted::Differs(format!("{}: {e}", fixtures::rel(p)))),
     };
-    if interp.status.code() == Some(3) && interp.stderr.starts_with(b"not yet ported: ") {
+    if refused(&interp) {
         return Some(Interpreted::Pending);
     }
     let rel = fixtures::rel(p);
@@ -367,8 +376,8 @@ fn main() {
 }
 
 /// The text of a `str` or a `String` is a value in the interpreter, not
-/// bytes at an address, so a pointer to it is refused by name before
-/// anything runs, where the compiled program prints
+/// bytes at an address, so a pointer to it is refused by name (here in
+/// `main`, so before anything runs), where the compiled program prints
 /// `false false false 104 104`. Without the refusal the interpreter would
 /// follow the pointer into a value that has no parts.
 #[test]
@@ -499,9 +508,10 @@ fn main() {
 }
 
 /// A foreign function that is not a runtime function declared by `std`
-/// has no model, and a program that calls one is refused by the
-/// function's name before anything runs. A program's own declaration of
-/// a runtime symbol is not `std`'s, so it is refused too.
+/// has no model, and a function that calls one is refused by the foreign
+/// function's name: in these programs `main`, so before anything runs. A
+/// program's own declaration of a runtime symbol is not `std`'s, so it is
+/// refused too.
 #[test]
 fn a_foreign_function_without_a_model_is_refused() {
     const ABS: &str = r#"extern "C" {
@@ -544,6 +554,150 @@ fn main() {
     }
 }
 
+const REFUSAL_REACHED: &str = r#"fn one() -> i32 { 1 }
+
+fn first_byte(s: str) -> u8 {
+    const p = s.as_ptr()
+    unsafe { *p }
+}
+
+fn main() {
+    println("before {one()}")
+    const text = "hi"
+    println("{first_byte(text)}")
+    println("after")
+}
+"#;
+
+const REFUSAL_NOT_REACHED: &str = r#"import std.env
+
+fn first_byte(s: str) -> u8 {
+    const p = s.as_ptr()
+    unsafe { *p }
+}
+
+fn main() {
+    const text = "hi"
+    const scale = 3
+    const pick = (n: usize) => {
+        const p = text.as_ptr()
+        (unsafe { *p }) as usize * scale + n
+    }
+    if env.args().len() > 1 {
+        println("{first_byte(text)} {pick(1)}")
+    }
+    println("done {env.args().len()}")
+}
+"#;
+
+const REFUSAL_IN_CLOSURE: &str = r#"fn one() -> usize { 1 }
+
+fn main() {
+    const text = "hi"
+    const scale = 3
+    const pick = (n: usize) => {
+        const p = text.as_ptr()
+        (unsafe { *p }) as usize * scale + n
+    }
+    println("made {one()}")
+    println("{pick(1)}")
+    println("after")
+}
+"#;
+
+/// A function with a form the interpreter does not run yet stops the run
+/// when it is called, and not before: what the program did until then
+/// has happened, and a run that never calls the function is not refused.
+/// A closure is refused the same way. In the core such a function has its
+/// parameters and one block, which refuses.
+#[test]
+fn a_refusal_is_at_the_function_reached() {
+    const WHAT: &str = "not yet ported: interpreting a pointer to the bytes of text (in function 1)\n";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-refusal");
+    std::fs::create_dir_all(&dir).unwrap();
+    let observe = |command: &str, name: &str, text: &str, args: &[&str]| {
+        let program = dir.join(format!("{name}.and"));
+        std::fs::write(&program, text).unwrap();
+        Command::new(compiler())
+            .current_dir(fixtures::root())
+            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+            .args([command, "--error-format=short"])
+            .arg(&program)
+            .arg("--")
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let none: &[&str] = &[];
+    for (name, text, args, printed, what) in [
+        ("refusal_reached", REFUSAL_REACHED, none, "before 1\n", WHAT),
+        ("refusal_in_closure", REFUSAL_IN_CLOSURE, none, "made 1\n", WHAT),
+        (
+            "refusal_not_reached",
+            REFUSAL_NOT_REACHED,
+            &["x"][..],
+            "",
+            &WHAT.replace("function 1", "function 0"),
+        ),
+    ] {
+        let out = observe("interp", name, text, args);
+        assert!(refused(&out), "{name}: {:?} {}", out.status.code(), fixtures::show(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), printed, "{name}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), what, "{name}");
+    }
+    let run = observe("run", "refusal_not_reached", REFUSAL_NOT_REACHED, none);
+    let interp = observe("interp", "refusal_not_reached", REFUSAL_NOT_REACHED, none);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "done 1\n");
+    assert_eq!(
+        (run.status.code(), fixtures::show(&run.stdout), fixtures::show(&run.stderr)),
+        (interp.status.code(), fixtures::show(&interp.stdout), fixtures::show(&interp.stderr)),
+        "compiled, interpreted"
+    );
+    let core = observe("core", "refusal_in_closure", REFUSAL_IN_CLOSURE, none);
+    let dump = String::from_utf8_lossy(&core.stdout);
+    let stub =
+        "  fn 1 main.closure source=1 params=[s0 s1] env slots=2 values=0 entry=0\n    block 0\n      \
+                refuse(\"a pointer to the bytes of text\")\n";
+    assert!(core.status.success() && dump.contains(stub), "{dump}");
+}
+
+/// The interpreter runs the compiler (`docs/design/contract-pilot.md`,
+/// step 1): interpreted, the compiler's `lex` prints what the compiled
+/// compiler's prints. The first two sources have raw and multi-line
+/// strings, which are lexed through `Lexer.bytes_at`. The functions of the
+/// compiler the interpreter cannot run (those that call C's `realpath`,
+/// `atof` and `strtof`, and its own host bindings) are not called by
+/// `lex`.
+#[test]
+fn the_interpreter_runs_the_compilers_lexer() {
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-lexer-cache");
+    for (source, strings) in [
+        ("tests/run/escapes.and", true),
+        ("tests/run/string/strings.and", true),
+        ("compiler/src/lexer.and", false),
+    ] {
+        let observe = |args: &[&str]| {
+            Command::new(compiler())
+                .current_dir(fixtures::root())
+                .env("ANDLANG_CACHE_DIR", &cache)
+                .args(args)
+                .arg(source)
+                .output()
+                .unwrap_or_else(|e| panic!("{source}: {e}"))
+        };
+        let compiled = observe(&["lex"]);
+        let interpreted = observe(&["interp", "--error-format=short", "compiler", "--", "lex"]);
+        let tokens = String::from_utf8_lossy(&compiled.stdout);
+        assert!(compiled.status.success() && !tokens.is_empty(), "{source}");
+        assert_eq!(tokens.contains(" str raw ") && tokens.contains(" str multiline "), strings, "{source}");
+        assert_eq!(
+            (compiled.status.code(), &compiled.stdout, fixtures::show(&compiled.stderr)),
+            (interpreted.status.code(), &interpreted.stdout, fixtures::show(&interpreted.stderr)),
+            "{source}: compiled, interpreted"
+        );
+    }
+}
+
 /// Only a debug build reports the heap allocations still live at exit:
 /// the interpreter and a release build agree on the box fixtures.
 #[test]
@@ -573,7 +727,7 @@ fn builds_match(dir: &str, levels: &[&[&str]]) -> usize {
         let mut n = 0;
         for flags in levels {
             let interp = observe("interp", flags);
-            if interp.status.code() == Some(3) && interp.stderr.starts_with(b"not yet ported: ") {
+            if refused(&interp) {
                 return None;
             }
             let run = observe("run", flags);

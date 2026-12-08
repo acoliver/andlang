@@ -31,7 +31,7 @@ tests in that setting, and the plan is organised around them:
 | Piece | State |
 |---|---|
 | Ownership model | Core0, Core1 and Core2 proved in Rocq with no axioms and nothing admitted, replayed in CI ([`formal/`](../../formal/README.md)). Not modelled yet: index paths, early exits, `defer`, closures, drop order, panics. Nothing connects the surface language or a checker to the rules. |
-| Reference interpreter | 535 of the 550 applicable run fixtures give the same output, status and panic text interpreted as compiled; none differs. 11 are refused before running, 5 of them at a C function the fixture declares itself, which has no model yet. All 23 of the runtime's functions are run as host bindings (2.5). Contracts are interpreted at every checking level. |
+| Reference interpreter | 535 of the 550 applicable run fixtures give the same output, status and panic text interpreted as compiled; none differs. 11 are refused, 5 of them at a C function the fixture declares itself, which has no model yet. A refusal is by function, when a run reaches it; interpreted, the compiler's own `lex` prints what the compiled one prints. All 23 of the runtime's functions are run as host bindings (2.5). Contracts are interpreted at every checking level. |
 | Contracts in our own code | `compiler/src` has its first four clause lines, in `lexer.and`: `byte_is` and `bytes_at` state what they return, `bytes_at` through a definition without its loop and under the precondition that keeps its sum from overflowing. They are checked on every source file of the repository in the bootstrap tests, and a wrong body fails them there. `stage0/std` has one clause (`requires(safety)` in `ffi.and`). The run fixtures have 31 clause lines in 9 files. |
 | Static verification | None. There is no `verify` command. |
 | Borrow checker | Stage0's, with three known accepted use-after-free families: [#15](https://github.com/acoliver/andlang/issues/15), [#16](https://github.com/acoliver/andlang/issues/16) and [#35](https://github.com/acoliver/andlang/issues/35). |
@@ -193,7 +193,7 @@ defect and never a pass.
 here uses it: weakness is shown by a replayed witness (2.3), not by a
 surviving mutant, and strength by a uniqueness goal (the harness half
 of DafnyCert, B3 in the corpus, without its mutant search). We keep mutating our own compiler's rules to measure
-our *tests* (335 mutants of the interpreter's rules so far); that is
+our *tests* (346 mutants of the interpreter's rules so far); that is
 evidence about the toolchain's test suite and is labelled so.
 
 ## 3. Coverage matrix for #11
@@ -248,9 +248,9 @@ v0.2's definition and gate list stand. Four things change inside them:
    contracts, run on every source with all contracts checked, and a
    test that a wrong body fails them. Not done: goals, Rocq replay, the
    weak-contract witness. Their design is
-   [`contract-pilot.md`](../design/contract-pilot.md) (D030); its first
-   step is that the interpreter can run the compiler's lexer, which
-   needs the bindings and models of item 3.
+   [`contract-pilot.md`](../design/contract-pilot.md) (D030). Its first
+   step is done: interpreted, the compiler's `lex` prints what the
+   compiled one prints, which a test compares on three sources.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the
    runtime or refused for a named missing model (5 are refused so

@@ -16,7 +16,7 @@ import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
-import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
+import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
 import self.core_drop.{Frame}
 import self.interp_text.{str_name, char_name}
 import self.core_mem.{raw_builtin, c_layout}
@@ -27,7 +27,6 @@ import self.value.{wide, signed, bits, Value}
 
 /// A form the lowering does not handle yet, where it is.
 pub struct Unsupported {
-    pub fn_index: usize
     pub span: Span
     pub what: String
 }
@@ -84,25 +83,13 @@ pub struct Lower {
 
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
-pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Result[CoreProgram, Unsupported] {
+pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> CoreProgram {
     var cx = Lower { pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new() }
     cx.pending.push(Pending.Fn(main as usize))
     var fns = List[CoreFn].new()
     var k: usize = 0
     while k < cx.pending.len() {
-        match cx.pending[k] {
-            .Fn(i) => {
-                cx.cur_fn = i
-                fns.push(cx.function(g, src, bodies, i)?)
-            },
-            .Closure(i, e) => {
-                cx.cur_fn = i
-                match bodies[i] {
-                    Some(b) => fns.push(cx.lifted(g, src, b, e)?),
-                    None => panic("a closure in a function without a body"),
-                }
-            },
-        }
+        fns.push(cx.next(g, src, bodies, k))
         k += 1
     }
     const main_error = match g.sigs[main as usize].ret {
@@ -110,7 +97,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Re
         .Enum(e) => fmt_class(g.enums[e as usize].variants[1].fields[0].ty),
         _ => None,
     }
-    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), statics: std.mem.replace(mut cx.static_vals, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), count_allocs: false, entry: 0, contracts: 2, main_error, args: List.new() })
+    CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), statics: std.mem.replace(mut cx.static_vals, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), count_allocs: false, entry: 0, contracts: 2, main_error, args: List.new() }
 }
 
 /// The name of an expression kind, for a refusal.
@@ -176,7 +163,56 @@ pub fn text_builtin(n: str) -> bool {
 
 impl Lower {
     pub fn refuse(self, span: Span, what: str) -> Unsupported {
-        Unsupported { fn_index: self.cur_fn, span, what: what.to_string() }
+        Unsupported { span, what: what.to_string() }
+    }
+
+    /// Pending function `k` as a core function. One with a form the
+    /// interpreter does not run yet becomes a function that stops the
+    /// run when it is called, so a program is refused where it reaches
+    /// such a function, and not for having one.
+    fn next(mut self, g: Globals, src: Sources, bodies: [Body?], k: usize) -> CoreFn {
+        const (i, closure) = match self.pending[k] {
+            .Fn(i) => (i, None),
+            .Closure(i, e) => (i, Some(e)),
+        }
+        self.cur_fn = i
+        var made = match closure {
+            None => self.function(g, src, bodies, i),
+            Some(e) => match bodies[i] {
+                Some(b) => self.lifted(g, src, b, e),
+                None => panic("a closure in a function without a body"),
+            },
+        }
+        match take made {
+            Ok(f) => f,
+            Err(u) => self.refused(g, src, bodies, i, closure, take u),
+        }
+    }
+
+    /// What stands for function `i`, or for its closure `closure`, which
+    /// `u` kept from being lowered: the same parameters, and one block
+    /// that refuses.
+    fn refused(mut self, g: Globals, src: Sources, bodies: [Body?], i: usize, closure: Id[Expr]?, take u: Unsupported) -> CoreFn {
+        var n = g.sigs[i].params.len()
+        var name = g.fn_ir_name(src, i)
+        if closure is Some(e) && bodies[i] is Some(b) {
+            // The environment, then the closure's own parameters.
+            ref x = b.exprs.get(e)
+            n = match x.kind {
+                .Closure(ps, _, _, _, _) => ps.len() + 1,
+                _ => panic("a lifted closure of another kind"),
+            }
+            name = "{name}.closure"
+        }
+        var params = List[u32].new()
+        for s in 0..n {
+            params.push(s as! u32)
+        }
+        var sites = List[Site].new()
+        sites.push(Site { file: self.file(src, g.fns[i].decl.file), span: u.span, rule: Rule.Jump })
+        var blocks = List[CoreBlock].new()
+        blocks.push(CoreBlock { ops: List.new(), sites, term: CoreTerm.Refuse(u.what) })
+        CoreFn { source: i as! u32, name, params, env: closure is Some(_), slots: n as! u32, values: 0, blocks, entry: 0, library: false }
     }
 
     pub fn emit(mut self, take op: CoreOp, span: Span, rule: Rule) {

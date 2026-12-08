@@ -24,6 +24,9 @@ import std.process
 /// The exit status of a panic ([err.panic]).
 const PANIC_STATUS: i32 = 101
 
+/// The status of a program that needs something not ported yet.
+const NOT_PORTED: i32 = 3
+
 /// Runs the program from its entry; returns the exit status.
 pub fn run_core(p: CoreProgram) -> i32 {
     var heap = new_heap(p.statics[..])
@@ -92,6 +95,7 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut hea
             .ContractFail(side, msg, name) => contract_failed(p, side, msg.as_str(), name.as_str(), if side is .Precondition { caller } else { Some(site) }),
             .Exit(v) => process.exit(status(int(vals[v as usize]))),
             .Unreachable => panic("the interpreter reached unreachable code in {f.name}"),
+            .Refuse(what) => refuse(what.as_str(), f.source),
         }
     }
 }
@@ -762,6 +766,14 @@ fn contract_failed(p: CoreProgram, side: ContractSide, text: str, name: str, at:
         None => eprint("  in {name}\n"),
     }
     process.exit(PANIC_STATUS)
+}
+
+/// A function with a form the interpreter does not run yet was called:
+/// standard output is flushed, then what the form is and which function
+/// has it, and the run ends as a program that is not ported does.
+fn refuse(what: str, function: u32) -> Never {
+    eprint("not yet ported: interpreting {what} (in function {function})\n")
+    process.exit(NOT_PORTED)
 }
 
 fn abort(p: CoreProgram, site: Site, msg: str) -> Never {

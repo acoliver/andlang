@@ -675,6 +675,11 @@ on an issue or in the interpreter's design note.
 - **Standard library:** [`../spec/core/stdlib.md`](../spec/core/stdlib.md)
   is the reference for #25; `std` changes to match it unless a PR
   changes both.
+- **The interpreter refuses by function, when a run reaches it.** A
+  function with a form not ported yet stops the run when it is called,
+  with status 3 and the name of the form. A program is no longer
+  refused for having such a function. A refusal is still an answer
+  that claims nothing: the run has no result, and says why.
 
 ## D030. The gate 4 pilot: clause functions, core goals, observed calls
 

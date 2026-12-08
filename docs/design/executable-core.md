@@ -5,58 +5,58 @@ Status: design for gate (b)2 of
 in slices. **Progress: 535 of the 550 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); 15 are not
-interpreted (11 refused before running, and the 4 `andlang test`
-fixtures, which the interpreter does not run yet), and none differs.
-Implemented so far: functions of the program over integers, floats (each
-`f32` operation rounded to `f32`, as `const_ops.float_op` does for
-constants), booleans, `char`, `str`, `String`, and tuples, arrays, views
-and structs of them (structs without an `invariant`), and enums of them,
-`Option` and `Result` among them (a `()` payload is held as the unit
-value); boxes, held as their contents, so that a type can hold itself
-through one; references, shared and `mut`, which are the address of
-their place, as are `ref` and `mut ref` bindings, with the indices of
-the place as they were when the reference was made; views (`[T]`), which
-are a pointer to their first element and a length, so that an element of
-a view, and the variable of a `for` over one, is the element viewed, to
-read and (through a `mut` view, or in `for x in mut xs`) to write;
-pattern bindings, which are a copy of the matched part if its type is
-copy and otherwise the part itself, where the compiled program binds a
-pointer (a place matched without moving, or what a reference refers to);
-statics, each one object for the whole run with the value it was checked
-to have, so that its address is the same from every function
-([items.static]); locals; `main` returning `Result`, whose `Err` is
-written as the compiled program writes it; calls, with `mut` arguments,
-of functions of the program and of the standard library (a panic in the
-library is reported at the call that entered it, as in the compiled
-program); checked arithmetic, unary operators and comparisons; the
-integer methods (`abs`, `pow`, `min`, `max`, `wrapping_*`, `checked_*`,
-`saturating_*`, the bit counts) in `compiler/src/int_methods.and`, as
-the runtime's helpers compute them; `as` and `as!` to integers; `&&` and
-`||`; `if`, `loop`, `while`, and `for` over a range, the elements of an
-array or view, the bytes, characters (with their offsets) or lines of a
-`str`, or the pieces of `split`; `break` (with a value), `continue` and
-`return`; `defer`, run on every exit but a panic; `match` and `is` with
-guards and literal, range, tuple, struct, variant, or- and binding
-patterns; reads and writes of a path into a local, each index checked in
-order; slicing of sequences and of text with the runtime's range and
-boundary checks; formatted strings and output, with format
-specifications and `Debug` of the primitive types, and user `Display`
-and `Debug` implementations, a formatter held as the text written to it
-(the primitive types'`compiler/src/interp_fmt.and`, which writes what
-the runtime's `and_fmt_*` functions write; a float with a precision is
-rounded from its exact value); the `String` built-ins, `to_string` of an
-integer, and `to_digit`; `panic`; `exit`; contracts, checked at the
-level the program is built with (a failed `requires` is reported at the
-call, as `and_contract_failed` reports it; `stage0/tests/interpreter.rs`
-also compares the contract fixtures at each level); destruction
-([own.drop]) at the points and in the order the C emitter destroys
-values, with the same frames (`compiler/src/core_drop.and`): a scope
-runs its `defer` blocks then destroys its owned locals, last first, on
-every exit; the temporaries of a statement, a condition, a guard or an
-arm are destroyed when it ends; an assignment destroys the old value
-after computing the new one; a match or `is` that owns its value gives
-its bindings their parts and destroys the rest; a value is destroyed by
-its `Drop` implementation, then its parts in order; raw memory
+interpreted (11 refused, and the 4 `andlang test` fixtures, which the
+interpreter does not run yet), and none differs. Implemented so far:
+functions of the program over integers, floats (each `f32` operation
+rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
+`char`, `str`, `String`, and tuples, arrays, views and structs of them
+(structs without an `invariant`), and enums of them, `Option` and
+`Result` among them (a `()` payload is held as the unit value); boxes,
+held as their contents, so that a type can hold itself through one;
+references, shared and `mut`, which are the address of their place, as
+are `ref` and `mut ref` bindings, with the indices of the place as they
+were when the reference was made; views (`[T]`), which are a pointer to
+their first element and a length, so that an element of a view, and the
+variable of a `for` over one, is the element viewed, to read and
+(through a `mut` view, or in `for x in mut xs`) to write; pattern
+bindings, which are a copy of the matched part if its type is copy and
+otherwise the part itself, where the compiled program binds a pointer (a
+place matched without moving, or what a reference refers to); statics,
+each one object for the whole run with the value it was checked to have,
+so that its address is the same from every function ([items.static]);
+locals; `main` returning `Result`, whose `Err` is written as the
+compiled program writes it; calls, with `mut` arguments, of functions of
+the program and of the standard library (a panic in the library is
+reported at the call that entered it, as in the compiled program);
+checked arithmetic, unary operators and comparisons; the integer methods
+(`abs`, `pow`, `min`, `max`, `wrapping_*`, `checked_*`, `saturating_*`,
+the bit counts) in `compiler/src/int_methods.and`, as the runtime's
+helpers compute them; `as` and `as!` to integers; `&&` and `||`; `if`,
+`loop`, `while`, and `for` over a range, the elements of an array or
+view, the bytes, characters (with their offsets) or lines of a `str`, or
+the pieces of `split`; `break` (with a value), `continue` and `return`;
+`defer`, run on every exit but a panic; `match` and `is` with guards and
+literal, range, tuple, struct, variant, or- and binding patterns; reads
+and writes of a path into a local, each index checked in order; slicing
+of sequences and of text with the runtime's range and boundary checks;
+formatted strings and output, with format specifications and `Debug` of
+the primitive types, and user `Display` and `Debug` implementations, a
+formatter held as the text written to it (the primitive
+types'`compiler/src/interp_fmt.and`, which writes what the runtime's
+`and_fmt_*` functions write; a float with a precision is rounded from
+its exact value); the `String` built-ins, `to_string` of an integer, and
+`to_digit`; `panic`; `exit`; contracts, checked at the level the program
+is built with (a failed `requires` is reported at the call, as
+`and_contract_failed` reports it; `stage0/tests/interpreter.rs` also
+compares the contract fixtures at each level); destruction ([own.drop])
+at the points and in the order the C emitter destroys values, with the
+same frames (`compiler/src/core_drop.and`): a scope runs its `defer`
+blocks then destroys its owned locals, last first, on every exit; the
+temporaries of a statement, a condition, a guard or an arm are destroyed
+when it ends; an assignment destroys the old value after computing the
+new one; a match or `is` that owns its value gives its bindings their
+parts and destroys the rest; a value is destroyed by its `Drop`
+implementation, then its parts in order; raw memory
 (`compiler/src/core_mem.and`, `compiler/src/interp_mem.and`), so that
 the standard library's own `List` and `Map` code runs unchanged: an
 allocation is a sequence of elements and a pointer an allocation and an
@@ -130,7 +130,7 @@ destroying is `()`). A `String`'s buffer is not counted as an
 allocation, so forgetting a value that owns text is refused rather than
 reported differently.
 
-Mutants of each slice's rules (335 so far; one more, the value standing
+Mutants of each slice's rules (346 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed
 what the interpreter does with a run fixture or, where no fixture can
 show the rule (an address the language leaves open, a stop at undefined
@@ -169,12 +169,34 @@ and the runtime's buffer is freed at once. `and_rt_cstr_len` is the one
 binding done in the interpreter's own memory, since its argument is a
 pointer into it. The process id is the interpreter's own, which is the
 process the program runs in. Any other foreign function, including a
-program's own declaration of a runtime symbol, has no model and is
-refused by its name; a test pins that. An error a binding reports
-carries the operating system's code and message, so that path is
-compared with the compiled program in a test and is not a fixture.
-`and_rt_stream_flush` is bound and has no mutant: through a pipe that is
-flushed at exit, nothing a test can see depends on it.
+program's own declaration of a runtime symbol, has no model, and a
+function that calls one is refused by its name; a test pins that. An
+error a binding reports carries the operating system's code and message,
+so that path is compared with the compiled program in a test and is not
+a fixture. `and_rt_stream_flush` is bound and has no mutant: through a
+pipe that is flushed at exit, nothing a test can see depends on it.
+
+A refusal is by function. A function with a form the interpreter does
+not run yet is lowered to a function with the same parameters and one
+block that refuses (`refuse("...")` in `andlang core`). The run stops
+when it calls that function, with status 3 and `not yet ported:
+interpreting ...` as the last line of standard error, after whatever the
+program had written. A program that has such a function and does not
+call it runs to its end. Before slice 33 a program was refused before
+running if any function `main` could reach had such a form, which
+refused the compiler itself for functions its `lex` command never calls.
+Lowering now goes on after a function it could not finish, so what that
+function leaves behind must not change another: the blocks, the cleanup
+frames and the `mut ref` bindings are made anew for each function; a
+loop is taken off the list of enclosing loops whether or not its body
+could be lowered; and the lists the functions share (functions waiting,
+literals, files, statics, drop glue) only gain whole entries. A function
+that was refused part way can leave entries nothing uses, among them
+functions only it would have called. The 11 refused fixtures give the
+same bytes and status as before the change: none writes anything before
+it reaches its refusal. A test pins a refusal reached after output, one
+in a closure, one never reached, and the function that stands for a
+refused closure in the core.
 
 One fixture was neither a match nor a refusal until `Map.remove` was
 fixed. `tests/run/std/map_set.and` removes 50000 of a map's 100000
