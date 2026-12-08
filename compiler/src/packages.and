@@ -247,8 +247,8 @@ fn has_key(entries: [TableEntry], key: str) -> bool {
 
 /// Whether `entries` is a provider dependency as stage0 accepts one
 /// (`parse_provider_table`): the provider is `cargo`, with a `path` or
-/// else a `package`, a `version` only with a `package`, and optional
-/// `features` and `import` arrays; no other key, and none twice.
+/// else a `package` and its `version`, no `version` with a `path`, and
+/// optional `features` and `import` arrays; no other key, and none twice.
 fn valid_provider(entries: [TableEntry]) -> bool {
     var (has_path, has_package, has_version) = (false, false, false)
     for (k, e) in entries.enumerate() {
@@ -285,7 +285,7 @@ fn valid_provider(entries: [TableEntry]) -> bool {
             return false
         }
     }
-    has_path != has_package && (has_package || !has_version)
+    has_path != has_package && has_package == has_version
 }
 
 /// Whether `alias` already names a dependency of `m`.

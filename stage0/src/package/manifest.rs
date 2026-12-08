@@ -364,6 +364,10 @@ impl<'a> Parser<'a> {
             (Some(_), None) if dependency.version.is_some() => {
                 self.fail_at(start, "`version` applies to a `package` dependency, not a `path` one")
             }
+            // Without one, what is built depends on the day it is built.
+            (None, Some(_)) if dependency.version.is_none() => {
+                self.fail_at(start, "a `package` provider dependency needs a `version`")
+            }
             _ => Ok(dependency),
         }
     }
@@ -789,7 +793,7 @@ mod tests {
         assert!(last.dependencies.is_empty());
         assert_eq!(last.providers[0].path.as_deref(), Some("a"));
         let after_arrays =
-            parse("x = { features = [\"std\"], import = [], package = \"m\", provider = \"cargo\" }");
+            parse("x = { features = [\"std\"], import = [], package = \"m\", version = \"1\", provider = \"cargo\" }");
         assert_eq!(after_arrays.providers[0].package.as_deref(), Some("m"));
         assert_eq!(after_arrays.providers[0].features, vec!["std".to_string()]);
         // The word inside a value is not the key.
@@ -810,6 +814,7 @@ mod tests {
         assert!(deps("x = { provider = \"npm\", path = \"a\" }").contains("unsupported provider `npm`"));
         assert!(deps("x = { provider = \"cargo\" }").contains("needs `path` or `package`"));
         assert!(deps("x = { provider = \"cargo\", path = \"a\", package = \"b\" }").contains("not both"));
+        assert!(deps("x = { provider = \"cargo\", package = \"b\" }").contains("needs a `version`"));
         assert!(
             deps("x = { provider = \"cargo\", path = \"a\", version = \"1\" }").contains("`version` applies")
         );
