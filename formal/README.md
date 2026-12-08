@@ -374,6 +374,25 @@ The hook failure choice is an input. Its arbitrary body, arithmetic
 traps and propagation through a combined call stack remain open. There
 is no unwinding or guarantee of resource release after abort.
 
+## track pattern and reassigned view origins through writes
+
+[Model and examples](theories/Origins.v). The assumptions audit checks `origin_safety`.
+
+Distinguish copy payloads from borrowing bindings. Protect the
+scrutinee at a variant test, the collection at an index and only the
+projected path for disjoint fields. A failed match binds nothing.
+Track reassignment, aliases, saved results and explicit last uses.
+Prove the path checker equivalent to its derivation judgment. Independently
+advance a generation on each overlapping runtime write. Every derived
+path executes without reading a stale generation, even with last-use
+annotations erased.
+
+The examples prove no derivation and give accepted counterparts for
+the lowered shapes of #15, #16 and #35. They are claims about origin
+edges. Type resolution, projection validity, CFG extraction, all-path
+coverage, full value semantics and production diagnostics still need
+evidence. Pass denotes only a proved origin-neutral edge. Unknown fails.
+
 ## Not modeled yet
 
 Still outside Core2: collection index paths; general local declarations
