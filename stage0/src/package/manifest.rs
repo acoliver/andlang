@@ -266,7 +266,7 @@ impl<'a> Parser<'a> {
         {
             return self.fail_at(offset, format!("duplicate dependency `{name}`"));
         }
-        if self.first_inline_key().as_deref() == Some("provider") {
+        if self.has_provider_key() {
             let provider = self.parse_provider_table(name)?;
             self.providers.push(provider);
             return Ok(());
@@ -276,18 +276,46 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// The first key of the inline table at the cursor, if it is one;
-    /// the cursor does not move.
-    fn first_inline_key(&mut self) -> Option<String> {
+    /// Whether the inline table at the cursor has a `provider` key, in any
+    /// position; the cursor does not move.
+    fn has_provider_key(&mut self) -> bool {
         let start = self.pos;
-        let mut key = None;
-        if self.peek() == Some(b'{') {
-            self.pos += 1;
-            self.skip_horizontal_space();
-            key = self.parse_key().ok();
-        }
+        let found = self.scan_for_provider_key();
         self.pos = start;
-        key
+        found
+    }
+
+    /// Reads the keys of the inline table at the cursor up to a `provider`
+    /// key. It stops at the first thing it cannot read, which the parser
+    /// chosen for the table then reports.
+    fn scan_for_provider_key(&mut self) -> bool {
+        if self.peek() != Some(b'{') {
+            return false;
+        }
+        self.pos += 1;
+        loop {
+            self.skip_horizontal_space();
+            match self.parse_key() {
+                Ok(key) if key == "provider" => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+            self.skip_horizontal_space();
+            if self.expect(b'=').is_err() {
+                return false;
+            }
+            self.skip_horizontal_space();
+            let value = if self.peek() == Some(b'[') {
+                self.parse_string_array("").map(|_| ())
+            } else {
+                self.parse_string().map(|_| ())
+            };
+            self.skip_horizontal_space();
+            if value.is_err() || self.peek() != Some(b',') {
+                return false;
+            }
+            self.pos += 1;
+        }
     }
 
     /// `{ provider = "cargo", path = "..." }` or `{ provider = "cargo",
@@ -751,6 +779,29 @@ mod tests {
         assert_eq!(parsed.providers[1].version.as_deref(), Some("2"));
         assert_eq!(parsed.providers[1].features, vec!["std".to_string()]);
         assert_eq!(parsed.providers[1].import, vec!["memchr".to_string()]);
+    }
+
+    #[test]
+    fn a_provider_key_is_recognised_in_any_position() {
+        let parse =
+            |entry: &str| parse_manifest(&format!("{}\n[dependencies]\n{entry}\n", minimal())).unwrap();
+        let last = parse("x = { path = \"a\", provider = \"cargo\" }");
+        assert!(last.dependencies.is_empty());
+        assert_eq!(last.providers[0].path.as_deref(), Some("a"));
+        let after_arrays =
+            parse("x = { features = [\"std\"], import = [], package = \"m\", provider = \"cargo\" }");
+        assert_eq!(after_arrays.providers[0].package.as_deref(), Some("m"));
+        assert_eq!(after_arrays.providers[0].features, vec!["std".to_string()]);
+        // The word inside a value is not the key.
+        let value = parse("x = { path = \"a, provider = b\" }");
+        assert!(value.providers.is_empty());
+        assert_eq!(value.dependencies[0].path, "a, provider = b");
+        // Nor is a longer key that starts with it.
+        let deps = |entry: &str| error(&format!("{}\n[dependencies]\n{entry}\n", minimal()));
+        assert!(deps("x = { providers = \"cargo\", path = \"a\" }")
+            .contains("unsupported dependency key `providers`"));
+        assert!(deps("x = { path = \"a\", providers = \"cargo\" }")
+            .contains("unsupported dependency key `providers`"));
     }
 
     #[test]

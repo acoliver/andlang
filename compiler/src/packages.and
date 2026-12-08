@@ -3,7 +3,7 @@
 // of its local path dependencies, found depth-first in manifest order;
 // each package is numbered by reverse postorder, the root first. Only
 // `[package] name` and `alias = { path = "dir" }` dependencies are read,
-// and provider dependencies (D025) are skipped;
+// and provider dependencies (D025) are checked and set aside;
 // other manifest entries and the manifest errors are not ported. A cycle
 // is E0304, reported with canonical paths as stage0 does.
 
@@ -60,11 +60,13 @@ pub struct Package {
     pub deps: List[(String, u32)]
 }
 
-/// A manifest: the package's name and its dependencies (alias and
-/// directory, relative to the package).
+/// A manifest: the package's name, its dependencies (alias and
+/// directory, relative to the package), and the aliases of its provider
+/// dependencies (D025), which are not Andlang packages.
 struct Manifest {
     name: String
     deps: List[(String, String)]
+    providers: List[String]
 }
 
 /// The text between the first pair of double quotes in `s`.
@@ -92,15 +94,244 @@ fn dependency(l: str) -> (String, String)? {
     Some((alias.to_string(), dir.to_string()))
 }
 
-/// `alias = { provider = "...", ... }`: a dependency another tool builds
-/// (D025, stage0's `ProviderDependency`). Its keys are checked by stage0.
-fn provider_dependency(l: str) -> bool {
-    const eq = match l.find("=") {
-        Some(i) => i,
-        None => return false,
+const QUOTE: u8 = 0x22
+const BACKSLASH: u8 = 0x5c
+
+/// One `key = value` of an inline table: `text` is the value if it is a
+/// string, and None if it is an array of strings.
+struct TableEntry {
+    key: String
+    text: String?
+}
+
+/// `alias = { key = value, ... }`.
+struct InlineTable {
+    alias: String
+    entries: List[TableEntry]
+}
+
+/// Letters, digits, `_` and `-`: the bytes of a bare key, as in stage0.
+fn is_key_byte(b: u8) -> bool {
+    (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || b == 0x5f || b == 0x2d
+}
+
+/// Moves `at` past spaces and tabs.
+fn skip_blank(s: str, mut at: usize) {
+    while at < s.len() && (s.byte_at(at) == 0x20 || s.byte_at(at) == 0x09) {
+        at += 1
     }
-    const rest = l[eq + 1..l.len()].trim()
-    rest.starts_with("{{") && rest[1..rest.len()].trim_start().starts_with("provider")
+}
+
+/// Whether the byte at `at` is `b`; if so, `at` moves past it.
+fn eat(s: str, mut at: usize, b: u8) -> bool {
+    if at < s.len() && s.byte_at(at) == b {
+        at += 1
+        return true
+    }
+    false
+}
+
+/// The bare key at `at`, moving past it.
+fn bare_key(s: str, mut at: usize) -> String? {
+    const start = at
+    while at < s.len() && is_key_byte(s.byte_at(at)) {
+        at += 1
+    }
+    if at == start {
+        return None
+    }
+    Some(s[start..at].to_string())
+}
+
+/// The string at `at`, moving past it. None if there is none, or if it has
+/// an escape or a control character: stage0 reads escapes, and this reader
+/// leaves a string with one as not ported.
+fn plain_string(s: str, mut at: usize) -> String? {
+    if at >= s.len() || s.byte_at(at) != QUOTE {
+        return None
+    }
+    var i = at + 1
+    while i < s.len() {
+        const b = s.byte_at(i)
+        if b == QUOTE {
+            const text = s[at + 1..i].to_string()
+            at = i + 1
+            return Some(text)
+        }
+        if b == BACKSLASH || b < 0x20 || b == 0x7f {
+            return None
+        }
+        i += 1
+    }
+    None
+}
+
+/// Whether an array of strings is at `at`, moving past it if so. One line
+/// only: stage0 also reads an array over several lines.
+fn string_array(s: str, mut at: usize) -> bool {
+    if !eat(s, mut at, 0x5b) {
+        return false
+    }
+    skip_blank(s, mut at)
+    loop {
+        if eat(s, mut at, 0x5d) {
+            return true
+        }
+        if plain_string(s, mut at) is None {
+            return false
+        }
+        skip_blank(s, mut at)
+        if eat(s, mut at, 0x2c) {
+            skip_blank(s, mut at)
+        } else if at >= s.len() || s.byte_at(at) != 0x5d {
+            return false
+        }
+    }
+}
+
+/// The line `alias = { key = value, ... }`, with nothing after it but a
+/// comment, as stage0 reads an inline table. None for any other line, and
+/// for the two things stage0 reads that this does not: a string with an
+/// escape, and an array over several lines.
+fn inline_table(l: str) -> InlineTable? {
+    var at: usize = 0
+    const alias = bare_key(l, mut at)?
+    skip_blank(l, mut at)
+    if !eat(l, mut at, 0x3d) {
+        return None
+    }
+    skip_blank(l, mut at)
+    if !eat(l, mut at, 0x7b) {
+        return None
+    }
+    var entries = List[TableEntry].new()
+    loop {
+        skip_blank(l, mut at)
+        const key = bare_key(l, mut at)?
+        skip_blank(l, mut at)
+        if !eat(l, mut at, 0x3d) {
+            return None
+        }
+        skip_blank(l, mut at)
+        var text: String? = None
+        if at < l.len() && l.byte_at(at) == QUOTE {
+            const value = plain_string(l, mut at)?
+            text = Some(value)
+        } else if !string_array(l, mut at) {
+            return None
+        }
+        entries.push(TableEntry { key, text })
+        skip_blank(l, mut at)
+        if eat(l, mut at, 0x7d) {
+            break
+        }
+        if !eat(l, mut at, 0x2c) {
+            return None
+        }
+    }
+    skip_blank(l, mut at)
+    if at < l.len() && l.byte_at(at) != 0x23 {
+        return None
+    }
+    Some(InlineTable { alias, entries })
+}
+
+fn has_key(entries: [TableEntry], key: str) -> bool {
+    for e in entries {
+        if e.key.as_str() == key {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether `entries` is a provider dependency as stage0 accepts one
+/// (`parse_provider_table`): the provider is `cargo`, with a `path` or
+/// else a `package`, a `version` only with a `package`, and optional
+/// `features` and `import` arrays; no other key, and none twice.
+fn valid_provider(entries: [TableEntry]) -> bool {
+    var (has_path, has_package, has_version) = (false, false, false)
+    for (k, e) in entries.enumerate() {
+        for earlier in entries[0..k] {
+            if earlier.key == e.key {
+                return false
+            }
+        }
+        const key = e.key.as_str()
+        if key == "features" || key == "import" {
+            if e.text is Some(_) {
+                return false
+            }
+            continue
+        }
+        const text = match e.text {
+            Some(t) => t.clone(),
+            None => return false,
+        }
+        if text.is_empty() {
+            return false
+        }
+        if key == "provider" {
+            if text.as_str() != "cargo" {
+                return false
+            }
+        } else if key == "path" {
+            has_path = true
+        } else if key == "package" {
+            has_package = true
+        } else if key == "version" {
+            has_version = true
+        } else {
+            return false
+        }
+    }
+    has_path != has_package && (has_package || !has_version)
+}
+
+/// Whether `alias` already names a dependency of `m`.
+fn aliased(m: Manifest, alias: str) -> bool {
+    for d in m.deps {
+        if d.0.as_str() == alias {
+            return true
+        }
+    }
+    for p in m.providers {
+        if p.as_str() == alias {
+            return true
+        }
+    }
+    false
+}
+
+/// Reads the `[dependencies]` line `l` into `m`. False for a line this
+/// reader does not accept.
+fn read_dependency(mut m: Manifest, l: str) -> bool {
+    const table = inline_table(l)
+    if table is Some(t) {
+        if has_key(t.entries[..], "provider") {
+            // Built by another tool (D025), not an Andlang package,
+            // wherever `provider` is written in the table.
+            if !valid_provider(t.entries[..]) || aliased(m, t.alias.as_str()) {
+                return false
+            }
+            m.providers.push(t.alias.clone())
+            return true
+        }
+    } else if l.contains("provider") {
+        // Not scanned, so not known to be without a `provider` key: it
+        // must not be read as a path dependency.
+        return false
+    }
+    if dependency(l) is Some(d) {
+        for p in m.providers {
+            if p.as_str() == d.0.as_str() {
+                return false
+            }
+        }
+        m.deps.push(take d)
+        return true
+    }
+    false
 }
 
 fn manifest(dir: str) -> Result[Manifest, String] {
@@ -110,7 +341,7 @@ fn manifest(dir: str) -> Result[Manifest, String] {
         Err(e) => return Err("error[E0003]: {file}: {e}"),
     }
     var section = String.new()
-    var m = Manifest { name: String.new(), deps: List.new() }
+    var m = Manifest { name: String.new(), deps: List.new(), providers: List.new() }
     for line in text.as_str().lines() {
         const l = line.trim()
         if l.is_empty() || l.starts_with("#") {
@@ -122,10 +353,8 @@ fn manifest(dir: str) -> Result[Manifest, String] {
             if l.starts_with("name") && quoted_value(l) is Some(n) {
                 m.name = n.to_string()
             }
-        } else if section.as_str() == "[dependencies]" && dependency(l) is Some(d) {
-            m.deps.push(take d)
-        } else if section.as_str() == "[dependencies]" && provider_dependency(l) {
-            // Built by another tool (D025), not an Andlang package.
+        } else if section.as_str() == "[dependencies]" && read_dependency(mut m, l) {
+            // Recorded in `m`.
         } else {
             return Err("not yet ported: this manifest entry: {l}")
         }

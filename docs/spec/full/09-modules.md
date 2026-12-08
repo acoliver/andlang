@@ -75,7 +75,8 @@ libraries = ["sqlite3"]
   `glue = { provider = "cargo", path = "rust/glue" }`, or
   `search = { provider = "cargo", package = "memchr", version = "2" }`,
   with optional `features` (Cargo's, passed to Cargo) and `import` arrays
-  of strings. `cargo` is the only provider. The compiler records the
+  of strings. The keys may be in any order: an entry with a `provider` key
+  is a provider dependency. `cargo` is the only provider. The compiler records the
   dependency and does not resolve it as an Andlang package, so its alias is
   not importable (E0305); a build driver builds it and supplies the link
   inputs. Until D025's projected declarations exist, Andlang code calls a
