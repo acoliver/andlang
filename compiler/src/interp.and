@@ -16,6 +16,7 @@ import self.interp_fmt.{spec_text, debug_text, display_text}
 import self.int_methods.{int_method}
 import self.interp_num.{float_method}
 import self.const_expr.{convert}
+import self.interp_text.{str_method, char_method, str_name}
 import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, offset, static_address, raw, overflows}
 import std.process
 
@@ -591,8 +592,25 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usi
             option_of(digit(c, radix))
         },
         "StringPushStr" | "StringPush" | "StringPop" | "StringClear" | "StringTruncate" | "FormatterWriteStr" => edit_text(p, name, inputs, vals, frame, site, mut heap),
-        _ => panic("the interpreter has no text built-in `{name}`"),
+        "FloatToString" => {
+            const x = float(get(inputs[0], vals))
+            Value.Str("{x}")
+        },
+        _ => read_text(name, inputs, vals),
     }
+}
+
+/// The `str` and `char` methods that only read their arguments
+/// (`interp_text.and`).
+fn read_text(name: str, inputs: [Input], vals: [Value]) -> Value {
+    var args = List[Value].with_capacity(inputs.len())
+    for input in inputs {
+        args.push(get(input, vals))
+    }
+    if str_name(name) {
+        return str_method(name, args[..])
+    }
+    char_method(name, args[..])
 }
 
 /// A `String` built-in that changes the lent string in place.

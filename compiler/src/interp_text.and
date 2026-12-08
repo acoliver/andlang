@@ -1,0 +1,102 @@
+// The reference interpreter's `str` and `char` methods that only read
+// their arguments ([types.string], [types.char]). Each is the method of
+// the same name of the language the compiler is written in, so it is the
+// runtime function the compiled program calls (`and_str_*`,
+// `and_char_*` in andlang_rt.h): the interpreter and the program cannot
+// disagree about Unicode tables or about what a match is.
+
+import self.value.{Value, wide}
+
+fn text_of(v: Value) -> str {
+    match v {
+        .Str(s) => s.as_str(),
+        _ => panic("the interpreter read a value that is not text"),
+    }
+}
+
+/// A `char`, held as its scalar value.
+fn char_of(v: Value) -> char {
+    match v {
+        .Int(w) => char.from_u32(w.mag as! u32).unwrap(),
+        _ => panic("the interpreter read a value that is not a character"),
+    }
+}
+
+fn some(take v: Value) -> Value {
+    var payload = List[Value].new()
+    payload.push(take v)
+    Value.Variant(1, take payload)
+}
+
+fn none() -> Value { Value.Variant(0, List.new()) }
+
+fn of_char(c: char) -> Value { Value.Int(wide(false, c as u32 as u64)) }
+
+/// The `str` method `name` (one of `str_name`) of `args[0]`, with
+/// `args[1]` if it takes one.
+pub fn str_method(name: str, args: [Value]) -> Value {
+    const s = text_of(args[0])
+    match name {
+        "StartsWith" => Value.Bool(s.starts_with(text_of(args[1]))),
+        "EndsWith" => Value.Bool(s.ends_with(text_of(args[1]))),
+        "Contains" => Value.Bool(s.contains(text_of(args[1]))),
+        "EqIgnoreAsciiCase" => Value.Bool(s.eq_ignore_ascii_case(text_of(args[1]))),
+        "Find" => match s.find(text_of(args[1])) {
+            Some(i) => some(Value.Int(wide(false, i as u64))),
+            None => none(),
+        },
+        "StripPrefix" => match s.strip_prefix(text_of(args[1])) {
+            Some(rest) => some(Value.Str(rest.to_string())),
+            None => none(),
+        },
+        "ToUpper" => Value.Str(s.to_upper()),
+        "ToLower" => Value.Str(s.to_lower()),
+        _ => panic("the interpreter has no `str` method `{name}`"),
+    }
+}
+
+/// The `char` method `name` (one of `char_name`) of `args[0]`, or
+/// `char.from_u32`.
+pub fn char_method(name: str, args: [Value]) -> Value {
+    if name == "CharFromU32" {
+        const code = match args[0] {
+            .Int(w) => w.mag as! u32,
+            _ => panic("the interpreter read a value that is not an integer"),
+        }
+        return match char.from_u32(code) {
+            Some(c) => some(of_char(c)),
+            None => none(),
+        }
+    }
+    const c = char_of(args[0])
+    match name {
+        "IsAlphabetic" => Value.Bool(c.is_alphabetic()),
+        "IsNumeric" => Value.Bool(c.is_numeric()),
+        "IsAlphanumeric" => Value.Bool(c.is_alphanumeric()),
+        "IsWhitespace" => Value.Bool(c.is_whitespace()),
+        "IsAscii" => Value.Bool(c.is_ascii()),
+        "IsAsciiDigit" => Value.Bool(c.is_ascii_digit()),
+        "IsAsciiAlphabetic" => Value.Bool(c.is_ascii_alphabetic()),
+        "ToAsciiLowercase" => of_char(c.to_ascii_lowercase()),
+        "ToAsciiUppercase" => of_char(c.to_ascii_uppercase()),
+        "LenUtf8" => Value.Int(wide(false, c.len_utf8() as u64)),
+        _ => panic("the interpreter has no `char` method `{name}`"),
+    }
+}
+
+/// The `char` methods of `char_method`.
+pub fn char_name(name: str) -> bool {
+    match name {
+        "IsAlphabetic" | "IsNumeric" | "IsAlphanumeric" | "IsWhitespace" | "IsAscii" | "IsAsciiDigit" => true,
+        "IsAsciiAlphabetic" | "ToAsciiLowercase" | "ToAsciiUppercase" | "LenUtf8" => true,
+        _ => false,
+    }
+}
+
+/// The `str` methods of `str_method`.
+pub fn str_name(name: str) -> bool {
+    match name {
+        "StartsWith" | "EndsWith" | "Contains" | "EqIgnoreAsciiCase" | "Find" | "StripPrefix" | "ToUpper" | "ToLower" => true,
+        _ => false,
+    }
+}

@@ -18,6 +18,7 @@ import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
 import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
 import self.core_drop.{Frame}
+import self.interp_text.{str_name, char_name}
 import self.core_mem.{raw_builtin, c_layout}
 import self.core_build.{FnBuilder, new_builder}
 import self.core_place.{held, WriteBack, Located}
@@ -168,8 +169,8 @@ pub fn text_builtin(n: str) -> bool {
         "StringNew" | "StringWithCapacity" | "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => true,
         "StringPushStr" | "StringClear" | "StringTruncate" | "Len" | "IsEmpty" | "ByteAt" => true,
         "StringPush" | "StringPop" | "IntToString" | "ToDigit" | "FormatterWriteStr" => true,
-        "Trim" | "TrimStart" | "TrimEnd" => true,
-        _ => false,
+        "Trim" | "TrimStart" | "TrimEnd" | "CharFromU32" => true,
+        _ => str_name(n) || char_name(n),
     }
 }
 
@@ -487,6 +488,11 @@ impl Lower {
             // counted (`interp_mem.raw`).
             "BoxNew" | "BoxIntoInner" if args.len() == 1 => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
             _ if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args),
+            // An `f32` is written with the digits of an `f32`.
+            "FloatToString" if !args.is_empty() => match args[0] {
+                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Float(.F32) => self.text(g, src, b, ty, span, Prim.Text("F32ToString"), args),
+                _ => self.text(g, src, b, ty, span, Prim.Text("FloatToString"), args),
+            },
             _ if raw_builtin(n) => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
             // `powf` of an `f32` has no one compiled result to agree with:
             // the C compiler folds a call with constant arguments to `pow`
