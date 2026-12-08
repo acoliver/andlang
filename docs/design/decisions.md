@@ -675,3 +675,39 @@ on an issue or in the interpreter's design note.
 - **Standard library:** [`../spec/core/stdlib.md`](../spec/core/stdlib.md)
   is the reference for #25; `std` changes to match it unless a PR
   changes both.
+
+## D030. The gate 4 pilot: clause functions, core goals, observed calls
+
+- **Status:** adopted on 2026-12-08 by the compiler lead, under the
+  delegation of D028. The design, with the measurements behind it, is
+  [`contract-pilot.md`](contract-pilot.md). Nothing in it is implemented.
+- **Decision:**
+  - A contract clause is lowered once, as a function of the executable
+    core that returns `bool`. The checker records each clause check it
+    builds; the checked IR and the C do not change.
+  - A clause is identified by its function, its kind and its position
+    among the function's clauses of that kind. A check site is
+    identified by its function, its desugaring rule and its position
+    relative to the function.
+  - A goal is a statement about runs of the core: a site is safe, a
+    clause holds, a call is permitted, a clause is defined
+    (implementation), and the result is determined by the `ensures`
+    clauses alone (adequacy).
+  - The compiler exports the functions and the goals as Rocq terms.
+    Proofs are written by hand against the exported statements and
+    replayed with the audit `formal/` already has. No solver.
+  - A weak contract is shown by a call the interpreter observed in a
+    real run: the `ensures` clauses hold for the result returned and
+    for a different one.
+  - A panic while a clause is evaluated is that panic, as both
+    compilers and the interpreter report it today; [contract.check] is
+    changed to say so when the pilot's fixture is added.
+- **Why:** adequacy is about the contract without the body, and a
+  witness needs a clause evaluated on a result the body did not return.
+  Neither can be done while a clause is a few blocks inside its
+  function. Stating goals over the core's runs uses the checks the
+  core already has, so no second reading of the program has to be
+  trusted.
+- **Named premises of the pilot's result:** the Rocq definitions of the
+  fragment's operations, and the export, are tested and not proved; a
+  `str` is at most `usize.MAX` bytes long.

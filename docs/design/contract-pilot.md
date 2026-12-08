@@ -1,0 +1,285 @@
+# The gate 4 pilot: from a clause to replayed evidence
+
+Status: design, adopted as D030 on 2026-12-08 by the compiler lead. It
+is for gate (b)4 of [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md)
+and item 2 of section 4 of
+[`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). Nothing here
+is implemented except what a sentence marks as measured.
+
+## What the gate asks
+
+For `Lexer.byte_is` and `Lexer.bytes_at` in `compiler/src/lexer.and`:
+
+- **Implementation (I).** No overflow, no access out of bounds, and the
+  `ensures` clause holds on return. The evidence is a Rocq replay of
+  goals generated from the compiler's own code, with its premises named
+  ([`formal-verification.md`](formal-verification.md) section 6.1).
+- **Adequacy (A).** The result of `bytes_at` is determined by its
+  contract. A weakened contract (the result only implies a match) is
+  reported `weak`, with a witness the interpreter replays (formal plan,
+  sections 2.1 and 2.3).
+
+The contracts are written and run (dcd44cd6): they are checked on every
+source file of the repository, and a wrong body fails them. Goals,
+replay and the witness are not started.
+
+## What exists today
+
+Measured on 127b6648, with both compilers built at fe5df4a0; the two
+differ only in `CONTRIBUTING.md`.
+
+**How a clause is lowered.** The checker turns a clause into
+`if contracts_on { if !(clause) { fail } }` inside the function's body.
+In the core that is a `contracts_on` test, the clause's operations in
+the function's own blocks, and a terminator
+`contract_fail("<text>", <function>)`. A clause is identified by its
+kind, its text and the name of its function. A site is a file, a span
+and a desugaring rule; `andlang core` prints only the rule.
+
+**The three functions in the core.** `andlang core compiler` stops at
+`the foreign function and_rt_arg_count, which has no model`, so these
+numbers are from a standalone copy of the three functions with a `main`
+that calls them. Compiled by stage0, compiled by the self-hosted
+compiler and interpreted, the copy prints the same line.
+
+| Function | Blocks | `add.usize` | `sub.usize` | `text.ByteAt` | Calls | `contract_fail` |
+|---|---|---|---|---|---|---|
+| `Lexer.bytes_at` | 26 | 4 | 1 | 2 | 1 | 2 |
+| `Lexer.byte_is` | 13 | 0 | 0 | 2 | 0 | 1 |
+| `same_bytes` | 15 | 2 | 1 | 2 | 1 | 1 |
+
+Together they use 15 operations (`add.usize`, `sub.usize`, `call`,
+`const`, `contracts_on`, `eq`, `ne`, `lt`, `le`, `gt`, `not`, `get`,
+`load`, `text.ByteAt`, `text.Len`) and 5 other statements (`store`,
+`branch`, `goto`, `ret`, `contract_fail`).
+
+**The weakened contract at run time.** With every contract checked, on
+the same copy, compiled and interpreted alike:
+
+| Contract of `bytes_at` | Body | Result |
+|---|---|---|
+| as written | as written | prints `true false false true false` |
+| as written | returns `false` | `postcondition failed`, status 101 |
+| weakened to `!result \|\| (...)` | as written | prints `true false false true false` |
+| weakened | returns `false` | prints `false false false true false`, status 0 |
+
+So the weakened contract admits two bodies whose results differ, and
+no check that runs today can tell.
+
+**Loop invariants are not in the language yet.** `while c invariant e`
+is E0200 in both compilers ([contract.loop] is a `[full]` section).
+
+**A clause that panics.** [contract.check] says a panic while a
+contract is evaluated "is reported as the contract failing". Both
+compilers and the interpreter report the panic itself: an `ensures`
+that indexes past the end gives `index out of bounds` at the indexing
+function, and a `requires a - b < 10` with `a < b` gives `attempt to
+subtract with overflow` at the clause. No fixture pins either
+reading: of the nine run fixtures with a clause or an invariant, none
+expects a panic from inside a clause, and the two maturity programs
+with clauses have no expected standard error.
+
+**The interpreter cannot run the compiler yet.** In a scratch copy of
+`compiler/` whose `main` has constant arguments (`lex` of one file) and
+whose five `env.get` calls answer `None`: compiled, it prints the 7029
+bytes the compiler's own `lex` prints for that file; interpreted, it is
+refused before running, at `realpath`, a C function `packages.and`
+declares itself. The compiler declares three more (`free`, `atof`,
+`strtof`). With the three functions that call those four replaced by
+stubs as well, it is refused at `and_rt_process_id`: the compiler's own
+interpreter declares the runtime's functions in `interp_host.and`, and
+only the library's declarations of them are bindings today. What is
+refused after that was not measured, nor how long the interpreter would
+take to lex a file.
+
+**A Rocq spike.** Outside the repository: a semantics for the 9
+operations and 4 terminators `byte_is` uses, its 13 blocks copied by
+hand from the dump, and one theorem with a corollary: for every source,
+every byte and every index that is not negative, the run returns, and
+returns what the clause says. The file is 181 lines, the theorem uses no
+axiom (`Closed under the global context`), and its proof fails when the
+comparison of the byte is removed from the copied body. Integers are
+unbounded in the spike, which `byte_is` does not notice: it has no
+arithmetic.
+
+## Decisions
+
+### 1. A clause is a function of the core
+
+Each `requires`, `ensures` and `invariant` clause is lowered once, as a
+core function that returns `bool`. Its parameters are the slots the
+clause can read: the function's parameters, `result` for an `ensures`,
+and the values `old` saved. The function's own core tests
+`contracts_on`, calls the clause function, and goes to `contract_fail`
+if it returns false.
+
+- The checker records each clause check it builds in the body: the
+  expression of the check, the clause's condition, its kind, text and
+  place, and the locals it may read. The lowering finds a clause by
+  that record. It does not recognise the shape of the generated `if`.
+- The checked IR is unchanged, and so is the C: `ir`, `flow` and
+  `emit-c` still print what stage0 prints.
+- A clause function runs in a copy of those slots, read by the same
+  rules as in its function. It owns nothing and destroys nothing.
+- For reporting it is not a frame: a panic inside a library function's
+  clause is still reported at the call that entered the library.
+
+Why: adequacy is a statement about the contract without the body (2.1
+of the plan), and a witness needs the clause evaluated on a result the
+body did not return. Neither is possible while a clause is a few blocks
+in the middle of its function.
+
+### 2. Identities
+
+- **Clause:** its function, its kind and its position among the
+  function's clauses of that kind, in source order: `ensures.0` of
+  `Lexer.bytes_at`. An inherited clause is the trait method's.
+  `contract_fail` carries this in place of the text, which becomes a
+  property of the clause.
+- **Check site:** an operation or terminator that can end the run other
+  than by returning: arithmetic that can overflow, an index, a
+  conversion that can fail, a panic, a call. It is named by its
+  function, its desugaring rule and its position relative to the first
+  line of the function, with a counter where one source position is
+  lowered more than once. Positions are relative so that an edit above
+  a function changes none of its identities.
+
+`andlang core` prints both. They are the identities of section 2.4 of
+the plan for this fragment; the form that crosses packages is decided
+with the `.andi` formats in v0.3.
+
+### 3. A goal is a statement about runs of the core
+
+The run-time checks are in the core, so the core needs no second
+reading as a formula. For a function `f` and every entry state `e`
+that is well formed:
+
+| Goal | Judgment | Statement |
+|---|---|---|
+| a site is safe | I | if `e` satisfies every `requires` of `f`, no run of `f` from `e` fails at that site |
+| a clause holds | I | under the same condition, no run reaches `contract_fail` of that `ensures` |
+| a call is permitted | I | under the same condition, no run reaches `contract_fail` of a `requires` of the callee at that call |
+| a clause is defined | I | where the clause is evaluated, its clause function does not fail at a site |
+| the result is determined | A | if `e` satisfies every `requires`, and every `ensures` clause function returns true for `e` with result `r1` and with result `r2`, then `r1 = r2` |
+
+"No run" is for every amount of fuel, so a loop needs no bound and
+divergence is not excluded (D023 section 2.2). Whether a `requires`
+holds is the truth of its clause function at `e`. The determined goal
+mentions only clause functions: the body is not in it.
+
+The loop of `bytes_at` needs an invariant, and the language has no
+loop invariant yet. The invariant is stated in the Rocq proof, and the
+report says so as a source gap (D023 section 6.1).
+
+### 4. Export and replay
+
+- `andlang core --rocq FUNCTION...` prints the named functions, the
+  clause functions and the functions they call as terms of one Rocq
+  inductive type, and one `Definition` of type `Prop` per goal, named by
+  its identity. An operation outside the fragment is refused by name,
+  and its goals are `unsupported`.
+- `formal/pilot/` holds the semantics of the fragment (the 15 operations
+  above, with `usize` arithmetic that fails outside its range), the
+  exported file, and proofs written by hand. A proof is a term whose
+  type is the exported `Definition`, so it cannot restate the goal.
+  The audit `formal/` already runs applies: nothing admitted, no axiom,
+  `Closed under the global context`.
+- A test in the compiler's suite exports again and compares with the
+  committed file, so the proofs are about the code as it is. A change
+  to `lexer.and` that changes a term changes a file under `formal/`,
+  which starts the replay workflow.
+
+This is proof by hand-off (row 7 of the plan's matrix). No solver is
+involved.
+
+### 5. A witness is an observed call
+
+`andlang interp --observe FUNCTION` runs a program as usual and writes,
+for each call of the function, its arguments and its outcome to a file.
+With `--alternative VALUE` it also evaluates every `ensures` clause
+function of that call with `result` replaced by the value, and records
+whether each returned true.
+
+- A **weak** witness is one record: a call whose `requires` held, whose
+  returned result and the alternative differ, and for which every
+  `ensures` returned true both times. The interpreter observed it; no
+  solver answer is trusted (2.3 of the plan).
+- The entry state is one the real program reached through its real
+  callers. No value is constructed by the tool, so nothing has to know
+  how a `Lexer` or a `List` is laid out.
+- The same records, without an alternative, are the cases on which the
+  Rocq semantics is compared with the interpreter (premise 1 below).
+- Finding no witness proves nothing. Determination is established by
+  the goal of decision 3, not by the search.
+
+For the pilot the program is the compiler lexing a file, through the
+callers in `lex_strings.and` (D023 section 6.1), so the interpreter has
+to run the compiler. That needs the rest of gate 2's foreign functions
+first (step 1 below).
+
+### 6. The report
+
+One row per goal: its judgment (2.1 of the plan), its status from the
+set of section 2.7, the function, the kind of goal, the identity, and
+the premises or the witness. The spelling is fixed, with a test, when
+the first rows exist.
+Expected for the pilot:
+
+- every I goal of `byte_is`, `bytes_at` and `same_bytes`, and the A goal
+  of `bytes_at`: `conditional`, on the premises below;
+- the A goal of `bytes_at` with the weakened contract: `weak`, with a
+  witness;
+- the source gap of decision 3.
+
+### 7. A panic in a clause is a panic
+
+[contract.check] changes to say what the three implementations do: a
+panic while a clause is evaluated is reported as that panic, where it
+happened, with status 101 as for a failed contract. That a clause
+cannot panic where it is evaluated is a goal of its own (decision 3),
+not a meaning given to the clause. A run fixture pins it.
+
+## Premises, named
+
+A `conditional` row of the pilot rests on these, and says so:
+
+1. **`core-fragment`:** the Rocq definitions of the 15 operations are
+   those of [sem.core]. Tested on observed calls; not proved.
+2. **`core-export`:** the exported terms are the core the interpreter
+   runs. The compiler under test prints them; tested by the same cases.
+3. **`str-length`:** a `str` is at most `usize.MAX` bytes long. It is a
+   condition on a well formed entry state, stated in the goals.
+
+Premises 1 and 2 are what D023's `E` and a single mechanised semantics
+remove. Until then the pilot's result is about the core, as D023
+section 1.4 requires of a report without `E`.
+
+## Order of work
+
+Each step ends with its tests, mutants of the new rules, and every run
+fixture still identical interpreted and compiled.
+
+1. The interpreter runs the compiler's `lex` command. Known to be
+   needed: host bindings for the four runtime functions not bound yet
+   (arguments, the environment, and the conversion `CStr.to_string`
+   uses), declared models (formal plan 2.5) for `realpath`, `free`,
+   `atof` and `strtof`, and a rule for a program that declares the
+   runtime's functions itself, as the compiler's interpreter does. The
+   form of a declared model and that rule are one design, written
+   first.
+2. Identities: clause and check-site identities in the core and its
+   dump (decision 2), with the clause records of decision 1.
+3. Clause functions (decision 1).
+4. `--observe` and `--alternative` (decision 5); the weak witness of
+   the weakened contract, and none for the contract as written.
+5. `formal/pilot/`: the fragment's semantics, the export, the freshness
+   test, and the goals of `byte_is`.
+6. The goals of `same_bytes` and `bytes_at`, with `usize` bounds, the
+   loop invariant and the determined goal.
+7. The report rows, and the spec change and fixture of decision 7.
+
+## Not in the pilot
+
+A `verify` command, a solver, generated proofs, loop invariants in the
+language, `ghost` and `proof` items ([contract.ghost]), witnesses
+built from a solver's model, and any function beyond these three.

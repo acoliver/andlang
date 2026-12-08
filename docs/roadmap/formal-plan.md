@@ -247,7 +247,10 @@ v0.2's definition and gate list stand. Four things change inside them:
    whole path from clause to replayed evidence, once. Done so far: the
    contracts, run on every source with all contracts checked, and a
    test that a wrong body fails them. Not done: goals, Rocq replay, the
-   weak-contract witness.
+   weak-contract witness. Their design is
+   [`contract-pilot.md`](../design/contract-pilot.md) (D030); its first
+   step is that the interpreter can run the compiler's lexer, which
+   needs the bindings and models of item 3.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the
    runtime or refused for a named missing model (5 are refused so
