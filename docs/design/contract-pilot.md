@@ -80,18 +80,21 @@ reading: of the nine run fixtures with a clause or an invariant, none
 expects a panic from inside a clause, and the two maturity programs
 with clauses have no expected standard error.
 
-**The interpreter cannot run the compiler yet.** In a scratch copy of
-`compiler/` whose `main` has constant arguments (`lex` of one file) and
-whose five `env.get` calls answer `None`: compiled, it prints the 7029
-bytes the compiler's own `lex` prints for that file; interpreted, it is
-refused before running, at `realpath`, a C function `packages.and`
-declares itself. The compiler declares three more (`free`, `atof`,
-`strtof`). With the three functions that call those four replaced by
-stubs as well, it is refused at `and_rt_process_id`: the compiler's own
-interpreter declares the runtime's functions in `interp_host.and`, and
-only the library's declarations of them are bindings today. What is
-refused after that was not measured, nor how long the interpreter would
-take to lex a file.
+**The interpreter cannot run the compiler yet, and only foreign
+functions stop it.** The compiler is refused before running, at
+`realpath`, a C function `packages.and` declares itself. It declares
+three more (`free`, `atof`, `strtof`), and its own interpreter declares
+the runtime's functions in `interp_host.and`, where only the library's
+declarations of them are bindings. In a scratch copy with the three
+functions that call those four C functions, and the interpreter's own
+host calls, replaced by stubs, `andlang interp COPY -- lex FILE` runs.
+On four files it prints exactly what the compiled `lex` prints, with the
+same status: the two run fixtures whose tokens include raw and
+multi-line strings (`escapes.and` and `string/strings.and`, 2 raw and 1
+multi-line each), which are the tokens whose lexing calls `bytes_at`,
+and two of the compiler's sources that have neither (`lex_strings.and`,
+11914 bytes, and `lexer.and`, 23146 bytes). The interpreted runs took
+1.6 to 2.9 seconds a file.
 
 **A Rocq spike.** Outside the repository: a semantics for the 9
 operations and 4 terminators `byte_is` uses, its 13 blocks copied by
