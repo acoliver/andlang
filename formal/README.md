@@ -326,6 +326,23 @@ control inside a defer, divergence and inferring the exact result loans
 remain integration work. Registration and loan origins are inputs from
 the surrounding elaboration.
 
+## prove destruction order and skip moved fields
+
+[Model and examples](theories/Destruction.v). The assumptions audit checks `destruction_order`.
+
+A work queue consumes partial binary owners. Its exact trace agrees
+with a separate recursive specification. Locals retire in reverse
+declaration order, each immediately after its own destruction. A user
+hook precedes children, visited in field order. Absent parts contribute
+nothing. The region adapter reads flags after deferred actions. Assignment
+takes the post-RHS destination, so a move by the RHS cannot cause that
+old value to be scheduled again.
+
+The proof concerns ordering given the post-evaluation state and layout
+projection. Hooks are events here. Executing arbitrary hook bodies,
+rereading children modified by a hook, proving the projection, and joining
+the full call and allocation machines remain open.
+
 ## Not modeled yet
 
 Still outside Core2: collection index paths; general local declarations
