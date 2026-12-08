@@ -67,6 +67,7 @@ import self.check_assert
 import self.modules
 import self.loader
 import self.packages
+import self.manifest
 import self.diag
 import self.check_purity
 import self.check_no_method

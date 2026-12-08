@@ -1,0 +1,641 @@
+// The package manifest, `andlang.toml` ([pkg.manifest]): a port of
+// stage0/src/package/manifest.rs, function for function, so that both
+// compilers accept the same manifests and report the same error, at the
+// same line and column, for every other. A change to one is a change to
+// both; stage0/tests/manifest_parity.rs compares them.
+//
+// Only what the compiler uses is kept: the package's name, its path
+// dependencies and the aliases of its provider dependencies (D025). The
+// rest is checked and dropped.
+//
+// One rule about manifests is outside the parser and is not ported:
+// stage0 refuses a root package whose `kind` has no `bin` (E0200). This
+// compiler checks `kind` and does not act on it. Library packages change
+// that rule (#33), so it is left for that work.
+
+/// A manifest: the package's name, its path dependencies (alias and
+/// directory, relative to the package), and the aliases of its provider
+/// dependencies, which are not Andlang packages.
+pub struct Manifest {
+    pub name: String
+    pub deps: List[(String, String)]
+    pub providers: List[String]
+}
+
+/// The table an entry is in.
+const PACKAGE: u8 = 1
+const DEPENDENCIES: u8 = 2
+
+const QUOTE: u8 = 0x22
+const BACKSLASH: u8 = 0x5c
+const OPEN_BRACE: u8 = 0x7b
+const OPEN_BRACKET: u8 = 0x5b
+
+struct Parser {
+    input: String
+    pos: usize
+    /// 0 before the first table, then `PACKAGE` or `DEPENDENCIES`.
+    section: u8
+    package_seen: bool
+    dependencies_seen: bool
+    name: String?
+    version: String?
+    edition: String?
+    kind_seen: bool
+    deps: List[(String, String)]
+    providers: List[String]
+}
+
+/// Letters, digits, `_` and `-`: the bytes of a bare key.
+fn is_key_byte(b: u8) -> bool {
+    (b >= b'0' && b <= b'9') || (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z') || b == b'_' || b == b'-'
+}
+
+fn hex_value(b: u8) -> u32? {
+    if b >= b'0' && b <= b'9' {
+        return Some((b - b'0') as u32)
+    }
+    if b >= b'a' && b <= b'f' {
+        return Some((b - b'a') as u32 + 10)
+    }
+    if b >= b'A' && b <= b'F' {
+        return Some((b - b'A') as u32 + 10)
+    }
+    None
+}
+
+/// Why a path dependency cannot have the key `key`.
+fn other_key(key: str) -> String {
+    if key == "git" {
+        return "git dependencies are not supported by the core profile".to_string()
+    }
+    "unsupported dependency key `{key}`; core supports `path` only"
+}
+
+fn has(keys: [String], key: str) -> bool {
+    for k in keys {
+        if k.as_str() == key {
+            return true
+        }
+    }
+    false
+}
+
+/// The manifest in `text`, or why it is not one, as `LINE:COLUMN: message`.
+pub fn parse_manifest(text: str) -> Result[Manifest, String] {
+    var p = Parser {
+        input: text.to_string(), pos: 0, section: 0, package_seen: false, dependencies_seen: false,
+        name: None, version: None, edition: None, kind_seen: false, deps: List.new(), providers: List.new(),
+    }
+    p.parse()?
+    const name = match p.name {
+        Some(n) => n.clone(),
+        None => return Err(p.error_at(0, "missing required `package.name`")),
+    }
+    if p.version is None {
+        return Err(p.error_at(0, "missing required `package.version`"))
+    }
+    if p.edition is None {
+        return Err(p.error_at(0, "missing required `package.edition`"))
+    }
+    const deps = std.mem.replace(mut p.deps, List.new())
+    const providers = std.mem.replace(mut p.providers, List.new())
+    Ok(Manifest { name, deps, providers })
+}
+
+impl Parser {
+    fn at_end(self) -> bool { self.pos >= self.input.len() }
+
+    fn byte(self, i: usize) -> u8 { self.input.as_str().byte_at(i) }
+
+    /// Whether the next byte is `b`.
+    fn next_is(self, b: u8) -> bool { self.pos < self.input.len() && self.byte(self.pos) == b }
+
+    /// `message` at the byte `offset`: lines are counted by `\n`, and
+    /// the column is in characters.
+    fn error_at(self, offset: usize, message: str) -> String {
+        const end = if offset < self.input.len() { offset } else { self.input.len() }
+        var line: usize = 1
+        var column: usize = 1
+        var i: usize = 0
+        while i < end {
+            const b = self.byte(i)
+            if b == b'\n' {
+                line += 1
+                column = 1
+            } else if (b & 0xc0) != 0x80 {
+                column += 1
+            }
+            i += 1
+        }
+        "{line}:{column}: {message}"
+    }
+
+    fn fail(self, message: str) -> String { self.error_at(self.pos, message) }
+
+    fn parse(mut self) -> Result[(), String] {
+        while self.skip_empty_lines() {
+            if self.next_is(OPEN_BRACKET) {
+                self.parse_table()?
+            } else {
+                self.parse_assignment()?
+            }
+        }
+        if !self.package_seen {
+            return Err(self.error_at(0, "missing required [package] table"))
+        }
+        Ok(())
+    }
+
+    fn parse_table(mut self) -> Result[(), String] {
+        const start = self.pos
+        self.expect(OPEN_BRACKET)?
+        self.skip_horizontal_space()
+        const name = self.parse_key()?
+        self.skip_horizontal_space()
+        self.expect(b']')?
+        self.finish_line()?
+        if name.as_str() == "package" {
+            if self.package_seen {
+                return Err(self.error_at(start, "duplicate [package] table"))
+            }
+            self.package_seen = true
+            self.section = PACKAGE
+        } else if name.as_str() == "dependencies" {
+            if self.dependencies_seen {
+                return Err(self.error_at(start, "duplicate [dependencies] table"))
+            }
+            self.dependencies_seen = true
+            self.section = DEPENDENCIES
+        } else {
+            return Err(self.error_at(start, "unsupported table `[{name}]`"))
+        }
+        Ok(())
+    }
+
+    fn parse_assignment(mut self) -> Result[(), String] {
+        if self.section == 0 {
+            return Err(self.fail("key-value entries must be inside a supported table"))
+        }
+        const key_offset = self.pos
+        const key = self.parse_key()?
+        self.skip_horizontal_space()
+        self.expect(b'=')?
+        self.skip_horizontal_space()
+        if self.section == PACKAGE {
+            self.parse_package_field(key.as_str(), key_offset)?
+        } else {
+            self.parse_dependency(key.as_str(), key_offset)?
+        }
+        self.finish_line()
+    }
+
+    fn parse_package_field(mut self, key: str, offset: usize) -> Result[(), String] {
+        if key == "kind" {
+            if self.kind_seen {
+                return Err(self.error_at(offset, "duplicate package key `kind`"))
+            }
+            self.kind_seen = true
+            return self.parse_kinds()
+        }
+        if key != "name" && key != "version" && key != "edition" {
+            return Err(self.error_at(offset, "unsupported [package] key `{key}`"))
+        }
+        const seen = if key == "name" {
+            self.name is Some(_)
+        } else if key == "version" {
+            self.version is Some(_)
+        } else {
+            self.edition is Some(_)
+        }
+        if seen {
+            return Err(self.error_at(offset, "duplicate package key `{key}`"))
+        }
+        const value = self.parse_string()?
+        if value.is_empty() {
+            return Err(self.error_at(offset, "package `{key}` must not be empty"))
+        }
+        if key == "name" {
+            self.name = Some(value)
+        } else if key == "version" {
+            self.version = Some(value)
+        } else {
+            self.edition = Some(value)
+        }
+        Ok(())
+    }
+
+    /// `kind = ["lib", "bin"]`: checked, and not kept.
+    fn parse_kinds(mut self) -> Result[(), String] {
+        if !self.next_is(OPEN_BRACKET) {
+            return Err(self.fail("unsupported `kind` value; expected an array of `lib`/`bin` strings"))
+        }
+        self.pos += 1
+        var kinds = List[String].new()
+        self.skip_array_space()
+        if self.next_is(b']') {
+            return Err(self.fail("package `kind` must contain at least one target"))
+        }
+        loop {
+            const offset = self.pos
+            const value = self.parse_string()?
+            if value.as_str() != "lib" && value.as_str() != "bin" {
+                return Err(self.error_at(offset, "unsupported package kind `{value}`"))
+            }
+            if has(kinds[..], value.as_str()) {
+                return Err(self.error_at(offset, "duplicate package kind `{value}`"))
+            }
+            kinds.push(take value)
+            self.skip_array_space()
+            if self.next_is(b']') {
+                self.pos += 1
+                return Ok(())
+            }
+            if !self.next_is(b',') {
+                return Err(self.fail("expected `,` or `]` in package `kind` array"))
+            }
+            self.pos += 1
+            self.skip_array_space()
+            if self.next_is(b']') {
+                self.pos += 1
+                return Ok(())
+            }
+        }
+    }
+
+    fn parse_dependency(mut self, name: str, offset: usize) -> Result[(), String] {
+        var known = has(self.providers[..], name)
+        for d in self.deps {
+            known = known || d.0.as_str() == name
+        }
+        if known {
+            return Err(self.error_at(offset, "duplicate dependency `{name}`"))
+        }
+        if self.has_provider_key() {
+            self.parse_provider_table()?
+            self.providers.push(name.to_string())
+            return Ok(())
+        }
+        const path = self.parse_path_table()?
+        self.deps.push((name.to_string(), path))
+        Ok(())
+    }
+
+    /// Whether the inline table at the cursor has a `provider` key, in any
+    /// position; the cursor does not move.
+    fn has_provider_key(mut self) -> bool {
+        const start = self.pos
+        const found = self.scan_for_provider_key()
+        self.pos = start
+        found
+    }
+
+    /// Reads the keys of the inline table at the cursor up to a `provider`
+    /// key. It stops at the first thing it cannot read, which the parser
+    /// chosen for the table then reports.
+    fn scan_for_provider_key(mut self) -> bool {
+        if !self.next_is(OPEN_BRACE) {
+            return false
+        }
+        self.pos += 1
+        loop {
+            self.skip_horizontal_space()
+            const key = match self.parse_key() {
+                Ok(k) => k,
+                Err(_) => return false,
+            }
+            if key.as_str() == "provider" {
+                return true
+            }
+            self.skip_horizontal_space()
+            if !self.next_is(b'=') {
+                return false
+            }
+            self.pos += 1
+            self.skip_horizontal_space()
+            const read = if self.next_is(OPEN_BRACKET) {
+                self.parse_string_array("") is Ok(_)
+            } else {
+                self.parse_string() is Ok(_)
+            }
+            self.skip_horizontal_space()
+            if !read || !self.next_is(b',') {
+                return false
+            }
+            self.pos += 1
+        }
+    }
+
+    /// `{ provider = "cargo", path = "..." }` or `{ provider = "cargo",
+    /// package = "...", version = "..." }`, optionally with `features` and
+    /// `import` arrays of strings, in any order (D025).
+    fn parse_provider_table(mut self) -> Result[(), String] {
+        const start = self.pos
+        self.expect(OPEN_BRACE)?
+        var seen = List[String].new()
+        loop {
+            self.skip_horizontal_space()
+            const key_offset = self.pos
+            const key = self.parse_key()?
+            if has(seen[..], key.as_str()) {
+                return Err(self.error_at(key_offset, "duplicate dependency key `{key}`"))
+            }
+            self.skip_horizontal_space()
+            self.expect(b'=')?
+            self.skip_horizontal_space()
+            self.parse_provider_value(key.as_str(), key_offset)?
+            seen.push(take key)
+            self.skip_horizontal_space()
+            if self.next_is(b'}') {
+                self.pos += 1
+                break
+            }
+            if !self.next_is(b',') {
+                return Err(self.fail("expected `,` or `}}` in a dependency table"))
+            }
+            self.pos += 1
+        }
+        const (path, package, version) = (has(seen[..], "path"), has(seen[..], "package"), has(seen[..], "version"))
+        if path && package {
+            return Err(self.error_at(start, "a provider dependency takes `path` or `package`, not both"))
+        }
+        if !path && !package {
+            return Err(self.error_at(start, "a provider dependency needs `path` or `package`"))
+        }
+        if path && version {
+            return Err(self.error_at(start, "`version` applies to a `package` dependency, not a `path` one"))
+        }
+        // Without one, what is built depends on the day it is built.
+        if package && !version {
+            return Err(self.error_at(start, "a `package` provider dependency needs a `version`"))
+        }
+        Ok(())
+    }
+
+    /// The value of `key` in a provider dependency table.
+    fn parse_provider_value(mut self, key: str, key_offset: usize) -> Result[(), String] {
+        if key == "features" || key == "import" {
+            return self.parse_string_array(key)
+        }
+        if key != "provider" && key != "path" && key != "package" && key != "version" {
+            const takes = "a provider dependency takes `provider`, `path`, `package`, `version`, `features` and `import`"
+            return Err(self.error_at(key_offset, "unsupported dependency key `{key}`; {takes}"))
+        }
+        const value_offset = self.pos
+        const value = match self.parse_string() {
+            Ok(v) => v,
+            Err(_) => return Err(self.error_at(value_offset, "dependency `{key}` must be a quoted string")),
+        }
+        if value.is_empty() {
+            return Err(self.error_at(value_offset, "dependency `{key}` must not be empty"))
+        }
+        if key == "provider" && value.as_str() != "cargo" {
+            return Err(self.error_at(value_offset, "unsupported provider `{value}`; the only provider is `cargo`"))
+        }
+        Ok(())
+    }
+
+    /// An array of strings, which may span lines.
+    fn parse_string_array(mut self, key: str) -> Result[(), String] {
+        if !self.next_is(OPEN_BRACKET) {
+            return Err(self.fail("dependency `{key}` must be an array of strings"))
+        }
+        self.pos += 1
+        self.skip_array_space()
+        if self.next_is(b']') {
+            self.pos += 1
+            return Ok(())
+        }
+        loop {
+            const offset = self.pos
+            if self.parse_string() is Err(_) {
+                return Err(self.error_at(offset, "dependency `{key}` must be an array of strings"))
+            }
+            self.skip_array_space()
+            if self.next_is(b']') {
+                self.pos += 1
+                return Ok(())
+            }
+            if !self.next_is(b',') {
+                return Err(self.fail("expected `,` or `]` in dependency `{key}`"))
+            }
+            self.pos += 1
+            self.skip_array_space()
+            if self.next_is(b']') {
+                self.pos += 1
+                return Ok(())
+            }
+        }
+    }
+
+    /// `{ path = "dir" }`: the directory.
+    fn parse_path_table(mut self) -> Result[String, String] {
+        if !self.next_is(OPEN_BRACE) {
+            return Err(self.fail("unsupported dependency form; expected `{{ path = \"...\" }}`"))
+        }
+        self.pos += 1
+        self.skip_horizontal_space()
+        const key_offset = self.pos
+        const key = self.parse_key()?
+        if key.as_str() != "path" {
+            return Err(self.error_at(key_offset, other_key(key.as_str()).as_str()))
+        }
+        self.skip_horizontal_space()
+        self.expect(b'=')?
+        self.skip_horizontal_space()
+        const path_offset = self.pos
+        const path = match self.parse_string() {
+            Ok(p) => p,
+            Err(_) => return Err(self.error_at(path_offset, "dependency `path` must be a quoted string")),
+        }
+        if path.is_empty() {
+            return Err(self.error_at(path_offset, "dependency `path` must not be empty"))
+        }
+        self.skip_horizontal_space()
+        if self.next_is(b',') {
+            self.pos += 1
+            self.skip_horizontal_space()
+            const extra_offset = self.pos
+            const extra = self.parse_key()?
+            if extra.as_str() == "path" {
+                return Err(self.error_at(extra_offset, "duplicate dependency key `path`"))
+            }
+            return Err(self.error_at(extra_offset, other_key(extra.as_str()).as_str()))
+        }
+        self.expect(b'}')?
+        Ok(path)
+    }
+
+    fn parse_key(mut self) -> Result[String, String] {
+        const start = self.pos
+        while !self.at_end() && is_key_byte(self.byte(self.pos)) {
+            self.pos += 1
+        }
+        if self.pos == start {
+            return Err(self.fail("expected a bare key"))
+        }
+        Ok(self.input.as_str()[start..self.pos].to_string())
+    }
+
+    /// A TOML basic string, with its escapes read.
+    fn parse_string(mut self) -> Result[String, String] {
+        const start = self.pos
+        if !self.next_is(QUOTE) {
+            return Err(self.error_at(start, "expected a double-quoted string"))
+        }
+        self.pos += 1
+        var result = String.new()
+        // Where the bytes not yet copied to `result` begin.
+        var run = self.pos
+        while !self.at_end() {
+            const b = self.byte(self.pos)
+            if b == QUOTE {
+                result.push_str(self.input.as_str()[run..self.pos])
+                self.pos += 1
+                return Ok(result)
+            }
+            if b == BACKSLASH {
+                result.push_str(self.input.as_str()[run..self.pos])
+                self.pos += 1
+                self.parse_escape(mut result)?
+                run = self.pos
+            } else if b < 0x20 || b == 0x7f {
+                return Err(self.fail("control character or newline in basic string"))
+            } else {
+                self.pos += 1
+            }
+        }
+        Err(self.error_at(start, "unterminated string"))
+    }
+
+    fn parse_escape(mut self, mut output: String) -> Result[(), String] {
+        if self.at_end() {
+            return Err(self.fail("incomplete string escape"))
+        }
+        const escape = self.byte(self.pos)
+        self.pos += 1
+        if escape == b'u' {
+            return self.parse_unicode_escape(4, mut output)
+        }
+        if escape == b'U' {
+            return self.parse_unicode_escape(8, mut output)
+        }
+        const c = if escape == QUOTE {
+            '"'
+        } else if escape == BACKSLASH {
+            '\\'
+        } else if escape == b'b' {
+            char.from_u32(8).unwrap()
+        } else if escape == b't' {
+            '\t'
+        } else if escape == b'n' {
+            '\n'
+        } else if escape == b'f' {
+            char.from_u32(12).unwrap()
+        } else if escape == b'r' {
+            '\r'
+        } else {
+            return Err(self.error_at(self.pos - 1, "unsupported string escape"))
+        }
+        output.push(c)
+        Ok(())
+    }
+
+    fn parse_unicode_escape(mut self, digits: usize, mut output: String) -> Result[(), String] {
+        const start = self.pos
+        const end = start + digits
+        if end > self.input.len() {
+            return Err(self.error_at(start, "invalid Unicode escape"))
+        }
+        var value: u32 = 0
+        var i = start
+        while i < end {
+            const digit = match hex_value(self.byte(i)) {
+                Some(d) => d,
+                None => return Err(self.error_at(start, "invalid Unicode escape")),
+            }
+            value = value * 16 + digit
+            i += 1
+        }
+        const c = match char.from_u32(value) {
+            Some(c) => c,
+            None => return Err(self.error_at(start, "invalid Unicode scalar value")),
+        }
+        output.push(c)
+        self.pos = end
+        Ok(())
+    }
+
+    /// Skips blank lines and comments; whether anything is left.
+    fn skip_empty_lines(mut self) -> bool {
+        loop {
+            self.skip_horizontal_space()
+            if self.next_is(b'#') {
+                self.skip_comment()
+            }
+            if !self.consume_newline() {
+                return !self.at_end()
+            }
+        }
+    }
+
+    fn skip_array_space(mut self) {
+        loop {
+            if self.next_is(b' ') || self.next_is(b'\t') || self.next_is(b'\r') || self.next_is(b'\n') {
+                self.pos += 1
+            } else if self.next_is(b'#') {
+                self.skip_comment()
+            } else {
+                return
+            }
+        }
+    }
+
+    fn skip_horizontal_space(mut self) {
+        while self.next_is(b' ') || self.next_is(b'\t') {
+            self.pos += 1
+        }
+    }
+
+    /// The rest of the line must be blank or a comment.
+    fn finish_line(mut self) -> Result[(), String] {
+        self.skip_horizontal_space()
+        if self.next_is(b'#') {
+            self.skip_comment()
+        }
+        if self.at_end() || self.consume_newline() {
+            return Ok(())
+        }
+        Err(self.fail("trailing input after manifest value"))
+    }
+
+    fn skip_comment(mut self) {
+        while !self.at_end() && !self.next_is(b'\n') && !self.next_is(b'\r') {
+            self.pos += 1
+        }
+    }
+
+    fn consume_newline(mut self) -> bool {
+        if self.next_is(b'\n') {
+            self.pos += 1
+            return true
+        }
+        if self.next_is(b'\r') {
+            self.pos += 1
+            if self.next_is(b'\n') {
+                self.pos += 1
+            }
+            return true
+        }
+        false
+    }
+
+    fn expect(mut self, expected: u8) -> Result[(), String] {
+        if self.next_is(expected) {
+            self.pos += 1
+            return Ok(())
+        }
+        const c = char.from_u32(expected as u32).unwrap()
+        Err(self.fail("expected `{c}`"))
+    }
+}
