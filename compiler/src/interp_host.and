@@ -8,7 +8,7 @@
 // before the call and written back after it.
 
 import self.core.{HostFn}
-import self.interp_mem.{Heap, load, store, offset, undefined, int_of, signed}
+import self.interp_mem.{Heap, load, store, offset, undefined, int_of, signed, new_bytes}
 import self.value.{Value, wide, small}
 
 extern "C" {
@@ -17,6 +17,36 @@ extern "C" {
     fn and_rt_stdin_read_to_string(out: *mut String, read: *mut usize) -> i32
     fn and_rt_stream_write(fd: i32, bytes: *u8, length: usize) -> i32
     fn and_rt_stream_flush(fd: i32) -> i32
+    fn and_rt_process_id() -> u32
+    fn and_rt_cpu_count() -> usize
+    fn and_rt_target_fact(which: i32, out: *mut String)
+    fn and_rt_fs_read_utf8(path: *u8, length: usize, out: *mut String) -> i32
+    fn and_rt_fs_write(path: *u8, length: usize, data: *u8, data_length: usize) -> i32
+    fn and_rt_fs_copy(from: *u8, from_length: usize, to: *u8, to_length: usize) -> i32
+    fn and_rt_fs_op(op: i32, path: *u8, length: usize, to: *u8, to_length: usize) -> i32
+    fn and_rt_fs_exists(path: *u8, length: usize, exists: *mut bool) -> i32
+    fn and_rt_fs_read_bytes(path: *u8, length: usize, out: *mut *mut u8, out_length: *mut usize) -> i32
+    fn and_rt_fs_read_dir(path: *u8, length: usize, out: *mut String) -> i32
+    fn and_rt_command_run(
+        program: *u8,
+        program_length: usize,
+        args: *String,
+        arg_count: usize,
+        capture: bool,
+        stdout: *mut String,
+        stderr: *mut String,
+        status: *mut i32,
+    ) -> i32
+    fn and_rt_command_spawn(
+        program: *u8,
+        program_length: usize,
+        args: *String,
+        arg_count: usize,
+        err_path: *u8,
+        err_length: usize,
+        pid: *mut i64,
+    ) -> i32
+    fn and_rt_command_wait(pid: i64, status: *mut i32) -> i32
 }
 
 /// The `String` at address `at`.
@@ -30,9 +60,124 @@ fn text_at(heap: Heap, at: Value) -> String {
 
 fn code(c: i32) -> Value { Value.Int(small(c as i64)) }
 
+fn int32(v: Value) -> i32 { signed(int_of(v)) as! i32 }
+
+/// The first `n` bytes of the text `v`, as the runtime takes text: a
+/// pointer and a length (`n` is `args[k + 1]`, the text `args[k]`).
+fn span(args: [Value], k: usize) -> (*u8, usize) {
+    const s = match args[k] {
+        .Str(s) => s.as_str(),
+        _ => undefined("bytes for the runtime that are not text"),
+    }
+    const n = int_of(args[k + 1]).mag
+    if n > s.len() as u64 {
+        undefined("more bytes for the runtime than the text has")
+    }
+    (s.as_ptr(), n as! usize)
+}
+
+/// The `n` strings at address `at`.
+fn strings_at(heap: Heap, at: Value, n: u64) -> List[String] {
+    var out = List[String].new()
+    for k in 0..n {
+        out.push(text_at(heap, offset(heap, at.clone(), k as! i64)))
+    }
+    out
+}
+
+/// The file functions of `std.fs`.
+fn host_fs(h: HostFn, args: [Value], mut heap: Heap) -> Value {
+    if h is .FsOp {
+        const ((p, n), (to, m)) = (span(args, 1), span(args, 3))
+        return code(unsafe { and_rt_fs_op(int32(args[0]), p, n, to, m) })
+    }
+    const (p, n) = span(args, 0)
+    match h {
+        .FsReadUtf8 | .FsReadDir => {
+            var s = text_at(heap, args[2])
+            const out = std.ptr.addr_of_mut(mut s)
+            const c = if h is .FsReadUtf8 { unsafe { and_rt_fs_read_utf8(p, n, out) } } else { unsafe { and_rt_fs_read_dir(p, n, out) } }
+            store(mut heap, args[2], Value.Str(take s))
+            code(c)
+        },
+        .FsWrite | .FsCopy => {
+            const (q, m) = span(args, 2)
+            code(if h is .FsWrite { unsafe { and_rt_fs_write(p, n, q, m) } } else { unsafe { and_rt_fs_copy(p, n, q, m) } })
+        },
+        .FsExists => {
+            var found = load(heap, args[2]) is .Bool(true)
+            const c = unsafe { and_rt_fs_exists(p, n, std.ptr.addr_of_mut(mut found)) }
+            store(mut heap, args[2], Value.Bool(found))
+            code(c)
+        },
+        _ => read_bytes(p, n, args, mut heap),
+    }
+}
+
+/// `and_rt_fs_read_bytes`: on success the bytes are in a new allocation
+/// of the program's, which it frees, as it frees the runtime's buffer.
+fn read_bytes(p: *u8, n: usize, args: [Value], mut heap: Heap) -> Value {
+    var data = std.ptr.null[u8]()
+    var count: usize = 0
+    const c = unsafe { and_rt_fs_read_bytes(p, n, std.ptr.addr_of_mut(mut data), std.ptr.addr_of_mut(mut count)) }
+    if c == 0 {
+        var bytes = List[u8].with_capacity(count)
+        for k in 0..count {
+            bytes.push(unsafe { *data.add(k) })
+        }
+        unsafe { std.mem.free(data) }
+        const at = new_bytes(mut heap, bytes[..])
+        store(mut heap, args[2], take at)
+        store(mut heap, args[3], Value.Int(wide(false, count as u64)))
+    }
+    code(c)
+}
+
+/// The functions of `std.process` that start and await programs.
+fn host_command(h: HostFn, args: [Value], mut heap: Heap) -> Value {
+    if h is .CommandWait {
+        var raw = int32(load(heap, args[1]))
+        const c = unsafe { and_rt_command_wait(signed(int_of(args[0])), std.ptr.addr_of_mut(mut raw)) }
+        store(mut heap, args[1], Value.Int(small(raw as i64)))
+        return code(c)
+    }
+    const (p, n) = span(args, 0)
+    const count = int_of(args[3]).mag
+    const list = strings_at(heap, args[2], count)
+    const argv = list[..].as_ptr()
+    if h is .CommandSpawn {
+        const (e, m) = span(args, 4)
+        var pid = signed(int_of(load(heap, args[6])))
+        const c = unsafe { and_rt_command_spawn(p, n, argv, count as! usize, e, m, std.ptr.addr_of_mut(mut pid)) }
+        store(mut heap, args[6], Value.Int(small(pid)))
+        return code(c)
+    }
+    var (out, err) = (text_at(heap, args[5]), text_at(heap, args[6]))
+    var raw = int32(load(heap, args[7]))
+    const capture = args[4] is .Bool(true)
+    const c = unsafe {
+        and_rt_command_run(p, n, argv, count as! usize, capture, std.ptr.addr_of_mut(mut out), std.ptr.addr_of_mut(mut err), std.ptr.addr_of_mut(mut raw))
+    }
+    store(mut heap, args[5], Value.Str(take out))
+    store(mut heap, args[6], Value.Str(take err))
+    store(mut heap, args[7], Value.Int(small(raw as i64)))
+    code(c)
+}
+
 /// Runtime function `h` of arguments `args`.
 pub fn host_call(h: HostFn, args: [Value], mut heap: Heap) -> Value {
     match h {
+        .FsReadUtf8 | .FsWrite | .FsCopy | .FsOp | .FsExists | .FsReadBytes | .FsReadDir => host_fs(h, args, mut heap),
+        .CommandRun | .CommandSpawn | .CommandWait => host_command(h, args, mut heap),
+        // The interpreted program is this process, on this machine.
+        .ProcessId => Value.Int(wide(false, unsafe { and_rt_process_id() } as u64)),
+        .CpuCount => Value.Int(wide(false, unsafe { and_rt_cpu_count() } as u64)),
+        .TargetFact => {
+            var s = text_at(heap, args[1])
+            unsafe { and_rt_target_fact(int32(args[0]), std.ptr.addr_of_mut(mut s)) }
+            store(mut heap, args[1], Value.Str(take s))
+            Value.Unit
+        },
         .StdinReadLine | .StdinReadToString => {
             var s = text_at(heap, args[0])
             var n = int_of(load(heap, args[1])).mag as! usize
@@ -43,20 +188,13 @@ pub fn host_call(h: HostFn, args: [Value], mut heap: Heap) -> Value {
             code(c)
         },
         .StreamWrite => {
-            const s = match args[1] {
-                .Str(s) => s.as_str(),
-                _ => undefined("bytes to write that are not text"),
-            }
-            const n = int_of(args[2]).mag
-            if n > s.len() as u64 {
-                undefined("a write of more bytes than the text has")
-            }
-            code(unsafe { and_rt_stream_write(signed(int_of(args[0])) as! i32, s.as_ptr(), n as! usize) })
+            const (p, n) = span(args, 1)
+            code(unsafe { and_rt_stream_write(int32(args[0]), p, n) })
         },
-        .StreamFlush => code(unsafe { and_rt_stream_flush(signed(int_of(args[0])) as! i32) }),
+        .StreamFlush => code(unsafe { and_rt_stream_flush(int32(args[0])) }),
         .OsErrorMessage => {
             var s = text_at(heap, args[1])
-            unsafe { and_rt_os_error_message(signed(int_of(args[0])) as! i32, std.ptr.addr_of_mut(mut s)) }
+            unsafe { and_rt_os_error_message(int32(args[0]), std.ptr.addr_of_mut(mut s)) }
             store(mut heap, args[1], Value.Str(take s))
             Value.Unit
         },

@@ -400,6 +400,19 @@ fn allocation(heap: Heap, take v: Value, what: str) -> usize {
     }
 }
 
+/// A new allocation holding `bytes`, as memory the runtime allocated and
+/// the program frees ([mem.manual]); the null pointer for none.
+pub fn new_bytes(mut heap: Heap, bytes: [u8]) -> Value {
+    if bytes.is_empty() {
+        return null()
+    }
+    const at = allocate(mut heap, null(), bytes.len() as u64)
+    for (k, b) in bytes.enumerate() {
+        set_cell(mut heap, at, k as! i64, Value.Int(wide(false, b as u64)))
+    }
+    at
+}
+
 /// `and_mem_realloc(old, n, size)`: room for `n` elements, those of `old`
 /// kept; a new allocation if `old` is null.
 fn allocate(mut heap: Heap, take old: Value, n: u64) -> Value {

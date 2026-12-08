@@ -27,7 +27,20 @@ pub copy enum FmtClass { Int(bool, u32), F64, F32, Text, Bool, Char }
 /// interpreter is linked with the same runtime
 /// (docs/roadmap/formal-plan.md, section 2.5, a host binding). A foreign
 /// function that is not one of these is not run.
-pub copy enum HostFn { StdinReadLine, StdinReadToString, StreamWrite, StreamFlush, OsErrorMessage, CstrLen }
+pub copy enum HostFn {
+    StdinReadLine, StdinReadToString, StreamWrite, StreamFlush, OsErrorMessage, CstrLen,
+    ProcessId, CpuCount, TargetFact,
+    FsReadUtf8, FsWrite, FsCopy, FsOp, FsExists, FsReadBytes, FsReadDir,
+    CommandRun, CommandSpawn, CommandWait,
+}
+
+/// Every `HostFn`.
+const HOST_FNS: [HostFn; 19] = [
+    HostFn.StdinReadLine, HostFn.StdinReadToString, HostFn.StreamWrite, HostFn.StreamFlush, HostFn.OsErrorMessage,
+    HostFn.CstrLen, HostFn.ProcessId, HostFn.CpuCount, HostFn.TargetFact, HostFn.FsReadUtf8, HostFn.FsWrite,
+    HostFn.FsCopy, HostFn.FsOp, HostFn.FsExists, HostFn.FsReadBytes, HostFn.FsReadDir, HostFn.CommandRun,
+    HostFn.CommandSpawn, HostFn.CommandWait,
+]
 
 impl HostFn {
     /// The C symbol.
@@ -39,15 +52,33 @@ impl HostFn {
             .StreamFlush => "and_rt_stream_flush",
             .OsErrorMessage => "and_rt_os_error_message",
             .CstrLen => "and_rt_cstr_len",
+            .ProcessId => "and_rt_process_id",
+            .CpuCount => "and_rt_cpu_count",
+            .TargetFact => "and_rt_target_fact",
+            .FsReadUtf8 => "and_rt_fs_read_utf8",
+            .FsWrite => "and_rt_fs_write",
+            .FsCopy => "and_rt_fs_copy",
+            .FsOp => "and_rt_fs_op",
+            .FsExists => "and_rt_fs_exists",
+            .FsReadBytes => "and_rt_fs_read_bytes",
+            .FsReadDir => "and_rt_fs_read_dir",
+            .CommandRun => "and_rt_command_run",
+            .CommandSpawn => "and_rt_command_spawn",
+            .CommandWait => "and_rt_command_wait",
         }
     }
 
     /// How many arguments it takes.
     pub fn arity(self) -> usize {
         match self {
-            .StreamWrite => 3,
-            .StdinReadLine | .StdinReadToString | .OsErrorMessage => 2,
+            .CommandRun => 8,
+            .CommandSpawn => 7,
+            .FsOp => 5,
+            .FsWrite | .FsCopy | .FsReadBytes => 4,
+            .StreamWrite | .FsReadUtf8 | .FsExists | .FsReadDir => 3,
+            .StdinReadLine | .StdinReadToString | .OsErrorMessage | .TargetFact | .CommandWait => 2,
             .StreamFlush | .CstrLen => 1,
+            .ProcessId | .CpuCount => 0,
         }
     }
 }
@@ -55,7 +86,7 @@ impl HostFn {
 /// The runtime function with C symbol `symbol`, if the interpreter runs
 /// it.
 pub fn host_fn(symbol: str) -> HostFn? {
-    for h in [HostFn.StdinReadLine, HostFn.StdinReadToString, HostFn.StreamWrite, HostFn.StreamFlush, HostFn.OsErrorMessage, HostFn.CstrLen] {
+    for h in HOST_FNS {
         if h.symbol() == symbol {
             return Some(h)
         }

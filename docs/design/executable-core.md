@@ -2,10 +2,10 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 525 of the 545 applicable run fixtures** give the
+in slices. **Progress: 531 of the 546 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 19 are not
-interpreted (16 refused before running, and the 3 `andlang test`
+(`stage0/tests/interpreter.rs` asserts the exact count); 14 are not
+interpreted (11 refused before running, and the 3 `andlang test`
 fixtures, which the interpreter does not run yet), one is started and
 stopped as too slow (below), and none differs. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
@@ -96,12 +96,13 @@ their arguments (`starts_with`, `find`, `strip_prefix`, `to_upper`,
 of the same name of the language the compiler is written in, which is
 the runtime function the compiled program calls, so the two cannot
 disagree about Unicode; `to_string` of a float; the runtime functions
-behind the standard streams, standard input and `CStr.from_ptr`, run as
-host bindings (below); the built-in methods of an array and a view, over
-its pointer and length as the compiled program does them (`contains`,
-and in place `reverse`, `fill` and `swap`, whose two indices are checked
-in order at the call; `as_ptr` and `as_mut_ptr`, the pointer to the
-first element); and `()` passed or exchanged as a value.
+behind the standard streams, standard input, `CStr.from_ptr`, `std.fs`,
+`std.process` and the target facts of `std.env`, run as host bindings
+(below); the built-in methods of an array and a view, over its pointer
+and length as the compiled program does them (`contains`, and in place
+`reverse`, `fill` and `swap`, whose two indices are checked in order at
+the call; `as_ptr` and `as_mut_ptr`, the pointer to the first element);
+and `()` passed or exchanged as a value.
 
 The interpreter addresses memory as the compiled program does: a
 reference, a view, a borrowed parameter and a pattern binding refer to
@@ -130,22 +131,20 @@ destroying is `()`). A `String`'s buffer is not counted as an
 allocation, so forgetting a value that owns text is refused rather than
 reported differently.
 
-Mutants of each slice's rules (294 so far; one more, the value standing
+Mutants of each slice's rules (320 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed
 what the interpreter does with a run fixture or, where no fixture can
 show the rule (an address the language leaves open, a stop at undefined
 behavior, a refusal), with a program in `stage0/tests/interpreter.rs`. A
-refusal names the type or the form it stopped at: of the 16 refused, 9
-name a foreign function that has no model yet: runtime functions not
-bound so far (the process id, on the way to the file and process
-functions; 5 fixtures) and C library functions a fixture declares itself
-(`abs`, `strlen`, `ldexp`, `div`; 4). The schema in the code
-(`compiler/src/core.and`) is the part of section 2 those need: a call is
-still an operation, since nothing unwinds. Repository audit: `37063e41`.
-The design is for the self-hosted compiler, not Rust stage0. It does not
-approve #17(a), D023, or an assurance profile. “Core” below means the
-**executable** core of [sem.core], not the smaller ownership proof
-calculus or the user-facing `[core]` feature tier. No new surface
+refusal names the type or the form it stopped at: of the 11 refused, 5
+name a C library function that a fixture declares itself and that has no
+model yet (`abs` twice, `strlen`, `ldexp`, `div`). The schema in the
+code (`compiler/src/core.and`) is the part of section 2 those need: a
+call is still an operation, since nothing unwinds. Repository audit:
+`37063e41`. The design is for the self-hosted compiler, not Rust stage0.
+It does not approve #17(a), D023, or an assurance profile. “Core” below
+means the **executable** core of [sem.core], not the smaller ownership
+proof calculus or the user-facing `[core]` feature tier. No new surface
 syntax.
 
 Foreign functions (`docs/roadmap/formal-plan.md`, section 2.5). A
@@ -156,15 +155,23 @@ function the compiled program calls, with the same stream buffers, and
 output written through it and through `print` stays in order. What
 crosses is converted both ways: `text.as_ptr()` with its length crosses
 as the text, and a `*mut String` or `*mut usize` argument is read from
-the program's memory before the call and written back after it.
-`and_rt_cstr_len` is the one binding done in the interpreter's own
-memory, since its argument is a pointer into it. Any other foreign
-function, including a program's own declaration of a runtime symbol, has
-no model and is refused by its name; a test pins that. An error a
-binding reports carries the operating system's code and message, so that
-path is compared with the compiled program in a test and is not a
-fixture. `and_rt_stream_flush` is bound and has no mutant: through a
-pipe that is flushed at exit, nothing a test can see depends on it.
+the program's memory before the call and written back after it. Nineteen
+of the runtime's 23 functions are bound; the program's arguments,
+environment variables and `and_rt_utf8_string` are not, and no fixture
+needs them. A list of strings (a command's arguments) is copied out of
+the program's memory for the call. `and_rt_fs_read_bytes` returns a
+buffer the program must free: the bytes are copied into an allocation of
+the program's, counted like any other, and the runtime's buffer is freed
+at once. `and_rt_cstr_len` is the one binding done in the interpreter's
+own memory, since its argument is a pointer into it. The process id is
+the interpreter's own, which is the process the program runs in. Any
+other foreign function, including a program's own declaration of a
+runtime symbol, has no model and is refused by its name; a test pins
+that. An error a binding reports carries the operating system's code and
+message, so that path is compared with the compiled program in a test
+and is not a fixture. `and_rt_stream_flush` is bound and has no mutant:
+through a pipe that is flushed at exit, nothing a test can see depends
+on it.
 
 Two things are neither a match nor a refusal.
 `tests/run/std/map_set.and` is started and not finished: the test stops
