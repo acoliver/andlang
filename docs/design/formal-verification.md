@@ -1,5 +1,11 @@
 # Formal verification for Andlang
 
+For the additional requirements in [#11](https://github.com/acoliver/andlang/issues/11), see the
+[proposed contract adequacy and whole-program design](contract-adequacy.md),
+[research corpus](contract-research.md) and [solver examples](contract-examples.smt2).
+The extension distinguishes proving a contract from proving that it covers the required behavior.
+Its implementation choices and delivery order remain open for review.
+
 ## Executive summary
 
 Use one formal semantics to verify user programs and to establish what the self-hosted compiler,
