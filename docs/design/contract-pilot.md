@@ -4,8 +4,8 @@ Status: design, adopted as D030 on 2026-12-08 by the compiler lead. It
 is for gate (b)4 of [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md)
 and item 2 of section 4 of
 [`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). Step 1 of the
-order of work is implemented. Nothing else is, except what a sentence
-marks as measured.
+order of work is implemented, and the clause half of step 2. Nothing
+else is, except what a sentence marks as measured.
 
 ## What the gate asks
 
@@ -150,11 +150,18 @@ in the middle of its function.
 
 ### 2. Identities
 
-- **Clause:** its function, its kind and its position among the
-  function's clauses of that kind, in source order: `ensures.0` of
-  `Lexer.bytes_at`. An inherited clause is the trait method's.
-  `contract_fail` carries this in place of the text, which becomes a
-  property of the clause.
+- **Clause:** what declares it, its kind and its position among the
+  clauses of that kind there, in source order: `ensures.0 of
+  u0:lexer:Lexer.bytes_at`. What declares it is named with its module,
+  and as `Trait.method` for a trait's method, `Type.method (impl Trait)`
+  for a method of a trait impl, the type for an invariant, and the
+  template for an instance of a generic function. The printed name of a
+  function is not enough: two modules can each have a `clamp`, and two
+  traits can give one type a method of the same name. An inherited
+  clause is the trait method's, in every impl that checks it.
+  `contract_fail` carries the clause in place of the text, which becomes
+  a property of the clause. Implemented: `andlang core` lists the
+  clauses of a program, and a test pins the cases above.
 - **Check site:** an operation or terminator that can end the run other
   than by returning: arithmetic that can overflow, an index, a
   conversion that can fail, a panic, a call. It is named by its
@@ -163,7 +170,8 @@ in the middle of its function.
   lowered more than once. Positions are relative so that an edit above
   a function changes none of its identities.
 
-`andlang core` prints both. They are the identities of section 2.4 of
+`andlang core` prints both (check sites: not yet). They are the
+identities of section 2.4 of
 the plan for this fragment; the form that crosses packages is decided
 with the `.andi` formats in v0.3.
 
@@ -287,8 +295,10 @@ fixture still identical interpreted and compiled.
    `strtof`, and a rule for a program that declares the runtime's
    functions itself, are still gate 2's work; the pilot does not wait
    for them, since `lex` calls none of those functions.
-2. Identities: clause and check-site identities in the core and its
-   dump (decision 2), with the clause records of decision 1.
+2. Identities (decision 2), with the clause records of decision 1. Done
+   for clauses: the checker records each clause check it builds, the
+   core has a table of clauses, and a contract failure refers to one.
+   Not done: check-site identities.
 3. Clause functions (decision 1).
 4. `--observe` and `--alternative` (decision 5); the weak witness of
    the weakened contract, and none for the contract as written.

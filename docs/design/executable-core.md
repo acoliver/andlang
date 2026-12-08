@@ -131,7 +131,7 @@ destroying is `()`). A `String`'s buffer is not counted as an
 allocation, so forgetting a value that owns text is refused rather than
 reported differently.
 
-Mutants of each slice's rules (352 so far; one more, the value standing
+Mutants of each slice's rules (370 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed
 what the interpreter does with a run fixture or, where no fixture can
 show the rule (an address the language leaves open, a stop at undefined
@@ -198,6 +198,19 @@ gave the same bytes and status as before the change: none writes
 anything before it reaches its refusal. A test pins a refusal reached
 after output, one in a closure, one never reached, and the function that
 stands for a refused closure in the core.
+
+A contract clause has an identity in the core
+(`docs/design/contract-pilot.md`, decision 2). The program has a table
+of clauses, each with what declares it, its kind, its position among the
+clauses of that kind there, and its text; `andlang core` prints it as
+`clause 2 ensures.0 of u0:lexer:Lexer.bytes_at "..."`, and a failed
+check as `contract_fail(clause 2, Lexer.bytes_at)`, where the name is
+the one the message gives. The checker records, for each check it
+builds, the failure expression and the clause; the lowering finds the
+clause by that record, and the checked IR and the C are as before. The
+checks of one clause refer to one entry: those of an inherited clause in
+every impl, of an invariant in every method, and of a generic function's
+clause in every instance.
 
 One fixture was neither a match nor a refusal until `Map.remove` was
 fixed. `tests/run/std/map_set.and` removes 50000 of a map's 100000

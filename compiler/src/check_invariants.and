@@ -8,7 +8,7 @@
 
 import self.ast.{Ident, Span, UnOp, FnDecl, Stmt as AstStmt}
 import self.types.{Ty}
-import self.ir.{Expr, ExprKind, Block, Stmt, CallArg, ContractSide}
+import self.ir.{Expr, ExprKind, Block, Stmt, CallArg, ContractSide, ClauseKind, ClauseCheck}
 import self.globals.{Globals, Sources, fn_decl}
 import self.const_expr.{cexpr}
 
@@ -84,6 +84,8 @@ impl Globals {
             const call = self.add_expr(ExprKind.Call(inv, args), Ty.Bool, span)
             const side = if entry { ContractSide.InvariantOnEntry } else { ContractSide.InvariantOnExit }
             const fail = self.add_expr(ExprKind.ContractFail(side, text, function.to_string()), Ty.Never, span)
+            const index = self.fns[inv as usize].member.unwrap_or(0)
+            self.body.clause_checks.push(ClauseCheck { fail, owner: inv, kind: ClauseKind.Invariant, index })
             const not = self.add_expr(ExprKind.Unary(UnOp.Not, call), Ty.Bool, span)
             const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
             const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, span)

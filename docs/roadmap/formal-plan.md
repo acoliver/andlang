@@ -193,7 +193,7 @@ defect and never a pass.
 here uses it: weakness is shown by a replayed witness (2.3), not by a
 surviving mutant, and strength by a uniqueness goal (the harness half
 of DafnyCert, B3 in the corpus, without its mutant search). We keep mutating our own compiler's rules to measure
-our *tests* (352 mutants of the interpreter's rules so far); that is
+our *tests* (370 mutants of the interpreter's rules so far); that is
 evidence about the toolchain's test suite and is labelled so.
 
 ## 3. Coverage matrix for #11
@@ -206,7 +206,7 @@ capability; "Stable" is where it is part of the shipped `verify`.
 |---|---|---|---|---|---|
 | 1 | Diagnose inadequate proofs and specifications | Judgments I, A, R (2.1); statuses (2.7) | v0.2: lexer pilot, one function, I and A | v0.7 | the pilot's contracts are written and checked at run time; nothing is proved or diagnosed statically |
 | 2 | Domains and outcomes checked directly | Case coverage, feasibility and uniqueness goals over the outcome algebra (2.4) | v0.6 | v0.7 | outcomes exist in the core |
-| 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | sites carry file, span, rule |
+| 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | clauses have identities in the core; sites carry file, span, rule |
 | 4 | Composition across calls and revisions | Contract projections in `.andi`; summaries; claim sets (2.6); requirement modules | v0.3: claim set and its diff | v0.7 | contracts are in the interface by spec only |
 | 5 | Errors and resources | Outcome dispositions; must-settle duties in the ownership checker (2.4) | v0.6 | v0.7: lease example | ignoring a `Result` is a warning |
 | 6 | Foreign proof boundaries | Bindings, models, premises (2.5); foreign records in `.andi` | v0.2: interpreter runs bindings and models | v0.8: SQLite case | all 23 runtime functions bound; no models; 5 fixtures stop at a foreign call |
@@ -250,7 +250,8 @@ v0.2's definition and gate list stand. Four things change inside them:
    weak-contract witness. Their design is
    [`contract-pilot.md`](../design/contract-pilot.md) (D030). Its first
    step is done: interpreted, the compiler's `lex` prints what the
-   compiled one prints, which a test compares on three sources.
+   compiled one prints, which a test compares on three sources. Of its
+   second, clauses have identities in the core; check sites do not yet.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the
    runtime or refused for a named missing model (5 are refused so

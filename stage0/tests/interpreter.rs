@@ -698,6 +698,189 @@ fn the_interpreter_runs_the_compilers_lexer() {
     }
 }
 
+const CLAUSES_MAIN: &str = r#"import std.env
+import self.other
+
+trait Area {
+    fn size(self) -> i64
+        ensures result >= 0
+}
+
+trait Mass {
+    fn size(self) -> i64
+        ensures result >= 1
+
+    fn double(self) -> i64
+        ensures result >= 2
+    {
+        Mass.size(self) * 2
+    }
+}
+
+struct Tile { side: i64 }
+    invariant side >= 0
+    invariant side < 100
+
+impl Area for Tile {
+    fn size(self) -> i64
+        ensures result == self.side * self.side
+    {
+        self.side * self.side
+    }
+}
+
+impl Mass for Tile {
+    fn size(self) -> i64
+        ensures result == self.side + 1
+    {
+        self.side + 1
+    }
+}
+
+impl Tile {
+    pub fn grown(self) -> Tile { Tile { side: self.side + 1 } }
+}
+
+fn clamp(x: i64) -> i64
+    requires x >= 0
+    requires x < 1000
+    ensures result <= 5
+    ensures result >= 0
+{
+    if x > 5 { 5 } else { x }
+}
+
+fn count[T](xs: [T]) -> usize
+    ensures result == xs.len()
+    ensures result < 100
+{
+    xs.len()
+}
+
+fn main() {
+    const t = Tile { side: 3 }
+    const ints = [1, 2, 3]
+    const flags = [true, false]
+    println("{Area.size(t)} {Mass.size(t)} {t.double()} {t.grown().side}")
+    println("{clamp(7)} {other.clamp(70)} {count(ints[..])} {count(flags[..])}")
+    if env.args().len() > 1 {
+        println("{clamp(2000)}")
+    }
+}
+"#;
+
+const CLAUSES_OTHER: &str = r#"pub fn clamp(x: i64) -> i64
+    requires x >= 0
+    ensures result <= 10
+{
+    if x > 10 { 10 } else { x }
+}
+"#;
+
+/// The clauses of `CLAUSES_MAIN` and `CLAUSES_OTHER`, as `andlang core`
+/// lists them.
+const CLAUSE_TABLE: [&str; 15] = [
+    r#"clause 0 invariant.0 of u0:main:Tile "side >= 0""#,
+    r#"clause 1 invariant.1 of u0:main:Tile "side < 100""#,
+    r#"clause 2 ensures.0 of u0:main:Area.size "result >= 0""#,
+    r#"clause 3 ensures.0 of u0:main:Tile.size (impl Area) "result == self.side * self.side""#,
+    r#"clause 4 ensures.0 of u0:main:Mass.size "result >= 1""#,
+    r#"clause 5 ensures.0 of u0:main:Tile.size (impl Mass) "result == self.side + 1""#,
+    r#"clause 6 ensures.0 of u0:main:Mass.double "result >= 2""#,
+    r#"clause 7 requires.0 of u0:main:clamp "x >= 0""#,
+    r#"clause 8 requires.1 of u0:main:clamp "x < 1000""#,
+    r#"clause 9 ensures.0 of u0:main:clamp "result <= 5""#,
+    r#"clause 10 ensures.1 of u0:main:clamp "result >= 0""#,
+    r#"clause 11 requires.0 of u0:other:clamp "x >= 0""#,
+    r#"clause 12 ensures.0 of u0:other:clamp "result <= 10""#,
+    r#"clause 13 ensures.0 of u0:main:count "result == xs.len()""#,
+    r#"clause 14 ensures.1 of u0:main:count "result < 100""#,
+];
+
+/// Each function of that program with contract checks, and the clauses
+/// its checks refer to.
+const CLAUSE_CHECKS: [&str; 8] = [
+    "Tile.size: 0 1 2 3",
+    "Tile.size: 0 1 4 5",
+    "Tile.double: 6",
+    "Tile.grown: 0 1 0 1",
+    "clamp: 7 8 9 10",
+    "clamp: 11 12",
+    "count: 13 14",
+    "count: 13 14",
+];
+
+/// The clause lines of a core dump, and for each function with contract
+/// checks its name (without an instance's number) and their clauses.
+fn clause_lines(dump: &str) -> (Vec<String>, Vec<String>) {
+    let (mut clauses, mut checks) = (Vec::new(), Vec::<String>::new());
+    let mut entered = None;
+    for line in dump.lines() {
+        if line.starts_with("  clause ") {
+            clauses.push(line.trim().to_string());
+        } else if let Some(rest) = line.strip_prefix("  fn ") {
+            let name = rest.split(' ').nth(1).unwrap_or_default();
+            entered = Some(match name.rsplit_once(".g") {
+                Some((plain, n)) if n.bytes().all(|b| b.is_ascii_digit()) => plain,
+                _ => name,
+            });
+        } else if let Some(rest) = line.trim().strip_prefix("contract_fail(clause ") {
+            if let Some(name) = entered.take() {
+                checks.push(format!("{name}:"));
+            }
+            let clause = rest.split(',').next().unwrap_or_default();
+            checks.last_mut().expect("a function").push_str(&format!(" {clause}"));
+        }
+    }
+    (clauses, checks)
+}
+
+/// A contract clause has an identity in the core
+/// (`docs/design/contract-pilot.md`, decision 2): what declares it, its
+/// kind, and its position among the clauses of that kind there. Two
+/// functions of one name in two modules, the methods two traits give one
+/// type, a trait's clause and an impl's own, and the two invariants of a
+/// struct are told apart; an inherited clause is the trait's, wherever
+/// it is checked; the instances of a generic function check one clause.
+/// Lines added above the declarations change no identity, and a failure
+/// is reported with the text of its clause. (The compiled program cannot
+/// be compared: two traits' methods of one name do not compile, #47.)
+#[test]
+fn clauses_have_identities() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-clauses");
+    let package = |name: &str, above: &str| {
+        let root = dir.join(name);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let manifest = "[package]\nname = \"clauses\"\nversion = \"0.1.0\"\nedition = \"2027\"\n";
+        std::fs::write(root.join("andlang.toml"), manifest).unwrap();
+        std::fs::write(root.join("src").join("main.and"), format!("{above}{CLAUSES_MAIN}")).unwrap();
+        std::fs::write(root.join("src").join("other.and"), CLAUSES_OTHER).unwrap();
+        root
+    };
+    let observe = |args: &[&str], root: &Path, rest: &[&str]| {
+        Command::new(compiler())
+            .current_dir(fixtures::root())
+            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+            .args(args)
+            .arg(root)
+            .args(rest)
+            .output()
+            .unwrap_or_else(|e| panic!("{args:?}: {e}"))
+    };
+    let (plain, moved) = (package("plain", ""), package("moved", "// moved\n//\n\n"));
+    let core = observe(&["core", "--error-format=short"], &plain, &[]);
+    assert!(core.status.success(), "{}", fixtures::show(&core.stderr));
+    let (clauses, checks) = clause_lines(&String::from_utf8_lossy(&core.stdout));
+    assert_eq!(clauses, CLAUSE_TABLE);
+    assert_eq!(checks, CLAUSE_CHECKS);
+    let core = observe(&["core", "--error-format=short"], &moved, &[]);
+    assert_eq!(clause_lines(&String::from_utf8_lossy(&core.stdout)).0, CLAUSE_TABLE, "moved down");
+    let run = observe(&["interp", "--error-format=short"], &plain, &["--", "x"]);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(101), "{stderr}");
+    assert!(stderr.starts_with("panic: precondition failed: x < 1000\n  in clamp, called at "), "{stderr}");
+}
+
 /// Only a debug build reports the heap allocations still live at exit:
 /// the interpreter and a release build agree on the box fixtures.
 #[test]

@@ -175,6 +175,32 @@ pub enum Stmt {
 /// Which kind of contract check failed, and so whose bug it is.
 pub copy enum ContractSide { Precondition, Postcondition, InvariantOnEntry, InvariantOnExit }
 
+/// The kinds of contract clause. A `requires(safety)` clause is a
+/// `requires` clause checked at another level.
+pub copy enum ClauseKind { Requires, Ensures, Invariant }
+
+impl ClauseKind {
+    pub fn name(self) -> str {
+        match self {
+            .Requires => "requires",
+            .Ensures => "ensures",
+            .Invariant => "invariant",
+        }
+    }
+}
+
+/// A check of a contract clause in a body: its `ContractFail`
+/// expression, and which clause it checks. The clause is named by the
+/// function that declares it (`owner`: the trait's method for an
+/// inherited clause, the hidden method for an invariant), its kind, and
+/// its position among that function's clauses of the kind.
+pub copy struct ClauseCheck {
+    pub fail: Id[Expr]
+    pub owner: u32
+    pub kind: ClauseKind
+    pub index: u32
+}
+
 pub enum ExprKind {
     Int(Wide),
     Float(f64),

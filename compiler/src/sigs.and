@@ -111,6 +111,37 @@ impl Globals {
         }
     }
 
+    /// What the clauses declared by function `i` belong to, as a clause
+    /// identity names it: the module, then `Trait.method` for a trait's
+    /// method, `Type.method (impl Trait)` for a method of a trait impl,
+    /// the type for an invariant, and `Type.method` or the name
+    /// otherwise. An instance of a generic function is its template, so
+    /// every instance checks the same clause.
+    pub fn clause_owner(self, src: Sources, i: usize) -> String {
+        var t = i
+        if self.fns[i].inst is Some(inst) {
+            t = inst.0 as usize
+        }
+        ref info = self.fns[t]
+        const f = fn_decl(src, info.decl, info.member)
+        const label = self.module_label(src, info.decl.file)
+        if info.trait_id is Some(tid) {
+            return "{label}:{self.trait_decl_name(src, tid)}.{f.name.name}"
+        }
+        const of = match info.owner {
+            Some(o) => self.ty_name(src, self.nominal_template(o)),
+            None => String.new(),
+        }
+        if info.invariant_of is Some(_) {
+            return "{label}:{of}"
+        }
+        const name = if of.is_empty() { f.name.name.clone() } else { "{of}.{f.name.name}" }
+        if info.implements is Some(m) && self.fns[m as usize].trait_id is Some(tid) {
+            return "{label}:{name} (impl {self.trait_decl_name(src, tid)})"
+        }
+        "{label}:{name}"
+    }
+
     /// The IR name: `Type.method`, or `@symbol` for a foreign function.
     pub fn fn_ir_name(self, src: Sources, i: usize) -> String {
         const f = fn_decl(src, self.fns[i].decl, self.fns[i].member)

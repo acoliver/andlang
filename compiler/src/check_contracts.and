@@ -7,7 +7,7 @@
 import self.check_purity.{Purity}
 import self.ast.{Block as AstBlock, Contract, ContractKind, FnDecl, Span, UnOp, Arg, Expr as AstExpr}
 import self.types.{Ty}
-import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, ContractSide}
+import self.ir.{Expr, ExprKind, Block, Stmt, LocalKind, ContractSide, ClauseKind, ClauseCheck}
 import self.body.{ContractCtx}
 import self.check_invariants.{InvariantPlan}
 import self.value.{wide}
@@ -173,6 +173,8 @@ impl Globals {
         const text = self.source_text(src, cspan)
         self.body.file = saved
         const fail = self.add_expr(ExprKind.ContractFail(if c.kind is .Ensures { ContractSide.Postcondition } else { ContractSide.Precondition }, text, function.to_string()), Ty.Never, c.span)
+        const kind = if c.kind is .Ensures { ClauseKind.Ensures } else { ClauseKind.Requires }
+        self.body.clause_checks.push(ClauseCheck { fail, owner: c.owner, kind, index: c.index })
         const not = self.add_expr(ExprKind.Unary(UnOp.Not, cond), Ty.Bool, c.span)
         const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
         const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, c.span)
@@ -239,27 +241,43 @@ impl Globals {
                 self.error("E0200", file, f.name.span, "stage0 needs an impl of a method with contracts to use the trait's parameter names".to_string())
             }
             if !renamed {
-                for c in tr.contracts {
-                    out.push(Clause { kind: c.kind, expr: c.expr, span: c.span, file: td.file })
+                for (k, c) in tr.contracts.enumerate() {
+                    out.push(Clause { kind: c.kind, expr: c.expr, span: c.span, file: td.file, owner: t, index: clause_index(tr.contracts[..], k) })
                     texts.push(text_in(src, td.file, c.span))
                 }
             }
         }
-        for c in f.contracts {
+        for (k, c) in f.contracts.enumerate() {
             if !texts.contains(text_in(src, file, c.span)) {
-                out.push(Clause { kind: c.kind, expr: c.expr, span: c.span, file })
+                out.push(Clause { kind: c.kind, expr: c.expr, span: c.span, file, owner: i as! u32, index: clause_index(f.contracts[..], k) })
             }
         }
         Some(out)
     }
 }
 
-/// A contract clause and the file it is written in.
+/// A contract clause and the file it is written in; the function that
+/// declares it (the trait's method, for an inherited clause) and its
+/// position among that function's clauses of its kind.
 pub copy struct Clause {
     pub kind: ContractKind
     pub expr: Id[AstExpr]
     pub span: Span
     pub file: u32
+    pub owner: u32
+    pub index: u32
+}
+
+/// The position of clause `k` among those of its kind before it:
+/// `ensures`, or `requires` with or without `(safety)`.
+fn clause_index(cs: [Contract], k: usize) -> u32 {
+    var n: u32 = 0
+    for j in 0..k {
+        if (cs[j].kind is .Ensures) == (cs[k].kind is .Ensures) {
+            n += 1
+        }
+    }
+    n
 }
 
 /// The source text of `span` in `file`.

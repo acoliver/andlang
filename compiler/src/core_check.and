@@ -48,6 +48,9 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
             const here = "{at} op {k}"
             validate_op(p, f, here.as_str(), op, mut defined, mut problems)
         }
+        if blk.term is .ContractFail(_, c, _) && c as usize >= p.clauses.len() {
+            problems.push("{at}: clause {c} does not exist")
+        }
         validate_term(f, at.as_str(), blk, defined[..], mut problems)
     }
 }

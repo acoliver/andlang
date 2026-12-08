@@ -15,7 +15,7 @@ import self.ast.{Span, BinOp, UnOp}
 import self.types.{Ty, IntTy}
 import self.value.{Wide, Value, show_value}
 import self.token.{quoted}
-import self.ir.{FmtSpec, ContractSide}
+import self.ir.{FmtSpec, ContractSide, ClauseKind}
 
 /// A primitive with a fixed meaning (a closed set, not a user symbol).
 /// What a formatted value's type is, as formatting distinguishes it: an
@@ -379,9 +379,10 @@ pub enum CoreTerm {
     /// Ends the process with the status in value `.0` ([err.exit]).
     Exit(u32),
     /// A contract that does not hold ([contract.check]): status 101, the
-    /// kind of contract, its text and the function. A precondition is
-    /// reported at the call ([contract.meaning]).
-    ContractFail(ContractSide, String, String),
+    /// kind of check, the clause (an index in `CoreProgram.clauses`) and
+    /// the function as a message names it. A precondition is reported at
+    /// the call ([contract.meaning]).
+    ContractFail(ContractSide, u32, String),
     /// Control cannot reach here.
     Unreachable,
     /// The function has a form the interpreter does not run yet, which
@@ -445,6 +446,17 @@ pub struct SourceFile {
     pub text: String
 }
 
+/// A contract clause of the program: what declares it
+/// (`sigs.clause_owner`), its kind, its position among the clauses of
+/// that kind there, in source order, and its text. The first three are
+/// its identity; no position in a file is part of it.
+pub struct CoreClause {
+    pub owner: String
+    pub kind: ClauseKind
+    pub index: u32
+    pub text: String
+}
+
 pub struct CoreBlock {
     pub ops: List[CoreOp]
     /// The site of each operation, then of the terminator.
@@ -497,6 +509,8 @@ pub struct CoreProgram {
     /// What `std.env.args()` gives the program: its name, then the
     /// arguments after `--`.
     pub args: List[String]
+    /// The clauses the program's contract checks refer to.
+    pub clauses: List[CoreClause]
 }
 
 /// The core program as text: deterministic, one operation per line, for
@@ -515,6 +529,9 @@ pub fn dump_core(p: CoreProgram) -> String {
     }
     for (i, v) in p.statics.enumerate() {
         out.push_str("  static {i} {show_value(v)}\n")
+    }
+    for (i, c) in p.clauses.enumerate() {
+        out.push_str("  clause {i} {c.kind.name()}.{c.index} of {c.owner} {quoted(c.text.as_str())}\n")
     }
     for (i, f) in p.fns.enumerate() {
         const env = if f.env { " env" } else { "" }
@@ -604,7 +621,7 @@ fn dump_term(t: CoreTerm) -> String {
         .Goto(b) => "goto {b}",
         .Branch(c, t, e) => "branch v{c} ? {t} : {e}",
         .Abort(inputs) => "abort({dump_inputs(inputs[..])})",
-        .ContractFail(_, text, f) => "contract_fail({quoted(text.as_str())}, {f})",
+        .ContractFail(_, c, f) => "contract_fail(clause {c}, {f})",
         .Exit(v) => "exit v{v}",
         .Unreachable => "unreachable".to_string(),
         .Refuse(what) => "refuse({quoted(what.as_str())})",
