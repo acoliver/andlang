@@ -189,7 +189,7 @@ For the lease pool, prove acquisition behaves as one atomic removal from the fre
 
 ## 7. Implementation, cost and acceptance
 
-Publish abstract protocols and contract statements through the existing .andi projections. Resolve evidence separately for the selected provider. Follow the [authorship and approval rules](protocols.md) for inline .and or optional typed .andf sources. Keep a single authoritative declaration for each promise.
+Publish abstract protocols and contract statements through the existing .andi projections. Resolve evidence separately for the selected provider. Follow the [authorship and approval rules](protocols.md) for inline contracts or separate modules of ghost items (D028: one grammar, no `.andf` file type). Keep a single authoritative declaration for each promise.
 
 Reuse D023 typed clauses before runtime lowering, the checked core, verification condition generator, independent replay, interface projections and artifact binding. Extend the logical IR with guarded outcomes, observations, traces, duties, history and relational goals. Keep these separate from executable contracts. Preserve source IDs through elaboration and generated cleanup. Add a requirement manifest to the build graph with explicit roots, claims and protected policy. Export checked summaries and proof dependencies through package interfaces. Avoid global inlining. A caller using an unchanged summary may reuse its proof once the replacement provider establishes that same summary.
 

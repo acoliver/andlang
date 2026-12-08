@@ -1,6 +1,6 @@
 # Protocols, refinement and contract ownership
 
-**Adopted as D028, with the amendments in [the formal plan](../roadmap/formal-plan.md) section 2: where this text says `.andf`, read "a module of ghost items" in the one grammar.** Design for [#11](https://github.com/acoliver/andlang/issues/11). This defines the stateful part of [contract adequacy](contract-adequacy.md) using [D023](formal-verification.md) and the existing [package projections](build-architecture.md). The capability is required. Spelling, file suffixes and staging are proposed. Examples are design notation. The compiler does not implement them today.
+**Adopted as D028, with the amendments in [the formal plan](../roadmap/formal-plan.md) section 2: the formal modules of section 4 are ordinary `.and` modules of ghost items, not a second file type.** Design for [#11](https://github.com/acoliver/andlang/issues/11). This defines the stateful part of [contract adequacy](contract-adequacy.md) using [D023](formal-verification.md) and the existing [package projections](build-architecture.md). The capability is required. Spelling, file suffixes and staging are proposed. Examples are design notation. The compiler does not implement them today.
 
 ## What belongs in the language
 
@@ -125,17 +125,17 @@ Public contracts are part of the package interface. Authorship, visibility, trus
 | Location | Author and contents | Who reads it |
 |---|---|---|
 | `src/pool.and` | Implementation. Small inline contracts, local invariants, proof hints and a binding to a named protocol operation when useful | Developers, agents and compiler |
-| `spec/pool.andf` | Optional authored formal module. Public protocol, abstract types, contract cases, laws and permitted assumptions | Reviewers, compiler and verifier |
-| `proof/pool.andf` | Optional separate formal module. Private representation relation, derived lemmas, history and refinement arguments | Implementers and verifier |
+| `spec/pool.and` | Optional authored formal module (ghost items only). Public protocol, abstract types, contract cases, laws and permitted assumptions | Reviewers, compiler and verifier |
+| `proof/pool.and` | Optional separate formal module (ghost items only). Private representation relation, derived lemmas, history and refinement arguments | Implementers and verifier |
 | Generated `.andi` | Canonical exported semantic, ABI, code and proof projections with independently hashed dependencies | Tools and downstream packages |
 | Evidence store | Content-addressed proofs, assumption manifests, replay results, diagnostics and traces bound to statement, provider and artifact | Verifier, CI and auditors |
 
-Both formal roles use the same proposed .andf grammar and type system. The directories are conventions. Support entirely inline use for small packages. A source contract can be protected inline too. Separate files make a read-only agent workspace and targeted review easier. A single declaration owns each clause. Extra implementation assertions generate goals and cannot override public cases, narrow the domain or silently become caller premises. Check any extra published promise for compatibility. Invariant obligations on internal loops can change without editing the required behavior.
+Both formal roles are ordinary modules of `ghost` and `proof` items in the one grammar and type system (D028: there is no separate `.andf` file type; a module of only such items generates no code). The directories are conventions. Support entirely inline use for small packages. A source contract can be protected inline too. Separate files make a read-only agent workspace and targeted review easier. A single declaration owns each clause. Extra implementation assertions generate goals and cannot override public cases, narrow the domain or silently become caller premises. Check any extra published promise for compatibility. Invariant obligations on internal loops can change without editing the required behavior.
 
 ### Example attachment, illustrative syntax
 
 ```text
-spec/pool.andf
+spec/pool.and
   public protocol Slot ...                         // definition above
   public contract Acquire = Slot.try_acquire
 
@@ -145,7 +145,7 @@ src/pool.and
       implements Acquire(self.id, c)
   { ... }
 
-proof/pool.andf
+proof/pool.and
   refine self.pool.try_acquire implements self.spec.pool.Acquire
       via represents_slot
   ... private invariant, correspondence proof and lemmas ...
