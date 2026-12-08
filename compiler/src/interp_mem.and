@@ -193,24 +193,11 @@ pub fn store(mut heap: Heap, at: Value, take x: Value) {
     put(mut heap.allocs[a][k], path_of(at), take x)
 }
 
-/// The number of elements of the array or slice at address `at`.
-pub fn count_at(heap: Heap, at: Value) -> usize {
-    const (a, k) = target(heap, at)
-    parts_at(heap.allocs[a][k], path_of(at))
-}
-
-/// The number of parts of the part of `v` at `path`.
-fn parts_at(v: Value, path: [Part]) -> usize {
-    const items = members(v)
-    if path.is_empty() {
-        return items.len()
-    }
-    parts_at(items[position(path[0], items.len())], path[1..])
-}
-
 /// Where a step of a pointer's path goes among `n` parts.
 fn position(part: Part, n: usize) -> usize {
     match part {
+        // A pointer into the payload of a variant the value no longer is.
+        .Field(i) if i as usize >= n => undefined("an access to a part of a value that is no longer there"),
         .Field(i) => i as usize,
         .Elem(i) => {
             if i < 0 || i as! usize >= n {
@@ -268,20 +255,6 @@ fn cell(heap: Heap, v: Value, off: i64) -> Value { load(heap, offset(heap, v.clo
 fn set_cell(mut heap: Heap, v: Value, off: i64, take x: Value) {
     const at = offset(heap, v.clone(), off)
     store(mut heap, at, take x)
-}
-
-/// The live values of a `List` value (its pointer, length and capacity)
-/// as a view.
-pub fn cells(heap: Heap, list: Value) -> Value {
-    const (ptr, len) = match list {
-        .Agg(fields) => (fields[0].clone(), int_of(fields[1]).mag),
-        _ => undefined("a list that is not one"),
-    }
-    var out = List[Value].with_capacity(len as! usize)
-    for k in 0..len {
-        out.push(cell(heap, ptr, k as! i64))
-    }
-    Value.Agg(take out)
 }
 
 /// Whether two pointers are the same address.

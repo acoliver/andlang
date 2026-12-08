@@ -134,14 +134,21 @@ impl Lower {
                     .Unit => vals.push(self.lit(Lit.Static(Value.Unit), span)),
                     .Never => return Ok(None),
                 },
-                // A view is held as a copy of its elements, so a write
-                // through one lent as `mut` would not reach them.
-                .Mut(p, _) if place_type(g, b, p) is .Slice(_) => return Err(self.refuse(span, "a view lent as `mut`")),
+                // A `mut` view is passed as the view: what is written
+                // through it are the elements it points at
+                // (emit_types.and `param_by_pointer`).
+                .Mut(p, _) if place_type(g, b, p) is .Slice(_) => match self.read_place(g, src, b, p, span)? {
+                    .Value(v) => vals.push(v),
+                    _ => return Ok(None),
+                },
                 .Mut(p, at) => match self.mut_ref(g, src, b, p, at)? {
                     .Value(v) => vals.push(v),
                     _ => return Ok(None),
                 },
-                .MutView(_, _, _) => return Err(self.refuse(span, "a `mut` view argument")),
+                .MutView(e, _, _) => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(None),
+                },
             }
         }
         var inputs = List[Input].new()
@@ -174,12 +181,13 @@ impl Lower {
 
     /// A `mut` parameter, and a borrowed one taken by address
     /// (`borrowed_by_address`), holds the address of the argument's
-    /// place: the parameter names what that points at.
+    /// place: the parameter names what that points at. A `mut` view is
+    /// the view itself.
     pub fn by_address(mut self, b: Body, params: [u32], ret_borrows: bool) {
         for p in params {
             ref l = b.locals[p as usize]
             const lent = match l.kind {
-                .Param(.Mut) => true,
+                .Param(.Mut) => !(l.ty is .Slice(_)),
                 .Param(mode) => borrowed_by_address(mode, l.ty, ret_borrows),
                 _ => false,
             }

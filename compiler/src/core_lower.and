@@ -550,8 +550,8 @@ impl Lower {
                 Ok(Out.Value(v))
             },
             .Field(..) | .Index(..) | .Deref(_) | .Static(_) => self.projection(g, src, b, e),
-            .AddrOf(p, false) => self.read_place(g, src, b, p, span),
-            .AddrOf(p, true) => self.mut_ref(g, src, b, p, span),
+            // A reference, shared or `mut`, is the address of its place.
+            .AddrOf(p, _) => self.mut_ref(g, src, b, p, span),
             .Struct(_, fields) => self.build_struct(g, src, b, span, Prim.Build, fields[..]),
             .Variant(_, v, fields) => self.build_struct(g, src, b, span, Prim.Variant(v), fields[..]),
             .Match(scrut, arms, moves) => self.match_expr(g, src, b, ty, span, scrut, arms[..], moves),

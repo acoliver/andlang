@@ -2,12 +2,10 @@
 // arrays, reads and writes of a path into a local, indexing, slicing
 // and `mut` arguments (docs/design/executable-core.md, section 4).
 //
-// An aggregate is a value in its slot, and a view (`[T]`) is a copy of
-// the elements it views. The law of exclusivity ([own.excl]) makes
-// that the same as reading through the original: nothing can change
-// the viewed elements while the view is live. Writing through a view
-// is a different matter: a copy would not reach the elements, so a
-// view lent as `mut` is refused (`core_fn.and` `call_arguments`).
+// An aggregate is a value in its slot. A view (`[T]`) is a pointer to
+// its first element and a length, as the compiled program holds one, so
+// an element of a view is the element of what it views, to read and to
+// write (`core_mem.and` `seq_parts`).
 
 import self.ast.{Span}
 import self.types.{Ty, IntTy}
@@ -17,7 +15,6 @@ import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
 import self.value.{wide, Value}
-import self.core_mem.{is_list, place_type}
 
 /// A type whose values the core holds so far: integers, booleans, text,
 /// tuples, arrays and views of them, structs whose destruction and
@@ -162,31 +159,20 @@ impl Lower {
                         Some(v) => v,
                         None => return Ok(None),
                     }
-                    // A `List`'s element is reached through its pointer,
-                    // checked against its length.
-                    if is_list(g, t) {
-                        steps.push(Step.Field(1))
-                        const len = self.get_at(id, steps[..], at)
-                        const _ = steps.pop()
-                        const checked = self.compute(Prim.Bound, [self.fb.here(k, at), len][..], at, Rule.Place)
+                    const len = self.length_at(g, id, steps[..], t, at)
+                    const checked = self.compute(Prim.Bound, [self.fb.here(k, at), len][..], at, Rule.Place)
+                    // An array's element is a part of it; a view's and a
+                    // `List`'s is reached through its pointer.
+                    if t is .Array(_) {
+                        steps.push(Step.Index(checked))
+                    } else {
                         steps.push(Step.Field(0))
                         steps.push(Step.Cell(checked))
-                        t = g.proj_ty(t, pr)
-                        continue
                     }
-                    const len = self.length_at(g, id, steps[..], t, at)
-                    var inputs = List[Input].new()
-                    inputs.push(Input.Copy(self.fb.here(k, at)))
-                    inputs.push(Input.Copy(len))
-                    const checked = self.fb.value()
-                    self.emit(CoreOp.Compute(Some(checked), Prim.Bound, take inputs), at, Rule.Place)
-                    steps.push(Step.Index(checked))
                 },
-                // A shared reference is held as what it refers to, and a
-                // box as its contents.
-                .Deref if t is .Ref(r) && !g.tables.refs[r as usize].1 => {},
+                // A box is held as its contents.
                 .Deref if t is .Boxed(_) => {},
-                // A `mut ref` and a raw pointer are the address of what
+                // A reference and a raw pointer are the address of what
                 // they refer to.
                 .Deref if t is .Ptr(_) || t is .Ref(_) => steps.push(Step.Deref),
                 .Deref => return Err(self.refuse(span, "a dereference of this type")),
@@ -291,16 +277,19 @@ impl Lower {
         out
     }
 
-    /// The length of the sequence of type `t` at `steps` into slot `id`.
+    /// The length of the sequence of type `t` at `steps` into slot `id`:
+    /// an array's is its type's, a view's and a `List`'s its second part.
     fn length_at(mut self, g: Globals, id: u32, steps: [Step], t: Ty, span: Span) -> u32 {
         if t is .Array(a) {
             const n = g.tables.arrays[a as usize].1
             return self.lit(Lit.Int(wide(false, n), IntTy.Usize), span)
         }
-        // Counted where it is: a copy of the sequence for every index
-        // would cost its length each time.
-        const at = self.addr_at(id, steps, span)
-        self.compute(Prim.CountAt, [at][..], span, Rule.Place)
+        var path = List[Step].new()
+        for st in steps {
+            path.push(st)
+        }
+        path.push(Step.Field(1))
+        self.get_at(id, path[..], span)
     }
 
     /// The number of elements of the sequence value `seq`.
@@ -366,21 +355,27 @@ impl Lower {
                     Some(v) => v,
                     None => return Ok(Out.Never),
                 }
+                // Held for the read, as the compiled program holds a
+                // temporary sequence.
+                const held = self.fb.slot()
+                self.store(held, seq, span, Rule.Place)
                 const k = match self.operand(g, src, b, idx)? {
                     Some(v) => v,
                     None => return Ok(Out.Never),
                 }
-                const seq = self.cells_of(g, seq, b.exprs.get(base).ty, span)
-                const n = self.count(seq, span)
+                const (ptr, n) = self.seq_parts(g, held, [][..], b.exprs.get(base).ty, span)
                 const checked = self.compute(Prim.Bound, [self.fb.here(k, span), n][..], span, Rule.Place)
-                Ok(Out.Value(self.compute(Prim.Element, [self.fb.here(seq, span), checked][..], span, Rule.Place)))
+                const at = self.compute(Prim.Raw("PtrAdd"), [ptr, checked][..], span, Rule.Place)
+                Ok(Out.Value(self.compute(Prim.Raw("PtrRead"), [at][..], span, Rule.Place)))
             },
-            // A box is its contents, and a shared reference what it
-            // refers to.
+            // A box is its contents.
             .Deref(base) if b.exprs.get(base).ty is .Boxed(_) => self.expr(g, src, b, base),
-            .Deref(base) if b.exprs.get(base).ty is .Ref(r) && !g.tables.refs[r as usize].1 => self.expr(g, src, b, base),
-            // What a raw pointer or a `mut ref` that is not a place
-            // points at.
+            // What a raw pointer or a reference that is not a place points
+            // at; a `()` has nothing to read.
+            .Deref(base) if x.ty is .Unit => match self.expr(g, src, b, base)? {
+                .Never => Ok(Out.Never),
+                _ => Ok(Out.Unit),
+            },
             .Deref(base) if b.exprs.get(base).ty is .Ptr(_) || b.exprs.get(base).ty is .Ref(_) => {
                 self.apply(g, src, b, span, Prim.Raw("PtrRead"), base, Rule.Place)
             },
@@ -450,13 +445,24 @@ impl Lower {
     }
 
     /// `seq[lo..hi]` (or `..=`): the sequence, then the bounds; a
-    /// missing bound is the start or the end (`sem.desugar.slice`).
+    /// missing bound is the start or the end (`sem.desugar.slice`). A
+    /// view of a sequence points into it; a `str`'s is its text.
     pub fn slice(mut self, g: Globals, src: Sources, b: Body, span: Span, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?, inclusive: bool) -> Result[Out, Unsupported] {
         const bt = b.exprs.get(base).ty
         const text = bt is .Str || bt is .String
-        const seq = match self.operand(g, src, b, base)? {
-            Some(v) => self.cells_of(g, v, bt, span),
-            None => return Ok(Out.Never),
+        var (seq, len): (u32, u32) = (0, 0)
+        if text {
+            seq = match self.operand(g, src, b, base)? {
+                Some(v) => v,
+                None => return Ok(Out.Never),
+            }
+        } else {
+            const parts = match self.view_parts(g, src, b, base, span)? {
+                Some(x) => x,
+                None => return Ok(Out.Never),
+            }
+            seq = parts.0
+            len = parts.1
         }
         var l = self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)
         if lo is Some(x) {
@@ -465,7 +471,7 @@ impl Lower {
                 None => return Ok(Out.Never),
             }
         }
-        var h: u32 = 0
+        var h = len
         if hi is Some(x) {
             h = match self.operand(g, src, b, x)? {
                 Some(v) => v,
@@ -477,30 +483,52 @@ impl Lower {
             }
         } else if text {
             h = self.compute(Prim.Text("Len"), [self.fb.here(seq, span)][..], span, Rule.Slice)
-        } else {
-            h = self.count(seq, span)
         }
-        const vs = [self.fb.here(seq, span), self.fb.here(l, span), self.fb.here(h, span)]
-        const prim = if text { Prim.TextRange(lo is Some(_), hi is Some(_)) } else { Prim.Range(lo is Some(_), hi is Some(_)) }
-        Ok(Out.Value(self.compute(prim, vs[..], span, Rule.Slice)))
+        const (s, l, h) = (self.fb.here(seq, span), self.fb.here(l, span), self.fb.here(h, span))
+        if text {
+            return Ok(Out.Value(self.compute(Prim.TextRange(lo is Some(_), hi is Some(_)), [s, l, h][..], span, Rule.Slice)))
+        }
+        const n = self.fb.here(len, span)
+        Ok(Out.Value(self.compute(Prim.Range(lo is Some(_), hi is Some(_)), [s, n, l, h][..], span, Rule.Slice)))
     }
 
-    /// The length of the sequence `r`: of a place, counted where it is;
-    /// of any other expression, of its value. None if it never completes.
-    fn place_length(mut self, g: Globals, src: Sources, b: Body, r: Id[Expr], span: Span) -> Result[u32?, Unsupported] {
-        if place_in(b, r) is Some(p) {
-            const t = place_type(g, b, p)
-            if t is .Slice(_) || t is .Array(_) {
-                return Ok(match self.locate(g, src, b, p, span)? {
-                    Some(at) => Some(self.length_at(g, at.slot, at.steps[..], at.ty, span)),
-                    None => None,
-                })
-            }
+    /// The pointer to the first element and the length of the sequence
+    /// `base`: of a place, where it is; of any other value, in a slot
+    /// that holds it. None if it never completes.
+    fn view_parts(mut self, g: Globals, src: Sources, b: Body, base: Id[Expr], span: Span) -> Result[(u32, u32)?, Unsupported] {
+        const t = b.exprs.get(base).ty
+        if place_in(b, base) is Some(p) {
+            var found = self.locate(g, src, b, p, span)?
+            return Ok(match take found {
+                Some(at) => Some(self.seq_parts(g, at.slot, at.steps[..], t, span)),
+                None => None,
+            })
         }
-        Ok(match self.operand(g, src, b, r)? {
-            Some(v) => Some(self.count(v, span)),
-            None => None,
-        })
+        const v = match self.operand(g, src, b, base)? {
+            Some(v) => v,
+            None => return Ok(None),
+        }
+        const held = self.fb.slot()
+        self.store(held, v, span, Rule.Slice)
+        Ok(Some(self.seq_parts(g, held, [][..], t, span)))
+    }
+
+    /// The length of the sequence `r`: of a place, read where it is; of
+    /// any other expression, of its value. None if it never completes.
+    fn place_length(mut self, g: Globals, src: Sources, b: Body, r: Id[Expr], span: Span) -> Result[u32?, Unsupported] {
+        const t = b.exprs.get(r).ty
+        if place_in(b, r) is Some(p) && (t is .Slice(_) || t is .Array(_)) {
+            return Ok(match self.locate(g, src, b, p, span)? {
+                Some(at) => Some(self.length_at(g, at.slot, at.steps[..], t, span)),
+                None => None,
+            })
+        }
+        const v = match self.operand(g, src, b, r)? {
+            Some(v) => self.fb.here(v, span),
+            None => return Ok(None),
+        }
+        // A view's length is its second part.
+        Ok(Some(if t is .Slice(_) { self.compute(Prim.Field(1), [v][..], span, Rule.Place) } else { self.count(v, span) }))
     }
 
     /// `len()` of a sequence, or (`empty`) `is_empty()`.

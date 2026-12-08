@@ -16,7 +16,7 @@ import self.interp_fmt.{spec_text, debug_text, display_text}
 import self.int_methods.{int_method}
 import self.interp_num.{float_method}
 import self.const_expr.{convert}
-import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, cells, count_at, static_address, raw, overflows}
+import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, offset, static_address, raw, overflows}
 import std.process
 
 /// The exit status of a panic ([err.panic]).
@@ -356,13 +356,12 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], frame: us
         .Debug(class) => return Value.Str(debug_text(get(inputs[0], vals), class)),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
         .Format => return Value.Str(text(inputs, vals)),
-        .Build | .Variant(_) | .IsVariant(_) | .VariantIndex | .FromTag | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .Range(..) | .TextRange(..) | .Split => {
+        .Build | .Variant(_) | .IsVariant(_) | .VariantIndex | .FromTag | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .TextRange(..) | .Split => {
             return aggregate(p, prim, inputs, vals, site)
         },
         .Bytes | .Chars | .CharStarts | .Lines => return pieces(prim, string(get(inputs[0], vals)).as_str()),
         .Text(name) => return text_op(p, name, inputs, vals, frame, site, mut heap),
-        .Cells => return cells(heap, get(inputs[0], vals)),
-        .CountAt => return Value.Int(wide(false, count_at(heap, get(inputs[0], vals)) as u64)),
+        .Range(has_lo, has_hi) => return range(p, site, has_lo, has_hi, inputs, vals, heap),
         .StaticAddr(k) => return static_address(k),
         .FnValue(f) => return fn_value(f, inputs, vals),
         .ConvertFloat(t) => return convert(get(inputs[0], vals), t),
@@ -433,7 +432,6 @@ fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: S
             }
             Value.Int(i)
         },
-        .Range(has_lo, has_hi) => range(p, site, has_lo, has_hi, inputs, vals),
         .TextRange(has_lo, has_hi) => text_range(p, site, has_lo, has_hi, inputs, vals),
         .Split => split(string(get(inputs[0], vals)).as_str(), string(get(inputs[1], vals)).as_str()),
         _ => panic("the interpreter has no aggregate primitive for this"),
@@ -489,12 +487,9 @@ fn lines(s: str) -> Value {
     Value.Agg(take out)
 }
 
-/// `seq[lo..hi]`, checked as the C runtime's `and_check_range` does.
-fn range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [Input], vals: [Value]) -> Value {
-    const seq = get(inputs[0], vals)
-    const items = parts_of(seq)
-    const (lo, hi) = (int(get(inputs[1], vals)).mag, int(get(inputs[2], vals)).mag)
-    const len = items.len() as u64
+/// The view `lo..hi` of the `len` elements at a pointer (`Prim.Range`).
+fn range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [Input], vals: [Value], heap: Heap) -> Value {
+    const (len, lo, hi) = (int(get(inputs[1], vals)).mag, int(get(inputs[2], vals)).mag, int(get(inputs[3], vals)).mag)
     if has_lo && !has_hi && lo > len {
         abort(p, site, "range start index {lo} out of range for slice of length {len}")
     }
@@ -504,11 +499,10 @@ fn range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [Input]
     if hi > len {
         abort(p, site, "range end index {hi} out of range for slice of length {len}")
     }
-    var out = List[Value].new()
-    for k in lo..hi {
-        out.push(items[k as! usize].clone())
-    }
-    Value.Agg(take out)
+    var parts = List[Value].new()
+    parts.push(offset(heap, get(inputs[0], vals), lo as! i64))
+    parts.push(Value.Int(wide(false, hi - lo)))
+    Value.Agg(take parts)
 }
 
 /// The pieces `s.split(sep)` gives: up to each occurrence of `sep`

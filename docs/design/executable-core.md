@@ -2,10 +2,10 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 510 of the 537 applicable run fixtures** give the
+in slices. **Progress: 514 of the 538 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 26 are not
-interpreted (23 refused before running, and the 3 `andlang test`
+(`stage0/tests/interpreter.rs` asserts the exact count); 23 are not
+interpreted (20 refused before running, and the 3 `andlang test`
 fixtures, which the interpreter does not run yet), one is started and
 stopped as too slow (below), and none differs. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
@@ -14,25 +14,32 @@ rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
 (structs without an `invariant`), and enums of them, `Option` and
 `Result` among them (a `()` payload is held as the unit value); boxes,
 held as their contents, so that a type can hold itself through one;
-shared references; `ref` and `mut ref` bindings, which name their place
-with its indices as they were when bound; statics, each one object for
-the whole run with the value it was checked to have, so that its address
-is the same from every function ([items.static]); locals; `main`
-returning `Result`, whose `Err` is written as the compiled program
-writes it; calls, with `mut` arguments, of functions of the program and
-of the standard library (a panic in the library is reported at the call
-that entered it, as in the compiled program); checked arithmetic, unary
-operators and comparisons; the integer methods (`abs`, `pow`, `min`,
-`max`, `wrapping_*`, `checked_*`, `saturating_*`, the bit counts) in
-`compiler/src/int_methods.and`, as the runtime's helpers compute them;
-`as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`, and
-`for` over a range, the elements of an array or view, the bytes,
-characters (with their offsets) or lines of a `str`, or the pieces of
-`split`; `break` (with a value), `continue` and `return`; `defer`, run
-on every exit but a panic; `match` and `is` with guards and literal,
-range, tuple, struct, variant, or- and binding patterns; reads and
-writes of a path into a local, each index checked in order; slicing of
-sequences and of text with the runtime's range and boundary checks;
+references, shared and `mut`, which are the address of their place, as
+are `ref` and `mut ref` bindings, with the indices of the place as they
+were when the reference was made; views (`[T]`), which are a pointer to
+their first element and a length, so that an element of a view, and the
+variable of a `for` over one, is the element viewed, to read and
+(through a `mut` view, or in `for x in mut xs`) to write; pattern
+bindings, which are a copy of the matched part if its type is copy and
+otherwise the part itself, where the compiled program binds a pointer (a
+place matched without moving, or what a reference refers to); statics,
+each one object for the whole run with the value it was checked to have,
+so that its address is the same from every function ([items.static]);
+locals; `main` returning `Result`, whose `Err` is written as the
+compiled program writes it; calls, with `mut` arguments, of functions of
+the program and of the standard library (a panic in the library is
+reported at the call that entered it, as in the compiled program);
+checked arithmetic, unary operators and comparisons; the integer methods
+(`abs`, `pow`, `min`, `max`, `wrapping_*`, `checked_*`, `saturating_*`,
+the bit counts) in `compiler/src/int_methods.and`, as the runtime's
+helpers compute them; `as` and `as!` to integers; `&&` and `||`; `if`,
+`loop`, `while`, and `for` over a range, the elements of an array or
+view, the bytes, characters (with their offsets) or lines of a `str`, or
+the pieces of `split`; `break` (with a value), `continue` and `return`;
+`defer`, run on every exit but a panic; `match` and `is` with guards and
+literal, range, tuple, struct, variant, or- and binding patterns; reads
+and writes of a path into a local, each index checked in order; slicing
+of sequences and of text with the runtime's range and boundary checks;
 formatted strings and output, with format specifications and `Debug` of
 the primitive types, and user `Display` and `Debug` implementations, a
 formatter held as the text written to it (the primitive
@@ -85,49 +92,46 @@ and `from_tag`; the float methods (`powi` as the runtime multiplies;
 `powf` for `f64` only); the wrapping operators of `@unchecked` code;
 `trim` and its relatives; and `()` passed or exchanged as a value.
 
-One simplification rests on the law of exclusivity ([own.excl]) and is
-stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
-reference held as a value (a result, a field, a pattern binding) and a
-borrowed parameter the compiled program takes by value are copies of
-what they refer to (a box is its contents, which is exact, since it is
-their only owner), since nothing else can change the place while the
-borrow is live. Only `unsafe` code can break the law, by writing through
-a raw pointer while a borrow of the place is live, which is undefined
-behavior ([ub.alias]). The interpreter does not detect that: it reads
-its copy where the compiled program reads the place, so the two can
-print different values (a write through a pointer to `c.v` while `const
-held = get(c)` is live, where `get` returns `ref i64`, gave `held` as 1
-interpreted and 5 compiled). The copy is only right for reading: a view
-lent as `mut` is written through, so it is refused until views are held
-as addresses. A pointer reaches only memory the program allocated, its
-statics and the slots of calls still running: what would be undefined
-behavior in C (a null, freed or out-of-range access, a pointer to a
-local of a call that has returned, a write to a static) stops the
-interpreter with an error of its own instead of running on. It also
-stops, more strictly than the language requires, at arithmetic on a
-pointer to a local or a field, which have no neighbours it knows: one
-past such an object may be computed and compared ([ub.bounds]), and the
-compiled program does so. A pointer has no numeric value: only `==` and
-`!=` compare two, and a cast that changes what is pointed at is refused.
-Where the C program keeps a drop flag for an owned local or a moved
-part, the interpreter leaves `()` in the slot or part, which a
-destruction skips (no type that needs destroying is `()`). A `String`'s
-buffer is not counted as an allocation, so forgetting a value that owns
-text is refused rather than reported differently.
+The interpreter addresses memory as the compiled program does: a
+reference, a view, a borrowed parameter and a pattern binding refer to
+the storage the compiled program's pointer does, so a program that
+compares addresses sees what it sees compiled. So did the two programs
+tried that write through a raw pointer while a borrow is live, which is
+undefined ([ub.alias]) and used to print differently.
+`stage0/tests/interpreter.rs` compares the two on a program of address
+comparisons, since no run fixture can pin an address the language leaves
+open. Two things are still held differently: a box is its contents
+(which is exact, since it is their only owner), and the text of a
+`String` or a `str` is a value, not bytes at an address. A pointer
+reaches only memory the program allocated, its statics and the slots of
+calls still running: what would be undefined behavior in C (a null,
+freed or out-of-range access, a pointer to a local of a call that has
+returned, a write to a static) stops the interpreter with an error of
+its own instead of running on. It also stops, more strictly than the
+language requires, at arithmetic on a pointer to a local or a field,
+which have no neighbours it knows: one past such an object may be
+computed and compared ([ub.bounds]), and the compiled program does so. A
+pointer has no numeric value: only `==` and `!=` compare two, and a cast
+that changes what is pointed at is refused. Where the C program keeps a
+drop flag for an owned local or a moved part, the interpreter leaves
+`()` in the slot or part, which a destruction skips (no type that needs
+destroying is `()`). A `String`'s buffer is not counted as an
+allocation, so forgetting a value that owns text is refused rather than
+reported differently.
 
-Mutants of each slice's rules (226 so far; one more, the value standing
+Mutants of each slice's rules (241 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
-it stopped at: of the 23 refused, the largest groups are `as_ptr` of an
-array or a string (6), foreign functions (4), and writing through a view
-(4: a `mut` view argument, a view lent as `mut`, a `for` that changes
-elements in place). The schema in the code (`compiler/src/core.and`) is
-the part of section 2 those need: a call is still an operation, since
-nothing unwinds. Repository audit: `37063e41`. The design is for the
-self-hosted compiler, not Rust stage0. It does not approve #17(a), D023,
-or an assurance profile. “Core” below means the **executable** core of
-[sem.core], not the smaller ownership proof calculus or the user-facing
-`[core]` feature tier. No new surface syntax.
+it stopped at: of the 20 refused, the largest groups are `as_ptr` of an
+array or a string (6), foreign functions (4), and the in-place methods
+of a view and `contains` (2). The schema in the code
+(`compiler/src/core.and`) is the part of section 2 those need: a call is
+still an operation, since nothing unwinds. Repository audit: `37063e41`.
+The design is for the self-hosted compiler, not Rust stage0. It does not
+approve #17(a), D023, or an assurance profile. “Core” below means the
+**executable** core of [sem.core], not the smaller ownership proof
+calculus or the user-facing `[core]` feature tier. No new surface
+syntax.
 
 Two things are neither a match nor a refusal.
 `tests/run/std/map_set.and` is started and not finished: the test stops

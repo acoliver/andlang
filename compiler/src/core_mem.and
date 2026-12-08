@@ -4,9 +4,9 @@
 // `List` and `Map` being special cases. An allocation is a sequence of
 // elements, and a pointer an allocation and an element in it
 // (`value.Value.Ptr`), so a program can only reach memory through what
-// it allocated. A `List` is indexed, sliced and iterated through its
-// pointer and length, as the compiled program does (`Prim.Cells`,
-// `Step.Cell`).
+// it allocated. A view and a `List` are indexed, sliced and iterated
+// through their pointer and length, as the compiled program does
+// (`seq_parts`, `Step.Cell`).
 
 import self.ast.{Span}
 import self.types.{Ty, IntTy, FloatTy}
@@ -16,11 +16,6 @@ import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
 import self.value.{wide}
-
-/// Whether `t` is a `List` instance (`@lang("list")`).
-pub fn is_list(g: Globals, t: Ty) -> bool {
-    g.list_tpl is Some(l) && g.nominal_template(t) == Ty.Struct(l)
-}
 
 /// The type of place `p` of body `b`.
 pub fn place_type(g: Globals, b: Body, p: Place) -> Ty {
@@ -174,13 +169,24 @@ fn record(g: Globals, tys: [Ty]) -> (u64, u64)? {
 }
 
 impl Lower {
-    /// The values of `v`, of type `t`, as a sequence: a `List`'s live
-    /// values as a view, anything else itself.
-    pub fn cells_of(mut self, g: Globals, v: u32, t: Ty, span: Span) -> u32 {
-        if !is_list(g, t) {
-            return v
+    /// The pointer to the first element and the length of the sequence
+    /// of type `t` at `steps` into `slot` (emit_fn.and `em_seq_parts`):
+    /// an array's are the address of its first element and its type's
+    /// length; a view's and a `List`'s are its first two parts.
+    pub fn seq_parts(mut self, g: Globals, slot: u32, steps: [Step], t: Ty, span: Span) -> (u32, u32) {
+        var path = List[Step].new()
+        for st in steps {
+            path.push(st)
         }
-        self.compute(Prim.Cells, [self.fb.here(v, span)][..], span, Rule.Place)
+        if t is .Array(a) {
+            path.push(Step.Index(self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)))
+            const ptr = self.addr_at(slot, path[..], span)
+            return (ptr, self.lit(Lit.Int(wide(false, g.tables.arrays[a as usize].1), IntTy.Usize), span))
+        }
+        path.push(Step.Field(0))
+        const ptr = self.get_at(slot, path[..], span)
+        path[path.len() - 1] = Step.Field(1)
+        (ptr, self.get_at(slot, path[..], span))
     }
 
     /// A raw operation: its arguments left to right, then the operation;
@@ -310,8 +316,8 @@ impl Lower {
     }
 
     /// A pointer conversion. A `*mut T` where a `*T` is expected is the
-    /// same address. A shared reference to what a raw pointer points at
-    /// is a copy of it, as every shared reference is held.
+    /// same address, and so is a reference to what a raw pointer points
+    /// at.
     pub fn ptr_cast(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, x: Id[Expr]) -> Result[Out, Unsupported] {
         const pointee = match b.exprs.get(x).ty {
             .Ptr(r) => g.tables.refs[r as usize].0,
@@ -319,11 +325,7 @@ impl Lower {
         }
         match ty {
             .Ptr(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
-            // A `mut ref` to what a raw pointer points at is the address.
-            .Ref(r) if g.tables.refs[r as usize].1 && g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
-            .Ref(r) if g.tables.refs[r as usize].0 == pointee && !(pointee is .Unit) => {
-                self.apply(g, src, b, span, Prim.Raw("PtrRead"), x, Rule.Place)
-            },
+            .Ref(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
             _ => Err(self.refuse(span, "a pointer cast that changes what is pointed at")),
         }
     }

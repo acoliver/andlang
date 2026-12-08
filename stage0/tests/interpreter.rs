@@ -138,8 +138,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 537, "applicable run fixtures");
-    assert_eq!(same, 510, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 538, "applicable run fixtures");
+    assert_eq!(same, 514, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -199,17 +199,8 @@ fn main() {
     assert_eq!(fixtures::show(&out.stdout), fixtures::show(b"2499950000 1249975000\n"));
 }
 
-/// A borrow has the address it has in the compiled program. A borrowed
-/// parameter the compiled program takes by pointer (an array, and every
-/// borrowed parameter of a function whose result may borrow from its
-/// parameters; emit_types.and `param_by_pointer`) is the caller's value,
-/// and one taken by value is a copy at another address. A `ref` binding
-/// is its place. The language leaves a parameter's address open for copy
-/// values ([own.param]), so this compares the interpreter with the
-/// compiled program and is not a run fixture.
-#[test]
-fn borrows_have_the_compiled_addresses() {
-    const PROGRAM: &str = r#"struct Pair { a: i64, b: i64 }
+/// The program of `borrows_have_the_compiled_addresses`.
+const ADDRESSES: &str = r#"struct Pair { a: i64, b: i64 }
 
 fn same_array(xs: [i64; 3], p: *i64) -> bool {
     unsafe { std.ptr.addr_of(xs[0]) == p }
@@ -224,6 +215,23 @@ fn same_borrowing(s: Pair, p: *i64) -> ref i64 {
 }
 
 fn make() -> [i64; 3] { [4, 5, 6] }
+
+struct Cell { v: i64, w: [i64; 2] }
+
+struct Outer { cell: Cell, n: i64 }
+
+fn get(c: Cell) -> ref i64 { c.v }
+
+fn opt(c: Cell, some: bool) -> Option[ref i64] {
+    if some { Some(c.v) } else { None }
+}
+
+// Takes `x` by pointer, since the result may borrow from it, and says
+// whether that is `p`.
+fn at(x: i64, p: *i64) -> ref i64 {
+    println("{unsafe { std.ptr.addr_of(x) } == p}")
+    x
+}
 
 fn via(f: fn([i64; 3], *i64) -> bool, xs: [i64; 3], p: *i64) -> bool { f(xs, p) }
 
@@ -247,12 +255,50 @@ fn main() {
     const pr = unsafe { std.ptr.addr_of(r) }
     const pw = unsafe { std.ptr.addr_of(whole.a) }
     println("{r} {xs[i]} {pr == px} {pw == ps}")
+    // A reference held as a value is the address of its place.
+    const o = Outer { cell: Cell { v: 7, w: [8, 9] }, n: 3 }
+    const pv = unsafe { std.ptr.addr_of(o.cell.v) }
+    const pn = unsafe { std.ptr.addr_of(o.n) }
+    const held = get(o.cell)
+    ref again = held
+    println("{at(held, pv)} {at(again, pv)}")
+    if opt(o.cell, true) is Some(x) {
+        println("{at(x, pv)}")
+    }
+    // A pattern binding of a type that is not copy is the matched part;
+    // one of a copy type is a copy.
+    match o {
+        Outer { cell, n } => println("{at(cell.v, pv)} {at(n, pn)}"),
+    }
+    // An element of a view, and the variable of a loop over one, is the
+    // element viewed.
+    const p1 = unsafe { std.ptr.addr_of(xs[1]) }
+    const tail = xs[1..]
+    println("{at(tail[0], p1)}")
+    for x in tail {
+        println("{at(x, p1)}")
+    }
 }
 "#;
+
+/// A borrow has the address it has in the compiled program. A borrowed
+/// parameter the compiled program takes by pointer (an array, and every
+/// borrowed parameter of a function whose result may borrow from its
+/// parameters; emit_types.and `param_by_pointer`) is the caller's value,
+/// and one taken by value is a copy at another address. A `ref` binding
+/// is its place, and a reference held as a value is the address of its
+/// place. A pattern binding of a type that is not copy is the matched
+/// part, and one of a copy type a copy. An element of a view, and the
+/// variable of a loop over one, is the element viewed. The language
+/// leaves a parameter's address open for copy values ([own.param]), so
+/// this compares the interpreter with the compiled program and is not a
+/// run fixture.
+#[test]
+fn borrows_have_the_compiled_addresses() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-addresses");
     std::fs::create_dir_all(&dir).unwrap();
     let program = dir.join("borrowed_addresses.and");
-    std::fs::write(&program, PROGRAM).unwrap();
+    std::fs::write(&program, ADDRESSES).unwrap();
     let observe = |command: &str| {
         Command::new(compiler())
             .current_dir(fixtures::root())
@@ -264,15 +310,65 @@ fn main() {
     };
     let (run, interp) = (observe("run"), observe("interp"));
     assert!(run.status.success(), "{}", fixtures::show(&run.stderr));
-    assert_eq!(
-        fixtures::show(&run.stdout),
-        fixtures::show(b"true false 10\ntrue false false\ntrue true true 20\n1 3 true true\n")
-    );
+    const EXPECTED: &[u8] = b"true false 10\ntrue false false\ntrue true true 20\n1 3 true true\ntrue\ntrue\n7 7\ntrue\n7\ntrue\nfalse\n7 3\ntrue\n2\ntrue\n2\nfalse\n3\n";
+    assert_eq!(fixtures::show(&run.stdout), fixtures::show(EXPECTED));
     assert_eq!(
         (run.status.code(), fixtures::show(&run.stdout), fixtures::show(&run.stderr)),
         (interp.status.code(), fixtures::show(&interp.stdout), fixtures::show(&interp.stderr)),
         "compiled, interpreted"
     );
+}
+
+/// Where the compiled program has undefined behavior, the interpreter
+/// stops and says so, where it can tell: it does not run on as if the
+/// program were defined. These two programs are not run fixtures, since
+/// the compiled program has no answer to compare; each compiles, and both
+/// compilers printed a stale value for it when this was written.
+#[test]
+fn undefined_behavior_stops_the_interpreter() {
+    const STALE_PAYLOAD: &str = r#"// Not a defined program: it reads through a pointer into the payload of a
+// variant the value no longer is ([ub.deref]).
+fn main() {
+    var out: (u32, String)? = Some((5, "a".to_string()))
+    var p: *u32 = std.ptr.null[u32]()
+    if out is Some(x) {
+        p = unsafe { std.ptr.addr_of(x.0) }
+    }
+    out = None
+    println("{unsafe { *p }}")
+}
+"#;
+    const STATIC_WRITE: &str = r#"// Not a defined program: it writes to an immutable static through a raw pointer.
+static LIMIT: i64 = 40
+
+fn main() {
+    const p = unsafe { std.ptr.addr_of(LIMIT) as *mut i64 }
+    unsafe { *p = 41 }
+    println("{LIMIT}")
+}
+"#;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-undefined");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases = [
+        ("stale_payload", STALE_PAYLOAD, "an access to a part of a value that is no longer there"),
+        ("static_write", STATIC_WRITE, "a write to a static"),
+    ];
+    for (name, text, what) in cases {
+        let program = dir.join(format!("{name}.and"));
+        std::fs::write(&program, text).unwrap();
+        let out = Command::new(compiler())
+            .current_dir(fixtures::root())
+            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+            .args(["interp", "--error-format=short"])
+            .arg(&program)
+            .output()
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(101), "{name}: {stderr}");
+        assert!(out.stdout.is_empty(), "{name}: {}", fixtures::show(&out.stdout));
+        let expected = format!("panic: the interpreter met undefined behavior: {what}\n");
+        assert!(stderr.starts_with(&expected), "{name}: {stderr}");
+    }
 }
 
 /// Only a debug build reports the heap allocations still live at exit:

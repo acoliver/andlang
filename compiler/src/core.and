@@ -61,14 +61,16 @@ pub copy enum Prim {
     /// The element of a sequence value (input 0) at a checked index
     /// (input 1).
     Element,
-    /// The number of elements of an array or slice value.
+    /// The number of elements of an array value.
     Count,
     /// The index (input 0) if it is below the length (input 1), else a
     /// panic ([expr.index]).
     Bound,
-    /// The elements `lo..hi` (inputs 1 and 2) of a sequence (input 0),
-    /// checked in the runtime's order; whether each bound was written
-    /// decides which message a bad range gives ([expr.range]).
+    /// The view of elements `lo..hi` (inputs 2 and 3) of the sequence at
+    /// a pointer (input 0) of a length (input 1): the pointer moved by
+    /// `lo`, and `hi - lo`. The bounds are checked in the runtime's
+    /// order; whether each was written decides which message a bad range
+    /// gives ([expr.range]).
     Range(bool, bool),
     /// `Range` of a `str`, whose bounds must also be character boundaries
     /// ([types.string]).
@@ -100,12 +102,6 @@ pub copy enum Prim {
     /// wrapping (`true`), or by `as`, which only converts to a type
     /// holding every value.
     Convert(bool, IntTy),
-    /// The values of a `List` (input 0) as a view, as the compiled program
-    /// indexes, slices and iterates one through its pointer and length.
-    Cells,
-    /// The number of elements of the array or slice at an address (input
-    /// 0): `Count` of what is there, without copying it.
-    CountAt,
     /// The address of static `.0` of the program (`CoreProgram.statics`),
     /// the same for the whole run ([items.static]).
     StaticAddr(u32),
@@ -168,8 +164,6 @@ impl Prim {
             .Lines => "lines".to_string(),
             .Unary(op, t) => "{unop_name(op)}.{t.name()}",
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
-            .Cells => "cells".to_string(),
-            .CountAt => "count_at".to_string(),
             .StaticAddr(k) => "static_addr.{k}",
             .Raw(n) => "raw.{n}",
             .FnValue(f) => "fn_value.f{f}",

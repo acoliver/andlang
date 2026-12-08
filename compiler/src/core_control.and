@@ -4,13 +4,13 @@
 
 import self.ast.{Span, BinOp}
 import self.types.{Ty, IntTy}
-import self.ir.{Block, Expr, IterSrc}
+import self.ir.{Block, Expr, IterSrc, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, LoopTarget, Unsupported, kind_name}
 import self.value.{wide}
-import self.core_mem.{place_type}
+import self.core_place.{Located}
 
 impl Lower {
     /// Loops, jumps, `panic` and `exit`.
@@ -296,8 +296,13 @@ impl Lower {
     }
 
     /// `for x in source`: the source's elements taken once before the
-    /// loop, as a value, then each in turn (`sem.desugar.for-each`).
+    /// loop, then each in turn (`sem.desugar.for-each`); the pieces of a
+    /// text as a value, the elements of a sequence where they are
+    /// (`for_elems`).
     pub fn for_each(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, index: u32?, var_: u32, it: IterSrc, body: Id[Block]) -> Result[Out, Unsupported] {
+        if it is .Elems(p, _, _) {
+            return self.for_elems(g, src, b, span, id, index, var_, p, body)
+        }
         const (seq, starts) = match self.iter_source(g, src, b, span, it)? {
             Some(x) => x,
             None => return Ok(Out.Never),
@@ -339,6 +344,49 @@ impl Lower {
         Ok(Out.Unit)
     }
 
+    /// `for x in xs` over the elements of an array, a view or a `List`:
+    /// the pointer to the first and the count, once; then the variable
+    /// names each element in turn, as the compiled program points it at
+    /// one (emit_for.and `em_seq_head`), so that a borrow of it is of the
+    /// element and `for x in mut xs` changes the elements in place.
+    fn for_elems(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, index: u32?, var_: u32, p: Place, body: Id[Block]) -> Result[Out, Unsupported] {
+        var found = self.locate(g, src, b, p, span)?
+        const at = match take found {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        const (ptr, n) = self.seq_parts(g, at.slot, at.steps[..], at.ty, span)
+        const (first, len, pos) = (self.fb.slot(), self.fb.slot(), self.fb.slot())
+        self.store(first, ptr, span, Rule.ForEach)
+        self.store(len, n, span, Rule.ForEach)
+        self.store(pos, self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span), span, Rule.ForEach)
+        const (head, trip, step, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
+        self.end(CoreTerm.Goto(head), span, Rule.ForEach)
+        self.fb.start(head)
+        const more = self.compare_slots(Prim.Compare(BinOp.Lt), pos, len, span)
+        self.end(CoreTerm.Branch(more, trip, exit), span, Rule.ForEach)
+        self.fb.start(trip)
+        const (k, base) = (self.fb.value(), self.fb.value())
+        self.emit(CoreOp.Load(k, pos), span, Rule.ForEach)
+        const vt = b.locals[var_ as usize].ty
+        if !(vt is .Unit) {
+            self.emit(CoreOp.Load(base, first), span, Rule.ForEach)
+            self.store(var_, self.compute(Prim.Raw("PtrAdd"), [base, k][..], span, Rule.ForEach), span, Rule.ForEach)
+            var steps = List[Step].new()
+            steps.push(Step.Deref)
+            self.bind_alias(var_, Located { slot: var_, steps, ty: vt })
+        }
+        if index is Some(i) {
+            self.store(i, k, span, Rule.ForEach)
+        }
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, frames: self.frames.len() }, body, step, Rule.ForEach)?
+        self.fb.start(step)
+        self.increment(pos, IntTy.Usize, span)
+        self.end(CoreTerm.Goto(head), span, Rule.ForEach)
+        self.fb.start(exit)
+        Ok(Out.Unit)
+    }
+
     /// Element `k` of the sequence in slot `items`.
     fn element_of(mut self, items: u32, k: u32, span: Span) -> u32 {
         const v = self.fb.value()
@@ -351,14 +399,10 @@ impl Lower {
     /// The elements a `for` visits, and for `char_indices` their byte
     /// offsets; None if the source never completes. The pieces of a
     /// `split`, and the bytes, characters or lines of a `str`, are all
-    /// found first: the text is a value the loop cannot change. A `for`
-    /// that changes elements in place (`mut`) is refused.
+    /// found first: the text is a value the loop cannot change.
     fn iter_source(mut self, g: Globals, src: Sources, b: Body, span: Span, it: IterSrc) -> Result[(u32, u32?)?, Unsupported] {
         match it {
-            .Elems(p, false, _) => match self.read_place(g, src, b, p, span)? {
-                .Value(v) => Ok(Some((self.cells_of(g, v, place_type(g, b, p), span), None))),
-                _ => Ok(None),
-            },
+            .Elems(_, _, _) => panic("`for_elems` lowers a loop over elements"),
             .Split(x, sep) => {
                 const t = match self.operand(g, src, b, x)? {
                     Some(v) => v,
@@ -383,7 +427,6 @@ impl Lower {
                 }
                 Ok(Some((self.compute(prim, [v][..], span, Rule.ForEach), starts)))
             },
-            _ => Err(self.refuse(span, "a `for` that changes elements in place")),
         }
     }
 

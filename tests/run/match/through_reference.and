@@ -1,0 +1,71 @@
+// spec: expr.match, expr.is, pat.forms, own.ref.return
+// since: v0.09
+// stdout: hello 5\nseven\nhello!\nhello seven\nfound hello\ntrue\n2 two\n
+// A pattern matched through a reference binds parts of what the
+// reference refers to: a borrow of such a binding may be returned, and
+// outlives the function that matched.
+enum Item {
+    Word(String),
+    Pair(i64, String),
+}
+
+struct Entry { key: i64, name: String }
+
+fn text(it: ref Item) -> ref String {
+    match it {
+        .Word(w) => w,
+        .Pair(_, s) => s,
+    }
+}
+
+fn name(e: ref Entry) -> ref String {
+    match e {
+        Entry { key: _, name } => name,
+    }
+}
+
+// A reference nested in the matched value: the pattern tests what it
+// refers to, and its binding is part of that.
+fn inner(pair: (i64, ref Item)) -> ref String {
+    match pair {
+        (_, .Word(w)) => w,
+        (_, .Pair(_, s)) => s,
+    }
+}
+
+fn found(o: Option[ref Item]) -> ref String? {
+    if o is Some(.Word(w)) {
+        return Some(w)
+    }
+    None
+}
+
+fn first_word(items: [Item]) -> ref String? {
+    for it in items {
+        ref r = it
+        if (r is .Word(w)) {
+            return Some(w)
+        }
+    }
+    None
+}
+
+fn main() {
+    const items = [Item.Pair(7, "seven".to_string()), Item.Word("hello".to_string())]
+    ref second = items[1]
+    const t = text(second)
+    println("{t} {t.len()}")
+    ref first = items[0]
+    println("{text(first)}")
+    if first_word(items[..]) is Some(w) {
+        println("{w}!")
+    }
+    println("{inner((1, second))} {inner((2, first))}")
+    if found(Some(second)) is Some(w) {
+        println("found {w}")
+    }
+    println("{found(Some(first)) is None}")
+    const e = Entry { key: 2, name: "two".to_string() }
+    ref re = e
+    println("{e.key} {name(re)}")
+}
