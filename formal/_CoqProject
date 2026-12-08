@@ -28,3 +28,5 @@ theories/Destruction.v
 theories/DestructionAssumptions.v
 theories/Captures.v
 theories/CapturesAssumptions.v
+theories/Panics.v
+theories/PanicsAssumptions.v
