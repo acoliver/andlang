@@ -80,21 +80,33 @@ reading: of the nine run fixtures with a clause or an invariant, none
 expects a panic from inside a clause, and the two maturity programs
 with clauses have no expected standard error.
 
-**The interpreter cannot run the compiler yet, and only foreign
-functions stop it.** The compiler is refused before running, at
-`realpath`, a C function `packages.and` declares itself. It declares
-three more (`free`, `atof`, `strtof`), and its own interpreter declares
-the runtime's functions in `interp_host.and`, where only the library's
-declarations of them are bindings. In a scratch copy with the three
-functions that call those four C functions, and the interpreter's own
-host calls, replaced by stubs, `andlang interp COPY -- lex FILE` runs.
-On four files it prints exactly what the compiled `lex` prints, with the
-same status: the two run fixtures whose tokens include raw and
-multi-line strings (`escapes.and` and `string/strings.and`, 2 raw and 1
-multi-line each), which are the tokens whose lexing calls `bytes_at`,
-and two of the compiler's sources that have neither (`lex_strings.and`,
-11914 bytes, and `lexer.and`, 23146 bytes). The interpreted runs took
-1.6 to 2.9 seconds a file.
+**The interpreter cannot run the compiler yet.** The compiler is refused
+before running, at `realpath`, a C function `packages.and` declares
+itself. It declares three more (`free`, `atof`, `strtof`), and its own
+interpreter declares 20 of the runtime's functions in `interp_host.and`,
+where only the library's declarations of them are bindings. Two scratch
+copies were measured, each with the three functions that call those four
+C functions replaced by stubs:
+
+- With the code of `interp_host.and` removed as well, and one stub in
+  place of `host_call` that stops if it is called, `andlang interp COPY
+  -- lex FILE` runs. On four files it prints exactly what the compiled
+  `lex` prints, with the same status: the two run fixtures whose tokens
+  include raw and multi-line strings (`escapes.and` and
+  `string/strings.and`, 2 raw and 1 multi-line each), which are the
+  tokens whose lexing calls `bytes_at`, and two of the compiler's
+  sources that have neither (`lex_strings.and`, 11914 bytes, and
+  `lexer.and`, 23146 bytes). The interpreted runs took 1.6 to 2.9
+  seconds a file.
+- With `interp_host.and` kept, and only its 20 declarations replaced by
+  ordinary functions, the copy is refused before running: `a pointer to
+  the bytes of text`, in `interp_host.span`. The first copy shows that
+  `lex` does not call that code. A program is refused if any function it
+  could call has a form the interpreter does not run.
+
+So foreign functions are not all that stands in the way. Either the
+forms the compiler's own interpreter uses are interpreted too, or a
+function that cannot be lowered stops the run only when it is called.
 
 **A Rocq spike.** Outside the repository: a semantics for the 9
 operations and 4 terminators `byte_is` uses, its 13 blocks copied by
@@ -267,10 +279,12 @@ fixture still identical interpreted and compiled.
    bindings for the runtime's last four functions (arguments, the
    environment, and the conversion `CStr.to_string` uses). Known to be
    needed still: declared models (formal plan 2.5) for `realpath`,
-   `free`, `atof` and `strtof`, and a rule for a program that declares
-   the runtime's functions itself, as the compiler's interpreter does.
-   The form of a declared model and that rule are one design, written
-   first.
+   `free`, `atof` and `strtof`; a rule for a program that declares the
+   runtime's functions itself, as the compiler's interpreter does; and
+   a way past the forms in that interpreter's own code that are refused
+   today (a pointer to the bytes of text is the first), by interpreting
+   them or by refusing a function only when it is called. These are one
+   design, written first.
 2. Identities: clause and check-site identities in the core and its
    dump (decision 2), with the clause records of decision 1.
 3. Clause functions (decision 1).
