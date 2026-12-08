@@ -60,7 +60,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 
 /// The sources of `file`, or the exit status after reporting why not.
 pub fn program_sources(o: Options) -> Result[Sources, i32] {
-    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test") {
+    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test) {
         Ok(s) => {
             var s = s
             s.human = !o.short
