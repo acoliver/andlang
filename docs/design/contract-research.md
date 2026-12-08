@@ -52,6 +52,13 @@ These examples exercise general proof facilities. No particular algorithm, libra
 | E4 | [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html), Alwen et al., [Analysing the HPKE Standard](https://bblanche.gitlabpages.inria.fr/publications/AlwenetalEurocrypt21.pdf), Blanchet et al., [CV2EC](https://bblanche.gitlabpages.inria.fr/publications/BlanchetBoutryetalCSF24.html) | A protocol example where probabilities, adversary capabilities and exact version matter. The 2021 analysis addresses a particular draft mode and setting. Require a checked correspondence to the selected implementation and security game. |
 | E5 | [s2n-bignum soundness notes](https://github.com/awslabs/s2n-bignum/blob/main/SOUNDNESS.md) | Compare machine-code proof boundaries, ISA assumptions and proof audit procedures with D023’s pre-optimization IR boundary. |
 
+## F. Foreign trust boundaries
+
+| ID | Source | Result to use and limit to test |
+|---|---|---|
+| F1 | [Verified Software Toolchain](https://vst.cs.princeton.edu/), [Verifiable C](https://vst.cs.princeton.edu/veric/) | Evaluate how a C specification, memory ownership and implementation theorem could connect to Andlang. Require agreement on concrete layout, calls, external effects and the compiled artifact. VST is a precedent, no mandatory backend change. |
+| F2 | SQLite [opening](https://www.sqlite.org/c3ref/open.html) and [closing](https://www.sqlite.org/c3ref/close.html) contracts | Real counterexample to error implying no resource. Distinguish null, failed open with handle, close busy and deferred reclamation. Documentation supplies premises until independently discharged. |
+
 ## Evaluation practice
 
 For each adopted technique record the exact source version, theorem used, applicability conditions, independent replay route, unsupported constructs, negative fixture and cost on real Andlang code. A paper, third-party verifier success, bounded exploration or benchmark is evidence about feasibility. Only D023-compatible replay earns an unconditional checked label within the declared model. See the [solver examples](contract-examples.smt2) for small discriminating queries.
