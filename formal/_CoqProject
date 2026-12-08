@@ -32,3 +32,5 @@ theories/Panics.v
 theories/PanicsAssumptions.v
 theories/Origins.v
 theories/OriginsAssumptions.v
+theories/Witness.v
+theories/WitnessAssumptions.v
