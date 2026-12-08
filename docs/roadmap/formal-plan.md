@@ -77,8 +77,8 @@ tree-sitter grammar and corpus, and agents would have to learn two
 languages that differ slightly; the driver already supplies the file
 set (D022); and protection (2.6) is keyed by declaration identity, not
 by path, so a separate suffix buys nothing that a module boundary does
-not. Where the adopted designs say `.andf`, read "a module of ghost
-items".
+not. The formal modules in the adopted designs are such modules
+(#36 proposed an `.andf` suffix for them; b10983b3 removed it).
 
 ### 2.3 What counts as evidence
 
