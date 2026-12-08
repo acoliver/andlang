@@ -2,10 +2,10 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 514 of the 538 applicable run fixtures** give the
+in slices. **Progress: 517 of the 540 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 23 are not
-interpreted (20 refused before running, and the 3 `andlang test`
+(`stage0/tests/interpreter.rs` asserts the exact count); 22 are not
+interpreted (19 refused before running, and the 3 `andlang test`
 fixtures, which the interpreter does not run yet), one is started and
 stopped as too slow (below), and none differs. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
@@ -90,7 +90,11 @@ address it has when compiled. Also conversions between integers, `char`
 and floats, as the constant evaluator converts; the tag of a C-like enum
 and `from_tag`; the float methods (`powi` as the runtime multiplies;
 `powf` for `f64` only); the wrapping operators of `@unchecked` code;
-`trim` and its relatives; and `()` passed or exchanged as a value.
+`trim` and its relatives; the built-in methods of an array and a view,
+over its pointer and length as the compiled program does them
+(`contains`, and in place `reverse`, `fill` and `swap`, whose two
+indices are checked in order at the call); and `()` passed or exchanged
+as a value.
 
 The interpreter addresses memory as the compiled program does: a
 reference, a view, a borrowed parameter and a pattern binding refer to
@@ -119,18 +123,17 @@ destroying is `()`). A `String`'s buffer is not counted as an
 allocation, so forgetting a value that owns text is refused rather than
 reported differently.
 
-Mutants of each slice's rules (241 so far; one more, the value standing
+Mutants of each slice's rules (252 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed the
 output of an interpreted fixture. A refusal names the type or the form
-it stopped at: of the 20 refused, the largest groups are `as_ptr` of an
-array or a string (6), foreign functions (4), and the in-place methods
-of a view and `contains` (2). The schema in the code
-(`compiler/src/core.and`) is the part of section 2 those need: a call is
-still an operation, since nothing unwinds. Repository audit: `37063e41`.
-The design is for the self-hosted compiler, not Rust stage0. It does not
-approve #17(a), D023, or an assurance profile. “Core” below means the
-**executable** core of [sem.core], not the smaller ownership proof
-calculus or the user-facing `[core]` feature tier. No new surface
+it stopped at: of the 19 refused, the largest groups are `as_ptr` of an
+array, a view or a string (7) and foreign functions (4). The schema in
+the code (`compiler/src/core.and`) is the part of section 2 those need:
+a call is still an operation, since nothing unwinds. Repository audit:
+`37063e41`. The design is for the self-hosted compiler, not Rust stage0.
+It does not approve #17(a), D023, or an assurance profile. “Core” below
+means the **executable** core of [sem.core], not the smaller ownership
+proof calculus or the user-facing `[core]` feature tier. No new surface
 syntax.
 
 Two things are neither a match nor a refusal.

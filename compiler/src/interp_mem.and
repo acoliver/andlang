@@ -13,6 +13,8 @@
 // allocation add one, `and_free` of one removes it. A call's slots are
 // not counted.
 
+import self.ast.{BinOp}
+import self.const_ops.{compare_values}
 import self.core.{Input, Step}
 import self.ir_types.{decode_variant_field}
 import self.value.{Value, Wide, Part, wide}
@@ -336,7 +338,43 @@ pub fn raw(name: str, inputs: [Input], vals: [Value], mut heap: Heap) -> Value {
             }
             Value.Unit
         },
+        "ViewContains" | "ViewReverse" | "ViewFill" => view_op(name, inputs, vals, mut heap),
         _ => panic("the interpreter has no raw operation `{name}`"),
+    }
+}
+
+/// The built-in methods of an array or a view, over the pointer to its
+/// first element (input 0) and its length (input 1): `contains` compares
+/// each element with input 2 by `==`, stopping at the first equal one;
+/// `reverse` and `fill` (with input 2) write the elements in place.
+fn view_op(name: str, inputs: [Input], vals: [Value], mut heap: Heap) -> Value {
+    const p = arg(inputs, vals, 0)
+    const n = int_of(arg(inputs, vals, 1)).mag as! i64
+    match name {
+        "ViewContains" => {
+            const x = arg(inputs, vals, 2)
+            for k in 0..n {
+                if (compare_values(BinOp.Eq, cell(heap, p, k), x.clone()) is Some(true)) {
+                    return Value.Bool(true)
+                }
+            }
+            Value.Bool(false)
+        },
+        "ViewReverse" => {
+            for k in 0..n / 2 {
+                const (a, z) = (cell(heap, p, k), cell(heap, p, n - 1 - k))
+                set_cell(mut heap, p, k, take z)
+                set_cell(mut heap, p, n - 1 - k, take a)
+            }
+            Value.Unit
+        },
+        _ => {
+            const x = arg(inputs, vals, 2)
+            for k in 0..n {
+                set_cell(mut heap, p, k, x.clone())
+            }
+            Value.Unit
+        },
     }
 }
 

@@ -495,7 +495,7 @@ impl Lower {
     /// The pointer to the first element and the length of the sequence
     /// `base`: of a place, where it is; of any other value, in a slot
     /// that holds it. None if it never completes.
-    fn view_parts(mut self, g: Globals, src: Sources, b: Body, base: Id[Expr], span: Span) -> Result[(u32, u32)?, Unsupported] {
+    pub fn view_parts(mut self, g: Globals, src: Sources, b: Body, base: Id[Expr], span: Span) -> Result[(u32, u32)?, Unsupported] {
         const t = b.exprs.get(base).ty
         if place_in(b, base) is Some(p) {
             var found = self.locate(g, src, b, p, span)?

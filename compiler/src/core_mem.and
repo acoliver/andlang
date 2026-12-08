@@ -353,6 +353,91 @@ impl Lower {
         }
     }
 
+    /// The pointer to the first element and the length of the receiver of
+    /// a built-in method of an array or a view, then the method's other
+    /// arguments, left to right. None if one never completes.
+    fn view_operands(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg]) -> Result[List[u32]?, Unsupported] {
+        var parts: (u32, u32)? = None
+        match args[0] {
+            .Mut(p, at) => {
+                var found = self.locate(g, src, b, p, at)?
+                if found is Some(x) {
+                    parts = Some(self.seq_parts(g, x.slot, x.steps[..], x.ty, at))
+                }
+            },
+            .Borrow(e) | .MutView(e, _, _) => {
+                parts = self.view_parts(g, src, b, e, span)?
+            },
+            _ => return Err(self.refuse(span, "a view method of this receiver")),
+        }
+        var vals = List[u32].new()
+        match parts {
+            Some(x) => {
+                vals.push(x.0)
+                vals.push(x.1)
+            },
+            None => return Ok(None),
+        }
+        for k in 1..args.len() {
+            match args[k] {
+                .Borrow(e) | .Take(e) => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(None),
+                },
+                _ => return Err(self.refuse(span, "a view method of this argument")),
+            }
+        }
+        var here = List[u32].new()
+        for v in vals {
+            here.push(self.fb.here(v, span))
+        }
+        Ok(Some(take here))
+    }
+
+    /// `contains`, `reverse` or `fill` of an array or a view, done over
+    /// its pointer and length as the compiled program does it
+    /// (emit_intrinsic.and `em_slice_query`, `em_slice_update`).
+    pub fn view_method(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, prim: Prim, args: [CallArg]) -> Result[Out, Unsupported] {
+        const vals = match self.view_operands(g, src, b, span, args)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        var inputs = List[Input].new()
+        for v in vals {
+            inputs.push(Input.Copy(v))
+        }
+        const out = if ty is .Unit { None } else { Some(self.fb.value()) }
+        self.emit(CoreOp.Compute(out, prim, take inputs), span, Rule.Intrinsic)
+        Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
+    }
+
+    /// `swap(i, j)` of an array or a view: both indices checked against
+    /// the length, at the call, then the two elements exchanged.
+    pub fn view_swap(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg]) -> Result[Out, Unsupported] {
+        const vals = match self.view_operands(g, src, b, span, args)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        const (ptr, len) = (vals[0], vals[1])
+        const i = self.compute(Prim.Bound, [vals[2], len][..], span, Rule.Intrinsic)
+        const j = self.compute(Prim.Bound, [vals[3], len][..], span, Rule.Intrinsic)
+        const at_i = self.compute(Prim.Raw("PtrAdd"), [ptr, i][..], span, Rule.Intrinsic)
+        const at_j = self.compute(Prim.Raw("PtrAdd"), [ptr, j][..], span, Rule.Intrinsic)
+        const x = self.compute(Prim.Raw("PtrRead"), [at_i][..], span, Rule.Intrinsic)
+        const y = self.compute(Prim.Raw("PtrRead"), [at_j][..], span, Rule.Intrinsic)
+        self.write_at(at_i, y, span)
+        self.write_at(at_j, x, span)
+        Ok(Out.Unit)
+    }
+
+    /// Writes value `v` at address `at`.
+    fn write_at(mut self, at: u32, v: u32, span: Span) {
+        var inputs = List[Input].new()
+        inputs.push(Input.Copy(at))
+        inputs.push(Input.Copy(v))
+        self.emit(CoreOp.Compute(None, Prim.Raw("PtrWrite"), take inputs), span, Rule.Intrinsic)
+    }
+
     /// The value at `steps` into `slot`.
     pub fn get_at(mut self, slot: u32, steps: [Step], span: Span) -> u32 {
         const v = self.fb.value()

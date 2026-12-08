@@ -1,0 +1,15 @@
+// spec: types.slice, err.panic
+// since: v0.09
+// stdout: 2 1 3\n
+// exit: 101
+// stderr: panic: index out of bounds: the len is 3 but the index is 7\n  at swap_index.and:13:5\n
+// `swap` checks its first index before its second, at the call: the
+// panic names the first that is out of range.
+fn main() {
+    var xs = [1, 2, 3]
+    xs.swap(0, 1)
+    println("{xs[0]} {xs[1]} {xs[2]}")
+    var i: usize = 7
+    xs.swap(i, 9)
+    println("not reached")
+}
