@@ -20,3 +20,5 @@ theories/Index.v
 theories/IndexSoundness.v
 theories/IndexExamples.v
 theories/IndexAssumptions.v
+theories/Exit.v
+theories/ExitAssumptions.v
