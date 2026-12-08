@@ -83,6 +83,15 @@ fn hex_value(s: str) -> u32 {
     v
 }
 
+/// The bytes of `p` from `k` on are those of `s` from `i + k` on. This is
+/// what `Lexer.bytes_at` is specified by (formal plan, v0.2 gate 4): it
+/// is defined one byte at a time, without the loop it describes.
+pure fn same_bytes(s: str, i: usize, p: str, k: usize) -> bool
+    requires k <= p.len() && i <= s.len() && p.len() <= s.len() - i
+{
+    k == p.len() || (s.byte_at(i + k) == p.byte_at(k) && same_bytes(s, i, p, k + 1))
+}
+
 pub scoped struct Lexer {
     pkg src: str
     pkg pos: usize
@@ -163,12 +172,21 @@ impl Lexer {
         }
     }
 
-    pkg fn byte_is(self, i: usize, b: u8) -> bool {
+    /// The byte at `i` is `b`; false at or past the end (`i` need not
+    /// start a character).
+    pkg fn byte_is(self, i: usize, b: u8) -> bool
+        ensures result == (i < self.src.len() && self.src.byte_at(i) == b)
+    {
         i < self.src.len() && self.src.byte_at(i) == b
     }
 
     /// The bytes at `i` are those of `p` (`i` need not start a character).
-    pkg fn bytes_at(self, i: usize, p: str) -> bool {
+    /// `i + p.len()` is computed before it is compared with the length, so
+    /// it must not overflow: each caller's loop keeps it within the source.
+    pkg fn bytes_at(self, i: usize, p: str) -> bool
+        requires i <= usize.MAX - p.len()
+        ensures result == (i + p.len() <= self.src.len() && same_bytes(self.src, i, p, 0))
+    {
         if i + p.len() > self.src.len() {
             return false
         }

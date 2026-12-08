@@ -32,7 +32,7 @@ tests in that setting, and the plan is organised around them:
 |---|---|
 | Ownership model | Core0, Core1 and Core2 proved in Rocq with no axioms and nothing admitted, replayed in CI ([`formal/`](../../formal/README.md)). Not modelled yet: index paths, early exits, `defer`, closures, drop order, panics. Nothing connects the surface language or a checker to the rules. |
 | Reference interpreter | 531 of the 546 applicable run fixtures give the same output, status and panic text interpreted as compiled; none differs. 11 are refused before running, 5 of them at a C function the fixture declares itself, which has no model yet. 19 of the runtime's 23 functions are run as host bindings (2.5). Contracts are interpreted at every checking level. |
-| Contracts in our own code | `compiler/src` has no `requires`, `ensures` or `invariant` clause. `stage0/std` has one (`requires(safety)` in `ffi.and`). The run fixtures have 31 clause lines in 9 files. |
+| Contracts in our own code | `compiler/src` has its first four clause lines, in `lexer.and`: `byte_is` and `bytes_at` state what they return, `bytes_at` through a definition without its loop and under the precondition that keeps its sum from overflowing. They are checked on every source file of the repository in the bootstrap tests, and a wrong body fails them there. `stage0/std` has one clause (`requires(safety)` in `ffi.and`). The run fixtures have 31 clause lines in 9 files. |
 | Static verification | None. There is no `verify` command. |
 | Borrow checker | Stage0's, with three known accepted use-after-free families: [#15](https://github.com/acoliver/andlang/issues/15), [#16](https://github.com/acoliver/andlang/issues/16) and [#35](https://github.com/acoliver/andlang/issues/35). |
 | #36's examples | 19 contract queries and 18 protocol queries; Z3 4.14.0 gives every annotated result here, none unknown. They isolate obligations; they verify no Andlang code. |
@@ -204,13 +204,13 @@ capability; "Stable" is where it is part of the shipped `verify`.
 
 | # | Requirement | Mechanism | First evidence | Stable | Today |
 |---|---|---|---|---|---|
-| 1 | Diagnose inadequate proofs and specifications | Judgments I, A, R (2.1); statuses (2.7) | v0.2: lexer pilot, one function, I and A | v0.7 | nothing |
+| 1 | Diagnose inadequate proofs and specifications | Judgments I, A, R (2.1); statuses (2.7) | v0.2: lexer pilot, one function, I and A | v0.7 | the pilot's contracts are written and checked at run time; nothing is proved or diagnosed statically |
 | 2 | Domains and outcomes checked directly | Case coverage, feasibility and uniqueness goals over the outcome algebra (2.4) | v0.6 | v0.7 | outcomes exist in the core |
 | 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | sites carry file, span, rule |
 | 4 | Composition across calls and revisions | Contract projections in `.andi`; summaries; claim sets (2.6); requirement modules | v0.3: claim set and its diff | v0.7 | contracts are in the interface by spec only |
 | 5 | Errors and resources | Outcome dispositions; must-settle duties in the ownership checker (2.4) | v0.6 | v0.7: lease example | ignoring a `Result` is a warning |
 | 6 | Foreign proof boundaries | Bindings, models, premises (2.5); foreign records in `.andi` | v0.2: interpreter runs bindings and models | v0.8: SQLite case | 19 of 23 runtime functions bound; no models; 5 fixtures stop at a foreign call |
-| 7 | End-to-end proofs of demanding code | `proof` blocks and lemmas; goals exported for manual Rocq proof | v0.2: pilot goals are replayed by hand-off to Rocq | after 0.9 for relational and probabilistic claims | pilot not started |
+| 7 | End-to-end proofs of demanding code | `proof` blocks and lemmas; goals exported for manual Rocq proof | v0.2: pilot goals are replayed by hand-off to Rocq | after 0.9 for relational and probabilistic claims | pilot: contracts written; goals and replay not started |
 | 8 | Concurrency | Data-race freedom from `Send`/`Sync` in the ownership model; lock-order ranks; then histories | v0.6 with threads | lock order v0.8; the rest after 0.9 | sequential only |
 | 9 | Separate, incremental, schedulable | Search, replay and certification as driver actions with their own cache keys (D022, D023 §6.3) | v0.3: actions and keys specified | v0.5 | ordinary builds run no solver |
 | 10 | Symbolic protocols | Protocol declarations lowered to the same logic as clauses (2.2) | v0.7: single-threaded `Slot`, two packages | v0.8 | design only |
@@ -244,7 +244,10 @@ v0.2's definition and gate list stand. Four things change inside them:
    run-time errors: the result is determined by the contract (`A`), and
    a weakened contract (result implies a match) is reported `weak` with
    a witness the interpreter replays. One function; the point is the
-   whole path from clause to replayed evidence, once.
+   whole path from clause to replayed evidence, once. Done so far: the
+   contracts, run on every source with all contracts checked, and a
+   test that a wrong body fails them. Not done: goals, Rocq replay, the
+   weak-contract witness.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the
    runtime or refused for a named missing model (5 are refused so

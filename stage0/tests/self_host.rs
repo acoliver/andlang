@@ -77,8 +77,13 @@ fn stage2() -> &'static Path {
 /// Runs `compiler/ PHASE FILE...` on every source and compares its output
 /// with `want`, stage0's dump of one file.
 fn compare(phase: &str, want: impl Fn(&str) -> String) {
+    compare_with(compiler(), phase, want);
+}
+
+/// `compare`, for the build `exe` of the self-hosted compiler.
+fn compare_with(exe: &Path, phase: &str, want: impl Fn(&str) -> String) {
     let files = files();
-    let output = Command::new(compiler())
+    let output = Command::new(exe)
         .arg(phase)
         .args(files.iter().map(|(rel, _)| rel))
         .current_dir(repo_root())
@@ -109,6 +114,78 @@ fn lexer_matches_stage0() {
         let (tokens, diags) = stage0::lexer::lex(text);
         stage0::lexer::dump(&tokens, &diags)
     });
+}
+
+/// The package in `source` (a copy of `compiler/`) built by stage0 with
+/// every contract checked, as `name` in the temporary directory.
+fn build_with_contracts(source: &Path, name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let exe = dir.join(name);
+    let cache = dir.join(format!("{name}-cache"));
+    let _ = std::fs::remove_dir_all(&cache);
+    let out = Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .args(["build", "--contracts=all", "--error-format=short"])
+        .arg(source)
+        .arg("-o")
+        .arg(&exe)
+        .env("ANDLANG_CACHE_DIR", &cache)
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "building {}: {}", source.display(), String::from_utf8_lossy(&out.stderr));
+    exe
+}
+
+/// The first contracts in the compiler's own source (v0.2 gate 4,
+/// `docs/roadmap/formal-plan.md` section 4): `Lexer.byte_is` and
+/// `Lexer.bytes_at` state what they return, `bytes_at` through
+/// `same_bytes`, a definition without its loop, and under the
+/// precondition that keeps `i + p.len()` from overflowing. With every
+/// contract checked, the compiler lexes every source as stage0 does, so
+/// the clauses hold on each call the corpus makes, through the real
+/// callers in `lex_strings.and`.
+#[test]
+fn lexer_contracts_hold_on_every_source() {
+    let exe = build_with_contracts(&repo_root().join("compiler"), "andlang-contracts");
+    compare_with(&exe, "lex", |text| {
+        let (tokens, diags) = stage0::lexer::lex(text);
+        stage0::lexer::dump(&tokens, &diags)
+    });
+}
+
+/// The contract of `Lexer.bytes_at` says what the function returns, so a
+/// body that returns something else fails it where it is called: with the
+/// comparison starting at the second byte, lexing a raw string stops at
+/// the postcondition. Built without contract checks, that body ends the
+/// string early and reports an error (E0107) in the source being lexed,
+/// which has none.
+#[test]
+fn a_wrong_lexer_body_fails_its_contract() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-wrong-lexer");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("compiler/src")).unwrap();
+    let from = repo_root().join("compiler");
+    std::fs::copy(from.join("andlang.toml"), dir.join("compiler/andlang.toml")).unwrap();
+    for entry in std::fs::read_dir(from.join("src")).unwrap() {
+        let p = entry.unwrap().path();
+        if p.extension().is_some_and(|e| e == "and") {
+            std::fs::copy(&p, dir.join("compiler/src").join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    let lexer = dir.join("compiler/src/lexer.and");
+    let text = std::fs::read_to_string(&lexer).unwrap();
+    const RIGHT: &str = "for k in 0..p.len() {\n            if self.src.byte_at(i + k) != p.byte_at(k) {";
+    assert_eq!(text.matches(RIGHT).count(), 1, "the loop of `bytes_at`");
+    std::fs::write(&lexer, text.replace(RIGHT, &RIGHT.replace("0..p.len()", "1..p.len()"))).unwrap();
+    let exe = build_with_contracts(&dir.join("compiler"), "andlang-wrong-lexer-exe");
+    let program = dir.join("raw.and");
+    std::fs::write(&program, "fn main() {\n    const a = r#\"x#\"#\n    println(a)\n}\n").unwrap();
+    let out = Command::new(&exe).arg("lex").arg(&program).current_dir(repo_root()).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(101), "{stderr}");
+    let expected = "panic: postcondition failed: result == (i + p.len() <= self.src.len() && \
+                    same_bytes(self.src, i, p, 0))\n  in Lexer.bytes_at, at src/lexer.and:";
+    assert!(stderr.starts_with(expected), "{stderr}");
 }
 
 #[test]
