@@ -19,9 +19,10 @@ import self.diag.{short}
 import self.token.{clone_opt}
 import self.emit_names.{c_string}
 import self.emit_unit.{runtime_header}
-import self.driver.{Options, build_executable, build_units, build_library, unit_name}
+import self.driver.{Options, build_executable, build_units, build_library, unit_name, unit_text, cc_flags, link_flags}
 import self.emit_split.{CUnits, split_build}
 import std.process.{Command, ExitStatus}
+import std.process
 import std.path
 import std.fs
 
@@ -515,6 +516,9 @@ fn explained(g: Globals, src: Sources, k: usize) -> bool {
 
 /// Runs `andlang emit-c FILE`: the C translation unit.
 pub fn emit_c_command(o: Options) -> i32 {
+    if o.units {
+        return emit_units_command(o)
+    }
     const unit = match compile_c(o) {
         Ok(u) => u,
         Err(status) => return status,
@@ -529,6 +533,118 @@ pub fn emit_c_command(o: Options) -> i32 {
             0
         },
     }
+}
+
+/// The version of what `emit-c --units` writes; raised when a file's
+/// meaning changes.
+const UNITS_VERSION: str = "1"
+
+/// `emit-c --units -o DIR`: the C as `andlang build` compiles it, and how
+/// it compiles and links it, for another build driver. In `DIR`:
+///
+/// - `version`: `UNITS_VERSION`;
+/// - `common.h`: the header every unit includes (empty for a program
+///   built as one unit);
+/// - `unit-NNNN.c`: the units, listed in link order in `units`;
+/// - `cflags`: the C compiler arguments `build` uses for this profile and
+///   contract level, before `-c UNIT -o OBJECT`;
+/// - `ldflags`: the linker arguments after the objects (`-l` for each
+///   `@link` library, then `-lm`);
+/// - `libraries`: the `@link` libraries alone.
+///
+/// One entry per line. The files are written to a new directory beside
+/// `DIR` that is then renamed to it, so `DIR` must not exist or must be
+/// empty, and a reader never sees units of two programs.
+fn emit_units_command(o: Options) -> i32 {
+    const built = match build_c(o) {
+        Ok(b) => b,
+        Err(status) => return status,
+    }
+    const dir = match o.out {
+        Some(d) => d.clone(),
+        None => return driver_error("E0003", "`--units` needs `-o` with the directory to write"),
+    }
+    const contracts = match o.contracts {
+        Some(c) => c,
+        None => if o.release { 1 } else { 2 },
+    }
+    var files = List[(String, String)].new()
+    var names = String.new()
+    var libraries = List[String].new()
+    match built {
+        .One(u) => {
+            files.push(("common.h".to_string(), String.new()))
+            files.push(("unit-0000.c".to_string(), u.c.clone()))
+            names.push_str("unit-0000.c\n")
+            for l in u.libraries {
+                libraries.push(l.clone())
+            }
+        },
+        .Units(u) => {
+            files.push(("common.h".to_string(), u.common.clone()))
+            for k in 0..u.units.len() {
+                const name = "unit-{k:04}.c"
+                files.push((name.clone(), unit_text(k, "common.h", u.units[k].as_str())))
+                names.push_str("{name}\n")
+            }
+            for l in u.libraries {
+                libraries.push(l.clone())
+            }
+        },
+    }
+    files.push(("version".to_string(), "{UNITS_VERSION}\n"))
+    files.push(("units".to_string(), names))
+    files.push(("cflags".to_string(), lines_of(cc_flags(o.release, contracts)[..])))
+    files.push(("ldflags".to_string(), lines_of(link_flags(libraries[..])[..])))
+    files.push(("libraries".to_string(), lines_of(libraries[..])))
+    write_dir(dir.as_str(), files[..])
+}
+
+/// Each string followed by a newline.
+fn lines_of(items: [String]) -> String {
+    var out = String.new()
+    for i in items {
+        out.push_str("{i}\n")
+    }
+    out
+}
+
+/// Writes `files` into a new directory beside `dir`, then renames it to
+/// `dir`. The rename fails if `dir` holds anything, and the new directory
+/// is then removed.
+fn write_dir(given: str, files: [(String, String)]) -> i32 {
+    // `out/` names the directory `out`: without this the temporary
+    // directory `out/.tmpN` would be inside the target.
+    var dir = given
+    while dir.len() > 1 && dir.ends_with("/") {
+        dir = dir[0..dir.len() - 1]
+    }
+    const tmp = "{dir}.tmp{process.id()}"
+    match fs.create_dir_all(tmp.as_str()) {
+        Ok(_) => {},
+        Err(e) => return driver_error("E0003", "cannot create `{tmp}`: {e}".as_str()),
+    }
+    var failure: String? = None
+    for f in files {
+        if failure is None {
+            const p = path.join(tmp.as_str(), f.0.as_str())
+            match fs.write_file(p.as_str(), f.1.as_str()) {
+                Ok(_) => {},
+                Err(e) => { failure = Some("cannot write `{p}`: {e}") },
+            }
+        }
+    }
+    if failure is None {
+        match fs.rename(tmp.as_str(), dir) {
+            Ok(_) => return 0,
+            Err(e) => { failure = Some("cannot write `{dir}`: {e}; it must not exist or must be empty") },
+        }
+    }
+    for f in files {
+        const _ = fs.remove_file(path.join(tmp.as_str(), f.0.as_str()).as_str())
+    }
+    const _ = fs.remove_dir(tmp.as_str())
+    driver_error("E0003", failure.unwrap().as_str())
 }
 
 /// A program compiled to C: the translation unit and the libraries it

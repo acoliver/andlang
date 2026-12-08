@@ -25,6 +25,9 @@ pub struct Options {
     /// `check --fix`: apply the machine-applicable fixes to the user's
     /// files.
     pub fix: bool
+    /// `emit-c --units`: write the C as a build compiles it, as units in
+    /// the `-o` directory, for another build driver.
+    pub units: bool
 }
 
 /// What `--lib` builds: an archive for the linker (`--lib` or
@@ -35,7 +38,7 @@ const COMMANDS: [str; 11] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false }
+    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false, units: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -63,6 +66,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.lib = Some(LibKind.Shared)
         } else if a == "--fix" {
             o.fix = true
+        } else if a == "--units" {
+            o.units = true
         } else if a == "--error-format=short" {
             o.short = true
         } else if a == "--error-format=human" {
@@ -107,6 +112,12 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
     }
+    if o.units && c != "emit-c" {
+        return Some("`--units` applies to emit-c, not `{c}`")
+    }
+    if o.units && o.out is None {
+        return Some("`--units` needs `-o` with the directory to write".to_string())
+    }
     None
 }
 
@@ -137,7 +148,7 @@ fn cc_command() -> List[String] {
 
 /// The C compiler flags of a build: `-O2` for release, `-O1` with
 /// allocation counting for debug, and the contract level.
-fn cc_flags(release: bool, contracts: i32) -> List[String] {
+pub fn cc_flags(release: bool, contracts: i32) -> List[String] {
     var flags = List[String].new()
     // No fused multiply-add: float results are exactly IEEE 754's.
     for f in ["-std=c11", "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"] {
@@ -179,6 +190,15 @@ fn link_args(libraries: [String]) -> List[String] {
         links.push("-l{l}")
     }
     links
+}
+
+/// The linker arguments after the objects: `-l` for each library, then
+/// the C math library, which the runtime uses. Every link uses this, and
+/// `emit-c --units` writes it as `ldflags`.
+pub fn link_flags(libraries: [String]) -> List[String] {
+    var flags = link_args(libraries)
+    flags.push("-lm".to_string())
+    flags
 }
 
 /// The command for the C compiler with its own arguments (from `CC`).
@@ -234,7 +254,7 @@ fn cache_root(source: str) -> String {
 pub fn build_executable(source: str, c: str, libraries: [String], release: bool, contracts: i32) -> Result[String, String] {
     const cc = cc_command()
     const flags = cc_flags(release, contracts)
-    const links = link_args(libraries)
+    const links = link_flags(libraries)
     const sp = " "
     const cc_line = cc.join(sp)
     const key = fnv1a([c, cc_line.as_str(), flags.join(sp).as_str(), links.join(sp).as_str()][..])
@@ -268,7 +288,7 @@ pub fn build_executable(source: str, c: str, libraries: [String], release: bool,
     for l in links {
         cmd = cmd.arg(l.as_str())
     }
-    finish_exe(cmd.arg("-lm"), cc[..], tmp_exe.as_str(), exe.as_str())
+    finish_exe(cmd, cc[..], tmp_exe.as_str(), exe.as_str())
 }
 
 /// Runs the C compiler command `cmd`, which writes `tmp_exe`, and renames
@@ -300,6 +320,13 @@ struct Running {
     job: usize
 }
 
+/// Unit `k` of a split program as a C file that includes the common
+/// header `header`. The first unit defines the runtime's shared state.
+pub fn unit_text(k: usize, header: str, unit: str) -> String {
+    const define = if k == 0 { "" } else { "#define AND_SECONDARY_UNIT\n" }
+    "{define}#include \"{header}\"\n{unit}"
+}
+
 /// Builds a program from units (emit_split.and): each unit is compiled
 /// to an object in the cache's `objects` directory, named by the hash of
 /// its text (which names the common header's hash), the C compiler and
@@ -310,15 +337,14 @@ struct Running {
 pub fn build_units(source: str, common: str, units: [String], libraries: [String], release: bool, contracts: i32) -> Result[String, String] {
     const cc = cc_command()
     const flags = cc_flags(release, contracts)
-    const links = link_args(libraries)
+    const links = link_flags(libraries)
     const sp = " "
     const (cc_line, flag_line) = (cc.join(sp), flags.join(sp))
     const common_key = fnv1a([common, cc_line.as_str(), flag_line.as_str()][..])
     var key = FNV_BASIS
     var texts = List[String].new()
     for k in 0..units.len() {
-        const define = if k == 0 { "" } else { "#define AND_SECONDARY_UNIT\n" }
-        const t = "{define}#include \"common-{common_key:016x}.h\"\n{units[k]}"
+        const t = unit_text(k, "common-{common_key:016x}.h".as_str(), units[k].as_str())
         fnv_part(mut key, t.as_str())
         texts.push(take t)
     }
@@ -364,7 +390,7 @@ pub fn build_units(source: str, common: str, units: [String], libraries: [String
     for l in links {
         cmd = cmd.arg(l.as_str())
     }
-    finish_exe(cmd.arg("-lm"), cc[..], tmp_exe.as_str(), exe.as_str())
+    finish_exe(cmd, cc[..], tmp_exe.as_str(), exe.as_str())
 }
 
 /// Compiles each job's C to its object, as many at once as there are
@@ -477,10 +503,10 @@ pub fn build_library(kind: LibKind, c: str, libraries: [String], release: bool, 
                     link = link.arg("-shared").arg("-Wl,-soname,{leaf}".as_str())
                 }
                 link = link.arg("-o").arg(tmp.as_str()).arg(obj.as_str())
-                for l in link_args(libraries) {
+                for l in link_flags(libraries) {
                     link = link.arg(l.as_str())
                 }
-                ran(link.arg("-lm"), cc[..])
+                ran(link, cc[..])
             },
         }
     }
