@@ -183,3 +183,34 @@ fn the_self_hosted_compiler_reports_what_it_does_not_read() {
         );
     }
 }
+
+/// A path dependency whose line mentions `provider`, in its directory or
+/// its alias, without having that key is still a path dependency in both
+/// compilers.
+#[test]
+fn a_path_dependency_that_mentions_provider_is_a_path_dependency() {
+    let app = package("provider-mentioned");
+    std::fs::create_dir_all(app.join("provider_dir/src")).unwrap();
+    std::fs::write(
+        app.join("provider_dir/andlang.toml"),
+        "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
+    )
+    .unwrap();
+    std::fs::write(app.join("provider_dir/src/lib.and"), "pub fn two() -> i32 { 2 }\n").unwrap();
+    let cases = [
+        ("inner = { path = \"provider_dir\" }", "inner"),
+        ("provider_x = { path = \"../helper\" }", "provider_x"),
+    ];
+    for (entry, alias) in cases {
+        write_app(
+            &app,
+            entry,
+            &format!("import {alias}\n\nfn main() {{\n    println(\"{{{alias}.two()}}\")\n}}\n"),
+        );
+        for (who, compiler) in [("stage0", stage0()), ("self-hosted", self_hosted())] {
+            let out = run(compiler, &["run", "--error-format=short", "."], &app);
+            assert!(out.status.success(), "{who}, `{entry}`: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n", "{who}, `{entry}`");
+        }
+    }
+}
