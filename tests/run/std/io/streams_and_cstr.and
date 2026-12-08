@@ -1,0 +1,32 @@
+// spec: std.modules, ffi.cstr, err.result
+// since: v0.09
+// stdin: one\ntwo
+// stdout: 3 false\n0 true\nabc\n7 [kept:one\ntwo]\n
+// stderr: xy\n
+// The runtime behind `std`: `CStr.from_ptr` measures up to the first
+// NUL; the standard streams write in order with `print` and `eprint`;
+// and `read_to_string` appends the rest of the input and returns how
+// many bytes it read.
+import std.io
+
+fn main() {
+    const bytes = [104u8, 105, 33, 0, 120]
+    const c = unsafe { CStr.from_ptr(bytes.as_ptr()) }
+    println("{c.len()} {c.is_empty()}")
+    const empty = [0u8]
+    const e = unsafe { CStr.from_ptr(empty.as_ptr()) }
+    println("{e.len()} {e.is_empty()}")
+    const out = io.stdout()
+    const _ = out.write_str("a")
+    print("b")
+    const _ = out.write_str("c\n")
+    const _ = out.flush()
+    const err = io.stderr()
+    eprint("x")
+    const _ = err.write_str("y\n")
+    var all = String.from("kept:")
+    match io.stdin().read_to_string(mut all) {
+        Ok(n) => println("{n} [{all}]"),
+        Err(_) => println("error [{all}]"),
+    }
+}

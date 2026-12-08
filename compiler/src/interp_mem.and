@@ -83,15 +83,15 @@ pub fn take_slot(mut heap: Heap, frame: usize, s: usize) -> Value {
 }
 
 /// What the C program would do as undefined behavior.
-fn undefined(what: str) -> Never {
+pub fn undefined(what: str) -> Never {
     panic("the interpreter met undefined behavior: {what}")
 }
 
-fn signed(w: Wide) -> i64 {
+pub fn signed(w: Wide) -> i64 {
     if w.neg { -(w.mag as! i64) } else { w.mag as! i64 }
 }
 
-fn int_of(v: Value) -> Wide {
+pub fn int_of(v: Value) -> Wide {
     match v {
         .Int(w) => w,
         _ => undefined("an integer that is not one"),

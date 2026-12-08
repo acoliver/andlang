@@ -138,8 +138,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 544, "applicable run fixtures");
-    assert_eq!(same, 521, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 545, "applicable run fixtures");
+    assert_eq!(same, 525, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -401,6 +401,103 @@ fn a_pointer_to_text_is_refused() {
     assert_eq!(out.status.code(), Some(3), "{stderr}");
     assert!(out.stdout.is_empty(), "{}", fixtures::show(&out.stdout));
     assert!(stderr.starts_with("not yet ported: interpreting a pointer to the bytes of text"), "{stderr}");
+}
+
+/// A function of the runtime that `std` declares is run by calling it
+/// (a host binding). An error it reports reaches the program with the
+/// operating system's code and message, which differ between systems, so
+/// this compares the interpreter with the compiled program on the same
+/// input and is not a run fixture.
+#[test]
+fn host_bindings_match_compiled() {
+    const PROGRAM: &str = r#"import std.io
+
+fn main() {
+    var line = String.from("kept")
+    match io.stdin().read_line(mut line) {
+        Ok(n) => println("read {n}"),
+        Err(e) => println("{e} | {e.code()} | {line}"),
+    }
+    var rest = String.new()
+    match io.stdin().read_to_string(mut rest) {
+        Ok(n) => println("then {n} [{rest}]"),
+        Err(e) => println("then {e.code() == 0}"),
+    }
+}
+"#;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-host");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("host_error.and");
+    std::fs::write(&program, PROGRAM).unwrap();
+    let observe = |command: &str| {
+        let mut child = Command::new(compiler())
+            .current_dir(fixtures::root())
+            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+            .args([command, "--error-format=short"])
+            .arg(&program)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("{command}: {e}"));
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"bad \xff line\nmore\n").unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let (run, interp) = (observe("run"), observe("interp"));
+    assert!(run.status.success(), "{}", fixtures::show(&run.stderr));
+    let printed = String::from_utf8_lossy(&run.stdout);
+    assert!(printed.contains(" | kept\nthen 5 [more\n]\n"), "{printed}");
+    assert_eq!(
+        (run.status.code(), fixtures::show(&run.stdout), fixtures::show(&run.stderr)),
+        (interp.status.code(), fixtures::show(&interp.stdout), fixtures::show(&interp.stderr)),
+        "compiled, interpreted"
+    );
+}
+
+/// A foreign function that is not a runtime function declared by `std`
+/// has no model, and a program that calls one is refused by the
+/// function's name before anything runs. A program's own declaration of
+/// a runtime symbol is not `std`'s, so it is refused too.
+#[test]
+fn a_foreign_function_without_a_model_is_refused() {
+    const ABS: &str = r#"extern "C" {
+    fn abs(x: i32) -> i32
+}
+
+fn main() {
+    println("{unsafe { abs(-3) }}")
+}
+"#;
+    const RUNTIME_SYMBOL: &str = r#"// A program's own declaration of a runtime symbol is not `std`'s.
+extern "C" {
+    fn and_rt_stream_flush(fd: i32) -> i32
+}
+
+fn main() {
+    println("{unsafe { and_rt_stream_flush(1) }}")
+}
+"#;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-foreign");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text, symbol) in
+        [("foreign_abs", ABS, "abs"), ("foreign_runtime_symbol", RUNTIME_SYMBOL, "and_rt_stream_flush")]
+    {
+        let program = dir.join(format!("{name}.and"));
+        std::fs::write(&program, text).unwrap();
+        let out = Command::new(compiler())
+            .current_dir(fixtures::root())
+            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+            .args(["interp", "--error-format=short"])
+            .arg(&program)
+            .output()
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{name}: {stderr}");
+        assert!(out.stdout.is_empty(), "{name}: {}", fixtures::show(&out.stdout));
+        let expected =
+            format!("not yet ported: interpreting the foreign function `{symbol}`, which has no model");
+        assert!(stderr.starts_with(&expected), "{name}: {stderr}");
+    }
 }
 
 /// Only a debug build reports the heap allocations still live at exit:

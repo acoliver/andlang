@@ -22,6 +22,47 @@ import self.ir.{FmtSpec, ContractSide}
 /// integer (signed, and its bits), a float, text, `bool` or `char`.
 pub copy enum FmtClass { Int(bool, u32), F64, F32, Text, Bool, Char }
 
+/// A function of the runtime that `std` is built on, which the
+/// interpreter runs by calling it, as the compiled program does: the
+/// interpreter is linked with the same runtime
+/// (docs/roadmap/formal-plan.md, section 2.5, a host binding). A foreign
+/// function that is not one of these is not run.
+pub copy enum HostFn { StdinReadLine, StdinReadToString, StreamWrite, StreamFlush, OsErrorMessage, CstrLen }
+
+impl HostFn {
+    /// The C symbol.
+    pub fn symbol(self) -> str {
+        match self {
+            .StdinReadLine => "and_rt_stdin_read_line",
+            .StdinReadToString => "and_rt_stdin_read_to_string",
+            .StreamWrite => "and_rt_stream_write",
+            .StreamFlush => "and_rt_stream_flush",
+            .OsErrorMessage => "and_rt_os_error_message",
+            .CstrLen => "and_rt_cstr_len",
+        }
+    }
+
+    /// How many arguments it takes.
+    pub fn arity(self) -> usize {
+        match self {
+            .StreamWrite => 3,
+            .StdinReadLine | .StdinReadToString | .OsErrorMessage => 2,
+            .StreamFlush | .CstrLen => 1,
+        }
+    }
+}
+
+/// The runtime function with C symbol `symbol`, if the interpreter runs
+/// it.
+pub fn host_fn(symbol: str) -> HostFn? {
+    for h in [HostFn.StdinReadLine, HostFn.StdinReadToString, HostFn.StreamWrite, HostFn.StreamFlush, HostFn.OsErrorMessage, HostFn.CstrLen] {
+        if h.symbol() == symbol {
+            return Some(h)
+        }
+    }
+    None
+}
+
 pub copy enum Prim {
     /// Write the inputs' text to standard output or standard error
     /// (after flushing standard output), `ln` with a line end.
@@ -110,6 +151,10 @@ pub copy enum Prim {
     /// an allocation also takes the element's size in bytes, which only
     /// decides when a capacity overflows ([mem.manual]).
     Raw(ref(static) str),
+    /// A call of a function of the runtime (`HostFn`), with its arguments
+    /// as the foreign declaration has them; text passed as a pointer and
+    /// a length is the text and the length.
+    Host(HostFn),
     /// A function value, as C holds one: core function `.0` and its
     /// environment, the inputs (pointers to the captured slots).
     FnValue(u32),
@@ -166,6 +211,7 @@ impl Prim {
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
             .StaticAddr(k) => "static_addr.{k}",
             .Raw(n) => "raw.{n}",
+            .Host(h) => "host.{h.symbol()}",
             .FnValue(f) => "fn_value.f{f}",
             .ConvertFloat(t) => match t {
                 .Int(i) => "float_to.{i.name()}",

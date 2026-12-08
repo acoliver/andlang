@@ -17,6 +17,7 @@ import self.int_methods.{int_method}
 import self.interp_num.{float_method}
 import self.const_expr.{convert}
 import self.interp_text.{str_method, char_method, str_name}
+import self.interp_host.{host_call}
 import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, offset, static_address, raw, overflows}
 import std.process
 
@@ -367,6 +368,7 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], frame: us
         .FnValue(f) => return fn_value(f, inputs, vals),
         .ConvertFloat(t) => return convert(get(inputs[0], vals), t),
         .FloatMethod(name, f32_) => return float_method(name, f32_, values(inputs, vals)[..]),
+        .Host(h) => return host_call(h, values(inputs, vals)[..], mut heap),
         .Raw(name) => {
             if (name == "MemAlloc" && overflows(inputs, vals, 0)) || (name == "MemRealloc" && overflows(inputs, vals, 1)) {
                 abort(p, site, "capacity overflow")

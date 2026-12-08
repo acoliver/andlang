@@ -59,6 +59,9 @@ fn validate_prim(p: CoreProgram, at: str, prim: Prim, inputs: usize, mut problem
         .FnValue(callee) if callee as usize >= p.fns.len() || !p.fns[callee as usize].env && inputs != 0 => {
             problems.push("{at}: function value of function {callee} with {inputs} captures")
         },
+        .Host(h) if inputs != h.arity() => {
+            problems.push("{at}: {h.symbol()} with {inputs} arguments")
+        },
         .StaticAddr(k) if k as usize >= p.statics.len() => {
             problems.push("{at}: static {k} of {p.statics.len()} statics")
         },

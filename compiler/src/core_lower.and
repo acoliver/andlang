@@ -708,6 +708,9 @@ impl Lower {
     /// these types are copied, whether the parameter borrows or takes; a
     /// `mut` argument is the address of its place (`call_arguments`).
     pub fn call(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, f: usize, args: [CallArg]) -> Result[Out, Unsupported] {
+        if g.fn_kind(src, f) == "extern" {
+            return self.foreign(g, src, b, ty, span, f, args)
+        }
         for p in g.sigs[f].params {
             if !held(g, p.ty) {
                 return Err(self.refuse(span, "a parameter of type `{g.ty_name(src, p.ty)}`".as_str()))

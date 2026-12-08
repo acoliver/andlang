@@ -1,0 +1,72 @@
+// The reference interpreter's host bindings (docs/roadmap/formal-plan.md,
+// section 2.5): a function of the runtime is run by calling it. The
+// interpreter is an Andlang program linked with the same runtime, so
+// this is the function the compiled program calls, with the same
+// buffers: output written through it and through `print` stays in
+// order. What crosses is converted both ways: a `*mut String` or
+// `*mut usize` argument is read from the interpreted program's memory
+// before the call and written back after it.
+
+import self.core.{HostFn}
+import self.interp_mem.{Heap, load, store, offset, undefined, int_of, signed}
+import self.value.{Value, wide, small}
+
+extern "C" {
+    fn and_rt_os_error_message(code: i32, out: *mut String)
+    fn and_rt_stdin_read_line(out: *mut String, read: *mut usize) -> i32
+    fn and_rt_stdin_read_to_string(out: *mut String, read: *mut usize) -> i32
+    fn and_rt_stream_write(fd: i32, bytes: *u8, length: usize) -> i32
+    fn and_rt_stream_flush(fd: i32) -> i32
+}
+
+/// The `String` at address `at`.
+fn text_at(heap: Heap, at: Value) -> String {
+    var v = load(heap, at)
+    match take v {
+        .Str(s) => s,
+        _ => undefined("a pointer to a `String` that points at something else"),
+    }
+}
+
+fn code(c: i32) -> Value { Value.Int(small(c as i64)) }
+
+/// Runtime function `h` of arguments `args`.
+pub fn host_call(h: HostFn, args: [Value], mut heap: Heap) -> Value {
+    match h {
+        .StdinReadLine | .StdinReadToString => {
+            var s = text_at(heap, args[0])
+            var n = int_of(load(heap, args[1])).mag as! usize
+            const (out, read) = (std.ptr.addr_of_mut(mut s), std.ptr.addr_of_mut(mut n))
+            const c = if h is .StdinReadLine { unsafe { and_rt_stdin_read_line(out, read) } } else { unsafe { and_rt_stdin_read_to_string(out, read) } }
+            store(mut heap, args[0], Value.Str(take s))
+            store(mut heap, args[1], Value.Int(wide(false, n as u64)))
+            code(c)
+        },
+        .StreamWrite => {
+            const s = match args[1] {
+                .Str(s) => s.as_str(),
+                _ => undefined("bytes to write that are not text"),
+            }
+            const n = int_of(args[2]).mag
+            if n > s.len() as u64 {
+                undefined("a write of more bytes than the text has")
+            }
+            code(unsafe { and_rt_stream_write(signed(int_of(args[0])) as! i32, s.as_ptr(), n as! usize) })
+        },
+        .StreamFlush => code(unsafe { and_rt_stream_flush(signed(int_of(args[0])) as! i32) }),
+        .OsErrorMessage => {
+            var s = text_at(heap, args[1])
+            unsafe { and_rt_os_error_message(signed(int_of(args[0])) as! i32, std.ptr.addr_of_mut(mut s)) }
+            store(mut heap, args[1], Value.Str(take s))
+            Value.Unit
+        },
+        // `strlen`: the bytes at the pointer up to the first that is 0.
+        .CstrLen => {
+            var n: u64 = 0
+            while int_of(load(heap, offset(heap, args[0].clone(), n as! i64))).mag != 0 {
+                n += 1
+            }
+            Value.Int(wide(false, n))
+        },
+    }
+}
