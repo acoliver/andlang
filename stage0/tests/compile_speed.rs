@@ -53,9 +53,14 @@ fn compile(path: &Path, mode: CompileMode) -> bool {
         .is_ok_and(|text| text.lines().map_while(|l| l.strip_prefix("// ")).any(|l| l == "command: test"));
     let mut timings = Timings::new(false);
     if path.is_dir() {
+        // A library package ([pkg.manifest]) is compiled from `src/lib.and`,
+        // where its headers are, and has no `main` unless it is tested.
+        config.library_package = fixtures::library_package(path);
+        config.test = fixtures::headers(path).is_ok_and(|h| h.test_command);
+        let entry = if config.library_package { "lib" } else { "main" };
         let Ok(deps) = DependencyGraph::load(path) else { return false };
         let name = deps.get(deps.root()).expect("loaded root").manifest.package.name.clone();
-        let Ok(graph) = ModuleGraph::load_with_dependencies(&deps, "main", config) else { return false };
+        let Ok(graph) = ModuleGraph::load_with_dependencies(&deps, entry, config) else { return false };
         return !driver::compile_package(&graph, &name, mode, &mut timings).diags.has_errors();
     }
     match driver::load(&path.to_string_lossy()) {
