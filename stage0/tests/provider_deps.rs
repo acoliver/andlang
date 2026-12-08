@@ -124,11 +124,13 @@ fn a_provider_alias_is_not_importable() {
 
 /// Entries stage0 rejects. The self-hosted compiler reads a provider entry
 /// less thoroughly, but accepts none of these: each is `not yet ported`.
-const REJECTED: [&str; 18] = [
+const REJECTED: [&str; 19] = [
     "x = { provider = \"npm\", path = \"rust/glue\" }",
     "x = { provider = \"cargo\" }",
     "x = { provider = \"cargo\", path = \"rust/glue\", package = \"memchr\" }",
     "x = { provider = \"cargo\", path = \"rust/glue\", version = \"1\" }",
+    // A registry package with no version is not pinned to anything.
+    "x = { provider = \"cargo\", package = \"memchr\" }",
     "x = { provider = \"cargo\", path = \"rust/glue\", git = \"u\" }",
     "x = { provider = \"cargo\", path = \"a\", path = \"b\" }",
     "x = { provider = \"cargo\", provider = \"cargo\", path = \"a\" }",
