@@ -227,7 +227,8 @@ impl Globals {
 
     fn trait_impl(mut self, src: Sources, d: DeclRef, take params: List[u32], self_ty: Ty, take b: Bound) {
         const tid = b.trait_id as usize
-        const tname = self.trait_decl_name(src, b.trait_id)
+        // The trait as the impl names it, with its arguments.
+        const tname = self.trait_name(src, b)
         const tspan = self.self_span(src, d)
         if !self.is_std(d.file) && self.is_std(self.traits[tid].decl.file) && self.foreign_type(self_ty) {
             const msg = "cannot implement `{tname}` for `{self.ty_name(src, self_ty)}`: both belong to the standard library"

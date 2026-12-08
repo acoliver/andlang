@@ -1,0 +1,53 @@
+// spec: trait.impl, gen.decl
+// since: v0.07
+// expect-error: E0711 at 23:20
+// expect-error: E0712 at 30:10
+// expect-error: E0712 at 33:8
+// expect-error: E0711 at 36:20
+// expect-error: E0714 at 47:19
+// no-other-diagnostics
+// An impl of a generic trait is named with its arguments and associated
+// types in the diagnostics of its methods and of an overlap; a diagnostic
+// of an associated type names the trait alone.
+trait Conv[T] {
+    type Out
+    fn conv(self) -> T
+    fn back(self, t: T) -> bool
+}
+
+struct X { v: i64 }
+struct Y { v: i64 }
+struct Z { v: i64 }
+struct W[T] { v: T }
+
+impl Conv[i64] for X {
+    type Out = i64
+    fn conv(self) -> i64 { self.v }
+}
+
+impl Conv[bool] for Y {
+    type Out = bool
+    type Extra = i64
+    fn conv(self) -> bool { self.v != 0 }
+    fn back(self, t: bool) -> bool { t }
+    fn other(self) -> i64 { 1 }
+}
+
+impl Conv[i64] for Z {
+    fn conv(self) -> i64 { self.v }
+    fn back(self, t: i64) -> bool { t == self.v }
+}
+
+impl[T] Conv[u8] for W[T] {
+    type Out = u8
+    fn conv(self) -> u8 { 1 }
+    fn back(self, t: u8) -> bool { t == 1 }
+}
+
+impl Conv[u8] for W[i64] {
+    type Out = u8
+    fn conv(self) -> u8 { 2 }
+    fn back(self, t: u8) -> bool { t == 2 }
+}
+
+fn main() {}
