@@ -138,6 +138,7 @@ target/release/andlang build --release compiler -o /tmp/andc
 /tmp/andc fmt --check compiler/src/*.and         # required of compiler/src only
 
 cargo test
+cargo test --release --test compile_speed        # `cargo test` skips it
 python3 tools/check_doc_links.py
 python3 tools/gen_prelude.py --check
 ```
@@ -148,10 +149,14 @@ and `/tmp/andc interp --error-format=short F` (or the refusal above).
 Set `ANDLANG_CACHE_DIR` when running fixtures by hand, or each run
 leaves an `.andlang-cache` directory beside the source.
 
-Three more things CI checks that are easy to miss:
+`compile_speed` compiles every fixture under `tests/` with an optimized
+stage0, in under 10 seconds, and requires each one to compile or to be
+rejected, as its directory says. In a debug build the test returns at
+once, so `cargo test` alone does not run it: a new kind of fixture can
+pass everything above and fail there (#45 did).
 
-- `cargo test --release --test compile_speed`: stage0 compiles every
-  fixture under `tests/` in under 10 seconds.
+Two more things CI checks that are easy to miss:
+
 - The `bootstrap` job builds the compiler from `bootstrap/andlang.c`
   with only a C compiler. That seed is an earlier build of the compiler
   and reads today's `stage0/std`, so the library has to stay within
