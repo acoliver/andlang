@@ -1,6 +1,6 @@
 # Contract adequacy, resource obligations and whole-program requirements
 
-**Proposed extension to [D023](formal-verification.md).** [Issue 11](https://github.com/acoliver/andlang/issues/11) records the requirements. This document proposes implementation choices. Examples use mathematical notation and pseudocode. No new syntax, release matrix or compiler capability is implied. See the [annotated research corpus](contract-research.md) for sources A1–E5 and the [19 executable solver queries](contract-examples.smt2) for examples.
+**Proposed extension to [D023](formal-verification.md).** [Issue 11](https://github.com/acoliver/andlang/issues/11) records the requirements. This document proposes implementation choices. Examples use mathematical notation and pseudocode. No new syntax, release matrix or compiler capability is implied. See the [annotated research corpus](contract-research.md) for sources A1–F2 and the [19 executable solver queries](contract-examples.smt2) for examples.
 
 ## The guarantee we want
 
@@ -115,6 +115,37 @@ A returned lease transfers exactly the same identity and duty into the result su
 Prove by induction over transitions that each outstanding identity has exactly one accountable owner until verified settlement. At a closed root require the outstanding set for this operation to be empty on all covered exits. This excludes lost and double-returned leases there. A transfer to a recovery queue proves accountability only. Separately prove eventual drain, bounded pool capacity and physical disposal if required. A pool can intentionally keep sockets open. Returning lease capacity and closing a socket are different claims.
 
 Lost commit acknowledgement is independent of connection disposal. Preserve an UnknownCommit(transaction_id) outcome or resolve using a proved reconciliation protocol. Test that a blind retry cannot double-post. Include poisoning, nested failures, cancellation during cleanup and timeout after partial acquisition.
+
+## 4a. Calling C and exposing the limit of a proof (F1–F2)
+
+Declare the foreign contract once on the binding or in an adjacent reviewed specification for third-party headers. Keep the existing [§12 ABI and unsafe rules](../spec/full/12-unsafe-ffi.md). A normal call can read `const value = unsafe { c_call() }`. The unsafe marker authorizes the operation under language rules. It supplies zero proof evidence. The same verification discipline applies to @safe declarations, imported headers, function pointers, callbacks, assembly, system calls and Rust adapters.
+
+Use per-symbol, per-property records. Here is an illustrative interface description, independent of final syntax.
+
+```text
+foreign libX.c_call(out)
+  caller proves       aligned writable exclusive out slot, correct ABI and lifetime
+  provider promises   initializes out on specified exits, no retained alias
+  allowed writes      out and named driver state
+  outcomes            status, initialized fields, ownership and cleanup per case
+  interference        callbacks, locks, waits, threads and reentry
+  extraordinary exits blocking, abort, unwind or nonlocal transfer policy
+  evidence            property -> checked theorem or named external premise
+  binding             target, ABI, configuration, symbol and resolved provider identity
+```
+
+Give ordinary callers a typed wrapper. Validate representable facts such as lengths and integer tags before constructing restricted Andlang values. A post-call pointer check cannot establish provenance, absence of prior corruption, future non-retention or thread safety. Check ABI representations before any potentially invalid typed load. Track effects even when the return value is discarded. Prove callback obligations in the reverse direction, including handle lifetime, thread affinity and panic containment.
+
+For each imported property choose one route.
+
+1. **Prove.** Connect independent C evidence to the same pre/post, memory and concurrency models through a checked bridge. Bind the theorem to the exact provider at the claimed artifact boundary. A source proof alone leaves its compiler and loader path explicit.
+2. **Assume explicitly.** Record premise ID, reason, scope and provider/version. A project may permit a conditional build. Every dependent theorem retains its transitive premise list even behind a safe wrapper. Approval changes policy, never the evidence classification.
+3. **Establish locally or isolate.** Reject invalid outputs before use. For arbitrary in-process corruption, cross a separately enforced isolation boundary and model its protocol, failures and authority. Record remaining OS or sandbox assumptions.
+4. **Leave open.** Missing effects cannot default to purity, termination, no callbacks, no leaks or memory preservation. Without even a credible memory boundary a reachable in-process call can invalidate the whole subsequent argument. Fail any stronger required claim. Independent modules and proved unreachable calls can retain their results.
+
+Publish separate outcomes for caller safety, adapter correctness and provider implementation. For example, a strict report might say `wrapper handles every declared outcome: proved under SQLite.Open and SQLite.Close`, `driver memory safety: assumed`, `deadlock freedom: unsupported, driver waits unknown`. Show the shortest dependency path to each premise. Recheck provider compatibility after link and at load or explicitly trust the loader. Reject silent symbol substitution, stale evidence, unbounded function pointer targets and undocumented nonlocal exits for affected guarantees.
+
+**SQLite acceptance case.** A failed sqlite3_open can leave a live non-null handle. The adapter owns a close duty whenever a handle is returned, even if it immediately maps the status to Err. It can copy diagnostic information while the handle lives, then settle or explicitly transfer responsibility. A null output carries no handle duty. On success pass the duty in an owning wrapper. Track children such as statements, BLOBs and backups. SQLITE_BUSY from sqlite3_close leaves responsibility with the caller. Successful sqlite3_close_v2 can defer physical destruction. Require a separate argument for final child cleanup. Reject a wrapper returning Err before settling a partial handle, losing the pointer on busy, or declaring immediate destruction after deferred close. Also accept a wrapper proving these paths impossible from stronger checked invariants.
 
 ## 5. Caller-driven mathematical obligations (E1–E5)
 
