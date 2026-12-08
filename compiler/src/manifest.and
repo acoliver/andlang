@@ -25,6 +25,7 @@ pub struct Manifest {
 /// The table an entry is in.
 const PACKAGE: u8 = 1
 const DEPENDENCIES: u8 = 2
+const WORKSPACE: u8 = 3
 
 const QUOTE: u8 = 0x22
 const BACKSLASH: u8 = 0x5c
@@ -34,10 +35,12 @@ const OPEN_BRACKET: u8 = 0x5b
 struct Parser {
     input: String
     pos: usize
-    /// 0 before the first table, then `PACKAGE` or `DEPENDENCIES`.
+    /// 0 before the first table, then `PACKAGE`, `DEPENDENCIES` or
+    /// `WORKSPACE`.
     section: u8
     package_seen: bool
     dependencies_seen: bool
+    workspace_seen: bool
     name: String?
     version: String?
     edition: String?
@@ -49,6 +52,12 @@ struct Parser {
 /// Letters, digits, `_` and `-`: the bytes of a bare key.
 fn is_key_byte(b: u8) -> bool {
     (b >= b'0' && b <= b'9') || (b >= b'A' && b <= b'Z') || (b >= b'a' && b <= b'z') || b == b'_' || b == b'-'
+}
+
+/// What ends a bare value: a space, a line end, a comment, or the `,`,
+/// `]` or `}` that ends it in an array or inline table.
+fn is_value_end(b: u8) -> bool {
+    b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' || b == b',' || b == b']' || b == b'}' || b == b'#'
 }
 
 fn hex_value(b: u8) -> u32? {
@@ -83,9 +92,13 @@ fn has(keys: [String], key: str) -> bool {
 
 /// The manifest in `text`, or why it is not one, as `LINE:COLUMN: message`.
 pub fn parse_manifest(text: str) -> Result[Manifest, String] {
+    // A leading byte order mark is ignored, as in a source file.
+    const marked = text.len() >= 3 && text.byte_at(0) == 0xef && text.byte_at(1) == 0xbb && text.byte_at(2) == 0xbf
+    const body = if marked { text[3..text.len()] } else { text }
     var p = Parser {
-        input: text.to_string(), pos: 0, section: 0, package_seen: false, dependencies_seen: false,
-        name: None, version: None, edition: None, kind_seen: false, deps: List.new(), providers: List.new(),
+        input: body.to_string(), pos: 0, section: 0, package_seen: false, dependencies_seen: false,
+        workspace_seen: false, name: None, version: None, edition: None, kind_seen: false,
+        deps: List.new(), providers: List.new(),
     }
     p.parse()?
     const name = match p.name {
@@ -167,6 +180,12 @@ impl Parser {
             }
             self.dependencies_seen = true
             self.section = DEPENDENCIES
+        } else if name.as_str() == "workspace" {
+            if self.workspace_seen {
+                return Err(self.error_at(start, "duplicate [workspace] table"))
+            }
+            self.workspace_seen = true
+            self.section = WORKSPACE
         } else {
             return Err(self.error_at(start, "unsupported table `[{name}]`"))
         }
@@ -184,10 +203,85 @@ impl Parser {
         self.skip_horizontal_space()
         if self.section == PACKAGE {
             self.parse_package_field(key.as_str(), key_offset)?
+        } else if self.section == WORKSPACE {
+            self.skip_value()?
         } else {
             self.parse_dependency(key.as_str(), key_offset)?
         }
         self.finish_line()
+    }
+
+    /// A value of the `[workspace]` table, which the compiler reads past
+    /// and does not interpret: a string, a bare word such as a number or
+    /// `true`, or an array or inline table of such values.
+    fn skip_value(mut self) -> Result[(), String] {
+        if self.next_is(QUOTE) {
+            const _ = self.parse_string()?
+            return Ok(())
+        }
+        if self.next_is(OPEN_BRACKET) {
+            return self.skip_array()
+        }
+        if self.next_is(OPEN_BRACE) {
+            return self.skip_inline_table()
+        }
+        self.skip_bare_value()
+    }
+
+    /// An array of values, which may span lines.
+    fn skip_array(mut self) -> Result[(), String] {
+        self.pos += 1
+        loop {
+            self.skip_array_space()
+            if self.next_is(b']') {
+                self.pos += 1
+                return Ok(())
+            }
+            self.skip_value()?
+            self.skip_array_space()
+            if self.next_is(b',') {
+                self.pos += 1
+            } else if !self.next_is(b']') {
+                return Err(self.fail("expected `,` or `]` in an array"))
+            }
+        }
+    }
+
+    fn skip_inline_table(mut self) -> Result[(), String] {
+        self.pos += 1
+        self.skip_horizontal_space()
+        if self.next_is(b'}') {
+            self.pos += 1
+            return Ok(())
+        }
+        loop {
+            self.skip_horizontal_space()
+            const _ = self.parse_key()?
+            self.skip_horizontal_space()
+            self.expect(b'=')?
+            self.skip_horizontal_space()
+            self.skip_value()?
+            self.skip_horizontal_space()
+            if self.next_is(b'}') {
+                self.pos += 1
+                return Ok(())
+            }
+            if !self.next_is(b',') {
+                return Err(self.fail("expected `,` or `}}` in an inline table"))
+            }
+            self.pos += 1
+        }
+    }
+
+    fn skip_bare_value(mut self) -> Result[(), String] {
+        const start = self.pos
+        while !self.at_end() && !is_value_end(self.byte(self.pos)) {
+            self.pos += 1
+        }
+        if self.pos == start {
+            return Err(self.fail("expected a value"))
+        }
+        Ok(())
     }
 
     fn parse_package_field(mut self, key: str, offset: usize) -> Result[(), String] {
