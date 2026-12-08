@@ -3,8 +3,10 @@
 //! accept the manifest and leave the dependency to the build driver; it is
 //! not an Andlang package, so the alias cannot be imported.
 //!
-//! stage0 parses the entry in full. The self-hosted compiler reads it one
-//! line at a time, and must accept no provider entry stage0 rejects.
+//! The self-hosted compiler's manifest reader is a port of stage0's
+//! (`compiler/src/manifest.and`), so both report the same E0203 for an
+//! entry either rejects; `manifest_parity.rs` compares the two on a wider
+//! table of manifests.
 
 mod fixtures;
 
@@ -122,8 +124,7 @@ fn a_provider_alias_is_not_importable() {
     }
 }
 
-/// Entries stage0 rejects. The self-hosted compiler reads a provider entry
-/// less thoroughly, but accepts none of these: each is `not yet ported`.
+/// Entries both compilers reject with the same E0203.
 const REJECTED: [&str; 19] = [
     "x = { provider = \"npm\", path = \"rust/glue\" }",
     "x = { provider = \"cargo\" }",
@@ -150,39 +151,32 @@ const REJECTED: [&str; 19] = [
 ];
 
 #[test]
-fn the_self_hosted_compiler_accepts_no_provider_entry_stage0_rejects() {
+fn both_compilers_reject_the_same_provider_entries() {
     let app = package("provider-rejected");
     for entry in REJECTED {
         write_app(&app, entry, "fn main() {}\n");
-        let (ok, text) = check(stage0(), &app);
-        assert!(!ok && text.contains("error[E0203]"), "stage0, `{entry}`: {text}");
-        let (ok, text) = check(self_hosted(), &app);
-        assert!(
-            !ok && text.contains("not yet ported: this manifest entry"),
-            "self-hosted, `{entry}`: {text}"
-        );
+        let (ok, want) = check(stage0(), &app);
+        assert!(!ok && want.starts_with("error[E0203]: "), "stage0, `{entry}`: {want}");
+        let (ok, got) = check(self_hosted(), &app);
+        assert!(!ok && got == want, "self-hosted, `{entry}`: {got}\nstage0: {want}");
     }
 }
 
-/// Two things stage0 reads in a provider entry that the self-hosted
-/// compiler's line reader does not: an array over several lines, and a
-/// string with an escape. It reports them as not yet ported.
+/// An array over several lines and a string with an escape are read by
+/// both compilers: the self-hosted compiler's reader is not line-based.
 #[test]
-fn the_self_hosted_compiler_reports_what_it_does_not_read() {
-    let app = package("provider-not-ported");
+fn both_compilers_read_arrays_over_lines_and_escapes() {
+    let app = package("provider-forms");
     let entries = [
         "glue = { provider = \"cargo\", path = \"rust/glue\", features = [\n    \"std\",\n] }",
         "glue = { provider = \"cargo\", path = \"rust\\u002fglue\" }",
     ];
     for entry in entries {
         write_app(&app, entry, "fn main() {}\n");
-        let (ok, text) = check(stage0(), &app);
-        assert!(ok, "stage0, `{entry}`: {text}");
-        let (ok, text) = check(self_hosted(), &app);
-        assert!(
-            !ok && text.contains("not yet ported: this manifest entry"),
-            "self-hosted, `{entry}`: {text}"
-        );
+        for (who, compiler) in [("stage0", stage0()), ("self-hosted", self_hosted())] {
+            let (ok, text) = check(compiler, &app);
+            assert!(ok, "{who}, `{entry}`: {text}");
+        }
     }
 }
 
