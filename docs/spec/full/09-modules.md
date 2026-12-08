@@ -7,7 +7,7 @@
   removed: `src/json/parser.and` is module `json.parser`.
 - `src/main.and` is the root module of an executable package;
   `src/lib.and` is the root module of a library package. A package may have
-  both.
+  both ([pkg.manifest] says which it then is).
 - There is no module declaration inside the file. Directories are not
   modules by themselves.
 
@@ -73,6 +73,22 @@ libraries = ["sqlite3"]
 
 - **[core]** supports `[package]` and `path` dependencies only, plus the
   implicit `std` dependency.
+- **Library packages** (D029). A package is a *library package* if its
+  `kind` does not list `bin`, or, when the manifest gives no `kind`, if it
+  has `src/lib.and` and no `src/main.and`. Any other package is an
+  executable package, whose root module is `src/main.and`; in one that
+  also has `src/lib.and`, that file is the module `lib`, imported as
+  `self.lib`.
+  - A library package has no `main` and needs none. A function named
+    `main` in it is an ordinary function.
+  - `andlang check` checks a library package from `src/lib.and`, and
+    `andlang test` runs the `@test` functions of `src/lib.and`
+    ([items.test]); the test harness is the program's `main`.
+  - A library package has no program to build or run: `build`, `run`,
+    `emit-c` and the IR dumps are refused (E0200). There is nothing to
+    build from one until package interfaces exist.
+  - Another package depends on a library package by `path`, and imports
+    its root module by the dependency's alias.
 - **`[workspace]`** (D029). A manifest may have one `[workspace]` table.
   The compiler reads past it and does not interpret it; a build driver
   gives it its meaning, and a member list is not compiler input. Each

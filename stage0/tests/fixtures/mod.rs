@@ -93,10 +93,34 @@ pub fn unescape(s: &str) -> Vec<u8> {
     out
 }
 
+/// Whether the fixture is a library package ([pkg.manifest]): a package
+/// directory with no `src/main.and`. It has no program, so `run` and a
+/// plain `emit-c` do not apply to it; `check` and `test` do.
+pub fn library_package(path: &Path) -> bool {
+    path.is_dir() && !path.join("src/main.and").is_file()
+}
+
+/// `compiler emit-c FILE`, to be run in `dir`, for the program of the
+/// fixture `dir/FILE`: for a library package that is its test program
+/// (`--test`), the only one it has.
+pub fn emit_c(compiler: &Path, dir: &Path, file: &Path) -> Command {
+    let mut c = Command::new(compiler);
+    c.current_dir(dir).args(["emit-c", "--error-format=short"]).arg(file);
+    if library_package(&dir.join(file)) {
+        c.arg("--test");
+    }
+    c
+}
+
 pub fn headers(path: &Path) -> Result<Headers, String> {
     let entry;
+    // A package's headers are in its root module: `src/main.and`, or
+    // `src/lib.and` for a library package ([pkg.manifest]).
     let path = if path.is_dir() {
-        entry = path.join("src/main.and");
+        entry = match path.join("src/main.and").is_file() {
+            true => path.join("src/main.and"),
+            false => path.join("src/lib.and"),
+        };
         &entry
     } else {
         path

@@ -1,5 +1,6 @@
 // Loading a program's sources (stage0/src/driver.rs and package/graph.rs):
-// a standalone file, or a package directory whose entry is `src/main.and`;
+// a standalone file, or a package directory whose entry is `src/main.and`
+// (`src/lib.and` for a library package);
 // then the modules they import, found breadth-first and numbered in that
 // order, but checked in module order (the user's package first, then the
 // standard modules, each by name); then the impls generated for `@derive`
@@ -125,23 +126,35 @@ fn std_dir() -> String {
 
 /// The sources of a program: a standalone `.and` file, or a package
 /// directory, configured for a debug build (`debug_assertions`) or not,
-/// and for its tests (`andlang test`) or not.
-pub fn sources(file: str, debug: bool, test: bool) -> Result[Sources, String] {
+/// and for its tests (`andlang test`) or not. A library package has no
+/// program: it can be checked, and its tests built, and any other
+/// `command` is E0200, as in stage0. So is `--lib` (`c_library`), which
+/// builds a C library from a program package or a file ([ffi.lib]).
+pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool) -> Result[Sources, String] {
     if file.ends_with(".and") {
         const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
         var pkgs = List[Package].new()
-        pkgs.push(Package { dir: ".".to_string(), name: stem.clone(), deps: List.new() })
+        pkgs.push(Package { dir: ".".to_string(), name: stem.clone(), deps: List.new(), library: false })
         return sources_from(file, None, take pkgs, take stem, debug, test)
     }
     const pkgs = packages(file)?
+    const library = pkgs[0].library
+    if library && c_library {
+        return Err("error[E0200]: `--lib` does not build a library package yet; it builds a file, or a package with `src/main.and`".to_string())
+    }
+    if library && !test && command != "check" {
+        return Err("error[E0200]: `{command}` needs a program, and this package is a library; a library can be checked and tested")
+    }
+    const module = if library { "lib" } else { "main" }
     const src_dir = path.join(file, "src")
-    const entry = path.join(src_dir.as_str(), "main.and")
-    sources_from(entry.as_str(), Some(src_dir), take pkgs, "main".to_string(), debug, test)
+    const entry = path.join(src_dir.as_str(), "{module}.and".as_str())
+    sources_from(entry.as_str(), Some(src_dir), take pkgs, module.to_string(), debug, test)
 }
 
 fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String, debug: bool, test: bool) -> Result[Sources, String] {
     // Stage0 names a package's files from its root (`src/main.and`).
-    const shown = if src_dir is Some(_) { "src/main.and".to_string() } else { file.to_string() }
+    const shown = if src_dir is Some(_) { "src/{module}.and" } else { file.to_string() }
+    const no_main = pkgs[0].library && !test
     var (user, text, warnings) = load(file, shown.as_str(), debug, test)?
     var problems = List[Problem].new()
     const (derived, generated) = generated_source(mut user, text.as_str(), test, mut problems)
@@ -160,7 +173,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     if test {
         test_problems(paths[..], texts[..], files[..], mut problems)?
     }
-    const file_name = if src_dir is Some(_) { "src/main.and".to_string() } else { base_name(file) }
+    const file_name = if src_dir is Some(_) { "src/{module}.and" } else { base_name(file) }
     if !derived.is_empty() {
         const (dast, _) = parse_text("derived impls", derived.as_str())?
         files.push(take dast)
@@ -184,7 +197,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     for p in pkgs {
         pkg_names.push(p.name.clone())
     }
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, disk: m.disk, warnings: m.warnings, derived: generated, file_name, pkg_names, human: false, library: false })
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, disk: m.disk, warnings: m.warnings, derived: generated, file_name, pkg_names, human: false, library: false, no_main })
 }
 
 /// The last component of a path.

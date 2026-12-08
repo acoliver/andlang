@@ -254,8 +254,11 @@ fn check_modules(
         CompileMode::Ir(depth) => depth,
         _ => ir::Depth::Bodies,
     };
-    let (program, cdiags) = timings
-        .measure("check", || check::check(modules, ast, &prelude, sources, [package, file_name], depth));
+    // Under `andlang test` the harness supplies `main`, for a library too.
+    let no_main = config.library_package && !config.test;
+    let (program, cdiags) = timings.measure("check", || {
+        check::check(modules, ast, &prelude, sources, [package, file_name], depth, no_main)
+    });
     diags.extend(cdiags);
     // The IR dumps show the checker's output: ownership analysis rewrites it.
     let program = program.and_then(|mut p| {
@@ -554,7 +557,7 @@ mod tests {
         let id = ModuleId { package: PackageId::ROOT, name: "user".into() };
         let modules = [check::ModuleInput { id: &id, source: user, file: &ast, bindings: None }];
         let (_, diags) =
-            check::check(&modules, None, &prelude, &sources, ["user", "user.and"], ir::Depth::Bodies);
+            check::check(&modules, None, &prelude, &sources, ["user", "user.and"], ir::Depth::Bodies, false);
         let codes: Vec<_> = diags.items.iter().map(|d| (d.code, d.message.as_str())).collect();
         assert_eq!(codes, [("E1102", "the public `unsafe fn unstated` does not state its safety condition")]);
     }

@@ -8,10 +8,8 @@
 // dependencies and the aliases of its provider dependencies (D025). The
 // rest is checked and dropped.
 //
-// One rule about manifests is outside the parser and is not ported:
-// stage0 refuses a root package whose `kind` has no `bin` (E0200). This
-// compiler checks `kind` and does not act on it. Library packages change
-// that rule (#33), so it is left for that work.
+// Whether `kind` lists `bin` is kept too: with the files in `src`, it
+// decides whether the root package is a library package (packages.and).
 
 /// A manifest: the package's name, its path dependencies (alias and
 /// directory, relative to the package), and the aliases of its provider
@@ -20,6 +18,9 @@ pub struct Manifest {
     pub name: String
     pub deps: List[(String, String)]
     pub providers: List[String]
+    /// The manifest has a `kind`, and whether it lists `bin`.
+    pub kind_given: bool
+    pub kind_bin: bool
 }
 
 /// The table an entry is in.
@@ -45,6 +46,7 @@ struct Parser {
     version: String?
     edition: String?
     kind_seen: bool
+    kind_bin: bool
     deps: List[(String, String)]
     providers: List[String]
 }
@@ -98,7 +100,7 @@ pub fn parse_manifest(text: str) -> Result[Manifest, String] {
     var p = Parser {
         input: body.to_string(), pos: 0, section: 0, package_seen: false, dependencies_seen: false,
         workspace_seen: false, name: None, version: None, edition: None, kind_seen: false,
-        deps: List.new(), providers: List.new(),
+        kind_bin: false, deps: List.new(), providers: List.new(),
     }
     p.parse()?
     const name = match p.name {
@@ -113,7 +115,7 @@ pub fn parse_manifest(text: str) -> Result[Manifest, String] {
     }
     const deps = std.mem.replace(mut p.deps, List.new())
     const providers = std.mem.replace(mut p.providers, List.new())
-    Ok(Manifest { name, deps, providers })
+    Ok(Manifest { name, deps, providers, kind_given: p.kind_seen, kind_bin: p.kind_bin })
 }
 
 impl Parser {
@@ -319,7 +321,7 @@ impl Parser {
         Ok(())
     }
 
-    /// `kind = ["lib", "bin"]`: checked, and not kept.
+    /// `kind = ["lib", "bin"]`: checked; whether it lists `bin` is kept.
     fn parse_kinds(mut self) -> Result[(), String] {
         if !self.next_is(OPEN_BRACKET) {
             return Err(self.fail("unsupported `kind` value; expected an array of `lib`/`bin` strings"))
@@ -338,6 +340,9 @@ impl Parser {
             }
             if has(kinds[..], value.as_str()) {
                 return Err(self.error_at(offset, "duplicate package kind `{value}`"))
+            }
+            if value.as_str() == "bin" {
+                self.kind_bin = true
             }
             kinds.push(take value)
             self.skip_array_space()

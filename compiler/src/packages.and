@@ -57,6 +57,28 @@ pub struct Package {
     pub dir: String
     pub name: String
     pub deps: List[(String, u32)]
+    /// Whether it is a library package ([pkg.manifest]). Asked of the root
+    /// package only; false for the others.
+    pub library: bool
+}
+
+/// Whether `p` is a file and not a directory.
+fn is_file(p: str) -> bool {
+    match fs.exists(p) {
+        Ok(found) => found && fs.read_dir(p) is Err(_),
+        Err(_) => false,
+    }
+}
+
+/// Whether the package in `dir` is a library package, as stage0 decides
+/// it (`is_library` in main.rs): its `kind` lists no `bin`, or it gives no
+/// `kind` and has `src/lib.and` and no `src/main.and`.
+fn is_library(dir: str, m: Manifest) -> bool {
+    if m.kind_given {
+        return !m.kind_bin
+    }
+    const src = path.join(dir, "src")
+    !is_file(path.join(src.as_str(), "main.and").as_str()) && is_file(path.join(src.as_str(), "lib.and").as_str())
 }
 
 /// The manifest of the package in `dir`. A manifest stage0 rejects is
@@ -148,7 +170,8 @@ fn numbered(take order: List[(String, Manifest)]) -> Result[List[Package], Strin
                 }
             }
         }
-        out.push(Package { dir: e.0.clone(), name: e.1.name.clone(), deps })
+        const library = k == 0 && is_library(e.0.as_str(), e.1)
+        out.push(Package { dir: e.0.clone(), name: e.1.name.clone(), deps, library })
     }
     Ok(out)
 }

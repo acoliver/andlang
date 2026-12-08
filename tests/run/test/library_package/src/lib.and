@@ -1,0 +1,29 @@
+// spec: pkg.manifest, items.test
+// since: v0.09
+// command: test
+// stdout: running 3 tests\ntest area_of_a_square ... ok\ntest sums_through_a_module ... ok\ntest rejects_a_negative_side ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 filtered out\n
+// `andlang test` on a library package runs the `@test` functions of
+// `src/lib.and`. The harness supplies `main`; the library has none.
+import self.sums.{total}
+
+pub fn area(side: i64) -> i64 {
+    if side < 0 {
+        panic("a side cannot be negative")
+    }
+    side * side
+}
+
+@test
+fn area_of_a_square() {
+    assert_eq(area(7), 49)
+}
+
+@test
+fn sums_through_a_module() {
+    assert_eq(total([area(1), area(2), area(3)][..]), 14)
+}
+
+@test(should_panic)
+fn rejects_a_negative_side() {
+    const _ = area(-1)
+}
