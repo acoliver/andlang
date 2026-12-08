@@ -1,0 +1,39 @@
+// spec: unsafe.ptr, types.slice, types.array
+// since: v0.09
+// stdout: true true true\n20 30 3\n10 21 31\ntrue 31\n1 2 3 5 9\n
+// `as_ptr()` and `as_mut_ptr()` of an array and of a view give the
+// pointer to its first element: the address of that element, to read
+// through and (the `mut` one) to write through, also for a view of part
+// of an array and for a `mut` parameter.
+unsafe fn second(p: *i64) -> i64 {
+    *p.add(1)
+}
+
+unsafe fn bump(p: *mut i64, n: usize) {
+    for i in 0..n {
+        const q = p.add(i)
+        *q = *q + 1
+    }
+}
+
+fn bump_all(mut xs: [i64]) {
+    unsafe { bump(xs.as_mut_ptr(), xs.len()) }
+}
+
+fn main() {
+    var arr = [10i64, 20, 30]
+    const first = unsafe { std.ptr.addr_of(arr[0]) }
+    const middle = unsafe { std.ptr.addr_of(arr[1]) }
+    const tail = arr[1..]
+    println("{arr.as_ptr() == first} {tail.as_ptr() == middle} {arr[..].as_ptr() == first}")
+    println("{unsafe { second(arr.as_ptr()) }} {unsafe { second(tail.as_ptr()) }} {arr[..0].len() + arr.len()}")
+    mut ref rest = arr[1..]
+    unsafe { bump(rest.as_mut_ptr(), rest.len()) }
+    println("{arr[0]} {arr[1]} {arr[2]}")
+    const again: *i64 = arr.as_mut_ptr()
+    println("{again == first} {unsafe { *again.add(2) }}")
+    var xs = [8i64, 4, 2, 1, 0]
+    bump_all(mut xs[..])
+    xs.reverse()
+    println("{xs[0]} {xs[1]} {xs[2]} {xs[3]} {xs[4]}")
+}

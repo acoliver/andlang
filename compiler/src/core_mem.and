@@ -430,6 +430,20 @@ impl Lower {
         Ok(Out.Unit)
     }
 
+    /// `as_ptr()` or `as_mut_ptr()` of an array or a view: the pointer to
+    /// its first element (emit_intrinsic.and `em_as_ptr`). The text of a
+    /// `str` or a `String` is held as a value, not as bytes at an
+    /// address, so a pointer to it is refused.
+    pub fn as_ptr(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg]) -> Result[Out, Unsupported] {
+        if args[0] is .Borrow(e) && (b.exprs.get(e).ty is .Str || b.exprs.get(e).ty is .String) {
+            return Err(self.refuse(span, "a pointer to the bytes of text"))
+        }
+        Ok(match self.view_operands(g, src, b, span, args)? {
+            Some(vals) => Out.Value(vals[0]),
+            None => Out.Never,
+        })
+    }
+
     /// Writes value `v` at address `at`.
     fn write_at(mut self, at: u32, v: u32, span: Span) {
         var inputs = List[Input].new()

@@ -138,8 +138,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 540, "applicable run fixtures");
-    assert_eq!(same, 517, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 541, "applicable run fixtures");
+    assert_eq!(same, 519, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -369,6 +369,38 @@ fn main() {
         let expected = format!("panic: the interpreter met undefined behavior: {what}\n");
         assert!(stderr.starts_with(&expected), "{name}: {stderr}");
     }
+}
+
+/// The text of a `str` or a `String` is a value in the interpreter, not
+/// bytes at an address, so a pointer to it is refused by name before
+/// anything runs, where the compiled program prints
+/// `false false false 104 104`. Without the refusal the interpreter would
+/// follow the pointer into a value that has no parts.
+#[test]
+fn a_pointer_to_text_is_refused() {
+    const PROGRAM: &str = r#"fn main() {
+    const s = "hi"
+    const p = s.as_ptr()
+    const owned = "there".to_string()
+    const q = owned.as_str().as_ptr()
+    println("{p.is_null()} {q.is_null()} {p == q} {unsafe { *p }} {unsafe { *q.add(1) }}")
+}
+"#;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-text-pointer");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("text_pointer.and");
+    std::fs::write(&program, PROGRAM).unwrap();
+    let out = Command::new(compiler())
+        .current_dir(fixtures::root())
+        .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+        .args(["interp", "--error-format=short"])
+        .arg(&program)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    assert!(out.stdout.is_empty(), "{}", fixtures::show(&out.stdout));
+    assert!(stderr.starts_with("not yet ported: interpreting a pointer to the bytes of text"), "{stderr}");
 }
 
 /// Only a debug build reports the heap allocations still live at exit:

@@ -482,6 +482,7 @@ impl Lower {
             "SliceReverse" => self.view_method(g, src, b, ty, span, Prim.Raw("ViewReverse"), args),
             "SliceFill" => self.view_method(g, src, b, ty, span, Prim.Raw("ViewFill"), args),
             "SliceSwap" => self.view_swap(g, src, b, span, args),
+            "AsPtr" => self.as_ptr(g, src, b, span, args),
             // A box is held as its contents (`held`); its allocation is
             // counted (`interp_mem.raw`).
             "BoxNew" | "BoxIntoInner" if args.len() == 1 => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
