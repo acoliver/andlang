@@ -137,7 +137,8 @@ struct Listed {
 
 /// Runs the tests of `exe` whose names contain `filter` (all if it is
 /// empty), printing a line per test and a summary; the exit status, or
-/// why the tests could not be run.
+/// why the tests could not be run. A filter that selects no test is an
+/// error: a misspelled name must not pass by running nothing.
 pub fn run_tests(exe: str, filter: str) -> Result[i32, String] {
     const listing = match Command.new(exe).output() {
         Ok(o) => o,
@@ -156,6 +157,10 @@ pub fn run_tests(exe: str, filter: str) -> Result[i32, String] {
         if t.name.as_str().contains(filter) {
             selected.push(take t)
         }
+    }
+    if selected.is_empty() && !filter.is_empty() {
+        eprintln("error: no test matches `{filter}`")
+        return Ok(1)
     }
     const plural = if selected.len() == 1 { "" } else { "s" }
     println("running {selected.len()} test{plural}")

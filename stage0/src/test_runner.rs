@@ -14,7 +14,8 @@ struct Test {
 }
 
 /// Runs the tests whose names contain `filter` (all if it is empty), and
-/// prints a line per test and a summary.
+/// prints a line per test and a summary. A filter that selects no test is
+/// an error: a misspelled name must not pass by running nothing.
 pub fn run(exe: &Path, filter: &str) -> Result<ExitCode, String> {
     let listing = Command::new(exe).output().map_err(|e| format!("cannot run `{}`: {e}", exe.display()))?;
     if !listing.status.success() {
@@ -29,6 +30,10 @@ pub fn run(exe: &Path, filter: &str) -> Result<ExitCode, String> {
         .collect();
     let selected: Vec<&Test> = tests.iter().filter(|t| t.name.contains(filter)).collect();
     let filtered_out = tests.len() - selected.len();
+    if selected.is_empty() && !filter.is_empty() {
+        eprintln!("error: no test matches `{filter}`");
+        return Ok(ExitCode::from(1));
+    }
     println!("running {} test{}", selected.len(), if selected.len() == 1 { "" } else { "s" });
     let mut failed = Vec::new();
     for t in selected.iter() {

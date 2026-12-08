@@ -62,7 +62,11 @@ specification. It exits 2 for a code that is not in the index.
 `andlang test FILE [-- FILTER]` prints `running N tests`, one
 `test NAME ... ok` or `... FAILED` line per selected test, the output of
 each failed test, and `test result: ok. P passed; F failed; S filtered out`.
-It exits 0 if every selected test passed and 1 otherwise.
+It exits 0 if every selected test passed and 1 otherwise. A `FILTER` that
+matches no test is an error (D029): it prints ``error: no test matches
+`FILTER` `` on stderr and nothing on stdout, and exits 1, so a misspelled
+name cannot pass by running nothing. With no filter, a program with no
+tests prints `running 0 tests` and exits 0.
 
 `andlang check FILE` runs the same front end as `emit-c`, including flow
 and borrow checks, but does not emit C, invoke `CC`, or touch the build cache.
