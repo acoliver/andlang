@@ -16,3 +16,7 @@ theories/Core2Typing.v
 theories/Core2Soundness.v
 theories/Core2Examples.v
 theories/Core2Assumptions.v
+theories/Index.v
+theories/IndexSoundness.v
+theories/IndexExamples.v
+theories/IndexAssumptions.v
