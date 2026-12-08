@@ -368,7 +368,7 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], frame: us
         .FnValue(f) => return fn_value(f, inputs, vals),
         .ConvertFloat(t) => return convert(get(inputs[0], vals), t),
         .FloatMethod(name, f32_) => return float_method(name, f32_, values(inputs, vals)[..]),
-        .Host(h) => return host_call(h, values(inputs, vals)[..], mut heap),
+        .Host(h) => return host_call(h, values(inputs, vals)[..], p.args[..], mut heap),
         .Raw(name) => {
             if (name == "MemAlloc" && overflows(inputs, vals, 0)) || (name == "MemRealloc" && overflows(inputs, vals, 1)) {
                 abort(p, site, "capacity overflow")

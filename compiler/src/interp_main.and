@@ -3,7 +3,8 @@
 // as `run` admits it (checking, move and borrow checks, warnings), then
 // lowered to the core, validated and run, or with `core` printed.
 
-import self.driver.{Options}
+import std.path
+import self.driver.{Options, unit_name}
 import self.globals.{new_globals}
 import self.body.{Body}
 import self.check_main.{program_sources, owned, warned_unported}
@@ -57,5 +58,13 @@ pub fn interp_command(o: Options) -> i32 {
     }
     // A debug build counts its allocations (driver.and `cc_flags`).
     p.count_allocs = !o.release
+    // The compiled program's first argument is the path of its
+    // executable, which is named after the source; there is no
+    // executable here, so it is that name.
+    const source = if o.file.as_str().ends_with(".and") { o.file.clone() } else { path.join(o.file.as_str(), "src/main.and") }
+    p.args.push(unit_name(source.as_str()))
+    for a in o.run_args {
+        p.args.push(a.clone())
+    }
     run_core(p)
 }

@@ -133,8 +133,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 548, "applicable run fixtures");
-    assert_eq!(same, 533, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 550, "applicable run fixtures");
+    assert_eq!(same, 535, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -442,6 +442,55 @@ fn main() {
     assert!(run.status.success(), "{}", fixtures::show(&run.stderr));
     let printed = String::from_utf8_lossy(&run.stdout);
     assert!(printed.contains(" | kept\nthen 5 [more\n]\n"), "{printed}");
+    assert_eq!(
+        (run.status.code(), fixtures::show(&run.stdout), fixtures::show(&run.stderr)),
+        (interp.status.code(), fixtures::show(&interp.stdout), fixtures::show(&interp.stderr)),
+        "compiled, interpreted"
+    );
+}
+
+/// The environment is the interpreter's own, so a variable that is set
+/// reaches the interpreted program as it reaches the compiled one. A run
+/// fixture cannot set one, so this compares the two on the same program.
+#[test]
+fn the_environment_matches_compiled() {
+    const PROGRAM: &str = r#"import std.env
+
+fn main() {
+    const set = "ANDLANG_INTERP_TEST_SET"
+    const empty = "ANDLANG_INTERP_TEST_EMPTY"
+    const unset = "ANDLANG_INTERP_TEST_UNSET"
+    for name in [set, empty, unset] {
+        match env.get(name) {
+            Some(v) => println("{name} [{v}] {v.len()}"),
+            None => println("{name} is not set"),
+        }
+    }
+    println("{env.args().len()}")
+}
+"#;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-env");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("env_set.and");
+    std::fs::write(&program, PROGRAM).unwrap();
+    let observe = |command: &str| {
+        Command::new(compiler())
+            .current_dir(fixtures::root())
+            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+            .env("ANDLANG_INTERP_TEST_SET", "a b=c \u{e9}")
+            .env("ANDLANG_INTERP_TEST_EMPTY", "")
+            .env_remove("ANDLANG_INTERP_TEST_UNSET")
+            .args([command, "--error-format=short"])
+            .arg(&program)
+            .output()
+            .unwrap_or_else(|e| panic!("{command}: {e}"))
+    };
+    let (run, interp) = (observe("run"), observe("interp"));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "ANDLANG_INTERP_TEST_SET [a b=c \u{e9}] 8\nANDLANG_INTERP_TEST_EMPTY [] 0\n\
+         ANDLANG_INTERP_TEST_UNSET is not set\n1\n"
+    );
     assert_eq!(
         (run.status.code(), fixtures::show(&run.stdout), fixtures::show(&run.stderr)),
         (interp.status.code(), fixtures::show(&interp.stdout), fixtures::show(&interp.stderr)),

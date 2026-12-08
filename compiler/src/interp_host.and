@@ -47,6 +47,8 @@ extern "C" {
         pid: *mut i64,
     ) -> i32
     fn and_rt_command_wait(pid: i64, status: *mut i32) -> i32
+    fn and_rt_env_var(name: *u8, length: usize, out: *mut String) -> bool
+    fn and_rt_utf8_string(bytes: *u8, length: usize, out: *mut String) -> bool
 }
 
 /// The `String` at address `at`.
@@ -164,9 +166,46 @@ fn host_command(h: HostFn, args: [Value], mut heap: Heap) -> Value {
     code(c)
 }
 
-/// Runtime function `h` of arguments `args`.
-pub fn host_call(h: HostFn, args: [Value], mut heap: Heap) -> Value {
+/// The functions of `std.env`, and the conversion of C bytes to text.
+/// The arguments are the interpreted program's (`given`), not those of
+/// the interpreter, which is the process the runtime knows.
+fn host_env(h: HostFn, args: [Value], given: [String], mut heap: Heap) -> Value {
     match h {
+        .ArgCount => code(given.len() as! i32),
+        .Arg => {
+            const i = int32(args[0])
+            if i < 0 || i as! usize >= given.len() {
+                undefined("a program argument that does not exist")
+            }
+            store(mut heap, args[1], Value.Str(given[i as! usize].clone()))
+            Value.Unit
+        },
+        .EnvVar => {
+            const (p, n) = span(args, 0)
+            var s = text_at(heap, args[2])
+            const set = unsafe { and_rt_env_var(p, n, std.ptr.addr_of_mut(mut s)) }
+            store(mut heap, args[2], Value.Str(take s))
+            Value.Bool(set)
+        },
+        _ => {
+            // `and_rt_utf8_string`: the bytes are in the program's memory.
+            var bytes = List[u8].new()
+            for k in 0..int_of(args[1]).mag {
+                bytes.push(int_of(load(heap, offset(heap, args[0].clone(), k as! i64))).mag as! u8)
+            }
+            var s = text_at(heap, args[2])
+            const ok = unsafe { and_rt_utf8_string(bytes[..].as_ptr(), bytes.len(), std.ptr.addr_of_mut(mut s)) }
+            store(mut heap, args[2], Value.Str(take s))
+            Value.Bool(ok)
+        },
+    }
+}
+
+/// Runtime function `h` of arguments `args`, in a program given the
+/// arguments `given`.
+pub fn host_call(h: HostFn, args: [Value], given: [String], mut heap: Heap) -> Value {
+    match h {
+        .ArgCount | .Arg | .EnvVar | .Utf8String => host_env(h, args, given, mut heap),
         .FsReadUtf8 | .FsWrite | .FsCopy | .FsOp | .FsExists | .FsReadBytes | .FsReadDir => host_fs(h, args, mut heap),
         .CommandRun | .CommandSpawn | .CommandWait => host_command(h, args, mut heap),
         // The interpreted program is this process, on this machine.

@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 533 of the 548 applicable run fixtures** give the
+in slices. **Progress: 535 of the 550 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); 15 are not
 interpreted (11 refused before running, and the 4 `andlang test`
@@ -130,7 +130,7 @@ destroying is `()`). A `String`'s buffer is not counted as an
 allocation, so forgetting a value that owns text is refused rather than
 reported differently.
 
-Mutants of each slice's rules (320 so far; one more, the value standing
+Mutants of each slice's rules (335 so far; one more, the value standing
 for a `()` part, is equivalent, since nothing reads it) each changed
 what the interpreter does with a run fixture or, where no fixture can
 show the rule (an address the language leaves open, a stop at undefined
@@ -154,23 +154,27 @@ function the compiled program calls, with the same stream buffers, and
 output written through it and through `print` stays in order. What
 crosses is converted both ways: `text.as_ptr()` with its length crosses
 as the text, and a `*mut String` or `*mut usize` argument is read from
-the program's memory before the call and written back after it. Nineteen
-of the runtime's 23 functions are bound; the program's arguments,
-environment variables and `and_rt_utf8_string` are not, and no fixture
-needs them. A list of strings (a command's arguments) is copied out of
-the program's memory for the call. `and_rt_fs_read_bytes` returns a
-buffer the program must free: the bytes are copied into an allocation of
-the program's, counted like any other, and the runtime's buffer is freed
-at once. `and_rt_cstr_len` is the one binding done in the interpreter's
-own memory, since its argument is a pointer into it. The process id is
-the interpreter's own, which is the process the program runs in. Any
-other foreign function, including a program's own declaration of a
-runtime symbol, has no model and is refused by its name; a test pins
-that. An error a binding reports carries the operating system's code and
-message, so that path is compared with the compiled program in a test
-and is not a fixture. `and_rt_stream_flush` is bound and has no mutant:
-through a pipe that is flushed at exit, nothing a test can see depends
-on it.
+the program's memory before the call and written back after it. All 23
+of the runtime's functions are bound. The program's arguments are not
+the runtime's, which are the interpreter's own: they are the program's
+name and what follows `--` on the command line, and the name is the
+source file's stem, where the compiled program has the path of its
+executable. Environment variables are the interpreter's, read through
+the runtime. `and_rt_utf8_string` is given a copy of the bytes, which
+are in the program's memory. A list of strings (a command's arguments)
+is copied out of the program's memory for the call.
+`and_rt_fs_read_bytes` returns a buffer the program must free: the bytes
+are copied into an allocation of the program's, counted like any other,
+and the runtime's buffer is freed at once. `and_rt_cstr_len` is the one
+binding done in the interpreter's own memory, since its argument is a
+pointer into it. The process id is the interpreter's own, which is the
+process the program runs in. Any other foreign function, including a
+program's own declaration of a runtime symbol, has no model and is
+refused by its name; a test pins that. An error a binding reports
+carries the operating system's code and message, so that path is
+compared with the compiled program in a test and is not a fixture.
+`and_rt_stream_flush` is bound and has no mutant: through a pipe that is
+flushed at exit, nothing a test can see depends on it.
 
 One fixture was neither a match nor a refusal until `Map.remove` was
 fixed. `tests/run/std/map_set.and` removes 50000 of a map's 100000

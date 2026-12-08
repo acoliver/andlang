@@ -32,14 +32,15 @@ pub copy enum HostFn {
     ProcessId, CpuCount, TargetFact,
     FsReadUtf8, FsWrite, FsCopy, FsOp, FsExists, FsReadBytes, FsReadDir,
     CommandRun, CommandSpawn, CommandWait,
+    ArgCount, Arg, EnvVar, Utf8String,
 }
 
 /// Every `HostFn`.
-const HOST_FNS: [HostFn; 19] = [
+const HOST_FNS: [HostFn; 23] = [
     HostFn.StdinReadLine, HostFn.StdinReadToString, HostFn.StreamWrite, HostFn.StreamFlush, HostFn.OsErrorMessage,
     HostFn.CstrLen, HostFn.ProcessId, HostFn.CpuCount, HostFn.TargetFact, HostFn.FsReadUtf8, HostFn.FsWrite,
     HostFn.FsCopy, HostFn.FsOp, HostFn.FsExists, HostFn.FsReadBytes, HostFn.FsReadDir, HostFn.CommandRun,
-    HostFn.CommandSpawn, HostFn.CommandWait,
+    HostFn.CommandSpawn, HostFn.CommandWait, HostFn.ArgCount, HostFn.Arg, HostFn.EnvVar, HostFn.Utf8String,
 ]
 
 impl HostFn {
@@ -65,6 +66,10 @@ impl HostFn {
             .CommandRun => "and_rt_command_run",
             .CommandSpawn => "and_rt_command_spawn",
             .CommandWait => "and_rt_command_wait",
+            .ArgCount => "and_rt_arg_count",
+            .Arg => "and_rt_arg",
+            .EnvVar => "and_rt_env_var",
+            .Utf8String => "and_rt_utf8_string",
         }
     }
 
@@ -75,10 +80,10 @@ impl HostFn {
             .CommandSpawn => 7,
             .FsOp => 5,
             .FsWrite | .FsCopy | .FsReadBytes => 4,
-            .StreamWrite | .FsReadUtf8 | .FsExists | .FsReadDir => 3,
-            .StdinReadLine | .StdinReadToString | .OsErrorMessage | .TargetFact | .CommandWait => 2,
+            .StreamWrite | .FsReadUtf8 | .FsExists | .FsReadDir | .EnvVar | .Utf8String => 3,
+            .StdinReadLine | .StdinReadToString | .OsErrorMessage | .TargetFact | .CommandWait | .Arg => 2,
             .StreamFlush | .CstrLen => 1,
-            .ProcessId | .CpuCount => 0,
+            .ProcessId | .CpuCount | .ArgCount => 0,
         }
     }
 }
@@ -486,6 +491,9 @@ pub struct CoreProgram {
     /// For a `main` returning a `Result`, how its error is written:
     /// `Err(e)` prints `error: {e}` and exits with 1.
     pub main_error: FmtClass?
+    /// What `std.env.args()` gives the program: its name, then the
+    /// arguments after `--`.
+    pub args: List[String]
 }
 
 /// The core program as text: deterministic, one operation per line, for

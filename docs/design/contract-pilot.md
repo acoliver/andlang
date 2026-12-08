@@ -36,8 +36,9 @@ the function's own blocks, and a terminator
 kind, its text and the name of its function. A site is a file, a span
 and a desugaring rule; `andlang core` prints only the rule.
 
-**The three functions in the core.** `andlang core compiler` stops at
-`the foreign function and_rt_arg_count, which has no model`, so these
+**The three functions in the core.** `andlang core compiler` stopped at
+`the foreign function and_rt_arg_count, which has no model` (since the
+runtime's last four functions were bound, at `realpath`), so these
 numbers are from a standalone copy of the three functions with a `main`
 that calls them. Compiled by stage0, compiled by the self-hosted
 compiler and interpreted, the copy prints the same line.
@@ -259,13 +260,13 @@ section 1.4 requires of a report without `E`.
 Each step ends with its tests, mutants of the new rules, and every run
 fixture still identical interpreted and compiled.
 
-1. The interpreter runs the compiler's `lex` command. Known to be
-   needed: host bindings for the four runtime functions not bound yet
-   (arguments, the environment, and the conversion `CStr.to_string`
-   uses), declared models (formal plan 2.5) for `realpath`, `free`,
-   `atof` and `strtof`, and a rule for a program that declares the
-   runtime's functions itself, as the compiler's interpreter does. The
-   form of a declared model and that rule are one design, written
+1. The interpreter runs the compiler's `lex` command. Done: host
+   bindings for the runtime's last four functions (arguments, the
+   environment, and the conversion `CStr.to_string` uses). Known to be
+   needed still: declared models (formal plan 2.5) for `realpath`,
+   `free`, `atof` and `strtof`, and a rule for a program that declares
+   the runtime's functions itself, as the compiler's interpreter does.
+   The form of a declared model and that rule are one design, written
    first.
 2. Identities: clause and check-site identities in the core and its
    dump (decision 2), with the clause records of decision 1.
