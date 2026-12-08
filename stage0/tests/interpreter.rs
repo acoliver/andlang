@@ -100,15 +100,10 @@ fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
 
 /// The run fixtures the interpreter starts and cannot finish within
 /// `INTERP_LIMIT`: neither identical nor refused, and listed by name so
-/// that the set cannot grow unnoticed. `std/map_set.and` removes 50000 of
-/// a map's 100000 entries, and each `Map.remove` rebuilds the table. The
-/// compiled program spends 38 seconds of processor time on the fixture,
-/// all but 0.01 of them in that loop. Without the loop the interpreter
-/// runs the fixture in 3.7 seconds, with the compiled program's output.
-/// On removal alone (half of 1000, 2000 and 4000 entries) it took 2.4,
-/// 9.5 and 37.9 seconds where the compiled program took 0.004, 0.010 and
-/// 0.037, with the same output.
-const TOO_SLOW: [&str; 1] = ["tests/run/std/map_set.and"];
+/// that the set cannot grow unnoticed. There are none. `std/map_set.and`
+/// was one while `Map.remove` rebuilt the table on every call: it removes
+/// 50000 of a map's 100000 entries.
+const TOO_SLOW: [&str; 0] = [];
 
 /// The executable core, so far (`docs/design/executable-core.md`, v0.2
 /// gate 2): every run fixture the interpreter does not refuse as not yet
@@ -138,8 +133,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 546, "applicable run fixtures");
-    assert_eq!(same, 531, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 547, "applicable run fixtures");
+    assert_eq!(same, 533, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,

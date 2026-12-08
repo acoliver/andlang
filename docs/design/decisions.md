@@ -661,8 +661,8 @@ on an issue or in the interpreter's design note.
   (0.6234410405158997 and 0.6234409809112549 for one pair of operands),
   so there is no one compiled answer. It is a row of the
   floating-point coverage, not an interpreter gap.
-- **`Map.remove`** being linear per call is a defect of `std`, to be
-  fixed there (#37); the fixture is not shrunk.
+- **`Map.remove`** being linear per call is a defect of `std`, fixed
+  there; the fixture is not shrunk.
 - **Manifests:** the self-hosted reader must reject what stage0 rejects
   (#37). `[workspace]` is accepted and ignored by both compilers; the
   build driver owns it. A library package is checked and tested from

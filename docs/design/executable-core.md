@@ -2,62 +2,61 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 531 of the 546 applicable run fixtures** give the
+in slices. **Progress: 533 of the 547 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); 14 are not
 interpreted (11 refused before running, and the 3 `andlang test`
-fixtures, which the interpreter does not run yet), one is started and
-stopped as too slow (below), and none differs. Implemented so far:
-functions of the program over integers, floats (each `f32` operation
-rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
-`char`, `str`, `String`, and tuples, arrays, views and structs of them
-(structs without an `invariant`), and enums of them, `Option` and
-`Result` among them (a `()` payload is held as the unit value); boxes,
-held as their contents, so that a type can hold itself through one;
-references, shared and `mut`, which are the address of their place, as
-are `ref` and `mut ref` bindings, with the indices of the place as they
-were when the reference was made; views (`[T]`), which are a pointer to
-their first element and a length, so that an element of a view, and the
-variable of a `for` over one, is the element viewed, to read and
-(through a `mut` view, or in `for x in mut xs`) to write; pattern
-bindings, which are a copy of the matched part if its type is copy and
-otherwise the part itself, where the compiled program binds a pointer (a
-place matched without moving, or what a reference refers to); statics,
-each one object for the whole run with the value it was checked to have,
-so that its address is the same from every function ([items.static]);
-locals; `main` returning `Result`, whose `Err` is written as the
-compiled program writes it; calls, with `mut` arguments, of functions of
-the program and of the standard library (a panic in the library is
-reported at the call that entered it, as in the compiled program);
-checked arithmetic, unary operators and comparisons; the integer methods
-(`abs`, `pow`, `min`, `max`, `wrapping_*`, `checked_*`, `saturating_*`,
-the bit counts) in `compiler/src/int_methods.and`, as the runtime's
-helpers compute them; `as` and `as!` to integers; `&&` and `||`; `if`,
-`loop`, `while`, and `for` over a range, the elements of an array or
-view, the bytes, characters (with their offsets) or lines of a `str`, or
-the pieces of `split`; `break` (with a value), `continue` and `return`;
-`defer`, run on every exit but a panic; `match` and `is` with guards and
-literal, range, tuple, struct, variant, or- and binding patterns; reads
-and writes of a path into a local, each index checked in order; slicing
-of sequences and of text with the runtime's range and boundary checks;
-formatted strings and output, with format specifications and `Debug` of
-the primitive types, and user `Display` and `Debug` implementations, a
-formatter held as the text written to it (the primitive
-types'`compiler/src/interp_fmt.and`, which writes what the runtime's
-`and_fmt_*` functions write; a float with a precision is rounded from
-its exact value); the `String` built-ins, `to_string` of an integer, and
-`to_digit`; `panic`; `exit`; contracts, checked at the level the program
-is built with (a failed `requires` is reported at the call, as
-`and_contract_failed` reports it; `stage0/tests/interpreter.rs` also
-compares the contract fixtures at each level); destruction ([own.drop])
-at the points and in the order the C emitter destroys values, with the
-same frames (`compiler/src/core_drop.and`): a scope runs its `defer`
-blocks then destroys its owned locals, last first, on every exit; the
-temporaries of a statement, a condition, a guard or an arm are destroyed
-when it ends; an assignment destroys the old value after computing the
-new one; a match or `is` that owns its value gives its bindings their
-parts and destroys the rest; a value is destroyed by its `Drop`
-implementation, then its parts in order; raw memory
+fixtures, which the interpreter does not run yet), and none differs.
+Implemented so far: functions of the program over integers, floats (each
+`f32` operation rounded to `f32`, as `const_ops.float_op` does for
+constants), booleans, `char`, `str`, `String`, and tuples, arrays, views
+and structs of them (structs without an `invariant`), and enums of them,
+`Option` and `Result` among them (a `()` payload is held as the unit
+value); boxes, held as their contents, so that a type can hold itself
+through one; references, shared and `mut`, which are the address of
+their place, as are `ref` and `mut ref` bindings, with the indices of
+the place as they were when the reference was made; views (`[T]`), which
+are a pointer to their first element and a length, so that an element of
+a view, and the variable of a `for` over one, is the element viewed, to
+read and (through a `mut` view, or in `for x in mut xs`) to write;
+pattern bindings, which are a copy of the matched part if its type is
+copy and otherwise the part itself, where the compiled program binds a
+pointer (a place matched without moving, or what a reference refers to);
+statics, each one object for the whole run with the value it was checked
+to have, so that its address is the same from every function
+([items.static]); locals; `main` returning `Result`, whose `Err` is
+written as the compiled program writes it; calls, with `mut` arguments,
+of functions of the program and of the standard library (a panic in the
+library is reported at the call that entered it, as in the compiled
+program); checked arithmetic, unary operators and comparisons; the
+integer methods (`abs`, `pow`, `min`, `max`, `wrapping_*`, `checked_*`,
+`saturating_*`, the bit counts) in `compiler/src/int_methods.and`, as
+the runtime's helpers compute them; `as` and `as!` to integers; `&&` and
+`||`; `if`, `loop`, `while`, and `for` over a range, the elements of an
+array or view, the bytes, characters (with their offsets) or lines of a
+`str`, or the pieces of `split`; `break` (with a value), `continue` and
+`return`; `defer`, run on every exit but a panic; `match` and `is` with
+guards and literal, range, tuple, struct, variant, or- and binding
+patterns; reads and writes of a path into a local, each index checked in
+order; slicing of sequences and of text with the runtime's range and
+boundary checks; formatted strings and output, with format
+specifications and `Debug` of the primitive types, and user `Display`
+and `Debug` implementations, a formatter held as the text written to it
+(the primitive types'`compiler/src/interp_fmt.and`, which writes what
+the runtime's `and_fmt_*` functions write; a float with a precision is
+rounded from its exact value); the `String` built-ins, `to_string` of an
+integer, and `to_digit`; `panic`; `exit`; contracts, checked at the
+level the program is built with (a failed `requires` is reported at the
+call, as `and_contract_failed` reports it; `stage0/tests/interpreter.rs`
+also compares the contract fixtures at each level); destruction
+([own.drop]) at the points and in the order the C emitter destroys
+values, with the same frames (`compiler/src/core_drop.and`): a scope
+runs its `defer` blocks then destroys its owned locals, last first, on
+every exit; the temporaries of a statement, a condition, a guard or an
+arm are destroyed when it ends; an assignment destroys the old value
+after computing the new one; a match or `is` that owns its value gives
+its bindings their parts and destroys the rest; a value is destroyed by
+its `Drop` implementation, then its parts in order; raw memory
 (`compiler/src/core_mem.and`, `compiler/src/interp_mem.and`), so that
 the standard library's own `List` and `Map` code runs unchanged: an
 allocation is a sequence of elements and a pointer an allocation and an
@@ -173,25 +172,25 @@ and is not a fixture. `and_rt_stream_flush` is bound and has no mutant:
 through a pipe that is flushed at exit, nothing a test can see depends
 on it.
 
-Two things are neither a match nor a refusal.
-`tests/run/std/map_set.and` is started and not finished: the test stops
-the interpreter after 30 seconds and lists the fixture by name. It
-removes 50000 of a map's 100000 entries, and each `Map.remove` rebuilds
-the table. The compiled program spends 38 seconds of processor time on
-the fixture, all but 0.01 of them in that loop. Without the loop the
-interpreter runs the fixture in 3.7 seconds with the compiled program's
-output. On removal alone (half of 1000, 2000 and 4000 entries) it took
-2.4, 9.5 and 37.9 seconds where the compiled program took 0.004, 0.010
-and 0.037, so the fixture as written is out of its reach. (A loop over a
-sequence did cost its length squared, from a copy of the sequence per
+One fixture was neither a match nor a refusal until `Map.remove` was
+fixed. `tests/run/std/map_set.and` removes 50000 of a map's 100000
+entries, and each removal shifted the entry list and rebuilt the index,
+so the compiled program spent 38 seconds on the fixture and the
+interpreter was stopped at its 30-second limit. Removal now moves the
+last entry into the place of the removed one and keeps the insertion
+order in a list of links that exists only once something has been
+removed: the compiled fixture takes 0.06 seconds and the interpreted one
+5.3, and the list of fixtures too slow to interpret is empty. (A loop over
+a sequence did cost its length squared, from a copy of the sequence per
 element; with that removed, a `for`, an `iter()` and an indexed `while`
 over 8000 elements went from 4.73 seconds to 0.06, and a test runs
-50000.) And `powf` of an `f32` is refused because the compiled program
-has no single answer: with constant arguments the C compiler computes
-`pow` rounded to `f32`, and at run time the C library's `powf` can give
-the neighbouring value (0.730121374 to the power 1.50217581, read as an
-`f64`, printed 0.6234410405158997 from the first and 0.6234409809112549
-from the second, from both compilers, in debug and release builds).
+50000.) One refusal is deliberate: `powf` of an `f32` is refused because
+the compiled program has no single answer: with constant arguments the C
+compiler computes `pow` rounded to `f32`, and at run time the C
+library's `powf` can give the neighbouring value (0.730121374 to the
+power 1.50217581, read as an `f64`, printed 0.6234410405158997 from the
+first and 0.6234409809112549 from the second, from both compilers, in
+debug and release builds).
 
 ## 1. Boundary and decision
 

@@ -7,13 +7,41 @@ struct MapEntry[K, V] {
     value: V
 }
 
+/// Where an entry stands in insertion order: the links before and after
+/// its own in `Map.links`.
+copy struct MapLink {
+    prev: usize
+    next: usize
+}
+
 /// A hash map that iterates in insertion order (core/stdlib.md, `Map[K, V]`;
-/// [std.determinism]). The entries are kept in a `List` in insertion order;
+/// [std.determinism]). The entries are kept in a `List` with no gaps;
 /// `table` is an open-addressing index into them (linear probing, entry
 /// index + 1, 0 for an empty slot), at most half full.
+///
+/// The entries are in insertion order in the list until one that is not
+/// the last is removed. From then on the last entry is moved into the
+/// place of a removed one, so that removal does not cost more as the map
+/// grows, and `links` holds the order as a ring: `links[e + 1]` is the
+/// link of entry `e`, and `links[0]` stands before the first entry and
+/// after the last. A map nothing is removed from has no links.
 pub struct Map[K, V] {
     entries: List[MapEntry[K, V]]
     table: List[usize]
+    links: List[MapLink]
+}
+
+/// The entry after entry `at - 1` of `n` in insertion order (entry index
+/// + 1, 0 for none): by `links`, or the next in the list if there are no
+/// links.
+fn map_after(links: [MapLink], at: usize, n: usize) -> usize {
+    if !links.is_empty() {
+        links[at].next
+    } else if at < n {
+        at + 1
+    } else {
+        0
+    }
 }
 
 fn map_hash[K: Hash](k: K) -> u64 {
@@ -24,7 +52,7 @@ fn map_hash[K: Hash](k: K) -> u64 {
 
 impl[K: Hash + Eq, V] Map[K, V] {
     pub fn new() -> Map[K, V] {
-        Map { entries: List.new(), table: List.new() }
+        Map { entries: List.new(), table: List.new(), links: List.new() }
     }
 
     pub pure fn len(self) -> usize {
@@ -80,6 +108,25 @@ impl[K: Hash + Eq, V] Map[K, V] {
         }
     }
 
+    /// Adds an entry for the new key `k` at the end of the insertion
+    /// order; returns its index.
+    fn append(mut self, hash: u64, take k: K, take v: V) -> usize {
+        const e = self.entries.len()
+        self.entries.push(MapEntry { hash: hash, key: k, value: v })
+        if !self.links.is_empty() {
+            const tail = self.links[0].prev
+            self.links.push(MapLink { prev: tail, next: 0 })
+            self.links[tail].next = e + 1
+            self.links[0].prev = e + 1
+        }
+        if self.entries.len() * 2 > self.table.len() {
+            self.rebuild(self.entries.len())
+        } else {
+            self.place(e)
+        }
+        e
+    }
+
     /// Inserts `v` under `k`; returns the previous value, if any. A new
     /// key goes to the end of the iteration order; an existing key keeps
     /// its position.
@@ -88,12 +135,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
         if self.find(k, hash) is Some(e) {
             return Some(std.mem.replace(mut self.entries[e].value, take v))
         }
-        self.entries.push(MapEntry { hash: hash, key: k, value: v })
-        if self.entries.len() * 2 > self.table.len() {
-            self.rebuild(self.entries.len())
-        } else {
-            self.place(self.entries.len() - 1)
-        }
+        const _ = self.append(hash, take k, take v)
         None
     }
 
@@ -115,11 +157,83 @@ impl[K: Hash + Eq, V] Map[K, V] {
         self.find(k, map_hash(k)) is Some(_)
     }
 
-    /// Removes `k`, keeping the order of the other entries.
+    /// The table slot that holds entry `e`.
+    fn slot_holding(self, e: usize) -> usize {
+        const n = self.table.len()
+        var i = (self.entries[e].hash as! usize) & (n - 1)
+        while self.table[i] != e + 1 {
+            i = (i + 1) & (n - 1)
+        }
+        i
+    }
+
+    /// Empties table slot `i`, and moves back each entry after it that a
+    /// probe from its own first slot would no longer reach.
+    fn vacate(mut self, i: usize) {
+        const n = self.table.len()
+        var hole = i
+        var j = (i + 1) & (n - 1)
+        while self.table[j] != 0 {
+            const first = (self.entries[self.table[j] - 1].hash as! usize) & (n - 1)
+            // It stays if its first slot lies after the hole, up to `j`.
+            if ((j + n - first) & (n - 1)) >= ((j + n - hole) & (n - 1)) {
+                self.table[hole] = self.table[j]
+                hole = j
+            }
+            j = (j + 1) & (n - 1)
+        }
+        self.table[hole] = 0
+    }
+
+    /// Gives every entry its link: the list's order is the insertion
+    /// order, and is about to stop being it.
+    fn link_all(mut self) {
+        const n = self.entries.len()
+        self.links.push(MapLink { prev: n, next: 1 })
+        for i in 0..n {
+            self.links.push(MapLink { prev: i, next: if i + 1 < n { i + 2 } else { 0 } })
+        }
+    }
+
+    /// Takes entry `e` out of the insertion order.
+    fn unlink(mut self, e: usize) {
+        const at = self.links[e + 1]
+        self.links[at.prev].next = at.next
+        self.links[at.next].prev = at.prev
+    }
+
+    /// Makes the table and the neighbours of the last entry name index
+    /// `e`, where it is about to be moved.
+    fn retarget_last(mut self, e: usize) {
+        const last = self.entries.len() - 1
+        const slot = self.slot_holding(last)
+        self.table[slot] = e + 1
+        const at = self.links[last + 1]
+        self.links[at.prev].next = e + 1
+        self.links[at.next].prev = e + 1
+    }
+
+    /// Removes `k`, keeping the order of the other entries. The last
+    /// entry of the list takes the place of the removed one, so the cost
+    /// does not grow with the map.
     pub fn remove(mut self, k: K) -> V? {
         const Some(e) = self.find(k, map_hash(k)) else { return None }
-        const entry = self.entries.remove(e)
-        self.rebuild(self.entries.len())
+        const slot = self.slot_holding(e)
+        self.vacate(slot)
+        const last = self.entries.len() - 1
+        // Removing the last entry of an unlinked map keeps the list in
+        // insertion order.
+        if self.links.is_empty() && e != last {
+            self.link_all()
+        }
+        if !self.links.is_empty() {
+            self.unlink(e)
+            if e != last {
+                self.retarget_last(e)
+            }
+            const _ = self.links.swap_remove(e + 1)
+        }
+        const entry = self.entries.swap_remove(e)
         Some(entry.value)
     }
 
@@ -130,12 +244,7 @@ impl[K: Hash + Eq, V] Map[K, V] {
         if self.find(k, hash) is Some(i) {
             e = i
         } else {
-            self.entries.push(MapEntry { hash: hash, key: k, value: default })
-            if self.entries.len() * 2 > self.table.len() {
-                self.rebuild(self.entries.len())
-            } else {
-                self.place(e)
-            }
+            e = self.append(hash, take k, take default)
         }
         self.entries[e].value
     }
@@ -143,18 +252,30 @@ impl[K: Hash + Eq, V] Map[K, V] {
     pub fn clear(mut self) {
         self.entries.clear()
         self.table.clear()
+        self.links.clear()
+    }
+
+    /// The first entry in insertion order (entry index + 1), 0 for none.
+    fn first(self) -> usize {
+        if self.entries.is_empty() {
+            0
+        } else if self.links.is_empty() {
+            1
+        } else {
+            self.links[0].next
+        }
     }
 
     pub fn keys(self) -> Keys[K, V] {
-        Keys { items: self.entries[..], pos: 0 }
+        Keys { items: self.entries[..], links: self.links[..], at: self.first() }
     }
 
     pub fn values(self) -> Values[K, V] {
-        Values { items: self.entries[..], pos: 0 }
+        Values { items: self.entries[..], links: self.links[..], at: self.first() }
     }
 
     pub fn iter(self) -> MapIter[K, V] {
-        MapIter { items: self.entries[..], pos: 0 }
+        MapIter { items: self.entries[..], links: self.links[..], at: self.first() }
     }
 }
 
@@ -171,11 +292,13 @@ impl[K: Hash + Eq + Clone, V: Clone] Clone for Map[K, V] {
 impl[K: Hash + Eq + Debug, V: Debug] Debug for Map[K, V] {
     fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
         f.write_str("{{")?
-        for (i, e) in self.entries.enumerate() {
-            if i > 0 {
+        var first = true
+        for (k, v) in self.iter() {
+            if !first {
                 f.write_str(", ")?
             }
-            f.write_str("{e.key:?}: {e.value:?}")?
+            first = false
+            f.write_str("{k:?}: {v:?}")?
         }
         f.write_str("}}")
     }
@@ -185,7 +308,7 @@ impl[K: Hash + Eq, V] Iterable for Map[K, V] {
     type Item = (ref K, ref V)
     type Iter = MapIter[K, V]
     fn iter(self) -> MapIter[K, V] {
-        MapIter { items: self.entries[..], pos: 0 }
+        MapIter { items: self.entries[..], links: self.links[..], at: self.first() }
     }
 }
 
@@ -201,49 +324,58 @@ impl[K: Hash + Eq, V] Index[K] for Map[K, V] {
 /// The (key, value) pairs of a map, in insertion order.
 pub scoped struct MapIter[K, V] {
     items: [MapEntry[K, V]]
-    pos: usize
+    links: [MapLink]
+    /// The entry to give next (entry index + 1), 0 at the end.
+    at: usize
 }
 
 impl[K, V] Iterator for MapIter[K, V] {
     type Item = (ref K, ref V)
     fn next(mut self) -> (ref K, ref V)? {
-        if self.pos >= self.items.len() {
+        if self.at == 0 {
             return None
         }
-        self.pos += 1
-        Some((self.items[self.pos - 1].key, self.items[self.pos - 1].value))
+        const e = self.at - 1
+        self.at = map_after(self.links, self.at, self.items.len())
+        Some((self.items[e].key, self.items[e].value))
     }
 }
 
 pub scoped struct Keys[K, V] {
     items: [MapEntry[K, V]]
-    pos: usize
+    links: [MapLink]
+    /// The entry to give next (entry index + 1), 0 at the end.
+    at: usize
 }
 
 impl[K, V] Iterator for Keys[K, V] {
     type Item = ref K
     fn next(mut self) -> (ref K)? {
-        if self.pos >= self.items.len() {
+        if self.at == 0 {
             return None
         }
-        self.pos += 1
-        Some(self.items[self.pos - 1].key)
+        const e = self.at - 1
+        self.at = map_after(self.links, self.at, self.items.len())
+        Some(self.items[e].key)
     }
 }
 
 pub scoped struct Values[K, V] {
     items: [MapEntry[K, V]]
-    pos: usize
+    links: [MapLink]
+    /// The entry to give next (entry index + 1), 0 at the end.
+    at: usize
 }
 
 impl[K, V] Iterator for Values[K, V] {
     type Item = ref V
     fn next(mut self) -> (ref V)? {
-        if self.pos >= self.items.len() {
+        if self.at == 0 {
             return None
         }
-        self.pos += 1
-        Some(self.items[self.pos - 1].value)
+        const e = self.at - 1
+        self.at = map_after(self.links, self.at, self.items.len())
+        Some(self.items[e].value)
     }
 }
 
@@ -295,11 +427,13 @@ impl[T: Hash + Eq] Iterable for Set[T] {
 impl[T: Hash + Eq + Debug] Debug for Set[T] {
     fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
         f.write_str("{{")?
-        for (i, e) in self.map.entries.enumerate() {
-            if i > 0 {
+        var first = true
+        for k in self.map.keys() {
+            if !first {
                 f.write_str(", ")?
             }
-            f.write_str("{e.key:?}")?
+            first = false
+            f.write_str("{k:?}")?
         }
         f.write_str("}}")
     }

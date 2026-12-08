@@ -77,7 +77,7 @@ fn library_panic_source_frame() {
     for (file, expected) in [
         (
             "nested_library_caller.and",
-            "panic: key not found in the map\n  at nested_library_caller.and:17:15\n  in std/map.and:196:58\n",
+            "panic: key not found in the map\n  at nested_library_caller.and:17:15\n  in std/map.and:319:58\n",
         ),
         (
             "list_capacity.and",
