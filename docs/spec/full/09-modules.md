@@ -22,7 +22,11 @@ import json.parser.{parse, Value as JsonValue}
 
 - Imports are file-scoped and must appear before items.
 - An import path starts with a package name (`std`, a dependency name) or
-  with `self` for the current package: `import self.ast.{Expr}`.
+  with `self` for the current package: `import self.ast.{Expr}`. A
+  dependency name is the key of an Andlang package in `[dependencies]`
+  of the importing package's manifest ([pkg.manifest]). The key of a
+  provider dependency is not one, and neither is a dependency of a
+  dependency. Any other first name is an error (E0305).
 - Importing a module binds its last path segment (or the alias). Importing
   items binds those names.
 - Unused imports are warnings (W0301). Glob imports (`*`) do not exist.

@@ -112,15 +112,12 @@ fn a_provider_alias_is_not_importable() {
     ];
     for (entry, alias) in cases {
         write_app(&app, entry, &format!("import {alias}\n\nfn main() {{}}\n"));
-        // The self-hosted compiler reports E0305 as not yet ported.
-        let (ok, text) = check(stage0(), &app);
-        let expected = format!("error[E0305]: no direct dependency alias `{alias}`");
-        assert!(!ok && text.contains(&expected), "stage0, `{entry}`: {text}");
-        let (ok, text) = check(self_hosted(), &app);
-        assert!(
-            !ok && text.contains("E0305 for an unknown dependency alias"),
-            "self-hosted, `{entry}`: {text}"
-        );
+        let expected =
+            format!("src/main.and:1:8: error[E0305]: no direct dependency alias `{alias}` in this package\n");
+        for (who, compiler) in [("stage0", stage0()), ("self-hosted", self_hosted())] {
+            let (ok, text) = check(compiler, &app);
+            assert!(!ok && text == expected, "{who}, `{entry}`: {text}");
+        }
     }
 }
 

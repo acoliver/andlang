@@ -1,0 +1,3 @@
+import far
+
+pub fn two() -> i32 { far.two() }

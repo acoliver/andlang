@@ -60,16 +60,36 @@ const STD_FILES: [str; 8] = [
 /// syntax warnings rendered as diagnostics of `shown` (the path they
 /// name).
 fn load(file: str, shown: str, debug: bool, test: bool) -> Result[(Ast, String, String), String] {
+    var read = load_file(file, shown, debug, test)?
+    match take read {
+        .Parsed(ast, text, warnings) => Ok((ast, text, warnings)),
+        .Broken(diags) => Err(diags),
+    }
+}
+
+/// A file read: its tree, its text and its syntax warnings rendered; or,
+/// for a file with a syntax error, its syntax diagnostics rendered.
+enum Loaded {
+    Parsed(Ast, String, String),
+    Broken(String),
+}
+
+/// `load`, with a file's syntax errors as a result: stage0 goes on to the
+/// other modules of the program and reports them all.
+fn load_file(file: str, shown: str, debug: bool, test: bool) -> Result[Loaded, String] {
     const text = match fs.read_to_string(file) {
         Ok(t) => t,
         Err(e) => return Err("error[E0003]: {file}: {e}"),
     }
     const body = if text.as_str().starts_with("\u{feff}") { text.as_str()[3..text.len()] } else { text.as_str() }
-    var (ast, warnings) = parse_text(shown, body)?
+    var (ast, warnings) = match parse_text(shown, body) {
+        Ok(parsed) => parsed,
+        Err(diags) => return Ok(Loaded.Broken(diags)),
+    }
     var config = host(debug)
     config.test = test
     config.configure(mut ast)
-    Ok((ast, body.to_string(), warnings))
+    Ok(Loaded.Parsed(ast, body.to_string(), warnings))
 }
 
 /// The tree of `body` and its syntax warnings, rendered; on a syntax
@@ -158,14 +178,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         texts.push(take t)
         paths.push(take shown)
     }
-    var aliases = List[List[(String, u32)]].new()
-    for p in pkgs {
-        var a = List[(String, u32)].new()
-        for d in p.deps {
-            a.push((d.0.clone(), d.1))
-        }
-        aliases.push(take a)
-    }
+    const aliases = dependency_aliases(pkgs[..])
     const package = pkgs[0].name.clone()
     var pkg_names = List[String].new()
     for p in pkgs {
@@ -213,12 +226,20 @@ fn is_bundled(name: str) -> bool {
     }
 }
 
+/// Why an import names no module the loader reads.
+pub enum ImportError {
+    /// No dependency of the importing package has the alias (E0305).
+    UnknownAlias,
+    /// A form whose diagnostic is not ported: the text of the refusal.
+    NotPorted(String),
+}
+
 /// The label of the module an import in package `from` names: `uN:name`
 /// for a module of the package itself or of the dependency its first
 /// segment names (`lib` if it names only the package), `std:name` for a
-/// standard module (stage0's `load_import`). E0305 for an unknown alias
-/// and E0203 are not ported.
-pub fn import_label(d: ImportDecl, package: bool, from: u32, aliases: [List[(String, u32)]]) -> Result[String, String] {
+/// standard module (stage0's `load_import`). E0200 and E0203 are not
+/// ported.
+pub fn import_label(d: ImportDecl, package: bool, from: u32, aliases: [List[(String, u32)]]) -> Result[String, ImportError] {
     var name = String.new()
     for k in 1..d.path.len() {
         if k > 1 {
@@ -228,13 +249,13 @@ pub fn import_label(d: ImportDecl, package: bool, from: u32, aliases: [List[(Str
     }
     if d.same_package {
         if !package {
-            return Err("not yet ported: E0200 for a module import in a standalone file".to_string())
+            return Err(ImportError.NotPorted("not yet ported: E0200 for a module import in a standalone file".to_string()))
         }
         return Ok("u{from}:{name}")
     }
     if d.path[0].name.as_str() != "std" {
         if !package || from as usize >= aliases.len() {
-            return Err("not yet ported: E0200 and E0305 for a package import".to_string())
+            return Err(ImportError.NotPorted("not yet ported: E0200 and E0305 for a package import".to_string()))
         }
         if name.is_empty() {
             name = "lib".to_string()
@@ -244,18 +265,16 @@ pub fn import_label(d: ImportDecl, package: bool, from: u32, aliases: [List[(Str
                 return Ok("u{a.1}:{name}")
             }
         }
-        return Err("not yet ported: E0305 for an unknown dependency alias".to_string())
+        return Err(ImportError.UnknownAlias)
     }
     if !is_bundled(name.as_str()) {
-        return Err("not yet ported: E0200 for a standard module that is not bundled".to_string())
+        return Err(ImportError.NotPorted("not yet ported: E0200 for a standard module that is not bundled".to_string()))
     }
     Ok("std:{name}")
 }
 
-/// The modules the loaded files import, and those they import, found
-/// breadth-first (which numbers their sources), then appended in module
-/// order.
-fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(), String] {
+/// The dependencies of each package: alias and package number.
+fn dependency_aliases(pkgs: [Package]) -> List[List[(String, u32)]] {
     var aliases = List[List[(String, u32)]].new()
     for p in pkgs {
         var a = List[(String, u32)].new()
@@ -264,30 +283,81 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
         }
         aliases.push(take a)
     }
+    aliases
+}
+
+/// The labels of the modules `imports` name, and the errors of those that
+/// name none, rendered as diagnostics of the importing file (`shown`,
+/// `text`): E0305 at an alias that is no dependency of the package
+/// (stage0's `load_imports`).
+fn imported(imports: [ImportDecl], shown: str, text: str, package: bool, from: u32, aliases: [List[(String, u32)]]) -> Result[(List[String], String), String] {
+    var found = List[String].new()
+    var errors = String.new()
+    for d in imports {
+        match import_label(d, package, from, aliases) {
+            Ok(label) => found.push(take label),
+            Err(.UnknownAlias) => {
+                ref root = d.path[0]
+                const message = "no direct dependency alias `{root.name}` in this package"
+                errors.push_str(short(shown, text, "E0305", root.span.start, message.as_str()).as_str())
+            },
+            Err(.NotPorted(what)) => return Err(what),
+        }
+    }
+    Ok((found, errors))
+}
+
+/// The modules the loaded files import, and those they import, found
+/// breadth-first (which numbers their sources), then appended in module
+/// order. The diagnostics of loading are reported as stage0 reports them:
+/// for each module in the order found, the entry first, its syntax
+/// diagnostics and then the errors of its imports; the imports of a
+/// module with a syntax error are not followed. Any error fails the load,
+/// with every diagnostic.
+fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(), String] {
+    const aliases = dependency_aliases(pkgs)
+    const package = src_dir is Some(_)
     var seen = List[String].new()
     seen.push(m.labels[0].clone())
     var loaded = List[(String, Ast, String, u32)].new()
+    // The diagnostics of each module found, and which are those of each
+    // loaded module. The entry's syntax warnings are in `m.warnings`
+    // already, so its part starts empty.
+    var diags = List[String].new()
+    diags.push(String.new())
+    var slots = List[usize].new()
+    var failed = false
     var k: usize = 0
     while true {
-        var found = List[String].new()
-        const n = if k == 0 { m.files[0].imports.len() } else { loaded[k - 1].1.imports.len() }
-        for i in 0..n {
-            const label = if k == 0 {
-                import_label(m.files[0].imports[i], src_dir is Some(_), 0, aliases[..])?
-            } else {
-                const from = label_package(loaded[k - 1].0.as_str())
-                import_label(loaded[k - 1].1.imports[i], src_dir is Some(_), from, aliases[..])?
-            }
-            found.push(take label)
+        const slot = if k == 0 { 0 } else { slots[k - 1] }
+        const (found, errors) = if k == 0 {
+            imported(m.files[0].imports[..], m.paths[0].as_str(), m.texts[0].as_str(), package, 0, aliases[..])?
+        } else {
+            ref at = loaded[k - 1]
+            const shown = display_path(at.0.as_str())
+            imported(at.1.imports[..], shown.as_str(), at.2.as_str(), package, label_package(at.0.as_str()), aliases[..])?
         }
+        failed = failed || !errors.is_empty()
+        diags[slot].push_str(errors.as_str())
         for label in found {
-            if !seen.contains(label.clone()) {
-                seen.push(label.clone())
-                const shown = display_path(label.as_str())
-                const (ast, t, w) = load(module_path(label.as_str(), src_dir, pkgs).as_str(), shown.as_str(), m.debug, m.test)?
-                m.warnings.push_str(w.as_str())
-                const id = loaded.len() as! u32 + 1
-                loaded.push((label.clone(), ast, t, id))
+            if seen.contains(label.clone()) {
+                continue
+            }
+            seen.push(label.clone())
+            const file = module_path(label.as_str(), src_dir, pkgs)
+            const shown = display_path(label.as_str())
+            var read = load_file(file.as_str(), shown.as_str(), m.debug, m.test)?
+            match take read {
+                .Parsed(ast, t, w) => {
+                    slots.push(diags.len())
+                    diags.push(take w)
+                    const id = loaded.len() as! u32 + 1
+                    loaded.push((label.clone(), ast, t, id))
+                },
+                .Broken(text) => {
+                    diags.push(take text)
+                    failed = true
+                },
             }
         }
         k += 1
@@ -295,14 +365,27 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
             break
         }
     }
-    while !loaded.is_empty() {
+    for d in diags {
+        m.warnings.push_str(d.as_str())
+    }
+    if failed {
+        return Err(std.mem.replace(mut m.warnings, String.new()))
+    }
+    place_modules(mut m, take loaded, src_dir, pkgs)
+    Ok(())
+}
+
+/// Appends the loaded modules to `m` in module order.
+fn place_modules(mut m: Modules, take loaded: List[(String, Ast, String, u32)], src_dir: String?, pkgs: [Package]) {
+    var rest = loaded
+    while !rest.is_empty() {
         var best: usize = 0
-        for i in 1..loaded.len() {
-            if module_before(loaded[i].0.as_str(), loaded[best].0.as_str()) {
+        for i in 1..rest.len() {
+            if module_before(rest[i].0.as_str(), rest[best].0.as_str()) {
                 best = i
             }
         }
-        const (label, ast, t, id) = loaded.remove(best)
+        const (label, ast, t, id) = rest.remove(best)
         m.paths.push(display_path(label.as_str()))
         m.disk.push(module_path(label.as_str(), src_dir, pkgs))
         m.files.push(take ast)
@@ -310,7 +393,6 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
         m.labels.push(take label)
         m.ids.push(id)
     }
-    Ok(())
 }
 
 /// The file of the module labelled `label`.
