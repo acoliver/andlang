@@ -1,6 +1,6 @@
-# Core0, Core1, and Core2: ownership soundness in Rocq
+# Ownership soundness in Rocq
 
-These are the first three kernel-checked slices of the v0.2 ownership model
+Core0, Core1, Core2 and indexed loans are kernel-checked slices of the v0.2 ownership model
 (D023). They do **not** discharge the full v0.2 release gate or establish
 that any Andlang implementation accepts exactly these programs.
 
@@ -240,6 +240,59 @@ as `xs`; `len` reads its first field and `push`/`set` update its second.
 | `f(a, mut xs, len(xs))` | Untypable: the second formal is not the receiver, so its exclusive protection already excludes the inner shared borrow. |
 | `push(mut xs, writer(mut xs))` | Untypable: the nested writer cannot acquire its exclusive grant while the outer receiver is reserved. |
 
+## Indexed loans ([#38](https://github.com/acoliver/andlang/issues/38))
+
+[Core for indexing](theories/Index.v) separates the address used to load
+an element from the place protected by [own.excl]. For `s.xs[i]` the
+runtime keeps the evaluated offset. The static loan ends at `s.xs`.
+Even known unequal indices do not split that loan. The sibling `s.ys`
+remains available.
+
+This is a straight-line fragment with a fixed ambient Core2 scope. Its
+inputs are resolved collection leaves (absolute local and field path),
+integer lists at those leaves, and already evaluated natural indices.
+The surrounding layout must give distinct storage to disjoint leaves.
+Bind and End delimit a view. Copy and Store use a view by depth. Replace
+can clear, shrink or grow a collection. Reads accumulate newest first.
+No checker consults the runtime length or index to decide exclusivity.
+
+The fragment uses Core2 authorization on entry, including active grants
+and pending receiver reservations. In the other direction, `protected`
+adds the live collection footprints to Core2's pending masks. The two
+bridge lemmas quantify over arbitrary scopes, including access through
+older names. The indexed view itself can address only its selected
+element. Giving it an ordinary grant to the entire collection would let
+it change the backing store.
+
+### Exact claim
+
+[`index_guarantees`](theories/IndexSoundness.v) combines four results.
+
+- With an empty initial view stack, accepted code finishes within one
+  step per instruction plus the final step, either normally or at a
+  defined bounds panic. It cannot get stuck or run out of that fuel.
+- At every reachable configuration the remaining code checks, the
+  stack respects exclusivity and every saved offset is in bounds.
+  A bounds outcome reports the actual length and an index at least
+  that large. A missing element through an existing view is Wrong.
+- A step preserves the entire contents of each live shared collection.
+- With the masks installed, Core2 cannot authorize conflicting access
+  or type an overlapping owner move.
+
+[Examples](theories/IndexExamples.v) include the clear-while-borrowed
+shape of #16. The checker rejects it. Running it without checking reaches
+Wrong. Ending the loan before clearing is accepted. Other examples cover
+shared reads, exclusive stores, sibling fields, a pending receiver,
+expired names, an empty list and the first index past the end.
+
+This proves the indexing rules and their permission interface separately.
+Core2's record store and call machine still lack collection values.
+A combined model must carry the masks and exact addresses through calls,
+returns, cleanup and control-flow joins, and connect layout and index
+evaluation to real programs. This slice excludes element moves, nested
+indices, slice aliasing, index expression effects and heap allocation.
+Bounds is an abort with no successor. General panic handling remains open.
+
 ## Not modeled yet
 
 Still outside Core2: collection index paths; general local declarations
@@ -261,5 +314,5 @@ make -C formal check
 `check` scans the Rocq sources for forbidden declarations and tactics,
 rebuilds all modules in `_CoqProject`, requires the exact output
 `Closed under the global context` for `Print Assumptions` of
-`core0_safety`, `core1_safety`, and `core2_safety`, and runs `rocq check`
+`core0_safety`, `core1_safety`, `core2_safety`, and `index_guarantees`, and runs `rocq check`
 on every compiled project module. No Andlang checker or compiler is needed.
