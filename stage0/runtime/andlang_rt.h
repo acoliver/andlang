@@ -604,12 +604,11 @@ static AND_UNUSED bool and_fs_valid_utf8(const uint8_t *bytes, size_t len, size_
     return true;
 }
 
-static AND_UNUSED and_fs_read_result and_fs_read_to_string(and_str path) {
-    and_fs_read_result result = {AND_FS_READ_OK, 0, 0, and_string_new()};
+/* Reads the whole file at `path` into `out`. On failure, `out` is left
+ * empty and the errno is returned. No partial data on error. */
+static AND_UNUSED int32_t and_fs_read_file(and_str path, and_string *out) {
     if (path.len == SIZE_MAX || (path.len != 0 && memchr(path.ptr, 0, path.len) != NULL)) {
-        result.status = AND_FS_READ_IO_ERROR;
-        result.error_code = EINVAL;
-        return result;
+        return EINVAL;
     }
 
     char *c_path = (char *)and_alloc(path.len + 1);
@@ -620,9 +619,7 @@ static AND_UNUSED and_fs_read_result and_fs_read_to_string(and_str path) {
     int open_error = errno;
     and_free(c_path);
     if (file == NULL) {
-        result.status = AND_FS_READ_IO_ERROR;
-        result.error_code = open_error != 0 ? open_error : EIO;
-        return result;
+        return open_error != 0 ? open_error : EIO;
     }
 
     uint8_t buffer[8192];
@@ -631,27 +628,42 @@ static AND_UNUSED and_fs_read_result and_fs_read_to_string(and_str path) {
         size_t count = fread(buffer, 1, sizeof buffer, file);
         int read_error = errno;
         if (count != 0) {
-            and_string_push_str(&result.text, (and_str){buffer, count});
+            and_string_push_str(out, (and_str){buffer, count});
         }
         if (count < sizeof buffer) {
             if (ferror(file)) {
-                result.status = AND_FS_READ_IO_ERROR;
-                result.error_code = read_error != 0 ? read_error : EIO;
+                int32_t code = read_error != 0 ? read_error : EIO;
+                errno = 0;
+                fclose(file);
+                and_string_drop(out);
+                *out = and_string_new();
+                return code;
             } else if (!feof(file)) {
-                result.status = AND_FS_READ_IO_ERROR;
-                result.error_code = EIO;
+                errno = 0;
+                fclose(file);
+                and_string_drop(out);
+                *out = and_string_new();
+                return EIO;
             }
             break;
         }
     }
     errno = 0;
-    if (fclose(file) != 0 && result.status == AND_FS_READ_OK) {
-        result.status = AND_FS_READ_IO_ERROR;
-        result.error_code = errno != 0 ? errno : EIO;
+    if (fclose(file) != 0) {
+        int32_t code = errno != 0 ? errno : EIO;
+        and_string_drop(out);
+        *out = and_string_new();
+        return code;
     }
-    if (result.status != AND_FS_READ_OK) {
-        and_string_drop(&result.text);
-        result.text = and_string_new();
+    return 0;
+}
+
+static AND_UNUSED and_fs_read_result and_fs_read_to_string(and_str path) {
+    and_fs_read_result result = {AND_FS_READ_OK, 0, 0, and_string_new()};
+    int32_t code = and_fs_read_file(path, &result.text);
+    if (code != 0) {
+        result.status = AND_FS_READ_IO_ERROR;
+        result.error_code = code;
         return result;
     }
 
@@ -672,6 +684,21 @@ int32_t and_rt_fs_read_utf8(uint8_t *path, size_t length, and_string *out) {
     if (result.status != AND_FS_READ_OK) return result.error_code;
     and_string_drop(out);
     *out = result.text;
+    return 0;
+}
+
+/* Private ABI for the standard library: reads the whole file as bytes.
+ * On success *out is a buffer from and_alloc (NULL when the file is empty)
+ * that the caller releases with std.mem.free, and *out_length its length.
+ * The bytes never become an Andlang String, which must be UTF-8. On
+ * failure neither is written. */
+int32_t and_rt_fs_read_bytes(uint8_t *path, size_t length, uint8_t **out, size_t *out_length) {
+    and_string buf = and_string_new();
+    int32_t code = and_fs_read_file((and_str){path, length}, &buf);
+    if (code != 0) return code;
+    *out = buf.len == 0 ? NULL : buf.ptr;
+    *out_length = buf.len;
+    if (buf.len == 0) and_string_drop(&buf);
     return 0;
 }
 
@@ -878,6 +905,7 @@ int32_t and_rt_command_run(uint8_t *program, size_t program_length, and_string *
  * process id. Each fs function returns 0 or an errno value; a path that
  * contains a NUL byte is EINVAL. */
 #if !defined(_WIN32)
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 
@@ -989,6 +1017,56 @@ int32_t and_rt_fs_exists(uint8_t *path, size_t length, bool *exists) {
     if (!*exists && errno != ENOENT && errno != ENOTDIR) result = errno;
     and_free(c_path);
     return result;
+}
+
+/* Private ABI for the standard library: writes NUL-separated entry names
+ * (excluding `.` and `..`) to `out`. Invalid UTF-8 names return EILSEQ;
+ * opendir/readdir/closedir failures return the OS error. `out` changes only
+ * on success. */
+int32_t and_rt_fs_read_dir(uint8_t *path, size_t length, and_string *out) {
+    char *c_path = and_c_string(path, length);
+    if (c_path == NULL) return EINVAL;
+
+    errno = 0;
+    DIR *dir = opendir(c_path);
+    int open_error = errno;
+    and_free(c_path);
+    if (dir == NULL) return open_error != 0 ? open_error : EIO;
+
+    and_string buf = and_string_new();
+    int32_t result = 0;
+    struct dirent *ent;
+    for (;;) {
+        errno = 0;
+        ent = readdir(dir);
+        if (ent == NULL) {
+            if (errno != 0) result = errno;
+            break;
+        }
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        size_t name_len = strlen(ent->d_name);
+        size_t invalid_at;
+        if (!and_fs_valid_utf8((const uint8_t *)ent->d_name, name_len, &invalid_at)) {
+            result = EILSEQ;
+            break;
+        }
+        and_string_push_str(&buf, (and_str){(const uint8_t *)ent->d_name, name_len});
+        and_string_reserve(&buf, 1);
+        buf.ptr[buf.len++] = 0;
+    }
+
+    errno = 0;
+    int close_error = 0;
+    if (closedir(dir) != 0) close_error = errno != 0 ? errno : EIO;
+    if (result == 0 && close_error != 0) result = close_error;
+    if (result != 0) {
+        and_string_drop(&buf);
+        return result;
+    }
+
+    and_string_drop(out);
+    *out = buf;
+    return 0;
 }
 
 uint32_t and_rt_process_id(void) { return (uint32_t)getpid(); }
