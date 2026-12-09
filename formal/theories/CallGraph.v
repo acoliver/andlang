@@ -1,12 +1,16 @@
 From Stdlib Require Import List Bool Arith ZArith.
 From Core0 Require Import Syntax Memory Typing Effects.
-From Core0 Require Core1 Core2 Exit Panics Destruction.
+From Core0 Require Core1 Core2 Exit Panics Destruction Origins Live.
 Import ListNotations Core1 Core2 Effects.
 
 (* PCs are global. Each entry pairs a Core2 signature and local layout
    with a graph PC. Only parameters, returns and locals are used from
    the descriptor. Its old structured body and tail are never executed. *)
 Inductive job :=
+| Watch (name : nat) (anchor : place) (fields : path)
+| Alias (dst src : nat)
+| Last (name : nat)
+| Touch (name : nat)
 | Inspect (e : expr)
 | Assign (a : access) (e : expr)
 | Raise
@@ -24,6 +28,7 @@ Inductive sink :=
     (args : list argument) (slots : store) (gs : list (option grant))
     (outer : scope) (dst : sink).
 Inductive node :=
+| ReadNamed (name : nat) (dst : sink)
 | Eval (e : expression) (dst : sink)
 | Open (b : Exit.boundary) (next : nat)
 | Borrow (m : mode) (a : access) (next : nat)
@@ -43,11 +48,21 @@ Record region := Region {
 Record activation := Frame {
   layout_of : layout;
   current : scope;
-  regions : list region
+  regions : list region;
+  names_of : Live.names
 }.
 Definition open_region f b c :=
-  Frame (layout_of f) c (Region b (current f) [] :: regions f).
-Definition rescope f c := Frame (layout_of f) c (regions f).
+  Frame (layout_of f) c (Region b (current f) [] :: regions f) (names_of f).
+Definition rescope f c := Frame (layout_of f) c (regions f) (names_of f).
+Definition rename f ns := Frame (layout_of f) (current f) (regions f) ns.
+Definition guarded f c := protect c (Live.locks (Live.active (names_of f))).
+Definition effective f := guarded f (current f).
+Definition named f n :=
+  match Live.selected (names_of f) n with
+  | Some (x,fs) =>
+      let b := bottom (layout_of f) in
+      if b <=? x then Some (CopyInt (Owner (x-b,fs))) else None
+  | None => None end.
 Record saved := Saved {
   caller : activation;
   signature : definition;
@@ -62,11 +77,12 @@ Inductive phase :=
     (args : list argument) (slots : store) (gs : list (option grant))
     (outer : scope) (dst : sink)
 | Unwind (why : exit) (locks : loans)
+| CheckPath (p : place) (after : phase)
 | Breaking (a : access) (v : value) (next : nat)
 | Jobs (todo : list job) (locks : loans) (after : phase)
 | Install (a : access) (v : value) (locks : loans) (after : phase).
 Record control := State { here : activation; callers : list saved; doing : phase }.
-Definition start pc := State (Frame main_layout empty_scope []) [] (At pc).
+Definition start pc := State (Frame main_layout empty_scope [] Live.empty) [] (At pc).
 
 (* Internal argument continuations carry authority. Reject them in
    surface nodes, even when the graph is supplied by an untrusted tool. *)
@@ -74,10 +90,13 @@ Definition public_sink k := match k with Argument _ _ _ _ _ _ _ _ => false | _ =
 Definition node_step f stack op : effect control :=
   let go := State f stack in
   match op with
+  | ReadNamed n k =>
+      match named f n with Some e => if public_sink k then Next (go (Compute (Atom e) k)) else Bad
+      | None => Bad end
   | Eval e k => if public_sink k then Next (go (Compute e k)) else Bad
   | Open b q => Next (State (open_region f b (current f)) stack (At q))
   | Borrow m a q =>
-      match authorize (layout_of f) (current f) (borrow_intent m) a with
+      match authorize (layout_of f) (effective f) (borrow_intent m) a with
       | Some (p,via) =>
           Ready p (State (open_region f Exit.Block
             (extend (current f) (lend_grant m p via))) stack (At q))
@@ -87,7 +106,7 @@ Definition node_step f stack op : effect control :=
       match regions f with
       | [] => Bad
       | r::rs => Next (State (Frame (layout_of f) (current f)
-          (Region (boundary r) (outside r) (body ++ jobs r)::rs)) stack (At q))
+          (Region (boundary r) (outside r) (body ++ jobs r)::rs) (names_of f)) stack (At q))
       end
   | Perform a q => Next (go (Jobs [a] [] (At q)))
   | FallTo q => Next (go (Unwind (Fall q) []))
@@ -111,7 +130,7 @@ Definition node_step f stack op : effect control :=
   end.
 
 Definition compute_step g f stack e k : effect control :=
-  let i := layout_of f in let c := current f in
+  let i := layout_of f in let c := effective f in
   match e with
   | Atom a => ReadAtom i c a (fun v => State f stack (Deliver v k))
   | Call fn args =>
@@ -121,8 +140,8 @@ Definition compute_step g f stack e k : effect control :=
           match reserve i c true [] (parameters d) args with
           | None => Bad
           | Some (L,gs) =>
-              Reserve c d gs (State (rescope f (protect c L)) stack
-                (Gather d entry (parameters d) args [] gs c k))
+              Reserve c d gs (State (rescope f (protect (current f) L)) stack
+                (Gather d entry (parameters d) args [] gs (current f) k))
           end
       end
   end.
@@ -133,8 +152,8 @@ Definition gather_step f stack d entry ps args slots gs outer dst : effect contr
       | View _ _ _,BindView _ | Owned _,Ignore _ | Owned _,Store _ _
       | Owned _,Test _ _ | Owned _,Give | Owned _,Leave
       | Owned _,Argument _ _ _ _ _ _ _ _ =>
-          Push outer d gs slots (fun base =>
-            State (Frame (callee_layout base d) (callee_scope outer gs) [])
+          Push (guarded f outer) d gs slots (fun base =>
+            State (Frame (callee_layout base d) (callee_scope (guarded f outer) gs) [] Live.empty)
               (Saved (rescope f outer) d gs dst :: stack) (At entry))
       | _,_ => Bad
       end
@@ -151,7 +170,7 @@ Definition deliver_step f stack v k : effect control :=
   let go := State f stack in
   match k with
   | Ignore q => Next (go (At q))
-  | Store a q => Write (layout_of f) (current f) a v (go (At q))
+  | Store a q => Write (layout_of f) (effective f) a v (go (At q))
   | Test y n => match v with
                 | Int z => Next (go (At (if Z.eqb z 0 then n else y)))
                 | _ => Bad end
@@ -190,10 +209,10 @@ Definition unwind_step g f stack why locks : effect control :=
       match jobs r with
       | a::rest =>
           let r' := Region (boundary r) (outside r) rest in
-          Next (State (Frame (layout_of f) (current f) (r'::rs)) stack
+          Next (State (Frame (layout_of f) (current f) (r'::rs) (names_of f)) stack
                       (Jobs [a] locks (Unwind why locks)))
       | [] =>
-          let go := State (Frame (layout_of f) (outside r) rs) stack in
+          let go := State (Frame (layout_of f) (outside r) rs (names_of f)) stack in
           match why,boundary r with
           | Fall q,_ => Next (go (At q))
           | Again,Exit.Iter h _ => Next (go (At h))
@@ -208,19 +227,36 @@ Definition unwind_step g f stack why locks : effect control :=
   end.
 Definition decode g k : effect control :=
   let f := here k in let stack := callers k in let go := State f stack in
-  let i := layout_of f in let c := current f in
+  let i := layout_of f in let c := effective f in
   match doing k with
   | At p => match code g p with Some op => node_step f stack op | None => Bad end
   | Compute e dst => compute_step g f stack e dst
   | Deliver v dst => deliver_step f stack v dst
   | Gather d entry ps args slots gs outer dst => gather_step f stack d entry ps args slots gs outer dst
   | Unwind why locks => unwind_step g f stack why locks
+  | CheckPath p after => Ready p (go after)
   | Breaking a v q => Write i c a v (go (At q))
   | Install a v locks after => Write i (protect c locks) a v (go after)
   | Jobs [] _ after => Next (go after)
   | Jobs (a::rest) locks after =>
       let tail := Jobs rest locks after in
       match a with
+      | Watch n p fs =>
+          match authorize i (protect c locks) Read (Owner p) with
+          | Some (anchor,_) =>
+              Ready anchor (State (rename f (Live.bind (names_of f) n anchor fs)) stack
+                (CheckPath (subplace anchor fs) tail))
+          | None => Bad end
+      | Alias dst src =>
+          match Live.change (names_of f) (Origins.AssignView dst src) with
+          | Some ns => Next (State (rename f ns) stack tail) | None => Bad end
+      | Last n =>
+          match Live.change (names_of f) (Origins.Last n) with
+          | Some ns => Next (State (rename f ns) stack tail) | None => Bad end
+      | Touch n =>
+          match named f n with
+          | Some e => ReadAtom i (protect c locks) e (fun _ => go tail)
+          | None => Bad end
       | Inspect e => ReadAtom i (protect c locks) e (fun _ => go tail)
       | Assign dst e => ReadAtom i (protect c locks) e (fun v => go (Install dst v locks tail))
       | Raise => Panic Panics.Explicit
