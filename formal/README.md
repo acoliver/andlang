@@ -359,6 +359,21 @@ It checks the body even if unused. It does not infer last use, model
 escaping or higher-order calls, or establish correspondence to the
 interpreter's environment representation.
 
+## distinguish terminal panic from stuck execution
+
+[Model and examples](theories/Panics.v). The assumptions audit checks `abort_safety`.
+
+Model explicit panic, failed assertions, index bounds and a panicking
+destructor hook. Prove that typed paths preserve initialization on normal
+return or have a defined panic, and that appending any cleanup suffix to
+an aborted prefix leaves its reason and event trace unchanged. A bad
+deferred access remains stuck. The indexed machine's checked outcome
+projects to this control distinction.
+
+The hook failure choice is an input. Its arbitrary body, arithmetic
+traps and propagation through a combined call stack remain open. There
+is no unwinding or guarantee of resource release after abort.
+
 ## Not modeled yet
 
 Still outside Core2: collection index paths; general local declarations
