@@ -72,4 +72,5 @@ resolvable from parsed source ([gram.constraints]).
 Predicates: `target_os = "linux"`, `target_arch = "aarch64"`,
 `target_family = "unix"`, `test`, `debug_assertions`, and `all(...)`,
 `any(...)`, `not(...)`. Predicates are evaluated identically for every
-package in a build.
+package in a build, with one exception: under `andlang test`, `test`
+holds only in the package under test ([items.test]).

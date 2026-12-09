@@ -63,7 +63,10 @@ specification. It exits 2 for a code that is not in the index.
 `test NAME ... ok` or `... FAILED` line per selected test, the output of
 each failed test, and `test result: ok. P passed; F failed; S filtered out`.
 It exits 0 if every selected test passed and 1 otherwise. On a library
-package ([pkg.manifest]) it runs the tests of `src/lib.and`. A `FILTER` that
+package ([pkg.manifest]) it runs the tests of `src/lib.and`. The tests are
+those of the package named: its dependencies are compiled as `build`
+compiles them, without their `@test` functions and `@cfg(test)` items
+([items.test]). A `FILTER` that
 matches no test is an error (D029): it prints ``error: no test matches
 `FILTER` `` on stderr and nothing on stdout, and exits 1, so a misspelled
 name cannot pass by running nothing. With no filter, a program with no

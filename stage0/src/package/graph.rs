@@ -142,7 +142,12 @@ impl<'a> Loader<'a> {
             let source = self.scheduled[&id];
             let (mut file, diags) = parse_source(graph.sources.get(source), source);
             if let Some(file) = &mut file {
-                self.config.configure(file);
+                // `andlang test` tests the root package. A dependency is
+                // compiled as `build` compiles it: without its `@test`
+                // functions and its `cfg(test)` items ([items.test]).
+                let mut config = self.config;
+                config.test = config.test && id.package == PackageId::ROOT;
+                config.configure(file);
             }
             let syntax_ok = !diags.has_errors();
             graph.diagnostics.extend(diags);

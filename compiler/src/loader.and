@@ -43,7 +43,8 @@ fn generated_source(mut user: Ast, text: str, test: bool, library: bool, mut pro
 }
 
 /// E0921 for the entry module's malformed tests and E0200 for tests in
-/// other modules, rendered: stage0 reports them before checking.
+/// the package's other modules, rendered: stage0 reports them before
+/// checking. A dependency has none here: it was loaded without its tests.
 fn test_problems(paths: [String], texts: [String], files: [Ast], mut problems: List[Problem]) -> Result[(), String] {
     var out = String.new()
     for k in 1..files.len() {
@@ -363,7 +364,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
             seen.push(label.clone())
             const file = module_path(label.as_str(), src_dir, pkgs)
             const shown = display_path(label.as_str())
-            var read = load_file(file.as_str(), shown.as_str(), m.debug, m.test)?
+            var read = load_file(file.as_str(), shown.as_str(), m.debug, tested(m, label.as_str()))?
             match take read {
                 .Parsed(ast, t, w) => {
                     slots.push(diags.len())
@@ -390,6 +391,14 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
     }
     place_modules(mut m, take loaded, src_dir, pkgs)
     Ok(())
+}
+
+/// Whether the module `label` is configured for `andlang test`. Only a
+/// module of the root package is: that is the package under test. A
+/// dependency is compiled as `build` compiles it, without its `@test`
+/// functions and its `cfg(test)` items ([items.test]).
+fn tested(m: Modules, label: str) -> bool {
+    m.test && label_package(label) == 0
 }
 
 /// Appends the loaded modules to `m` in module order.
