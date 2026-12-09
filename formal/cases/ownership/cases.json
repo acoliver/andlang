@@ -1,0 +1,155 @@
+{
+  "closure_gap": {
+    "why": "15. Creating an unrelated closure cannot end a later use.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc 1\n"
+  },
+  "branch_gap": {
+    "why": "15. A branch between the write and read cannot erase a live view.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc 1\n"
+  },
+  "reassign": {
+    "why": "16. Assignment must preserve the origin.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc\n"
+  },
+  "join": {
+    "why": "16. Only one arm borrows s. Overwriting the joined view kills that loan.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "safe\nsafe\n"
+  },
+  "alias": {
+    "why": "16. Rebinding one name cannot release the loan held by another.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc\nsafe\n"
+  },
+  "stored": {
+    "why": "16. A view stored in a collection still protects its source.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc\n"
+  },
+  "saved": {
+    "why": "16. Defer runs after saving the block result. An owned snapshot survives.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc\n"
+  },
+  "break_value": {
+    "why": "16. Cleanup also crosses a saved break result.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc\n"
+  },
+  "index": {
+    "why": "An indexed borrow protects the entire collection, even a different index.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc\n"
+  },
+  "pattern": {
+    "why": "35. A non-copy binding borrows the discriminated place until its last use.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "5 abc\n"
+  },
+  "match_arm": {
+    "why": "35. A non-copy binding borrows the discriminated place until its last use.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "5 abc\n"
+  },
+  "copy_payload": {
+    "why": "35. A copied scalar remains usable after replacing its option. A String binding borrows.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "5\n"
+  },
+  "fields": {
+    "why": "A loan of one field permits changing its sibling.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc\n"
+  },
+  "capture": {
+    "why": "A captured owner stays protected through the last closure call.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "3\n"
+  },
+  "defer_order": {
+    "why": "LIFO determines whether the deferred read precedes mutation.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc\n"
+  },
+  "back_edge": {
+    "why": "The next iteration reads the view even if this iteration has finished reading.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abc\nabc\n"
+  },
+  "receiver": {
+    "why": "Receiver activation conflicts with a retained argument view. An independently owned copy is safe.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abcabc\n"
+  }
+}

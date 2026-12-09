@@ -1,0 +1,7 @@
+fn main() {
+    var s = "abc".to_string()
+    var v = "literal"
+    v = s.as_str()
+    println(v)
+    s.clear()
+}
