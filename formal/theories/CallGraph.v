@@ -7,6 +7,9 @@ Import ListNotations Core1 Core2 Effects.
    with a graph PC. Only parameters, returns and locals are used from
    the descriptor. Its old structured body and tail are never executed. *)
 Inductive job :=
+| WatchMut (name : nat) (anchor : place) (fields : path)
+| SetMut (name : nat) (v : value)
+| LastMut (name : nat)
 | Watch (name : nat) (anchor : place) (fields : path)
 | Alias (dst src : nat)
 | Last (name : nat)
@@ -20,6 +23,8 @@ Inductive job :=
 Inductive exit := Fall (next : nat) | Again | Break (v : value)
                 | Return (v : value) | ViewResult (n : nat) (fs : path).
 Inductive sink :=
+| Carry (fn count : nat) (after : sink)
+| IndexMut (name : nat) (root : place) (next : nat)
 | IndexInto (name : nat) (root : place) (next : nat)
 | Ignore (next : nat)
 | Store (a : access) (next : nat)
@@ -30,7 +35,11 @@ Inductive sink :=
     (args : list argument) (slots : store) (gs : list (option grant))
     (outer : scope) (dst : sink).
 Inductive node :=
+| PassCallback (body : list nat) (receiver fn : nat) (captures : list access)
+    (args : list argument) (dst : sink)
+| ApplyCallback (args : list argument) (dst : sink)
 | WithClosure (caps : loans) (body : option Captures.body) (uses : list Captures.use) (next : nat)
+| ReadMut (name : nat) (dst : sink)
 | ReadNamed (name : nat) (dst : sink)
 | Eval (e : expression) (dst : sink)
 | Open (b : Exit.boundary) (next : nat)
@@ -59,7 +68,17 @@ Definition open_region f b c :=
   Frame (layout_of f) c (Region b (current f) [] :: regions f) (names_of f).
 Definition rescope f c := Frame (layout_of f) c (regions f) (names_of f).
 Definition rename f ns := Frame (layout_of f) (current f) (regions f) ns.
-Definition guarded f c := protect c (Live.locks (Live.active (names_of f))).
+Definition writer_locks i ws :=
+  map (fun w => (Exclusive,local i (Live.root w))) ws.
+Definition guarding f c ws :=
+  protect (protect c (writer_locks (layout_of f) ws)) (Live.locks (Live.active (names_of f))).
+Definition guarded f c := guarding f c (Live.writers (names_of f)).
+Definition private_access f n :=
+  match Live.extract n (Live.writers (names_of f)) with
+  | None => None
+  | Some (w,others) =>
+      Some (guarding f (current f) others,Owner (subplace (Live.root w) (Live.fields w)))
+  end.
 Definition effective f := guarded f (current f).
 Definition named f n :=
   match Live.selected (names_of f) n with
@@ -84,7 +103,8 @@ Inductive phase :=
 | Capture (todo : loans) (after : phase)
 | Validate (todo : list (access * bool)) (after : phase)
 | Restore (outer : scope) (next : nat)
-| Selecting (name : nat) (root : place) (z : Z) (q : nat) (t : ty)
+| SelectingMut (name : nat) (root : place) (z : N) (q : nat) (t : ty)
+| Selecting (name : nat) (root : place) (z : N) (q : nat) (t : ty)
 | CheckPath (p : place) (after : phase)
 | Breaking (a : access) (v : value) (next : nat)
 | Jobs (todo : list job) (locks : loans) (after : phase)
@@ -94,7 +114,7 @@ Definition start pc := State (Frame main_layout empty_scope [] Live.empty) [] (A
 
 (* Internal argument continuations carry authority. Reject them in
    surface nodes, even when the graph is supplied by an untrusted tool. *)
-Definition public_sink k := match k with Argument _ _ _ _ _ _ _ _ => false | _ => true end.
+Definition public_sink k := match k with Carry _ _ _ | Argument _ _ _ _ _ _ _ _ => false | _ => true end.
 (* Defer prepends a body. A declaration inserts its retirement after
    all defers and before older declarations in the same region. *)
 Fixpoint declare slot work :=
@@ -151,7 +171,13 @@ Definition closure_step f stack caps b us q : effect control :=
 Definition node_step f stack op : effect control :=
   let go := State f stack in
   match op with
+  | PassCallback _ _ _ _ _ _ | ApplyCallback _ _ => Bad (* dispatched by dispatch_node *)
   | WithClosure caps b us q => closure_step f stack caps b us q
+  | ReadMut n k =>
+      match private_access f n with
+      | Some (c,a) => if public_sink k then
+          ReadAtom (layout_of f) c (CopyInt a) (fun v => go (Deliver v k)) else Bad
+      | None => Bad end
   | ReadNamed n k =>
       match named f n with Some e => if public_sink k then Next (go (Compute (Atom e) k)) else Bad
       | None => Bad end
@@ -217,7 +243,7 @@ Definition gather_step f stack d entry ps args slots gs outer dst : effect contr
   match ps,args with
   | [],[] =>
       match returns d,dst with
-      | View _ _ _,BindView _ | Owned _,IndexInto _ _ _ | Owned _,Ignore _ | Owned _,Store _ _
+      | View _ _ _,BindView _ | Owned _,Carry _ _ _ | Owned _,IndexMut _ _ _ | Owned _,IndexInto _ _ _ | Owned _,Ignore _ | Owned _,Store _ _
       | Owned _,Test _ _ | Owned _,Give | Owned _,Leave
       | Owned _,Argument _ _ _ _ _ _ _ _ =>
           Push (guarded f outer) d gs slots (fun base =>
@@ -239,19 +265,28 @@ Fixpoint elements (t : ty) : list path :=
   | Int _ => [[]] | Unit _ => []
   | Record l r => map (cons Fst) (elements l) ++ map (cons Snd) (elements r)
   end.
-Definition select (n : nat) p (z : Z) q t (go : phase -> control) : effect control :=
-  if Z.ltb z 0 then Panic (Panics.NegativeIndex z) else
+Definition select_with (bind : nat -> place -> path -> job) (n : nat) p (i : N) q t (go : phase -> control) : effect control :=
   let ps := elements t in
-  match nth_error ps (Z.to_nat z) with
-  | None => Panic (Panics.BadIndex (Z.to_nat z) (length ps))
-  | Some fs => Next (go (Jobs [Watch n p fs] [] (At q)))
-  end.
+  if N.ltb i (N.of_nat (length ps)) then
+    match nth_error ps (N.to_nat i) with
+    | None => Bad
+    | Some fs => Next (go (Jobs [bind n p fs] [] (At q)))
+    end
+  else Panic (Panics.BadIndex i (length ps)).
+Definition select := select_with Watch.
 Definition deliver_step f stack v k : effect control :=
   let go := State f stack in
   match k with
+  | Carry _ _ after => Next (go (Deliver v after))
+  | IndexMut n p q =>
+      match v, authorize (layout_of f) (effective f) Change (Owner p) with
+      | Int z, Some (root,_) => if Z.ltb z 0 then Bad else
+          ShapeOf root (fun t => go (SelectingMut n p (Z.to_N z) q t))
+      | _,_ => Bad end
   | IndexInto n p q =>
       match v, authorize (layout_of f) (effective f) Read (Owner p) with
-      | Int z, Some (root,_) => ShapeOf root (fun t => go (Selecting n p z q t))
+      | Int z, Some (root,_) => if Z.ltb z 0 then Bad else
+          ShapeOf root (fun t => go (Selecting n p (Z.to_N z) q t))
       | _,_ => Bad end
   | Ignore q => Next (go (At q))
   | Store a q => Write (layout_of f) (effective f) a v (go (At q))
@@ -309,11 +344,74 @@ Definition unwind_step g f stack why locks : effect control :=
           end
       end
   end.
+(* A nonescaping callback travels on the receiver return edge. Its
+   environment occupies the leading borrowed parameters of that frame.
+   Only generated forwarding may name those grants. The restricted
+   receiver has no lexical grant pushes, so formal indices stay stable. *)
+Fixpoint capture_prefix count (ps qs : formals) :=
+  match count with
+  | 0 => true
+  | S n =>
+      match ps,qs with
+      | (ByBorrow,t)::a,(ByBorrow,u)::b
+      | (ByMut,t)::a,(ByMut,u)::b =>
+          shape_eqb t u && capture_prefix n a b
+      | _,_ => false end
+  end.
+Definition owned_signature d :=
+  match returns d with Owned _ => true | _ => false end.
+Definition callback_arg count (a : argument) :=
+  match a with
+  | TakeLiteral _ => true
+  | TakeMove (i,_) | Lend (Owner (i,_)) => count <=? i
+  | Lend (Via i _) => count <=? i
+  | TakeExpr _ => false
+  end.
+Definition listed body pc := existsb (Nat.eqb pc) body.
+Definition callback_sink body k :=
+  match k with
+  | Give => true
+  | Ignore q => listed body q
+  | Test y n => listed body y && listed body n
+  | _ => false end.
+Definition receiver_node g count body pc :=
+  match code g pc with
+  | Some (ApplyCallback args dst) =>
+      forallb (callback_arg count) args && callback_sink body dst
+  | Some (Eval (Atom (Lit _)) Give) => true
+  | _ => false end.
+Definition receiver_ok g count body entry :=
+  listed body entry && forallb (receiver_node g count body) body.
+Definition forward count :=
+  map (fun n => Lend (Via n [])) (seq 0 count).
+Definition incoming (stack : list saved) :=
+  match stack with
+  | s::_ => match destination s with Carry fn count _ => Some (fn,count) | _ => None end
+  | [] => None end.
+Definition dispatch_node g f stack op : effect control :=
+  let go := State f stack in
+  match op with
+  | ApplyCallback args dst =>
+      match incoming stack with
+      | Some (fn,count) => Next (go (Compute (Call fn (forward count ++ args)) dst))
+      | None => Bad end
+  | PassCallback body receiver fn caps args dst =>
+      match nth_error (functions g) receiver,nth_error (functions g) fn with
+      | Some (d,entry),Some (lifted,_) =>
+          if public_sink dst && owned_signature d && owned_signature lifted &&
+             capture_prefix (length caps) (parameters d) (parameters lifted) &&
+             receiver_ok g (length caps) body entry
+          then Next (go (Compute (Call receiver (map Lend caps ++ args))
+            (Carry fn (length caps) dst)))
+          else Bad
+      | _,_ => Bad end
+  | _ => node_step f stack op
+  end.
 Definition decode g k : effect control :=
   let f := here k in let stack := callers k in let go := State f stack in
   let i := layout_of f in let c := effective f in
   match doing k with
-  | At p => match code g p with Some op => node_step f stack op | None => Bad end
+  | At p => match code g p with Some op => dispatch_node g f stack op | None => Bad end
   | Compute e dst => compute_step g f stack e dst
   | Deliver v dst => deliver_step f stack v dst
   | Gather d entry ps args slots gs outer dst => gather_step f stack d entry ps args slots gs outer dst
@@ -333,6 +431,7 @@ Definition decode g k : effect control :=
       | Some _ => ReadAtom i c (CopyInt a) (fun _ => go (Validate rest after))
       end
   | Restore outer q => Next (State (rescope f outer) stack (At q))
+  | SelectingMut n p z q t => select_with WatchMut n p z q t go
   | Selecting n p z q t => select n p z q t go
   | CheckPath p after => Ready p (go after)
   | Breaking a v q => Write i c a v (go (At q))
@@ -341,6 +440,21 @@ Definition decode g k : effect control :=
   | Jobs (a::rest) locks after =>
       let tail := Jobs rest locks after in
       match a with
+      | WatchMut n p fs =>
+          let ns := names_of f in
+          match Live.extract n (Live.writers ns), authorize i (protect c locks) Change (Owner p) with
+          | None,Some (anchor,_) =>
+              let fresh := Live.replace ns (Live.Writer n p fs :: Live.writers ns) in
+              Ready anchor (State (rename f fresh) stack (CheckPath (subplace anchor fs) tail))
+          | _,_ => Bad end
+      | SetMut n v =>
+          match private_access f n with
+          | Some (private,a) => Write i (protect private locks) a v (go tail)
+          | None => Bad end
+      | LastMut n =>
+          match Live.extract n (Live.writers (names_of f)) with
+          | Some (_,rest') => Next (State (rename f (Live.replace (names_of f) rest')) stack tail)
+          | None => Bad end
       | Watch n p fs =>
           match authorize i (protect c locks) Read (Owner p) with
           | Some (anchor,_) =>
