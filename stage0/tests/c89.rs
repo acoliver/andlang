@@ -1,0 +1,198 @@
+//! `--c89` emit mode: the generated C is post-processed to strict C89.
+//!
+//! The C emitter targets C11; `--c89` rewrites the output into the subset
+//! older toolchains accept (OpenWatcom `wcc`). These tests check the
+//! structural rewrite: compound literals, designated initializers,
+//! `for`-initializer declarations, and the C99 `inline` keyword are gone,
+//! the default path is untouched, and the transform is deterministic.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const HELLO: &str = "tests/run/hello.and";
+const OPTION: &str = "tests/run/option/option_result.and";
+const TERNARY: &str = "tests/run/types/int_methods.and";
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+}
+
+fn cli(args: &[&str]) -> String {
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_andlang")).current_dir(repo_root()).args(args).output().unwrap();
+    assert!(out.status.success(), "{args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// A C compound literal: `(typename){ ... }`. The emitted runtime uses
+/// `(and_out)`, `(and_str)`, `(and_panic_site)`, and per-program types.
+fn has_compound_literal(c: &str) -> bool {
+    c.lines().any(|line| {
+        let masked = strip_string_literals(line);
+        contains_compound_literal(&masked)
+    })
+}
+
+fn contains_compound_literal(masked: &str) -> bool {
+    let b = masked.as_bytes();
+    for i in 0..b.len().saturating_sub(1) {
+        if b[i] == b'(' && is_ident_start(b[i + 1]) {
+            // Scan the identifier, then expect `){`.
+            let mut j = i + 1;
+            while j < b.len() && is_ident_char(b[j]) {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b')' && j + 1 < b.len() && b[j + 1] == b'{' {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_ident_start(c: u8) -> bool {
+    c.is_ascii_alphabetic() || c == b'_'
+}
+
+fn is_ident_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// Replace the contents of string literals with spaces so a `{` or `(` inside
+/// a literal is not mistaken for code. Length-preserving.
+fn strip_string_literals(line: &str) -> String {
+    let mut out = String::new();
+    let mut in_str = false;
+    for ch in line.chars() {
+        if in_str {
+            out.push(' ');
+            if ch == '"' {
+                in_str = false;
+            }
+        } else if ch == '"' {
+            in_str = true;
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn has_designated_init(c: &str) -> bool {
+    c.lines().any(|line| {
+        let masked = strip_string_literals(line);
+        // A C99 designated initializer is `.field = value` inside a brace
+        // initializer: the `.` is preceded (ignoring whitespace) by `{` or `,`.
+        // A member access such as `o.fd == 2` has an identifier or `)` before
+        // the `.`, so requiring `{`/`,` excludes those.
+        let b = masked.as_bytes();
+        for i in 0..b.len() {
+            if b[i] == b'.' && i + 1 < b.len() && is_ident_start(b[i + 1]) {
+                if !preceded_by_brace_or_comma(&masked[..i]) {
+                    continue;
+                }
+                let mut j = i + 1;
+                while j < b.len() && is_ident_char(b[j]) {
+                    j += 1;
+                }
+                if masked[j..].trim_start().starts_with('=') {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+}
+
+fn preceded_by_brace_or_comma(prefix: &str) -> bool {
+    matches!(prefix.trim_end().chars().next_back(), Some('{') | Some(','))
+}
+
+fn has_for_init_decl(c: &str) -> bool {
+    let types = [
+        "int ",
+        "size_t ",
+        "uint",
+        "const ",
+        "bool ",
+        "double ",
+        "float ",
+        "char ",
+        "long ",
+        "short ",
+        "unsigned ",
+    ];
+    c.lines().any(|line| {
+        let masked = strip_string_literals(line);
+        if let Some(pos) = masked.find("for (") {
+            let rest = &masked[pos + 5..];
+            types.iter().any(|t| rest.starts_with(t))
+        } else {
+            false
+        }
+    })
+}
+
+#[test]
+fn c89_emits_no_compound_literals_designated_inits_or_for_init_decls() {
+    for path in [HELLO, OPTION, TERNARY] {
+        let c89 = cli(&["emit-c", "--c89", path]);
+        assert!(!has_compound_literal(&c89), "{path}: --c89 output still has a compound literal");
+        assert!(!has_designated_init(&c89), "{path}: --c89 output still has a designated initializer");
+        assert!(!has_for_init_decl(&c89), "{path}: --c89 output still has a for-init declaration");
+    }
+}
+
+#[test]
+fn c89_strips_inline_keyword() {
+    // The default path may emit the C99 `inline` keyword for `inline` fns;
+    // the C89 path must not. Scan a fixture known to use closures/fn values.
+    let c89 = cli(&["emit-c", "--c89", TERNARY]);
+    for line in c89.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let masked = strip_string_literals(line);
+        assert!(
+            !contains_word(&masked, "inline"),
+            "--c89 output still contains the `inline` keyword: {line}"
+        );
+    }
+}
+
+/// True if `word` appears as a whole word in `s`.
+fn contains_word(s: &str, word: &str) -> bool {
+    let b = s.as_bytes();
+    let w = word.as_bytes();
+    for i in 0..b.len().saturating_sub(w.len() - 1) {
+        if &b[i..i + w.len()] == w {
+            let before_ok = i == 0 || !is_ident_char(b[i - 1]);
+            let after_ok = i + w.len() >= b.len() || !is_ident_char(b[i + w.len()]);
+            if before_ok && after_ok {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn default_emit_c_is_unaffected_by_c89_flag() {
+    // Without `--c89`, the C11 path still emits compound literals (the
+    // runtime header alone contains them), so the default output differs
+    // from the C89 output and retains the constructs the rewrite removes.
+    let default = cli(&["emit-c", HELLO]);
+    let c89 = cli(&["emit-c", "--c89", HELLO]);
+    assert_ne!(default, c89, "default and --c89 output should differ");
+    assert!(has_compound_literal(&default), "default output should still contain compound literals");
+}
+
+#[test]
+fn c89_output_is_deterministic() {
+    let a = cli(&["emit-c", "--c89", TERNARY]);
+    let b = cli(&["emit-c", "--c89", TERNARY]);
+    assert_eq!(a, b, "--c89 output is not deterministic across runs");
+    let root = repo_root();
+    assert!(!a.contains(&*root.to_string_lossy()), "--c89 output contains an absolute repository path");
+}
