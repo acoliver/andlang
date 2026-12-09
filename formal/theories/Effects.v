@@ -12,6 +12,7 @@ Inductive effect (K : Type) :=
 | Next (k : K)
 | ReadAtom (i : layout) (c : scope) (e : expr) (k : value -> K)
 | Write (i : layout) (c : scope) (a : access) (v : value) (k : K)
+| Retire (p : place) (k : K)
 | Ready (p : place) (k : K)
 | Reserve (c : scope) (d : definition) (gs : list (option grant)) (k : K)
 | Push (c : scope) (d : definition) (gs : list (option grant))
@@ -26,6 +27,7 @@ Arguments Bad {K}.
 Arguments Next {K}.
 Arguments ReadAtom {K}.
 Arguments Write {K}.
+Arguments Retire {K}.
 Arguments Ready {K}.
 Arguments Reserve {K}.
 Arguments Push {K}.
@@ -46,6 +48,26 @@ Arguments More {K}.
 Arguments Aborted {K}.
 Arguments Done {K}.
 
+Definition clear_slot (M : store) p :=
+  match get M p with
+  | Some x => put M p (empty_cells (shape x))
+  | None => None
+  end.
+Definition clear_facts (F : facts) p :=
+  match get F p with
+  | Some x => put F p (mark false (shape x))
+  | None => None
+  end.
+Lemma clear_sound : forall F M p G, matches F M -> clear_facts F p = Some G ->
+  exists N, clear_slot M p = Some N /\ matches G N.
+Proof.
+  intros F M p G H E. unfold clear_facts in E.
+  destruct (get F p) eqn:B; [|discriminate].
+  destruct (related_get _ _ _ _ _ _ _ H B) as [u [J R]].
+  unfold clear_slot. rewrite J, <- (related_shape _ _ _ _ _ R).
+  eapply related_put; [exact H|apply Soundness.blank_matches|exact E].
+Qed.
+
 Section Machine.
 Context {K : Type}.
 Variable fails : nat -> bool.
@@ -57,6 +79,7 @@ Definition execute (op : effect K) (M : store) (log : trace) : outcome K :=
       match atom_eval i c M e with Some (v,N) => More N log (k v) | None => Wrong end
   | Write i c a v k =>
       match assign_value i c M a v with Some N => More N log k | None => Wrong end
+  | Retire p k => match clear_slot M p with Some N => More N log k | None => Wrong end
   | Ready p k => match Semantics.load M p with Some _ => More M log k | None => Wrong end
   | Reserve _ d gs k =>
       if live_inputs M gs (parameters d) 0 then More M log k else Wrong
@@ -100,6 +123,7 @@ Definition checks (op : effect K) (F : facts) : Prop :=
   | Write i c a v k =>
       exists P A B, F = P++A /\ bottom i = length P /\
         Core2Typing.write_type i c P A a (shape v) B /\ inv k (P++B)
+  | Retire p k => exists G, clear_facts F p = Some G /\ inv k G
   | Ready p k => place_ready F p /\ inv k F
   | Reserve c d gs k => Core2Typing.inputs_ok F c d gs /\ inv k F
   | Push c d gs slots k =>
@@ -147,6 +171,8 @@ Proof.
   - destruct T as [P [A [B [-> [base [write cont]]]]]].
     destruct (Core2Soundness.guarded_write_sound _ _ _ _ _ _ _ _ base HM write)
       as [N [E H]]. rewrite E. exists (P++B). auto.
+  - destruct T as [G [E J]]. destruct (clear_sound _ _ _ _ HM E) as [N [R B]].
+    rewrite R. exists G. auto.
   - destruct (Soundness.ready_load _ _ _ HM (proj1 T)) as [v E].
     rewrite E. exists F. tauto.
   - rewrite (Core2Soundness.live_inputs_sound _ _ _ _ _ HM (proj1 T)).
@@ -200,9 +226,10 @@ Lemma widen : forall I J : K -> facts -> Prop,
   (forall k F, I k F -> J k F) ->
   forall op F, checks post I op F -> checks post J op F.
 Proof.
-  intros I J sub op F H. destruct op; cbn [checks] in *; try solve [intuition eauto].
+  clear decode. intros I J sub op F H. destruct op; cbn [checks] in *; try solve [intuition eauto].
   - destruct H as [P [A [t [B [E [L [T C]]]]]]]. exists P,A,t,B. intuition eauto.
   - destruct H as [P [A [B [E [L [T C]]]]]]. exists P,A,B. intuition eauto.
+  - destruct H as [G [E JG]]. exists G. auto.
   - destruct H as [L [T H]]. destruct (returns d); [contradiction|]. destruct H as [S [D [E C]]].
     split; [exact L|]. split; [exact T|]. split; [exact S|]. exists D. auto.
 Qed.

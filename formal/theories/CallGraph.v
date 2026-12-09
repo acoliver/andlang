@@ -13,6 +13,7 @@ Inductive job :=
 | Touch (name : nat)
 | Inspect (e : expr)
 | Assign (a : access) (e : expr)
+| RetireLocal (slot : nat)
 | Raise
 | Assert (b : bool)
 | Hook (id : nat).
@@ -32,6 +33,7 @@ Inductive node :=
 | Eval (e : expression) (dst : sink)
 | Open (b : Exit.boundary) (next : nat)
 | Borrow (m : mode) (a : access) (next : nat)
+| Declare (slot next : nat)
 | Defer (body : list job) (next : nat)
 | Perform (a : job) (next : nat)
 | FallTo (next : nat) | Continue | ReturnView (n : nat) (fs : path).
@@ -87,6 +89,15 @@ Definition start pc := State (Frame main_layout empty_scope [] Live.empty) [] (A
 (* Internal argument continuations carry authority. Reject them in
    surface nodes, even when the graph is supplied by an untrusted tool. *)
 Definition public_sink k := match k with Argument _ _ _ _ _ _ _ _ => false | _ => true end.
+(* Defer prepends a body. A declaration inserts its retirement after
+   all defers and before older declarations in the same region. *)
+Fixpoint declare slot work :=
+  match work with
+  | [] => [RetireLocal slot]
+  | RetireLocal _ :: _ => RetireLocal slot :: work
+  | a::rest => a :: declare slot rest
+  end.
+Definition ordinary j := match j with RetireLocal _ => false | _ => true end.
 Definition node_step f stack op : effect control :=
   let go := State f stack in
   match op with
@@ -102,13 +113,19 @@ Definition node_step f stack op : effect control :=
             (extend (current f) (lend_grant m p via))) stack (At q))
       | None => Bad
       end
-  | Defer body q =>
+  | Declare slot q =>
+      match regions f with
+      | [] => Bad
+      | r::rs => Next (State (Frame (layout_of f) (current f)
+          (Region (boundary r) (outside r) (declare slot (jobs r))::rs) (names_of f)) stack (At q))
+      end
+  | Defer body q => if forallb ordinary body then
       match regions f with
       | [] => Bad
       | r::rs => Next (State (Frame (layout_of f) (current f)
           (Region (boundary r) (outside r) (body ++ jobs r)::rs) (names_of f)) stack (At q))
-      end
-  | Perform a q => Next (go (Jobs [a] [] (At q)))
+      end else Bad
+  | Perform a q => if ordinary a then Next (go (Jobs [a] [] (At q))) else Bad
   | FallTo q => Next (go (Unwind (Fall q) []))
   | Continue => Next (go (Unwind Again []))
   | ReturnView n fs =>
@@ -259,6 +276,9 @@ Definition decode g k : effect control :=
           | None => Bad end
       | Inspect e => ReadAtom i (protect c locks) e (fun _ => go tail)
       | Assign dst e => ReadAtom i (protect c locks) e (fun v => go (Install dst v locks tail))
+      | RetireLocal slot =>
+          match authorize i (protect c locks) Change (Owner (slot,[])) with
+          | Some (p,_) => Retire p (go tail) | None => Bad end
       | Raise => Panic Panics.Explicit
       | Assert b => if b then Next (go tail) else Panic Panics.Assertion
       | Hook n => Emit (Destruction.User n) (go tail)
