@@ -711,6 +711,12 @@ For a hooked pair, one flag admits either both fields present or both absent at 
 
 [Proofs](theories/FlagCases.v)
 
+## Certify the deferred loop by induction at its header
+
+The invariant at PC 6 retains the initialized slot, outer defer and opaque return continuation. Both outcomes of the integer test are checked. Continue drains the iteration cleanup and must re-establish exactly that header. Break installs its saved result after cleanup and proves the signature result. Modular.link yields CallGraph.certified for CallCases.loops. The proof bounds only straight-line distances to the next cut or exit. It assumes no trip bound and proves safety without termination.
+
+[Proofs](theories/Loops.v)
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
