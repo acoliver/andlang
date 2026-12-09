@@ -46,3 +46,7 @@ theories/Generate.v
 theories/GenerateAssumptions.v
 theories/Canonical.v
 theories/CanonicalAssumptions.v
+theories/Effects.v
+theories/CallGraph.v
+theories/CallCases.v
+theories/CallCasesAssumptions.v
