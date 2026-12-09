@@ -49,6 +49,8 @@ theories/CanonicalAssumptions.v
 theories/Effects.v
 theories/Live.v
 theories/CallGraph.v
+theories/OwnedReturn.v
+theories/OwnedReturnAssumptions.v
 theories/CallCases.v
 theories/CallCasesAssumptions.v
 theories/LastCases.v
