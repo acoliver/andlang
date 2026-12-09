@@ -541,4 +541,20 @@ Proof.
   apply (no_wrong _ _ _ _ graph (fun _ => true) 8 (start 4)); [|exact stale_is_wrong].
   exists F. auto.
 Qed.
+Definition none : nat -> bool := fun _ => false.
+Definition prog (c : nat -> option node) := Program c (fun _ => None).
+Example falling_to_a_node_with_no_code :
+  observe 6 (prog (fun pc => match pc with
+     | 0 => Some (Enter (Iter 0 9) 1) | 1 => Some (Jump (FallTo 2))
+     | _ => None end)) none (start 4) = Some Wrong.
+Proof. reflexivity. Qed.
+Example defer_outside_any_frame :
+  observe 4 (prog (fun pc => match pc with
+     | 0 => Some (Defer [set_to 7] 1) | 1 => Some (Jump (Give (CopyInt owner)))
+     | _ => None end)) none (start 4) = Some Wrong.
+Proof. reflexivity. Qed.
+Example break_outside_any_loop :
+  observe 4 (prog (fun pc => match pc with 0 => Some (Jump (StopLoop (CopyInt owner))) | _ => None end))
+    none (start 4) = Some Wrong.
+Proof. reflexivity. Qed.
 End Examples.
