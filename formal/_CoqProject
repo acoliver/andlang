@@ -54,6 +54,10 @@ theories/CallCasesAssumptions.v
 theories/LastCases.v
 theories/LastCasesAssumptions.v
 theories/Lifetime.v
+theories/LowerCore.v
+theories/CoreBridge.v
+theories/BridgeCases.v
+theories/BridgeCasesAssumptions.v
 theories/DropCases.v
 theories/DropCasesAssumptions.v
 theories/Selection.v

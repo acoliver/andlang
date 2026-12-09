@@ -630,6 +630,18 @@ signatures, outcome law and source correspondence still need independent
 justification. Lexical scopes, event-only hooks and fixed store trees
 remain limitations of this step. No release gate is claimed.
 
+## Translate structured Core2 statements into the graph
+
+[Translation](theories/LowerCore.v), [simulation](theories/CoreBridge.v) and [examples](theories/BridgeCases.v)
+
+LowerCore.build translates a call-free fragment of the actual Core2 statement syntax into a finite CallGraph. It handles atomic evaluation and assignment, sequencing, conditionals, while loops and lexical borrows. Calls and returned views explicitly fail translation, even in dead branches. The layout proof checks every emitted successor against the structured statement and its continuation.
+
+CoreBridge.simulate compares Core2.advance and Effects.observe. A finite source failure reaches graph Wrong. A finite source completion reaches graph Done with the same store, a unit result and an empty trace. The proof allows different step counts. It has no loop trip bound. CoreBridge.source_safety transfers a graph certificate back to every reachable source configuration from matching entry facts, including prefixes of nonterminating runs.
+
+BridgeCases certifies a generated loop by restoring its header invariant after a mutable borrow. The theorem rules out source failure for every matching initial store. A second loop writes under a shared borrow. Its source failure excludes every graph certificate for those entry facts.
+
+This is one direction of simulation. It proves neither termination nor a converse for arbitrary graph runs. Calls, argument evaluation across frames, returned selectors, translation of Core2 typing derivations, destruction traces and the surface compiler remain open.
+
 ## Check last use across calls, aliases and deferred reads
 
 [Model and proofs](theories/LastCases.v)
