@@ -156,6 +156,16 @@ compile or to be rejected, as its directory says. In a debug build the
 test returns at once, so `cargo test` alone does not run it: a new kind
 of fixture can pass everything above and fail there (#45 did).
 
+Two tests have time limits, and a loaded machine fails them with nothing
+wrong: `interpreter_matches_compiled_run_fixtures` stops the interpreter
+after 30 seconds on a fixture, and `compile_speed` has its 10 seconds.
+The author of #63 reported both failing on `main` itself with a load
+average between 17 and 192 (the two `Map` fixtures stopped as too slow;
+no compile-speed pass under 22 seconds). With that change merged and a
+load of about 5, both passed, the second in 1.70 seconds. If they fail
+on a busy machine, say so in the pull request and let CI be the
+measurement.
+
 Two more things CI checks that are easy to miss:
 
 - The `bootstrap` job builds the compiler from `bootstrap/andlang.c`

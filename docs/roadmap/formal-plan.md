@@ -26,11 +26,11 @@ tests in that setting, and the plan is organised around them:
 3. **Nothing is trusted because a tool said so.** A proof counts when
    replayed; a counterexample counts when run (2.3).
 
-## 1. Where we are (measured 2026-12-08)
+## 1. Where we are (measured 2026-12-09)
 
 | Piece | State |
 |---|---|
-| Ownership model | Core0, Core1 and Core2 proved in Rocq with no axioms and nothing admitted, replayed in CI ([`formal/`](../../formal/README.md)). Eight fragments are proved beside it, separately ([#38](https://github.com/acoliver/andlang/issues/38)): indexed loans, early exits, reached defers, destruction order, borrowed closures, panics, view origins (the shapes of #15, #16 and #35) and the form of a checker's evidence. Some reuse Core0's or Core2's rules; none extends the Core2 machine, which still has no index paths, early exits, `defer`, closures, drop order or panics. Nothing connects the surface language or a checker to the rules. |
+| Ownership model | Core0, Core1 and Core2 proved in Rocq with no axioms and nothing admitted, replayed in CI ([`formal/`](../../formal/README.md)). Eight fragments are proved beside it, separately ([#38](https://github.com/acoliver/andlang/issues/38)): indexed loans, early exits, reached defers, destruction order, borrowed closures, panics, view origins (the shapes of #15, #16 and #35) and the form of a checker's evidence. One composition is proved: Core0 with early exits, reached defers and terminal panic in one machine, with progress and preservation (`Composed.v`). It has no calls, and its loans are lexical where the language ends a borrow at its last use. The Core2 machine still has no index paths, early exits, `defer`, closures, drop order or panics. For view origins there is a boolean validator of a checker's evidence, proved to accept exactly the certificates, and a search that finds the least one. Nothing connects the surface language or a checker to the rules; 17 paired programs in `formal/cases/ownership` are the checker's acceptance list, and the self-hosted compiler rejects 7 of the 17 illegal ones today. |
 | Reference interpreter | 539 of the 553 applicable run fixtures give the same output, status and panic text interpreted as compiled; none differs. 9 are refused, 5 of them at a C function the fixture declares itself, which has no model yet. A refusal is by function, when a run reaches it; interpreted, the compiler's own `lex` prints what the compiled one prints. All 23 of the runtime's functions are run as host bindings (2.5). Contracts are interpreted at every checking level. |
 | Contracts in our own code | `compiler/src` has its first four clause lines, in `lexer.and`: `byte_is` and `bytes_at` state what they return, `bytes_at` through a definition without its loop and under the precondition that keeps its sum from overflowing. They are checked on every source file of the repository in the bootstrap tests, and a wrong body fails them there. `stage0/std` has one clause (`requires(safety)` in `ffi.and`). The run fixtures have 31 clause lines in 9 files. |
 | Static verification | None. There is no `verify` command. |
@@ -270,7 +270,8 @@ depend on formats v0.3 freezes.
 |---|---|
 | Interpreter: host bindings for the runtime primitives, then declared models; remaining refusals | compiler lead |
 | Lexer contracts and the pilot of gate 4 | compiler lead |
-| Rocq model: the constructs of gate 1 not yet proved | formal track ([#38](https://github.com/acoliver/andlang/issues/38)) |
+| Rocq model: the composition lifted to calls, last-use loans, then the constructs not yet in it | formal track ([#38](https://github.com/acoliver/andlang/issues/38)) |
+| The ownership pairs and the adequacy replay run from the test suite | compiler lead |
 | Outcome, identity and claim-set records for the v0.3 `.andi` design | compiler lead, reviewed with the build agent |
 | Verification as separate driver actions; the claim-set diff and its policy | build agent, in andlang-build ([#37](https://github.com/acoliver/andlang/issues/37)) |
 

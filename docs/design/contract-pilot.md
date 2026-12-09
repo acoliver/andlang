@@ -367,7 +367,11 @@ fixture still identical interpreted and compiled.
    inherited clause and on an invariant of another module.
 3. Clause functions (decision 1).
 4. `--observe` and `--alternative` (decision 5); the weak witness of
-   the weakened contract, and none for the contract as written.
+   the weakened contract, and none for the contract as written. Its
+   first test outside the compiler is `formal/cases/adequacy`: there
+   two bodies under one weak clause return 68 and 70, and observing
+   the call `charged(100, 30, 2)` with the alternative 70 must give
+   the same weak record from one body.
 5. `formal/pilot/`: the fragment's semantics, the export, the freshness
    test, and the goals of `byte_is`.
 6. The goals of `same_bytes` and `bytes_at`, with `usize` bounds, the
