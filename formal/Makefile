@@ -2,7 +2,7 @@ ROCQ ?= rocq
 LOADPATH := -Q theories Core0
 SOURCES := $(shell grep -E '^theories/[^[:space:]]+\.v$$' _CoqProject)
 MODULES := $(patsubst theories/%.v,Core0.%,$(SOURCES))
-AUDITS := theories/Assumptions.v theories/Core1Assumptions.v theories/Core2Assumptions.v theories/IndexAssumptions.v theories/ExitAssumptions.v theories/DeferredAssumptions.v theories/DestructionAssumptions.v theories/CapturesAssumptions.v theories/PanicsAssumptions.v
+AUDITS := theories/Assumptions.v theories/Core1Assumptions.v theories/Core2Assumptions.v theories/IndexAssumptions.v theories/ExitAssumptions.v theories/DeferredAssumptions.v theories/DestructionAssumptions.v theories/CapturesAssumptions.v theories/PanicsAssumptions.v theories/OriginsAssumptions.v
 
 .PHONY: all check source-audit
 
