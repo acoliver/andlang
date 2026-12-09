@@ -85,3 +85,6 @@ theories/ExclusiveLastAssumptions.v
 theories/Callbacks.v
 theories/CallbackLink.v
 theories/CallbackLinkAssumptions.v
+theories/FlagLink.v
+theories/FlagTransfer.v
+theories/FlagTransferAssumptions.v
