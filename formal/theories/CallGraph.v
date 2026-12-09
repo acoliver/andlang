@@ -1,0 +1,248 @@
+From Stdlib Require Import List Bool Arith ZArith.
+From Core0 Require Import Syntax Memory Typing Effects.
+From Core0 Require Core1 Core2 Exit Panics Destruction.
+Import ListNotations Core1 Core2 Effects.
+
+(* PCs are global. Each entry pairs a Core2 signature and local layout
+   with a graph PC. Only parameters, returns and locals are used from
+   the descriptor. Its old structured body and tail are never executed. *)
+Inductive job :=
+| Inspect (e : expr)
+| Assign (a : access) (e : expr)
+| Raise
+| Assert (b : bool)
+| Hook (id : nat).
+Inductive exit := Fall (next : nat) | Again | Break (v : value)
+                | Return (v : value) | ViewResult (n : nat) (fs : path).
+Inductive sink :=
+| Ignore (next : nat)
+| Store (a : access) (next : nat)
+| Test (yes no : nat)
+| Give | Leave
+| BindView (next : nat)
+| Argument (d : definition) (entry : nat) (ps : formals)
+    (args : list argument) (slots : store) (gs : list (option grant))
+    (outer : scope) (dst : sink).
+Inductive node :=
+| Eval (e : expression) (dst : sink)
+| Open (b : Exit.boundary) (next : nat)
+| Borrow (m : mode) (a : access) (next : nat)
+| Defer (body : list job) (next : nat)
+| Perform (a : job) (next : nat)
+| FallTo (next : nat) | Continue | ReturnView (n : nat) (fs : path).
+Record program := Program {
+  functions : list (definition * nat);
+  code : nat -> option node;
+  receive : nat -> option (access * nat)
+}.
+Record region := Region {
+  boundary : Exit.boundary;
+  outside : scope;
+  jobs : list job
+}.
+Record activation := Frame {
+  layout_of : layout;
+  current : scope;
+  regions : list region
+}.
+Definition open_region f b c :=
+  Frame (layout_of f) c (Region b (current f) [] :: regions f).
+Definition rescope f c := Frame (layout_of f) c (regions f).
+Record saved := Saved {
+  caller : activation;
+  signature : definition;
+  grants : list (option grant);
+  destination : sink
+}.
+Inductive phase :=
+| At (pc : nat)
+| Compute (e : expression) (dst : sink)
+| Deliver (v : value) (dst : sink)
+| Gather (d : definition) (entry : nat) (ps : formals)
+    (args : list argument) (slots : store) (gs : list (option grant))
+    (outer : scope) (dst : sink)
+| Unwind (why : exit) (locks : loans)
+| Breaking (a : access) (v : value) (next : nat)
+| Jobs (todo : list job) (locks : loans) (after : phase)
+| Install (a : access) (v : value) (locks : loans) (after : phase).
+Record control := State { here : activation; callers : list saved; doing : phase }.
+Definition start pc := State (Frame main_layout empty_scope []) [] (At pc).
+
+(* Internal argument continuations carry authority. Reject them in
+   surface nodes, even when the graph is supplied by an untrusted tool. *)
+Definition public_sink k := match k with Argument _ _ _ _ _ _ _ _ => false | _ => true end.
+Definition node_step f stack op : effect control :=
+  let go := State f stack in
+  match op with
+  | Eval e k => if public_sink k then Next (go (Compute e k)) else Bad
+  | Open b q => Next (State (open_region f b (current f)) stack (At q))
+  | Borrow m a q =>
+      match authorize (layout_of f) (current f) (borrow_intent m) a with
+      | Some (p,via) =>
+          Ready p (State (open_region f Exit.Block
+            (extend (current f) (lend_grant m p via))) stack (At q))
+      | None => Bad
+      end
+  | Defer body q =>
+      match regions f with
+      | [] => Bad
+      | r::rs => Next (State (Frame (layout_of f) (current f)
+          (Region (boundary r) (outside r) (body ++ jobs r)::rs)) stack (At q))
+      end
+  | Perform a q => Next (go (Jobs [a] [] (At q)))
+  | FallTo q => Next (go (Unwind (Fall q) []))
+  | Continue => Next (go (Unwind Again []))
+  | ReturnView n fs =>
+      (* Select in the formal namespace. Freeze every advertised origin
+         during cleanup, including writes through the callee's own grants. *)
+      match stack with
+      | [] => Bad
+      | s::_ =>
+          let d := signature s in
+          match returns d with
+          | Owned _ => Bad
+          | View m _ o =>
+              match origin_locks (grants s) m (origin_indices (parameters d) o) with
+              | Some L => Next (go (Unwind (ViewResult n fs) L))
+              | None => Bad
+              end
+          end
+      end
+  end.
+
+Definition compute_step g f stack e k : effect control :=
+  let i := layout_of f in let c := current f in
+  match e with
+  | Atom a => ReadAtom i c a (fun v => State f stack (Deliver v k))
+  | Call fn args =>
+      match nth_error (functions g) fn with
+      | None => Bad
+      | Some (d,entry) =>
+          match reserve i c true [] (parameters d) args with
+          | None => Bad
+          | Some (L,gs) =>
+              Reserve c d gs (State (rescope f (protect c L)) stack
+                (Gather d entry (parameters d) args [] gs c k))
+          end
+      end
+  end.
+Definition gather_step f stack d entry ps args slots gs outer dst : effect control :=
+  match ps,args with
+  | [],[] =>
+      match returns d,dst with
+      | View _ _ _,BindView _ | Owned _,Ignore _ | Owned _,Store _ _
+      | Owned _,Test _ _ | Owned _,Give | Owned _,Leave
+      | Owned _,Argument _ _ _ _ _ _ _ _ =>
+          Push outer d gs slots (fun base =>
+            State (Frame (callee_layout base d) (callee_scope outer gs) [])
+              (Saved (rescope f outer) d gs dst :: stack) (At entry))
+      | _,_ => Bad
+      end
+  | (ByTake,_)::rest,a::more =>
+      match owned_argument a with
+      | Some e => Next (State f stack (Compute e (Argument d entry rest more slots gs outer dst)))
+      | None => Bad
+      end
+  | (_,t)::rest,Lend _::more =>
+      Next (State f stack (Gather d entry rest more (slots ++ [empty_cells t]) gs outer dst))
+  | _,_ => Bad
+  end.
+Definition deliver_step f stack v k : effect control :=
+  let go := State f stack in
+  match k with
+  | Ignore q => Next (go (At q))
+  | Store a q => Write (layout_of f) (current f) a v (go (At q))
+  | Test y n => match v with
+                | Int z => Next (go (At (if Z.eqb z 0 then n else y)))
+                | _ => Bad end
+  | Give => Next (go (Unwind (Return v) []))
+  | Leave => Next (go (Unwind (Break v) []))
+  | BindView _ => Bad
+  | Argument d entry ps args slots gs outer dst =>
+      Next (go (Gather d entry ps args (slots ++ [occupied v]) gs outer dst))
+  end.
+
+Definition return_step f stack why : effect control :=
+  let b := bottom (layout_of f) in
+  match why,stack with
+  | Return v,[] => Finish v
+  | Return v,s::rest =>
+      match returns (signature s) with
+      | Owned t => if shape_eqb (shape v) t
+                   then Pop b (State (caller s) rest (Deliver v (destination s))) else Bad
+      | _ => Bad
+      end
+  | ViewResult n fs,s::rest =>
+      match destination s with
+      | BindView q => Project b (current (caller s)) (signature s) (grants s) n fs
+          (fun c => State (open_region (caller s) Exit.Block c) rest (At q))
+      | _ => Bad
+      end
+  | _,_ => Bad
+  end.
+
+(* Leave one region at a time. Keep it installed until its last job
+   finishes. A panic is terminal and cannot enter any continuation. *)
+Definition unwind_step g f stack why locks : effect control :=
+  match regions f with
+  | [] => return_step f stack why
+  | r::rs =>
+      match jobs r with
+      | a::rest =>
+          let r' := Region (boundary r) (outside r) rest in
+          Next (State (Frame (layout_of f) (current f) (r'::rs)) stack
+                      (Jobs [a] locks (Unwind why locks)))
+      | [] =>
+          let go := State (Frame (layout_of f) (outside r) rs) stack in
+          match why,boundary r with
+          | Fall q,_ => Next (go (At q))
+          | Again,Exit.Iter h _ => Next (go (At h))
+          | Break v,Exit.Iter _ dest =>
+              match receive g dest with
+              | Some (a,q) => Next (go (Breaking a v q))
+              | None => Bad
+              end
+          | _,_ => Next (go (Unwind why locks))
+          end
+      end
+  end.
+Definition decode g k : effect control :=
+  let f := here k in let stack := callers k in let go := State f stack in
+  let i := layout_of f in let c := current f in
+  match doing k with
+  | At p => match code g p with Some op => node_step f stack op | None => Bad end
+  | Compute e dst => compute_step g f stack e dst
+  | Deliver v dst => deliver_step f stack v dst
+  | Gather d entry ps args slots gs outer dst => gather_step f stack d entry ps args slots gs outer dst
+  | Unwind why locks => unwind_step g f stack why locks
+  | Breaking a v q => Write i c a v (go (At q))
+  | Install a v locks after => Write i (protect c locks) a v (go after)
+  | Jobs [] _ after => Next (go after)
+  | Jobs (a::rest) locks after =>
+      let tail := Jobs rest locks after in
+      match a with
+      | Inspect e => ReadAtom i (protect c locks) e (fun _ => go tail)
+      | Assign dst e => ReadAtom i (protect c locks) e (fun v => go (Install dst v locks tail))
+      | Raise => Panic Panics.Explicit
+      | Assert b => if b then Next (go tail) else Panic Panics.Assertion
+      | Hook n => Emit (Destruction.User n) (go tail)
+      end
+  end.
+
+Definition certified g post pc F :=
+  exists inv : control -> facts -> Prop, inv (start pc) F /\ closed post inv (decode g).
+Theorem graph_safety : forall g post pc F,
+  certified g post pc F -> forall fails fuel M out,
+  matches F M -> observe fails (decode g) fuel (start pc) M [] = Some out ->
+  match out with
+  | Wrong => False
+  | Done v N _ => exists G, matches G N /\ post v G
+  | Aborted r _ _ => Panics.defined r
+  | More _ _ _ => True
+  end.
+Proof.
+  intros g post pc F [inv [entry graph]] fails fuel M out H run.
+  assert (T : typed inv (start pc) M) by (exists F; auto).
+  pose proof (all_prefixes fails post inv (decode g) graph fuel _ _ _ _ T run) as S.
+  destruct out; exact S || exact Logic.I.
+Qed.

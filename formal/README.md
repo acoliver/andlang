@@ -596,6 +596,40 @@ tables. Exit predicates should observe bindings by name. A predicate that
 intentionally inspects list order can change its answer. No equivalence
 for arbitrary order-sensitive exit predicates is claimed.
 
+## Carry cleanup across Core2 calls, returned views and receiver reservations
+
+[Model and proofs](theories/CallCases.v)
+
+[CallGraph](theories/CallGraph.v) replaces the single-function control
+of Composed with graph PCs and an explicit stack. It reuses Core2
+reservation, grant installation, argument evaluation order, activation
+checks and return selection. The descriptor supplies the signature and
+locals. Graph code replaces its structured body and tail. This is a
+successor model alongside the earlier proofs. No translation theorem
+from structured Core2 or source is assumed.
+
+Return saves the result before draining reached jobs in each exited
+region. A returned view locks the advertised origins during cleanup,
+then checks the selected path in the surviving prefix. Break and
+continue stop at the nearest iteration. Panic is terminal across the
+whole stack. The tests include a callee panic with registered jobs
+in both frames, a saved view, nested receiver arguments and a loop trace.
+
+[Effects](theories/Effects.v) checks individual decoded operations
+against initialization facts, Core2 permissions and an invariant on
+control states. The decoder alone constructs internal continuations.
+The proof covers every reachable step, including cleanup. Wrong is
+excluded, normal returns satisfy the supplied postcondition and an
+abort must come from a panic or a failing hook. The invariant can
+describe unbounded stacks. The finite proof helper is only sufficient.
+The loop trace is an execution example. Nested call, returned-view
+and receiver examples also have certificates.
+
+This is a propositional judgment, not yet a finite checker. The graph,
+signatures, outcome law and source correspondence still need independent
+justification. Lexical scopes, event-only hooks and fixed store trees
+remain limitations of this step. No release gate is claimed.
+
 ## Not modeled yet
 
 The extensions above cover parts of this list separately. A single
