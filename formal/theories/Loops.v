@@ -26,7 +26,7 @@ Proof.
 Qed.
 
 Definition d := Def [] (Owned int_ty) [int_ty] Skip1 (ReturnOwned (Atom unit)).
-Definition empty_call : domain := fun _ _ P c gs => P = [] /\ c = empty_scope /\ gs = [].
+Definition empty_call : domain := fun _ _ P c gs _ => P = [] /\ c = empty_scope /\ gs = [].
 Definition header s tail :=
   State (Frame (callee_layout 0 d) empty_scope
     [Region Exit.Block empty_scope [Hook 2]] Live.empty) (s::tail) (At 6).

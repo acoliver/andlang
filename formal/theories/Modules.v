@@ -20,7 +20,7 @@ Definition recursive := Program [(unary,2)] (nth_error
    invoke 0 Give;Eval (Atom (Lit (int_val 7))) Give]) (fun _ => None).
 (* This example needs no ambient grants. The linkage theorem allows
    a different admissible input domain per signature. *)
-Definition simple : domain := fun _ _ _ c gs =>
+Definition simple : domain := fun _ _ _ c gs _ =>
   active (granted c) = [] /\ pending c = [] /\ gs = [None].
 Lemma inputs : forall P ns, Core2Typing.inputs_ok P (Scope (Core1.Scope [] ns) []) unary [None].
 Proof.
@@ -88,7 +88,7 @@ Example recursive_returns : run recursive never [] = Some (Done (int_val 7) [] [
 Proof. reflexivity. Qed.
 
 
-Definition view_domain : domain := fun _ _ P _ G => P = full /\ G = gs.
+Definition view_domain : domain := fun _ _ P _ G _ => P = full /\ G = gs.
 Lemma pick : Core1Typing.selector (parameters view) Shared int_ty (Named [0]) 0 [].
 Proof. split; [now left|]. exists ByMut,int_ty,Exclusive. repeat split. Qed.
 Lemma view_body : function_ok (returning [Hook 4]) view_domain view 3.

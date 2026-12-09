@@ -23,6 +23,7 @@ Inductive job :=
 Inductive exit := Fall (next : nat) | Again | Break (v : value)
                 | Return (v : value) | ViewResult (n : nat) (fs : path).
 Inductive sink :=
+| Carry (fn count : nat) (after : sink)
 | IndexMut (name : nat) (root : place) (next : nat)
 | IndexInto (name : nat) (root : place) (next : nat)
 | Ignore (next : nat)
@@ -34,6 +35,9 @@ Inductive sink :=
     (args : list argument) (slots : store) (gs : list (option grant))
     (outer : scope) (dst : sink).
 Inductive node :=
+| PassCallback (body : list nat) (receiver fn : nat) (captures : list access)
+    (args : list argument) (dst : sink)
+| ApplyCallback (args : list argument) (dst : sink)
 | WithClosure (caps : loans) (body : option Captures.body) (uses : list Captures.use) (next : nat)
 | ReadMut (name : nat) (dst : sink)
 | ReadNamed (name : nat) (dst : sink)
@@ -110,7 +114,7 @@ Definition start pc := State (Frame main_layout empty_scope [] Live.empty) [] (A
 
 (* Internal argument continuations carry authority. Reject them in
    surface nodes, even when the graph is supplied by an untrusted tool. *)
-Definition public_sink k := match k with Argument _ _ _ _ _ _ _ _ => false | _ => true end.
+Definition public_sink k := match k with Carry _ _ _ | Argument _ _ _ _ _ _ _ _ => false | _ => true end.
 (* Defer prepends a body. A declaration inserts its retirement after
    all defers and before older declarations in the same region. *)
 Fixpoint declare slot work :=
@@ -167,6 +171,7 @@ Definition closure_step f stack caps b us q : effect control :=
 Definition node_step f stack op : effect control :=
   let go := State f stack in
   match op with
+  | PassCallback _ _ _ _ _ _ | ApplyCallback _ _ => Bad (* dispatched by dispatch_node *)
   | WithClosure caps b us q => closure_step f stack caps b us q
   | ReadMut n k =>
       match private_access f n with
@@ -238,7 +243,7 @@ Definition gather_step f stack d entry ps args slots gs outer dst : effect contr
   match ps,args with
   | [],[] =>
       match returns d,dst with
-      | View _ _ _,BindView _ | Owned _,IndexMut _ _ _ | Owned _,IndexInto _ _ _ | Owned _,Ignore _ | Owned _,Store _ _
+      | View _ _ _,BindView _ | Owned _,Carry _ _ _ | Owned _,IndexMut _ _ _ | Owned _,IndexInto _ _ _ | Owned _,Ignore _ | Owned _,Store _ _
       | Owned _,Test _ _ | Owned _,Give | Owned _,Leave
       | Owned _,Argument _ _ _ _ _ _ _ _ =>
           Push (guarded f outer) d gs slots (fun base =>
@@ -272,6 +277,7 @@ Definition select := select_with Watch.
 Definition deliver_step f stack v k : effect control :=
   let go := State f stack in
   match k with
+  | Carry _ _ after => Next (go (Deliver v after))
   | IndexMut n p q =>
       match v, authorize (layout_of f) (effective f) Change (Owner p) with
       | Int z, Some (root,_) => if Z.ltb z 0 then Bad else
@@ -338,11 +344,74 @@ Definition unwind_step g f stack why locks : effect control :=
           end
       end
   end.
+(* A nonescaping callback travels on the receiver return edge. Its
+   environment occupies the leading borrowed parameters of that frame.
+   Only generated forwarding may name those grants. The restricted
+   receiver has no lexical grant pushes, so formal indices stay stable. *)
+Fixpoint capture_prefix count (ps qs : formals) :=
+  match count with
+  | 0 => true
+  | S n =>
+      match ps,qs with
+      | (ByBorrow,t)::a,(ByBorrow,u)::b
+      | (ByMut,t)::a,(ByMut,u)::b =>
+          shape_eqb t u && capture_prefix n a b
+      | _,_ => false end
+  end.
+Definition owned_signature d :=
+  match returns d with Owned _ => true | _ => false end.
+Definition callback_arg count (a : argument) :=
+  match a with
+  | TakeLiteral _ => true
+  | TakeMove (i,_) | Lend (Owner (i,_)) => count <=? i
+  | Lend (Via i _) => count <=? i
+  | TakeExpr _ => false
+  end.
+Definition listed body pc := existsb (Nat.eqb pc) body.
+Definition callback_sink body k :=
+  match k with
+  | Give => true
+  | Ignore q => listed body q
+  | Test y n => listed body y && listed body n
+  | _ => false end.
+Definition receiver_node g count body pc :=
+  match code g pc with
+  | Some (ApplyCallback args dst) =>
+      forallb (callback_arg count) args && callback_sink body dst
+  | Some (Eval (Atom (Lit _)) Give) => true
+  | _ => false end.
+Definition receiver_ok g count body entry :=
+  listed body entry && forallb (receiver_node g count body) body.
+Definition forward count :=
+  map (fun n => Lend (Via n [])) (seq 0 count).
+Definition incoming (stack : list saved) :=
+  match stack with
+  | s::_ => match destination s with Carry fn count _ => Some (fn,count) | _ => None end
+  | [] => None end.
+Definition dispatch_node g f stack op : effect control :=
+  let go := State f stack in
+  match op with
+  | ApplyCallback args dst =>
+      match incoming stack with
+      | Some (fn,count) => Next (go (Compute (Call fn (forward count ++ args)) dst))
+      | None => Bad end
+  | PassCallback body receiver fn caps args dst =>
+      match nth_error (functions g) receiver,nth_error (functions g) fn with
+      | Some (d,entry),Some (lifted,_) =>
+          if public_sink dst && owned_signature d && owned_signature lifted &&
+             capture_prefix (length caps) (parameters d) (parameters lifted) &&
+             receiver_ok g (length caps) body entry
+          then Next (go (Compute (Call receiver (map Lend caps ++ args))
+            (Carry fn (length caps) dst)))
+          else Bad
+      | _,_ => Bad end
+  | _ => node_step f stack op
+  end.
 Definition decode g k : effect control :=
   let f := here k in let stack := callers k in let go := State f stack in
   let i := layout_of f in let c := effective f in
   match doing k with
-  | At p => match code g p with Some op => node_step f stack op | None => Bad end
+  | At p => match code g p with Some op => dispatch_node g f stack op | None => Bad end
   | Compute e dst => compute_step g f stack e dst
   | Deliver v dst => deliver_step f stack v dst
   | Gather d entry ps args slots gs outer dst => gather_step f stack d entry ps args slots gs outer dst

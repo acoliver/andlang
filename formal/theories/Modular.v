@@ -5,8 +5,8 @@ Import ListNotations Core1 Core2 Effects CallGraph.
 
 Definition pred := control -> facts -> Prop.
 Definition spec := value -> facts -> Prop.
-Definition domain := definition -> nat -> facts -> scope -> list (option grant) -> Prop.
-Definition any : domain := fun _ _ _ _ _ => True.
+Definition domain := definition -> nat -> facts -> scope -> list (option grant) -> option (nat * nat) -> Prop.
+Definition any : domain := fun _ _ _ _ _ _ => True.
 Definition entry d pc (P : facts) c gs s tail :=
   State (Frame (callee_layout (length P) d) (callee_scope c gs) [] Live.empty)
         (s::tail) (At pc).
@@ -36,7 +36,7 @@ Definition route (g : program) (D : domain) (exit local : pred)
   (op : effect control) (F : facts) : pred :=
   match op with
   | Push c d gs _ _ => fun k G =>
-      exists pc s tail, In (d,pc) (functions g) /\ D d pc F c gs /\
+      exists pc s tail, In (d,pc) (functions g) /\ D d pc F c gs (incoming [s]) /\
         Core2Typing.inputs_ok F c d gs /\ signature s = d /\ grants s = gs /\
         k = entry d pc F c gs s tail /\ G = F ++ Core2Typing.entry_facts d /\
         compatible F s /\ sub (result_at F s tail) local
@@ -51,7 +51,7 @@ Definition proves g D post exit k F :=
   exists L : pred, L k F /\ stable g D post exit L.
 Definition impossible : spec := fun _ _ => False.
 Definition function_ok g D d pc :=
-  forall P c gs s tail, D d pc P c gs -> Core2Typing.inputs_ok P c d gs ->
+  forall P c gs s tail, D d pc P c gs (incoming [s]) -> Core2Typing.inputs_ok P c d gs ->
     signature s = d -> grants s = gs -> compatible P s ->
     proves g D impossible (result_at P s tail)
       (entry d pc P c gs s tail) (P ++ Core2Typing.entry_facts d).
