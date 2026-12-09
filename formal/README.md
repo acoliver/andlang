@@ -702,6 +702,7 @@ Modular.function_ok quantifies over every admitted entry prefix, grant environme
 One unary proof serves two root sites and a recursive call with a reachable base case. A separate linked example returns a shared selector after cleanup. The examples restrict their domains explicitly. The theorem is propositional and still parameterized over arbitrary stack tails. An executable finite validator, isolation of unchanged code for incremental reuse, source correspondence and linkage of destruction obligations remain open.
 
 [Proofs](theories/Modules.v)
+[MissingBody](theories/MissingBody.v) removes the callee entry instruction while preserving its signature and both caller sites. The root proof still holds, but the missing entry makes the library premise false. The graph reaches Wrong, and graph safety rules out every whole-graph certificate for those entry facts.
 
 ## Not modeled yet
 
