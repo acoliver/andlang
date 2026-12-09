@@ -36,3 +36,5 @@ theories/Witness.v
 theories/WitnessAssumptions.v
 theories/Validator.v
 theories/ValidatorAssumptions.v
+theories/Generate.v
+theories/GenerateAssumptions.v
