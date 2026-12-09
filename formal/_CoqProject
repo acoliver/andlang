@@ -60,3 +60,5 @@ theories/Selection.v
 theories/SelectionAssumptions.v
 theories/ClosureCases.v
 theories/ClosureCasesAssumptions.v
+theories/Neighbors.v
+theories/NeighborsAssumptions.v
