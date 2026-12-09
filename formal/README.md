@@ -640,7 +640,11 @@ CoreBridge.simulate compares Core2.advance and Effects.observe. A finite source 
 
 BridgeCases certifies a generated loop by restoring its header invariant after a mutable borrow. The theorem rules out source failure for every matching initial store. A second loop writes under a shared borrow. Its source failure excludes every graph certificate for those entry facts.
 
-This is one direction of simulation. It proves neither termination nor a converse for arbitrary graph runs. Calls, argument evaluation across frames, returned selectors, translation of Core2 typing derivations, destruction traces and the surface compiler remain open.
+[ReflectCore](theories/ReflectCore.v) proves the converse. For every successfully translated statement and initial store, exact_outcomes equates finite graph observations with reachable source outcomes. This excludes extra failures, stores and traces. The proof inducts on graph fuel. When sequencing or resuming a continuation takes zero graph steps, a second measure counts pending sequence work and strictly decreases.
+
+The no_terminal corollary equates exhaustion of **every** graph budget with absence of a reachable source result or failure. Exhausting one budget proves no such thing. The spin_forever example proves this for a constant true loop whose body sequences two skips. These results compare terminal behavior only. They do not decide termination, equate intermediate states or construct certificates from safe executions.
+
+Calls, argument evaluation across frames, returned selectors, translation of Core2 typing derivations, destruction traces and the surface compiler remain open.
 
 ## Check last use across calls, aliases and deferred reads
 
