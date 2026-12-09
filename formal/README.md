@@ -703,6 +703,14 @@ One unary proof serves two root sites and a recursive call with a reachable base
 
 [Proofs](theories/Modules.v)
 
+## Track correlated drop flags across whole moves and joins
+
+Flags.closed strengthens the store information available to destruction with a separately checked refinement. It retains the original graph obligations. The refinement must hold on entry, permit each schedule and survive every successful ordinary transfer. Flags.prefixes proves safety for the existing Lifetime.observe including hook failure. The old Lifetime.closed remains sufficient when ordinary initialization facts alone suffice.
+
+For a hooked pair, one flag admits either both fields present or both absent at a join. The actual cells determine which schedule runs. Half-empty records are excluded by proof of preservation. Both a whole move into the result and a conditional move have certificates for arbitrary input integers and hook outcomes. Traces distinguish skip, destruction and abort. This is a semantic refinement obligation. Automatic flag inference, arbitrary temporary lifetimes and linking these refinements across independently checked functions remain open.
+
+[Proofs](theories/FlagCases.v)
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
