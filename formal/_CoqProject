@@ -58,6 +58,8 @@ theories/LowerCore.v
 theories/CoreBridge.v
 theories/BridgeCases.v
 theories/BridgeCasesAssumptions.v
+theories/ReflectCore.v
+theories/ReflectCoreAssumptions.v
 theories/DropCases.v
 theories/DropCasesAssumptions.v
 theories/Selection.v
