@@ -743,6 +743,17 @@ For a hooked pair, one flag admits either both fields present or both absent at 
 
 [Proofs](theories/FlagCases.v)
 
+[HookBoundary](theories/HookBoundary.v) links two separately proved entries
+with the same signature. Both consume a record and return seven. One moves
+the whole parameter and the other moves its second field. Ordinary graph
+execution gives the same final store and result for both. Without a user
+hook, field destruction also completes.
+
+With a record hook, the field move rejects immediately. No closed drop
+refinement can admit that initial state. Independently, ordinary execution
+reaches pop with one live field, where the hook lacks permission. The hooked
+machine never reaches that pop. These are graph results for a fixed layout.
+
 ## Certify the deferred loop by induction at its header
 
 The invariant at PC 6 retains the initialized slot, outer defer and opaque return continuation. Both outcomes of the integer test are checked. Continue drains the iteration cleanup and must re-establish exactly that header. Break installs its saved result after cleanup and proves the signature result. Modular.link yields CallGraph.certified for CallCases.loops. The proof bounds only straight-line distances to the next cut or exit. It assumes no trip bound and proves safety without termination.
