@@ -543,6 +543,35 @@ list equality. Keep alternative states distinct. A production index can
 accelerate lookup if it preserves the same answer. No compiler integration
 or combined ownership certificate is claimed.
 
+### Automatic origin certificate generation
+
+[Proof and examples](theories/Generate.v)
+
+Starting with the empty environment at entry, add one missing successor
+row per round. Stop at closure and hand the table to the independent
+validator. A failed transfer contributes no row, but the validator still
+checks the original edge. Cycles need no unrolling limit.
+
+- Accepted gives a replayable table contained in every certifying invariant.
+- Rejected rules out **any** invariant for this graph and exit test.
+  This can mean an unsupported edge or impossible abstract path. It does
+  not identify an executable source bug.
+- Exhausted only means the caller's discovery budget ran out.
+
+The completeness proof uses a finite superset. Only graph destinations
+can become bound names, each at most once per environment. Origins come
+from literal bindings or copies. Node IDs come from entry and edge targets.
+Every discovery strictly grows a duplicate-free table within this set.
+At the proved bound exhaustion is impossible and acceptance is equivalent
+to existence of a certificate, including arbitrary propositional ones.
+
+Use a practical budget with `generate`. The proof bound enumerates a
+potentially enormous superset and is unsuitable as an execution default.
+The reference search rescans rows and uses linear membership. This result
+is specific to the finite Origins language, with exact alternatives,
+fixed graph and executable exit test. It says nothing about termination
+of the modeled program or certificate search for the composed calculus.
+
 ## Not modeled yet
 
 The extensions above cover parts of this list separately. A single
