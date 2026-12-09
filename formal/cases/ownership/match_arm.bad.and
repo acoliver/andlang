@@ -1,0 +1,10 @@
+fn main() {
+    var out: (u32, String)? = Some((5, "abc".to_string()))
+    match out {
+        Some(x) => {
+            out = None // conflict
+            println("{x.0} {x.1}")
+        },
+        _ => {}
+    }
+}

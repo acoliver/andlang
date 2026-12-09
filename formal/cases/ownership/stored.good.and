@@ -1,0 +1,8 @@
+fn main() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.push("old")
+    vs[0] = s.as_str()
+    println(vs[0])
+    s.clear()
+}

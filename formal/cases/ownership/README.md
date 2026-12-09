@@ -1,0 +1,48 @@
+# Paired ownership cases for the v0.2 checker
+
+Run from the repository root with a compiler executable. Only the legal
+neighbor may be executed. Some negatives still pass checking and would
+read invalid or overwritten storage. Never run the negative programs.
+
+```sh
+python3 formal/cases/ownership/check.py target/debug/andlang --positive run --baseline
+python3 formal/cases/ownership/check.py ./andlang --positive interp --baseline
+python3 formal/cases/ownership/check.py ./andlang --positive run --baseline
+```
+
+Omit `--positive` for checking alone. Omit `--baseline` for the target
+gate. The default fails every accepted negative. Baseline mode tolerates
+only the named gaps, reports newly fixed cases as CLOSED and still fails
+on regressions. Remove a gap when both compilers close it. A crash, an
+unsupported diagnostic, or rejection at the wrong line never counts as
+a successful rejection. The conflict marker names the disputed operation.
+The allowed E0601–E0603 family follows [ownership](../../../docs/spec/full/07-ownership.md).
+Adjust the location expectation explicitly if a future diagnostic anchors
+the conflict at its related use.
+
+[Manifest](cases.json) gives the distinguishing condition, accepted
+diagnostic family and exact legal stdout for each pair. A conservative
+checker that rejects both sides fails. These are target cases outside the
+versioned fixture census so known unsound acceptances do not become
+required language behavior. Promote pairs into the normal suites as
+the checker lands. CI's proof replay does not run this separate command.
+
+## Baseline at eb9327b
+
+Both compilers accepted all 17 legal neighbors. Their output matched
+under both compiled paths and the self-hosted interpreter. Both compilers
+rejected seven negatives at the marked operation and accepted ten.
+
+| Accepted negative | Why it must fail |
+| --- | --- |
+| closure_gap | An unrelated closure cannot end the earlier loan (#15). |
+| reassign, join, stored | A view survives assignment, one incoming arm or storage in a collection (#16). |
+| saved, break_value | A saved view still needs its backing list while deferred cleanup runs (#16). |
+| pattern, match_arm, copy_payload | Replacing the discriminant invalidates a borrowed non-copy payload (#35). |
+| index | The current rule protects the whole collection, including an assignment at another index. |
+
+The index case tests the specified conservative granularity. It makes
+no claim that this particular disjoint write reallocates storage.
+The other pairs guard against regressions in alias tracking, branch
+and loop liveness, disjoint fields, closure capture, cleanup order and
+receiver activation. These observations cover this snapshot only.

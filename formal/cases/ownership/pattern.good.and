@@ -1,0 +1,7 @@
+fn main() {
+    var out: (u32, String)? = Some((5, "abc".to_string()))
+    if out is Some(x) {
+            println("{x.0} {x.1}")
+            out = None
+    }
+}

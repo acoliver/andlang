@@ -1,0 +1,8 @@
+fn show(flag: bool) {
+    var s = "abc".to_string()
+    const v = s.as_str()
+    const n = if flag { 1 } else { 2 }
+    println("{v} {n}")
+    s.clear()
+}
+fn main() { show(true) }
