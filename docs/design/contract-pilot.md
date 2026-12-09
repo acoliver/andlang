@@ -361,7 +361,12 @@ fixture still identical interpreted and compiled.
 2. Identities (decision 2), with the clause records of decision 1. Done
    for clauses: the checker records each clause check it builds, the
    core has a table of clauses, and a contract failure refers to one.
-   Not done: check-site identities, as decision 2 now specifies them:
+   The core classifies check sites (`core_sites.and`). When an operation
+   panics, the interpreter checks both the operation and the calls and
+   drops through which the panic propagates. A missing mark is invalid
+   core (status 70), not a program panic (status 101). This does not
+   change the source location reported to the program.
+   Not done: names for those sites, as decision 2 specifies them:
    printed by `andlang core`, with a test that an edit above a function
    changes none of its identities and a test of the anchor rule on an
    inherited clause and on an invariant of another module.

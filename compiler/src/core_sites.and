@@ -1,0 +1,77 @@
+// The check sites of the executable core (docs/design/contract-pilot.md,
+// decision 2): the operations and terminators at which a run can end
+// with a panic of its own. This is the one classification. The
+// interpreter refuses, as invalid core, to panic at an operation that is
+// not marked here (interp.and `guard`), so every run that panics tests
+// it.
+
+import self.core.{CoreOp, CoreTerm, Prim}
+
+/// What can fail at a check site.
+pub copy enum CheckKind {
+    /// Checked integer arithmetic ([types.int.overflow]): an overflow, a
+    /// zero divisor, a shift out of range.
+    Arith,
+    /// Checked negation.
+    Neg,
+    /// `abs` or `pow` of an integer.
+    IntMethod,
+    /// An index that is not below the length ([expr.index]).
+    Bound,
+    /// A range of a sequence or of text ([expr.range]).
+    Range,
+    /// A text built-in that checks an argument.
+    Text,
+    /// An allocation whose size overflows ([mem.manual]).
+    Alloc,
+    /// A call: the callee can fail, and a library callee's failure is
+    /// reported at the call.
+    Call,
+    /// A call of a function value.
+    CallValue,
+    /// A drop: the `Drop` implementation it calls can fail.
+    Drop,
+    /// A panic ([err.panic]).
+    Abort,
+    /// A contract that does not hold ([contract.check]).
+    ContractFail,
+}
+
+/// The check a primitive makes, if it makes one. Every primitive is
+/// named, so that a new one cannot be left unmarked without a decision.
+pub fn prim_check(prim: Prim) -> CheckKind? {
+    match prim {
+        .Arith(op, _) => match op {
+            .Add | .Sub | .Mul | .Div | .Rem | .Shl | .Shr => Some(CheckKind.Arith),
+            _ => None,
+        },
+        .Unary(op, _) => if op is .Neg { Some(CheckKind.Neg) } else { None },
+        .IntMethod(name, _) => if name == "IntAbs" || name == "IntPow" { Some(CheckKind.IntMethod) } else { None },
+        .Bound => Some(CheckKind.Bound),
+        .Range(..) | .TextRange(..) => Some(CheckKind.Range),
+        .Text(name) => if name == "ByteAt" || name == "ToDigit" || name == "StringTruncate" { Some(CheckKind.Text) } else { None },
+        .Raw(name) => if name == "MemAlloc" || name == "MemRealloc" { Some(CheckKind.Alloc) } else { None },
+        .Print | .Println | .Eprint | .Eprintln | .Compare(_) | .Not | .Format | .Build | .Variant(_) | .IsVariant(_) | .Repeat(_) | .Field(_) | .Element | .Count | .Split | .Bytes | .FloatArith(..) | .FloatNeg | .Spec(..) | .Debug(_) | .ContractsOn(_) | .Chars | .CharStarts | .Lines | .Convert(..) | .StaticAddr(_) | .Host(_) | .FnValue(_) | .ConvertFloat(_) | .FloatMethod(..) | .VariantIndex | .FromTag => None,
+    }
+}
+
+/// The check an operation makes, if it makes one.
+pub fn op_check(op: CoreOp) -> CheckKind? {
+    match op {
+        .Compute(_, prim, _) => prim_check(prim),
+        .Call(..) => Some(CheckKind.Call),
+        .CallValue(..) => Some(CheckKind.CallValue),
+        .Drop(..) => Some(CheckKind.Drop),
+        .Const(..) | .Load(..) | .Move(..) | .Store(..) | .Get(..) | .Set(..) | .AddrOf(..) => None,
+    }
+}
+
+/// The check a terminator makes, if it makes one. `exit` ends a run
+/// without failing.
+pub fn term_check(t: CoreTerm) -> CheckKind? {
+    match t {
+        .Abort(_) => Some(CheckKind.Abort),
+        .ContractFail(..) => Some(CheckKind.ContractFail),
+        .Ret(_) | .Goto(_) | .Branch(..) | .Exit(_) | .Unreachable | .Refuse(_) => None,
+    }
+}
