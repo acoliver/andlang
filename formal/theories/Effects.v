@@ -13,6 +13,7 @@ Inductive effect (K : Type) :=
 | ReadAtom (i : layout) (c : scope) (e : expr) (k : value -> K)
 | Write (i : layout) (c : scope) (a : access) (v : value) (k : K)
 | Retire (p : place) (k : K)
+| ShapeOf (p : place) (k : ty -> K)
 | Ready (p : place) (k : K)
 | Reserve (c : scope) (d : definition) (gs : list (option grant)) (k : K)
 | Push (c : scope) (d : definition) (gs : list (option grant))
@@ -28,6 +29,7 @@ Arguments Next {K}.
 Arguments ReadAtom {K}.
 Arguments Write {K}.
 Arguments Retire {K}.
+Arguments ShapeOf {K}.
 Arguments Ready {K}.
 Arguments Reserve {K}.
 Arguments Push {K}.
@@ -80,6 +82,7 @@ Definition execute (op : effect K) (M : store) (log : trace) : outcome K :=
   | Write i c a v k =>
       match assign_value i c M a v with Some N => More N log k | None => Wrong end
   | Retire p k => match clear_slot M p with Some N => More N log k | None => Wrong end
+  | ShapeOf p k => match get M p with Some v => More M log (k (shape v)) | None => Wrong end
   | Ready p k => match Semantics.load M p with Some _ => More M log k | None => Wrong end
   | Reserve _ d gs k =>
       if live_inputs M gs (parameters d) 0 then More M log k else Wrong
@@ -124,6 +127,7 @@ Definition checks (op : effect K) (F : facts) : Prop :=
       exists P A B, F = P++A /\ bottom i = length P /\
         Core2Typing.write_type i c P A a (shape v) B /\ inv k (P++B)
   | Retire p k => exists G, clear_facts F p = Some G /\ inv k G
+  | ShapeOf p k => exists t, get F p = Some t /\ inv (k (shape t)) F
   | Ready p k => place_ready F p /\ inv k F
   | Reserve c d gs k => Core2Typing.inputs_ok F c d gs /\ inv k F
   | Push c d gs slots k =>
@@ -173,6 +177,8 @@ Proof.
       as [N [E H]]. rewrite E. exists (P++B). auto.
   - destruct T as [G [E J]]. destruct (clear_sound _ _ _ _ HM E) as [N [R B]].
     rewrite R. exists G. auto.
+  - destruct T as [t [E J]]. destruct (related_get _ _ _ _ _ _ _ HM E) as [u [B R]].
+    rewrite B, <- (related_shape _ _ _ _ _ R). exists F. auto.
   - destruct (Soundness.ready_load _ _ _ HM (proj1 T)) as [v E].
     rewrite E. exists F. tauto.
   - rewrite (Core2Soundness.live_inputs_sound _ _ _ _ _ HM (proj1 T)).
@@ -230,6 +236,7 @@ Proof.
   - destruct H as [P [A [t [B [E [L [T C]]]]]]]. exists P,A,t,B. intuition eauto.
   - destruct H as [P [A [B [E [L [T C]]]]]]. exists P,A,B. intuition eauto.
   - destruct H as [G [E JG]]. exists G. auto.
+  - destruct H as [t [E JG]]. exists t. auto.
   - destruct H as [L [T H]]. destruct (returns d); [contradiction|]. destruct H as [S [D [E C]]].
     split; [exact L|]. split; [exact T|]. split; [exact S|]. exists D. auto.
 Qed.

@@ -8,6 +8,7 @@ Import ListNotations.
 Inductive reason :=
 | Explicit
 | Assertion
+| NegativeIndex (z : Z)
 | BadIndex (at_index size : nat)
 | HookPanic (id : nat).
 Inductive instruction :=
@@ -63,7 +64,7 @@ Inductive path : facts -> list instruction -> facts -> Prop :=
 | Next : forall F op G rest H, typed F op G -> path G rest H -> path F (op::rest) H.
 
 Definition defined r :=
-  match r with BadIndex i n => n <= i | _ => True end.
+  match r with NegativeIndex z => (z < 0)%Z | BadIndex i n => n <= i | _ => True end.
 Definition safe G out :=
   match out with
   | Resume M _ => matches G M

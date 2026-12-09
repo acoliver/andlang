@@ -663,6 +663,12 @@ selectors. Shortening those grants in general needs further work.
 
 Declarations retire in reverse order after reached defers. Replacement inspects the old value after RHS evaluation. Frame exits use the remaining flags. A failed hook stops the schedule before installation. The prefix theorem requires layout permission at each reachable step, including restrictions on partial moves. Plain layouts inherit graph safety. The block example has a certificate. Hook examples replay concrete traces. Hooks have supplied outcomes and stable absolute-place layouts. Terminal snapshots are diagnostic. Temporary ownership, arbitrary hook bodies and compiler correspondence remain open.
 
+## Evaluate signed indices and protect the collection through last use
+
+[Model and proofs](theories/Selection.v)
+
+IndexInto receives an evaluated integer through the ordinary expression and return path. ShapeOf reads the actual root shape. Integer leaves in field order represent a fixed collection, with unit contributing zero elements. Selection proves either a defined bounds panic or the exact integer path passed to Watch. The loan protects the whole root. A moved index stays moved on either panic and deferred work stops. The single-element deferred replacement has a certificate and the sibling conflict admits none. Dynamic resizing, general element types and source lowering remain open.
+
 ## Not modeled yet
 
 The extensions above cover parts of this list separately. A single
