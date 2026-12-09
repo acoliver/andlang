@@ -576,6 +576,26 @@ is specific to the finite Origins language, with exact alternatives,
 fixed graph and executable exit test. It says nothing about termination
 of the modeled program or certificate search for the composed calculus.
 
+## Canonicalize origin bindings by name
+
+[Model and proofs](theories/Canonical.v)
+
+Bind now inserts in ascending name order after removing the old binding.
+Transfer respects permutation on environments with distinct names, including
+failure. Repeated names would invalidate that argument because lookup takes
+the first match. Every generated row is ordered. Two ordered permutations
+are equal, so ordinary exact membership shares equivalent histories.
+The old origin, conservative order and finite search proofs still apply.
+
+Four successive diamonds binding pairs in opposite orders now take 17 rows
+(the regression checks 5, 9, 13 and 17 for one through four). Different
+origins still require alternatives. This removes order duplication only.
+
+The representation of reachable environments changes. Invalidate prior
+tables. Exit predicates should observe bindings by name. A predicate that
+intentionally inspects list order can change its answer. No equivalence
+for arbitrary order-sensitive exit predicates is claimed.
+
 ## Not modeled yet
 
 The extensions above cover parts of this list separately. A single

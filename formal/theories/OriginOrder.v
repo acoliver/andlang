@@ -25,9 +25,15 @@ Proof.
   intros n E A H. induction H; [constructor|].
   unfold forget in *. simpl. destruct (negb (n =? n0)); auto using Slot.
 Qed.
+Lemma insert_below : forall n o a E A, covers o a -> below E A ->
+    below (insert n o E) (insert n a A).
+Proof.
+  intros n o a E A C H. induction H; simpl; [auto using Slot, Empty|].
+  destruct (n <? n0); auto using Slot.
+Qed.
 Lemma bind_below : forall n o a E A, covers o a -> below E A ->
     below (bind n o E) (bind n a A).
-Proof. intros. constructor; auto using forget_below. Qed.
+Proof. intros. apply insert_below; auto using forget_below. Qed.
 Lemma lookup_below : forall n E A, below E A -> forall a,
     lookup n A = Some a -> exists o, lookup n E = Some o /\ covers o a.
 Proof.
