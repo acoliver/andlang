@@ -162,13 +162,76 @@ in the middle of its function.
   `contract_fail` carries the clause in place of the text, which becomes
   a property of the clause. Implemented: `andlang core` lists the
   clauses of a program, and a test pins the cases above.
-- **Check site:** an operation or terminator that can end the run other
-  than by returning: arithmetic that can overflow, an index, a
-  conversion that can fail, a panic, a call. It is named by its
-  function, its desugaring rule and its position relative to the first
-  line of the function, with a counter where one source position is
-  lowered more than once. Positions are relative so that an edit above
-  a function changes none of its identities.
+- **Check site:** an operation or terminator at which a run can end
+  with a panic of its own. By the interpreter's code those are: integer
+  arithmetic, negation and the integer methods `abs` and `pow`
+  (overflow, division by zero, a shift out of range); `bound` (an
+  index); `range` and `text_range`; the text operations `ByteAt`,
+  `ToDigit` and `StringTruncate`; an allocation (capacity overflow); a
+  call, a call of a function value and a drop (the callee can fail, and
+  a library callee's failure is reported at the call); and the
+  terminators `abort` and `contract_fail`. A conversion is not one:
+  neither `as` nor `as!` stops in the interpreter. `exit` ends a run
+  without failing. An operation that can only stop at undefined
+  behaviour is outside the pilot's fragment, and no goal is generated
+  for a function that has one. The classification is one function of
+  the core, and the interpreter refuses (invalid core) to panic at an
+  operation it does not mark, so every panicking fixture tests it.
+
+  A site is named by its function, its desugaring rule, its position
+  and, where those repeat, a counter:
+
+  - *Function:* named as a clause's owner is. An instance of a generic
+    function adds its type arguments, because the core has one function
+    per instance: a clause belongs to the template, a site to the
+    instance that can fail there. A lifted closure is named by its
+    function, `.closure` and the closure's position.
+  - *Position:* the line of the site's span, counted from the line of
+    the function's `fn`, then its column and the span's length in
+    bytes: `+3:16/5`. Counting from the function is what makes an edit
+    above it change none of its identities. The length separates
+    `a + b` from `a + b + c`, which start at the same place.
+  - *Code the function checks but does not contain.* Measured: there
+    are two cases. An inherited clause is written in the trait's
+    declaration, and its code is lowered into each impl's method, so a
+    division in it is an operation of the method with a span in the
+    trait. An invariant's code is a core function of its own already,
+    and only the `contract_fail` of a method that checks it has a span
+    in the invariant. A position that is not inside the function's own
+    source is counted from the declaration that owns the clause, and
+    the name says so: `+1:17/12 of u0:shapes:Shape.area`. The
+    declaration is found by the checker's clause records, not by
+    looking for the shape of the generated code. When clauses become
+    functions of the core (decision 1) a clause's sites are that
+    function's, and this rule is left with the `contract_fail` and the
+    `old` snapshots.
+  - *No position.* The drops at the end of a scope and the jumps of
+    blocks the lowering closes have no span. Such a site is named by
+    its rule and a counter alone.
+  - *Counter:* sites of one function with the same rule and position
+    (a `defer` body is lowered on each exit that runs it) are numbered
+    in the order of the function's blocks and operations.
+
+  Measured on the compiler's own core, with a scratch build whose dump
+  prints each site's span and a script that classifies operations by
+  their printed form (the implementation's count is to be compared
+  with it): 35,216 sites in the 3,450 functions that have one, of
+  4,046. By kind: 17,331 calls, 10,435 drops, 3,293 arithmetic, 2,643
+  bounds, 1,022 ranges, 207 allocations, 181 aborts, 96 text
+  operations, 4 negations and the 4 contract failures. 4,353 have no
+  position, all of them drops. With function, rule and span as the
+  name, 5,611 sites need a counter: 5,553 drops, 36 bounds and 22
+  calls. Leaving the rule out of the name makes that 5,846, and
+  leaving out the length 6,022, so both stay in. Apart from drops, 58
+  sites repeat, never more than three with one name. The pilot's three
+  functions have 20 sites (10, 3 and 7), each with a position and none
+  repeated.
+
+  So the counter is, in practice, how a drop is told from the other
+  drops of the same scope end. It is the order of the function's
+  blocks and operations, which an edit inside the function can change;
+  that is accepted, since such an edit makes the function's evidence
+  stale whatever its sites are called.
 
 `andlang core` prints both (check sites: not yet). They are the
 identities of section 2.4 of
@@ -298,7 +361,10 @@ fixture still identical interpreted and compiled.
 2. Identities (decision 2), with the clause records of decision 1. Done
    for clauses: the checker records each clause check it builds, the
    core has a table of clauses, and a contract failure refers to one.
-   Not done: check-site identities.
+   Not done: check-site identities, as decision 2 now specifies them:
+   printed by `andlang core`, with a test that an edit above a function
+   changes none of its identities and a test of the anchor rule on an
+   inherited clause and on an invariant of another module.
 3. Clause functions (decision 1).
 4. `--observe` and `--alternative` (decision 5); the weak witness of
    the weakened contract, and none for the contract as written.
