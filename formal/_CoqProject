@@ -26,3 +26,5 @@ theories/Deferred.v
 theories/DeferredAssumptions.v
 theories/Destruction.v
 theories/DestructionAssumptions.v
+theories/Captures.v
+theories/CapturesAssumptions.v

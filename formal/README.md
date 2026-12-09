@@ -343,6 +343,22 @@ projection. Hooks are events here. Executing arbitrary hook bodies,
 rereading children modified by a hook, proving the projection, and joining
 the full call and allocation machines remain open.
 
+## lower borrowed local closures to checked loan scopes
+
+[Model and examples](theories/Captures.v). The assumptions audit checks `capture_safety`.
+
+Capture a fixed vector of places by shared or exclusive borrow.
+Check capture readiness, conflicts and body names. Caller operations
+use owners, so they cannot borrow a private capture's authority.
+Repeated calls use the same live places. Prove that typed uses exclude
+saving the closure and elaborate to a Core0 statement that preserves
+typing and makes progress under any matching continuation.
+
+This is a direct-call, lexical fragment with integer reads and writes.
+It checks the body even if unused. It does not infer last use, model
+escaping or higher-order calls, or establish correspondence to the
+interpreter's environment representation.
+
 ## Not modeled yet
 
 Still outside Core2: collection index paths; general local declarations
