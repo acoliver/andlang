@@ -115,4 +115,13 @@ Proof. reflexivity. Qed.
 Example move_before_read :
   execute M [([],TakeAt p); ([],ReadAt p)] = None.
 Proof. reflexivity. Qed.
+Definition writes L := register [SetInt p 7] (Region Block L []).
+Example own_loan : leave (Fall 0) [writes [(Shared,p)]] [] M = None.
+Proof. reflexivity. Qed.
+Example outer_loan :
+  leave (Fall 0) [writes [];Region Block [(Shared,p)] []] [] M = None.
+Proof. reflexivity. Qed.
+Example no_loan :
+  leave (Fall 0) [writes []] [] M = Some ([Int (Some 7%Z)],[],Go 0).
+Proof. reflexivity. Qed.
 End Examples.

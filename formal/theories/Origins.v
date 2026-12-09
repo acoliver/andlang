@@ -250,4 +250,36 @@ Proof. exact pattern_bad. Qed.
 Example index_after_use :
   good [matched true 0 root [Element] OwnedText;Use 0;Last 0;Write root].
 Proof. exact before_write. Qed.
+(* The dynamic side is the trusted one: pin what a write invalidates. *)
+Example parent_write_stales_field_view : run (fun _ => 0) (fun _ => None)
+    [Bind 0 (Loan field);Write root;Use 0] = None.
+Proof. reflexivity. Qed.
+Example field_write_stales_whole_view : run (fun _ => 0) (fun _ => None)
+    [Bind 0 (Loan root);Write field;Use 0] = None.
+Proof. reflexivity. Qed.
+Example sibling_write_keeps_view : exists r, run (fun _ => 0) (fun _ => None)
+    [Bind 0 (Loan field);Write sibling;Use 0] = Some r.
+Proof. eexists. reflexivity. Qed.
+
+(* An index, or a variant test, protects the whole place: a write to a
+   field the binding did not reach is still rejected. *)
+Example index_blocks_other_field :
+  bad [matched true 0 root [Element;Field Snd] OwnedText;Write field;Use 0].
+Proof. apply rejects. reflexivity. Qed.
+Example variant_blocks_other_field :
+  bad [matched true 0 root [Variant;Field Snd] OwnedText;Write field;Use 0].
+Proof. apply rejects. reflexivity. Qed.
+
+(* #15: an edge that touches nothing keeps every loan. *)
+Example pass_keeps_the_loan : good [Bind 0 (Loan root);Pass;Use 0].
+Proof. eapply accepts. reflexivity. Qed.
 End Patterns.
+
+Theorem invalidation_exact : forall C p q,
+  (overlaps p q = true -> bump C p q = S (C q)) /\
+  (overlaps p q = false -> bump C p q = C q) /\
+  (bump C p q = S (C q) -> overlaps p q = true).
+Proof.
+  intros. unfold bump. destruct (overlaps p q); intuition try discriminate.
+  exfalso. apply (Nat.neq_succ_diag_r (C q)). congruence.
+Qed.

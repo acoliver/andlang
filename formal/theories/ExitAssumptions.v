@@ -1,2 +1,3 @@
 From Core0 Require Import Exit.
-Print Assumptions exit_safety.
+Definition audited := (@exit_safety, @exits_exact, @no_iteration, @route_exact).
+Print Assumptions audited.

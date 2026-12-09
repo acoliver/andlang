@@ -148,4 +148,34 @@ Example released_after_last_call :
   advance (Run [Int (Some 7%Z)] cap Skip [EndLoan]) =
     More (Run [Int (Some 7%Z)] [] Skip []).
 Proof. reflexivity. Qed.
+(* An unused closure whose body does not type is rejected. *)
+Example unused_ill_typed : forall G, ~ closure_type [] F [(Shared,p)] set [] G.
+Proof. intros G [_ [_ [[H T] _]]]. inversion T; subst. discriminate. Qed.
+
+(* A body that names the enclosing scope's loan, not a capture, is rejected,
+   and only by `bound`: the same body types against that loan. *)
+Example names_ambient : forall G, ~ closure_type [(Shared,p)] F [] (Inspect 0 []) [Call] G.
+Proof. intros G [_ [B _]]. simpl in B. inversion B. Qed.
+Example ambient_would_type : exists G, stmt_type [(Shared,p)] F (invoke (Inspect 0 [])) G.
+Proof. eexists. repeat econstructor. Qed.
 End Examples.
+
+
+(* A closed grammar of the lowered body rules out unaccounted accesses.
+   Each Via refers to a capture, even if ambient names follow it. *)
+Inductive confined (caps : loans) : stmt -> Prop :=
+| ReadsCapture : forall n fs c, nth_error caps n = Some c ->
+    confined caps (Eval (CopyInt (Via n fs)))
+| WritesCapture : forall n fs z c, nth_error caps n = Some c ->
+    confined caps (Assign (Via n fs) (Lit (int_val z)))
+| Sequence : forall a b, confined caps a -> confined caps b -> confined caps (Seq a b).
+
+Theorem footprint : forall caps b, bound (length caps) b -> confined caps (invoke b).
+Proof.
+  intros caps b. induction b; simpl; intro H.
+  - apply nth_error_Some in H. destruct (nth_error caps name) eqn:E;
+      [econstructor; exact E|contradiction].
+  - apply nth_error_Some in H. destruct (nth_error caps name) eqn:E;
+      [econstructor; exact E|contradiction].
+  - constructor; intuition auto.
+Qed.

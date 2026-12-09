@@ -258,7 +258,34 @@ Qed.
 
 (* The erasure to Core2 protects exactly the collection, irrespective
    of the index. Include both bridge results in the audited theorem. *)
+Lemma other_offset : forall xs i j z, i <> j ->
+    nth_error (set_at xs i z) j = nth_error xs j.
+Proof.
+  induction xs; intros [|i] [|j] z H; simpl; try reflexivity; try congruence.
+  apply IHxs. congruence.
+Qed.
+
+(* Check the actual successor, including dispatch to the right view. *)
+Definition store_effect := forall args M (L : list address) k log n p i z d,
+  nth_error L n = Some (Exclusive,p,i) ->
+  advance args (Run M L (Store n z::k) log) = More d ->
+  nth_error (mem d p) i = Some z /\
+  (forall j, i <> j -> nth_error (mem d p) j = nth_error (M p) j) /\
+  (forall q, p <> q -> mem d q = M q).
+Lemma store_frame : store_effect.
+Proof.
+  intros args M L k log n p i z d at_view step.
+  unfold advance in step. simpl in step. rewrite at_view in step.
+  destruct (nth_error (M p) i) eqn:E; inversion step; subst. simpl.
+  split.
+  - apply store_here. apply nth_error_Some. congruence.
+  - split; [|intros; now apply put_other].
+    unfold put. destruct (same_place p p); [intros; now apply other_offset|congruence].
+Qed.
+
 Theorem index_guarantees :
+  store_effect /\
+
   (forall D args M todo, check D [] todo = true ->
      finished (run (S (length todo)) args (Run M [] todo []))) /\
   (forall D args M todo c, check D [] todo = true ->
@@ -273,5 +300,6 @@ Theorem index_guarantees :
      Core2Typing.atom_type I (protected C L) P F (Move p) t G ->
      overlaps (Core1.local I p) q = false).
 Proof.
+  split; [exact store_frame|].
   exact (conj checked_run (conj index_safety (conj shared_stable (conj masked_access masked_move)))).
 Qed.

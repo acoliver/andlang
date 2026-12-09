@@ -1,2 +1,3 @@
 From Core0 Require Import Destruction.
-Print Assumptions destruction_order.
+Definition audited := (destruction_order,legal_trace).
+Print Assumptions audited.

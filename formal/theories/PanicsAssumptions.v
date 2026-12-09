@@ -1,2 +1,3 @@
 From Core0 Require Import Panics.
-Print Assumptions abort_safety.
+Definition audited := (abort_safety,panic_exact).
+Print Assumptions audited.

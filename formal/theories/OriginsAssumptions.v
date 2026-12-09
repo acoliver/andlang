@@ -1,2 +1,3 @@
 From Core0 Require Import Origins.
-Print Assumptions origin_safety.
+Definition audited := (origin_safety,invalidation_exact).
+Print Assumptions audited.

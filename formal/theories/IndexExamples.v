@@ -96,3 +96,8 @@ Example receiver_cannot_activate_over_index :
   Core2.reserve Core1.main_layout held true [] [(Core1.ByMut,int_ty)]
                 [Core2.Lend (Owner root)] = None.
 Proof. reflexivity. Qed.
+
+Example undeclared_bind : check D [] [Bind Shared root 0; End] = false.
+Proof. reflexivity. Qed.
+Example undeclared_replace : check D [] [Replace root []] = false.
+Proof. reflexivity. Qed.

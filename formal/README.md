@@ -251,7 +251,10 @@ remains available.
 This is a straight-line fragment with a fixed ambient Core2 scope. Its
 inputs are resolved collection leaves (absolute local and field path),
 integer lists at those leaves, and already evaluated natural indices.
-The surrounding layout must give distinct storage to disjoint leaves.
+The surrounding layout must provide pairwise nonoverlapping collection paths
+with distinct storage. `leaves` is that resolved layout, supplied by the
+caller. Bind and Replace reject undeclared paths. The fragment does not
+validate the layout itself.
 Bind and End delimit a view. Copy and Store use a view by depth. Replace
 can clear, shrink or grow a collection. Reads accumulate newest first.
 No checker consults the runtime length or index to decide exclusivity.
@@ -266,7 +269,10 @@ it change the backing store.
 
 ### Exact claim
 
-[`index_guarantees`](theories/IndexSoundness.v) combines four results.
+[`index_guarantees`](theories/IndexSoundness.v) also checks the Store frame.
+
+- A successful Store writes the requested value at its selected offset.
+  Every other offset and every other collection is unchanged.
 
 - With an empty initial view stack, accepted code finishes within one
   step per instruction plus the final step, either normally or at a
@@ -296,6 +302,7 @@ Bounds is an abort with no successor. General panic handling remains open.
 ## route early exits through the scopes they leave
 
 [Model and examples](theories/Exit.v). The assumptions audit checks `exit_safety`.
+It also checks the following property. `exits_exact`, `no_iteration` and `route_exact` independently check nearest iteration, fall, return and the precise loans during and after cleanup.
 
 Model fallthrough, return, break with a value and continue on a stack
 of lexical and iteration regions. Prove the executable split agrees
@@ -326,9 +333,17 @@ control inside a defer, divergence and inferring the exact result loans
 remain integration work. Registration and loan origins are inputs from
 the surrounding elaboration.
 
+This rule is lexical. A loan held by this or an enclosing region still
+blocks a registered write when the region drains. With no loan it runs.
+The language permits shortening to last use under [own.excl]. For example,
+a final read before a deferred push can be legal in both compilers and the
+interpreter while this fragment rejects it. Shortening needs checked
+evidence on every path.
+
 ## prove destruction order and skip moved fields
 
 [Model and examples](theories/Destruction.v). The assumptions audit checks `destruction_order`.
+It also checks the following property. `legal_trace` accounts for every event and requires every leaf beneath a hook to be present and destroyed in order.
 
 A work queue consumes partial binary owners. Its exact trace agrees
 with a separate recursive specification. Locals retire in reverse
@@ -346,6 +361,7 @@ the full call and allocation machines remain open.
 ## lower borrowed local closures to checked loan scopes
 
 [Model and examples](theories/Captures.v). The assumptions audit checks `capture_safety`.
+It also checks the following property. `footprint` confines all lowered body accesses to capture indices.
 
 Capture a fixed vector of places by shared or exclusive borrow.
 Check capture readiness, conflicts and body names. Caller operations
@@ -362,6 +378,7 @@ interpreter's environment representation.
 ## distinguish terminal panic from stuck execution
 
 [Model and examples](theories/Panics.v). The assumptions audit checks `abort_safety`.
+It also checks the following property. `panic_exact` fixes the reason and trace of every abort and requires normal resumption otherwise.
 
 Model explicit panic, failed assertions, index bounds and a panicking
 destructor hook. Prove that typed paths preserve initialization on normal
@@ -377,6 +394,7 @@ is no unwinding or guarantee of resource release after abort.
 ## track pattern and reassigned view origins through writes
 
 [Model and examples](theories/Origins.v). The assumptions audit checks `origin_safety`.
+It also checks the following property. `invalidation_exact` fixes exactly which generations advance.
 
 Distinguish copy payloads from borrowing bindings. Protect the
 scrutinee at a variant test, the collection at an index and only the
@@ -412,8 +430,8 @@ Use one independently elaborated CFG for initialization and loans. Bind
 evidence to the resolved program, dependency interfaces, graph, rule
 version and exit obligations. Reconstruct successors from the program.
 A certificate cannot choose its own graph, weaken exits, or mark unknown
-effects neutral. Invalidate stale evidence. Keep a source span, node and
-successor ID, rule label (qualified model judgment and constructor), input
+effects neutral. Invalidate stale evidence. Use persistent node and successor identities
+as in the contract pilot. Resolve spans only for diagnostics. Keep the IDs, rule label (qualified model judgment and constructor), input
 facts, premises and output facts for each transfer. Check the premises
 again. Merely printing a label proves nothing.
 
