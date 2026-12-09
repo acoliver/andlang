@@ -50,6 +50,8 @@ theories/Effects.v
 theories/Live.v
 theories/CallGraph.v
 theories/CallCases.v
+theories/ViewReturn.v
+theories/ViewReturnAssumptions.v
 theories/CallCasesAssumptions.v
 theories/LastCases.v
 theories/LastCasesAssumptions.v

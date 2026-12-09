@@ -622,6 +622,21 @@ The proof covers every reachable step, including cleanup. Wrong is
 excluded, normal returns satisfy the supplied postcondition and an
 abort must come from a panic or a failing hook. The invariant can
 describe unbounded stacks. The finite proof helper is only sufficient.
+[ViewReturn](theories/ViewReturn.v) compares a Core2 returned selector
+with the graph instruction through any number of nested regions with
+empty job lists. The graph checks all advertised origins before leaving
+those regions. Core2 checks the same requirement when constructing the
+caller scope. Even for malformed inputs, both reject or both resume with
+the same surviving store and scope. A typed source configuration rules
+out rejection and preserves source typing at the caller.
+
+The fixtures exercise a surviving view, a target lost when the callee
+frame is popped, and a missing second origin. Adding a deferred panic
+shows why the empty-job premise matters. These are return-point states.
+The proof assumes matching frame data and empty graph name tables, and
+stops before the caller executes. It does not establish reachability,
+relate the remaining continuations or certify a whole translation.
+
 The loop trace is an execution example. Nested call, returned-view
 and receiver examples also have certificates.
 
