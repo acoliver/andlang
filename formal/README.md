@@ -406,6 +406,30 @@ accept a loop and rule out *any* certificate for a join that writes through
 a live loan on just one predecessor. This proves neither termination nor
 that the chosen postcondition captures intent.
 
+### prove when origin states can share a conservative successor
+
+[Proof and examples](theories/OriginOrder.v)
+
+Use alternatives by default. Transfer is monotone in a useful but
+limited sense. Align names in list order and let the conservative
+state prohibit at least the writes prohibited by each concrete origin.
+If its transfer succeeds, every represented state steps and the results
+remain ordered. Failure can be spurious. A scalar and a loan can share
+the loan state if the next obligations still hold. The reverse can hide
+an illegal write.
+
+There is no single upper bound in this order for a name borrowing two
+different locals. Dropping names at joins can lose protection. Adding
+names can invent a usable binding. Keep alternatives in these cases.
+This proof does not rule out a richer domain such as sets of origins.
+
+`compressed` derives a Witness certificate by closing an invariant
+downward. It checks the fixed exit obligation on every represented
+state, since an arbitrary exit test need not be monotone. The exact
+table validator still requires exact successors. Using compression in
+an executable validator would require checking subsumption and the exit
+condition. No bound on the number of alternatives follows.
+
 ### Proposed checker correspondence (plan (a)6)
 
 Use one independently elaborated CFG for initialization and loans. Bind
