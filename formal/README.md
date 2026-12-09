@@ -4,6 +4,10 @@ Core0, Core1, Core2 and the extensions below are kernel-checked slices of the v0
 (D023). They do **not** discharge the full v0.2 release gate or establish
 that any Andlang implementation accepts exactly these programs.
 
+The independent [contract adequacy corpus](cases/adequacy/README.md)
+checks finite diagnostics, a transaction law and small protocol histories.
+It is separate from the ownership gate. The Andlang replay is opt-in.
+
 ## Core0: intraprocedural ownership
 
 ### Model

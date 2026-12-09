@@ -1,0 +1,47 @@
+// A fixed caller supplies identical transaction inputs to two proposals.
+fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
+    requires balance >= 0 && withdrawal > 0 && withdrawal <= balance
+    requires fee >= 0 && fee <= balance - withdrawal
+    ensures result >= 0 && result < balance
+{
+    balance - withdrawal - fee
+}
+
+fn waived(balance: i64, withdrawal: i64, fee: i64) -> i64
+    requires balance >= 0 && withdrawal > 0 && withdrawal <= balance
+    requires fee >= 0 && fee <= balance - withdrawal
+    ensures result >= 0 && result < balance
+{
+    balance - withdrawal
+}
+
+fn debit(balance: i64, withdrawal: i64, fee: i64) -> Result[i64, String]
+    requires balance >= 0 && withdrawal > 0 && fee >= 0
+    ensures match result {
+        Ok(n) => withdrawal <= balance && fee <= balance - withdrawal && n == balance - withdrawal - fee,
+        Err(e) => e == "NSF" && (withdrawal > balance || fee > balance - withdrawal),
+    }
+{
+    if withdrawal > balance || fee > balance - withdrawal {
+        return Err("NSF".to_string())
+    }
+    Ok(balance - withdrawal - fee)
+}
+
+fn show(balance: i64, withdrawal: i64, fee: i64) {
+    match debit(balance, withdrawal, fee) {
+        Ok(n) => println("ok {n}"),
+        Err(e) => println("{e} unchanged {balance}"),
+    }
+}
+
+fn main() {
+    const right = charged(100, 30, 2)
+    const wrong = waived(100, 30, 2)
+    println("permitted {right} {wrong}")
+    show(100, 30, 2)
+    show(32, 30, 2)
+    show(31, 30, 2)
+    show(1, 1, 0)
+    show(9223372036854775807, 9223372036854775807, 1)
+}
