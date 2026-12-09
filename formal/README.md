@@ -293,6 +293,22 @@ evaluation to real programs. This slice excludes element moves, nested
 indices, slice aliasing, index expression effects and heap allocation.
 Bounds is an abort with no successor. General panic handling remains open.
 
+## route early exits through the scopes they leave
+
+[Model and examples](theories/Exit.v). The assumptions audit checks `exit_safety`.
+
+Model fallthrough, return, break with a value and continue on a stack
+of lexical and iteration regions. Prove the executable split agrees
+with nearest-handler rules, partitions the stack, schedules each exited
+action in order and retains outer and saved-result loans throughout.
+An iteration header reopens its region. A return cannot stop at a loop.
+A stray loop jump has no route.
+
+This is the control edge after operand evaluation. The payload is
+already saved. Action execution, the origin of saved loans, and the
+connection to Core2 caller frames need separate evidence. Scheduling
+does not imply that cleanup finishes.
+
 ## Not modeled yet
 
 Still outside Core2: collection index paths; general local declarations
@@ -313,6 +329,6 @@ make -C formal check
 
 `check` scans the Rocq sources for forbidden declarations and tactics,
 rebuilds all modules in `_CoqProject`, requires the exact output
-`Closed under the global context` for `Print Assumptions` of
-`core0_safety`, `core1_safety`, `core2_safety`, and `index_guarantees`, and runs `rocq check`
+`Closed under the global context` for each registered assumptions audit,
+and runs `rocq check`
 on every compiled project module. No Andlang checker or compiler is needed.
