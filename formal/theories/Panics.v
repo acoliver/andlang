@@ -156,3 +156,47 @@ Example normal_cleanup :
   execute (fun _ => false) clean start = Resume [] (Destruction.expected slots).
 Proof. reflexivity. Qed.
 End Examples.
+
+From Core0 Require IndexExamples.
+
+Example stale_projects_to_stuck :
+  Panics.index_exit [] [] (IndexExamples.execute (fun _ => 0) IndexExamples.stale) = Panics.Stuck.
+Proof. reflexivity. Qed.
+Example bounds_projects_to_abort :
+  Panics.index_exit [] [] (IndexExamples.execute (fun i => 2 * i) IndexExamples.two_reads)
+    = Panics.Aborted (Panics.BadIndex 2 2) [].
+Proof. reflexivity. Qed.
+Example out_of_fuel_is_stuck :
+  Panics.index_exit [] []
+    (Index.run 1 (fun i => i) (Index.Run IndexExamples.initial [] IndexExamples.two_reads [])) = Panics.Stuck.
+Proof. reflexivity. Qed.
+
+
+(* A specification of the complete abort trace, independent of one.
+   None requires normal resumption for typed instructions. *)
+Definition fault (fails : nat -> bool) log op :=
+  match op with
+  | Raise => Some (Explicit,log)
+  | Assert false => Some (Assertion,log)
+  | CheckIndex i n => if Nat.leb n i then Some (BadIndex i n,log) else None
+  | DropEvent (Destruction.User n) =>
+      if fails n then Some (HookPanic n,log ++ [Destruction.User n]) else None
+  | _ => None
+  end.
+Theorem panic_exact : forall fails F op G M log,
+  typed F op G -> matches F M ->
+  match fault fails log op with
+  | Some (r,t) => one fails M log op = Aborted r t
+  | None => exists N t, one fails M log op = Resume N t /\ matches G N
+  end.
+Proof.
+  intros * T H. destruct T; simpl.
+  - reflexivity.
+  - destruct b; eauto.
+  - destruct (Nat.leb n i) eqn:E, (Nat.ltb i n) eqn:B; eauto.
+    + apply Nat.leb_le in E. apply Nat.ltb_lt in B. now apply Nat.le_ngt in E.
+    + apply Nat.leb_gt in E. apply Nat.ltb_ge in B. now apply Nat.le_ngt in B.
+  - destruct e; simpl; eauto. destruct (fails _); eauto.
+  - destruct (Deferred.action_sound _ _ _ _ _ H0 H) as [N [E B]].
+    simpl in E. rewrite E. eauto.
+Qed.

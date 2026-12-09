@@ -118,6 +118,76 @@ Proof.
   exact (conj E (conj (partition _ _ _ _ _ E)
     (conj (drained_once _ _ _) (retains _ _ _)))).
 Qed.
+(* Independent specification. Only a block can precede the selected
+   iteration. Absence of an iteration makes both loop jumps invalid. *)
+Fixpoint nearest (s : stack) : option (stack * stack * nat * nat) :=
+  match s with
+  | [] => None
+  | r::rs =>
+    match kind r with
+    | Iter h k => Some ([r],rs,h,k)
+    | Block => match nearest rs with
+               | Some (o,b,h,k) => Some (r::o,b,h,k)
+               | None => None
+               end
+    end
+  end.
+Lemma no_iteration : forall s, nearest s = None <->
+    Forall (fun r => kind r = Block) s.
+Proof.
+  induction s as [|[b L a] s IH]; simpl.
+  - split; auto.
+  - destruct b.
+    + rewrite Forall_cons_iff. simpl. rewrite <- IH.
+      destruct (nearest s) as [[[[o k] h] t]|]; intuition discriminate.
+    + rewrite Forall_cons_iff. simpl. intuition discriminate.
+Qed.
+Definition destination j (s : stack) :=
+  match j with
+  | Return v => Some (s,[],LeaveFn v)
+  | Fall pc => match s with [] => None | r::rs => Some ([r],rs,Go pc) end
+  | _ => match nearest s with
+         | None => None
+         | Some (o,k,h,t) =>
+           Some (o,k,match j with Break v => LeaveLoop t v | _ => Go h end)
+         end
+  end.
+Lemma routing : forall j s, split_exit j s = destination j s.
+Proof.
+  intros j s. induction s as [|[b L a] s IH]; [destruct j; reflexivity|].
+  destruct j, b; cbn [split_exit catches kind]; try reflexivity;
+    rewrite IH; unfold destination; simpl;
+    try destruct (nearest s) as [[[[o k] h] t]|]; reflexivity.
+Qed.
+Theorem exits_exact : forall j s out keep t,
+    exits j s out keep t <-> destination j s = Some (out,keep,t).
+Proof. intros. rewrite <- routing. symmetry. apply split_exact. Qed.
+
+(* Fold from the outside in. Acquire this frame's loans before
+   annotating any of its jobs. The final edge keeps only outer and
+   saved loans. *)
+Definition annotate (r : region) (tail : loans * jobs) :=
+  let L := held r ++ fst tail in
+  (L,map (fun a => (L,a)) (actions r) ++ snd tail).
+Lemma annotated : forall saved keep out,
+  fold_right annotate (live keep ++ saved,[]) out =
+  (live (out ++ keep) ++ saved,drain saved out keep).
+Proof.
+  intros saved keep out. induction out; [reflexivity|].
+  cbn [fold_right]. rewrite IHout. unfold annotate. simpl.
+  now rewrite app_assoc.
+Qed.
+Theorem route_exact : forall j s saved,
+  route j s saved =
+  match destination j s with
+  | None => None
+  | Some (o,k,t) =>
+      Some (snd (fold_right annotate (live k ++ saved,[]) o),live k ++ saved,t)
+  end.
+Proof.
+  intros. unfold route. rewrite routing.
+  destruct (destination j s) as [[[o k] t]|]; [now rewrite annotated|reflexivity].
+Qed.
 End Route.
 
 Module Examples.
@@ -139,3 +209,8 @@ Proof. reflexivity. Qed.
 Example stray : route Continue [Region Block loan [1]] [] = None.
 Proof. reflexivity. Qed.
 End Examples.
+
+Example fall_iteration :
+  @split_exit nat (Fall 9) [Region (Iter 1 2) [] []] =
+  Some ([Region (Iter 1 2) [] []],[],Go 9).
+Proof. reflexivity. Qed.

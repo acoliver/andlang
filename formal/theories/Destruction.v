@@ -188,3 +188,29 @@ Example no_deferred_move :
   close_region observe [Int (Some (BinNums.Z0))] [] = Some [Destroy 9;Retire 0].
 Proof. reflexivity. Qed.
 End Examples.
+
+(* Independently describe every event by its source subtree. Below a
+   hook the flag stays true through plain pairs. There is no rule for
+   an absent required child. Each leaf contributes its own Destroy,
+   even if another leaf has the same numeric id. *)
+Inductive justified : bool -> cell -> list event -> Prop :=
+| Hole : justified false Absent []
+| Owned : forall b n, justified b (Leaf n) [Destroy n]
+| Plain : forall b l r xs ys, justified b l xs -> justified b r ys ->
+    justified b (Pair None l r) (xs ++ ys)
+| Hook : forall n l r xs ys, justified true l xs -> justified true r ys ->
+    justified false (Pair (Some n) l r) (User n :: (xs ++ ys))
+| NestedHook : forall n l r xs ys, justified true l xs -> justified true r ys ->
+    justified true (Pair (Some n) l r) (User n :: (xs ++ ys)).
+
+Lemma full_trace : forall x, full x = true -> justified true x (order x).
+Proof.
+  induction x as [|n|[id|] l IH r J]; simpl; intro H;
+    try discriminate; try constructor; auto;
+    apply Bool.andb_true_iff in H; intuition.
+Qed.
+Theorem legal_trace : forall x, legal x = true -> justified false x (order x).
+Proof.
+  induction x as [|n|[id|] l IH r J]; simpl; intro H; constructor;
+    apply Bool.andb_true_iff in H; intuition auto using full_trace.
+Qed.

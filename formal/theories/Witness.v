@@ -107,4 +107,32 @@ Proof.
   intros I post [start step]. destruct (step 0 [] start) as [es [H _]].
   discriminate.
 Qed.
+Definition join_ok : graph := fun p =>
+  match p with
+  | 0 => Some [(Bind 0 Scalar,1);(borrow,1)]
+  | 1 => Some [(Use 0,2)]
+  | 2 => Some [(Last 0,3)]
+  | 3 => Some [(write,4)]
+  | 4 => Some []
+  | _ => None
+  end.
+Definition either : invariant := fun p E =>
+  match p with
+  | 0 | 3 | 4 => E = []
+  | 1 | 2 => E = [(0,Scalar)] \/ E = [(0,Loan Examples.root)]
+  | _ => False
+  end.
+Example accepts_join : certificate join_ok 0 released either.
+Proof.
+  split; [reflexivity|].
+  intros [|[|[|[|[|p]]]]] E H; simpl in H; try contradiction;
+    try (destruct H as [H|H]); subst E;
+    eexists; (split; [reflexivity|]);
+    (split; [unfold released; congruence|]);
+    intros a q member; simpl in member;
+    repeat match type of member with _ \/ _ => destruct member as [member|member] end;
+    try contradiction; inversion member; subst;
+    eexists; (split; [reflexivity|]); simpl;
+    first [reflexivity | left; reflexivity | right; reflexivity].
+Qed.
 End Tests.

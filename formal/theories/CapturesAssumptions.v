@@ -1,2 +1,3 @@
 From Core0 Require Import Captures.
-Print Assumptions capture_safety.
+Definition audited := (capture_safety,footprint).
+Print Assumptions audited.
