@@ -687,6 +687,14 @@ The #61 baseline maps to these graph obligations.
 
 Each negative excludes every certificate for its specified graph and entry facts. This relies on faithful lowering. The graph cannot detect an omitted source use, an invented copy or an incorrect anchor by itself. No general heap, escape analysis, arbitrary closure bodies or frontend agreement theorem is supplied. Keep the source pairs as an independent acceptance test.
 
+## Require positive ownership examples alongside the rejected graphs
+
+[Model and proofs](theories/Neighbors.v)
+
+Neighbors pairs the #61 graph obligations with constructive entry certificates. Pattern and match-arm share a successful borrowing path. The scalar copy case carries a value across replacement. Other examples end a loan before a sibling write, kill an origin on both incoming paths, or preserve an owned result across deferred cleanup on fall and break. Concrete replays distinguish the saved value from the overwritten one.
+
+These are small graph witnesses. Strings, variants, heap collections and source-to-graph correspondence still require separate work. Keep running both sides of the source pairs.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
