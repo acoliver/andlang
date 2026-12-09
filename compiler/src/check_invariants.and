@@ -86,13 +86,15 @@ impl Globals {
             const side = if entry { ContractSide.InvariantOnEntry } else { ContractSide.InvariantOnExit }
             const fail = self.add_expr(ExprKind.ContractFail(side, text, function.to_string()), Ty.Never, span)
             const index = self.fns[inv as usize].member.unwrap_or(0)
-            self.body.clause_checks.push(ClauseCheck { first_expr, fail, owner: inv, kind: ClauseKind.Invariant, index, file })
             const not = self.add_expr(ExprKind.Unary(UnOp.Not, call), Ty.Bool, span)
             const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
             const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, span)
             const on = self.add_expr(ExprKind.ContractsOn(false), Ty.Bool, span)
             const block = self.add_block(Block { stmts: List.new(), tail: Some(test), ty: Ty.Unit })
-            out.push(Stmt.Expr(self.add_expr(ExprKind.If(on, block, None), Ty.Unit, span)))
+            const check = self.add_expr(ExprKind.If(on, block, None), Ty.Unit, span)
+            const end_expr = self.body.exprs.len()
+            self.body.clause_checks.push(ClauseCheck { first_expr, end_expr, fail, owner: inv, kind: ClauseKind.Invariant, index, file })
+            out.push(Stmt.Expr(check))
         }
     }
 }

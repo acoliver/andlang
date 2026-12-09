@@ -6,22 +6,40 @@
 import self.ast.{Span}
 import self.core.{CoreBlock, CoreOp, CoreTerm, Site, Rule, Input}
 
+/// Naming provenance of the checked expression being lowered. Kept
+/// separately from the builder's diagnostic file and emission spans.
+pub copy struct SiteOrigin {
+    pub anchor: u32?
+    pub synthetic: bool
+}
+
+pub fn local_origin() -> SiteOrigin { SiteOrigin { anchor: None, synthetic: false } }
+
+impl SiteOrigin {
+    pub fn site(self, file: u32, span: Span, rule: Rule) -> Site {
+        Site { file, span, rule, anchor: self.anchor, synthetic: self.synthetic }
+    }
+}
+
 pub struct FnBuilder {
     /// The core file of the function's sites.
     pub file: u32
+    pub origin: SiteOrigin
     pub values: u32
     pub slots: u32
     /// The block operations are added to.
     pub current: u32
     blocks: List[CoreBlock]
-    closed: List[bool]
+    /// None once a block ends. Otherwise its creation origin supplies an
+    /// implicit unreachable terminator if lowering never ends the block.
+    open_origins: List[SiteOrigin?]
     /// The block that defines each value.
     def_block: List[u32]
 }
 
 /// A builder with one open block, the function's entry.
 pub fn new_builder(file: u32) -> FnBuilder {
-    var fb = FnBuilder { file, values: 0, slots: 0, current: 0, blocks: List.new(), closed: List.new(), def_block: List.new() }
+    var fb = FnBuilder { file, origin: local_origin(), values: 0, slots: 0, current: 0, blocks: List.new(), open_origins: List.new(), def_block: List.new() }
     const _ = fb.new_block()
     fb
 }
@@ -41,7 +59,7 @@ impl FnBuilder {
 
     pub fn new_block(mut self) -> u32 {
         self.blocks.push(CoreBlock { ops: List.new(), sites: List.new(), term: CoreTerm.Unreachable })
-        self.closed.push(false)
+        self.open_origins.push(Some(self.origin))
         (self.blocks.len() - 1) as! u32
     }
 
@@ -62,7 +80,7 @@ impl FnBuilder {
         mut ref blk = self.blocks[k]
         blk.term = term
         blk.sites.push(take site)
-        self.closed[k] = true
+        self.open_origins[k] = None
     }
 
     /// Value `v` in the current block: itself if it is defined here.
@@ -74,14 +92,14 @@ impl FnBuilder {
             return v
         }
         const s = self.slot()
-        const file = self.file
+        const site = self.origin.site(self.file, span, Rule.Temp)
         mut ref blk = self.blocks[from]
         blk.ops.push(CoreOp.Store(s, Input.Copy(v)))
         // Before the site of the block's terminator.
         const at = blk.sites.len() - 1
-        blk.sites.insert(at, Site { file, span, rule: Rule.Temp })
+        blk.sites.insert(at, site)
         const out = self.value()
-        self.op(CoreOp.Load(out, s), Site { file, span, rule: Rule.Temp })
+        self.op(CoreOp.Load(out, s), site)
         out
     }
 
@@ -89,9 +107,9 @@ impl FnBuilder {
     pub fn take_blocks(mut self) -> List[CoreBlock] {
         const none = Span { start: 0, end: 0 }
         for k in 0..self.blocks.len() {
-            if !self.closed[k] {
-                self.blocks[k].sites.push(Site { file: self.file, span: none, rule: Rule.Jump })
-                self.closed[k] = true
+            if self.open_origins[k] is Some(origin) {
+                self.blocks[k].sites.push(origin.site(self.file, none, Rule.Jump))
+                self.open_origins[k] = None
             }
         }
         std.mem.replace(mut self.blocks, List.new())

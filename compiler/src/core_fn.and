@@ -215,15 +215,8 @@ impl Lower {
     /// Name a lifted body from the lexical expression, not the order of
     /// pending functions. For a closure inside an inherited clause the
     /// position belongs to the trait declaration, not the checking impl.
-    pub fn closure_owner(self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> String {
+    pub fn closure_owner(self, g: Globals, src: Sources, b: Body, e: Id[Expr], origin: usize) -> String {
         const i = self.cur_fn
-        var origin = i
-        for c in b.clause_checks {
-            if c.first_expr <= e.index() && e.index() <= c.fail.index() {
-                origin = c.owner as usize
-                break
-            }
-        }
         ref info = g.fns[origin]
         const base = fn_decl(src, info.decl, info.member).sig_span.start
         const span = b.exprs.get(e).span
@@ -276,7 +269,7 @@ impl Lower {
         self.by_address(b, params, g.holds_ref(ret))
         self.lifted_body(g, src, b, params, body)?
         const blocks = self.fb.take_blocks()
-        Ok(CoreFn { source: self.cur_fn as! u32, owner: self.closure_owner(g, src, b, e), name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })
+        Ok(CoreFn { source: self.cur_fn as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })
     }
 
     /// The body of a lifted closure: a scope owning its `take`
@@ -287,9 +280,8 @@ impl Lower {
         for p in params {
             self.scope_add(g, b, p)
         }
-        const td = self.push_temps()
-        const out = self.expr(g, src, b, body)?
-        if out is .Never || !self.close(g, src, b, td, b.exprs.get(body).span)? || !self.close(g, src, b, depth, end)? {
+        const out = self.block_tail(g, src, b, body)?
+        if out is .Never || !self.close(g, src, b, depth, end)? {
             return Ok(())
         }
         match out {

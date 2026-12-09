@@ -967,3 +967,6 @@ fn deferred_closure_bodies_are_per_expression_and_instance() {
 
 #[path = "interpreter/site_owners.rs"]
 mod site_owners;
+
+#[path = "interpreter/check_sites.rs"]
+mod check_sites;

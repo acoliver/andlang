@@ -175,13 +175,15 @@ impl Globals {
         self.body.file = saved
         const fail = self.add_expr(ExprKind.ContractFail(if c.kind is .Ensures { ContractSide.Postcondition } else { ContractSide.Precondition }, text, function.to_string()), Ty.Never, c.span)
         const kind = if c.kind is .Ensures { ClauseKind.Ensures } else { ClauseKind.Requires }
-        self.body.clause_checks.push(ClauseCheck { first_expr, fail, owner: c.owner, kind, index: c.index, file: c.file })
         const not = self.add_expr(ExprKind.Unary(UnOp.Not, cond), Ty.Bool, c.span)
         const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
         const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, c.span)
         const on = self.add_expr(ExprKind.ContractsOn(c.kind is .RequiresSafety), Ty.Bool, c.span)
         const block = self.add_block(Block { stmts: List.new(), tail: Some(test), ty: Ty.Unit })
-        Stmt.Expr(self.add_expr(ExprKind.If(on, block, None), Ty.Unit, c.span))
+        const check = self.add_expr(ExprKind.If(on, block, None), Ty.Unit, c.span)
+        const end_expr = self.body.exprs.len()
+        self.body.clause_checks.push(ClauseCheck { first_expr, end_expr, fail, owner: c.owner, kind, index: c.index, file: c.file })
+        Stmt.Expr(check)
     }
 
     /// A public `unsafe fn` states its safety condition (stage0's

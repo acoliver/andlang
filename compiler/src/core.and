@@ -15,6 +15,7 @@ import self.ast.{Span, BinOp, UnOp}
 import self.types.{Ty, IntTy}
 import self.value.{Wide, Value, show_value}
 import self.token.{quoted}
+import self.core_site_dump.{dump_check_sites}
 import self.ir.{FmtSpec, ContractSide, ClauseKind}
 
 /// A primitive with a fixed meaning (a closed set, not a user symbol).
@@ -437,6 +438,27 @@ pub copy struct Site {
     pub file: u32
     pub span: Span
     pub rule: Rule
+    /// Naming only. None uses the CoreFn's default anchor.
+    pub anchor: u32?
+    /// A generated placement can carry a diagnostic span without having
+    /// a source position of its own (e.g. a call to check an invariant).
+    pub synthetic: bool
+}
+
+impl Site {
+    /// Interpreted in the naming anchor's file, not the diagnostic file.
+    pub fn naming_span(self) -> Span? {
+        if self.synthetic || (self.span.start == 0 && self.span.end == 0) { None } else { Some(self.span) }
+    }
+}
+
+/// Source base and owner used to name operations and terminators.
+pub struct CoreAnchor {
+    /// Index in CoreProgram.files.
+    pub file: u32
+    /// Byte offset of the declaration token (or the lifted closure token).
+    pub start: usize
+    pub owner: String
 }
 
 /// A source file of the program: the name panic locations give it, and
@@ -470,6 +492,8 @@ pub struct CoreFn {
     /// Declaration and instance that own check sites. Unlike `name`, a
     /// lifted function is identified by its lexical closure position.
     pub owner: String
+    /// Default index in CoreProgram.anchors for this function's sites.
+    pub anchor: u32
     pub name: String
     /// The slots of the parameters, in order.
     pub params: List[u32]
@@ -494,8 +518,9 @@ pub struct CoreProgram {
     /// The statics the program uses, each one object for the whole run,
     /// with the value it was checked to have ([items.static]).
     pub statics: List[Value]
-    /// The files of the sites.
+    /// The files of the sites and naming anchors.
     pub files: List[SourceFile]
+    pub anchors: List[CoreAnchor]
     /// The drop glue of the types destroyed.
     pub glues: List[Glue]
     /// Whether allocations still live when `main` returns are reported,
@@ -539,6 +564,7 @@ pub fn dump_core(p: CoreProgram) -> String {
     for (i, f) in p.fns.enumerate() {
         out.push_str("  owner {i} {quoted(f.owner.as_str())}\n")
     }
+    dump_check_sites(p, mut out)
     for (i, f) in p.fns.enumerate() {
         const env = if f.env { " env" } else { "" }
         out.push_str("  fn {i} {f.name} source={f.source} params={dump_slots(f.params[..])}{env} slots={f.slots} values={f.values} entry={f.entry}\n")

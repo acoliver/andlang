@@ -233,10 +233,12 @@ in the middle of its function.
   that is accepted, since such an edit makes the function's evidence
   stale whatever its sites are called.
 
-`andlang core` prints both (check sites: not yet). They are the
-identities of section 2.4 of
-the plan for this fragment; the form that crosses packages is decided
-with the `.andi` formats in v0.3.
+`andlang core` prints both. A `site` row starts with its function, block
+and operation offset (the terminator follows the last operation). Those
+numbers locate it in this dump; the quoted name is its identity. The
+counter starts at `#0` and is printed only for repeated keys. These are
+the identities of section 2.4 of the plan for this fragment. The form
+that crosses packages is decided with the `.andi` formats in v0.3.
 
 ### 3. A goal is a statement about runs of the core
 
@@ -368,9 +370,11 @@ fixture still identical interpreted and compiled.
    change the source location reported to the program.
    The `owner` rows of the core dump name functions and instances;
    closures add their position relative to the enclosing declaration.
-   What remains is to print each site's rule, anchored position and
-   repeat counter. Tests must cover edits above the function, a clause
-   inherited from a trait and an invariant declared in another module.
+   The `site` rows name marked operations and terminators. Their tests
+   move declarations independently, including an inherited trait clause
+   and the invariant of a type declared in another module. A generated
+   call that checks an invariant has no written call position; the
+   failure itself names the position in the invariant's declaration.
 3. Clause functions (decision 1).
 4. `--observe` and `--alternative` (decision 5); the weak witness of
    the weakened contract, and none for the contract as written. Its

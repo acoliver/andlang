@@ -172,13 +172,13 @@ impl Globals {
         self.flow_kind(src, e, mut s, consume)
         // A borrowed temporary with a destructor is destroyed at the end of
         // its statement.
-        const (ty, span) = (self.ty_of(e), self.body.exprs.get(e).span)
         ref x = self.body.exprs.get(e)
+        const (ty, span, origin) = (x.ty, x.span, x.origin)
         const marked = x.kind is .Temp(_) || x.kind is .Move(_) || x.kind is .Take(_)
         if !consume && ty != Ty.Never && !marked && self.needs_drop(ty) {
             var inner = ExprKind.Unit
             self.swap_kind(e, mut inner)
-            const x = self.add_expr(take inner, ty, span)
+            const x = self.body.exprs.add(Expr { kind: inner, ty, span, origin })
             self.body.exprs.get_mut(e).kind = ExprKind.Temp(x)
         }
     }

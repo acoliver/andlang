@@ -1,0 +1,117 @@
+// Declaration anchors for naming core sites (D030), independent of the
+// diagnostic locations retained by lowering.
+
+import self.body.{Body}
+import self.core.{CoreAnchor}
+import self.core_build.{SiteOrigin, local_origin}
+import self.core_lower.{Lower}
+import self.globals.{Globals, Sources, fn_decl, struct_decl}
+import self.ir.{Expr}
+
+copy enum AnchorDecl {
+    Fn(u32),
+    Struct(u32),
+}
+
+fn anchor_decl(g: Globals, i: usize) -> AnchorDecl {
+    ref info = g.fns[i]
+    match info.invariant_of {
+        Some(s) => AnchorDecl.Struct(s),
+        None => AnchorDecl.Fn(i as! u32),
+    }
+}
+
+fn anchor_location(g: Globals, src: Sources, decl: AnchorDecl) -> (u32, usize) {
+    match decl {
+        .Fn(i) => {
+            ref info = g.fns[i as usize]
+            (info.decl.file, fn_decl(src, info.decl, info.member).sig_span.start)
+        },
+        .Struct(s) => {
+            const d = g.structs[s as usize].decl
+            (d.file, struct_decl(src, d).span.start)
+        },
+    }
+}
+
+impl Lower {
+    pub fn anchor_owner(self) -> String { self.anchors[self.fn_anchor as usize].owner.clone() }
+
+    fn add_anchor(mut self, file: u32, start: usize, take owner: String) -> u32 {
+        const at = self.anchors.len() as! u32
+        self.anchors.push(CoreAnchor { file, start, owner })
+        at
+    }
+
+    /// Share external anchors by declaration, including the checks of
+    /// different invariants of one struct and repeated inherited checks.
+    fn clause_anchor(mut self, g: Globals, src: Sources, i: usize) -> u32 {
+        const decl = anchor_decl(g, i)
+        const key = match decl {
+            .Fn(f) => (false, f),
+            .Struct(s) => (true, s),
+        }
+        if self.clause_anchors.get(key) is Some(at) {
+            return at
+        }
+        const (file, start) = anchor_location(g, src, decl)
+        const at = self.add_anchor(file, start, g.clause_owner(src, i))
+        const _ = self.clause_anchors.insert(key, at)
+        at
+    }
+
+    pub fn prepare_anchors(mut self, g: Globals, src: Sources, body: Body?, closure: Id[Expr]?) {
+        var i = self.cur_fn
+        const owner = if closure is Some(e) && body is Some(b) {
+            if b.expr_clause(e) is Some(c) {
+                i = c.owner as usize
+            }
+            self.closure_owner(g, src, b, e, i)
+        } else { g.site_fn_name(src, i) }
+        const (file, start) = anchor_location(g, src, anchor_decl(g, i))
+        const base = if closure is Some(e) && body is Some(b) { b.exprs.get(e).span.start } else { start }
+        self.fn_anchor = self.add_anchor(file, base, take owner)
+        self.expr_origins.clear()
+        // A lifted body is wholly within the closure's source origin.
+        if closure is None && body is Some(b) {
+            self.map_clause_origins(g, src, b, i)
+        }
+    }
+
+    /// One lookup per expression, no span matching. Old snapshots remain
+    /// in their clause's allocation range even though lowered on entry.
+    fn map_clause_origins(mut self, g: Globals, src: Sources, b: Body, default_fn: usize) {
+        for c in b.clause_checks {
+            const i = c.owner as usize
+            const synthetic = c.kind is .Invariant
+            if i == default_fn && !synthetic {
+                continue
+            }
+            const anchor = Some(self.clause_anchor(g, src, i))
+            while self.expr_origins.len() < c.first_expr {
+                self.expr_origins.push(local_origin())
+            }
+            for k in c.first_expr..c.end_expr {
+                // The failure refers to the written invariant. There is
+                // no written call, test, or argument in the checking fn.
+                self.expr_origins.push(SiteOrigin { anchor, synthetic: synthetic && k != c.fail.index() })
+            }
+        }
+    }
+
+    pub fn enter_expr(mut self, b: Body, e: Id[Expr]) -> SiteOrigin {
+        const saved = self.fb.origin
+        const k = b.exprs.get(e).origin
+        self.fb.origin = if k < self.expr_origins.len() { self.expr_origins[k] } else { local_origin() }
+        saved
+    }
+
+    /// Register naming-only files after diagnostics have assigned theirs.
+    pub fn take_anchors(mut self, src: Sources) -> List[CoreAnchor] {
+        var anchors = std.mem.replace(mut self.anchors, List.new())
+        for k in 0..anchors.len() {
+            anchors[k].file = self.file(src, anchors[k].file)
+        }
+        anchors
+    }
+}
