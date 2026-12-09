@@ -1,8 +1,16 @@
 name: stage0
 
+# Nothing here reads formal/: the Rocq development has its own workflow
+# (formal.yml), which replays it. A change to formal/ alone does not start
+# these jobs, so a stack of proof-only commits does not queue for the
+# macOS runners behind which compiler changes then wait.
 on:
   push:
+    paths-ignore:
+      - "formal/**"
   pull_request:
+    paths-ignore:
+      - "formal/**"
 
 env:
   CARGO_TERM_COLOR: always
