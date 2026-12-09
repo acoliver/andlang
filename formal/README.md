@@ -783,6 +783,13 @@ Modular domains can constrain the incoming target and capture count. Each call s
 
 This covers a restricted nonescaping callback protocol. It does not implement sorting, arbitrary receiver instructions, forwarded closures, stored closures or source conversion. Capture compatibility is checked at passage. Explicit operands are checked at reachable invocations. A full source checker must also type unused bodies. The modular example fixes the callback target and has no captures. General interface abstraction across interchangeable targets remains open.
 
+[CaptureOrder](theories/CaptureOrder.v) checks two exclusive captures of
+the same type through two invocations with an explicit owned argument.
+Both orders certify. The first capture receives the argument and the
+second supplies the result. The execution theorems fix both the value
+and the surviving caller store for all integer contents and either order.
+The checked behavior is for this graph and its fixed lifted body.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
