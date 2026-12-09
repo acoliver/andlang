@@ -34,3 +34,5 @@ theories/Origins.v
 theories/OriginsAssumptions.v
 theories/Witness.v
 theories/WitnessAssumptions.v
+theories/Validator.v
+theories/ValidatorAssumptions.v

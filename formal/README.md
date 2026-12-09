@@ -437,6 +437,27 @@ exceptional edges), a combined state and simulation, and correspondence
 between emitted evidence and those judgments. Keep the claim at “rules
 proved, checker tested” where applicable until that link is proved.
 
+### validate finite origin certificates and prove exact agreement
+
+[Proof and examples](theories/Validator.v)
+
+The executable `validate` checks a finite adjacency list, an entry,
+an executable exit predicate and a table of (node, environment) pairs.
+Only the table comes from the prover. Every listed row must justify
+every edge, including back edges. An empty adjacency list requires the
+exit predicate. A missing node fails. Tests cover a two-origin join with
+a loop and forged tables.
+
+`validate_exact` proves both directions for that table and exit test.
+`validated_safety` connects acceptance to generation safety on every
+finite walk. This includes cycles without unrolling them. It does not
+prove that the supplied graph faithfully represents source, that the
+exit test captures intent, or that there is a terminating search for a
+table. This reference implementation uses linear membership and exact
+list equality. Keep alternative states distinct. A production index can
+accelerate lookup if it preserves the same answer. No compiler integration
+or combined ownership certificate is claimed.
+
 ## Not modeled yet
 
 The extensions above cover parts of this list separately. A single
