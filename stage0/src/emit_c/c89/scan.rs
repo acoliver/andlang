@@ -391,19 +391,38 @@ pub fn preprocessor_flags(lines: &[String]) -> Vec<bool> {
     flags
 }
 
-/// A struct layout: the ordered top-level field names of a `struct NAME { ... }`.
-pub type Layout = Vec<String>;
+/// A struct field: its name, the type it was declared with, and the ordered
+/// field names of that type when it is a known nested aggregate struct (so a
+/// braced initializer can be flattened into full field-path assignments).
+#[derive(Clone)]
+pub struct Field {
+    pub name: String,
+    pub ty: String,
+    pub sub: Option<Vec<String>>,
+}
 
-/// Map every `struct NAME { ... }` to its ordered field names. Returns `None`
-/// for bodies that cannot be parsed (e.g. a top-level union, as in an enum).
+/// A struct layout: the ordered top-level fields of a `struct NAME { ... }` or
+/// a `typedef struct { ... } NAME;`.
+pub type Layout = Vec<Field>;
+
+/// Map every `struct NAME { ... }` and `typedef struct { ... } NAME;` to its
+/// ordered fields. Bodies that cannot be parsed (e.g. a top-level union, as in
+/// an enum) are skipped.
 pub fn build_struct_layouts(text: &str) -> Vec<(String, Layout)> {
     let mut layouts = Vec::new();
     let bytes = text.as_bytes();
     let mut i = 0;
-    while i + 6 <= bytes.len() {
-        if &text[i..i + 6] == "struct" {
+    while i < bytes.len() {
+        if bytes[i] == b's' && i + 6 <= bytes.len() && &text[i..i + 6] == "struct" {
             if let Some((name, next_i)) = struct_at(text, i) {
                 layouts.extend(struct_at_layouts(text, i, &name));
+                i = next_i;
+                continue;
+            }
+        }
+        if bytes[i] == b't' && i + 7 <= bytes.len() && &text[i..i + 7] == "typedef" {
+            if let Some((name, next_i)) = typedef_struct_at(text, i) {
+                layouts.extend(typedef_struct_layouts(text, i, &name));
                 i = next_i;
                 continue;
             }
@@ -411,6 +430,73 @@ pub fn build_struct_layouts(text: &str) -> Vec<(String, Layout)> {
         i += 1;
     }
     layouts
+}
+
+/// The layouts with nested struct types resolved: for each field whose type is
+/// another known struct, its field names are recorded so a braced initializer
+/// can be flattened to full field-path assignments. Runs to a fixed point so
+/// chains of nested structs resolve.
+pub fn resolve_nested(layouts: &[(String, Layout)]) -> Vec<(String, Layout)> {
+    let mut map: Vec<(String, Layout)> = layouts.to_vec();
+    for _ in 0..4 {
+        let mut changed = false;
+        // Snapshot the current (name -> field names) pairs so the lookup does
+        // not borrow `map` while it is being mutated.
+        let snapshot: Vec<(String, Vec<String>)> =
+            map.iter().map(|(n, l)| (n.clone(), l.iter().map(|f| f.name.clone()).collect())).collect();
+        for (_, layout) in map.iter_mut() {
+            for field in layout.iter_mut() {
+                if field.sub.is_some() || field.ty.is_empty() {
+                    continue;
+                }
+                if let Some((_, names)) = snapshot.iter().find(|(n, _)| *n == field.ty) {
+                    field.sub = Some(names.clone());
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    map
+}
+
+/// If an anonymous `typedef struct { ... } NAME;` starts at the `typedef`
+/// keyword at `start`, return the typedef name and the index to resume from.
+/// Named `typedef struct TAG { ... } NAME;` forms are handled by `struct_at`.
+fn typedef_struct_at(text: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = text.as_bytes();
+    let mut j = skip_ws_bs(bytes, start + 7);
+    if j >= bytes.len() || &text[j..j + 6] != "struct" {
+        return None;
+    }
+    j = skip_ws_bs(bytes, j + 6);
+    if j >= bytes.len() || bytes[j] != b'{' {
+        return None;
+    }
+    let close = match_brace(text, j)?;
+    // The typedef name is the identifier between `}` and the terminating `;`.
+    let after = &text[close + 1..];
+    let semi = after.find(';')?;
+    let name = last_ident(&after[..semi])?;
+    Some((name, close + 1 + semi + 1))
+}
+
+/// The layout of the anonymous struct whose body opens inside `typedef_struct_at`'s scan.
+fn typedef_struct_layouts(text: &str, start: usize, name: &str) -> Vec<(String, Layout)> {
+    let bytes = text.as_bytes();
+    let mut j = skip_ws_bs(bytes, start + 7);
+    j = skip_ws_bs(bytes, j + 6);
+    let close = match match_brace(text, j) {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+    let body = &text[j + 1..close];
+    match parse_fields(body) {
+        Some(fields) => vec![(name.to_string(), fields)],
+        None => Vec::new(),
+    }
 }
 
 /// If a named struct definition starts at the `struct` keyword at `start`,
@@ -463,13 +549,16 @@ fn skip_ws_bs(bytes: &[u8], from: usize) -> usize {
     i
 }
 
-/// Parse a struct body into ordered top-level field names. Returns `None` if
-/// the body has a top-level union (an enum) or no fields.
+/// Parse a struct body into ordered top-level fields. Returns `None` if the
+/// body has a top-level union (an enum) or no fields. A field whose type is a
+/// known nested aggregate struct records that struct's fields, so a braced
+/// initializer for it can be flattened to full field-path assignments.
 pub fn parse_fields(body: &str) -> Option<Layout> {
     let bytes = body.as_bytes();
     let mut fields: Layout = Vec::new();
     let mut depth = 0i32;
     let mut cur = String::new();
+    let mut decl_ty = String::new();
     let mut in_str: Option<u8> = None;
     let mut i = 0;
     while i < bytes.len() {
@@ -497,9 +586,18 @@ pub fn parse_fields(body: &str) -> Option<Layout> {
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth -= 1,
             ';' if depth == 0 => {
-                if let Some(f) = last_ident(&cur) {
-                    fields.push(f);
+                fields.extend(make_fields(&cur, &decl_ty));
+                cur.clear();
+                decl_ty.clear();
+            }
+            ',' if depth == 0 => {
+                // A comma-separated declarator list: `and_location caller, library`.
+                // The type prefix is captured once (on the first declarator) and
+                // shared by every declarator in the list.
+                if decl_ty.is_empty() {
+                    decl_ty = leading_type(&cur);
                 }
+                fields.extend(make_fields_named(&cur, &decl_ty));
                 cur.clear();
             }
             _ => {}
@@ -507,14 +605,69 @@ pub fn parse_fields(body: &str) -> Option<Layout> {
         cur.push(ch);
         i += 1;
     }
-    if let Some(f) = last_ident(&cur) {
-        fields.push(f);
-    }
+    fields.extend(make_fields(&cur, &decl_ty));
+    fields.retain(|f| !f.name.is_empty());
     if fields.is_empty() {
         None
     } else {
         Some(fields)
     }
+}
+
+/// The type prefix of a field declaration: everything before the declarator
+/// name, including pointer stars and qualifiers. Used so each declarator in a
+/// comma-separated list (`and_location caller, library`) shares one type.
+fn leading_type(decl: &str) -> String {
+    let cleaned = decl.trim().trim_end_matches(';').trim();
+    let bytes = cleaned.as_bytes();
+    // The declarator name is the identifier immediately after the last top-level
+    // `*`; with no star it is the final identifier.
+    let mut star = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'*' {
+            star = Some(i);
+        }
+    }
+    if let Some(s) = star {
+        let after = &cleaned[s + 1..];
+        let name_off = after.len() - after.trim_start().len();
+        return cleaned[..s + 1 + name_off].trim().to_string();
+    }
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.len() <= 1 {
+        return String::new();
+    }
+    words[..words.len() - 1].join(" ")
+}
+
+/// Build the field(s) for one declarator piece, sharing `prefix` as its type.
+fn make_fields_named(decl: &str, prefix: &str) -> Layout {
+    let piece = decl.trim().trim_end_matches(';').trim();
+    if piece.is_empty() {
+        return Vec::new();
+    }
+    let name = last_ident(piece).unwrap_or_default();
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let ty = if prefix.is_empty() {
+        let idx = piece.rfind(&name).unwrap_or(0);
+        piece[..idx].trim().trim_end_matches('*').trim().to_string()
+    } else {
+        prefix.to_string()
+    };
+    vec![Field { name, ty, sub: None }]
+}
+
+/// Build the field(s) of one complete top-level field declaration (ending at a
+/// `;`). `decl_ty` is the type prefix captured for a multi-declarator list; when
+/// empty it is derived from `decl`.
+fn make_fields(decl: &str, decl_ty: &str) -> Layout {
+    if !decl_ty.is_empty() {
+        return make_fields_named(decl, decl_ty);
+    }
+    let prefix = leading_type(decl);
+    make_fields_named(decl, &prefix)
 }
 
 /// The last identifier of a field declaration, ignoring array dimensions and

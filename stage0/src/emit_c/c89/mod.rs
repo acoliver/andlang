@@ -30,11 +30,12 @@ mod cl;
 mod hoist;
 mod scan;
 
-use scan::build_struct_layouts;
+use scan::{build_struct_layouts, resolve_nested};
 
 /// Shared state for one run of the post-processor.
 pub struct Ctx {
-    /// `struct NAME` -> ordered field names, for positional rewrites.
+    /// `struct NAME` / `typedef struct { ... } NAME` -> ordered fields, for
+    /// positional and nested field-path rewrites.
     pub layouts: Vec<(String, scan::Layout)>,
     /// Counter for unique block-local temporary names.
     pub temp: usize,
@@ -42,10 +43,11 @@ pub struct Ctx {
 
 impl Ctx {
     fn new(text: &str) -> Ctx {
-        Ctx { layouts: build_struct_layouts(text), temp: 0 }
+        let layouts = resolve_nested(&build_struct_layouts(text));
+        Ctx { layouts, temp: 0 }
     }
 
-    pub fn layout(&self, ty: &str) -> Option<&[String]> {
+    pub fn layout(&self, ty: &str) -> Option<&[scan::Field]> {
         self.layouts.iter().find(|(n, _)| n == ty).map(|(_, f)| f.as_slice())
     }
 }

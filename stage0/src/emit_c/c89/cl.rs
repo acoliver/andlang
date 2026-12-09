@@ -256,8 +256,8 @@ fn rewrite_cl_decl(cl: &Cl, decl: &DeclInit, ctx: &Ctx) -> Vec<String> {
     }
 }
 
-/// A positional CL: use field assignments when a layout is known (mid-block
-/// positional assignment is impossible), else keep a braced initializer.
+/// A positional CL: use field assignments when a layout is known (a braced
+/// initializer with runtime values is not valid C89), else keep the braces.
 fn positional_decl(decl: &DeclInit, cl: &Cl, ctx: &Ctx) -> Vec<String> {
     let body = cl.body.trim();
     let layout = ctx.layout(&cl.ty);
@@ -267,7 +267,9 @@ fn positional_decl(decl: &DeclInit, cl: &Cl, ctx: &Ctx) -> Vec<String> {
         }
     }
     if let Some(lay) = layout {
-        return field_assigns_positional(decl, &cl.body, lay);
+        let mut out = vec![format!("{}{} {};", decl.indent, decl.ty, decl.name)];
+        emit_positional_assigns(&mut out, decl.indent, decl.name, body, lay);
+        return out;
     }
     let const_kw = if decl.const_kw.is_empty() { "" } else { "const " };
     vec![format!("{}{}{} {} = {{{}}};", decl.indent, const_kw, decl.ty, decl.name, cl.body)]
@@ -354,22 +356,64 @@ fn strip_braces(s: &str) -> &str {
     s
 }
 
-/// Positional CL: assign each value to the matching layout field.
-fn field_assigns_positional(decl: &DeclInit, body: &str, layout: &[String]) -> Vec<String> {
-    let mut out = vec![format!("{}{} {};", decl.indent, decl.ty, decl.name)];
+/// Assign each top-level positional value to the matching layout field,
+/// flattening a braced value whose field type is a known nested struct into
+/// full field-path assignments (a braced aggregate assigned with `=` is not
+/// valid C89). A bare `0` value zeroes every field of a nested struct.
+fn emit_positional_assigns(
+    out: &mut Vec<String>,
+    indent: &str,
+    name: &str,
+    body: &str,
+    layout: &[scan::Field],
+) {
     for (idx, value) in scan::split_top(body).into_iter().enumerate() {
-        if let Some(field) = layout.get(idx) {
-            out.push(format!("{}{}.{} = {};", decl.indent, decl.name, field, value));
+        let Some(field) = layout.get(idx) else { continue };
+        match &field.sub {
+            Some(sub) => emit_nested_assigns(out, indent, &format!("{name}.{}", field.name), value, sub),
+            None => out.push(format!("{indent}{name}.{} = {};", field.name, value.trim())),
         }
     }
-    out
+}
+
+/// Assign one nested-aggregate field. The nested layout is the list of field
+/// NAMES (a braced value is flattened against it; a bare `0` zeroes every
+/// nested field; anything else is assigned directly).
+fn emit_nested_assigns(out: &mut Vec<String>, indent: &str, path: &str, value: &str, names: &[String]) {
+    let value = value.trim();
+    if value == "0" {
+        for f in names {
+            out.push(format!("{indent}{path}.{f} = 0;"));
+        }
+        return;
+    }
+    if let Some(inner) = strip_braces_opt(value) {
+        emit_positional_names(out, indent, path, inner, names);
+        return;
+    }
+    out.push(format!("{indent}{path} = {value};"));
+}
+
+/// Assign each top-level positional value to the matching field name, flattening
+/// a braced value whose field has a known nested layout.
+fn emit_positional_names(out: &mut Vec<String>, indent: &str, name: &str, body: &str, names: &[String]) {
+    for (idx, value) in scan::split_top(body).into_iter().enumerate() {
+        let Some(field) = names.get(idx) else { continue };
+        out.push(format!("{indent}{name}.{field} = {};", value.trim()));
+    }
+}
+
+fn strip_braces_opt(s: &str) -> Option<&str> {
+    let s = s.trim();
+    let inner = s.strip_prefix('{')?.strip_suffix('}')?;
+    Some(inner)
 }
 
 /// `{ 0 }` CL: assign 0 to every layout field.
-fn zero_assigns(decl: &DeclInit, layout: &[String]) -> Vec<String> {
+fn zero_assigns(decl: &DeclInit, layout: &[scan::Field]) -> Vec<String> {
     let mut out = vec![format!("{}{} {};", decl.indent, decl.ty, decl.name)];
     for field in layout {
-        out.push(format!("{}{}.{} = 0;", decl.indent, decl.name, field));
+        out.push(format!("{}{}.{} = 0;", decl.indent, decl.name, field.name));
     }
     out
 }
@@ -560,16 +604,38 @@ fn block_wrap(stmt: &str, smask: &str, ctx: &mut Ctx) -> Vec<String> {
         let line_start = stmt[..start].rfind('\n').map(|p| p + 1).unwrap_or(0);
         let prefix = &stmt[line_start..start];
         let (indent, label) = split_label(prefix);
-        let init_body = cl_init_body(body, &ty, ctx);
         let replaced = replace_cl_with_temp(stmt, start, close + 1, None);
+        let layout = ctx.layout(&ty).map(|l| l.to_vec());
+        // Without a known layout, fall back to a braced initializer (only valid
+        // when every value is a compile-time constant).
+        let Some(layout) = layout else {
+            let init_body = cl_init_body(body, &ty, ctx);
+            if let Some(label) = label {
+                let stripped = strip_leading_label(&replaced);
+                return vec![format!("{indent}{label}{{ {ty} and_c89_t = {{{init_body}}}; {stripped} }}")];
+            }
+            ctx.temp += 1;
+            let temp = format!("and_c89_t{}", ctx.temp);
+            let replaced = replace_cl_with_temp(stmt, start, close + 1, Some(&temp));
+            return vec![format!("{indent}{ty} {temp} = {{{init_body}}};"), replaced];
+        };
+        // With a layout, build the temporary by field assignment so runtime
+        // values stay valid C89 (a braced aggregate initializer must be constant).
         if let Some(label) = label {
             let stripped = strip_leading_label(&replaced);
-            return vec![format!("{indent}{label}{{ {ty} and_c89_t = {{{init_body}}}; {stripped} }}")];
+            let mut lines = vec![format!("{indent}{label}{{"), format!("{indent}    {ty} and_c89_t;")];
+            emit_positional_assigns(&mut lines, &format!("{indent}    "), "and_c89_t", body, &layout);
+            lines.push(format!("{indent}    {stripped}"));
+            lines.push(format!("{indent}}}"));
+            return lines;
         }
         ctx.temp += 1;
         let temp = format!("and_c89_t{}", ctx.temp);
         let replaced = replace_cl_with_temp(stmt, start, close + 1, Some(&temp));
-        return vec![format!("{indent}{ty} {temp} = {{{init_body}}};"), replaced];
+        let mut lines = vec![format!("{indent}{ty} {temp};")];
+        emit_positional_assigns(&mut lines, indent, &temp, body, &layout);
+        lines.push(replaced);
+        return lines;
     }
     vec![stmt.to_string()]
 }
@@ -594,10 +660,10 @@ fn cl_init_body(body: &str, ty: &str, ctx: &Ctx) -> String {
     body.to_string()
 }
 
-fn positional_from_designators(fields: &Designators, layout: &[String]) -> String {
+fn positional_from_designators(fields: &Designators, layout: &[scan::Field]) -> String {
     let mut vals = vec!["0"; layout.len()];
     for (path, v) in fields {
-        if let Some(idx) = layout.iter().position(|f| f == path) {
+        if let Some(idx) = layout.iter().position(|f| f.name == *path) {
             vals[idx] = v;
         }
     }
