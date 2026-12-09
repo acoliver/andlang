@@ -84,7 +84,7 @@ Inductive phase :=
 | Capture (todo : loans) (after : phase)
 | Validate (todo : list (access * bool)) (after : phase)
 | Restore (outer : scope) (next : nat)
-| Selecting (name : nat) (root : place) (z : Z) (q : nat) (t : ty)
+| Selecting (name : nat) (root : place) (z : N) (q : nat) (t : ty)
 | CheckPath (p : place) (after : phase)
 | Breaking (a : access) (v : value) (next : nat)
 | Jobs (todo : list job) (locks : loans) (after : phase)
@@ -239,19 +239,21 @@ Fixpoint elements (t : ty) : list path :=
   | Int _ => [[]] | Unit _ => []
   | Record l r => map (cons Fst) (elements l) ++ map (cons Snd) (elements r)
   end.
-Definition select (n : nat) p (z : Z) q t (go : phase -> control) : effect control :=
-  if Z.ltb z 0 then Panic (Panics.NegativeIndex z) else
+Definition select (n : nat) p (i : N) q t (go : phase -> control) : effect control :=
   let ps := elements t in
-  match nth_error ps (Z.to_nat z) with
-  | None => Panic (Panics.BadIndex (Z.to_nat z) (length ps))
-  | Some fs => Next (go (Jobs [Watch n p fs] [] (At q)))
-  end.
+  if N.ltb i (N.of_nat (length ps)) then
+    match nth_error ps (N.to_nat i) with
+    | None => Bad
+    | Some fs => Next (go (Jobs [Watch n p fs] [] (At q)))
+    end
+  else Panic (Panics.BadIndex i (length ps)).
 Definition deliver_step f stack v k : effect control :=
   let go := State f stack in
   match k with
   | IndexInto n p q =>
       match v, authorize (layout_of f) (effective f) Read (Owner p) with
-      | Int z, Some (root,_) => ShapeOf root (fun t => go (Selecting n p z q t))
+      | Int z, Some (root,_) => if Z.ltb z 0 then Bad else
+          ShapeOf root (fun t => go (Selecting n p (Z.to_N z) q t))
       | _,_ => Bad end
   | Ignore q => Next (go (At q))
   | Store a q => Write (layout_of f) (effective f) a v (go (At q))

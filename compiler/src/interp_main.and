@@ -11,11 +11,7 @@ import self.check_main.{program_sources, owned, warned_unported}
 import self.core.{dump_core}
 import self.core_lower.{lower_program}
 import self.core_check.{validate}
-import self.interp.{run_core}
-
-/// The exit status a core that fails validation gives: a bug in the
-/// lowering, not in the program, and not a form awaiting a port.
-const INVALID_CORE: i32 = 70
+import self.interp.{run_core, INVALID_CORE}
 
 pub fn interp_command(o: Options) -> i32 {
     const src = match program_sources(o) {

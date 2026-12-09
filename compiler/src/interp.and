@@ -8,6 +8,7 @@
 // (const_ops.and), so a constant and a run-time value cannot disagree.
 
 import self.core.{CoreProgram, CoreOp, CoreTerm, Lit, Prim, Input, Site}
+import self.core_sites.{op_check, term_check}
 import self.value.{Value, Wide, wide, wrap}
 import self.const_ops.{int_op, int_unary, float_op, compare_values, Stop}
 import self.diag.{line_col}
@@ -26,6 +27,18 @@ const PANIC_STATUS: i32 = 101
 
 /// The status of a program that needs something not ported yet.
 const NOT_PORTED: i32 = 3
+
+/// The exit status of a core that fails validation, or of a run that
+/// would panic where the core marks no check site: a bug in the
+/// lowering, not in the program, and not a form awaiting a port.
+pub const INVALID_CORE: i32 = 70
+
+/// Diagnostic location and permission to report a guest panic. A callee
+/// may choose its own location without losing an unmarked caller edge.
+copy struct Spot {
+    site: Site
+    marked: bool
+}
 
 /// Runs the program from its entry; returns the exit status.
 pub fn run_core(p: CoreProgram) -> i32 {
@@ -53,7 +66,7 @@ pub fn run_core(p: CoreProgram) -> i32 {
 /// runs (`interp_mem.enter`), so that a pointer can name one. `caller`
 /// is the call that entered the standard library, for a library
 /// function.
-fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut heap: Heap) -> Value {
+fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Spot?, mut heap: Heap) -> Value {
     ref f = p.fns[i]
     var slots = List[Value].with_capacity(f.slots as usize)
     while slots.len() < f.slots as usize {
@@ -77,9 +90,9 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut hea
     loop {
         ref blk = f.blocks[b]
         for (k, op) in blk.ops.enumerate() {
-            step(p, op, reported(f.library, blk.sites[k], caller), mut vals, frame, mut moved, mut heap)
+            step(p, op, reported(f.library, Spot { site: blk.sites[k], marked: op_check(op) is Some(_) }, caller), mut vals, frame, mut moved, mut heap)
         }
-        const site = reported(f.library, blk.sites[blk.ops.len()], caller)
+        const spot = reported(f.library, Spot { site: blk.sites[blk.ops.len()], marked: term_check(blk.term) is Some(_) }, caller)
         match blk.term {
             .Ret(v) => {
                 const r = match v {
@@ -91,8 +104,8 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut hea
             },
             .Goto(t) => { b = t as usize },
             .Branch(c, t, e) => { b = if truth(vals[c as usize]) { t as usize } else { e as usize } },
-            .Abort(inputs) => abort(p, site, text(inputs[..], vals[..]).as_str()),
-            .ContractFail(side, c, name) => contract_failed(p, side, p.clauses[c as usize].text.as_str(), name.as_str(), if side is .Precondition { caller } else { Some(site) }),
+            .Abort(inputs) => abort(p, spot, text(inputs[..], vals[..]).as_str()),
+            .ContractFail(side, c, name) => contract_failed(p, side, p.clauses[c as usize].text.as_str(), name.as_str(), spot, if side is .Precondition { caller } else { Some(spot) }),
             .Exit(v) => process.exit(status(int(vals[v as usize]))),
             .Unreachable => panic("the interpreter reached unreachable code in {f.name}"),
             .Refuse(what) => refuse(what.as_str(), f.source),
@@ -100,7 +113,7 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Site?, mut hea
     }
 }
 
-fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], frame: usize, mut moved: List[bool], mut heap: Heap) {
+fn step(p: CoreProgram, op: CoreOp, spot: Spot, mut vals: List[Value], frame: usize, mut moved: List[bool], mut heap: Heap) {
     match op {
         .Const(v, l) => { vals[v as usize] = literal(p.lits[l as usize]) },
         .Load(v, s) => {
@@ -122,23 +135,23 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], frame: us
                     live(moved[..], s)
                 }
             }
-            const r = compute(p, prim, inputs[..], vals[..], frame, site, mut heap)
+            const r = compute(p, prim, inputs[..], vals[..], frame, spot, mut heap)
             if out is Some(v) {
                 vals[v as usize] = r
             }
         },
         // A call into the library from outside it is where its panics
-        // are reported; within it, `site` is already that call. The call
+        // are reported; within it, `spot` is already that call. The call
         // is also where a precondition of the callee fails.
         .Call(out, callee, inputs) => {
-            const r = call_with(p, callee as usize, None, inputs[..], vals[..], Some(site), mut heap)
+            const r = call_with(p, callee as usize, None, inputs[..], vals[..], Some(spot), mut heap)
             if out is Some(v) {
                 vals[v as usize] = r
             }
         },
         .CallValue(out, fv, inputs) => {
             var (callee, first) = callee_of(p, vals[fv as usize])
-            const r = call_with(p, callee, take first, inputs[..], vals[..], Some(site), mut heap)
+            const r = call_with(p, callee, take first, inputs[..], vals[..], Some(spot), mut heap)
             if out is Some(v) {
                 vals[v as usize] = r
             }
@@ -155,17 +168,17 @@ fn step(p: CoreProgram, op: CoreOp, site: Site, mut vals: List[Value], frame: us
         },
         .Drop(s, path, glue) => {
             const at = locate(heap, frame, s as usize, path[..], vals[..])
-            drop_at(p, glue, take at, site, mut heap)
+            drop_at(p, glue, take at, spot, mut heap)
         },
     }
 }
 
 /// Destroys what is at address `at` with glue `glue`: it is taken out,
 /// leaving `()`, and destroyed.
-fn drop_at(p: CoreProgram, glue: u32, take at: Value, site: Site, mut heap: Heap) {
+fn drop_at(p: CoreProgram, glue: u32, take at: Value, spot: Spot, mut heap: Heap) {
     const v = load(heap, at)
     store(mut heap, at, Value.Unit)
-    destroy(p, glue, take v, site, mut heap)
+    destroy(p, glue, take v, spot, mut heap)
 }
 
 /// The value of a literal.
@@ -208,7 +221,7 @@ fn fn_value(f: u32, inputs: [Input], vals: [Value]) -> Value {
 /// `Drop` implementation, given the address of the value (in a cell of
 /// its own, since it has been taken out of its place), then the parts
 /// of what it leaves, each by its own glue. `()` is a part moved out.
-fn destroy(p: CoreProgram, glue: u32, take v: Value, site: Site, mut heap: Heap) {
+fn destroy(p: CoreProgram, glue: u32, take v: Value, spot: Spot, mut heap: Heap) {
     if v is .Unit {
         return
     }
@@ -220,28 +233,28 @@ fn destroy(p: CoreProgram, glue: u32, take v: Value, site: Site, mut heap: Heap)
         const at = enter(mut heap, take cell)
         var args = List[Value].new()
         args.push(slot_address(at, 0))
-        const _ = call(p, f as usize, take args, Some(site), mut heap)
+        const _ = call(p, f as usize, take args, Some(spot), mut heap)
         var after = leave(mut heap, at)
         x = std.mem.replace(mut after[0], Value.Unit)
     }
     match gl.parts {
         .Leaf => {},
-        .Fields(gs) => destroy_parts(p, gs[..], take x, site, mut heap),
+        .Fields(gs) => destroy_parts(p, gs[..], take x, spot, mut heap),
         .Variants(vs) => {
             if x is .Variant(tag, _) {
-                destroy_parts(p, vs[tag as usize][..], take x, site, mut heap)
+                destroy_parts(p, vs[tag as usize][..], take x, spot, mut heap)
             }
         },
         .Elements(e) => {
             if x is .Agg(items) {
                 for item in items {
-                    destroy(p, e, item.clone(), site, mut heap)
+                    destroy(p, e, item.clone(), spot, mut heap)
                 }
             }
         },
         .Contents(c) => {
             if c is Some(k) {
-                destroy(p, k, take x, site, mut heap)
+                destroy(p, k, take x, spot, mut heap)
             }
             heap.live -= 1
         },
@@ -249,7 +262,7 @@ fn destroy(p: CoreProgram, glue: u32, take v: Value, site: Site, mut heap: Heap)
 }
 
 /// The fields of a struct or tuple, or a variant's payload, in order.
-fn destroy_parts(p: CoreProgram, gs: [u32?], take v: Value, site: Site, mut heap: Heap) {
+fn destroy_parts(p: CoreProgram, gs: [u32?], take v: Value, spot: Spot, mut heap: Heap) {
     var x = v
     const items = match take x {
         .Agg(items) | .Variant(_, items) => items,
@@ -257,22 +270,23 @@ fn destroy_parts(p: CoreProgram, gs: [u32?], take v: Value, site: Site, mut heap
     }
     for (k, g) in gs.enumerate() {
         if g is Some(i) {
-            destroy(p, i, items[k].clone(), site, mut heap)
+            destroy(p, i, items[k].clone(), spot, mut heap)
         }
     }
 }
 
-/// Where a panic at `site` is reported: in a library function, at the
-/// call that entered the library.
-fn reported(library: bool, site: Site, caller: Site?) -> Site {
+/// A library panic names the entering call; a user panic names its own
+/// site. Either way, every call and drop it propagates through must be
+/// a check site, as must the operation that raised it.
+fn reported(library: bool, own: Spot, caller: Spot?) -> Spot {
     match caller {
-        Some(c) if library => c,
-        _ => site,
+        Some(c) => Spot { site: if library { c.site } else { own.site }, marked: own.marked && c.marked },
+        None => own,
     }
 }
 
 /// A call: its arguments, after a closure's environment (`first`).
-fn call_with(p: CoreProgram, callee: usize, take first: Value?, inputs: [Input], vals: [Value], caller: Site?, mut heap: Heap) -> Value {
+fn call_with(p: CoreProgram, callee: usize, take first: Value?, inputs: [Input], vals: [Value], caller: Spot?, mut heap: Heap) -> Value {
     var args = List[Value].with_capacity(inputs.len() + 1)
     var env = first
     if take env is Some(e) {
@@ -335,7 +349,7 @@ fn lent(input: Input) -> usize {
     }
 }
 
-fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], frame: usize, site: Site, mut heap: Heap) -> Value {
+fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], frame: usize, spot: Spot, mut heap: Heap) -> Value {
     match prim {
         .Print => print(text(inputs, vals).as_str()),
         .Println => println(text(inputs, vals).as_str()),
@@ -344,30 +358,30 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], frame: us
         .Eprintln => eprintln(text(inputs, vals).as_str()),
         .Arith(op, t) => {
             const (a, b) = (int(get(inputs[0], vals)), int(get(inputs[1], vals)))
-            return checked(p, site, int_op(op, a, b, t, site.span))
+            return checked(p, spot, int_op(op, a, b, t, spot.site.span))
         },
-        .Unary(op, t) => return checked(p, site, int_unary(op, int(get(inputs[0], vals)), t, site.span)),
+        .Unary(op, t) => return checked(p, spot, int_unary(op, int(get(inputs[0], vals)), t, spot.site.span)),
         .FloatArith(op, f32_) => {
             const (a, b) = (float(get(inputs[0], vals)), float(get(inputs[1], vals)))
-            return checked(p, site, float_op(op, a, b, f32_, site.span))
+            return checked(p, spot, float_op(op, a, b, f32_, spot.site.span))
         },
         .FloatNeg => return Value.Float(-float(get(inputs[0], vals))),
         .ContractsOn(level) => return Value.Bool(p.contracts >= level),
         .IntMethod(n, t) => {
             const a = int(get(inputs[0], vals))
             const x = if inputs.len() > 1 { int(get(inputs[1], vals)) } else { wide(false, 0) }
-            return checked(p, site, int_method(n, a, x, t, site.span))
+            return checked(p, spot, int_method(n, a, x, t, spot.site.span))
         },
         .Spec(s, class) => return Value.Str(spec_text(get(inputs[0], vals), class, s)),
         .Debug(class) => return Value.Str(debug_text(get(inputs[0], vals), class)),
         .Not => return Value.Bool(!truth(get(inputs[0], vals))),
         .Format => return Value.Str(text(inputs, vals)),
         .Build | .Variant(_) | .IsVariant(_) | .VariantIndex | .FromTag | .Repeat(_) | .Field(_) | .Element | .Count | .Bound | .TextRange(..) | .Split => {
-            return aggregate(p, prim, inputs, vals, site)
+            return aggregate(p, prim, inputs, vals, spot)
         },
         .Bytes | .Chars | .CharStarts | .Lines => return pieces(prim, string(get(inputs[0], vals)).as_str()),
-        .Text(name) => return text_op(p, name, inputs, vals, frame, site, mut heap),
-        .Range(has_lo, has_hi) => return range(p, site, has_lo, has_hi, inputs, vals, heap),
+        .Text(name) => return text_op(p, name, inputs, vals, frame, spot, mut heap),
+        .Range(has_lo, has_hi) => return range(p, spot, has_lo, has_hi, inputs, vals, heap),
         .StaticAddr(k) => return static_address(k),
         .FnValue(f) => return fn_value(f, inputs, vals),
         .ConvertFloat(t) => return convert(get(inputs[0], vals), t),
@@ -375,7 +389,7 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], frame: us
         .Host(h) => return host_call(h, values(inputs, vals)[..], p.args[..], mut heap),
         .Raw(name) => {
             if (name == "MemAlloc" && overflows(inputs, vals, 0)) || (name == "MemRealloc" && overflows(inputs, vals, 1)) {
-                abort(p, site, "capacity overflow")
+                abort(p, spot, "capacity overflow")
             }
             return raw(name, inputs, vals, mut heap)
         },
@@ -396,7 +410,7 @@ fn compute(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], frame: us
 
 /// The primitives that build, take apart, count or slice aggregates
 /// and text.
-fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: Site) -> Value {
+fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], spot: Spot) -> Value {
     match prim {
         .Build | .Variant(_) => {
             var items = List[Value].with_capacity(inputs.len())
@@ -435,11 +449,11 @@ fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], site: S
         .Bound => {
             const (i, n) = (int(get(inputs[0], vals)), int(get(inputs[1], vals)))
             if i.cmp(n) >= 0 {
-                abort(p, site, "index out of bounds: the len is {n.to_string()} but the index is {i.to_string()}")
+                abort(p, spot, "index out of bounds: the len is {n.to_string()} but the index is {i.to_string()}")
             }
             Value.Int(i)
         },
-        .TextRange(has_lo, has_hi) => text_range(p, site, has_lo, has_hi, inputs, vals),
+        .TextRange(has_lo, has_hi) => text_range(p, spot, has_lo, has_hi, inputs, vals),
         .Split => split(string(get(inputs[0], vals)).as_str(), string(get(inputs[1], vals)).as_str()),
         _ => panic("the interpreter has no aggregate primitive for this"),
     }
@@ -495,16 +509,16 @@ fn lines(s: str) -> Value {
 }
 
 /// The view `lo..hi` of the `len` elements at a pointer (`Prim.Range`).
-fn range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [Input], vals: [Value], heap: Heap) -> Value {
+fn range(p: CoreProgram, spot: Spot, has_lo: bool, has_hi: bool, inputs: [Input], vals: [Value], heap: Heap) -> Value {
     const (len, lo, hi) = (int(get(inputs[1], vals)).mag, int(get(inputs[2], vals)).mag, int(get(inputs[3], vals)).mag)
     if has_lo && !has_hi && lo > len {
-        abort(p, site, "range start index {lo} out of range for slice of length {len}")
+        abort(p, spot, "range start index {lo} out of range for slice of length {len}")
     }
     if lo > hi {
-        abort(p, site, "slice index starts at {lo} but ends at {hi}")
+        abort(p, spot, "slice index starts at {lo} but ends at {hi}")
     }
     if hi > len {
-        abort(p, site, "range end index {hi} out of range for slice of length {len}")
+        abort(p, spot, "range end index {hi} out of range for slice of length {len}")
     }
     var parts = List[Value].new()
     parts.push(offset(heap, get(inputs[0], vals), lo as! i64))
@@ -536,23 +550,23 @@ fn split(s: str, sep: str) -> Value {
 
 /// `s[lo..hi]` of a `str`, checked as the C runtime's `and_str_slice`
 /// does: the range, then each bound on a character boundary.
-fn text_range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [Input], vals: [Value]) -> Value {
+fn text_range(p: CoreProgram, spot: Spot, has_lo: bool, has_hi: bool, inputs: [Input], vals: [Value]) -> Value {
     const s = string(get(inputs[0], vals))
     const (lo, hi) = (int(get(inputs[1], vals)).mag, int(get(inputs[2], vals)).mag)
     const len = s.len() as u64
     if has_lo && !has_hi && lo > len {
-        abort(p, site, "range start index {lo} out of range for slice of length {len}")
+        abort(p, spot, "range start index {lo} out of range for slice of length {len}")
     }
     if lo > hi {
-        abort(p, site, "slice index starts at {lo} but ends at {hi}")
+        abort(p, spot, "slice index starts at {lo} but ends at {hi}")
     }
     if hi > len {
-        abort(p, site, "range end index {hi} out of range for slice of length {len}")
+        abort(p, spot, "range end index {hi} out of range for slice of length {len}")
     }
     for i in [lo, hi] {
         // A byte that continues a UTF-8 sequence is not a boundary.
         if i < len && (s.as_str().byte_at(i as! usize) & 0xC0) == 0x80 {
-            abort(p, site, "byte index {i} is not a char boundary")
+            abort(p, spot, "byte index {i} is not a char boundary")
         }
     }
     Value.Str(s.as_str()[lo as! usize..hi as! usize].to_string())
@@ -560,7 +574,7 @@ fn text_range(p: CoreProgram, site: Site, has_lo: bool, has_hi: bool, inputs: [I
 
 /// A text built-in (`Prim.Text`), as the C runtime's `and_string_*` and
 /// `and_str_*` functions behave; capacity is not observable.
-fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usize, site: Site, mut heap: Heap) -> Value {
+fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usize, spot: Spot, mut heap: Heap) -> Value {
     match name {
         "StringNew" | "StringWithCapacity" => Value.Str(String.new()),
         "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => Value.Str(string(get(inputs[0], vals))),
@@ -584,7 +598,7 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usi
             const s = string(get(inputs[0], vals))
             const i = int(get(inputs[1], vals))
             if i.neg || i.mag >= s.len() as u64 {
-                abort(p, site, "index out of bounds: the len is {s.len()} but the index is {i.to_string()}")
+                abort(p, spot, "index out of bounds: the len is {s.len()} but the index is {i.to_string()}")
             }
             Value.Int(wide(false, s.as_str().byte_at(i.mag as! usize) as u64))
         },
@@ -592,12 +606,12 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usi
         "ToDigit" => {
             const radix = int(get(inputs[1], vals)).mag
             if radix < 2 || radix > 36 {
-                abort(p, site, "to_digit: radix must be between 2 and 36")
+                abort(p, spot, "to_digit: radix must be between 2 and 36")
             }
             const c = char.from_u32(int(get(inputs[0], vals)).mag as! u32).unwrap()
             option_of(digit(c, radix))
         },
-        "StringPushStr" | "StringPush" | "StringPop" | "StringClear" | "StringTruncate" | "FormatterWriteStr" => edit_text(p, name, inputs, vals, frame, site, mut heap),
+        "StringPushStr" | "StringPush" | "StringPop" | "StringClear" | "StringTruncate" | "FormatterWriteStr" => edit_text(p, name, inputs, vals, frame, spot, mut heap),
         "FloatToString" => {
             const x = float(get(inputs[0], vals))
             Value.Str("{x}")
@@ -620,7 +634,7 @@ fn read_text(name: str, inputs: [Input], vals: [Value]) -> Value {
 }
 
 /// A `String` built-in that changes the lent string in place.
-fn edit_text(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usize, site: Site, mut heap: Heap) -> Value {
+fn edit_text(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usize, spot: Spot, mut heap: Heap) -> Value {
     match name {
         "StringPushStr" => {
             const tail = string(get(inputs[1], vals))
@@ -667,7 +681,7 @@ fn edit_text(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: u
             if n < s.len() {
                 // A byte that continues a UTF-8 sequence is not a boundary.
                 if (s.as_str().byte_at(n) & 0xC0) == 0x80 {
-                    abort(p, site, "byte index {n} is not a char boundary")
+                    abort(p, spot, "byte index {n} is not a char boundary")
                 }
                 s.truncate(n)
             }
@@ -713,13 +727,13 @@ fn string(take v: Value) -> String {
     }
 }
 
-/// The result of an integer operation, or the panic it raised at `site`.
-fn checked(p: CoreProgram, site: Site, take r: Result[Value, Stop]) -> Value {
+/// The result of an integer operation, or the panic it raised at `spot`.
+fn checked(p: CoreProgram, spot: Spot, take r: Result[Value, Stop]) -> Value {
     var res = r
     match take res {
         Ok(v) => v,
         Err(stop) => match stop {
-            .Panic(msg, _) => abort(p, site, msg),
+            .Panic(msg, _) => abort(p, spot, msg),
             _ => panic("the interpreter met an integer operation it cannot evaluate"),
         },
     }
@@ -745,11 +759,12 @@ fn text(inputs: [Input], vals: [Value]) -> String {
     out
 }
 
-/// A panic at `site`: standard output is flushed, then the message and
-/// the location on standard error, and the process ends
-/// (`and_panic` in the C runtime).
 /// `and_contract_failed`: the contract and where it failed, status 101.
-fn contract_failed(p: CoreProgram, side: ContractSide, text: str, name: str, at: Site?) -> Never {
+fn contract_failed(p: CoreProgram, side: ContractSide, text: str, name: str, own: Spot, at: Spot?) -> Never {
+    guard(own, text)
+    if at is Some(s) {
+        guard(s, text)
+    }
     const (what, how) = match side {
         .Precondition => ("precondition", "called at"),
         .Postcondition => ("postcondition", "at"),
@@ -759,8 +774,8 @@ fn contract_failed(p: CoreProgram, side: ContractSide, text: str, name: str, at:
     eprint("panic: {what} failed: {text}\n")
     match at {
         Some(s) => {
-            ref f = p.files[s.file as usize]
-            const (line, col) = line_col(f.text.as_str(), s.span.start)
+            ref f = p.files[s.site.file as usize]
+            const (line, col) = line_col(f.text.as_str(), s.site.span.start)
             eprint("  in {name}, {how} {f.name}:{line}:{col}\n")
         },
         None => eprint("  in {name}\n"),
@@ -776,9 +791,20 @@ fn refuse(what: str, function: u32) -> Never {
     process.exit(NOT_PORTED)
 }
 
-fn abort(p: CoreProgram, site: Site, msg: str) -> Never {
-    ref f = p.files[site.file as usize]
-    const (line, col) = line_col(f.text.as_str(), site.span.start)
+/// A run may end with a panic only at a check site (`core_sites`). A
+/// panic anywhere else is a bug in the classification or in the
+/// lowering, so the run ends as one with invalid core does.
+fn guard(spot: Spot, msg: str) {
+    if !spot.marked {
+        eprint("internal error: invalid core: a panic at an operation that is not a check site: {msg}\n")
+        process.exit(INVALID_CORE)
+    }
+}
+
+fn abort(p: CoreProgram, spot: Spot, msg: str) -> Never {
+    guard(spot, msg)
+    ref f = p.files[spot.site.file as usize]
+    const (line, col) = line_col(f.text.as_str(), spot.site.span.start)
     eprint("panic: {msg}\n  at {f.name}:{line}:{col}\n")
     process.exit(PANIC_STATUS)
 }

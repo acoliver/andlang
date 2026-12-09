@@ -1,4 +1,4 @@
-From Stdlib Require Import List ZArith.
+From Stdlib Require Import List ZArith Lia.
 From Core0 Require Import Syntax Memory Typing Effects CallGraph CallCases LastCases.
 From Core0 Require Core1 Core2 Panics Exit.
 Import ListNotations Core1 Core2 Effects CallGraph CallCases LastCases.
@@ -11,21 +11,21 @@ Proof.
   - apply in_app_or in H. destruct H as [H|H]; apply in_map_iff in H;
       destruct H as [p [<- E]]; simpl; auto.
 Qed.
-Theorem selection_exact : forall n p z q t go,
-  match select n p z q t go with
-  | Panic r => Panics.defined r /\ ((z < 0)%Z \/ length (elements t) <= Z.to_nat z)
-  | Next k => (0 <= z)%Z /\ Z.to_nat z < length (elements t) /\
-      exists fs, nth_error (elements t) (Z.to_nat z) = Some fs /\
+Theorem selection_exact : forall n p i q t go,
+  match select n p i q t go with
+  | Panic r => Panics.defined r /\ r = Panics.BadIndex i (length (elements t))
+  | Next k => N.to_nat i < length (elements t) /\
+      exists fs, nth_error (elements t) (N.to_nat i) = Some fs /\
         get_fields t fs = Some int_ty /\ k = go (Jobs [Watch n p fs] [] (At q))
   | _ => False
   end.
 Proof.
-  intros. unfold select. destruct (Z.ltb_spec z 0); [split; [assumption|auto]|].
-  destruct (nth_error (elements t) (Z.to_nat z)) eqn:E.
-  - split; [assumption|]. split.
-    + apply nth_error_Some. rewrite E. discriminate.
-    + eexists. split; [reflexivity|]. split; [apply element_int; eapply nth_error_In; exact E|reflexivity].
-  - apply nth_error_None in E. split; [exact E|auto].
+  intros. unfold select. destruct (N.ltb_spec i (N.of_nat (length (elements t)))).
+  - destruct (nth_error (elements t) (N.to_nat i)) eqn:E.
+    + split; [lia|]. eexists. split; [reflexivity|]. split;
+        [apply element_int; eapply nth_error_In; exact E|reflexivity].
+    + apply nth_error_None in E. lia.
+  - split; [assumption|reflexivity].
 Qed.
 
 Definition first := graph
@@ -55,6 +55,10 @@ Proof. reflexivity. Qed.
 Example at_length : run dynamic never (input 2) =
   Some (Aborted (Panics.BadIndex 2 2) moved []).
 Proof. reflexivity. Qed.
-Example below_zero : run dynamic never (input (-1)) =
-  Some (Aborted (Panics.NegativeIndex (-1)) moved []).
+(* A raw signed negative cannot represent a lowered usize. Conversion
+   belongs upstream. The converted 64-bit value uses ordinary bounds. *)
+Example malformed_signed : run dynamic never (input (-1)) = Some Wrong.
+Proof. reflexivity. Qed.
+Example converted_max : run dynamic never (input 18446744073709551615) =
+  Some (Aborted (Panics.BadIndex 18446744073709551615 2) moved []).
 Proof. reflexivity. Qed.
