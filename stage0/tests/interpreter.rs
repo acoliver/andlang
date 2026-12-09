@@ -142,8 +142,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 553, "applicable run fixtures");
-    assert_eq!(same, 539, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 556, "applicable run fixtures");
+    assert_eq!(same, 542, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,

@@ -146,7 +146,7 @@ Definition cause (fails : nat -> bool) log op :=
   | Some Panics.Raise => Some (Panics.Explicit,log)
   | Some (Panics.Assert false) => Some (Panics.Assertion,log)
   | Some (Panics.CheckIndex i n) =>
-      if Nat.leb n i then Some (Panics.BadIndex i n,log) else None
+      if Nat.leb n i then Some (Panics.BadIndex (N.of_nat i) n,log) else None
   | Some (Panics.DropEvent (Destruction.User id)) =>
       if fails id then Some (Panics.HookPanic id,log ++ [Destruction.User id]) else None
   | _ => None
