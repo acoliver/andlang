@@ -24,3 +24,5 @@ theories/Exit.v
 theories/ExitAssumptions.v
 theories/Deferred.v
 theories/DeferredAssumptions.v
+theories/Destruction.v
+theories/DestructionAssumptions.v
