@@ -68,3 +68,5 @@ theories/ModulesAssumptions.v
 theories/Flags.v
 theories/FlagCases.v
 theories/FlagCasesAssumptions.v
+theories/Loops.v
+theories/LoopsAssumptions.v
