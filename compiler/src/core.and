@@ -467,6 +467,9 @@ pub struct CoreBlock {
 pub struct CoreFn {
     /// The function's index in the checked program.
     pub source: u32
+    /// Declaration and instance that own check sites. Unlike `name`, a
+    /// lifted function is identified by its lexical closure position.
+    pub owner: String
     pub name: String
     /// The slots of the parameters, in order.
     pub params: List[u32]
@@ -532,6 +535,9 @@ pub fn dump_core(p: CoreProgram) -> String {
     }
     for (i, c) in p.clauses.enumerate() {
         out.push_str("  clause {i} {c.kind.name()}.{c.index} of {c.owner} {quoted(c.text.as_str())}\n")
+    }
+    for (i, f) in p.fns.enumerate() {
+        out.push_str("  owner {i} {quoted(f.owner.as_str())}\n")
     }
     for (i, f) in p.fns.enumerate() {
         const env = if f.env { " env" } else { "" }

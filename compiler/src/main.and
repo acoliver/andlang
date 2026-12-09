@@ -148,6 +148,7 @@ import self.emit_split
 import self.core
 import self.core_check
 import self.core_sites
+import self.core_names
 import self.core_build
 import self.core_lower
 import self.core_control

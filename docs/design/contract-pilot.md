@@ -366,10 +366,11 @@ fixture still identical interpreted and compiled.
    drops through which the panic propagates. A missing mark is invalid
    core (status 70), not a program panic (status 101). This does not
    change the source location reported to the program.
-   Not done: names for those sites, as decision 2 specifies them:
-   printed by `andlang core`, with a test that an edit above a function
-   changes none of its identities and a test of the anchor rule on an
-   inherited clause and on an invariant of another module.
+   The `owner` rows of the core dump name functions and instances;
+   closures add their position relative to the enclosing declaration.
+   What remains is to print each site's rule, anchored position and
+   repeat counter. Tests must cover edits above the function, a clause
+   inherited from a trait and an invariant declared in another module.
 3. Clause functions (decision 1).
 4. `--observe` and `--alternative` (decision 5); the weak witness of
    the weakened contract, and none for the contract as written. Its

@@ -79,13 +79,14 @@ impl Globals {
             const file = self.fns[inv as usize].decl.file
             const es = cexpr(src, file, e).span
             const text = src.texts[file as usize].as_str()[es.start as usize..es.end as usize].to_string()
+            const first_expr = self.body.exprs.len()
             var args = List[CallArg].new()
             args.push(CallArg.Borrow(self.add_expr(ExprKind.Local(subject), self.body.locals[subject as usize].ty, span)))
             const call = self.add_expr(ExprKind.Call(inv, args), Ty.Bool, span)
             const side = if entry { ContractSide.InvariantOnEntry } else { ContractSide.InvariantOnExit }
             const fail = self.add_expr(ExprKind.ContractFail(side, text, function.to_string()), Ty.Never, span)
             const index = self.fns[inv as usize].member.unwrap_or(0)
-            self.body.clause_checks.push(ClauseCheck { fail, owner: inv, kind: ClauseKind.Invariant, index, file })
+            self.body.clause_checks.push(ClauseCheck { first_expr, fail, owner: inv, kind: ClauseKind.Invariant, index, file })
             const not = self.add_expr(ExprKind.Unary(UnOp.Not, call), Ty.Bool, span)
             const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
             const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, span)

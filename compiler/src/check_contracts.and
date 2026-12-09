@@ -163,6 +163,7 @@ impl Globals {
     /// `if <on> { if !(clause) { <fail> } }` for one clause, checked in
     /// the file it is written in (a trait's, for an inherited one).
     fn contract_check(mut self, src: Sources, c: Clause, function: str) -> Stmt {
+        const first_expr = self.body.exprs.len()
         const saved = self.body.file
         self.body.file = c.file
         const cspan = cexpr(src, self.body.file, c.expr).span
@@ -174,7 +175,7 @@ impl Globals {
         self.body.file = saved
         const fail = self.add_expr(ExprKind.ContractFail(if c.kind is .Ensures { ContractSide.Postcondition } else { ContractSide.Precondition }, text, function.to_string()), Ty.Never, c.span)
         const kind = if c.kind is .Ensures { ClauseKind.Ensures } else { ClauseKind.Requires }
-        self.body.clause_checks.push(ClauseCheck { fail, owner: c.owner, kind, index: c.index, file: c.file })
+        self.body.clause_checks.push(ClauseCheck { first_expr, fail, owner: c.owner, kind, index: c.index, file: c.file })
         const not = self.add_expr(ExprKind.Unary(UnOp.Not, cond), Ty.Bool, c.span)
         const failed = self.add_block(Block { stmts: List.new(), tail: Some(fail), ty: Ty.Never })
         const test = self.add_expr(ExprKind.If(not, failed, None), Ty.Unit, c.span)

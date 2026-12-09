@@ -11,7 +11,8 @@ import self.types.{Ty, IntTy}
 import self.ir.{Expr, CallArg, LocalKind}
 import self.emit_types.{param_by_pointer}
 import self.body.{Body}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, fn_decl}
+import self.diag.{line_col}
 import self.core.{CoreOp, CoreTerm, CoreFn, Rule, Lit, Prim, Input, Step}
 import self.core_build.{new_builder}
 import self.core_lower.{Lower, Out, Unsupported, Pending}
@@ -211,6 +212,29 @@ impl Lower {
         }
     }
 
+    /// Name a lifted body from the lexical expression, not the order of
+    /// pending functions. For a closure inside an inherited clause the
+    /// position belongs to the trait declaration, not the checking impl.
+    pub fn closure_owner(self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> String {
+        const i = self.cur_fn
+        var origin = i
+        for c in b.clause_checks {
+            if c.first_expr <= e.index() && e.index() <= c.fail.index() {
+                origin = c.owner as usize
+                break
+            }
+        }
+        ref info = g.fns[origin]
+        const base = fn_decl(src, info.decl, info.member).sig_span.start
+        const span = b.exprs.get(e).span
+        const text = src.texts[info.decl.file as usize].as_str()
+        const (line, col) = line_col(text, span.start)
+        const (start, _) = line_col(text, base)
+        const owner = g.site_fn_name(src, i)
+        const pos = "+{line - start}:{col}/{span.end - span.start}"
+        if origin == i { "{owner}.closure{pos}" } else { "{owner}.closure{pos} of {g.clause_owner(src, origin)}" }
+    }
+
     /// A closure's body as a function: the environment, then the
     /// parameters; each captured local is reached through its pointer.
     pub fn lifted(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[CoreFn, Unsupported] {
@@ -252,7 +276,7 @@ impl Lower {
         self.by_address(b, params, g.holds_ref(ret))
         self.lifted_body(g, src, b, params, body)?
         const blocks = self.fb.take_blocks()
-        Ok(CoreFn { source: self.cur_fn as! u32, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })
+        Ok(CoreFn { source: self.cur_fn as! u32, owner: self.closure_owner(g, src, b, e), name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })
     }
 
     /// The body of a lifted closure: a scope owning its `take`

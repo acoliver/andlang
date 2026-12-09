@@ -198,6 +198,9 @@ impl ClauseKind {
 /// position in: it is not the checking body's file when a method in one
 /// module checks an invariant declared in another.
 pub copy struct ClauseCheck {
+    /// The first expression allocated for the check. Through `fail`
+    /// these spans belong to the declaring clause, including `old`.
+    pub first_expr: usize
     pub fail: Id[Expr]
     pub owner: u32
     pub kind: ClauseKind

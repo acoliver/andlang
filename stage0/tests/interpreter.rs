@@ -964,3 +964,6 @@ fn deferred_closure_bodies_are_per_expression_and_instance() {
         assert!(ids.iter().all(|id| bodies.get(id) == Some(&source)));
     }
 }
+
+#[path = "interpreter/site_owners.rs"]
+mod site_owners;
