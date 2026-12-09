@@ -102,6 +102,18 @@ pub struct Body {
     pub unmarked_takes: List[(Id[Expr], Span)]
 }
 
+impl Body {
+    /// The clause check whose failure is the expression `e`.
+    pub fn clause_check(self, e: Id[Expr]) -> ClauseCheck? {
+        for c in self.clause_checks {
+            if c.fail == e {
+                return Some(c)
+            }
+        }
+        None
+    }
+}
+
 pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
     Body {
         file,

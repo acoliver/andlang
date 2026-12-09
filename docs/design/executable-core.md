@@ -2,10 +2,10 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 538 of the 551 applicable run fixtures** give the
+in slices. **Progress: 539 of the 553 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 13 are not
-interpreted (9 refused, and the 4 `andlang test` fixtures, which the
+(`stage0/tests/interpreter.rs` asserts the exact count); 14 are not
+interpreted (9 refused, and the 5 `andlang test` fixtures, which the
 interpreter does not run yet), and none differs. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
@@ -131,20 +131,26 @@ destroying is `()`). A `String`'s buffer is not counted as an
 allocation, so forgetting a value that owns text is refused rather than
 reported differently.
 
-Mutants of each slice's rules (370 so far; one more, the value standing
-for a `()` part, is equivalent, since nothing reads it) each changed
-what the interpreter does with a run fixture or, where no fixture can
-show the rule (an address the language leaves open, a stop at undefined
-behavior, a refusal), with a program in `stage0/tests/interpreter.rs`. A
-refusal names the type or the form it stopped at: of the 9 refused, 5
-name a C library function that a fixture declares itself and that has no
-model yet (`abs` twice, `strlen`, `ldexp`, `div`). The schema in the
-code (`compiler/src/core.and`) is the part of section 2 those need: a
-call is still an operation, since nothing unwinds. Repository audit:
-`37063e41`. The design is for the self-hosted compiler, not Rust stage0.
-It does not approve #17(a), D023, or an assurance profile. “Core” below
-means the **executable** core of [sem.core], not the smaller ownership
-proof calculus or the user-facing `[core]` feature tier. No new surface
+Mutants of each slice's rules (374 so far; two more are equivalent: the
+value standing for a `()` part, which nothing reads, and the file
+recorded for a `requires` or `ensures` check, which is the checking
+function's own in every program the compilers accept today: a program's
+traits are declared and implemented in its entry module, since neither
+compiler accepts a trait in another module or an import of one (E0200 in
+stage0, not yet ported in the self-hosted compiler), and the library's
+traits have no clauses) each changed what the interpreter does with a
+run fixture or, where no fixture can show the rule (an address the
+language leaves open, a stop at undefined behavior, a refusal), with a
+program in `stage0/tests/interpreter.rs`. A refusal names the type or
+the form it stopped at: of the 9 refused, 5 name a C library function
+that a fixture declares itself and that has no model yet (`abs` twice,
+`strlen`, `ldexp`, `div`). The schema in the code
+(`compiler/src/core.and`) is the part of section 2 those need: a call is
+still an operation, since nothing unwinds. Repository audit: `37063e41`.
+The design is for the self-hosted compiler, not Rust stage0. It does not
+approve #17(a), D023, or an assurance profile. “Core” below means the
+**executable** core of [sem.core], not the smaller ownership proof
+calculus or the user-facing `[core]` feature tier. No new surface
 syntax.
 
 Foreign functions (`docs/roadmap/formal-plan.md`, section 2.5). A
@@ -207,10 +213,17 @@ clauses of that kind there, and its text; `andlang core` prints it as
 check as `contract_fail(clause 2, Lexer.bytes_at)`, where the name is
 the one the message gives. The checker records, for each check it
 builds, the failure expression and the clause; the lowering finds the
-clause by that record, and the checked IR and the C are as before. The
-checks of one clause refer to one entry: those of an inherited clause in
-every impl, of an invariant in every method, and of a generic function's
-clause in every instance.
+clause by that record, and the checked IR is as before. The checks of
+one clause refer to one entry: those of an inherited clause in every
+impl, of an invariant in every method, and of a generic function's
+clause in every instance. The record also holds the file the clause is
+written in, and a failed check is reported there: a method added in one
+module checks an invariant declared in another, and the failure's
+position is a position in the invariant's file
+(`tests/run/contract/invariant_in_module`). The C emitter takes the file
+from the same record; it and the lowering used to read the position
+against the method's file, and reported a line of the wrong file where
+stage0 reported the invariant.
 
 One fixture was neither a match nor a refusal until `Map.remove` was
 fixed. `tests/run/std/map_set.and` removes 50000 of a map's 100000

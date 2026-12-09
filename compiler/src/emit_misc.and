@@ -228,8 +228,14 @@ impl Globals {
         }
         var at = "and_caller".to_string()
         if !(side is .Precondition) {
-            const (line, col) = self.em_line_col(src, self.body.file, self.body.exprs.get(e).span.start)
-            at = "(and_location){{ {em_file_c(src, self.body.file)}, {line}, {col} }}"
+            // The clause's file: an invariant may be declared in another
+            // module than the method that checks it.
+            const file = match self.body.clause_check(e) {
+                Some(c) => c.file,
+                None => self.body.file,
+            }
+            const (line, col) = self.em_line_col(src, file, self.body.exprs.get(e).span.start)
+            at = "(and_location){{ {em_file_c(src, file)}, {line}, {col} }}"
         }
         const args = "{c_string(what)}, {c_string(how)}, {c_string(text)}, {c_string(function)}"
         self.em_line("and_contract_failed({args}, {at});".as_str())

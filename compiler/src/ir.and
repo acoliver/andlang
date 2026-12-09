@@ -193,12 +193,16 @@ impl ClauseKind {
 /// expression, and which clause it checks. The clause is named by the
 /// function that declares it (`owner`: the trait's method for an
 /// inherited clause, the hidden method for an invariant), its kind, and
-/// its position among that function's clauses of the kind.
+/// its position among that function's clauses of the kind. `file` is the
+/// source file the clause is written in, which the failure's span is a
+/// position in: it is not the checking body's file when a method in one
+/// module checks an invariant declared in another.
 pub copy struct ClauseCheck {
     pub fail: Id[Expr]
     pub owner: u32
     pub kind: ClauseKind
     pub index: u32
+    pub file: u32
 }
 
 pub enum ExprKind {

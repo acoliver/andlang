@@ -7,7 +7,7 @@ import self.types.{Ty, IntTy}
 import self.ir.{Block, Expr, IterSrc, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.core.{CoreOp, CoreTerm, CoreClause, Rule, Lit, Prim, Input, Step}
+import self.core.{CoreOp, CoreTerm, CoreClause, Site, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, LoopTarget, Unsupported, kind_name}
 import self.value.{wide}
 import self.core_place.{Located}
@@ -33,8 +33,10 @@ impl Lower {
             .Return(v) => self.return_expr(g, src, b, span, v),
             .ContractsOn(safety) => Ok(Out.Value(self.compute(Prim.ContractsOn(if safety { 1 } else { 2 }), [][..], span, Rule.Intrinsic))),
             .ContractFail(side, text, function) => {
-                const c = self.clause(g, src, b, e, text.as_str())?
-                self.end(CoreTerm.ContractFail(side, c, function.clone()), span, Rule.Panic)
+                const (c, file) = self.clause(g, src, b, e, text.as_str())?
+                // The failure is reported in the clause's file.
+                const site = Site { file: self.file(src, file), span, rule: Rule.Panic }
+                self.fb.finish(CoreTerm.ContractFail(side, c, function.clone()), site)
                 Ok(Out.Never)
             },
             .Panic(parts) => {
@@ -149,21 +151,23 @@ impl Lower {
 
     /// The program's clause that the contract failure `e` is of, added
     /// at its first check: the checks of one clause, in every function
-    /// and instance that makes them, refer to one entry.
-    fn clause(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr], text: str) -> Result[u32, Unsupported] {
-        for c in b.clause_checks {
-            if c.fail == e {
-                const owner = g.clause_owner(src, c.owner as usize)
-                for (k, known) in self.clauses.enumerate() {
-                    if known.index == c.index && known.kind.name() == c.kind.name() && known.owner.as_str() == owner.as_str() {
-                        return Ok(k as! u32)
-                    }
-                }
-                self.clauses.push(CoreClause { owner, kind: c.kind, index: c.index, text: text.to_string() })
-                return Ok((self.clauses.len() - 1) as! u32)
+    /// and instance that makes them, refer to one entry. With it, the
+    /// source file the clause is written in.
+    fn clause(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr], text: str) -> Result[(u32, u32), Unsupported] {
+        const Some(c) = b.clause_check(e) else {
+            return Err(self.refuse(b.exprs.get(e).span, "a contract check without its clause"))
+        }
+        const owner = g.clause_owner(src, c.owner as usize)
+        var at = self.clauses.len()
+        for (k, known) in self.clauses.enumerate() {
+            if known.index == c.index && known.kind.name() == c.kind.name() && known.owner.as_str() == owner.as_str() {
+                at = k
             }
         }
-        Err(self.refuse(b.exprs.get(e).span, "a contract check without its clause"))
+        if at == self.clauses.len() {
+            self.clauses.push(CoreClause { owner, kind: c.kind, index: c.index, text: text.to_string() })
+        }
+        Ok((at as! u32, c.file))
     }
 
     /// The loop that `break` or `continue` of loop `id` leaves.

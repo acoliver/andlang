@@ -142,8 +142,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 552, "applicable run fixtures");
-    assert_eq!(same, 538, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 553, "applicable run fixtures");
+    assert_eq!(same, 539, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -153,7 +153,7 @@ fn interpreter_matches_compiled_run_fixtures() {
 #[test]
 fn contract_levels_match_compiled() {
     let levels: &[&[&str]] = &[&["--release"], &["--contracts=safety"], &["--contracts=none"]];
-    assert_eq!(builds_match("contract", levels), 33, "contract fixture runs compared");
+    assert_eq!(builds_match("contract", levels), 36, "contract fixture runs compared");
 }
 
 /// A loop over a sequence costs the interpreter its length, not its
