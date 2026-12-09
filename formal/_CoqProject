@@ -91,3 +91,5 @@ theories/ExclusiveLastAssumptions.v
 theories/Callbacks.v
 theories/CallbackLink.v
 theories/CallbackLinkAssumptions.v
+theories/ChildLast.v
+theories/ChildLastAssumptions.v
