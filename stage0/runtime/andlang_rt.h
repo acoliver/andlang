@@ -267,12 +267,15 @@ static AND_UNUSED void and_write_debug_f32(and_out s, float v) {
 
 static AND_UNUSED void and_write_debug_str(and_out s, and_str v) {
     static const char hex[] = "0123456789abcdef";
-    and_write_bytes(s, "\"", 1);
     size_t run = 0; /* start of the pending unescaped bytes */
-    for (size_t i = 0; i < v.len; i++) {
-        uint8_t c = v.ptr[i];
-        char esc[8];
-        size_t n = 0;
+    size_t i = 0;
+    uint8_t c = 0;
+    char esc[8];
+    size_t n = 0;
+    and_write_bytes(s, "\"", 1);
+    for (i = 0; i < v.len; i++) {
+        c = v.ptr[i];
+        n = 0;
         switch (c) {
         case '"': esc[0] = '\\'; esc[1] = '"'; n = 2; break;
         case '\\': esc[0] = '\\'; esc[1] = '\\'; n = 2; break;
@@ -497,7 +500,17 @@ static AND_UNUSED and_string and_string_from(and_str v) {
 }
 
 static AND_UNUSED and_str and_string_as_str(and_string s) {
-    and_str v = {s.ptr, s.len};
+    and_str v;
+    v.ptr = s.ptr;
+    v.len = s.len;
+    return v;
+}
+
+/* A borrowed UTF-8 string slice from a NUL-terminated C string. */
+static AND_UNUSED and_str and_str_of(const char *s) {
+    and_str v;
+    v.ptr = (const uint8_t *)s;
+    v.len = strlen(s);
     return v;
 }
 
@@ -605,7 +618,11 @@ static AND_UNUSED bool and_fs_valid_utf8(const uint8_t *bytes, size_t len, size_
 }
 
 static AND_UNUSED and_fs_read_result and_fs_read_to_string(and_str path) {
-    and_fs_read_result result = {AND_FS_READ_OK, 0, 0, and_string_new()};
+    and_fs_read_result result;
+    result.status = AND_FS_READ_OK;
+    result.error_code = 0;
+    result.invalid_at = 0;
+    result.text = and_string_new();
     if (path.len == SIZE_MAX || (path.len != 0 && memchr(path.ptr, 0, path.len) != NULL)) {
         result.status = AND_FS_READ_IO_ERROR;
         result.error_code = EINVAL;
@@ -1053,31 +1070,42 @@ size_t and_rt_cpu_count(void) {
 /* Private ABI for std.env: the target's operating system (0), architecture
  * (1) and family (2), as `@cfg` names them; the C compiler decides. */
 void and_rt_target_fact(int32_t which, and_string *out) {
+    const char *os;
+    const char *arch;
+    const char *family;
 #if defined(__APPLE__)
-    const char *os = "macos";
+    os = "macos";
 #elif defined(__linux__)
-    const char *os = "linux";
+    os = "linux";
 #elif defined(_WIN32)
-    const char *os = "windows";
+    os = "windows";
+#elif defined(AND_DOS)
+    os = "dos";
 #else
-    const char *os = "unknown";
+    os = "unknown";
 #endif
 #if defined(__aarch64__)
-    const char *arch = "aarch64";
+    arch = "aarch64";
 #elif defined(__x86_64__)
-    const char *arch = "x86_64";
+    arch = "x86_64";
+#elif defined(AND_DOS)
+    arch = "i386";
 #else
-    const char *arch = "unknown";
+    arch = "unknown";
 #endif
 #if defined(_WIN32)
-    const char *family = "windows";
+    family = "windows";
+#elif defined(AND_DOS)
+    family = "dos";
 #else
-    const char *family = "unix";
+    family = "unix";
 #endif
-    const char *fact = which == 0 ? os : which == 1 ? arch : family;
-    and_string_drop(out);
-    *out = and_string_new();
-    and_string_push_str(out, (and_str){(const uint8_t *)fact, strlen(fact)});
+    {
+        const char *fact = which == 0 ? os : which == 1 ? arch : family;
+        and_string_drop(out);
+        *out = and_string_new();
+        and_string_push_str(out, and_str_of(fact));
+    }
 }
 #endif
 
@@ -1185,7 +1213,9 @@ static AND_UNUSED and_str and_str_slice(and_str s, size_t lo, size_t hi, bool ha
     and_check_range(lo, hi, s.len, has_lo, has_hi, site);
     if (!and_str_is_char_boundary(s, lo)) and_panic_boundary(lo, site);
     if (!and_str_is_char_boundary(s, hi)) and_panic_boundary(hi, site);
-    and_str r = {s.ptr + lo, hi - lo};
+    and_str r;
+    r.ptr = s.ptr + lo;
+    r.len = hi - lo;
     return r;
 }
 
@@ -1226,7 +1256,9 @@ static AND_UNUSED and_str and_str_trim_start(and_str s) {
         if (!and_char_is_whitespace(and_utf8_next(s.ptr, &j))) break;
         i = j;
     }
-    and_str r = {s.ptr + i, s.len - i};
+    and_str r;
+    r.ptr = s.ptr + i;
+    r.len = s.len - i;
     return r;
 }
 
@@ -1237,7 +1269,9 @@ static AND_UNUSED and_str and_str_trim_end(and_str s) {
         if (!and_char_is_whitespace(and_utf8_prev(s.ptr, &j))) break;
         end = j;
     }
-    and_str r = {s.ptr, end};
+    and_str r;
+    r.ptr = s.ptr;
+    r.len = end;
     return r;
 }
 
@@ -1473,7 +1507,9 @@ static AND_UNUSED void and_write_exp_digits(and_out o, char *d, size_t n, int ex
  * two's-complement bit pattern and `neg` is false. */
 static AND_UNUSED void and_fmt_int(and_out o, const and_fmt *f, uint64_t mag, bool neg) {
     and_string b = and_string_new();
-    and_out t = {0, &b};
+    and_out t;
+    t.fd = 0;
+    t.buf = &b;
     if (neg) and_write_bytes(t, "-", 1);
     else if (f->plus) and_write_bytes(t, "+", 1);
     char digits[64];
@@ -1521,7 +1557,9 @@ static AND_UNUSED void and_fmt_u64(and_out o, const and_fmt *f, uint64_t v) { an
  * exact binary value, as Rust does). */
 static AND_UNUSED void and_fmt_float(and_out o, const and_fmt *f, double v, bool is_f32) {
     and_string b = and_string_new();
-    and_out t = {0, &b};
+    and_out t;
+    t.fd = 0;
+    t.buf = &b;
     size_t prefix = 0;
     if (isnan(v)) {
         and_write_bytes(t, "NaN", 3);
@@ -1570,7 +1608,9 @@ static AND_UNUSED void and_fmt_float(and_out o, const and_fmt *f, double v, bool
 static AND_UNUSED void and_fmt_str(and_out o, const and_fmt *f, and_str v) {
     if (f->kind == '?') {
         and_string b = and_string_new();
-        and_out t = {0, &b};
+        and_out t;
+        t.fd = 0;
+        t.buf = &b;
         and_write_debug_str(t, v);
         and_fmt_emit(o, f, b.ptr, b.len, 0, false);
         and_string_drop(&b);
@@ -1589,7 +1629,9 @@ static AND_UNUSED void and_fmt_str(and_out o, const and_fmt *f, and_str v) {
 }
 
 static AND_UNUSED void and_fmt_bool(and_out o, const and_fmt *f, bool v) {
-    and_str s = {(const uint8_t *)(v ? "true" : "false"), v ? 4u : 5u};
+    and_str s;
+    s.ptr = (const uint8_t *)(v ? "true" : "false");
+    s.len = v ? 4u : 5u;
     and_fmt emit = *f;
     emit.kind = ' ';
     and_fmt_str(o, &emit, s);
@@ -1597,7 +1639,9 @@ static AND_UNUSED void and_fmt_bool(and_out o, const and_fmt *f, bool v) {
 
 static AND_UNUSED void and_fmt_char(and_out o, const and_fmt *f, uint32_t c) {
     and_string b = and_string_new();
-    and_out t = {0, &b};
+    and_out t;
+    t.fd = 0;
+    t.buf = &b;
     if (f->kind == '?') and_write_debug_char(t, c);
     else and_write_char(t, c);
     and_fmt_emit(o, f, b.ptr, b.len, 0, false);
