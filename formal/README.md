@@ -695,6 +695,14 @@ Neighbors pairs the #61 graph obligations with constructive entry certificates. 
 
 These are small graph witnesses. Strings, variants, heap collections and source-to-graph correspondence still require separate work. Keep running both sides of the source pairs.
 
+## Link independently certified functions through their signatures
+
+Modular.function_ok quantifies over every admitted entry prefix, grant environment and opaque caller continuation. A domain is an explicit precondition at every call. Push checks entry facts and requires a continuation for every permitted result. Pop and Project must establish that result relation, preserving the prefix and checking returned selectors. Function proofs cannot finish the root. Modular.link constructs the original CallGraph certificate by linking local invariants along finite runtime stacks. Recursive calls use the same signature rule, with no depth bound or termination claim.
+
+One unary proof serves two root sites and a recursive call with a reachable base case. A separate linked example returns a shared selector after cleanup. The examples restrict their domains explicitly. The theorem is propositional and still parameterized over arbitrary stack tails. An executable finite validator, isolation of unchanged code for incremental reuse, source correspondence and linkage of destruction obligations remain open.
+
+[Proofs](theories/Modules.v)
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.

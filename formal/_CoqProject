@@ -62,3 +62,6 @@ theories/ClosureCases.v
 theories/ClosureCasesAssumptions.v
 theories/Neighbors.v
 theories/NeighborsAssumptions.v
+theories/Modular.v
+theories/Modules.v
+theories/ModulesAssumptions.v
