@@ -7,7 +7,8 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-GAPS = set("break_value closure_gap copy_payload index join match_arm pattern reassign saved stored".split())
+GAPS = set("break_value capture_view closure_gap copy_payload index join match_arm pattern reassign "
+           "returned saved stored".split())
 
 
 def invoke(binary, command, path):

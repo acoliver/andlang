@@ -151,5 +151,23 @@
       "E0603"
     ],
     "stdout": "abcabc\n"
+  },
+  "returned": {
+    "why": "16. A function's deferred cleanup runs after its returned view is selected. Cleanup that leaves the origin alone is legal.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "leaving\nabc\n"
+  },
+  "capture_view": {
+    "why": "16. A closure that writes its capture borrows it exclusively until its last call. A view taken after that call is legal.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "abcd\n"
   }
 }

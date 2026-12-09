@@ -48,8 +48,8 @@ fn runner(script: &str, compiler: &Path, args: &[&str]) -> (Option<i32>, String)
 }
 
 /// Each legal program is accepted and gives its output, compiled by both
-/// compilers and interpreted. Of the 17 illegal ones, 7 are rejected at
-/// the marked line and 10 are the named gaps: the same ones for stage0
+/// compilers and interpreted. Of the 19 illegal ones, 7 are rejected at
+/// the marked line and 12 are the named gaps: the same ones for stage0
 /// and the self-hosted compiler.
 #[test]
 fn ownership_pairs_hold_at_the_baseline() {
@@ -57,7 +57,7 @@ fn ownership_pairs_hold_at_the_baseline() {
         let (code, text) = runner("ownership/check.py", compiler, &["--positive", engine, "--baseline"]);
         assert_eq!(
             (code, text.lines().last()),
-            (Some(0), Some("17 pairs, 10 known gaps, 0 failures")),
+            (Some(0), Some("19 pairs, 12 known gaps, 0 failures")),
             "{} with {engine}:\n{text}",
             compiler.display()
         );

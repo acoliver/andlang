@@ -1,0 +1,10 @@
+fn first(mut v: List[String]) -> ref String {
+    defer { v.clear() } // conflict
+    v[0]
+}
+
+fn main() {
+    var v = List[String].new()
+    v.push("abc".to_string())
+    println("{first(mut v)}")
+}
