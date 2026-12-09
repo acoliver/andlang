@@ -44,3 +44,5 @@ theories/Validator.v
 theories/ValidatorAssumptions.v
 theories/Generate.v
 theories/GenerateAssumptions.v
+theories/Canonical.v
+theories/CanonicalAssumptions.v

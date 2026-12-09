@@ -1,4 +1,4 @@
-From Stdlib Require Import List Bool Arith.
+From Stdlib Require Import List Bool Arith Sorting.Permutation.
 From Core0 Require Import Syntax.
 Import ListNotations.
 
@@ -24,7 +24,38 @@ Fixpoint lookup (n : nat) (E : env) :=
   end.
 Definition forget (n : nat) (E : env) :=
   filter (fun b => negb (Nat.eqb n (fst b))) E.
-Definition bind n o E := (n,o)::forget n E.
+(* Reachable environments are kept in ascending name order. Remove
+   any previous binding before insertion. The validator still compares
+   exact rows. No origin information is discarded at joins. *)
+Fixpoint insert n o (E : env) : env :=
+  match E with
+  | [] => [(n,o)]
+  | (k,v)::rest =>
+      if n <? k then (n,o)::E else (k,v)::insert n o rest
+  end.
+Definition bind n o E := insert n o (forget n E).
+
+Lemma inserted : forall n o E, Permutation (insert n o E) ((n,o)::E).
+Proof.
+  intros n o E. induction E as [|[k v] E IH]; simpl; [reflexivity|].
+  destruct (n <? k); [reflexivity|].
+  eapply perm_trans; [apply perm_skip; exact IH|apply perm_swap].
+Qed.
+Lemma lookup_insert : forall n o E k,
+  ~ In n (map fst E) ->
+  lookup k (insert n o E) = lookup k ((n,o)::E).
+Proof.
+  intros n o E. induction E as [|[j v] E IH]; intros k fresh; [reflexivity|].
+  simpl in fresh. cbn [insert]. destruct (n <? j); [reflexivity|].
+  simpl. rewrite IH by tauto. simpl.
+  destruct (k =? j) eqn:A, (k =? n) eqn:B; try reflexivity.
+  apply Nat.eqb_eq in A. apply Nat.eqb_eq in B. subst. tauto.
+Qed.
+Lemma absent : forall n E, ~ In n (map fst (forget n E)).
+Proof.
+  intros n E H. apply in_map_iff in H as [[k v] [eq K]].
+  apply filter_In in K as [_ B]. simpl in *. subst. now rewrite Nat.eqb_refl in B.
+Qed.
 Definition excludes p o :=
   match o with Scalar => true | Loan q => negb (overlaps p q) end.
 
@@ -109,7 +140,8 @@ Qed.
 Lemma bind_agrees : forall E C V n o, agrees E C V ->
     agrees (bind n o E) C (set V n (o,stamp C o)).
 Proof.
-  intros E C V n o H k v K. unfold set. simpl in K.
+  intros E C V n o H k v K. unfold set. unfold bind in K.
+  rewrite lookup_insert in K by apply absent. simpl in K.
   destruct (Nat.eqb k n); [now inversion K|].
   apply lookup_forget in K as [_ K]. now apply H.
 Qed.

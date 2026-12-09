@@ -1,4 +1,4 @@
-From Stdlib Require Import List Bool Arith Lia.
+From Stdlib Require Import List Bool Arith Lia Sorting.Permutation.
 From Core0 Require Import Origins Witness Validator.
 Import ListNotations.
 
@@ -162,10 +162,11 @@ Lemma bounded_bind : forall g n o E, bounded g E ->
   In n (names g) -> In o (origins g) -> bounded g (bind n o E).
 Proof.
   intros g n o E H N O. destruct (bounded_forget g n E H) as [D B].
-  split.
-  - constructor; [|assumption]. intro K. apply in_map_iff in K as [[k b] [eq member]].
-    apply forgotten in member. simpl in eq. destruct member as [_ NE]. congruence.
-  - intros k b [eq|member]; [inversion eq; subst; auto|now apply B].
+  unfold bind. pose proof (inserted n o (forget n E)) as P. split.
+  - eapply Permutation_NoDup; [apply Permutation_sym, Permutation_map; exact P|].
+    constructor; [apply absent|assumption].
+  - intros k b K. apply (Permutation_in _ P) in K.
+    destruct K as [eq|member]; [inversion eq; subst; auto|now apply B].
 Qed.
 Lemma lookup_member : forall k E o, lookup k E = Some o -> In (k,o) E.
 Proof.
