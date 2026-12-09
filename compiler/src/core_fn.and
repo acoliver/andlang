@@ -49,13 +49,25 @@ impl Lower {
             }
             ptrs.push(self.capture_ptr(c.0, span))
         }
-        self.pending.push(Pending.Closure(self.cur_fn, e))
-        const lifted = (self.pending.len() - 1) as! u32
+        const lifted = self.closure_body(e)
         var here = List[u32].new()
         for v in ptrs {
             here.push(self.fb.here(v, span))
         }
         Ok(Out.Value(self.compute(Prim.FnValue(lifted), here[..], span, Rule.Call)))
+    }
+
+    /// A deferred expression can be lowered on several exits. Reuse its
+    /// lifted code, but not the environment built at each creation. The
+    /// expression id is local to one checked function instance.
+    fn closure_body(mut self, e: Id[Expr]) -> u32 {
+        for (k, p) in self.pending.enumerate() {
+            if p is .Closure(i, id) && i == self.cur_fn && id.index() == e.index() {
+                return k as! u32
+            }
+        }
+        self.pending.push(Pending.Closure(self.cur_fn, e))
+        (self.pending.len() - 1) as! u32
     }
 
     /// A pointer to local `id`: the address of its slot, or of the place
