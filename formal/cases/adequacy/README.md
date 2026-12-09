@@ -36,7 +36,9 @@ python3 formal/cases/adequacy/replay.py ./andlang --engine run
 python3 formal/cases/adequacy/replay.py target/debug/andlang --engine run
 ```
 
-Formal CI covers the Rocq module. The separate replay prints JSON only
+Formal CI covers the Rocq module. The compiler's test suite runs the
+replay with all three engines (`stage0/tests/formal_cases.rs`).
+The separate replay prints JSON only
 after checking the two alternatives, boundary outputs, the faulty body's
 unchecked value and the exact failing postcondition with checks enabled.
 It rejects a refusal, unrelated panic or different contract on the second

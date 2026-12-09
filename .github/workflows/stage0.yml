@@ -1,16 +1,22 @@
 name: stage0
 
-# Nothing here reads formal/: the Rocq development has its own workflow
-# (formal.yml), which replays it. A change to formal/ alone does not start
-# these jobs, so a stack of proof-only commits does not queue for the
-# macOS runners behind which compiler changes then wait.
+# Of formal/ only formal/cases is read here (stage0/tests/formal_cases.rs
+# runs its programs). The Rocq development has its own workflow
+# (formal.yml), which replays it, so a change to the proofs alone does not
+# start these jobs, and a stack of proof-only commits does not queue for
+# the macOS runners behind which compiler changes then wait. The patterns
+# are applied in order: everything, but not formal/, but formal/cases.
 on:
   push:
-    paths-ignore:
-      - "formal/**"
+    paths:
+      - "**"
+      - "!formal/**"
+      - "formal/cases/**"
   pull_request:
-    paths-ignore:
-      - "formal/**"
+    paths:
+      - "**"
+      - "!formal/**"
+      - "formal/cases/**"
 
 env:
   CARGO_TERM_COLOR: always

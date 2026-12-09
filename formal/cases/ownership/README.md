@@ -26,6 +26,8 @@ checker that rejects both sides fails. These are target cases outside the
 versioned fixture census so known unsound acceptances do not become
 required language behavior. Promote pairs into the normal suites as
 the checker lands. CI's proof replay does not run this separate command.
+The compiler's test suite does, in baseline mode with both compilers
+(`stage0/tests/formal_cases.rs`), and pins the baseline below.
 
 ## Baseline at eb9327b
 

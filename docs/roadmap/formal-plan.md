@@ -271,7 +271,6 @@ depend on formats v0.3 freezes.
 | Interpreter: host bindings for the runtime primitives, then declared models; remaining refusals | compiler lead |
 | Lexer contracts and the pilot of gate 4 | compiler lead |
 | Rocq model: the composition lifted to calls, last-use loans, then the constructs not yet in it | formal track ([#38](https://github.com/acoliver/andlang/issues/38)) |
-| The ownership pairs and the adequacy replay run from the test suite | compiler lead |
 | Outcome, identity and claim-set records for the v0.3 `.andi` design | compiler lead, reviewed with the build agent |
 | Verification as separate driver actions; the claim-set diff and its policy | build agent, in andlang-build ([#37](https://github.com/acoliver/andlang/issues/37)) |
 
