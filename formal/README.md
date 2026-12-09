@@ -391,6 +391,49 @@ The hook failure choice is an input. Its arbitrary body, arithmetic
 traps and propagation through a combined call stack remain open. There
 is no unwinding or guarantee of resource release after abort.
 
+## compose Core0 operations with exits, deferred cleanup and terminal panic
+
+[Proof and examples](theories/Composed.v)
+
+This first composition uses one control graph, store, loan stack and
+initialization judgment across ordinary operations, early exits, reached
+defers and terminal panic. It reuses Core0 evaluation, writes, guards,
+borrow checks and weakening. Sequence is a successor edge. Branches
+must justify both successors and loops must reestablish an entry state.
+A lexical loan gets its own frame. An iteration header opens a fresh
+iteration frame. Only reached registrations prepend work to a frame.
+
+A jump evaluates its operand once. Static checking uses Exit.exits and
+execution uses Exit.split_exit. The machine drains one job per step under
+the loans of the remaining scopes, including the current one. The next
+job sees the changed store. The target receives control only after the
+queue empties. A break installs its saved value under surviving loans.
+A return must leave no frames. A panic ends execution immediately.
+
+For any closed invariant, matching entry store and hook failure function,
+`composed_safety` covers every reachable ordinary or cleanup step. It
+either preserves typing, returns the declared shape and a store matching
+the required final facts, or aborts. Wrong is excluded. `abort_exact`
+independently pins the instruction, reason, unchanged faulting store and
+trace for aborts. Divergence remains possible. A normal postcondition
+alone does not promise that a normal return exists.
+
+The checked example loops through a shared loan, deferred read, outer
+write and break. Return moves the result before a deferred hook and
+restoration. A failing hook leaves the slot empty. A conflicting deferred
+write and a deferred read of the moved slot each have **no** certifying
+invariant for the example entry. A contradictory normal postcondition
+also fails for the returning example.
+
+This is a first intraprocedural graph calculus beside Core2. It assumes
+resolved graph edges and owned results. There is no source translation
+proof. Deferred bodies are lists of owner operations, checks and hook
+events. Checks take evaluated operands. Hooks have supplied outcomes.
+Automatic destruction, last use, full closures, indexed and pattern
+origins, calls, returned views, receiver reservations and an executable
+validator for the combined judgment remain open. The graph invariant is
+a proposition. This does not discharge gate 1.
+
 ## track pattern and reassigned view origins through writes
 
 [Model and examples](theories/Origins.v). The assumptions audit checks `origin_safety`.

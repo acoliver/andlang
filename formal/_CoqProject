@@ -30,6 +30,8 @@ theories/Captures.v
 theories/CapturesAssumptions.v
 theories/Panics.v
 theories/PanicsAssumptions.v
+theories/Composed.v
+theories/ComposedAssumptions.v
 theories/Origins.v
 theories/OriginsAssumptions.v
 theories/Witness.v
