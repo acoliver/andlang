@@ -743,6 +743,18 @@ ExclusiveLast proves exclusion for ordinary authorization and for every other wr
 
 These are explicit graph identities. Lowering must preserve each use and distinguish successive bindings. This covers local owner roots, scalar reads and writes of supplied values. General exclusive reborrows through grants, transferring writer identities, full expression destinations, inference and source correspondence remain open.
 
+## Passing a borrowed callback to a function
+
+[Capture and receiver checks](theories/Callbacks.v) and [modular comparator](theories/CallbackLink.v)
+
+PassCallback supplies a lifted function index and borrowed captures to a receiver. The immediate return edge carries the target and capture count. ApplyCallback forwards the leading grants in order, then the explicit arguments. Each invocation uses normal reservation, activation, cleanup and return checks. Both functions must return owned values. A closure cannot be stored as a value in this fragment.
+
+The caller supplies a finite list of receiver PCs. The graph checks membership, both branch successors, argument visibility and allowed destinations. The receiver can invoke repeatedly, branch on a result, return it or return a literal. It cannot directly name the private capture prefix. The lifted body can use the grants. The list is proof evidence checked by the model. No runtime check in Andlang is proposed.
+
+Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.
+
+This covers a restricted nonescaping callback protocol. It does not implement sorting, arbitrary receiver instructions, forwarded closures, stored closures or source conversion. Capture compatibility is checked at passage. Explicit operands are checked at reachable invocations. A full source checker must also type unused bodies. The modular example fixes the callback target and has no captures. General interface abstraction across interchangeable targets remains open.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
