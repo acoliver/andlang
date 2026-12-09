@@ -657,6 +657,12 @@ No source checker or inference of Last is supplied. Existing lexical
 grants remain available for exclusive authority, reborrows and returned
 selectors. Shortening those grants in general needs further work.
 
+## Schedule destruction from live slots in the call machine
+
+[Model and proofs](theories/DropCases.v)
+
+Declarations retire in reverse order after reached defers. Replacement inspects the old value after RHS evaluation. Frame exits use the remaining flags. A failed hook stops the schedule before installation. The prefix theorem requires layout permission at each reachable step, including restrictions on partial moves. Plain layouts inherit graph safety. The block example has a certificate. Hook examples replay concrete traces. Hooks have supplied outcomes and stable absolute-place layouts. Terminal snapshots are diagnostic. Temporary ownership, arbitrary hook bodies and compiler correspondence remain open.
+
 ## Not modeled yet
 
 The extensions above cover parts of this list separately. A single
