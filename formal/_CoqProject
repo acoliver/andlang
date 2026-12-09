@@ -65,3 +65,6 @@ theories/NeighborsAssumptions.v
 theories/Modular.v
 theories/Modules.v
 theories/ModulesAssumptions.v
+theories/Flags.v
+theories/FlagCases.v
+theories/FlagCasesAssumptions.v
