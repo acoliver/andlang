@@ -1,6 +1,6 @@
 # Ownership soundness in Rocq
 
-Core0, Core1, Core2 and indexed loans are kernel-checked slices of the v0.2 ownership model
+Core0, Core1, Core2 and the extensions below are kernel-checked slices of the v0.2 ownership model
 (D023). They do **not** discharge the full v0.2 release gate or establish
 that any Andlang implementation accepts exactly these programs.
 
@@ -393,9 +393,55 @@ edges. Type resolution, projection validity, CFG extraction, all-path
 coverage, full value semantics and production diagnostics still need
 evidence. Pass denotes only a proved origin-neutral edge. Unknown fails.
 
+## specify checker evidence and prove origin safety across CFG joins and loops
+
+[Model and examples](theories/Witness.v). The assumptions audit checks `witness_safety`.
+
+For a fixed graph, entry and exit requirement, the prover supplies an
+invariant per program point. Every reachable state must justify **every**
+outgoing edge, including back edges. Every terminal must satisfy the
+supplied postcondition. A missing node fails. The theorem gives a successful
+generation-checked origin execution for every finite prefix. Examples
+accept a loop and rule out *any* certificate for a join that writes through
+a live loan on just one predecessor. This proves neither termination nor
+that the chosen postcondition captures intent.
+
+### Proposed checker correspondence (plan (a)6)
+
+Use one independently elaborated CFG for initialization and loans. Bind
+evidence to the resolved program, dependency interfaces, graph, rule
+version and exit obligations. Reconstruct successors from the program.
+A certificate cannot choose its own graph, weaken exits, or mark unknown
+effects neutral. Invalidate stale evidence. Keep a source span, node and
+successor ID, rule label (qualified model judgment and constructor), input
+facts, premises and output facts for each transfer. Check the premises
+again. Merely printing a label proves nothing.
+
+| Site | Required evidence |
+| --- | --- |
+| Ordinary operations and calls | Core0 place validity, initialization, move and exclusion premises. Carry Core1 modes and returned origins, Core2 receiver reservation and activation through argument evaluation. |
+| Index and match | Index collection protection and bounds alternatives. Reconstruct Origins.matched from type, projection and success arm. Preserve aliases through assignment, saved results and later uses. |
+| Jump and cleanup | Exit.exits target, saved value, frames left and retained. Expand reached defers in stack order under still-live loans (Deferred.checked). Use updated flags in Destruction, including RHS completion before old-value destruction. |
+| Closure and panic | Captures.installs and uses_type with scope and escape checks. Panics.path needs a defined abort cause. No normal cleanup successor after abort. |
+| Join, loop and exit | Cover entry and every predecessor, including cleanup. Keep alternatives or prove a conservative merge (definitely initialized on every path, protect every possible loan). Recheck back edges to an inductive invariant. Validate outgoing views and remaining cleanup against the function interface. |
+
+For #15, #16 and #35, pair rejection with acceptance of the legal neighbor.
+Report the first failing premise and incoming path. Distinguish a concrete
+counterexample from missing evidence, an unsupported rule or a conservative
+merge. Preserve those distinctions in tests.
+
+Only the Origins component has the graph theorem here. Its entry is empty,
+its invariant is a proposition, and its postcondition is a parameter.
+Production still needs parameter seeding, faithful lowering (including
+exceptional edges), a combined state and simulation, and correspondence
+between emitted evidence and those judgments. Keep the claim at “rules
+proved, checker tested” where applicable until that link is proved.
+
 ## Not modeled yet
 
-Still outside Core2: collection index paths; general local declarations
+The extensions above cover parts of this list separately. A single
+semantics and preservation proof for their composition remain open.
+Still outside Core2 itself: collection index paths; general local declarations
 and `var`/`const` distinctions; early exits (`break`, `continue`, or a
 return in the middle of a body); `defer`; closures; destructors and drop
 order; panics; heap allocation and actual strings/slices; scoped
