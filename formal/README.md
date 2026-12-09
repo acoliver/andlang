@@ -657,6 +657,18 @@ No source checker or inference of Last is supplied. Existing lexical
 grants remain available for exclusive authority, reborrows and returned
 selectors. Shortening those grants in general needs further work.
 
+## Lower an optional pattern with a borrowed or copied payload
+
+[Source semantics, lowering and proofs](theories/PatternLowering.v)
+
+PatternLowering gives a small source semantics and an executable lowering for the common successful arm of an optional pattern in #35. A tag test selects the arm. A numeric binding takes a snapshot. A non-copy binding borrows the entire matched place and selects the payload. The generated graph releases that loan after the read. The other arm skips the binding.
+
+For every input, replacement and scratch value, agrees checks the observed value, final slots or conflict against the source semantics. exact_acceptance proves that a certificate exists exactly for legal arms in this fragment. Even replacing a borrowed value with identical bits invalidates the old generation. The general live_root and live_move lemmas exclude overlapping changes while the root remains in the origin table. A separate example rejects a mutable call even when its body does nothing.
+
+Two counterexamples matter for the eventual frontend proof. Inventing a copy yields a certifiable graph for a source conflict. Protecting only the payload allows a tag write. The checker therefore needs evidence for both the payload type and the matched root.
+
+The fragment has one optional binding, one observation and one replacement in either order. It models owned content as an opaque integer token and pads the inactive field. It assumes the source type classification and normalization of the two surface forms. Nested patterns, heap representation, arbitrary arm bodies and production lowering remain open.
+
 ## Schedule destruction from live slots in the call machine
 
 [Model and proofs](theories/DropCases.v)

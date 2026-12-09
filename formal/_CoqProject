@@ -53,6 +53,8 @@ theories/CallCases.v
 theories/CallCasesAssumptions.v
 theories/LastCases.v
 theories/LastCasesAssumptions.v
+theories/PatternLowering.v
+theories/PatternLoweringAssumptions.v
 theories/Lifetime.v
 theories/DropCases.v
 theories/DropCasesAssumptions.v
