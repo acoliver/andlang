@@ -369,3 +369,9 @@ Proof. reflexivity. Qed.
 Example cyclic_order : ~ exists a b : nat, a < b /\ b < a.
 Proof. intros [a [b H]]. lia. Qed.
 End Interleaving.
+
+Example one_is_not_prime : ~ Caller.prime 1.
+Proof. unfold Caller.prime. lia. Qed.
+Example close_needs_the_epoch :
+  Lease.replay Lease.Idle [Lease.Acquire 1; Lease.Close 2] = None.
+Proof. reflexivity. Qed.
