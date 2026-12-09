@@ -5,8 +5,22 @@ Import ListNotations.
 (* Named shared local views use stable slots independent of lexical
    grant indices. The slot is an elaborated identity, not a source name.
    A projected binding protects its anchor but reads its selected path. *)
-Record names := Names { active : env; suffix : nat -> path }.
-Definition empty := Names [] (fun _ => []).
+(* Exclusive identities form a separate namespace. A private operation
+   borrows the selected token only for its own permission check. *)
+Record writer := Writer { key : nat; root : place; fields : path }.
+Fixpoint extract n (ws : list writer) : option (writer * list writer) :=
+  match ws with
+  | [] => None
+  | w::rest =>
+      if Nat.eqb n (key w) then Some (w,rest) else
+      match extract n rest with
+      | None => None
+      | Some (v,others) => Some (v,w::others)
+      end
+  end.
+Record names := Names { active : env; suffix : nat -> path; writers : list writer }.
+Definition replace s ws := Names (active s) (suffix s) ws.
+Definition empty := Names [] (fun _ => []) [].
 Definition change (s : names) a :=
   match transfer (active s) a with
   | None => None
@@ -16,11 +30,11 @@ Definition change (s : names) a :=
         (match a with
          | AssignView dst src => fun n => if n =? dst then old src else old n
          | _ => old
-         end))
+         end) (writers s))
   end.
 Definition bind s n p fs :=
   Names (Origins.bind n (Loan p) (active s))
-    (fun k => if k =? n then fs else suffix s k).
+    (fun k => if k =? n then fs else suffix s k) (writers s).
 Definition selected s n :=
   match lookup n (active s) with
   | Some (Loan (x,path)) => Some (x,path ++ suffix s n)

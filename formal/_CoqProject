@@ -80,3 +80,5 @@ theories/ReviewClosures.v
 theories/ReviewReads.v
 theories/ReviewSuite.v
 theories/ReviewSuiteAssumptions.v
+theories/ExclusiveLast.v
+theories/ExclusiveLastAssumptions.v

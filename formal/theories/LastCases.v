@@ -125,7 +125,7 @@ Lemma pending_write : forall f extra p,
     Some (Live.active (names_of f)).
 Proof.
   intros f extra p H. apply Live.mask_exact.
-  unfold effective, guarded, protect in H. simpl in H.
+  unfold effective, guarded, guarding, protect in H. simpl in H.
   unfold clear_of in *. rewrite !forallb_app in H.
   apply andb_true_iff in H as [_ H]. now apply andb_true_iff in H as [H _].
 Qed.
