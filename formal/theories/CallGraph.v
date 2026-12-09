@@ -20,6 +20,7 @@ Inductive job :=
 Inductive exit := Fall (next : nat) | Again | Break (v : value)
                 | Return (v : value) | ViewResult (n : nat) (fs : path).
 Inductive sink :=
+| IndexInto (name : nat) (root : place) (next : nat)
 | Ignore (next : nat)
 | Store (a : access) (next : nat)
 | Test (yes no : nat)
@@ -79,6 +80,7 @@ Inductive phase :=
     (args : list argument) (slots : store) (gs : list (option grant))
     (outer : scope) (dst : sink)
 | Unwind (why : exit) (locks : loans)
+| Selecting (name : nat) (root : place) (z : Z) (q : nat) (t : ty)
 | CheckPath (p : place) (after : phase)
 | Breaking (a : access) (v : value) (next : nat)
 | Jobs (todo : list job) (locks : loans) (after : phase)
@@ -166,7 +168,7 @@ Definition gather_step f stack d entry ps args slots gs outer dst : effect contr
   match ps,args with
   | [],[] =>
       match returns d,dst with
-      | View _ _ _,BindView _ | Owned _,Ignore _ | Owned _,Store _ _
+      | View _ _ _,BindView _ | Owned _,IndexInto _ _ _ | Owned _,Ignore _ | Owned _,Store _ _
       | Owned _,Test _ _ | Owned _,Give | Owned _,Leave
       | Owned _,Argument _ _ _ _ _ _ _ _ =>
           Push (guarded f outer) d gs slots (fun base =>
@@ -183,9 +185,25 @@ Definition gather_step f stack d entry ps args slots gs outer dst : effect contr
       Next (State f stack (Gather d entry rest more (slots ++ [empty_cells t]) gs outer dst))
   | _,_ => Bad
   end.
+Fixpoint elements (t : ty) : list path :=
+  match t with
+  | Int _ => [[]] | Unit _ => []
+  | Record l r => map (cons Fst) (elements l) ++ map (cons Snd) (elements r)
+  end.
+Definition select (n : nat) p (z : Z) q t (go : phase -> control) : effect control :=
+  if Z.ltb z 0 then Panic (Panics.NegativeIndex z) else
+  let ps := elements t in
+  match nth_error ps (Z.to_nat z) with
+  | None => Panic (Panics.BadIndex (Z.to_nat z) (length ps))
+  | Some fs => Next (go (Jobs [Watch n p fs] [] (At q)))
+  end.
 Definition deliver_step f stack v k : effect control :=
   let go := State f stack in
   match k with
+  | IndexInto n p q =>
+      match v, authorize (layout_of f) (effective f) Read (Owner p) with
+      | Int z, Some (root,_) => ShapeOf root (fun t => go (Selecting n p z q t))
+      | _,_ => Bad end
   | Ignore q => Next (go (At q))
   | Store a q => Write (layout_of f) (effective f) a v (go (At q))
   | Test y n => match v with
@@ -251,6 +269,7 @@ Definition decode g k : effect control :=
   | Deliver v dst => deliver_step f stack v dst
   | Gather d entry ps args slots gs outer dst => gather_step f stack d entry ps args slots gs outer dst
   | Unwind why locks => unwind_step g f stack why locks
+  | Selecting n p z q t => select n p z q t go
   | CheckPath p after => Ready p (go after)
   | Breaking a v q => Write i c a v (go (At q))
   | Install a v locks after => Write i (protect c locks) a v (go after)

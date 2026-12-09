@@ -56,3 +56,5 @@ theories/LastCasesAssumptions.v
 theories/Lifetime.v
 theories/DropCases.v
 theories/DropCasesAssumptions.v
+theories/Selection.v
+theories/SelectionAssumptions.v
