@@ -82,6 +82,9 @@ Theorem view_agreement : forall pc rs,
 Proof.
   intros pc rs Code Empty.
   unfold at_return. cbn [drive decode here callers doing]. rewrite Code.
+  change (paired (advance original)
+    (drive g (S (length rs)) (execute (fun _ => false)
+      (node_step (Frame I C rs Live.empty) stack (CallGraph.ReturnView n fs)) M []))).
   unfold node_step, stack. cbn [signature grants].
   destruct (returns d) as [t|m t o] eqn:R.
   - change (paired (advance original) (drive g (S (length rs)) Wrong)).
