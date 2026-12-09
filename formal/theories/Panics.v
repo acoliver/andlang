@@ -1,4 +1,4 @@
-From Stdlib Require Import List Bool Arith ZArith.
+From Stdlib Require Import List Bool Arith ZArith Lia.
 From Core0 Require Import Syntax Typing Exit.
 From Core0 Require Index IndexSoundness Deferred Destruction.
 Import ListNotations.
@@ -8,8 +8,7 @@ Import ListNotations.
 Inductive reason :=
 | Explicit
 | Assertion
-| NegativeIndex (z : Z)
-| BadIndex (at_index size : nat)
+| BadIndex (at_index : N) (size : nat)
 | HookPanic (id : nat).
 Inductive instruction :=
 | Raise
@@ -30,7 +29,7 @@ Definition one (fails : nat -> bool) M log op :=
   | Assert true => Resume M log
   | Assert false => Aborted Assertion log
   | CheckIndex i n =>
-      if Nat.ltb i n then Resume M log else Aborted (BadIndex i n) log
+      if Nat.ltb i n then Resume M log else Aborted (BadIndex (N.of_nat i) n) log
   | Cleanup L a =>
       match Deferred.perform M (L,a) with
       | None => Stuck
@@ -64,7 +63,7 @@ Inductive path : facts -> list instruction -> facts -> Prop :=
 | Next : forall F op G rest H, typed F op G -> path G rest H -> path F (op::rest) H.
 
 Definition defined r :=
-  match r with NegativeIndex z => (z < 0)%Z | BadIndex i n => n <= i | _ => True end.
+  match r with BadIndex i n => (N.of_nat n <= i)%N | _ => True end.
 Definition safe G out :=
   match out with
   | Resume M _ => matches G M
@@ -78,7 +77,7 @@ Proof.
   intros * T init. destruct T; cbn [one safe defined].
   - exact I.
   - destruct b; simpl; auto.
-  - destruct (Nat.ltb i n) eqn:E; simpl; [assumption|now apply Nat.ltb_ge].
+  - destruct (Nat.ltb i n) eqn:E; simpl; [assumption|apply Nat.ltb_ge in E; lia].
   - destruct e; simpl; try assumption.
     destruct (fails _); simpl; auto.
   - destruct (Deferred.action_sound _ _ _ _ _ H init) as [N [E V]].
@@ -112,7 +111,7 @@ Proof. intros * E. rewrite append_run, E. destruct suffix; reflexivity. Qed.
 Definition index_exit M log r :=
   match r with
   | Index.Done _ _ => Resume M log
-  | Index.Bounds _ i n _ => Aborted (BadIndex i n) log
+  | Index.Bounds _ i n _ => Aborted (BadIndex (N.of_nat i) n) log
   | _ => Stuck
   end.
 Lemma index_defined : forall D args heap ops F M log,
@@ -121,7 +120,7 @@ Lemma index_defined : forall D args heap ops F M log,
       (Index.run (S (length ops)) args (Index.Run heap [] ops []))).
 Proof.
   intros * ok init. pose proof (IndexSoundness.checked_run D args heap ops ok) as H.
-  destruct (Index.run _ _ _); simpl in *; auto.
+  destruct (Index.run _ _ _); simpl in *; auto; lia.
 Qed.
 
 Theorem abort_safety :
@@ -179,7 +178,7 @@ Definition fault (fails : nat -> bool) log op :=
   match op with
   | Raise => Some (Explicit,log)
   | Assert false => Some (Assertion,log)
-  | CheckIndex i n => if Nat.leb n i then Some (BadIndex i n,log) else None
+  | CheckIndex i n => if Nat.leb n i then Some (BadIndex (N.of_nat i) n,log) else None
   | DropEvent (Destruction.User n) =>
       if fails n then Some (HookPanic n,log ++ [Destruction.User n]) else None
   | _ => None
