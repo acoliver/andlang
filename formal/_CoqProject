@@ -72,3 +72,11 @@ theories/Loops.v
 theories/LoopsAssumptions.v
 theories/Usize.v
 theories/UsizeAssumptions.v
+theories/ReviewCalls.v
+theories/ReviewViews.v
+theories/ReviewDrops.v
+theories/ReviewIndex.v
+theories/ReviewClosures.v
+theories/ReviewReads.v
+theories/ReviewSuite.v
+theories/ReviewSuiteAssumptions.v

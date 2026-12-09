@@ -636,7 +636,11 @@ remain limitations of this step. No release gate is claimed.
 
 [Live](theories/Live.v) gives shared local views stable identities.
 Watch protects an anchor and selects a projection. Alias copies both.
-Last removes just that binding. Touch and ReadNamed require a remaining
+Last is an instruction of the graph. The model checks a claimed last use and
+does not infer one. A premature Last fails at the later use. Omitting a
+needed Last retains protection and can reject more programs. Soundness
+therefore does not depend on the liveness analysis, provided lowering
+preserves each use and its identity. Last removes just that binding. Touch and ReadNamed require a remaining
 binding. The graph carries these names across region exits without
 restoring an obsolete snapshot. A deferred use is checked when drained.
 A saved view needs a distinct live identity through cleanup.
@@ -722,6 +726,12 @@ The invariant at PC 6 retains the initialized slot, outer defer and opaque retur
 The graph receives an already converted usize represented by a nonnegative integer. A raw negative is a malformed graph input. Width and conversion are frontend obligations. Selection and the panic payload use binary naturals. Only an in-range offset is converted to unary for list lookup. The converted 64-bit maximum now produces the same ordinary bounds panic as the language, without constructing a unary integer of that size. Older natural-index machines inject their offsets losslessly into the same reason.
 
 [Proofs](theories/Usize.v)
+
+## Pin the ownership review cases and executor checks
+
+ReviewSuite collects 52 examples by review file, including the compiler lead's cases from #67 through #72, with the duplicate block examples shared. Reservation is observed before activation can mask the fault. Projection returns a nonexistent field to a caller that never reads it. Both have live neighbors. Further cases exercise a nonzero frame base, name isolation, repeated Last and invalid projections. ReviewDrops retains the counterexample for the original weak initialization facts. The README now explains the checked Last boundary. These are model regressions, with no production changes or mutation score claim.
+
+[Proofs](theories/ReviewSuite.v)
 
 ## Not modeled yet
 
