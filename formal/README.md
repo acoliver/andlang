@@ -663,11 +663,11 @@ selectors. Shortening those grants in general needs further work.
 
 Declarations retire in reverse order after reached defers. Replacement inspects the old value after RHS evaluation. Frame exits use the remaining flags. A failed hook stops the schedule before installation. The prefix theorem requires layout permission at each reachable step, including restrictions on partial moves. Plain layouts inherit graph safety. The block example has a certificate. Hook examples replay concrete traces. Hooks have supplied outcomes and stable absolute-place layouts. Terminal snapshots are diagnostic. Temporary ownership, arbitrary hook bodies and compiler correspondence remain open.
 
-## Evaluate signed indices and protect the collection through last use
+## Evaluate unsigned indices and protect the collection through last use
 
 [Model and proofs](theories/Selection.v)
 
-IndexInto receives an evaluated integer through the ordinary expression and return path. ShapeOf reads the actual root shape. Integer leaves in field order represent a fixed collection, with unit contributing zero elements. Selection proves either a defined bounds panic or the exact integer path passed to Watch. The loan protects the whole root. A moved index stays moved on either panic and deferred work stops. The single-element deferred replacement has a certificate and the sibling conflict admits none. Dynamic resizing, general element types and source lowering remain open.
+IndexInto receives an evaluated integer through the ordinary expression and return path. ShapeOf reads the actual root shape. Integer leaves in field order represent a fixed collection, with unit contributing zero elements. Selection proves either a defined bounds panic or the exact integer path passed to Watch. The loan protects the whole root. A moved index stays moved on a bounds panic and deferred work stops. The single-element deferred replacement has a certificate and the sibling conflict admits none. Dynamic resizing, general element types and source lowering remain open.
 
 ## Check private closure captures alongside indexed loans and cleanup
 
@@ -716,6 +716,12 @@ For a hooked pair, one flag admits either both fields present or both absent at 
 The invariant at PC 6 retains the initialized slot, outer defer and opaque return continuation. Both outcomes of the integer test are checked. Continue drains the iteration cleanup and must re-establish exactly that header. Break installs its saved result after cleanup and proves the signature result. Modular.link yields CallGraph.certified for CallCases.loops. The proof bounds only straight-line distances to the next cut or exit. It assumes no trip bound and proves safety without termination.
 
 [Proofs](theories/Loops.v)
+
+## Use one bounds panic for unsigned indices
+
+The graph receives an already converted usize represented by a nonnegative integer. A raw negative is a malformed graph input. Width and conversion are frontend obligations. Selection and the panic payload use binary naturals. Only an in-range offset is converted to unary for list lookup. The converted 64-bit maximum now produces the same ordinary bounds panic as the language, without constructing a unary integer of that size. Older natural-index machines inject their offsets losslessly into the same reason.
+
+[Proofs](theories/Usize.v)
 
 ## Not modeled yet
 

@@ -70,3 +70,5 @@ theories/FlagCases.v
 theories/FlagCasesAssumptions.v
 theories/Loops.v
 theories/LoopsAssumptions.v
+theories/Usize.v
+theories/UsizeAssumptions.v
