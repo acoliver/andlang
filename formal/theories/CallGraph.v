@@ -7,6 +7,9 @@ Import ListNotations Core1 Core2 Effects.
    with a graph PC. Only parameters, returns and locals are used from
    the descriptor. Its old structured body and tail are never executed. *)
 Inductive job :=
+| WatchMut (name : nat) (anchor : place) (fields : path)
+| SetMut (name : nat) (v : value)
+| LastMut (name : nat)
 | Watch (name : nat) (anchor : place) (fields : path)
 | Alias (dst src : nat)
 | Last (name : nat)
@@ -20,6 +23,7 @@ Inductive job :=
 Inductive exit := Fall (next : nat) | Again | Break (v : value)
                 | Return (v : value) | ViewResult (n : nat) (fs : path).
 Inductive sink :=
+| IndexMut (name : nat) (root : place) (next : nat)
 | IndexInto (name : nat) (root : place) (next : nat)
 | Ignore (next : nat)
 | Store (a : access) (next : nat)
@@ -31,6 +35,7 @@ Inductive sink :=
     (outer : scope) (dst : sink).
 Inductive node :=
 | WithClosure (caps : loans) (body : option Captures.body) (uses : list Captures.use) (next : nat)
+| ReadMut (name : nat) (dst : sink)
 | ReadNamed (name : nat) (dst : sink)
 | Eval (e : expression) (dst : sink)
 | Open (b : Exit.boundary) (next : nat)
@@ -59,7 +64,17 @@ Definition open_region f b c :=
   Frame (layout_of f) c (Region b (current f) [] :: regions f) (names_of f).
 Definition rescope f c := Frame (layout_of f) c (regions f) (names_of f).
 Definition rename f ns := Frame (layout_of f) (current f) (regions f) ns.
-Definition guarded f c := protect c (Live.locks (Live.active (names_of f))).
+Definition writer_locks i ws :=
+  map (fun w => (Exclusive,local i (Live.root w))) ws.
+Definition guarding f c ws :=
+  protect (protect c (writer_locks (layout_of f) ws)) (Live.locks (Live.active (names_of f))).
+Definition guarded f c := guarding f c (Live.writers (names_of f)).
+Definition private_access f n :=
+  match Live.extract n (Live.writers (names_of f)) with
+  | None => None
+  | Some (w,others) =>
+      Some (guarding f (current f) others,Owner (subplace (Live.root w) (Live.fields w)))
+  end.
 Definition effective f := guarded f (current f).
 Definition named f n :=
   match Live.selected (names_of f) n with
@@ -84,6 +99,7 @@ Inductive phase :=
 | Capture (todo : loans) (after : phase)
 | Validate (todo : list (access * bool)) (after : phase)
 | Restore (outer : scope) (next : nat)
+| SelectingMut (name : nat) (root : place) (z : N) (q : nat) (t : ty)
 | Selecting (name : nat) (root : place) (z : N) (q : nat) (t : ty)
 | CheckPath (p : place) (after : phase)
 | Breaking (a : access) (v : value) (next : nat)
@@ -152,6 +168,11 @@ Definition node_step f stack op : effect control :=
   let go := State f stack in
   match op with
   | WithClosure caps b us q => closure_step f stack caps b us q
+  | ReadMut n k =>
+      match private_access f n with
+      | Some (c,a) => if public_sink k then
+          ReadAtom (layout_of f) c (CopyInt a) (fun v => go (Deliver v k)) else Bad
+      | None => Bad end
   | ReadNamed n k =>
       match named f n with Some e => if public_sink k then Next (go (Compute (Atom e) k)) else Bad
       | None => Bad end
@@ -217,7 +238,7 @@ Definition gather_step f stack d entry ps args slots gs outer dst : effect contr
   match ps,args with
   | [],[] =>
       match returns d,dst with
-      | View _ _ _,BindView _ | Owned _,IndexInto _ _ _ | Owned _,Ignore _ | Owned _,Store _ _
+      | View _ _ _,BindView _ | Owned _,IndexMut _ _ _ | Owned _,IndexInto _ _ _ | Owned _,Ignore _ | Owned _,Store _ _
       | Owned _,Test _ _ | Owned _,Give | Owned _,Leave
       | Owned _,Argument _ _ _ _ _ _ _ _ =>
           Push (guarded f outer) d gs slots (fun base =>
@@ -239,17 +260,23 @@ Fixpoint elements (t : ty) : list path :=
   | Int _ => [[]] | Unit _ => []
   | Record l r => map (cons Fst) (elements l) ++ map (cons Snd) (elements r)
   end.
-Definition select (n : nat) p (i : N) q t (go : phase -> control) : effect control :=
+Definition select_with (bind : nat -> place -> path -> job) (n : nat) p (i : N) q t (go : phase -> control) : effect control :=
   let ps := elements t in
   if N.ltb i (N.of_nat (length ps)) then
     match nth_error ps (N.to_nat i) with
     | None => Bad
-    | Some fs => Next (go (Jobs [Watch n p fs] [] (At q)))
+    | Some fs => Next (go (Jobs [bind n p fs] [] (At q)))
     end
   else Panic (Panics.BadIndex i (length ps)).
+Definition select := select_with Watch.
 Definition deliver_step f stack v k : effect control :=
   let go := State f stack in
   match k with
+  | IndexMut n p q =>
+      match v, authorize (layout_of f) (effective f) Change (Owner p) with
+      | Int z, Some (root,_) => if Z.ltb z 0 then Bad else
+          ShapeOf root (fun t => go (SelectingMut n p (Z.to_N z) q t))
+      | _,_ => Bad end
   | IndexInto n p q =>
       match v, authorize (layout_of f) (effective f) Read (Owner p) with
       | Int z, Some (root,_) => if Z.ltb z 0 then Bad else
@@ -335,6 +362,7 @@ Definition decode g k : effect control :=
       | Some _ => ReadAtom i c (CopyInt a) (fun _ => go (Validate rest after))
       end
   | Restore outer q => Next (State (rescope f outer) stack (At q))
+  | SelectingMut n p z q t => select_with WatchMut n p z q t go
   | Selecting n p z q t => select n p z q t go
   | CheckPath p after => Ready p (go after)
   | Breaking a v q => Write i c a v (go (At q))
@@ -343,6 +371,21 @@ Definition decode g k : effect control :=
   | Jobs (a::rest) locks after =>
       let tail := Jobs rest locks after in
       match a with
+      | WatchMut n p fs =>
+          let ns := names_of f in
+          match Live.extract n (Live.writers ns), authorize i (protect c locks) Change (Owner p) with
+          | None,Some (anchor,_) =>
+              let fresh := Live.replace ns (Live.Writer n p fs :: Live.writers ns) in
+              Ready anchor (State (rename f fresh) stack (CheckPath (subplace anchor fs) tail))
+          | _,_ => Bad end
+      | SetMut n v =>
+          match private_access f n with
+          | Some (private,a) => Write i (protect private locks) a v (go tail)
+          | None => Bad end
+      | LastMut n =>
+          match Live.extract n (Live.writers (names_of f)) with
+          | Some (_,rest') => Next (State (rename f (Live.replace (names_of f) rest')) stack tail)
+          | None => Bad end
       | Watch n p fs =>
           match authorize i (protect c locks) Read (Owner p) with
           | Some (anchor,_) =>

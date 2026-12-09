@@ -6,7 +6,7 @@ Theorem bounds_iff : forall n p i q t go,
   select n p i q t go = Panic (Panics.BadIndex i (length (elements t))) <->
   (N.of_nat (length (elements t)) <= i)%N.
 Proof.
-  intros. unfold select. destruct (N.ltb_spec i (N.of_nat (length (elements t)))) as [l|ge].
+  intros. unfold select, select_with. destruct (N.ltb_spec i (N.of_nat (length (elements t)))) as [l|ge].
   - split.
     + destruct (nth_error _ _); discriminate.
     + intros H. exfalso. now apply (N.lt_irrefl i), (N.lt_le_trans _ _ _ l H).

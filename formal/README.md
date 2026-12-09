@@ -733,6 +733,16 @@ ReviewSuite collects 52 examples by review file, including the compiler lead's c
 
 [Proofs](theories/ReviewSuite.v)
 
+## Checked last use for exclusive local views
+
+[Proofs and examples](theories/ExclusiveLast.v)
+
+WatchMut acquires a private writer for a frame-local owner. IndexMut uses the same evaluated unsigned selection and bounds proof as IndexInto. A projected writer protects its whole anchor. Ordinary owner access, moves, borrowing, cleanup and descendant calls see the exclusive mask. SetMut and ReadMut remove only their own token for one permission check. LastMut releases it without changing lexical scope. Shared and exclusive names occupy separate namespaces.
+
+ExclusiveLast proves exclusion for ordinary authorization and for every other writer during private access. It certifies an indexed update and a later mutable call on the same owner after release. Omitting release before reservation, ending before a write and ending before a deferred use each rule out every certificate for their example. Disjoint writers can end out of order.
+
+These are explicit graph identities. Lowering must preserve each use and distinguish successive bindings. This covers local owner roots, scalar reads and writes of supplied values. General exclusive reborrows through grants, transferring writer identities, full expression destinations, inference and source correspondence remain open.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
