@@ -669,10 +669,29 @@ Declarations retire in reverse order after reached defers. Replacement inspects 
 
 IndexInto receives an evaluated integer through the ordinary expression and return path. ShapeOf reads the actual root shape. Integer leaves in field order represent a fixed collection, with unit contributing zero elements. Selection proves either a defined bounds panic or the exact integer path passed to Watch. The loan protects the whole root. A moved index stays moved on either panic and deferred work stops. The single-element deferred replacement has a certificate and the sibling conflict admits none. Dynamic resizing, general element types and source lowering remain open.
 
+## Check private closure captures alongside indexed loans and cleanup
+
+[Model and proofs](theories/ClosureCases.v)
+
+WithClosure installs checked grants for a fixed, nonescaping local closure. Captures.body can inspect or change integer projections. Validation checks access even for unused bodies. Invocation uses ordinary graph jobs. Caller operations in this region are restricted to Captures.use. Saving the closure fails. Restoring grants preserves named loans. The combined certificate keeps an indexed view live across a shared closure, reads it, ends it and permits deferred replacement. A separate trace checks destruction order.
+
+The #61 baseline maps to these graph obligations.
+
+| Source cases | Graph evidence | Remaining translation obligation |
+| --- | --- | --- |
+| closure_gap | closure_gap and closure_lie | Preserve uses across unrelated closure syntax |
+| reassign, join, stored | reassignment_bad, one_arm_bad, stored_bad | Track assignment and stable element identities across all paths |
+| saved, break_value | saved_fall_bad and saved_break_bad | Keep a separate result identity through cleanup |
+| pattern, match_arm, copy_payload | discriminant, shared by all three | Select the protected root on successful non-copy matches |
+| index | indexed_bad | Preserve collection granularity |
+
+Each negative excludes every certificate for its specified graph and entry facts. This relies on faithful lowering. The graph cannot detect an omitted source use, an invented copy or an incorrect anchor by itself. No general heap, escape analysis, arbitrary closure bodies or frontend agreement theorem is supplied. Keep the source pairs as an independent acceptance test.
+
 ## Not modeled yet
 
-The extensions above cover parts of this list separately. A single
-semantics and preservation proof for their composition remain open.
+CallGraph and Lifetime compose restricted forms of several features below.
+Their safety theorems apply to the decoded graph. A faithful translation
+of the full language into that graph remains open.
 Still outside Core2 itself: collection index paths; general local declarations
 and `var`/`const` distinctions; early exits (`break`, `continue`, or a
 return in the middle of a body); `defer`; closures; destructors and drop

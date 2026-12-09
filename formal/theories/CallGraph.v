@@ -1,6 +1,6 @@
 From Stdlib Require Import List Bool Arith ZArith.
 From Core0 Require Import Syntax Memory Typing Effects.
-From Core0 Require Core1 Core2 Exit Panics Destruction Origins Live.
+From Core0 Require Core1 Core2 Exit Panics Destruction Origins Live Captures.
 Import ListNotations Core1 Core2 Effects.
 
 (* PCs are global. Each entry pairs a Core2 signature and local layout
@@ -30,6 +30,7 @@ Inductive sink :=
     (args : list argument) (slots : store) (gs : list (option grant))
     (outer : scope) (dst : sink).
 Inductive node :=
+| WithClosure (caps : loans) (body : option Captures.body) (uses : list Captures.use) (next : nat)
 | ReadNamed (name : nat) (dst : sink)
 | Eval (e : expression) (dst : sink)
 | Open (b : Exit.boundary) (next : nat)
@@ -80,6 +81,9 @@ Inductive phase :=
     (args : list argument) (slots : store) (gs : list (option grant))
     (outer : scope) (dst : sink)
 | Unwind (why : exit) (locks : loans)
+| Capture (todo : loans) (after : phase)
+| Validate (todo : list (access * bool)) (after : phase)
+| Restore (outer : scope) (next : nat)
 | Selecting (name : nat) (root : place) (z : Z) (q : nat) (t : ty)
 | CheckPath (p : place) (after : phase)
 | Breaking (a : access) (v : value) (next : nat)
@@ -100,9 +104,54 @@ Fixpoint declare slot work :=
   | a::rest => a :: declare slot rest
   end.
 Definition ordinary j := match j with RetireLocal _ => false | _ => true end.
+Fixpoint boundb count b :=
+  match b with
+  | Captures.Inspect n _ | Captures.ChangeTo n _ _ => n <? count
+  | Captures.Both a b => boundb count a && boundb count b
+  end.
+Fixpoint accesses b :=
+  match b with
+  | Captures.Inspect n fs => [(Via n fs,false)]
+  | Captures.ChangeTo n fs _ => [(Via n fs,true)]
+  | Captures.Both a b => accesses a ++ accesses b
+  end.
+Fixpoint invoke b :=
+  match b with
+  | Captures.Inspect n fs => [Inspect (CopyInt (Via n fs))]
+  | Captures.ChangeTo n fs z => [Assign (Via n fs) (Lit (int_val z))]
+  | Captures.Both a b => invoke a ++ invoke b
+  end.
+Fixpoint uses_of (body : list job) us :=
+  match us with
+  | [] => Some []
+  | u::rest =>
+      match uses_of body rest with
+      | None => None
+      | Some tail =>
+          match u with
+          | Captures.SaveClosure => None
+          | Captures.Call => Some (body ++ tail)
+          | Captures.ReadOwner p => Some (Inspect (CopyInt (Owner p))::tail)
+          | Captures.WriteOwner p z => Some (Assign (Owner p) (Lit (int_val z))::tail)
+          end
+      end
+  end.
+(* None denotes a constant body with no memory operations. Only the
+   generated invocation jobs can address the private capture grants. *)
+Definition closure_step f stack caps b us q : effect control :=
+  let '(ok,tests,body) :=
+    match b with
+    | Some a => (boundb (length caps) a,accesses a,invoke a)
+    | None => (true,[],[])
+    end in
+  match ok,uses_of body us with
+  | true,Some js => Next (State f stack (Capture (rev caps)
+      (Validate tests (Jobs js [] (Restore (current f) q)))))
+  | _,_ => Bad end.
 Definition node_step f stack op : effect control :=
   let go := State f stack in
   match op with
+  | WithClosure caps b us q => closure_step f stack caps b us q
   | ReadNamed n k =>
       match named f n with Some e => if public_sink k then Next (go (Compute (Atom e) k)) else Bad
       | None => Bad end
@@ -269,6 +318,21 @@ Definition decode g k : effect control :=
   | Deliver v dst => deliver_step f stack v dst
   | Gather d entry ps args slots gs outer dst => gather_step f stack d entry ps args slots gs outer dst
   | Unwind why locks => unwind_step g f stack why locks
+  | Capture [] after => Next (go after)
+  | Capture ((m,p)::rest) after =>
+      match authorize i c (borrow_intent m) (Owner p) with
+      | None => Bad
+      | Some (root,via) => Ready root
+          (State (rescope f (extend (current f) (lend_grant m root via)))
+            stack (Capture rest after))
+      end
+  | Validate [] after => Next (go after)
+  | Validate ((a,mut)::rest) after =>
+      match authorize i c (if mut then Change else Read) a with
+      | None => Bad
+      | Some _ => ReadAtom i c (CopyInt a) (fun _ => go (Validate rest after))
+      end
+  | Restore outer q => Next (State (rescope f outer) stack (At q))
   | Selecting n p z q t => select n p z q t go
   | CheckPath p after => Ready p (go after)
   | Breaking a v q => Write i c a v (go (At q))

@@ -58,3 +58,5 @@ theories/DropCases.v
 theories/DropCasesAssumptions.v
 theories/Selection.v
 theories/SelectionAssumptions.v
+theories/ClosureCases.v
+theories/ClosureCasesAssumptions.v
