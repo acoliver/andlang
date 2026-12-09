@@ -630,6 +630,33 @@ signatures, outcome law and source correspondence still need independent
 justification. Lexical scopes, event-only hooks and fixed store trees
 remain limitations of this step. No release gate is claimed.
 
+## Check last use across calls, aliases and deferred reads
+
+[Model and proofs](theories/LastCases.v)
+
+[Live](theories/Live.v) gives shared local views stable identities.
+Watch protects an anchor and selects a projection. Alias copies both.
+Last removes just that binding. Touch and ReadNamed require a remaining
+binding. The graph carries these names across region exits without
+restoring an obsolete snapshot. A deferred use is checked when drained.
+A saved view needs a distinct live identity through cleanup.
+
+Core2 pending masks protect all live anchors during writes, moves,
+reservation and descendant calls. The audited bridges relate permission
+checks and named reads to Origins transfers. For a local transfer history
+the generation semantics can erase Last and still read the right stamps.
+There is no runtime clock in the graph. A full extraction of per-frame
+histories from arbitrary source runs remains open.
+
+The formerly lexical example now checks with an explicit last-use edge
+before the deferred write. A forged end followed by a deferred read has
+no certificate. Other graph cases cover reassignment, a bad incoming
+arm, saved exits, discriminant protection and disjoint projections.
+Typed neighbors show a loan may actually end. These are lowered shapes.
+No source checker or inference of Last is supplied. Existing lexical
+grants remain available for exclusive authority, reborrows and returned
+selectors. Shortening those grants in general needs further work.
+
 ## Not modeled yet
 
 The extensions above cover parts of this list separately. A single
