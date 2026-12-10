@@ -11,7 +11,7 @@ import self.core.{CoreProgram, CoreFn, CoreBlock, CoreEnsure, CoreOp, CoreTerm, 
 import self.ast.{BinOp}
 import self.types.{IntTy}
 import self.core_sites.{op_check, term_check}
-import self.value.{Value, Wide, wide, wrap, clone_values}
+import self.value.{Value, Wide, wide, wrap}
 import self.const_ops.{int_op, int_unary, float_op, compare_values, Stop}
 import self.diag.{line_col}
 import self.ir.{ContractSide}
@@ -22,7 +22,7 @@ import self.const_expr.{convert}
 import self.interp_text.{str_method, char_method, str_name}
 import self.interp_host.{host_call}
 import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, offset, static_address, raw, overflows}
-import self.interp_observe.{Observation, Sample, Capture, observation_error, fits_scalar, same_scalar, valid_capture, retain_argument, entry_sample}
+import self.interp_observe.{Observation, Sample, Capture, observation_error, fits_scalar, same_scalar, valid_capture, retain_argument, entry_sample, replay_arguments}
 import self.interp_evidence.{publish_evidence, evidence_header, json_arguments, json_scalar}
 import std.process
 
@@ -122,7 +122,14 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Spot?, mut hea
             .Goto(t) => { b = t as usize },
             .Branch(c, t, e) => { b = if truth(vals[c as usize]) { t as usize } else { e as usize } },
             .Abort(inputs) => abort(p, spot, text(inputs[..], vals[..]).as_str()),
-            .ContractFail(side, c, name) => contract_failed(p, side, p.clauses[c.index as usize].text.as_str(), name.as_str(), spot, if side is .Precondition { caller } else { Some(spot) }),
+            .ContractFail(side, c, name) => {
+                if heap.probe is Some(_) {
+                    heap.probe = Some(true)
+                    const _ = leave(mut heap, frame)
+                    return Value.Unit
+                }
+                contract_failed(p, side, p.clauses[c.index as usize].text.as_str(), name.as_str(), spot, if side is .Precondition { caller } else { Some(spot) })
+            },
             .Exit(v) => process.exit(status(int(vals[v as usize]))),
             .Unreachable => panic("the interpreter reached unreachable code in {f.name}"),
             .Refuse(what) => refuse(what.as_str(), f.source),
@@ -157,7 +164,7 @@ fn step_block(p: CoreProgram, f: CoreFn, blk: CoreBlock, caller: Spot?, frame: u
                     var args = List[Value].with_capacity(inputs.len())
                     for (j, input) in inputs.enumerate() {
                         if input is .Copy(v) {
-                            args.push(retain_argument(vals[v as usize], c.captures[j].field is Some(_), mut heap.observed_texts))
+                            args.push(retain_argument(vals[v as usize], c.captures[j].ty is .Str, mut heap.observed_texts))
                         }
                     }
                     captured.push(Capture { target: callee, args: take args, actual: vals[out as usize].clone() })
@@ -624,13 +631,9 @@ fn text_range(p: CoreProgram, spot: Spot, has_lo: bool, has_hi: bool, inputs: [I
     Value.Str(s.as_str()[lo as! usize..hi as! usize].to_string())
 }
 
-fn text_operand(input: Input, vals: [Value], heap: Heap) -> str {
-    if input is .Copy(v) {
-        match vals[v as usize] {
-            .Str(s) => return s.as_str(),
-            .ObservedText(k) if heap.probe is Some(_) => return heap.observed_texts[k].as_str(),
-            _ => {},
-        }
+fn text_operand(input: Input, vals: [Value]) -> str {
+    if input is .Copy(v) && vals[v as usize] is .Str(s) {
+        return s.as_str()
     }
     panic("the interpreter read a value that is not text")
 }
@@ -641,7 +644,7 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usi
     match name {
         "StringNew" | "StringWithCapacity" => Value.Str(String.new()),
         "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => Value.Str(string(get(inputs[0], vals))),
-        "Len" => Value.Int(wide(false, text_operand(inputs[0], vals, heap).len() as u64)),
+        "Len" => Value.Int(wide(false, text_operand(inputs[0], vals).len() as u64)),
         "F32ToString" => {
             const x = float(get(inputs[0], vals)) as! f32
             Value.Str("{x}")
@@ -659,7 +662,7 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usi
         "TrimEnd" => Value.Str(string(get(inputs[0], vals)).as_str().trim_end().to_string()),
         "ByteAt" => {
             const i = int(get(inputs[1], vals))
-            const len = text_operand(inputs[0], vals, heap).len()
+            const len = text_operand(inputs[0], vals).len()
             if i.neg || i.mag >= len as u64 {
                 if heap.probe is Some(_) {
                     heap.probe = Some(true)
@@ -667,7 +670,7 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usi
                 }
                 abort(p, spot, "index out of bounds: the len is {len} but the index is {i.to_string()}")
             }
-            Value.Int(wide(false, text_operand(inputs[0], vals, heap).byte_at(i.mag as! usize) as u64))
+            Value.Int(wide(false, text_operand(inputs[0], vals).byte_at(i.mag as! usize) as u64))
         },
         "IntToString" => Value.Str(int(get(inputs[0], vals)).to_string()),
         "ToDigit" => {
@@ -969,18 +972,18 @@ fn sample_json(p: CoreProgram, trace: Observation, f: CoreFn, s: Sample, checks:
 }
 
 fn replay_ensures(p: CoreProgram, capture: Capture, result_arg: usize?, alternate: Value, mut scratch: Heap) -> Result[bool, String] {
-    var inputs = clone_values(capture.args[..])
+    var inputs = replay_arguments(capture.args[..], scratch.observed_texts[..])
     if result_arg is Some(k) {
         inputs[k] = alternate.clone()
     }
     scratch.probe = Some(false)
     const r = call(p, capture.target as usize, take inputs, None, mut scratch)
     // The admitted fragment never keeps an address or allocates in the guest
-    // heap. Reuse one probe frame and the same immutable text table.
+    // heap. Reuse the frame storage and the same immutable text table.
     scratch.allocs.truncate(1)
     scratch.kinds.truncate(1)
     if scratch.probe is Some(true) {
-        return Err(if scratch.observed_texts.is_empty() { "alternative evaluation stopped at checked arithmetic; no evidence published".to_string() } else { "alternative evaluation stopped at a checked operation; no evidence published".to_string() })
+        return Err(if scratch.observed_texts.is_empty() { "alternative evaluation stopped at checked arithmetic; no evidence published".to_string() } else { "alternative evaluation stopped at a checked operation or callee precondition; no evidence published".to_string() })
     }
     if r is .Bool(yes) {
         return Ok(yes)

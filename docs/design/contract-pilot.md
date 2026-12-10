@@ -7,8 +7,8 @@ and item 2 of section 4 of
 `byte_is`, the [first-edge and full recursive `same_bytes` proofs](../../formal/pilot/SameBytes.md),
 and [`bytes_at` implementation (I) and adequacy (A)](../../formal/pilot/BytesAt.md)
 on generated Core. A source-level weakening refutes the generated A goal
-in Rocq. The interpreter-observed `bytes_at` witness, report rows and
-decision 7 remain open.
+in Rocq and produces an interpreter-observed `bytes_at` witness. Report
+rows and decision 7 remain open.
 
 ## What the gate asks
 
@@ -311,10 +311,18 @@ whether each returned true.
   the goal of decision 3, not by the search.
 - A run that ends in a refusal has no result, and is no witness.
 
-The [observed scalar calls](observed-calls.md) implementation covers
-free functions with supported `i64` and `bool` inputs and result. The
-outside replay checks both a weak witness and a rejected alternative.
-It does not yet cover the lexer's borrowed inputs.
+The [observed calls](observed-calls.md) implementation covers scalar
+free functions and shared methods with a direct receiver text projection
+and shared by-value scalar or `str` parameters. Text evidence contains
+byte-exact table indices, not guest addresses. The interpreter uses the
+same specialized Core in scratch frames and substitutes only the result
+capture. Projected ensures may call isolated non-generic `pure` free
+functions returning `bool`, transitively and recursively; an alternate
+arithmetic, bounds or inline callee precondition failure refuses the report.
+The isolation check excludes methods, generics, impure callees, extracted
+clause helper calls, dynamic places and `old`. The target's own `requires`
+are not replayed. The outside replay checks published JSON for both a weak
+witness and a rejected alternative.
 
 For the pilot the program is the compiler lexing a file, through the
 callers in `lex_strings.and` (D023 section 6.1), so the interpreter has
@@ -410,8 +418,11 @@ fixture still identical interpreted and compiled.
    The interpreter also records the direct text field and scalar inputs
    used by `Lexer.byte_is`, not the whole lexer. On `/**/ /` a false
    alternative is either the actual result or fails the postcondition.
-   These calls give no weak witness. They do not prove determination
-   for other inputs, and `Lexer.bytes_at` is not yet observable.
+   For `Lexer.bytes_at`, the raw-string caller on `r#"a"#` passes `"#`
+   at offsets 3 and 4. The real ensures rejects each different result;
+   a scratch weakening accepts both at offset 4 and produces a weak
+   record with alternative `false`. The same run's offset 3 still
+   rejects alternative `true`. These are observations, not determination.
 5. [`formal/pilot/`](../../formal/pilot/README.md) exports the real `byte_is`
    body and its linked `ensures.0` from the self-hosted Core dump. The
    compiler suite regenerates the terms and compares bytes. Rocq proves
@@ -429,8 +440,8 @@ fixture still identical interpreted and compiled.
    ensures on return and clause-only determination (A) for both check
    settings; it also connects the requires premise to the actual inline
    check. The loop invariant is in Rocq, a source gap. A weakened source
-   ensures is extracted and refutes A in Rocq, not by interpreter
-   observation. These proofs are conditional on the Core fragment and
+   ensures is extracted and refutes A in Rocq; step 4 checks the separate
+   observed witness. These proofs are conditional on the Core fragment and
    dump reflection, not correspondence with the compiler or interpreter.
 8. The report rows, and the spec change and fixture of decision 7, remain open.
 

@@ -5,8 +5,9 @@ measured on `f394be48`. The [separate `same_bytes` slice](SameBytes.md)
 proves both the first recursive edge and the result of full execution.
 The [`bytes_at` slice](BytesAt.md) links its generated ensures helper to
 `same_bytes` and proves both implementation (I) and clause-only determination
-(A) on generated Core. Its weak-clause control is a Rocq refutation, not an
-interpreter-observed witness.
+(A) on generated Core. Its weak-clause control is a Rocq refutation; the
+interpreter-observed witness for the same weakening is separate evidence
+([observed calls](../../docs/design/observed-calls.md)).
 
 ## Export and proof boundary
 

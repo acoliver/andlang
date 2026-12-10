@@ -78,14 +78,14 @@ pub fn observation_plan(p: CoreProgram, g: Globals, src: Sources, o: Options, na
     }
     var params = List[Ty].with_capacity(sig.params.len())
     for (k, arg) in sig.params.enumerate() {
-        if (!method || k != 0) && (!allowed_scalar(arg.ty, method) || arg.mode is .Mut || borrowed_by_address(arg.mode, arg.ty, g.holds_ref(ty))) {
-            return Err(if method { "`{name}` needs by-value scalar parameters after the receiver" } else { "`{name}` needs by-value i64 or bool parameters" })
+        if (!method || k != 0) && (!allowed_parameter(arg.ty, method) || !(arg.mode is .Borrow) || borrowed_by_address(arg.mode, arg.ty, g.holds_ref(ty))) {
+            return Err(if method { "`{name}` needs shared by-value scalar or str parameters after the receiver" } else { "`{name}` needs shared by-value i64 or bool parameters" })
         }
         params.push(arg.ty)
     }
     for (k, f) in p.fns.enumerate() {
         if f.source as usize == i && !f.env && f.predicate is None {
-            const projection = check_target(p, g, f, sig, method)?
+            const projection = check_target(p, g, src, f, sig, method)?
             const alternative = if o.alternative is Some(a) { Some(parse_alternative(a.as_str(), ty)?) } else { None }
             return Ok(Observation { target: k, alternative, result_ty: ty, projection, params: take params })
         }
@@ -93,17 +93,17 @@ pub fn observation_plan(p: CoreProgram, g: Globals, src: Sources, o: Options, na
     Err("`{name}` is not in the executable core")
 }
 
-fn check_target(p: CoreProgram, g: Globals, f: CoreFn, sig: Sig, method: bool) -> Result[Projection?, String] {
+fn check_target(p: CoreProgram, g: Globals, src: Sources, f: CoreFn, sig: Sig, method: bool) -> Result[Projection?, String] {
     if f.blocks[f.entry as usize].term is .Refuse(_) {
         return Err("target `{f.name}` is refused by core lowering")
     }
     if f.observed_ensures is Some(checks) {
-        return check_captures(p, g, f, sig, method, checks[..])
+        return check_captures(p, g, src, f, sig, method, checks[..])
     }
-    Err("a contract check of `{f.name}` was not extracted with supported captures")
+    Err("a contract check of `{f.name}` was not extracted with supported captures (no old, dynamic places, unsupported calls or inline checks)")
 }
 
-fn check_captures(p: CoreProgram, g: Globals, f: CoreFn, sig: Sig, method: bool, checks: [CoreEnsure]) -> Result[Projection?, String] {
+fn check_captures(p: CoreProgram, g: Globals, src: Sources, f: CoreFn, sig: Sig, method: bool, checks: [CoreEnsure]) -> Result[Projection?, String] {
     if checks.is_empty() {
         return Err("`{f.name}` has no ensures")
     }
@@ -123,7 +123,7 @@ fn check_captures(p: CoreProgram, g: Globals, f: CoreFn, sig: Sig, method: bool,
                     return Err("`{f.name}` needs one direct receiver text projection")
                 }
                 projected = Some(field)
-            } else if !allowed_scalar(capture.ty, method) {
+            } else if !allowed_parameter(capture.ty, method) {
                 return Err("a contract check of `{f.name}` was not extracted with supported captures")
             } else if capture.local == c.result {
                 if capture.ty != sig.ret {
@@ -137,9 +137,10 @@ fn check_captures(p: CoreProgram, g: Globals, f: CoreFn, sig: Sig, method: bool,
                 return Err("an ensures of `{f.name}` reads a non-parameter local")
             }
         }
-        if !linked_calls(f, c) || !isolated_predicate(p, c, method) {
-            return Err("an ensures predicate of `{f.name}` cannot be replayed in isolation")
+        if !linked_calls(f, c) {
+            return Err("an ensures predicate of `{f.name}` is not linked to its check")
         }
+        isolated_predicate(p, g, src, c.target, method)?
     }
     if method {
         if projected is Some(field) && sig.params[0].ty is .Struct(id) {
@@ -205,26 +206,79 @@ fn allowed_scalar(t: Ty, projected: bool) -> bool {
     t is .Bool || (t is .Int(n) && allowed_int(n, projected))
 }
 
-/// Deny every operation outside the extracted local predicate fragment.
-fn isolated_predicate(p: CoreProgram, c: CoreEnsure, projected: bool) -> bool {
-    ref f = p.fns[c.target as usize]
-    for b in f.blocks {
-        if !(b.term is .Ret(Some(_)) || b.term is .Goto(_) || b.term is .Branch(..)) {
-            return false
-        }
-        for op in b.ops {
-            const safe = match op {
-                .Const(_, k) => (p.lits[k as usize] is .Int(_, t) && allowed_int(t, projected)) || p.lits[k as usize] is .Bool(_),
-                .Load(..) | .Store(_, .Copy(_)) => true,
-                .Compute(Some(_), prim, args) => isolated_compute(prim, args[..], projected),
-                _ => false,
+fn allowed_parameter(t: Ty, projected: bool) -> bool {
+    allowed_scalar(t, projected) || (projected && t is .Str)
+}
+
+/// Inspect every block of every reachable specialized function. Mark each
+/// target when queued so recursive edges do not repeat the validation.
+fn isolated_predicate(p: CoreProgram, g: Globals, src: Sources, target: u32, projected: bool) -> Result[(), String] {
+    var pending = List[u32].new()
+    var seen = Set[u32].new()
+    pending.push(target)
+    const _ = seen.insert(target)
+    while pending.pop() is Some(id) {
+        ref f = p.fns[id as usize]
+        const callee = id != target
+        for b in f.blocks {
+            if !isolated_term(p, f, b.term, callee) {
+                return Err("unsupported replay terminator in `{f.name}` (only a callee's own inline precondition may fail)")
             }
-            if !safe {
-                return false
+            for op in b.ops {
+                if projected && op is .Call(Some(_), next, inputs) {
+                    if seen.insert(next) {
+                        check_callee(p.fns[next as usize], g, src)?
+                        pending.push(next)
+                    }
+                    if p.fns[next as usize].predicate is Some(_) || !copied_inputs(inputs[..]) {
+                        return Err("unsupported replay call from `{f.name}`: needs a free function with by-value arguments")
+                    }
+                } else if !isolated_op(p, op, projected, callee) {
+                    return Err("unsupported replay operation in `{f.name}`")
+                }
             }
         }
     }
-    true
+    Ok(())
+}
+
+fn check_callee(f: CoreFn, g: Globals, src: Sources) -> Result[(), String] {
+    ref info = g.fns[f.source as usize]
+    ref decl = fn_decl(src, info.decl, info.member)
+    if f.predicate is Some(_) || f.env || info.owner is Some(_) || info.inst is Some(_) || !info.generics.is_empty() || !decl.pure_ || decl.extern_c || decl.body is None {
+        return Err("replay callee `{f.name}` must be a non-generic pure free function, not a clause helper")
+    }
+    ref sig = g.sigs[f.source as usize]
+    if !(sig.ret is .Bool) || f.params.len() != sig.params.len() {
+        return Err("replay callee `{f.name}` needs a by-value bool return")
+    }
+    for arg in sig.params {
+        if !(arg.mode is .Borrow) || !allowed_parameter(arg.ty, true) || borrowed_by_address(arg.mode, arg.ty, false) {
+            return Err("replay callee `{f.name}` needs shared by-value scalar or str parameters")
+        }
+    }
+    Ok(())
+}
+
+fn isolated_term(p: CoreProgram, f: CoreFn, term: CoreTerm, callee: bool) -> bool {
+    match term {
+        .Ret(Some(_)) | .Goto(_) | .Branch(..) => true,
+        .ContractFail(.Precondition, id, _) if callee => {
+            ref clause = p.clauses[id.index as usize]
+            clause.kind is .Requires && clause.owner.as_str() == f.owner.as_str()
+        },
+        _ => false,
+    }
+}
+
+fn isolated_op(p: CoreProgram, op: CoreOp, projected: bool, callee: bool) -> bool {
+    match op {
+        .Const(_, k) => (p.lits[k as usize] is .Int(_, t) && allowed_int(t, projected)) || p.lits[k as usize] is .Bool(_),
+        .Load(..) | .Store(_, .Copy(_)) => true,
+        .Compute(Some(_), .ContractsOn(_), args) => callee && args.is_empty(),
+        .Compute(Some(_), prim, args) => isolated_compute(prim, args[..], projected),
+        _ => false,
+    }
 }
 
 fn isolated_compute(prim: Prim, args: [Input], projected: bool) -> bool {
@@ -236,9 +290,10 @@ fn isolated_compute(prim: Prim, args: [Input], projected: bool) -> bool {
         .Text("ByteAt") if projected => 2,
         _ => return false,
     }
-    if args.len() != arity {
-        return false
-    }
+    args.len() == arity && copied_inputs(args)
+}
+
+fn copied_inputs(args: [Input]) -> bool {
     for a in args {
         if !(a is .Copy(_)) {
             return false
@@ -296,7 +351,7 @@ pub fn valid_capture(c: Capture, expected: CoreEnsure, result: Value, text_count
     }
     for (k, desc) in expected.captures.enumerate() {
         ref v = c.args[k]
-        if desc.field is Some(_) {
+        if desc.ty is .Str {
             if !(v is .ObservedText(i) && i < text_count) {
                 return false
             }
@@ -341,10 +396,24 @@ pub fn entry_sample(trace: Observation, args: [Value], mut texts: List[String]) 
             if v is .Agg(fields) && (projection.field as usize) < fields.len() {
                 value = retain_argument(fields[projection.field as usize], true, mut texts)
             }
-        } else if k < trace.params.len() && fits_scalar(v, trace.params[k]) {
-            value = v.clone()
+        } else if k < trace.params.len() {
+            if trace.params[k] is .Str {
+                value = retain_argument(v, true, mut texts)
+            } else if fits_scalar(v, trace.params[k]) {
+                value = v.clone()
+            }
         }
         record.push(take value)
     }
     record
+}
+
+/// Replay sees regular VM values, not evidence indices (including for
+/// ordinary callee operations such as a comparison of two texts).
+pub fn replay_arguments(args: [Value], texts: [String]) -> List[Value] {
+    var inputs = List[Value].with_capacity(args.len())
+    for v in args {
+        inputs.push(if v is .ObservedText(k) { Value.Str(texts[k].clone()) } else { v.clone() })
+    }
+    inputs
 }

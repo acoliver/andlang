@@ -12,8 +12,7 @@ import self.core_lower.{Lower, Pending, Unsupported}
 
 pub struct CapturePlan {
     pub inputs: List[PredicateCapture]
-    /// Observation replays only the scalar and receiver-projection fragment.
-    pub observable: bool
+    pub allow_calls: bool
 }
 
 impl Lower {
@@ -49,7 +48,7 @@ impl Lower {
     pub fn predicate_call(mut self, g: Globals, src: Sources, b: Body, c: ClauseCheck) -> u32? {
         ref info = g.fns[self.cur_fn]
         const shared_receiver = c.kind is .Ensures && fn_decl(src, info.decl, info.member).self_param is Some(p) && p.mode is .Borrow
-        var plan = CapturePlan { inputs: List.new(), observable: true }
+        var plan = CapturePlan { inputs: List.new(), allow_calls: true }
         if !(b.exprs.get(c.condition).ty is .Bool) || !condition_captures(g, src, b, c.condition, shared_receiver, mut plan) {
             return None
         }
@@ -96,16 +95,21 @@ impl Lower {
         value
     }
 
-    pub fn observed_ensures(self, b: Body) -> List[CoreEnsure]? {
+    pub fn observed_ensures(self, g: Globals, src: Sources, b: Body) -> List[CoreEnsure]? {
         var out = List[CoreEnsure].new()
         for c in b.clause_checks {
-            const Some(target) = self.predicate_targets.get((self.cur_fn, c.condition)) else { return None }
-            if !(c.kind is .Ensures) {
+            const target = self.predicate_targets.get((self.cur_fn, c.condition))
+            if c.kind is .Requires {
+                if target is None && !self.supported_inline_requires(g, src, b, c) {
+                    return None
+                }
                 continue
             }
+            if !(c.kind is .Ensures) { return None }
+            const Some(target) = target else { return None }
             const Some(result) = c.result else { return None }
             ref pending = self.pending[target as usize]
-            if pending is .Predicate(_, _, clause, plan) && plan.observable {
+            if pending is .Predicate(_, _, clause, plan) {
                 var inputs = List[PredicateCapture].with_capacity(plan.inputs.len())
                 for capture in plan.inputs {
                     inputs.push(capture)
@@ -116,6 +120,25 @@ impl Lower {
             }
         }
         Some(out)
+    }
+
+    // This check is executed only by the guest, never by the probe. Keep
+    // the inline exception to the read-only, call-free projected fragment.
+    fn supported_inline_requires(self, g: Globals, src: Sources, b: Body, c: ClauseCheck) -> bool {
+        ref info = g.fns[self.cur_fn]
+        if c.owner as usize != self.cur_fn || c.file != b.file || !(fn_decl(src, info.decl, info.member).self_param is Some(r) && r.mode is .Borrow) {
+            return false
+        }
+        var plan = CapturePlan { inputs: List.new(), allow_calls: false }
+        if !condition_captures(g, src, b, c.condition, true, mut plan) {
+            return false
+        }
+        for capture in plan.inputs {
+            if capture.field is Some(_) || self.is_alias(capture.local) || (capture.local as usize) >= g.sigs[self.cur_fn].params.len() {
+                return false
+            }
+        }
+        true
     }
 
     pub fn predicate_slot(self, local: u32, field: u32?) -> u32 {
@@ -192,7 +215,6 @@ fn capture_text(g: Globals, b: Body, e: Id[Expr], mut plan: CapturePlan) -> bool
         ref local = b.locals[id as usize]
         if !local.hidden && local.kind is .Param(.Borrow) && local.ty is .Str {
             add_capture(mut plan.inputs, id, None, x.ty)
-            plan.observable = false
             return true
         }
     }
@@ -233,7 +255,6 @@ fn capture_call(g: Globals, src: Sources, b: Body, f: usize, args: [CallArg], mu
             return false
         }
     }
-    plan.observable = false
     true
 }
 
@@ -263,7 +284,7 @@ fn condition_captures(g: Globals, src: Sources, b: Body, e: Id[Expr], shared_rec
             }
             allowed && condition_captures(g, src, b, left, shared_receiver, mut plan) && condition_captures(g, src, b, right, shared_receiver, mut plan)
         },
-        .Call(f, args) => shared_receiver && (x.ty is .Bool || x.ty is .Int(_)) && capture_call(g, src, b, f as usize, args[..], mut plan),
+        .Call(f, args) => plan.allow_calls && shared_receiver && (x.ty is .Bool || x.ty is .Int(_)) && capture_call(g, src, b, f as usize, args[..], mut plan),
         .StrCall("Len", args) => shared_receiver && x.ty is .Int(.Usize) && args.len() == 1 && capture_text(g, b, args[0], mut plan),
         .StrCall("ByteAt", args) => {
             shared_receiver && x.ty is .Int(.U8) && args.len() == 2 && b.exprs.get(args[1]).ty is .Int(.Usize)

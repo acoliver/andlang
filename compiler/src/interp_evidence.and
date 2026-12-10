@@ -3,6 +3,7 @@
 import std.fs
 import std.path
 import self.value.{Value}
+import self.types.{Ty}
 import self.core.{CoreFn}
 import self.interp_observe.{Observation, fits_scalar}
 
@@ -88,16 +89,19 @@ pub fn evidence_header(f: CoreFn, trace: Observation, texts: [String]) -> String
     const owner = json_string(f.owner.as_str())
     if trace.projection is Some(field) {
         const label = json_string(field.name.as_str())
-        var out = "\{\"schema\":\"andlang-observed-projected-calls-v1\",\"function\":{name},\"owner\":{owner},\"arguments\":[\{\"abi\":0,\"kind\":\"receiver_field\",\"field\":{label},\"type\":\"str\"\}"
+        const version = projected_version(trace.params[..])
+        var out = "\{\"schema\":\"andlang-observed-projected-calls-v{version}\",\"function\":{name},\"owner\":{owner},\"arguments\":[\{\"abi\":0,\"kind\":\"receiver_field\",\"field\":{label},\"type\":\"str\"\}"
         for k in 1..trace.params.len() {
             const ty = match trace.params[k] {
                 .Int(.U8) => "u8",
                 .Int(.Usize) => "usize",
                 .Int(.I64) => "i64",
                 .Bool => "bool",
+                .Str => "str",
                 _ => panic("unsupported observation argument type"),
             }
-            out.push_str(",\{\"abi\":{k},\"kind\":\"scalar\",\"type\":\"{ty}\"\}")
+            const kind = if trace.params[k] is .Str { "text_parameter" } else { "scalar" }
+            out.push_str(",\{\"abi\":{k},\"kind\":\"{kind}\",\"type\":\"{ty}\"\}")
         }
         out.push_str("],\"texts\":[")
         for (k, s) in texts.enumerate() {
@@ -110,6 +114,13 @@ pub fn evidence_header(f: CoreFn, trace: Observation, texts: [String]) -> String
         return out
     }
     "\{\"schema\":\"andlang-observed-calls-v1\",\"function\":{name},\"owner\":{owner},\"calls\":["
+}
+
+fn projected_version(params: [Ty]) -> u8 {
+    for t in params {
+        if t is .Str { return 2 }
+    }
+    1
 }
 
 fn append_hex(s: str, mut out: String) {
@@ -133,7 +144,7 @@ pub fn json_arguments(trace: Observation, args: [Value], text_count: usize) -> S
         if k != 0 {
             out.push(',')
         }
-        if k == 0 && trace.projection is Some(_) {
+        if (k == 0 && trace.projection is Some(_)) || trace.params[k] is .Str {
             const .ObservedText(i) = v else { return None }
             if i >= text_count {
                 return None

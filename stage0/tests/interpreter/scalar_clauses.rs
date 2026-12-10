@@ -112,6 +112,8 @@ fn observed_call_protocol() {
     let out = Command::new("python3")
         .current_dir(fixtures::root())
         .arg("tools/test_observed_calls.py")
+        // `contract_pilot` runs the `bytes_at` replay.
+        .arg("--skip-bytes-at")
         .arg(compiler())
         .arg(env!("CARGO_BIN_EXE_andlang"))
         .output()
@@ -397,10 +399,10 @@ fn impure_clause_call_is_rejected_before_core() {
 }
 
 #[test]
-fn new_predicate_forms_do_not_expand_observation() {
+fn projected_observation_admits_text_but_not_integer_callees() {
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let p = tmp.join("unobserved_predicates.and");
-    let evidence = tmp.join("unobserved_predicates.json");
+    let p = tmp.join("projected_predicates.and");
+    let evidence = tmp.join("projected_predicates.json");
     assert!(!evidence.exists());
     std::fs::write(
         &p,
@@ -411,7 +413,7 @@ impl Probe {
         ensures result == (i == self.src.len() || plus_one(i) == self.src.len())
     { true }
     fn text(self, p: str) -> bool
-        ensures result == (p.len() > 0 && p.byte_at(0) == 97)
+        ensures result == (p.len() > 0 && p.byte_at(0) == 97 && p.len() == self.src.len())
     { true }
 }
 fn main() {
@@ -428,11 +430,18 @@ fn main() {
         (run.status.code(), run.stdout.as_slice(), run.stderr.as_slice()),
         (Some(0), b"true true\n".as_slice(), b"".as_slice())
     );
-    for name in ["Probe.call", "Probe.text"] {
-        assert!(impls.contains_key(&format!("u0:unobserved_predicates:{name}.predicate.ensures.0")));
+    for (name, status) in [("Probe.call", 4), ("Probe.text", 0)] {
+        assert!(impls.contains_key(&format!("u0:projected_predicates:{name}.predicate.ensures.0")));
         let out = invoke(compiler(), &["interp", "--observe", name, "-o", evidence.to_str().unwrap()], &p);
-        assert_eq!(out.status.code(), Some(4), "{}", fixtures::show(&out.stderr));
-        assert!(!evidence.exists());
-        assert!(fixtures::show(&out.stderr).contains("observation error:"));
+        assert_eq!(out.status.code(), Some(status), "{}", fixtures::show(&out.stderr));
+        if status == 0 {
+            let report = std::fs::read_to_string(&evidence).unwrap();
+            std::fs::remove_file(&evidence).unwrap();
+            assert!(report.contains("andlang-observed-projected-calls-v2"), "{report}");
+            assert!(report.contains(r#""texts":["61"],"calls":[{"args":[0,0]"#), "{report}");
+        } else {
+            assert!(!evidence.exists());
+            assert!(fixtures::show(&out.stderr).contains("needs a by-value bool return"));
+        }
     }
 }

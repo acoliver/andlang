@@ -2,6 +2,7 @@
 """Focused D030 CLI controls. Run from any directory with a stage1 binary."""
 
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -232,6 +233,71 @@ fn main() {
     assert not evidence.exists()
 
 
+def callee_controls(compiler, tmp):
+    source = tmp / "callee.and"
+    evidence = tmp / "callee.json"
+    prefix = """scoped struct Probe { src: str }
+pure fn needs(p: str, i: usize) -> bool
+    requires i < p.len()
+{ p.byte_at(i) == 88 }
+pure fn relay(p: str, i: usize) -> bool { needs(p, i) }
+impl Probe {
+    fn inspect(self, i: usize, p: str) -> bool
+        ensures result || (self.src.len() > 0 && relay(p, i))
+    { RETURN }
+}
+fn main() {
+    const probe = Probe { src: "X" }
+    const p = "X"
+    println("{probe.inspect(0, p)}")
+    println("{probe.inspect(1, p)}")
+}
+"""
+
+    def run(*args):
+        return subprocess.run([compiler, "interp", "--error-format=short", *args, source],
+                              cwd=ROOT, capture_output=True, timeout=20, check=False)
+
+    def observe(*args):
+        return run("--observe", "Probe.inspect", "-o", evidence, *args)
+
+    source.write_text(prefix.replace("RETURN", "true"))
+    positive = observe("--alternative", "true")
+    assert positive.returncode == 0 and positive.stdout == b"true\ntrue\n", positive
+    evidence.unlink()
+    # Only result is substituted. False enters the guarded call, and the
+    # second replay then fails the nested callee's precondition.
+    failed = observe("--alternative", "false")
+    assert failed.returncode == 4 and b"callee precondition" in failed.stderr, failed
+    assert failed.stdout == positive.stdout and b"panic:" not in failed.stderr and not evidence.exists()
+
+    source.write_text(prefix.replace("RETURN", "false"))
+    normal, observed = run(), observe("--alternative", "true")
+    assert normal.returncode == observed.returncode == 101 and not evidence.exists()
+    assert b"precondition failed: i < p.len()" in normal.stderr, normal
+    assert (normal.stdout, normal.stderr) == (observed.stdout, observed.stderr)
+
+    for helper, clause, message in [
+        ("pure fn called[T](x: T) -> bool { true }", "called(i)", b"not extracted"),
+        ("", "self.accepts()", b"not extracted"),
+        ("", "self.src[i..].len() > 0", b"dynamic places"),
+        ("pure fn called(p: str) -> bool { p.starts_with(\"X\") }", "called(p)",
+         b"unsupported replay operation in `called`"),
+        ("pure fn called(p: str) -> bool { p.len() > 0 }", "requires called(p)", b"inline checks"),
+        ("pure fn called(i: usize) -> bool requires i < 2 { true }", "called(i)", b"not a clause helper"),
+    ]:
+        condition = "result || (self.src.len() > 0 && relay(p, i))"
+        guarded = condition.replace("relay(p, i)", clause) if not clause.startswith("requires") else condition
+        program = prefix.replace(condition, guarded).replace("RETURN", "true")
+        if clause.startswith("requires"):
+            program = program.replace("        ensures", f"        {clause}\n        ensures")
+        source.write_text(helper + "\n" + program.replace("impl Probe {", "impl Probe {\n    pure fn accepts(self) -> bool { true }"))
+        baseline = run()
+        assert baseline.returncode == 0, baseline
+        refused = observe("--alternative", "false")
+        assert refused.returncode == 4 and message in refused.stderr and not evidence.exists(), refused
+
+
 def projected(compiler, stage0, tmp):
     source = tmp / "lexer-input.and"
     data = b"/**/ /"  # No newline: the final slash probes exactly at EOF.
@@ -277,19 +343,93 @@ def projected(compiler, stage0, tmp):
             "ensures": [{"index": 0, "actual": True, "alternative": not actual}],
         }, row
 
-    unsupported = observe("Lexer.bytes_at", "--alternative", "false")
-    assert unsupported.returncode == 4 and b"observation error:" in unsupported.stderr, unsupported
-    assert not evidence.exists()
     evidence.write_text("already here")
     occupied = observe("Lexer.byte_is", "--alternative", "false")
     assert occupied.returncode == 4 and b"already exists" in occupied.stderr, occupied
     assert evidence.read_text() == "already here"
 
 
-if __name__ == "__main__":
+def bytes_at_replay(compiler, tmp, stage0=None):
+    source = tmp / "raw.and"
+    data = b'r#"a"#'
+    source.write_bytes(data)
+    package = ROOT / "compiler"
+    scratch = tmp / "weakened-compiler"
+    shutil.copytree(package, scratch)
+    lexer = scratch / "src/lexer.and"
+    original = lexer.read_text()
+    match = "(i + p.len() <= self.src.len() && same_bytes(self.src, i, p, 0))"
+    exact = "ensures result == " + match
+    assert original.count(exact) == 1
+    lexer.write_text(original.replace(exact, "ensures (result == false) || " + match))
+
+    def run(exe, *args):
+        return subprocess.run([exe, *args], cwd=ROOT, capture_output=True, timeout=180, check=False)
+
+    command = ["interp", "--error-format=short"]
+    guest = ["--", "lex", source]
+    normal = run(compiler, *command, package, *guest)
+    assert normal.returncode == 0 and not normal.stderr, normal
+    expected = (0, normal.stdout, normal.stderr)
+    if stage0:
+        native = run(stage0, "lex", source)
+        assert (native.returncode, native.stdout, native.stderr) == expected, native
+    for pkg, weak in [(package, False), (scratch, True)]:
+        for alternate in [False, True]:
+            path = tmp / f"bytes-at-{weak}-{alternate}.json"
+            observed = run(compiler, *command, "--observe", "Lexer.bytes_at", "--alternative",
+                           str(alternate).lower(), "-o", path, pkg, *guest)
+            assert (observed.returncode, observed.stdout, observed.stderr) == expected, observed
+            check_bytes_at_report(json.loads(path.read_bytes()), data, alternate, weak)
+
+
+def check_bytes_at_report(report, data, alternate, weakened):
+    assert (report["schema"], report["function"], report["owner"]) == (
+        "andlang-observed-projected-calls-v2", "Lexer.bytes_at", "u0:lexer:Lexer.bytes_at",
+    ), report
+    assert report["arguments"] == [
+        {"abi": 0, "kind": "receiver_field", "field": "src", "type": "str"},
+        {"abi": 1, "kind": "scalar", "type": "usize"},
+        {"abi": 2, "kind": "text_parameter", "type": "str"},
+    ], report
+    needle = b'"#'
+    assert report["texts"] == [data.hex(), needle.hex()], report
+    expected = []
+    # raw_string starts at the body (3) and advances until the closing match.
+    for i in [3, 4]:
+        actual = data[i:i + len(needle)] == needle
+        accepts = alternate == actual if not weakened else not alternate or actual
+        expected.append({
+            "args": [0, str(i), 1], "requires_passed": True,
+            "result": actual, "alternative": alternate,
+            "ensures": [{"index": 0, "actual": True, "alternative": accepts}],
+            "weak": alternate != actual and accepts,
+        })
+    assert json.dumps(report["calls"], sort_keys=True) == json.dumps(expected, sort_keys=True), report
+
+
+def main(argv):
+    # The bytes_at replay interprets the whole compiler several times. The
+    # suite runs it apart from the controls, which share a test binary with
+    # the per-fixture interpreter watchdog.
+    paths = [a for a in argv if not a.startswith("--")]
+    flags = {a for a in argv if a.startswith("--")}
+    if not 1 <= len(paths) <= 2 or not flags <= {"--only-bytes-at", "--skip-bytes-at"} or len(flags) > 1:
+        sys.exit("usage: test_observed_calls.py [--only-bytes-at | --skip-bytes-at] ANDC [STAGE0]")
+    compiler = Path(paths[0]).resolve()
+    stage0 = Path(paths[1]).resolve() if len(paths) > 1 else None
     with tempfile.TemporaryDirectory(prefix="andlang-observed-calls-") as path:
-        controls(Path(sys.argv[1]).resolve(), Path(path))
-        projected_controls(Path(sys.argv[1]).resolve(), Path(path))
-        if len(sys.argv) > 2:
-            projected(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(path))
+        tmp = Path(path)
+        if "--only-bytes-at" not in flags:
+            controls(compiler, tmp)
+            projected_controls(compiler, tmp)
+            callee_controls(compiler, tmp)
+            if stage0:
+                projected(compiler, stage0, tmp)
+        if "--skip-bytes-at" not in flags:
+            bytes_at_replay(compiler, tmp, stage0)
     print("observed call controls passed")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

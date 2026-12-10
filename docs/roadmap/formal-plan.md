@@ -258,9 +258,10 @@ v0.2's definition and gate list stand. Four things change inside them:
    the suffix comparison result and a sufficient fuel bound. The
    [`bytes_at` proof](../../formal/pilot/BytesAt.md) establishes I and A on
    generated Core, with its loop invariant stated in Rocq (a source gap).
-   The weakened clause refutes the generated A goal in Rocq; the
-   interpreter-observed witness, report rows and the panic decision
-   remain open. See the
+   The weakened clause refutes the generated A goal in Rocq, and the
+   interpreter observes a weak record for it on a real lexer call
+   ([observed calls](../design/observed-calls.md)). Report rows and the
+   panic decision remain open. See the
    [pilot design](../design/contract-pilot.md) for the remaining steps.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the

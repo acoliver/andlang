@@ -347,7 +347,7 @@ impl Lower {
             }
         }
         const blocks = self.fb.take_blocks()
-        Ok(CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library, predicate: None, observed_ensures: if self.observing { self.observed_ensures(b) } else { None } })
+        Ok(CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library, predicate: None, observed_ensures: if self.observing { self.observed_ensures(g, src, b) } else { None } })
     }
 
     /// A block, a scope: its statements, each with its temporaries, then

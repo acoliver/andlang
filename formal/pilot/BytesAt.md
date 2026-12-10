@@ -62,8 +62,10 @@ annotate), and the fragment's interpretation of the exported operations.
 Clause text is provenance, not executed logic. These results do not prove
 source-to-Core translation, interpreter or C backend correspondence, or
 receiver ownership and liveness. The interpreter's observed weak witness
-for `bytes_at` (decision 5), report rows and decision 7 are not implemented
-by this slice. There is no general `core --rocq` CLI.
+for `bytes_at` (decision 5) is separate evidence about single calls,
+described in [observed calls](../../docs/design/observed-calls.md); it is
+not part of these proofs. Report rows and decision 7 are not implemented.
+There is no general `core --rocq` CLI.
 
 ## Reproduce and run controls
 
@@ -98,7 +100,8 @@ and their assumption audits.
   both, refuting its generated determination goal. The unchanged parent
   returns true at fuel 100 and the helper accepts that actual return at
   fuel 32. This is a Rocq refutation on generated Core, **not** the
-  interpreter-observed weak witness of decision 5.
+  interpreter-observed weak witness of decision 5, which the compiler's
+  test suite produces separately from the same source change.
 - **Helper `<=` → `<`:** on the same one-byte entry with checks on, the
   helper rejects true and accepts false at fuel 32, refuting exactness.
   The parent stops with `FailedEnsures` at fuel 100. These runs do not
