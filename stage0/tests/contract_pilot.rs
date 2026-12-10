@@ -5,22 +5,28 @@ mod fixtures;
 use std::path::Path;
 use std::process::Command;
 
-/// Check the actual Core of the compiler package against the Rocq terms.
+/// Check both exports of the actual compiler package with one stage1 build.
 #[test]
-fn byte_is_rocq_export_is_fresh() {
-    let out = Command::new("python3")
-        .arg("formal/pilot/export_byte_is.py")
-        .arg(fixtures::build_stage1("andlang-contract-pilot-stage1"))
-        .args(["--check", "formal/pilot/ByteIsCore.v"])
-        .env("ANDLANG_CACHE_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-pilot-core-cache"))
-        .current_dir(fixtures::root())
-        .output()
-        .expect("python3 is needed to check the byte_is Core export");
-    assert!(
-        out.status.success(),
-        "byte_is Core export check failed ({}):\n{}{}",
-        out.status,
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
+fn contract_pilot_rocq_exports_are_fresh() {
+    let compiler = fixtures::build_stage1("andlang-contract-pilot-stage1");
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-pilot-core-cache");
+    for (name, artifact) in [("byte_is", "ByteIsCore"), ("same_bytes", "SameBytesCore")] {
+        let out = Command::new("python3")
+            .arg("-B")
+            .arg(format!("formal/pilot/export_{name}.py"))
+            .arg(&compiler)
+            .arg("--check")
+            .arg(format!("formal/pilot/{artifact}.v"))
+            .env("ANDLANG_CACHE_DIR", &cache)
+            .current_dir(fixtures::root())
+            .output()
+            .expect("python3 is needed to check the Core exports");
+        assert!(
+            out.status.success(),
+            "{name} Core export check failed ({}):\n{}{}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
 }

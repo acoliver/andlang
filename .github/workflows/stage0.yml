@@ -2,22 +2,22 @@ name: stage0
 
 # The Rocq development has its own replay workflow (formal.yml). Proof-only
 # changes do not start these jobs. The compiler suite needs formal/cases and
-# checks the freshness of the byte_is export, so include those inputs.
+# checks the freshness of the generated Core exports, so include those inputs.
 on:
   push:
     paths:
       - "**"
       - "!formal/**"
       - "formal/cases/**"
-      - "formal/pilot/export_byte_is.py"
-      - "formal/pilot/ByteIsCore.v"
+      - "formal/pilot/export_*.py"
+      - "formal/pilot/*Core.v"
   pull_request:
     paths:
       - "**"
       - "!formal/**"
       - "formal/cases/**"
-      - "formal/pilot/export_byte_is.py"
-      - "formal/pilot/ByteIsCore.v"
+      - "formal/pilot/export_*.py"
+      - "formal/pilot/*Core.v"
 
 env:
   CARGO_TERM_COLOR: always

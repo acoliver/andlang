@@ -2,7 +2,7 @@ From Stdlib Require Import List Bool Arith Lia.
 From ContractPilot Require Import Fragment ByteIsCore.
 
 Ltac reduce_core :=
-  cbn [body_run predicate_run run start run_block byte_is byte_is_ensures_0
+  cbn [body_run predicate_run run start run_block step_block byte_is byte_is_ensures_0
        parameters slot_count value_count entry blocks length forallb andb
        bind put empty nth_error exec eq_value option_map Nat.eqb Nat.ltb Nat.leb Nat.add negb].
 

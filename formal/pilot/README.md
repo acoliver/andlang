@@ -1,7 +1,8 @@
 # Generated Core contract pilot: `Lexer.byte_is`
 
 This is the `byte_is` slice of [decision 4](../../docs/design/contract-pilot.md#4-export-and-replay),
-measured on `f394be48`. `bytes_at` and `same_bytes` are not part of it.
+measured on `f394be48`. The [separate `same_bytes` slice](SameBytes.md)
+cuts at the first recursive call. Neither slice proves `bytes_at`.
 
 ## Export and proof boundary
 
@@ -71,7 +72,7 @@ Requires Python 3, the usual Cargo/C toolchain, and Rocq 9.3. First run the
 positive freshness and replay checks:
 
 ```sh
-cargo test --test contract_pilot byte_is_rocq_export_is_fresh -- --exact
+cargo test --test contract_pilot contract_pilot_rocq_exports_are_fresh -- --exact
 make -C formal check-pilot       # focused source audit, compile, independent kernel replay
 make -C formal check             # whole development, including the pilot
 ```

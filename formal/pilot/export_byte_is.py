@@ -74,10 +74,10 @@ def instruction(text, patterns, suffix):
     raise Unsupported(f"instruction or operands: {text!r}")
 
 
-def parse_function(rows, fid, name, owner, helper, clause):
+def parse_function(rows, fid, name, owner, sig, ops, terms, resolve):
     h = re.fullmatch(HEADER, rows[0])
     require(h and int(h[1]) == fid and h[2] == name, f"function header: {rows[0]!r}")
-    params = tuple(f"s{i}" for i in range(4 if fid == helper else 3))
+    params = tuple(f"s{i}" for i in range(len(sig)))
     require(tuple(h[4].split(" ")) == params, f"{owner}: parameter ABI")
     f = Function(owner, tuple(range(len(params))), *map(int, h.groups()[4:]), [], [])
     require(len(params) <= f.slots < 2**32 and f.values < 2**32, f"{owner}: frame size")
@@ -92,25 +92,22 @@ def parse_function(rows, fid, name, owner, helper, clause):
         block, offset = len(f.blocks), len(current)
         try:
             if re.fullmatch(r".*" + RULE, row[6:]):
-                op, args, rule = instruction(row[6:], OPS, RULE)
-                if op == "CallEnsures":
-                    require(fid != helper and args[1] == helper, "call is not to the linked ensures helper")
-                    args = args[:1] + args[2:]  # Linked to the ONLY helper in the Rocq program.
-                if op in ("CallEnsures", "ByteAt"):
-                    f.sites.append(((block, offset), rule))
+                op, args, rule = instruction(row[6:], ops, RULE)
+                args, check = resolve(op, args, rule)
+                if check:
+                    f.sites.append(((block, offset), check))
                 current.append((op, args, rule))
             else:
-                op, args, _ = instruction(row[6:], TERMS, "")
-                if op == "ContractFail":
-                    require(fid != helper and args == (clause,), "failure is not of the linked ensures clause")
-                    f.sites.append(((block, offset), "sem.desugar.panic"))
-                    args = ()  # The ONLY failure clause in the Rocq program.
+                op, args, _ = instruction(row[6:], terms, "")
+                args, check = resolve(op, args, None)
+                if check:
+                    f.sites.append(((block, offset), check))
                 f.blocks.append((current, (op, args)))
                 current = None
         except Unsupported as exc:
             raise Unsupported(f"{owner} block {block}:{offset}: {exc}") from exc
     require(current is None and f.entry < len(f.blocks), f"{owner}: missing terminator or invalid entry")
-    validate_operands(f, fid == helper)
+    validate_operands(f, sig)
     return f, int(h[3])
 
 
@@ -119,7 +116,7 @@ def targets(term):
     return a if op == "Goto" else a[1:] if op == "Branch" else ()
 
 
-def validate_operands(f, is_helper):
+def validate_operands(f, sig):
     # Topological order from the entry. Every block must be checked, including
     # both arms of branches; cycles and disconnected blocks are unsupported.
     visiting, done, order = set(), set(), []
@@ -137,7 +134,6 @@ def validate_operands(f, is_helper):
 
     visit(f.entry)
     require(len(done) == len(f.blocks), f"{f.owner}: disconnected block")
-    sig = ("bool", "usize", "text", "byte") if is_helper else ("receiver", "usize", "byte")
     states = {f.entry: dict(zip((("s", s) for s in f.params), sig))}
     written = set()
     for b in reversed(order):
@@ -168,7 +164,9 @@ def validate_op(op, a, state, written, f):
         state["s", dest] = read("v", src[0])
         return
     require(dest < f.values and dest not in written, f"{op}: invalid or duplicate v{dest}")
-    if op == "Load":
+    if op == "ConstUsize":
+        ty = "usize"  # The resolver has checked the referenced literal.
+    elif op == "Load":
         ty = read("s", src[0])
     elif op == "GetSrc":
         require(src == [0], "GetSrc: expected shared receiver s0.0")
@@ -183,9 +181,13 @@ def validate_op(op, a, state, written, f):
             "Len": (("text",), "usize"),
             "ByteAt": (("text", "usize"), "byte"),
             "Lt": (("usize", "usize"), "bool"),
+            "Le": (("usize", "usize"), "bool"),
+            "AddUsize": (("usize", "usize"), "usize"),
+            "SubUsize": (("usize", "usize"), "usize"),
             "Not": (("bool",), "bool"),
             "ContractsOn": ((), "bool"),
             "CallEnsures": (("bool", "usize", "text", "byte"), "bool"),
+            "CallSelf": (("text", "usize", "text", "usize"), "bool"),
         }[op]
         require(len(src) == len(inputs), f"{op}: wrong arity")
         for i, needed in zip(src, inputs):
@@ -194,50 +196,73 @@ def validate_op(op, a, state, written, f):
     written.add(dest)
 
 
-def extract(dump):
+def dump_sections(dump):
     rows = dump.split("\n")
     require(re.fullmatch(r"core entry=" + N, rows[0]) and rows[-1] == "", "not a complete Core dump")
     headers = [i for i, row in enumerate(rows) if row.startswith("  fn ")] + [len(rows) - 1]
     require(len(headers) > 1, "no Core functions")
-    meta = rows[:headers[0]]
+    return rows[:headers[0]], rows, headers
 
-    def owner_id(owner):
-        row = one((r for r in meta if r.startswith("  owner ") and r.endswith(f' "{owner}"')), owner)
-        m = re.fullmatch(rf'  owner {N} "{re.escape(owner)}"', row)
-        require(m, f"bad owner row: {row!r}")
-        fid = int(m[1])
-        one((r for r in meta if r.startswith(f"  owner {fid} ")), f"owner ID {fid}")
-        return fid
 
-    parent, helper = owner_id(OWNER), owner_id(OWNER + SUFFIX)
-    require(parent != helper, "aliased function IDs")
-    c = one((r for r in meta if re.match(rf"  clause {N} \S+ of {re.escape(OWNER)} ", r)), "clause of " + OWNER)
-    cm = re.fullmatch(rf'  clause {N} ensures\.0 of {re.escape(OWNER)} "([^"\\]+)"', c)
+def owner_id(meta, owner):
+    row = one((r for r in meta if r.startswith("  owner ") and r.endswith(f' "{owner}"')), owner)
+    m = re.fullmatch(rf'  owner {N} "{re.escape(owner)}"', row)
+    require(m, f"bad owner row: {row!r}")
+    fid = int(m[1])
+    one((r for r in meta if r.startswith(f"  owner {fid} ")), f"owner ID {fid}")
+    return fid
+
+
+def get_func(meta, rows, headers, fid, name, owner, sig, ops, terms, resolve):
+    start, end = one(((a, z) for a, z in zip(headers, headers[1:]) if rows[a].startswith(f"  fn {fid} ")), owner + " body")
+    f, source = parse_function(rows[start:end], fid, name, owner, sig, ops, terms, resolve)
+    sites = {}
+    for r in meta:
+        if r.startswith(f"  site {fid}:"):
+            m = re.fullmatch(rf'  site {fid}:{N}:{N} "({re.escape(owner)} (sem\.desugar\.[a-z_]+)(?: \+[0-9]+:[0-9]+/[0-9]+)?(?: #[0-9]+)?)"', r)
+            require(m, f"bad site: {r!r}")
+            key = (int(m[1]), int(m[2]))
+            require(key not in sites, f"duplicate site: {r!r}")
+            sites[key] = (m[3], m[4])
+    require({k: v[1] for k, v in sites.items()} == dict(f.sites), f"{owner}: check-site mismatch")
+    return f, source, sites
+
+
+def clause_decl(meta, owner, kind):
+    c = one((r for r in meta if re.match(rf"  clause {N} \S+ of {re.escape(owner)} ", r)), "clause of " + owner)
+    cm = re.fullmatch(rf'  clause {N} {re.escape(kind)}\.0 of {re.escape(owner)} "([^"\\]+)"', c)
     require(cm, f"bad clause row: {c!r}")
     clause, clause_text = int(cm[1]), cm[2]
     require("(*" not in clause_text and "*)" not in clause_text, "unsupported characters in clause text")
     one((r for r in meta if r.startswith(f"  clause {clause} ")), f"clause ID {clause}")
+    return clause, clause_text
+
+
+def extract(dump):
+    meta, rows, headers = dump_sections(dump)
+    parent, helper = owner_id(meta, OWNER), owner_id(meta, OWNER + SUFFIX)
+    require(parent != helper, "aliased function IDs")
+    clause, clause_text = clause_decl(meta, OWNER, "ensures")
     link = one((r for r in meta if r.startswith(f"  predicate {helper} ")), "helper predicate link")
     require(link == f"  predicate {helper} clause {clause}", "helper links to wrong clause")
     require(not any(r.startswith(f"  predicate {parent} ") for r in meta), "parent is itself a predicate")
     one((r for r in meta if r.startswith("  predicate ") and r.endswith(f" clause {clause}")), "predicate for clause")
 
-    def get_func(fid, name, owner):
-        start, end = one(((a, z) for a, z in zip(headers, headers[1:]) if rows[a].startswith(f"  fn {fid} ")), owner + " body")
-        f, source = parse_function(rows[start:end], fid, name, owner, helper, clause)
-        sites = {}
-        for r in meta:
-            if r.startswith(f"  site {fid}:"):
-                m = re.fullmatch(rf'  site {fid}:{N}:{N} "({re.escape(owner)} (sem\.desugar\.[a-z_]+)(?: \+[0-9]+:[0-9]+/[0-9]+)?(?: #[0-9]+)?)"', r)
-                require(m, f"bad site: {r!r}")
-                key = (int(m[1]), int(m[2]))
-                require(key not in sites, f"duplicate site: {r!r}")
-                sites[key] = (m[3], m[4])
-        require({k: v[1] for k, v in sites.items()} == dict(f.sites), f"{owner}: check-site mismatch")
-        return f, source, sites
+    def resolver(fid):
+        def resolve(op, args, rule):
+            if op == "CallEnsures":
+                require(fid != helper and args[1] == helper, "call is not to the linked ensures helper")
+                return args[:1] + args[2:], rule  # The only helper in the Rocq program.
+            if op == "ContractFail":
+                require(fid != helper and args == (clause,), "failure is not of the linked ensures clause")
+                return (), "sem.desugar.panic"
+            return args, rule if op == "ByteAt" else None
+        return resolve
 
-    body, source, body_sites = get_func(parent, NAME, OWNER)
-    pred, helper_source, pred_sites = get_func(helper, NAME + SUFFIX, OWNER + SUFFIX)
+    body, source, body_sites = get_func(meta, rows, headers, parent, NAME, OWNER,
+                                       ("receiver", "usize", "byte"), OPS, TERMS, resolver(parent))
+    pred, helper_source, pred_sites = get_func(meta, rows, headers, helper, NAME + SUFFIX, OWNER + SUFFIX,
+                                              ("bool", "usize", "text", "byte"), OPS, TERMS, resolver(helper))
     require(source == helper_source and source < 2**32, "parent/helper source mismatch")
     require(sum(op == "CallEnsures" for ops, _ in body.blocks for op, _, _ in ops) == 1, "expected one ensures call")
     require(sum(term == "ContractFail" for _, (term, _) in body.blocks) == 1, "expected one contract failure")
@@ -284,8 +309,8 @@ def translate(dump):
     ))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def export_main(translate, label, description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("compiler", type=Path, help="self-hosted andlang executable")
     parser.add_argument("--package", type=Path, default=ROOT / "compiler")
     parser.add_argument("--check", type=Path, help="compare bytes instead of emitting to stdout")
@@ -301,10 +326,10 @@ def main():
         else:
             print(f"fresh generated Core matches {args.check}")
     except (Unsupported, UnicodeError, OSError, subprocess.CalledProcessError, RecursionError) as exc:
-        print(f"byte_is export unsupported: {exc}", file=sys.stderr)
+        print(f"{label} export unsupported: {exc}", file=sys.stderr)
         return 2
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(export_main(translate, "byte_is", __doc__))

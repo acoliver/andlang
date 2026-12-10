@@ -4,7 +4,8 @@ Status: design, adopted as D030 on 2026-12-08 by the compiler lead. It
 is for gate (b)4 of [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md)
 and item 2 of section 4 of
 [`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). The [generated-Core pilot](../../formal/pilot/README.md) now covers
-`byte_is`. The gate remains open for `bytes_at` and its recursive callee.
+`byte_is` and the [first self-call boundary of `same_bytes`](../../formal/pilot/SameBytes.md).
+The gate remains open for `bytes_at` and full recursive execution of its callee.
 
 ## What the gate asks
 
@@ -405,8 +406,11 @@ fixture still identical interpreted and compiled.
    that the body returns the byte match without fault given sufficient
    fuel, and that the predicate accepts exactly that result. This first
    slice uses a two-function translator, not the general CLI of decision 4.
-6. The goals of `same_bytes` and `bytes_at`, with `usize` bounds, the
-   loop invariant and the determined goal.
+6. The separate `same_bytes` export includes the inline requires and
+   the actual self-call. Rocq proves pre-call safety and progress, and
+   preservation and strict decrease at that edge. Full recursive execution
+   and the `bytes_at` goals, including the loop invariant and determined
+   goal, remain open.
 7. The report rows, and the spec change and fixture of decision 7.
 
 ## Not in the pilot

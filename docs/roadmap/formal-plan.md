@@ -252,8 +252,10 @@ v0.2's definition and gate list stand. Four things change inside them:
    weak clause accepts it and the exact fee clause rejects it. This
    is evidence about one call, not a proof of determination. The
    `byte_is` body and its linked predicate now have a fresh export and
-   Rocq replay. `bytes_at`, its weakened-contract witness, and recursive
-   `same_bytes` remain separate obligations. See the
+   Rocq replay. The separate [`same_bytes` proof](../../formal/pilot/SameBytes.md)
+   establishes safety up to the first self-call, and precondition preservation
+   and decrease at that edge. Full recursion, `bytes_at`, and its
+   weakened-contract witness remain separate obligations. See the
    [pilot design](../design/contract-pilot.md) for the remaining steps.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the

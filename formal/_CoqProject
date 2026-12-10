@@ -108,6 +108,10 @@ pilot/Fragment.v
 pilot/ByteIsCore.v
 pilot/ByteIsProof.v
 pilot/ByteIsAssumptions.v
+pilot/SameBytesBoundary.v
+pilot/SameBytesCore.v
+pilot/SameBytesProof.v
+pilot/SameBytesAssumptions.v
 theories/FlagLink.v
 theories/FlagTransfer.v
 theories/FlagTransferAssumptions.v

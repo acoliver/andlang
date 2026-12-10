@@ -1,8 +1,8 @@
 From Stdlib Require Import List Bool Arith NArith.
 Import ListNotations.
 
-(* s and v are separate frame namespaces. The only aggregate we model is
-   a shared Lexer receiver, projected at field 0 (src). *)
+(* s and v are separate frame namespaces. Text is immutable; a shared
+   Lexer receiver exposes only its field 0 (src). *)
 Inductive value := VBool (b : bool) | VInt (n : nat)
   | VText (bytes : list nat) | VLexer (src : list nat).
 Inductive op :=
@@ -10,9 +10,12 @@ Inductive op :=
 | Len (dst src : nat) | ByteAt (dst src index : nat)
 | Lt (dst a b : nat) | Eq (dst a b : nat) | Ne (dst a b : nat)
 | Not (dst src : nat) | ContractsOn (dst : nat)
-| CallEnsures (dst result index src byte : nat).
+| CallEnsures (dst result index src byte : nat)
+| Le (dst a b : nat) | AddUsize (dst a b : nat) | SubUsize (dst a b : nat)
+| ConstUsize (dst : nat) (literal : N)
+| CallSelf (dst src index pattern offset : nat).
 Inductive term := Goto (target : nat) | Branch (test yes no : nat)
-  | Ret (src : nat) | ContractFail.
+  | Ret (src : nat) | ContractFail | RequiresFail.
 Inductive block := Block (ops : list op) (exit : term).
 Record code := Code {
   parameters : list nat;
@@ -22,8 +25,10 @@ Record code := Code {
   blocks : list block
 }.
 
-Inductive stop := Timeout | InvalidCore | OutOfBounds | FailedEnsures.
-Inductive outcome := Returned (b : bool) | Stopped (why : stop).
+Inductive stop := Timeout | InvalidCore | OutOfBounds | FailedEnsures
+  | Overflow | FailedRequires.
+Inductive outcome := Returned (b : bool) | Stopped (why : stop)
+  | AtSelfCall (s : list nat) (i : nat) (p : list nat) (k : nat).
 Definition bank := nat -> option value.
 Definition empty : bank := fun _ => None.
 Definition put (r : bank) (i : nat) (v : value) : bank :=
@@ -35,6 +40,16 @@ Fixpoint bind (ps : list nat) (args : list value) : bank :=
   end.
 Definition invalid := Stopped InvalidCore.
 Definition int_lt := Nat.ltb.
+
+(* The limit is binary, never a unary nat. For well-typed, representable
+   operands, add checks the result; sub also checks unsigned underflow. *)
+Definition usize_limit : N := (2 ^ 64)%N.
+Definition usize64 (n : nat) : Prop := (N.of_nat n < usize_limit)%N.
+Definition fits_usize (n : nat) : bool := (N.of_nat n <? usize_limit)%N.
+Definition checked_add (x y : nat) : option nat :=
+  if fits_usize (x + y) then Some (x + y) else None.
+Definition checked_sub (x y : nat) : option nat :=
+  if (y <=? x) && fits_usize (x - y) then Some (x - y) else None.
 
 Definition eq_value (a b : option value) : option bool :=
   match a, b with
@@ -60,6 +75,11 @@ Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
           end
         else invalid in
       let write_bool := fun dst b => write dst (option_map VBool b) in
+      let write_usize := fun dst x =>
+        match x with
+        | Some n => write dst (Some (VInt n))
+        | None => Stopped Overflow
+        end in
       match o with
       | Load dst src => write dst (s src)
       | GetSrc dst src =>
@@ -93,6 +113,21 @@ Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
           | Some (VInt x), Some (VInt y) => write_bool dst (Some (int_lt x y))
           | _, _ => invalid
           end
+      | Le dst a b =>
+          match v a, v b with
+          | Some (VInt x), Some (VInt y) => write_bool dst (Some (x <=? y))
+          | _, _ => invalid
+          end
+      | AddUsize dst a b | SubUsize dst a b =>
+          match v a, v b with
+          | Some (VInt x), Some (VInt y) =>
+              write_usize dst
+                (match o with AddUsize _ _ _ => checked_add x y | _ => checked_sub x y end)
+          | _, _ => invalid
+          end
+      | ConstUsize dst n =>
+          if (n <? usize_limit)%N then write dst (Some (VInt (N.to_nat n)))
+          else invalid
       | Eq dst a b => write_bool dst (eq_value (v a) (v b))
       | Ne dst a b => write_bool dst (option_map negb (eq_value (v a) (v b)))
       | Not dst src =>
@@ -107,9 +142,18 @@ Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
               match call [VBool res; VInt ix; VText txt; VInt byte] with
               | Returned ok => write_bool dst (Some ok)
               | Stopped why => Stopped why
+              | AtSelfCall _ _ _ _ as edge => edge
               end
           | _, _, _, _ => invalid
           end
+      | CallSelf dst s i p k =>
+          if dst <? value_count f then
+            match v s, v i, v p, v k with
+            | Some (VText src), Some (VInt index), Some (VText pat), Some (VInt off) =>
+                AtSelfCall src index pat off
+            | _, _, _, _ => invalid
+            end
+          else invalid
       end
   end.
 
@@ -119,6 +163,29 @@ Definition start (run_block : nat -> bank -> bank -> outcome) (f : code)
      forallb (fun s => s <? slot_count f) (parameters f)
   then run_block (entry f) (bind (parameters f) args) empty
   else invalid.
+
+Definition step_block (checks : bool) (call : list value -> outcome)
+    (jump : nat -> bank -> bank -> outcome) (f : code) (pc : nat)
+    (s v : bank) : outcome :=
+  match nth_error (blocks f) pc with
+  | None => invalid
+  | Some (Block ops exit) => exec checks call f ops s v (fun s' v' =>
+      match exit with
+      | Goto dest => jump dest s' v'
+      | Branch test yes no =>
+          match v' test with
+          | Some (VBool b) => jump (if b then yes else no) s' v'
+          | _ => invalid
+          end
+      | Ret from =>
+          match v' from with
+          | Some (VBool b) => Returned b
+          | _ => invalid
+          end
+      | ContractFail => Stopped FailedEnsures
+      | RequiresFail => Stopped FailedRequires
+      end)
+  end.
 
 (* Fuel bounds recursive depth, not dynamic instruction count. A block's
    successor and its helper call each have access to the remaining depth;
@@ -134,24 +201,7 @@ Fixpoint run_block (fuel : nat) (checks : bool) (helper : option code)
         | Some p => start (run_block fuel' checks None p) p args
         | None => invalid
         end in
-      match nth_error (blocks f) pc with
-      | None => invalid
-      | Some (Block ops exit) => exec checks call f ops s v (fun s' v' =>
-          match exit with
-          | Goto dest => jump dest s' v'
-          | Branch test yes no =>
-              match v' test with
-              | Some (VBool b) => jump (if b then yes else no) s' v'
-              | _ => invalid
-              end
-          | Ret from =>
-              match v' from with
-              | Some (VBool b) => Returned b
-              | _ => invalid
-              end
-          | ContractFail => Stopped FailedEnsures
-          end)
-      end
+      step_block checks call jump f pc s v
   end.
 
 Definition run (fuel : nat) (checks : bool) (helper : option code) (f : code)
@@ -160,7 +210,6 @@ Definition run (fuel : nat) (checks : bool) (helper : option code) (f : code)
 
 (* 64-bit target and byte-addressed immutable text. No UTF-8 alignment
    premise is necessary: the operation is on bytes, not characters. *)
-Definition usize64 (n : nat) : Prop := (N.of_nat n < 2 ^ 64)%N.
 Definition well_formed (text : list nat) (i b : nat) : Prop :=
   usize64 (length text) /\ usize64 i /\ b < 256 /\ Forall (fun x => x < 256) text.
 
