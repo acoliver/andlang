@@ -52,6 +52,8 @@ theories/CallGraph.v
 theories/OwnedReturn.v
 theories/OwnedReturnAssumptions.v
 theories/CallCases.v
+theories/ViewReturn.v
+theories/ViewReturnAssumptions.v
 theories/CallCasesAssumptions.v
 theories/LastCases.v
 theories/LastCasesAssumptions.v
