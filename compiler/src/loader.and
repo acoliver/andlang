@@ -191,7 +191,10 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     const dir = std_dir()
     for name in STD_FILES {
         const shown = "std/{name}"
-        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, test)?
+        // The standard prelude is not the package under test, so it never
+        // sees `cfg(test)`: it is configured as `build` configures it,
+        // whatever the command is ([items.test]).
+        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, false)?
         files.push(take ast)
         texts.push(take t)
         paths.push(take shown)
@@ -395,10 +398,11 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
 
 /// Whether the module `label` is configured for `andlang test`. Only a
 /// module of the root package is: that is the package under test. A
-/// dependency is compiled as `build` compiles it, without its `@test`
-/// functions and its `cfg(test)` items ([items.test]).
+/// dependency and the standard library are compiled as `build` compiles
+/// them, without their `@test` functions and their `cfg(test)` items
+/// ([items.test]).
 fn tested(m: Modules, label: str) -> bool {
-    m.test && label_package(label) == 0
+    m.test && label.starts_with("u0:")
 }
 
 /// Appends the loaded modules to `m` in module order.

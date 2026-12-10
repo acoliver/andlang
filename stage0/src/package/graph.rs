@@ -142,9 +142,10 @@ impl<'a> Loader<'a> {
             let source = self.scheduled[&id];
             let (mut file, diags) = parse_source(graph.sources.get(source), source);
             if let Some(file) = &mut file {
-                // `andlang test` tests the root package. A dependency is
-                // compiled as `build` compiles it: without its `@test`
-                // functions and its `cfg(test)` items ([items.test]).
+                // `andlang test` tests the root package. Everything else
+                // is compiled as `build` compiles it, the bundled standard
+                // modules included: without its `@test` functions and its
+                // `cfg(test)` items ([items.test]).
                 let mut config = self.config;
                 config.test = config.test && id.package == PackageId::ROOT;
                 config.configure(file);
