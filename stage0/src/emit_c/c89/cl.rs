@@ -112,6 +112,9 @@ fn handle_std_macro(line: &str, out: &mut Vec<String>) -> bool {
 /// which may include the [`WRAPPER_OPEN`] marker when a `for` wrapper block
 /// is opened.
 fn rewrite_statement(stmt: &str, smask: &str, types: &HashSet<String>, ctx: &mut Ctx) -> Vec<String> {
+    if let Some(lines) = rewrite_ffi_alias(stmt) {
+        return lines;
+    }
     if let Some(lines) = rewrite_and_caller(stmt) {
         return lines;
     }
@@ -125,6 +128,63 @@ fn rewrite_statement(stmt: &str, smask: &str, types: &HashSet<String>, ctx: &mut
         return fw;
     }
     vec![strip_inline(stmt)]
+}
+
+/// A foreign function declaration carries a GNU `__asm__` label that binds
+/// the mangled name to the real C symbol:
+///
+/// ```c
+/// extern size_t and_ext_fopen(size_t, size_t) __asm__(AND_SYM("fopen"));
+/// ```
+///
+/// `__asm__` is a GNU extension that strict-C89 compilers (OpenWatcom wcc)
+/// reject. The portable equivalent is a macro: `#define` the mangled name
+/// to the real symbol, so every call site `and_ext_fopen(...)` expands to
+/// `fopen(...)`, which resolves against the real prototype the runtime's
+/// standard headers already provide. The declaration is kept under the
+/// mangled name (never the real one): declaring `fopen` again with the
+/// FFI's `size_t` parameter types would clash with the `FILE *fopen(const
+/// char *, const char *)` prototype in `<stdio.h>`. Because the `#define`
+/// is emitted after the declaration, the declaration itself is not
+/// macro-expanded, and it becomes a harmless unused declaration. Returns
+/// the replacement lines, or `None` when the statement is not such a
+/// declaration.
+fn rewrite_ffi_alias(stmt: &str) -> Option<Vec<String>> {
+    let trimmed = stmt.trim();
+    let asm_at = trimmed.find("__asm__(AND_SYM(")?;
+    let before = trimmed[..asm_at].trim_end();
+    if !before.ends_with(')') {
+        return None;
+    }
+    // The symbol name is the string literal inside AND_SYM("...").
+    let after = &trimmed[asm_at + "__asm__(AND_SYM(".len()..];
+    let sym = after.split('"').nth(1)?;
+    if !sym.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    // `before` is `extern RET and_ext_NAME(params)`. Split at the first
+    // top-level `(` to recover the declarator head, then drop the trailing
+    // mangled name; what remains (after an optional `extern`) is the return
+    // type.
+    let paren = scan::find_top_char(before, b'(')?;
+    let head = &before[..paren];
+    let params = &before[paren..];
+    let mut words: Vec<&str> = head.split_whitespace().collect();
+    let is_extern = words.first() == Some(&"extern");
+    if is_extern {
+        words.remove(0);
+    }
+    let mangled = words.pop()?;
+    if !mangled.starts_with("and_ext_") {
+        // Exported functions (`RET NAME(params) __asm__(...)`) are library
+        // entry points; renaming them is a linker concern, not a C89 one.
+        return None;
+    }
+    let ret = words.join(" ");
+    if ret.is_empty() {
+        return None;
+    }
+    Some(vec![format!("extern {ret} {mangled}{params};"), format!("#define {mangled} {sym}")])
 }
 
 /// `and_caller = (and_location){f, l, c};` becomes three field assignments.

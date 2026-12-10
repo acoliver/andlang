@@ -343,34 +343,96 @@ fn drop_var_const(ty: &str) -> String {
     segments.join("*")
 }
 
-/// True if the initializer has no function call (constant-only).
+/// True if the initializer can be evaluated without reading any variable,
+/// so the declaration may be hoisted whole (a `const` cannot be assigned
+/// after declaration, so a non-constant initializer must instead be split
+/// into a hoisted declaration plus an in-place assignment). An initializer
+/// is constant when every identifier token in it is a C keyword, a runtime
+/// type name, or one of `true` / `false` / `NULL`; anything else (a local
+/// variable, a macro that names a variable, a field access) reads a value
+/// that may not be assigned yet at hoist time. A type or keyword followed
+/// by `(` is a cast, not a call, and is constant-safe; any other identifier
+/// followed by `(` is a function call and is not. String and character
+/// literal contents are skipped so their text is never scanned as code.
 fn is_constant_init(init: &str) -> bool {
+    const LITERALS: &[&str] = &["true", "false", "NULL"];
     let bytes = init.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if scan::is_ident_char(bytes[i]) {
+        let c = bytes[i];
+        if c == b'"' || c == b'\'' {
+            // Skip the literal's contents, honouring backslash escapes.
+            let quote = c;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c.is_ascii_digit() {
+            // A numeric literal: consume the digits, an optional exponent,
+            // and the integer/floating suffixes (`u`, `l`, `ll`, `f`, ...),
+            // so the suffix letters are never mistaken for identifiers.
+            while i < bytes.len()
+                && (bytes[i].is_ascii_digit()
+                    || bytes[i] == b'.'
+                    || bytes[i] == b'e'
+                    || bytes[i] == b'E'
+                    || ((bytes[i] == b'+' || bytes[i] == b'-')
+                        && i > 0
+                        && (bytes[i - 1] == b'e' || bytes[i - 1] == b'E')))
+            {
+                i += 1;
+            }
+            while i < bytes.len()
+                && (bytes[i] == b'u'
+                    || bytes[i] == b'U'
+                    || bytes[i] == b'l'
+                    || bytes[i] == b'L'
+                    || bytes[i] == b'f'
+                    || bytes[i] == b'F')
+            {
+                i += 1;
+            }
+            continue;
+        }
+        if scan::is_ident_char(c) {
             let start = i;
             while i < bytes.len() && scan::is_ident_char(bytes[i]) {
                 i += 1;
             }
             let word = &init[start..i];
-            // A following `(` makes it a call.
+            // A following `(` makes it a call, unless it names a type or a
+            // control/keyword construct (a cast such as `(uint8_t)`).
             let mut j = i;
             while j < bytes.len() && (bytes[j] as char).is_ascii_whitespace() {
                 j += 1;
             }
-            if j < bytes.len() && bytes[j] == b'(' {
-                if scan::C_KEYWORDS.contains(&word)
+            let followed_by_paren = j < bytes.len() && bytes[j] == b'(';
+            if followed_by_paren
+                && !(scan::C_KEYWORDS.contains(&word)
                     || scan::CONTROL.contains(&word)
-                    || scan::RUNTIME_TYPES.contains(&word)
-                {
-                    continue;
-                }
+                    || scan::RUNTIME_TYPES.contains(&word))
+            {
                 return false;
             }
-        } else {
-            i += 1;
+            if !(scan::C_KEYWORDS.contains(&word)
+                || scan::RUNTIME_TYPES.contains(&word)
+                || LITERALS.contains(&word))
+            {
+                return false;
+            }
+            continue;
         }
+        i += 1;
     }
     true
 }
@@ -470,5 +532,47 @@ mod tests {
         let buf_pos = out.find("char buf[40];").expect("buf decl present");
         let if_pos = out.find("if (x)").expect("if present");
         assert!(buf_pos < if_pos, "buf decl should be hoisted before the if statement");
+    }
+
+    #[test]
+    fn const_with_variable_init_is_split_not_hoisted_whole() {
+        // The emitter writes `uint8_t l0_a = 10;` followed by
+        // `const uint8_t t1 = l0_a;`. The hoist pass splits both into
+        // hoisted declarations plus in-place assignments; the in-place
+        // assignments keep their relative order, so `t1 = l0_a;` still runs
+        // after `l0_a = 10;`. Hoisting the const declaration WHOLE would run
+        // its initialiser at the top of the block, before `l0_a` is assigned,
+        // reading garbage.
+        let src = "void f(void) {\n    uint8_t l0_a = ((uint8_t)10ULL);\n    const uint8_t t1 = l0_a;\n    g(t1);\n}\n";
+        let types = scan::build_type_set(src);
+        let out = hoist_decls(src, &types);
+        eprintln!("OUTPUT:\n{out}");
+        // The const qualifier must be dropped so the declaration can be split.
+        assert!(
+            !out.contains("const uint8_t t1 = l0_a;"),
+            "const-with-variable-init must not be hoisted whole"
+        );
+        // Both declarations are hoisted to the top of the block.
+        out.find("uint8_t l0_a;").expect("l0_a decl present");
+        let decl_t1 = out.find("uint8_t t1;").expect("t1 decl present");
+        // The in-place assignments follow, in the emitter's original order.
+        let assign_a = out.find("l0_a = ((uint8_t)10ULL);").expect("source assignment present");
+        let assign_t1 = out.find("t1 = l0_a;").expect("t1 assignment present");
+        assert!(decl_t1 < assign_a, "t1 declaration should be hoisted above the in-place assignments");
+        assert!(assign_a < assign_t1, "t1 = l0_a must run after l0_a is assigned, not before");
+    }
+
+    #[test]
+    fn const_with_constant_init_is_hoisted_whole() {
+        // A `const` temporary initialised from a literal stays const and is
+        // hoisted whole (it cannot be assigned after declaration).
+        let src = "void f(void) {\n    const uint8_t t1 = ((uint8_t)10ULL);\n    g(t1);\n}\n";
+        let types = scan::build_type_set(src);
+        let out = hoist_decls(src, &types);
+        eprintln!("OUTPUT:\n{out}");
+        assert!(
+            out.contains("const uint8_t t1 = ((uint8_t)10ULL);"),
+            "const-with-constant-init should be hoisted whole"
+        );
     }
 }

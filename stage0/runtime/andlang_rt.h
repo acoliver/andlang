@@ -262,7 +262,9 @@ static AND_UNUSED void and_write_debug_f64(and_out s, double v) {
 
 static AND_UNUSED void and_write_debug_f32(and_out s, float v) {
     and_write_f32(s, v);
-    if (isfinite(v) && v == truncf(v)) and_write_bytes(s, ".0", 2);
+    /* `truncf` is C99; some older C89 libraries (OpenWatcom wcc) lack it.
+     * The float promotes to double here, so the C89 `trunc` is equivalent. */
+    if (isfinite(v) && v == trunc((double)v)) and_write_bytes(s, ".0", 2);
 }
 
 static AND_UNUSED void and_write_debug_str(and_out s, and_str v) {
@@ -1652,23 +1654,154 @@ static AND_UNUSED void and_fmt_char(and_out o, const and_fmt *f, uint32_t c) {
  * One set of functions per integer type. Panic messages are part of the
  * language's observable behavior ([sem.diff]). */
 
+/* Overflow and bit-count primitives. GCC and Clang provide them as
+ * builtins; compilers without them (OpenWatcom wcc, the DOS target) get
+ * portable C implementations. The builtins detect overflow relative to
+ * the width of the type they write through, so on GCC/Clang each is
+ * handed the caller's own result pointer (the natural result type) and
+ * the flag is exact. The portable C helpers compute the wrapped result
+ * in a `long long` temporary and report overflow through a flag; the
+ * per-type macros below copy the temporary into the caller's variable
+ * with the caller's own type. The bit-count helpers take a 64-bit unsigned
+ * value. */
+#if defined(__GNUC__) || defined(__clang__)
+/* The builtins detect overflow relative to the width of the type they
+ * write through, so `r` must point at a variable of the operation's
+ * natural result type. The per-type macros below declare that variable
+ * as `T` and pass its address, which is exactly the caller's result
+ * type, so narrow types such as `u8` overflow correctly. `SIGNED` and
+ * `MINV` are unused here; the macro keeps a uniform signature across
+ * both compiler paths. */
+#define AND_OV_ADD(a, b, T, r, SIGNED, MINV) __builtin_add_overflow((a), (b), (r))
+#define AND_OV_SUB(a, b, T, r, SIGNED, MINV) __builtin_sub_overflow((a), (b), (r))
+#define AND_OV_MUL(a, b, T, r, SIGNED, MINV) __builtin_mul_overflow((a), (b), (r))
+#define AND_POPCOUNT(x) ((uint32_t)__builtin_popcountll((unsigned long long)(x)))
+#define AND_CLZ(x) ((uint32_t)__builtin_clzll((unsigned long long)(x)))
+#define AND_CTZ(x) ((uint32_t)__builtin_ctzll((unsigned long long)(x)))
+#else
+/* Portable overflow detection for compilers without the GCC/Clang
+ * builtins (OpenWatcom wcc, the DOS target). Overflow is decided by
+ * comparing the operands against the result type's own bounds BEFORE
+ * the operation, so no intermediate ever overflows and the test is free
+ * of the undefined behaviour that signed overflow would carry. The
+ * wrapped result is formed in `unsigned long long` (well-defined
+ * wraparound) and cast back to `T`, so a narrow pointee such as `u8`
+ * is never clobbered and a genuine result of 1 or -1 is never mistaken
+ * for an overflow flag.
+ *
+ * These must be macros: a fixed-prototype function would reject an
+ * `int8_t *` result pointer, and `SIGNED`/`MINV` are compile-time
+ * constants of the caller's type. `SMAX` is the signed maximum, derived
+ * as `~MINV` (bitwise not, which cannot overflow); `UMAX` is the
+ * unsigned maximum, `(T)~(T)0` widened to 64 bits. Each expansion is a
+ * single comma expression, so it works in `if (...)`, `!...`, and
+ * `(void)...` contexts alike. */
+#define AND_OV_SMAX(MINV) ((long long)(~(long long)(MINV)))
+#define AND_OV_UMAX(T) ((unsigned long long)(T)(T)~(T)0)
+
+/* Overflow flags, decided by comparing the operands against the result
+ * type's own bounds before the operation, so no intermediate overflows.
+ * Operands arrive widened to `long long`; `smin`/`smax` are the signed
+ * bounds and `umax` the unsigned one, all of the result type, so a
+ * narrow type such as `u8` is checked against 255 and not against the
+ * 64-bit range. `sgn` selects the signed test from the unsigned one. */
+static AND_UNUSED int and_ov_add_f(long long a, long long b, int sgn, long long smin,
+    long long smax, unsigned long long umax) {
+    if (sgn) {
+        if (b > 0) return a > smax - b;
+        if (b < 0) return a < smin - b;
+        return 0;
+    }
+    return (unsigned long long)a > umax - (unsigned long long)b;
+}
+static AND_UNUSED int and_ov_sub_f(long long a, long long b, int sgn, long long smin,
+    long long smax, unsigned long long umax) {
+    (void)umax;
+    if (sgn) {
+        if (b < 0) return a > smax + b;
+        if (b > 0) return a < smin + b;
+        return 0;
+    }
+    return (unsigned long long)a < (unsigned long long)b;
+}
+static AND_UNUSED int and_ov_mul_f(long long a, long long b, int sgn, long long smin,
+    long long smax, unsigned long long umax) {
+    if (sgn) {
+        if (b == 0) return 0;
+        if (b > 0) return a > smax / b || a < smin / b;
+        /* b < 0: dividing smin by -1 would itself overflow, so the
+         * negation case is decided directly (`a * -1` overflows only
+         * when `a` is the minimum). */
+        if (b == -1) return a == smin;
+        return a > smin / b || a < smax / b;
+    }
+    if ((unsigned long long)a == 0 || (unsigned long long)b == 0) return 0;
+    return (unsigned long long)a > umax / (unsigned long long)b;
+}
+
+/* Each macro stores the wrapped result (formed in `unsigned long long`,
+ * well-defined wraparound, cast back to `T` so a narrow pointee is
+ * never clobbered) and yields the overflow flag from a separate
+ * comparison, so a genuine result of 1 or -1 is never mistaken for a
+ * flag. */
+#define AND_OV_ADD(a, b, T, r, SIGNED, MINV)                                       \
+    ((*(r) = (T)(long long)((unsigned long long)(a) + (unsigned long long)(b))),   \
+     and_ov_add_f((long long)(a), (long long)(b), (SIGNED), (long long)(MINV),     \
+         AND_OV_SMAX(MINV), AND_OV_UMAX(T)))
+#define AND_OV_SUB(a, b, T, r, SIGNED, MINV)                                       \
+    ((*(r) = (T)(long long)((unsigned long long)(a) - (unsigned long long)(b))),   \
+     and_ov_sub_f((long long)(a), (long long)(b), (SIGNED), (long long)(MINV),     \
+         AND_OV_SMAX(MINV), AND_OV_UMAX(T)))
+#define AND_OV_MUL(a, b, T, r, SIGNED, MINV)                                       \
+    ((*(r) = (T)(long long)((unsigned long long)(a) * (unsigned long long)(b))),   \
+     and_ov_mul_f((long long)(a), (long long)(b), (SIGNED), (long long)(MINV),     \
+         AND_OV_SMAX(MINV), AND_OV_UMAX(T)))
+
+static AND_UNUSED uint32_t and_popcount_(unsigned long long x) {
+    uint32_t n = 0;
+    while (x) { n += (uint32_t)(x & 1ULL); x >>= 1; }
+    return n;
+}
+static AND_UNUSED uint32_t and_clz_(unsigned long long x) {
+    uint32_t n = 0;
+    int i;
+    for (i = 63; i >= 0; i--) {
+        if ((x >> i) & 1ULL) break;
+        n++;
+    }
+    return n;
+}
+static AND_UNUSED uint32_t and_ctz_(unsigned long long x) {
+    uint32_t n = 0;
+    int i;
+    for (i = 0; i < 64; i++) {
+        if ((x >> i) & 1ULL) break;
+        n++;
+    }
+    return n;
+}
+#define AND_POPCOUNT(x) and_popcount_((unsigned long long)(x))
+#define AND_CLZ(x) and_clz_((unsigned long long)(x))
+#define AND_CTZ(x) and_ctz_((unsigned long long)(x))
+#endif
+
 #define AND_INT_OPS(S, T, SIGNED, MINV, BITS)                                                   \
     static AND_UNUSED T and_add_##S(T a, T b, AND_LOC) {                                        \
-        T r;                                                                                    \
-        if (__builtin_add_overflow(a, b, &r)) and_panic("attempt to add with overflow", site); \
-        return r;                                                                               \
+        T and_ov_r;                                                                             \
+        if (AND_OV_ADD(a, b, T, &and_ov_r, SIGNED, MINV)) and_panic("attempt to add with overflow", site);       \
+        return and_ov_r;                                                                        \
     }                                                                                           \
     static AND_UNUSED T and_sub_##S(T a, T b, AND_LOC) {                                        \
-        T r;                                                                                    \
-        if (__builtin_sub_overflow(a, b, &r))                                                   \
-            and_panic("attempt to subtract with overflow", site);                    \
-        return r;                                                                               \
+        T and_ov_r;                                                                             \
+        if (AND_OV_SUB(a, b, T, &and_ov_r, SIGNED, MINV))                                                        \
+            and_panic("attempt to subtract with overflow", site);                               \
+        return and_ov_r;                                                                        \
     }                                                                                           \
     static AND_UNUSED T and_mul_##S(T a, T b, AND_LOC) {                                        \
-        T r;                                                                                    \
-        if (__builtin_mul_overflow(a, b, &r))                                                   \
-            and_panic("attempt to multiply with overflow", site);                    \
-        return r;                                                                               \
+        T and_ov_r;                                                                             \
+        if (AND_OV_MUL(a, b, T, &and_ov_r, SIGNED, MINV))                                                        \
+            and_panic("attempt to multiply with overflow", site);                               \
+        return and_ov_r;                                                                        \
     }                                                                                           \
     static AND_UNUSED T and_div_##S(T a, T b, AND_LOC) {                                        \
         if (b == 0) and_panic("attempt to divide by zero", site);                    \
@@ -1718,15 +1851,32 @@ AND_INT_OPS(usize, size_t, 0, 0, sizeof(size_t) * 8)
     static AND_UNUSED T and_pow_##S(T a, uint32_t e, AND_LOC) {                                 \
         T r = 1;                                                                                \
         while (e > 0) {                                                                         \
-            if (__builtin_mul_overflow(r, a, &r))                                               \
-                and_panic("attempt to multiply with overflow", site);               \
+            T and_ov_r;                                                                         \
+            if (AND_OV_MUL(r, a, T, &and_ov_r, SIGNED, MINV))                                                    \
+                and_panic("attempt to multiply with overflow", site);                           \
+            r = and_ov_r;                                                                       \
             e--;                                                                                \
         }                                                                                       \
         return r;                                                                               \
     }                                                                                           \
-    static AND_UNUSED bool and_checked_add_##S(T a, T b, T *r) { return !__builtin_add_overflow(a, b, r); } \
-    static AND_UNUSED bool and_checked_sub_##S(T a, T b, T *r) { return !__builtin_sub_overflow(a, b, r); } \
-    static AND_UNUSED bool and_checked_mul_##S(T a, T b, T *r) { return !__builtin_mul_overflow(a, b, r); } \
+    static AND_UNUSED bool and_checked_add_##S(T a, T b, T *r) {                                \
+        T and_ov_r;                                                                             \
+        if (AND_OV_ADD(a, b, T, &and_ov_r, SIGNED, MINV)) return false;                                          \
+        *r = and_ov_r;                                                                          \
+        return true;                                                                            \
+    }                                                                                           \
+    static AND_UNUSED bool and_checked_sub_##S(T a, T b, T *r) {                                \
+        T and_ov_r;                                                                             \
+        if (AND_OV_SUB(a, b, T, &and_ov_r, SIGNED, MINV)) return false;                                          \
+        *r = and_ov_r;                                                                          \
+        return true;                                                                            \
+    }                                                                                           \
+    static AND_UNUSED bool and_checked_mul_##S(T a, T b, T *r) {                                \
+        T and_ov_r;                                                                             \
+        if (AND_OV_MUL(a, b, T, &and_ov_r, SIGNED, MINV)) return false;                                          \
+        *r = and_ov_r;                                                                          \
+        return true;                                                                            \
+    }                                                                                           \
     static AND_UNUSED bool and_checked_div_##S(T a, T b, T *r) {                                \
         if (b == 0 || (SIGNED && a == (T)(MINV) && b == (T)-1)) return false;                   \
         *r = (T)(a / b);                                                                        \
@@ -1748,26 +1898,26 @@ AND_INT_OPS(usize, size_t, 0, 0, sizeof(size_t) * 8)
         return true;                                                                            \
     }                                                                                           \
     static AND_UNUSED T and_saturating_add_##S(T a, T b) {                                      \
-        T r;                                                                                    \
-        if (!__builtin_add_overflow(a, b, &r)) return r;                                        \
+        T and_ov_r;                                                                             \
+        if (!AND_OV_ADD(a, b, T, &and_ov_r, SIGNED, MINV)) return and_ov_r;                                      \
         return SIGNED && b < (T)0 ? (T)(MINV) : (T)(MAXV);                                      \
     }                                                                                           \
     static AND_UNUSED T and_saturating_sub_##S(T a, T b) {                                      \
-        T r;                                                                                    \
-        if (!__builtin_sub_overflow(a, b, &r)) return r;                                        \
+        T and_ov_r;                                                                             \
+        if (!AND_OV_SUB(a, b, T, &and_ov_r, SIGNED, MINV)) return and_ov_r;                                      \
         return SIGNED && b < (T)0 ? (T)(MAXV) : (T)(MINV);                                      \
     }                                                                                           \
     static AND_UNUSED T and_saturating_mul_##S(T a, T b) {                                      \
-        T r;                                                                                    \
-        if (!__builtin_mul_overflow(a, b, &r)) return r;                                        \
+        T and_ov_r;                                                                             \
+        if (!AND_OV_MUL(a, b, T, &and_ov_r, SIGNED, MINV)) return and_ov_r;                                      \
         return SIGNED && ((a < (T)0) != (b < (T)0)) ? (T)(MINV) : (T)(MAXV);                    \
     }                                                                                           \
     static AND_UNUSED T and_wrapping_add_##S(T a, T b) { return (T)(UT)((UT)a + (UT)b); }        \
     static AND_UNUSED T and_wrapping_sub_##S(T a, T b) { return (T)(UT)((UT)a - (UT)b); }        \
     static AND_UNUSED T and_wrapping_mul_##S(T a, T b) {                                        \
-        T r;                                                                                    \
-        (void)__builtin_mul_overflow(a, b, &r);                                                 \
-        return r;                                                                               \
+        T and_ov_r;                                                                             \
+        (void)AND_OV_MUL(a, b, T, &and_ov_r, SIGNED, MINV);                                                      \
+        return and_ov_r;                                                                        \
     }                                                                                           \
     static AND_UNUSED T and_wrapping_neg_##S(T a) { return (T)(UT)((UT)0 - (UT)a); }            \
     static AND_UNUSED T and_wrapping_shl_##S(T a, uint32_t n) {                                 \
@@ -1775,15 +1925,15 @@ AND_INT_OPS(usize, size_t, 0, 0, sizeof(size_t) * 8)
     }                                                                                           \
     static AND_UNUSED T and_wrapping_shr_##S(T a, uint32_t n) { return (T)(a >> (n & ((uint32_t)(BITS)-1))); } \
     static AND_UNUSED uint32_t and_count_ones_##S(T a) {                                        \
-        return (uint32_t)__builtin_popcountll((unsigned long long)(UT)a);                       \
+        return AND_POPCOUNT((UT)a);                               \
     }                                                                                           \
     static AND_UNUSED uint32_t and_leading_zeros_##S(T a) {                                     \
         if ((UT)a == 0) return (uint32_t)(BITS);                                                \
-        return (uint32_t)__builtin_clzll((unsigned long long)(UT)a) - (uint32_t)(64 - (BITS));  \
+        return AND_CLZ((UT)a) - (uint32_t)(64 - (BITS));  \
     }                                                                                           \
     static AND_UNUSED uint32_t and_trailing_zeros_##S(T a) {                                    \
         if ((UT)a == 0) return (uint32_t)(BITS);                                                \
-        return (uint32_t)__builtin_ctzll((unsigned long long)(UT)a);                            \
+        return AND_CTZ((UT)a);                            \
     }
 
 AND_INT_METHODS(i8, int8_t, uint8_t, 1, INT8_MIN, INT8_MAX, 8)
