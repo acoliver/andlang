@@ -107,8 +107,12 @@ them never changes what the program does.
     in binary_search, called at src/main.and:12:9
   ```
 
-- If evaluating a contract panics, that is reported as the contract
-  failing.
+- If evaluating a clause panics, the program panics with that panic,
+  reported where it happened, as any other panic is (exit 101). It is not
+  reported as the contract failing: a clause fails only by evaluating to
+  `false`. That a clause cannot panic where it is evaluated is a property
+  of its own, which a tool may prove; it is not part of the clause's
+  meaning.
 - An unchecked contract has no effect on code generation: the optimizer
   does not assume contracts hold unless they are proved (tier 3) or
   `@assume_contracts` is set on a function ([full]; unsound if the contract

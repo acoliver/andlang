@@ -267,7 +267,8 @@ v0.2's definition and gate list stand. Four things change inside them:
    including both inline requires sites; the rejection proofs cover entries
    violating the preconditions. The weakened package has one `weak` row
    and nine `not-requested` rows for `bytes_at`, whose Core differs from
-   the checked artifact. The panic decision remains open. See the
+   the checked artifact. A panic in a clause is specified and pinned by
+   run fixtures as that panic. See the
    [pilot design](../design/contract-pilot.md) for the remaining steps.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the

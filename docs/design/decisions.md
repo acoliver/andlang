@@ -705,8 +705,9 @@ on an issue or in the interpreter's design note.
     real run: the `ensures` clauses hold for the result returned and
     for a different one.
   - A panic while a clause is evaluated is that panic, as both
-    compilers and the interpreter report it today; [contract.check] is
-    changed to say so when the pilot's fixture is added.
+    compilers and the interpreter report it today; [contract.check]
+    says so, and `contract/requires_panics.and` and
+    `contract/ensures_panics.and` pin it.
 - **Why:** adequacy is about the contract without the body, and a
   witness needs a clause evaluated on a result the body did not return.
   Neither can be done while a clause is a few blocks inside its

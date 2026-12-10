@@ -8,7 +8,8 @@ and item 2 of section 4 of
 and [`bytes_at` implementation (I) and adequacy (A)](../../formal/pilot/BytesAt.md)
 on generated Core. A source-level weakening refutes the generated A goal
 in Rocq and produces an interpreter-observed `bytes_at` witness. Report
-rows are implemented; decision 7 remains open.
+rows are implemented, and the specification says what a panic in a
+clause is (decision 7).
 
 ## What the gate asks
 
@@ -75,13 +76,14 @@ no check that runs today can tell.
 **Loop invariants are not in the language yet.** `while c invariant e`
 is E0200 in both compilers ([contract.loop] is a `[full]` section).
 
-**A clause that panics.** [contract.check] says a panic while a
-contract is evaluated "is reported as the contract failing". Both
+**A clause that panics.** [contract.check] said a panic while a
+contract is evaluated "is reported as the contract failing" (changed
+since; see decision 7). Both
 compilers and the interpreter report the panic itself: an `ensures`
 that indexes past the end gives `index out of bounds` at the indexing
 function, and a `requires a - b < 10` with `a < b` gives `attempt to
-subtract with overflow` at the clause. No fixture pins either
-reading: of the nine run fixtures with a clause or an invariant, none
+subtract with overflow` at the clause. When this was measured no
+fixture pinned either reading: of the nine run fixtures with a clause or an invariant, none
 expects a panic from inside a clause, and the two maturity programs
 with clauses have no expected standard error.
 
@@ -352,6 +354,13 @@ happened, with status 101 as for a failed contract. That a clause
 cannot panic where it is evaluated is a goal of its own (decision 3),
 not a meaning given to the clause. A run fixture pins it.
 
+Done: [contract.check] says so, and two run fixtures pin it on both
+compilers and the interpreter. In `contract/requires_panics.and` the
+`requires` itself overflows; in `contract/ensures_panics.and` a function
+the `ensures` calls indexes past the end. Each reports the panic at its
+own place and not a failed contract. At `--contracts=safety` and `none`
+the clause is not evaluated, so neither program panics.
+
 ## Premises, named
 
 A `conditional` row of the pilot rests on these, and says so:
@@ -450,7 +459,8 @@ fixture still identical interpreted and compiled.
    observed witness. These proofs are conditional on the Core fragment and
    dump reflection, not correspondence with the compiler or interpreter.
 8. [Report rows](../../formal/pilot/Report.md) are generated and checked
-   for the real package. The spec change and fixture of decision 7 remain open.
+   for the real package.
+9. [contract.check] is changed and two run fixtures pin decision 7.
 
 ## Not in the pilot
 

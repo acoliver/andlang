@@ -64,7 +64,8 @@ source-to-Core translation, interpreter or C backend correspondence, or
 receiver ownership and liveness. The interpreter's observed weak witness
 for `bytes_at` (decision 5) is separate evidence about single calls,
 described in [observed calls](../../docs/design/observed-calls.md); it is
-not part of these proofs. Report rows and decision 7 are not implemented.
+not part of these proofs. The [report rows](Report.md) bind these goals
+to the compiler's identities.
 There is no general `core --rocq` CLI.
 
 ## Reproduce and run controls
