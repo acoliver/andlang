@@ -813,7 +813,7 @@ The graph receives an already converted usize represented by a nonnegative integ
 
 ## Pin the ownership review cases and executor checks
 
-ReviewSuite collects 52 examples by review file, including the compiler lead's cases from #67 through #72, with the duplicate block examples shared. Reservation is observed before activation can mask the fault. Projection returns a nonexistent field to a caller that never reads it. Both have live neighbors. Further cases exercise a nonzero frame base, name isolation, repeated Last and invalid projections. ReviewDrops retains the counterexample for the original weak initialization facts. The README now explains the checked Last boundary. These are model regressions, with no production changes or mutation score claim.
+ReviewSuite collects 58 examples by review file, including the compiler lead's cases from #67 through #72, with the duplicate block examples shared. Reservation is observed before activation can mask the fault. Projection returns a nonexistent field to a caller that never reads it. Both have live neighbors. Out-of-range probes require rejection of an exclusively borrowed or missing root before a bounds panic can bypass Watch. Authorized roots produce the exact bounds payload. Further cases exercise a nonzero frame base, name isolation, repeated Last and invalid projections. ReviewDrops retains the counterexample for the original weak initialization facts. The README now explains the checked Last boundary. These are model regressions, with no production changes or mutation score claim.
 
 [Proofs](theories/ReviewSuite.v)
 
