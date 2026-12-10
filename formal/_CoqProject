@@ -109,3 +109,5 @@ pilot/ByteIsAssumptions.v
 theories/FlagLink.v
 theories/FlagTransfer.v
 theories/FlagTransferAssumptions.v
+theories/ChildLast.v
+theories/ChildLastAssumptions.v

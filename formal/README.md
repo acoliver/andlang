@@ -860,6 +860,32 @@ layout. The prefix theorem excludes Wrong for arbitrary integer fields,
 fuel and hook failures. The exact traces are concrete tests. This supplies
 neither automatic flag inference nor a general source destruction theorem.
 
+## Resume a receiver after a child reborrow
+
+[ChildLast](theories/ChildLast.v) checks a mutable receiver passed through
+a real call. The child writes first. The receiver writes next. If the last
+read still needs the child, the receiver write conflicts. Otherwise the
+graph ends the child before that write, without leaving the block.
+
+`EndChild` handles one fresh grant in the innermost block with no queued
+jobs. It checks the newest grant index against the saved depth and current
+length. As with unwind, it relies on the saved outer scope installed by
+graph execution. It restores that scope with a vacant child name. Region
+and private view state stay installed. The dead name rejects every access.
+Each older name has exactly its original permissions, including enclosing
+restrictions. Repeated release and release with queued cleanup reject.
+
+For this fixed statement family, the final read determines the lifetime.
+Core2 expresses it by lexical nesting. The graph keeps the region open.
+For arbitrary integer inputs and writes, both executions reach the stated
+outcomes within 80 steps. Source completion is equivalent to existence of
+a graph certificate. A separate projected-field pair exercises overlapping
+writes. The retirement pair checks the writer mask during declared cleanup.
+
+This does not infer lifetimes over general control flow, release through
+queued jobs, translate dynamic receiver indexing, or establish frontend
+behavior for `FnBuilder.here`. The record examples are graph observations.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.

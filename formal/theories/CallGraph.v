@@ -44,6 +44,7 @@ Inductive node :=
 | Eval (e : expression) (dst : sink)
 | Open (b : Exit.boundary) (next : nat)
 | Borrow (m : mode) (a : access) (next : nat)
+| EndChild (next : nat)
 | Declare (slot next : nat)
 | Defer (body : list job) (next : nat)
 | Perform (a : job) (next : nat)
@@ -168,6 +169,21 @@ Definition closure_step f stack caps b us q : effect control :=
   | true,Some js => Next (State f stack (Capture (rev caps)
       (Validate tests (Jobs js [] (Restore (current f) q)))))
   | _,_ => Bad end.
+(* Only the innermost fresh grant can end here. Keep its name vacant
+   so Via 0 cannot silently change meaning. Keep the region installed.
+   Pending cleanup must retain its original environment until unwind. *)
+Definition hide_child (outer : scope) :=
+  let c := granted outer in
+  Scope (Core1.Scope (active c) (None :: names c)) (pending outer).
+Definition end_child f : option activation :=
+  match regions f, names (granted (current f)) with
+  | Region Exit.Block outer [] :: _, Some n :: _ =>
+      if (n =? length (active (granted outer))) &&
+         (length (active (granted (current f))) =? S n)
+      then Some (rescope f (hide_child outer)) else None
+  | _,_ => None
+  end.
+
 Definition node_step f stack op : effect control :=
   let go := State f stack in
   match op with
@@ -188,6 +204,11 @@ Definition node_step f stack op : effect control :=
       | Some (p,via) =>
           Ready p (State (open_region f Exit.Block
             (extend (current f) (lend_grant m p via))) stack (At q))
+      | None => Bad
+      end
+  | EndChild q =>
+      match end_child f with
+      | Some parent => Next (State parent stack (At q))
       | None => Bad
       end
   | Declare slot q =>
