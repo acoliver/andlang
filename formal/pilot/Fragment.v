@@ -62,11 +62,12 @@ Definition eq_value (a b : option value) : option bool :=
    The call continuation runs the actual linked helper in a fresh frame.
    Writes to slots are local to this frame and cannot mutate a receiver. *)
 Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
+    (self : list nat -> nat -> list nat -> nat -> outcome)
     (ops : list op) (s v : bank) (next : bank -> bank -> outcome) : outcome :=
   match ops with
   | [] => next s v
   | o :: rest =>
-      let continue := fun s' v' => exec checks call f rest s' v' next in
+      let continue := fun s' v' => exec checks call f self rest s' v' next in
       let write := fun dst x =>
         if dst <? value_count f then
           match x with
@@ -75,6 +76,12 @@ Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
           end
         else invalid in
       let write_bool := fun dst b => write dst (option_map VBool b) in
+      let resume := fun dst result =>
+        match result with
+        | Returned b => write_bool dst (Some b)
+        | Stopped why => Stopped why
+        | AtSelfCall _ _ _ _ as edge => edge
+        end in
       let write_usize := fun dst x =>
         match x with
         | Some n => write dst (Some (VInt n))
@@ -139,18 +146,14 @@ Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
       | CallEnsures dst r i t b =>
           match v r, v i, v t, v b with
           | Some (VBool res), Some (VInt ix), Some (VText txt), Some (VInt byte) =>
-              match call [VBool res; VInt ix; VText txt; VInt byte] with
-              | Returned ok => write_bool dst (Some ok)
-              | Stopped why => Stopped why
-              | AtSelfCall _ _ _ _ as edge => edge
-              end
+              resume dst (call [VBool res; VInt ix; VText txt; VInt byte])
           | _, _, _, _ => invalid
           end
       | CallSelf dst s i p k =>
           if dst <? value_count f then
             match v s, v i, v p, v k with
             | Some (VText src), Some (VInt index), Some (VText pat), Some (VInt off) =>
-                AtSelfCall src index pat off
+                resume dst (self src index pat off)
             | _, _, _, _ => invalid
             end
           else invalid
@@ -165,11 +168,12 @@ Definition start (run_block : nat -> bank -> bank -> outcome) (f : code)
   else invalid.
 
 Definition step_block (checks : bool) (call : list value -> outcome)
+    (self : list nat -> nat -> list nat -> nat -> outcome)
     (jump : nat -> bank -> bank -> outcome) (f : code) (pc : nat)
     (s v : bank) : outcome :=
   match nth_error (blocks f) pc with
   | None => invalid
-  | Some (Block ops exit) => exec checks call f ops s v (fun s' v' =>
+  | Some (Block ops exit) => exec checks call f self ops s v (fun s' v' =>
       match exit with
       | Goto dest => jump dest s' v'
       | Branch test yes no =>
@@ -187,26 +191,33 @@ Definition step_block (checks : bool) (call : list value -> outcome)
       end)
   end.
 
-(* Fuel bounds recursive depth, not dynamic instruction count. A block's
-   successor and its helper call each have access to the remaining depth;
+(* Fuel bounds evaluation depth, not dynamic instruction count. A block's
+   successor and its calls each have access to the remaining depth;
    a timeout propagates from a call, never becoming a boolean result. *)
 Fixpoint run_block (fuel : nat) (checks : bool) (helper : option code)
-    (f : code) (pc : nat) (s v : bank) : outcome :=
+    (recursive : bool) (f : code) (pc : nat) (s v : bank) : outcome :=
   match fuel with
   | 0 => Stopped Timeout
   | S fuel' =>
-      let jump := run_block fuel' checks helper f in
+      let jump := run_block fuel' checks helper recursive f in
       let call := fun args =>
         match helper with
-        | Some p => start (run_block fuel' checks None p) p args
+        | Some p => start (run_block fuel' checks None false p) p args
         | None => invalid
         end in
-      step_block checks call jump f pc s v
+      let self :=
+        if recursive then fun src i pat k => start jump f [VText src; VInt i; VText pat; VInt k]
+        else AtSelfCall in
+      step_block checks call self jump f pc s v
   end.
 
 Definition run (fuel : nat) (checks : bool) (helper : option code) (f : code)
     (args : list value) : outcome :=
-  start (run_block fuel checks helper f) f args.
+  start (run_block fuel checks helper false f) f args.
+
+Definition run_recursive (fuel : nat) (checks : bool) (f : code)
+    (args : list value) : outcome :=
+  start (run_block fuel checks None true f) f args.
 
 (* 64-bit target and byte-addressed immutable text. No UTF-8 alignment
    premise is necessary: the operation is on bytes, not characters. *)

@@ -2,7 +2,8 @@
 
 This is the `byte_is` slice of [decision 4](../../docs/design/contract-pilot.md#4-export-and-replay),
 measured on `f394be48`. The [separate `same_bytes` slice](SameBytes.md)
-cuts at the first recursive call. Neither slice proves `bytes_at`.
+proves both the first recursive edge and the result of full execution.
+Neither slice proves `bytes_at`.
 
 ## Export and proof boundary
 

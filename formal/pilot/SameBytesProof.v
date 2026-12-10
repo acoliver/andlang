@@ -20,12 +20,12 @@ Proof.
 Qed.
 
 Lemma cut_step fuel checks f pc s v :
-  run_block (S fuel) checks None f pc s v =
-  step_block checks (fun _ => invalid) (run_block fuel checks None f) f pc s v.
+  run_block (S fuel) checks None false f pc s v =
+  step_block checks (fun _ => invalid) AtSelfCall (run_block fuel checks None false f) f pc s v.
 Proof. reflexivity. Qed.
 
 Lemma cut_timeout checks f pc s v :
-  run_block 0 checks None f pc s v = Stopped Timeout.
+  run_block 0 checks None false f pc s v = Stopped Timeout.
 Proof. reflexivity. Qed.
 
 Ltac reduce_boundary :=

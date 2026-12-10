@@ -1,54 +1,83 @@
-# Generated Core: the first `same_bytes` recursive edge
+# Generated Core: `same_bytes` first edge and full recursion
 
 `SameBytesCore.v` is generated from the **full** `u0:lexer:same_bytes` in the
-self-hosted `andlang core compiler` dump, including the inline `requires.0`,
-its failure block, and the continuation after the recursive call. The exporter
-checks owner, function header, clause and absence of a predicate link; exact
-instruction/terminator and copy-operand syntax; frame bounds and definite
-initialization/types on both branch arms and at joins; block targets and
-acyclic connected CFG; and check-site owner, location and rule. It checks the
-call targets this exact function and resolves each `const` through its unique
-literal table row, checking type and unsigned 64-bit range. Program-local
-function, clause and literal IDs are resolved before emitting `CallSelf`,
-`RequiresFail` and the actual `ConstUsize` payload. No particular literal
-value or call-argument wiring is required by the exporter. Unsupported
-shapes are rejected. The byte-for-byte freshness test checks both exports
-using one stage1 build. `ByteIsCore.v` and its goals are unchanged.
+self-hosted `andlang core compiler` dump: all 15 blocks, including the inline
+`requires.0`, its failure block, and the continuation after the recursive
+call. The fresh export at `bee36b39` adds a goal, not a change to the reflected
+body used by the first-edge proof. `ByteIsCore.v` and its goals are unchanged.
 
-`same_bytes_boundary` (`SameBytesProof.v`) is about this generated code:
+## Statements and scope
 
-- For either value of `contracts_on.2` and every fuel, on a well-formed
-  entry satisfying `k <= p.len()`, `i <= s.len()`, and
-  `p.len() <= s.len() - i`, execution either times out, returns as specified
-  below, or exposes the first recursive edge. There is no pre-call
-  contract failure, invalid Core, arithmetic overflow/underflow, or
-  out-of-bounds read. The supported fragment has no other panic operation.
-- Fuel of at least 15 (the block count) suffices. If `k = p.len()` the
-  result is `true`. Otherwise both indexed bytes exist; unequal bytes
-  return `false`, and equal bytes reach the actual self-call. These cases
-  are specified by a lookup relation, not by another evaluator.
-- `CallSelf` reads the **actual** operand values and stops before entering
-  the callee or writing a result. If reached at any fuel, it forwards
-  `s, i, p` unchanged and passes `S k`. The new entry is well formed,
-  satisfies the same requires, and `p.len() - S k < p.len() - k`.
+Both theorems quantify over `checks` (both values of `contracts_on.2`) and
+`(s, i, p, k)` satisfying:
 
-The model uses immutable byte strings (`list nat`, each element below 256)
-and 64-bit representable lengths and indices. Bytes are not decoded. Addition
-checks representability of its result; subtraction checks underflow as well
-as representability. The bound `2^64` is binary `N`, not unary `nat`.
-Fuel counts block depth, not machine steps. The selected ABI and the correspondence
-of dump text to typed Core and of fragment steps to interpreter steps are
-trusted. In particular the dump omits ABI types and the failure side; the
-exporter uses the selected signature and `requires.0` identity. The printed
-clause text is provenance; the generated instructions execute the checks.
-The Rocq theorem is closed under the global context. It does **not** establish
-full recursive execution, termination, runtime or C backend correctness, or
-anything about `bytes_at`. The continuation is exported and validated, not
-executed on a recursive edge. No observer or compiler CLI changed.
+- `entry_wf`: immutable byte lists `s` and `p` (each element `< 256`), with
+  their lengths and both indices representable as unsigned 64-bit integers;
+- `requires`: `k <= length p`, `i <= length s`, and
+  `length p <= length s - i`.
 
-## Reproduce (Rocq 9.3, Python 3, Cargo/C toolchain)
+`same_bytes_boundary : u0_lexer_same_bytes_boundary` is unchanged. For every
+fuel it times out, returns `true` at the end of the pattern, returns `false`
+on a mismatch, or cuts at the first self-call on an equal byte. Fuel of at
+least 15 rules out timeout. At the edge the actual operands are `s, i, p, S k`;
+the new entry is well formed, satisfies requires, and strictly decreases
+`length p - k`. The cut does not enter the callee or write its result.
 
-From the repository root, run the positive checks before controls:
+`same_bytes_full : u0_lexer_same_bytes_full` (`SameBytesFullProof.v`) proves:
+
+1. At **every** fuel, `full_run` either returns `Stopped Timeout` or returns
+   `Returned (suffix_bit s i p k)`. No fault or cut outcome is possible.
+2. At **every** fuel `>= 15 * (1 + (length p - k))`, it returns that bit.
+3. For any returned bit `b`, `b = true` iff
+   `firstn (length p - k) (skipn (i + k) s) = skipn k p`.
+
+This compares exactly the remaining bytes in the source window against the
+remaining pattern. It includes the empty pattern, an empty remainder at
+`k = length p`, nonzero `i` and `k`, and mismatches at any remaining position.
+Bytes are not decoded; no UTF-8 alignment premise is used.
+
+`Fragment.v` uses one block/operation evaluator for `byte_is`, the first-edge
+cut, and full execution. In full mode the call reads the actual Core operand
+values, binds the callee parameter slots in a fresh frame with an empty value
+bank, and executes the same code at its entry. A stop propagates without
+writing; a boolean return is written to the actual destination in the caller's
+value bank. Execution resumes at the next operation and then takes the actual
+terminator and successor blocks. The full proof reduces those generated
+operations, including the post-call stores, loads and return, and uses
+induction on `length p - k` for the callee result. The suffix spec is a list
+equality test, not an evaluator or a call implementation.
+
+Fuel is modeled evaluation depth, not dynamic instruction count. Each block
+consumes one unit; a call and the caller's successor each have access to the
+remaining depth, with no claim about runtime stack size, machine steps, or a
+tight bound. The sufficient bound allows up to one 15-block allowance per
+frame, including the final empty suffix. Arithmetic is on naturals with
+representability checked against binary `N` limit `2^64`; addition checks
+its result, and subtraction also checks unsigned underflow. No claim is made
+for invalid inputs, other target widths, `bytes_at`, or any source-to-Core,
+interpreter, or backend correctness relation.
+
+## Reflection and verification
+
+The exporter checks the owner, header, selected clause and absence of a
+predicate link; instruction and terminator syntax; frame bounds and definite
+initialization/types on both arms and at joins; block targets and acyclic
+connected CFG; and check-site owner, location and rule. It resolves the actual
+self-call target and each literal's unique `usize` table row and range. It does
+not fix the literal payload, the operand wiring, or the return continuation.
+The dump omits ABI types and the failure side, so the selected signature and
+requires identity, textual reflection, and interpretation of fragment steps
+are trusted interfaces. The printed clause text is provenance, not proof;
+the evaluator runs the emitted check blocks. No compiler CLI or observer
+changed.
+
+The normal compiler test regenerates and checks both entire artifacts using
+one stage1 build; checking `SameBytesCore.v` now checks **both generated
+goals** as well as the body. `make -C formal check` replays the previous and
+new proofs, checks that their assumptions are closed under the global context,
+and runs independent `rocq check`.
+
+From the repository root (Rocq 9.3, Python 3, Cargo/C toolchain):
 
 ```sh
 cargo test --test contract_pilot
@@ -57,106 +86,47 @@ make -C formal check
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --test size_limits
+git diff --check
 ```
 
-For standalone generation and controls, keep outputs/caches in scratch:
+For the standalone controls, run with compiler sources matching local `HEAD`
+(`bee36b39` for this evidence):
 
 ```sh
 set -eu
 r=$(mktemp -d)
 printf 'receipts: %s\n' "$r"
-cargo build --bin andlang
+cargo build --bin andlang > "$r/build.log" 2>&1
 ANDLANG_CACHE_DIR="$r/build-cache" target/debug/andlang build --release \
-  --error-format=short compiler -o "$r/andlang"
-export ANDLANG_CACHE_DIR="$r/core-cache"
-python3 -B formal/pilot/export_same_bytes.py "$r/andlang" --check formal/pilot/SameBytesCore.v
-"$r/andlang" core --error-format=short compiler > "$r/positive.core"
-
-cp formal/pilot/SameBytesCore.v "$r/stale.v"
-printf '\n(* intentionally stale *)\n' >> "$r/stale.v"
-rc=0
-python3 -B formal/pilot/export_same_bytes.py "$r/andlang" --check "$r/stale.v" || rc=$?
-test "$rc" -eq 1
-python3 -B formal/pilot/test_export_same_bytes.py "$r/positive.core"
-
-mkdir -p "$r/mutant/formal/pilot"
-git archive 299fbe1c compiler stage0/std | tar -xf - -C "$r/mutant"
-python3 - "$r/mutant/compiler/src/lexer.and" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1]); s = p.read_text()
-old = 'same_bytes(s, i, p, k + 1)'
-assert s.count(old) == 1
-p.write_text(s.replace(old, 'same_bytes(s, i, p, k)'))
-PY
-# Lower the changed source with the known-good stage1 and a fresh cache.
-export ANDLANG_CACHE_DIR="$r/mutant-core-cache"
-"$r/andlang" core --error-format=short "$r/mutant/compiler" > "$r/mutant.core"
-p="$r/mutant/formal/pilot"
-cp formal/pilot/Fragment.v formal/pilot/SameBytesBoundary.v formal/pilot/SameBytesProof.v "$p/"
-python3 -B formal/pilot/export_same_bytes.py "$r/andlang" --package "$r/mutant/compiler" \
-  > "$p/SameBytesCore.v"
-rc=0
-diff -u formal/pilot/SameBytesCore.v "$p/SameBytesCore.v" || rc=$?
-test "$rc" -eq 1
-rc=0
-python3 -B formal/pilot/export_same_bytes.py "$r/andlang" --package "$r/mutant/compiler" \
-  --check formal/pilot/SameBytesCore.v || rc=$?
-test "$rc" -eq 1
-(
-  cd "$r/mutant/formal"
-  for m in Fragment SameBytesBoundary SameBytesCore; do
-    rocq compile -q -Q pilot ContractPilot "pilot/$m.v"
-  done
-  rc=0
-  rocq compile -q -Q pilot ContractPilot pilot/SameBytesProof.v || rc=$?
-  test "$rc" -eq 1  # The proof fails in the equal-byte case.
-)
+  --error-format=short compiler -o "$r/andlang" >> "$r/build.log" 2>&1
+sh -n formal/pilot/check_same_bytes.sh
+sh formal/pilot/check_same_bytes.sh "$r/andlang" "$r/continuation" > "$r/continuation.log" 2>&1
+cat "$r/continuation.log"
+cat "$r/continuation/continuation.diff"
 ```
 
-The dump controls reject wrong targets, extra or wrongly typed call operands,
-missing, nonrepresentable or wrongly typed literals, and missing sites. A changed
-**well-typed** literal is reflected in the terms. `--check` returns 1 for
-stale bytes, 2 for unsupported input or an export error. To regenerate
-intentionally, omit `--check`, redirect to scratch, inspect the diff, and
-then copy and replay.
+The script first checks the fresh positive artifact, rejects a stale copy
+missing the new goal, and runs the dump controls. These reject wrong targets,
+extra or ill-typed operands, missing, wrong-type or nonrepresentable literals,
+and missing sites; a changed well-typed literal is reflected. It replays the
+positive proofs and witnesses in scratch before lowering a source mutant with
+the same stage1 but a separate package and fresh cache. The mutant negates the
+recursive call's **returned bool**. Fresh reflection inserts a `Not` after
+`CallSelf`, and the subsequent store uses that result. The mutant fails
+freshness against the positive artifact. `--check` returns 1 for stale bytes,
+2 for an unsupported shape or export error.
 
-The source mutant eliminates the literal and addition and passes the old
-`k` from its parameter. On `s = [88;89;47], i = 1, p = [89;47], k = 1`, the
-positive export takes the edge with `k' = 2` (`boundary_run 15` for both
-settings). The mutant instead takes it with `k' = 1`: the measure stays 1.
-The following replay refutes the mutant goal directly using its strict-decrease
-conjunct; a failed proof tactic alone would not establish that.
+With `s = [88;33;47;90;93]`, `p = [89;47;91]`, `i = k = 1`, both exports
+first compare `47` with `47` and expose exactly `AtSelfCall s 1 p 2` at the
+cut. The deeper call returns `false` (`90` vs `91`) in both; the original
+returns `false` and the mutant returns `true` at fuel 60, for both check
+settings. The kernel checks the witness and `continuation_mutant_not_full`,
+a refutation of the mutant's generated full goal, not just a tactic failure.
+The universal `same_bytes_boundary` theorem also replays on the mutant.
+Neither Core body is hand-transcribed and the mutant is lowered, not run as
+a native program. The scratch directory retains the dumps, generated Rocq
+files, diff, witness sources and compiled proofs.
 
-```sh
-cat > "$p/MutantCounterexample.v" <<'ROC'
-From Stdlib Require Import List Arith Lia.
-From ContractPilot Require Import Fragment SameBytesBoundary SameBytesCore.
-Import ListNotations.
-
-Example mutant_edge checks :
-  boundary_run 15 checks same_bytes [88; 89; 47] 1 [89; 47] 1 =
-  AtSelfCall [88; 89; 47] 1 [89; 47] 1.
-Proof. destruct checks; reflexivity. Qed.
-
-Theorem mutant_not_decreasing (checks : bool) : ~ u0_lexer_same_bytes_boundary.
-Proof.
-  intro H.
-  assert (Hwf : entry_wf [88; 89; 47] 1 [89; 47] 1).
-  { unfold entry_wf, bytes64; repeat split;
-      try (vm_compute; reflexivity); repeat constructor; lia. }
-  assert (Hreq : requires [88; 89; 47] 1 [89; 47] 1).
-  { unfold requires; cbn; lia. }
-  destruct (H checks _ _ _ _ Hwf Hreq) as [_ [_ Hedge]].
-  specialize (Hedge 15 _ _ _ _ (mutant_edge checks)).
-  destruct Hedge as [_ [_ [_ [_ [_ [_ Hdec]]]]]].
-  exact (Nat.lt_irrefl _ Hdec).
-Qed.
-Print Assumptions mutant_not_decreasing.
-ROC
-(
-  cd "$r/mutant/formal"
-  rocq compile -q -Q pilot ContractPilot pilot/MutantCounterexample.v
-  rocq check -silent -Q pilot ContractPilot ContractPilot.MutantCounterexample
-)
-```
+The [earlier first-edge control](https://github.com/acoliver/andlang/blob/bee36b39/formal/pilot/SameBytes.md)
+instead passes `k` rather than `k + 1`: it refutes strict decrease before
+there is any callee return to examine.

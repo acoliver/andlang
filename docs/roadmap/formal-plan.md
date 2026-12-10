@@ -254,7 +254,8 @@ v0.2's definition and gate list stand. Four things change inside them:
    `byte_is` body and its linked predicate now have a fresh export and
    Rocq replay. The separate [`same_bytes` proof](../../formal/pilot/SameBytes.md)
    establishes safety up to the first self-call, and precondition preservation
-   and decrease at that edge. Full recursion, `bytes_at`, and its
+   and decrease at that edge. Its full recursive Core proof also establishes
+   the suffix comparison result and a sufficient fuel bound. `bytes_at` and its
    weakened-contract witness remain separate obligations. See the
    [pilot design](../design/contract-pilot.md) for the remaining steps.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
