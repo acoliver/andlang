@@ -395,8 +395,11 @@ fixture still identical interpreted and compiled.
 4. `--observe` and `--alternative` (decision 5). The outside replay in
    `formal/cases/adequacy` observes `charged(100, 30, 2)` returning 68.
    Its postcondition also accepts 70; the exact fee clause rejects it.
-   This command supports free functions with scalar inputs and results.
-   Extracting a method's predicate does not make its inputs observable.
+   The interpreter also records the direct text field and scalar inputs
+   used by `Lexer.byte_is`, not the whole lexer. On `/**/ /` a false
+   alternative is either the actual result or fails the postcondition.
+   These calls give no weak witness. They do not prove determination
+   for other inputs, and `Lexer.bytes_at` is not yet observable.
 5. `formal/pilot/`: the fragment's semantics, the export, the freshness
    test, and the goals of `byte_is`.
 6. The goals of `same_bytes` and `bytes_at`, with `usize` bounds, the

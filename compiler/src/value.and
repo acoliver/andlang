@@ -144,6 +144,8 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     Str(String),
+    /// Internal to observation records and isolated predicate frames.
+    ObservedText(usize),
     Unit,
     /// A struct (fields in declaration order), tuple or array value.
     Agg(List[Value]),
@@ -166,6 +168,7 @@ impl Clone for Value {
             .Float(f) => Value.Float(f),
             .Bool(b) => Value.Bool(b),
             .Str(s) => Value.Str(s.clone()),
+            .ObservedText(k) => Value.ObservedText(k),
             .Unit => Value.Unit,
             .Agg(vs) => Value.Agg(clone_values(vs[..])),
             .Variant(i, vs) => Value.Variant(i, clone_values(vs[..])),
@@ -195,6 +198,7 @@ pub fn show_value(v: Value) -> String {
         .Float(f) => "{f}",
         .Bool(b) => "{b}",
         .Str(s) => quoted(s.as_str()),
+        .ObservedText(k) => "observed text {k}",
         .Unit => "()".to_string(),
         .Agg(vs) => "[{show_values(vs[..])}]",
         .Variant(i, vs) => "variant {i}[{show_values(vs[..])}]",

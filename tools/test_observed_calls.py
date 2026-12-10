@@ -163,7 +163,133 @@ fn main() { println("{charged(68)}") }
     evidence.unlink()
 
 
+def projected_controls(compiler, tmp):
+    source = tmp / "receiver.and"
+    evidence = tmp / "receiver.json"
+    prefix = """scoped struct Window { padding: bool, contents: str }
+impl Window {
+    fn inspect(self, i: usize, b: u8) -> bool
+"""
+
+    def run(*args):
+        return subprocess.run([compiler, "interp", "--error-format=short", *args, source], cwd=ROOT,
+                              capture_output=True, timeout=20, check=False)
+
+    def observe(*args):
+        return run("--observe", "Window.inspect", "-o", evidence, *args)
+
+    source.write_text(prefix + r'''
+    ensures result == (i < self.contents.len() && self.contents.byte_at(i) == b)
+    { i < self.contents.len() && self.contents.byte_at(i) == b }
+}
+fn main() {
+    const s = Window { padding: false, contents: "é\0" }
+    println("{s.inspect(1, 169)} {s.inspect(usize.MAX, 255)}")
+}
+''')
+    actual = observe("--alternative", "false")
+    assert actual.returncode == 0 and actual.stdout == b"true false\n", actual
+    report = json.loads(evidence.read_text())
+    evidence.unlink()
+    assert report["arguments"][0]["field"] == "contents"
+    assert report["texts"] == ["c3a900"]
+    assert [row["args"] for row in report["calls"]] == [[0, "1", "169"], [0, str(2**64 - 1), "255"]]
+    actual = observe()
+    assert actual.returncode == 0, actual
+    rows = json.loads(evidence.read_text())["calls"]
+    assert all(row["alternative"] is None and row["ensures"][0]["alternative"] is None
+               and row["weak"] is False for row in rows)
+    evidence.unlink()
+
+    source.write_text(prefix + """
+    ensures result || self.contents.byte_at(i) == b
+    { true }
+}
+fn main() {
+    const s = Window { padding: false, contents: "X" }
+    println("{s.inspect(0, 88)} {s.inspect(1, 88)}")
+}
+""")
+    normal = run()
+    stopped = observe("--alternative", "false")
+    assert normal.returncode == 0 and stopped.returncode == 4, (normal, stopped)
+    assert normal.stdout == stopped.stdout and b"alternative evaluation stopped" in stopped.stderr, stopped
+    assert b"panicked at" not in stopped.stderr and not evidence.exists()
+
+    source.write_text(prefix + """
+    ensures result == (i < self.contents.len() && self.contents.byte_at(i) == b)
+    ensures result || old(b) == b
+    { i < self.contents.len() && self.contents.byte_at(i) == b }
+}
+fn main() {
+    const s = Window { padding: false, contents: "X" }
+    println("{s.inspect(0, 88)}")
+}
+""")
+    assert run().returncode == 0
+    unsupported = observe("--alternative", "false")
+    assert unsupported.returncode == 4 and b"not extracted" in unsupported.stderr, unsupported
+    assert not evidence.exists()
+
+
+def projected(compiler, stage0, tmp):
+    source = tmp / "lexer-input.and"
+    data = b"/**/ /"  # No newline: the final slash probes exactly at EOF.
+    source.write_bytes(data)
+
+    def run(exe, *args):
+        return subprocess.run(
+            [exe, *args], cwd=ROOT, capture_output=True, timeout=180, check=False,
+        )
+
+    expected = run(stage0, "lex", source)
+    assert expected.returncode == 0, expected
+    command = ["interp", "--error-format=short"]
+    guest = ["compiler", "--", "lex", source]
+    normal = run(compiler, *command, *guest)
+    assert (normal.returncode, normal.stdout, normal.stderr) == (0, expected.stdout, expected.stderr), normal
+    evidence = tmp / "projected.json"
+
+    def observe(target, *opts):
+        return run(compiler, *command, "--observe", target, *opts, "-o", evidence, *guest)
+
+    observed = observe("Lexer.byte_is", "--alternative", "false")
+    assert (observed.returncode, observed.stdout, observed.stderr) == (0, expected.stdout, expected.stderr), observed
+    report = json.loads(evidence.read_text())
+    evidence.unlink()
+    assert report["schema"] == "andlang-observed-projected-calls-v1"
+    assert report["function"] == "Lexer.byte_is"
+    assert report["arguments"] == [
+        {"abi": 0, "kind": "receiver_field", "field": "src", "type": "str"},
+        {"abi": 1, "kind": "scalar", "type": "usize"},
+        {"abi": 2, "kind": "scalar", "type": "u8"},
+    ]
+    assert [bytes.fromhex(text) for text in report["texts"]] == [data]
+    # From the branch order of stage0's skip_trivia/block_comment. Stage0
+    # makes byte_at probes rather than calling the self-hosted method.
+    probes = [(1, ord("/")), (1, ord("*")), (3, ord("/")), (6, ord("/")), (6, ord("*"))]
+    assert len(report["calls"]) == len(probes)
+    for row, (i, b) in zip(report["calls"], probes):
+        actual = i < len(data) and data[i] == b
+        assert row == {
+            "args": [0, str(i), str(b)], "requires_passed": True,
+            "result": actual, "alternative": False, "weak": False,
+            "ensures": [{"index": 0, "actual": True, "alternative": not actual}],
+        }, row
+
+    unsupported = observe("Lexer.bytes_at", "--alternative", "false")
+    assert unsupported.returncode == 4 and b"observation error:" in unsupported.stderr, unsupported
+    assert not evidence.exists()
+    evidence.write_text("already here")
+    occupied = observe("Lexer.byte_is", "--alternative", "false")
+    assert occupied.returncode == 4 and b"already exists" in occupied.stderr, occupied
+    assert evidence.read_text() == "already here"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="andlang-observed-calls-") as path:
         controls(Path(sys.argv[1]).resolve(), Path(path))
+        projected_controls(Path(sys.argv[1]).resolve(), Path(path))
+        if len(sys.argv) > 2:
+            projected(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(path))
     print("observed call controls passed")

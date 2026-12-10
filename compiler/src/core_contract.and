@@ -5,17 +5,9 @@ import self.types.{Ty}
 import self.body.{Body}
 import self.globals.{Globals, Sources, fn_decl}
 import self.ir.{Expr, ClauseCheck}
-import self.core.{CoreBlock, CoreClause, CoreClauseId, CoreEnsure, CoreFn, CoreOp, CoreTerm, Input, Rule, Site, Step}
+import self.core.{CoreBlock, CoreClause, CoreClauseId, CoreEnsure, CoreFn, CoreOp, CoreTerm, Input, Rule, Site, Step, PredicateCapture}
 import self.core_build.{new_builder}
 import self.core_lower.{Lower, Pending, Unsupported}
-
-/// A read by checked place identity, in first-use order in the condition.
-/// A field capture carries the field's value type, never the receiver's.
-pub copy struct PredicateCapture {
-    pub local: u32
-    pub field: u32?
-    pub ty: Ty
-}
 
 impl Lower {
     /// Intern the declaration identity once, shared by all its failures
@@ -106,17 +98,12 @@ impl Lower {
             }
             const Some(result) = c.result else { return None }
             ref pending = self.pending[target as usize]
-            if pending is .Predicate(_, _, _, captures) {
-                var result_arg: u32? = None
-                for (k, capture) in captures.enumerate() {
-                    if capture.field is Some(_) || !observed_scalar(capture.ty) {
-                        return None
-                    }
-                    if capture.local == result {
-                        result_arg = Some(k as! u32)
-                    }
+            if pending is .Predicate(_, _, clause, captures) {
+                var inputs = List[PredicateCapture].with_capacity(captures.len())
+                for capture in captures {
+                    inputs.push(capture)
                 }
-                out.push(CoreEnsure { target: target as u32, result_arg })
+                out.push(CoreEnsure { target: target as u32, clause, result, captures: take inputs })
             } else {
                 return None
             }

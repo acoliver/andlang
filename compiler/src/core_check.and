@@ -92,11 +92,24 @@ fn valid_ensure(p: CoreProgram, parent: CoreFn, c: CoreEnsure) -> bool {
     if predicate.source != parent.source || predicate.env {
         return false
     }
-    if c.result_arg is Some(k) && k as usize >= predicate.params.len() {
+    if c.captures.len() != predicate.params.len() || c.result >= parent.slots || parent.params[..].contains(c.result) {
         return false
     }
+    for (k, capture) in c.captures.enumerate() {
+        if capture.local >= parent.slots || predicate.params[k] != k as! u32 {
+            return false
+        }
+        if capture.field is Some(_) && (capture.local != 0 || !(capture.ty is .Str) || capture.local == c.result) {
+            return false
+        }
+        for prev in c.captures[0..k] {
+            if prev.local == capture.local && prev.field == capture.field {
+                return false
+            }
+        }
+    }
     if predicate.predicate is Some(id) && id.index as usize < p.clauses.len() {
-        return p.clauses[id.index as usize].kind is .Ensures
+        return id.index == c.clause.index && p.clauses[id.index as usize].kind is .Ensures
     }
     false
 }

@@ -4,7 +4,7 @@ This is the first slice of [D030 decision 5](contract-pilot.md#5-a-witness-is-an
 
 ```sh
 scratch=$(mktemp -d)
-andc interp --observe charged --alternative 70 -o "$scratch/calls.json" \
+andc interp --error-format=short --observe charged --alternative 70 -o "$scratch/calls.json" \
   formal/cases/adequacy/withdraw.and
 cat "$scratch/calls.json"
 ```
@@ -44,9 +44,8 @@ fallback checks. Ensures replay permits only the local `i64`/`bool` core
 fragment (scalar literals, local copies, comparisons, boolean branching,
 and checked `i64` arithmetic). Alternatives are decimal `i64` values
 (optional leading minus) or `true`/`false`. All contracts must be enabled;
-pass `--contracts=all` explicitly if using `--release`. Methods, aggregate
-values, `old`, inherited clauses, calls within ensures, and the lexer pilot
-itself are outside this slice.
+pass `--contracts=all` explicitly if using `--release`. Methods and aggregate values are outside scalar v1. `old`, inherited
+clauses and calls within ensures are not admitted.
 
 Publication requires a normal successful return from `main` and complete
 checks for at least one target call. Guest failures and refusals retain their
@@ -65,3 +64,37 @@ controls. They compare normal and observed guest output and include the
 weak withdrawal, an exact contract returning 68 that rejects 70, and an
 inline `old` fallback that runs normally without observation but cannot
 produce evidence.
+
+## Projected method calls
+
+This second slice uses the same CLI with a unique method IR name. It admits
+only a non-generic shared receiver passed by value, one direct `str` field
+read by its linked ensures, and by-value `bool`, `i64`, `u8`, or `usize`
+arguments. The result is still `bool` or `i64`. Checked place descriptors,
+not owner spelling or source text, identify the field and the scalar
+captures. Calls, `old`, arbitrary aggregate and heap reads, and `bytes_at`
+are not part of this fragment. `ByteAt` stays in the original guarded control
+flow, and a panic in alternate evaluation refuses the whole report.
+
+Projected reports use `andlang-observed-projected-calls-v1`. `arguments`
+lists ABI positions and types, identifying the receiver entry as a field
+projection (not a full receiver). In each call, `args` follows that layout:
+the projection is a text-table index, `u8` and `usize` use decimal strings,
+and the original scalar encodings are unchanged. `texts` holds exact bytes
+as lowercase hex, once per distinct captured text. Entry metadata describes
+entry values; actual predicate outcomes and alternate replay use the values
+loaded at check time. Replay substitutes only the descriptor for `result`.
+The scalar v1 schema, publication rules, and exit statuses do not change.
+
+The compiler's `lex` and `parse` commands return normally on success;
+nonzero statuses still exit explicitly. This allows an interpreted `lex`
+run to publish without treating an arbitrary guest `exit(0)` as a return.
+
+```sh
+printf '/**/ /' > "$scratch/lex.and"
+andc interp --error-format=short --observe Lexer.byte_is --alternative false -o "$scratch/lex.json" \
+  compiler -- lex "$scratch/lex.and"
+```
+
+Pass a Rust stage0 binary as the second argument to `tools/test_observed_calls.py`
+to check real compiler lex output and projected evidence against stage0.

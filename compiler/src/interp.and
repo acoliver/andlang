@@ -11,7 +11,7 @@ import self.core.{CoreProgram, CoreFn, CoreBlock, CoreEnsure, CoreOp, CoreTerm, 
 import self.ast.{BinOp}
 import self.types.{IntTy}
 import self.core_sites.{op_check, term_check}
-import self.value.{Value, Wide, wide, wrap}
+import self.value.{Value, Wide, wide, wrap, clone_values}
 import self.const_ops.{int_op, int_unary, float_op, compare_values, Stop}
 import self.diag.{line_col}
 import self.ir.{ContractSide}
@@ -22,8 +22,8 @@ import self.const_expr.{convert}
 import self.interp_text.{str_method, char_method, str_name}
 import self.interp_host.{host_call}
 import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, offset, static_address, raw, overflows}
-import self.interp_observe.{Observation, Sample, Capture, observation_error, is_scalar, same_scalar, valid_capture}
-import self.interp_evidence.{publish_evidence, json_string, json_scalar}
+import self.interp_observe.{Observation, Sample, Capture, observation_error, fits_scalar, same_scalar, valid_capture, retain_argument, entry_sample}
+import self.interp_evidence.{publish_evidence, evidence_header, json_arguments, json_scalar}
 import std.process
 
 /// The exit status of a panic ([err.panic]).
@@ -63,7 +63,8 @@ pub fn run_core(p: CoreProgram, take observation: Observation?, out: str) -> i32
         return 102
     }
     if heap.observation is Some(trace) {
-        match evidence(p, trace, heap.samples[..]) {
+        const texts = std.mem.replace(mut heap.observed_texts, List.new())
+        match evidence(p, trace, heap.samples[..], take texts) {
             Ok(doc) => {
                 if publish_evidence(out, doc.as_str()) is Err(e) {
                     return observation_error(e.as_str())
@@ -83,7 +84,9 @@ pub fn run_core(p: CoreProgram, take observation: Observation?, out: str) -> i32
 /// function.
 fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Spot?, mut heap: Heap) -> Value {
     ref f = p.fns[i]
-    var sample = entry_sample(heap, i, args[..])
+    var sample = if heap.observation is Some(trace) && trace.target == i {
+        Some(entry_sample(trace, args[..], mut heap.observed_texts))
+    } else { None }
     var captured = List[Capture].new()
     const frame = call_frame(f, take args, mut heap)
     var vals = List[Value].with_capacity(f.values as usize)
@@ -139,21 +142,6 @@ fn call_frame(f: CoreFn, take args: List[Value], mut heap: Heap) -> usize {
     enter(mut heap, take slots)
 }
 
-fn entry_sample(heap: Heap, i: usize, args: [Value]) -> List[Value]? {
-    if heap.observation is Some(trace) && trace.target == i {
-        return Some(copy_values(args))
-    }
-    None
-}
-
-fn copy_values(args: [Value]) -> List[Value] {
-    var out = List[Value].with_capacity(args.len())
-    for v in args {
-        out.push(v.clone())
-    }
-    out
-}
-
 fn step_block(p: CoreProgram, f: CoreFn, blk: CoreBlock, caller: Spot?, frame: usize, mut vals: List[Value], mut moved: List[bool], mut heap: Heap, observing: bool, mut captured: List[Capture]) {
     for (k, op) in blk.ops.enumerate() {
         step(p, op, reported(f.library, Spot { site: blk.sites[k], marked: op_check(op) is Some(_) }, caller), mut vals, frame, mut moved, mut heap)
@@ -166,7 +154,13 @@ fn step_block(p: CoreProgram, f: CoreFn, blk: CoreBlock, caller: Spot?, frame: u
                     // The call just ran with these values. The synthetic
                     // capture loads and its distinct output are lowered
                     // together, and none of its inputs are mutated.
-                    captured.push(Capture { target: callee, args: values(inputs[..], vals[..]), actual: vals[out as usize].clone() })
+                    var args = List[Value].with_capacity(inputs.len())
+                    for (j, input) in inputs.enumerate() {
+                        if input is .Copy(v) {
+                            args.push(retain_argument(vals[v as usize], c.captures[j].field is Some(_), mut heap.observed_texts))
+                        }
+                    }
+                    captured.push(Capture { target: callee, args: take args, actual: vals[out as usize].clone() })
                     break
                 }
             }
@@ -630,13 +624,24 @@ fn text_range(p: CoreProgram, spot: Spot, has_lo: bool, has_hi: bool, inputs: [I
     Value.Str(s.as_str()[lo as! usize..hi as! usize].to_string())
 }
 
+fn text_operand(input: Input, vals: [Value], heap: Heap) -> str {
+    if input is .Copy(v) {
+        match vals[v as usize] {
+            .Str(s) => return s.as_str(),
+            .ObservedText(k) if heap.probe is Some(_) => return heap.observed_texts[k].as_str(),
+            _ => {},
+        }
+    }
+    panic("the interpreter read a value that is not text")
+}
+
 /// A text built-in (`Prim.Text`), as the C runtime's `and_string_*` and
 /// `and_str_*` functions behave; capacity is not observable.
 fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usize, spot: Spot, mut heap: Heap) -> Value {
     match name {
         "StringNew" | "StringWithCapacity" => Value.Str(String.new()),
         "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => Value.Str(string(get(inputs[0], vals))),
-        "Len" => Value.Int(wide(false, string(get(inputs[0], vals)).len() as u64)),
+        "Len" => Value.Int(wide(false, text_operand(inputs[0], vals, heap).len() as u64)),
         "F32ToString" => {
             const x = float(get(inputs[0], vals)) as! f32
             Value.Str("{x}")
@@ -653,12 +658,16 @@ fn text_op(p: CoreProgram, name: str, inputs: [Input], vals: [Value], frame: usi
         "TrimStart" => Value.Str(string(get(inputs[0], vals)).as_str().trim_start().to_string()),
         "TrimEnd" => Value.Str(string(get(inputs[0], vals)).as_str().trim_end().to_string()),
         "ByteAt" => {
-            const s = string(get(inputs[0], vals))
             const i = int(get(inputs[1], vals))
-            if i.neg || i.mag >= s.len() as u64 {
-                abort(p, spot, "index out of bounds: the len is {s.len()} but the index is {i.to_string()}")
+            const len = text_operand(inputs[0], vals, heap).len()
+            if i.neg || i.mag >= len as u64 {
+                if heap.probe is Some(_) {
+                    heap.probe = Some(true)
+                    return Value.Unit
+                }
+                abort(p, spot, "index out of bounds: the len is {len} but the index is {i.to_string()}")
             }
-            Value.Int(wide(false, s.as_str().byte_at(i.mag as! usize) as u64))
+            Value.Int(wide(false, text_operand(inputs[0], vals, heap).byte_at(i.mag as! usize) as u64))
         },
         "IntToString" => Value.Str(int(get(inputs[0], vals)).to_string()),
         "ToDigit" => {
@@ -903,20 +912,20 @@ fn status(w: Wide) -> i32 {
     (if w.neg { -m } else { m }) as! i32
 }
 
-fn evidence(p: CoreProgram, trace: Observation, samples: [Sample]) -> Result[String, String] {
+fn evidence(p: CoreProgram, trace: Observation, samples: [Sample], take texts: List[String]) -> Result[String, String] {
     ref f = p.fns[trace.target]
     if samples.is_empty() {
         return Err("target `{f.name}` did not return in this run")
     }
-    const name = json_string(f.name.as_str())
-    const owner = json_string(f.owner.as_str())
-    var doc = "\{\"schema\":\"andlang-observed-calls-v1\",\"function\":{name},\"owner\":{owner},\"calls\":["
+    var doc = evidence_header(f, trace, texts[..])
+    var scratch = new_heap([][..])
+    scratch.observed_texts = texts
     if f.observed_ensures is Some(checks) {
         for (k, s) in samples.enumerate() {
             if k != 0 {
                 doc.push(',')
             }
-            const row = sample_json(p, f, s, checks[..], trace.alternative)?
+            const row = sample_json(p, trace, f, s, checks[..], mut scratch)?
             doc.push_str(row.as_str())
         }
         doc.push_str("]\}\n")
@@ -925,32 +934,28 @@ fn evidence(p: CoreProgram, trace: Observation, samples: [Sample]) -> Result[Str
     Err("missing ensures for `{f.name}`")
 }
 
-fn sample_json(p: CoreProgram, f: CoreFn, s: Sample, checks: [CoreEnsure], alt: Value?) -> Result[String, String] {
-    if s.checks.len() != checks.len() || !is_scalar(s.result) {
+fn sample_json(p: CoreProgram, trace: Observation, f: CoreFn, s: Sample, checks: [CoreEnsure], mut scratch: Heap) -> Result[String, String] {
+    ref alt = trace.alternative
+    const text_count = scratch.observed_texts.len()
+    if s.checks.len() != checks.len() || !fits_scalar(s.result, trace.result_ty) {
         return Err("incomplete checks or unsupported return for `{f.name}`")
     }
-    var args = List[String].new()
-    for arg in s.args {
-        if !is_scalar(arg) {
-            return Err("unsupported entry argument for `{f.name}`")
-        }
-        args.push(json_scalar(arg))
+    const Some(arguments) = json_arguments(trace, s.args[..], text_count) else {
+        return Err("unsupported entry argument for `{f.name}`")
     }
-    const arguments = args.join(",")
     const actual = json_scalar(s.result)
     const alternate = if alt is Some(v) { json_scalar(v) } else { "null".to_string() }
     var weak = alt is Some(v) && !same_scalar(v, s.result)
     var row = "\{\"args\":[{arguments}],\"requires_passed\":true,\"result\":{actual},\"alternative\":{alternate},\"ensures\":["
     for (k, check) in checks.enumerate() {
         ref capture = s.checks[k]
-        if !valid_capture(capture, check, s.result) {
+        if !valid_capture(capture, check, s.result, text_count) {
             return Err("an ensures was not observed passing for `{f.name}`")
         }
-        const c = p.fns[check.target as usize].predicate.unwrap()
-        const index = p.clauses[c.index as usize].index
+        const index = p.clauses[check.clause.index as usize].index
         var outcome = "null".to_string()
         if alt is Some(v) {
-            const yes = replay_ensures(p, capture, check.result_arg, v)?
+            const yes = replay_ensures(p, capture, check.result_arg(), v, mut scratch)?
             weak = weak && yes
             outcome = "{yes}"
         }
@@ -963,16 +968,19 @@ fn sample_json(p: CoreProgram, f: CoreFn, s: Sample, checks: [CoreEnsure], alt: 
     Ok(row)
 }
 
-fn replay_ensures(p: CoreProgram, capture: Capture, result_arg: u32?, alternate: Value) -> Result[bool, String] {
-    var inputs = copy_values(capture.args[..])
+fn replay_ensures(p: CoreProgram, capture: Capture, result_arg: usize?, alternate: Value, mut scratch: Heap) -> Result[bool, String] {
+    var inputs = clone_values(capture.args[..])
     if result_arg is Some(k) {
-        inputs[k as usize] = alternate.clone()
+        inputs[k] = alternate.clone()
     }
-    var scratch = new_heap([][..])
     scratch.probe = Some(false)
     const r = call(p, capture.target as usize, take inputs, None, mut scratch)
+    // The admitted fragment never keeps an address or allocates in the guest
+    // heap. Reuse one probe frame and the same immutable text table.
+    scratch.allocs.truncate(1)
+    scratch.kinds.truncate(1)
     if scratch.probe is Some(true) {
-        return Err("alternative evaluation stopped at checked arithmetic; no evidence published".to_string())
+        return Err(if scratch.observed_texts.is_empty() { "alternative evaluation stopped at checked arithmetic; no evidence published".to_string() } else { "alternative evaluation stopped at a checked operation; no evidence published".to_string() })
     }
     if r is .Bool(yes) {
         return Ok(yes)

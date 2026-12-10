@@ -29,7 +29,7 @@ pub fn interp_command(o: Options) -> i32 {
     if warned_unported(g, src) {
         return 3
     }
-    var p = lower_program(g, src, bodies[..], main)
+    var p = lower_program(g, src, bodies[..], main, o.observe is Some(_))
     const problems = validate(p)
     if !problems.is_empty() {
         for m in problems {

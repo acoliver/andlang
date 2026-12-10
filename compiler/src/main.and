@@ -237,7 +237,11 @@ fn main() {
         process.exit(fmt.fmt_command(args[2..args.len()]))
     }
     if args.len() >= 3 && (args[1].as_str() == "lex" || args[1].as_str() == "parse") {
-        process.exit(dump_files(args[1].as_str(), args[2..args.len()]))
+        const status = dump_files(args[1].as_str(), args[2..args.len()])
+        if status != 0 {
+            process.exit(status)
+        }
+        return
     }
     const o = match parse_options(args[1..args.len()]) {
         Ok(o) => o,

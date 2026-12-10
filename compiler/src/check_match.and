@@ -450,7 +450,7 @@ impl Globals {
                 self.unported("E0811 for a float constant pattern")
                 None
             },
-            .Ptr(_, _, _) => panic("a pointer is not a compile-time value"),
+            .Ptr(..) | .ObservedText(_) => panic("an interpreter reference is not a compile-time value"),
             .Agg(vals) => match self.resolve(t) {
                 .Struct(sid) => {
                     var fs = List[(u32, Pat)].new()

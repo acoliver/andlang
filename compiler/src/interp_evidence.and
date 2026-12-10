@@ -3,6 +3,8 @@
 import std.fs
 import std.path
 import self.value.{Value}
+import self.core.{CoreFn}
+import self.interp_observe.{Observation, fits_scalar}
 
 extern "C" {
     fn mkdtemp(template: *mut u8) -> *mut u8
@@ -79,4 +81,76 @@ pub fn json_scalar(v: Value) -> String {
         .Bool(b) => "{b}",
         _ => "null".to_string(),
     }
+}
+
+pub fn evidence_header(f: CoreFn, trace: Observation, texts: [String]) -> String {
+    const name = json_string(f.name.as_str())
+    const owner = json_string(f.owner.as_str())
+    if trace.projection is Some(field) {
+        const label = json_string(field.name.as_str())
+        var out = "\{\"schema\":\"andlang-observed-projected-calls-v1\",\"function\":{name},\"owner\":{owner},\"arguments\":[\{\"abi\":0,\"kind\":\"receiver_field\",\"field\":{label},\"type\":\"str\"\}"
+        for k in 1..trace.params.len() {
+            const ty = match trace.params[k] {
+                .Int(.U8) => "u8",
+                .Int(.Usize) => "usize",
+                .Int(.I64) => "i64",
+                .Bool => "bool",
+                _ => panic("unsupported observation argument type"),
+            }
+            out.push_str(",\{\"abi\":{k},\"kind\":\"scalar\",\"type\":\"{ty}\"\}")
+        }
+        out.push_str("],\"texts\":[")
+        for (k, s) in texts.enumerate() {
+            if k != 0 {
+                out.push(',')
+            }
+            append_hex(s.as_str(), mut out)
+        }
+        out.push_str("],\"calls\":[")
+        return out
+    }
+    "\{\"schema\":\"andlang-observed-calls-v1\",\"function\":{name},\"owner\":{owner},\"calls\":["
+}
+
+fn append_hex(s: str, mut out: String) {
+    const hex = "0123456789abcdef"
+    out.push('"')
+    for b in s.bytes() {
+        const high = (b / 16) as usize
+        const low = (b % 16) as usize
+        out.push_str(hex[high..high + 1])
+        out.push_str(hex[low..low + 1])
+    }
+    out.push('"')
+}
+
+pub fn json_arguments(trace: Observation, args: [Value], text_count: usize) -> String? {
+    if args.len() != trace.params.len() {
+        return None
+    }
+    var out = String.new()
+    for (k, v) in args.enumerate() {
+        if k != 0 {
+            out.push(',')
+        }
+        if k == 0 && trace.projection is Some(_) {
+            const .ObservedText(i) = v else { return None }
+            if i >= text_count {
+                return None
+            }
+            out.push_str("{i}")
+        } else {
+            const ty = trace.params[k]
+            if !fits_scalar(v, ty) {
+                return None
+            }
+            const scalar = json_scalar(v)
+            if ty is .Int(.U8) || ty is .Int(.Usize) {
+                out.push_str("\"{scalar}\"")
+            } else {
+                out.push_str(scalar.as_str())
+            }
+        }
+    }
+    Some(out)
 }

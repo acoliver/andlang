@@ -113,6 +113,7 @@ fn observed_call_protocol() {
         .current_dir(fixtures::root())
         .arg("tools/test_observed_calls.py")
         .arg(compiler())
+        .arg(env!("CARGO_BIN_EXE_andlang"))
         .output()
         .expect("python3 is required for observed-call controls");
     assert!(out.status.success(), "{}", fixtures::show(&out.stderr));
