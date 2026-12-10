@@ -113,3 +113,5 @@ theories/FlagTransfer.v
 theories/FlagTransferAssumptions.v
 theories/ChildLast.v
 theories/ChildLastAssumptions.v
+theories/CaptureOrder.v
+theories/CaptureOrderAssumptions.v
