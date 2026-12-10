@@ -1,13 +1,21 @@
-// Isolate the read-only scalar slice of checked contracts in the executable core.
+// Isolate read-only fragments of checked contracts in the executable core.
 
 import self.ast.{Span}
 import self.types.{Ty}
 import self.body.{Body}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, fn_decl}
 import self.ir.{Expr, ClauseCheck}
-import self.core.{CoreBlock, CoreClause, CoreClauseId, CoreEnsure, CoreFn, CoreOp, CoreTerm, Input, Rule, Site}
+import self.core.{CoreBlock, CoreClause, CoreClauseId, CoreEnsure, CoreFn, CoreOp, CoreTerm, Input, Rule, Site, Step}
 import self.core_build.{new_builder}
 import self.core_lower.{Lower, Pending, Unsupported}
+
+/// A read by checked place identity, in first-use order in the condition.
+/// A field capture carries the field's value type, never the receiver's.
+pub copy struct PredicateCapture {
+    pub local: u32
+    pub field: u32?
+    pub ty: Ty
+}
 
 impl Lower {
     /// Intern the declaration identity once, shared by all its failures
@@ -40,9 +48,14 @@ impl Lower {
     /// gate. Capture loads cannot panic; the synthetic call is still a
     /// marked call edge, so it does not mask a missing mark upstream.
     pub fn predicate_call(mut self, g: Globals, src: Sources, b: Body, c: ClauseCheck) -> u32? {
-        const Some(locals) = scalar_condition_locals(b, c.condition) else { return None }
-        for local in locals {
-            if self.is_alias(local) {
+        ref info = g.fns[self.cur_fn]
+        const shared_receiver = c.kind is .Ensures && fn_decl(src, info.decl, info.member).self_param is Some(p) && p.mode is .Borrow
+        var captures = List[PredicateCapture].new()
+        if !(b.exprs.get(c.condition).ty is .Bool) || !condition_captures(g, b, c.condition, shared_receiver, mut captures) {
+            return None
+        }
+        for capture in captures {
+            if self.is_alias(capture.local) {
                 return None
             }
         }
@@ -52,26 +65,36 @@ impl Lower {
             _ => return None,
         }
         const key = (self.cur_fn, c.condition)
-        const target = if self.predicate_targets.get(key) is Some(f) { f as u32 } else {
-            const clause = self.intern_clause(g, src, c, text)
-            const f = self.pending.len() as! u32
-            self.pending.push(Pending.Predicate(self.cur_fn, c, clause))
-            const _ = self.predicate_targets.insert(key, f)
-            f
-        }
         const span = b.exprs.get(c.condition).span
         const saved = self.fb.origin
         self.fb.origin.synthetic = true
         var inputs = List[Input].new()
-        for local in locals {
-            const value = self.fb.value()
-            self.emit(CoreOp.Load(value, local), span, Rule.Read)
-            inputs.push(Input.Copy(value))
+        for capture in captures {
+            inputs.push(Input.Copy(self.load_capture(capture, span)))
+        }
+        const target = if self.predicate_targets.get(key) is Some(f) { f as u32 } else {
+            const clause = self.intern_clause(g, src, c, text)
+            const f = self.pending.len() as! u32
+            self.pending.push(Pending.Predicate(self.cur_fn, c, clause, take captures))
+            const _ = self.predicate_targets.insert(key, f)
+            f
         }
         const out = self.fb.value()
         self.emit(CoreOp.Call(Some(out), target, take inputs), span, Rule.Call)
         self.fb.origin = saved
         Some(out)
+    }
+
+    fn load_capture(mut self, capture: PredicateCapture, span: Span) -> u32 {
+        const value = self.fb.value()
+        if capture.field is Some(field) {
+            var path = List[Step].new()
+            path.push(Step.Field(field))
+            self.emit(CoreOp.Get(value, capture.local, take path), span, Rule.Place)
+        } else {
+            self.emit(CoreOp.Load(value, capture.local), span, Rule.Read)
+        }
+        value
     }
 
     pub fn observed_ensures(self, b: Body) -> List[CoreEnsure]? {
@@ -82,34 +105,38 @@ impl Lower {
                 continue
             }
             const Some(result) = c.result else { return None }
-            const locals = scalar_condition_locals(b, c.condition).unwrap()
-            var result_arg: u32? = None
-            for (k, local) in locals.enumerate() {
-                if !observed_scalar(b.locals[local as usize].ty) {
-                    return None
+            ref pending = self.pending[target as usize]
+            if pending is .Predicate(_, _, _, captures) {
+                var result_arg: u32? = None
+                for (k, capture) in captures.enumerate() {
+                    if capture.field is Some(_) || !observed_scalar(capture.ty) {
+                        return None
+                    }
+                    if capture.local == result {
+                        result_arg = Some(k as! u32)
+                    }
                 }
-                if local == result {
-                    result_arg = Some(k as! u32)
-                }
+                out.push(CoreEnsure { target: target as u32, result_arg })
+            } else {
+                return None
             }
-            out.push(CoreEnsure { target: target as u32, result_arg })
         }
         Some(out)
     }
 
-    pub fn predicate_slot(self, local: u32) -> u32 {
-        if self.predicate_slots is Some(slots) {
-            for (k, id) in slots.enumerate() {
-                if id == local {
+    pub fn predicate_slot(self, local: u32, field: u32?) -> u32 {
+        const Some(i) = self.predicate_helper else { return local }
+        if self.pending[i] is .Predicate(_, _, _, captures) {
+            for (k, capture) in captures.enumerate() {
+                if capture.local == local && capture.field == field {
                     return k as! u32
                 }
             }
-            panic("a predicate read an uncaptured local")
         }
-        local
+        panic("a predicate read an uncaptured place")
     }
 
-    pub fn predicate_function(mut self, g: Globals, src: Sources, b: Body, c: ClauseCheck, clause: CoreClauseId) -> CoreFn {
+    pub fn predicate_function(mut self, g: Globals, src: Sources, b: Body, c: ClauseCheck, clause: CoreClauseId, argc: usize) -> CoreFn {
         const label = "predicate.{c.kind.name()}.{c.index}"
         self.prepare_predicate_anchor(g, src, label.as_str())
         const name = "{g.fn_ir_name(src, self.cur_fn)}.{label}"
@@ -117,13 +144,11 @@ impl Lower {
         self.fb = new_builder(file)
         self.frames.clear()
         self.aliases.clear()
-        const locals = scalar_condition_locals(b, c.condition).unwrap()
         var params = List[u32].new()
-        for k in 0..locals.len() {
+        for k in 0..argc {
             params.push(k as! u32)
         }
-        self.predicate_slots = Some(locals)
-        self.fb.slots = params.len() as! u32
+        self.fb.slots = argc as! u32
         const span = b.exprs.get(c.condition).span
         var lowered = self.predicate_body(g, src, b, c.condition, span)
         const (blocks, slots, values) = match take lowered {
@@ -153,19 +178,36 @@ fn refused_predicate(file: u32, take u: Unsupported) -> List[CoreBlock] {
 
 pub fn observed_scalar(t: Ty) -> bool { t is .Int(.I64) || t is .Bool }
 
-/// Keep the fragment closed over initialized, by-value scalar reads.
-/// Copying them before `&&` does not evaluate its skipped operations.
-/// Hidden locals (including `old` snapshots), references and other
-/// forms stay inline; this slice does not model their captures.
-fn scalar_condition_locals(b: Body, e: Id[Expr]) -> List[u32]? {
-    if !(b.exprs.get(e).ty is .Bool) {
-        return None
+fn add_capture(mut captures: List[PredicateCapture], local: u32, field: u32?, ty: Ty) {
+    for capture in captures {
+        if capture.local == local && capture.field == field {
+            return
+        }
     }
-    var locals = List[u32].new()
-    if scalar_condition(b, e, mut locals) { Some(locals) } else { None }
+    captures.push(PredicateCapture { local, field, ty })
 }
 
-fn scalar_condition(b: Body, e: Id[Expr], mut locals: List[u32]) -> bool {
+/// Only a direct `str` field of the shared receiver (parameter zero).
+/// The caller also rejects by-address parameters via the alias table.
+fn capture_text(g: Globals, b: Body, e: Id[Expr], mut captures: List[PredicateCapture]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.ty is .Str && x.kind is .Field(base, field) {
+        ref recv = b.exprs.get(base)
+        if recv.kind is .Local(id) && id == 0 {
+            ref local = b.locals[id as usize]
+            if !local.hidden && local.kind is .Param(.Borrow) && local.ty is .Struct(_) && recv.ty == local.ty && g.ir_field_ty(local.ty, field) is .Str {
+                add_capture(mut captures, id, Some(field), x.ty)
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The only eager reads are initialized scalar locals and a fixed field
+/// of the shared by-value receiver. Text operations stay in their original
+/// control flow. Hidden locals (`old`), dynamic places and calls stay inline.
+fn condition_captures(g: Globals, b: Body, e: Id[Expr], shared_receiver: bool, mut captures: List[PredicateCapture]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Int(_) => x.ty is .Int(_),
@@ -175,9 +217,7 @@ fn scalar_condition(b: Body, e: Id[Expr], mut locals: List[u32]) -> bool {
             if local.hidden || local.kind is .Ref(_) || local.kind is .Param(.Mut) || !(local.ty is .Int(_) || local.ty is .Bool) || local.ty != x.ty {
                 return false
             }
-            if !locals.contains(id) {
-                locals.push(id)
-            }
+            add_capture(mut captures, id, None, x.ty)
             true
         },
         .Binary(op, left, right) => {
@@ -189,7 +229,12 @@ fn scalar_condition(b: Body, e: Id[Expr], mut locals: List[u32]) -> bool {
                 .Lt | .Gt | .Le | .Ge => x.ty is .Bool && lt is .Int(_) && rt == lt,
                 _ => false,
             }
-            allowed && scalar_condition(b, left, mut locals) && scalar_condition(b, right, mut locals)
+            allowed && condition_captures(g, b, left, shared_receiver, mut captures) && condition_captures(g, b, right, shared_receiver, mut captures)
+        },
+        .StrCall("Len", args) => shared_receiver && x.ty is .Int(.Usize) && args.len() == 1 && capture_text(g, b, args[0], mut captures),
+        .StrCall("ByteAt", args) => {
+            shared_receiver && x.ty is .Int(.U8) && args.len() == 2 && b.exprs.get(args[1]).ty is .Int(.Usize)
+                && capture_text(g, b, args[0], mut captures) && condition_captures(g, b, args[1], shared_receiver, mut captures)
         },
         _ => false,
     }

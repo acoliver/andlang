@@ -16,6 +16,7 @@ import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place, C
 import self.body.{Body}
 import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
+import self.core_contract.{PredicateCapture}
 import self.core.{CoreProgram, CoreFn, CoreBlock, CoreClause, CoreClauseId, CoreAnchor, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
 import self.core_drop.{Frame}
 import self.interp_text.{str_name, char_name}
@@ -49,10 +50,10 @@ pub copy struct LoopTarget {
 
 /// The program as it is lowered.
 /// A checked function, or a closure or predicate specialized to its body.
-pub copy enum Pending {
+pub enum Pending {
     Fn(usize),
     Closure(usize, Id[Expr]),
-    Predicate(usize, ClauseCheck, CoreClauseId),
+    Predicate(usize, ClauseCheck, CoreClauseId, List[PredicateCapture]),
 }
 
 pub struct Lower {
@@ -93,14 +94,14 @@ pub struct Lower {
     pub predicate_conditions: Map[Id[Expr], ClauseCheck]
     /// Specialized helper targets by checked function and exact condition.
     pub predicate_targets: Map[(usize, Id[Expr]), u32]
-    /// Checked locals in compact parameter order, only while lowering a helper.
-    pub predicate_slots: List[u32]?
+    /// Index of the pending helper whose captures map into its compact parameter slots.
+    pub predicate_helper: usize?
 }
 
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> CoreProgram {
-    var cx = Lower { pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_slots: None }
+    var cx = Lower { pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_helper: None }
     cx.pending.push(Pending.Fn(main as usize))
     var fns = List[CoreFn].new()
     var k: usize = 0
@@ -189,14 +190,16 @@ impl Lower {
     /// such a function, and not for having one.
     fn next(mut self, g: Globals, src: Sources, bodies: [Body?], k: usize) -> CoreFn {
         self.predicate_conditions.clear()
-        self.predicate_slots = None
+        self.predicate_helper = None
         const (i, closure) = match self.pending[k] {
             .Fn(i) => (i, None),
             .Closure(i, e) => (i, Some(e)),
-            .Predicate(i, c, clause) => {
+            .Predicate(i, c, clause, captures) => {
+                const argc = captures.len()
                 self.cur_fn = i
+                self.predicate_helper = Some(k)
                 if bodies[i] is Some(b) {
-                    return self.predicate_function(g, src, b, c, clause)
+                    return self.predicate_function(g, src, b, c, clause, argc)
                 }
                 panic("a predicate in a function without a body")
             },
@@ -537,7 +540,7 @@ impl Lower {
                 if ty is .Unit {
                     return Ok(Out.Unit)
                 }
-                const slot = self.predicate_slot(id)
+                const slot = self.predicate_slot(id, None)
                 const v = self.fb.value()
                 self.emit(CoreOp.Load(v, slot), span, Rule.Read)
                 Ok(Out.Value(v))

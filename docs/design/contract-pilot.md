@@ -384,19 +384,19 @@ fixture still identical interpreted and compiled.
    conditions in a user's own `requires` and `ensures`. A `predicate`
    row links a specialized boolean function to its declaration clause.
    The caller still decides whether contracts are enabled and reports
-   the clause failure. The predicate receives copies of just the integer
-   and boolean slots the expression reads; it owns no caller values.
-   Both postconditions in the `charged`/`waived` example use this path.
-   Other expressions stay inline, including `old`, calls, borrows and
-   aggregate matches. Library and inherited checks also stay inline;
-   invariants keep their existing hidden methods. This is not yet a
-   general evaluator for clauses or a user-facing observation command.
-4. `--observe` and `--alternative` (decision 5); the weak witness of
-   the weakened contract, and none for the contract as written. Its
-   first test outside the compiler is `formal/cases/adequacy`: there
-   two bodies under one weak clause return 68 and 70, and observing
-   the call `charged(100, 30, 2)` with the alternative 70 must give
-   the same weak record from one body.
+   the clause failure. For `charged` and `waived`, only integer and
+   boolean slots are passed. A shared receiver's postcondition may
+   also read the length or a byte of a direct `str` field. The parent
+   passes the field once, not the receiver. `Lexer.byte_is` uses this
+   path: the byte read stays behind the predicate's bounds comparison.
+   `Lexer.bytes_at` still calls `same_bytes` and stays inline, as do
+   clauses with `old`, dynamic projections or unsupported calls.
+   Library and inherited checks retain their existing lowering.
+4. `--observe` and `--alternative` (decision 5). The outside replay in
+   `formal/cases/adequacy` observes `charged(100, 30, 2)` returning 68.
+   Its postcondition also accepts 70; the exact fee clause rejects it.
+   This command supports free functions with scalar inputs and results.
+   Extracting a method's predicate does not make its inputs observable.
 5. `formal/pilot/`: the fragment's semantics, the export, the freshness
    test, and the goals of `byte_is`.
 6. The goals of `same_bytes` and `bytes_at`, with `usize` bounds, the
