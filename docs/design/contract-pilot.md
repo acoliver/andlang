@@ -307,8 +307,11 @@ whether each returned true.
 - The entry state is one the real program reached through its real
   callers. No value is constructed by the tool, so nothing has to know
   how a `Lexer` or a `List` is laid out.
-- The same records, without an alternative, are the cases on which the
-  Rocq semantics is compared with the interpreter (premise 1 below).
+- In the lexer pilot's finite differential check, the Rocq fragment runs
+  the exported Core with contracts on for 20 recorded calls of
+  `Lexer.byte_is` and `Lexer.bytes_at` (10 calls per alternative). It
+  computes the interpreter's result and the clause outcomes for both the
+  actual result and the supplied alternative; see premises 1 and 2 below.
 - Finding no witness proves nothing. Determination is established by
   the goal of decision 3, not by the search.
 - A run that ends in a refusal has no result, and is no witness.
@@ -365,10 +368,17 @@ the clause is not evaluated, so neither program panics.
 
 A `conditional` row of the pilot rests on these, and says so:
 
-1. **`core-fragment`:** the Rocq definitions of the 15 operations are
-   those of [sem.core]. Tested on observed calls; not proved.
-2. **`core-export`:** the exported terms are the core the interpreter
-   runs. The compiler under test prints them; tested by the same cases.
+1. **`core-fragment`:** the Rocq fragment models the operations of
+   [sem.core] used by the exported Core. The 20-call differential check
+   exercises `Load`, `Store`, `GetSrc`, `Len`, `ByteAt`, `Gt`, `Lt`, `Le`,
+   `Eq`, `Ne`, `Not`, `ContractsOn`, `ConstUsize`, `ConstBool`, `AddUsize`,
+   `SubUsize`, `CallEnsures`, `CallTextEnsures`, `CallLinked`, `CallSelf`,
+   and the `Goto`, `Branch`, and `Ret` terminators, as reached by these two
+   functions, their clauses, and the linked `same_bytes` helper. It does
+   not test operations outside those executions or prove this premise.
+2. **`core-export`:** the exported terms are the Core the interpreter
+   runs. The compiler under test prints it; the same finite check tests
+   agreement on results and clause outcomes, not the premise in general.
 3. **`str-length`:** a `str` is at most `usize.MAX` bytes long. It is a
    condition on a well formed entry state, stated in the goals.
 4. **`usize-64`:** the fragment models 64-bit `usize`; the goals say

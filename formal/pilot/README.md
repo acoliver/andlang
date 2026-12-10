@@ -67,9 +67,12 @@ omits ABI types, receiver layout, and contract failure side), and the
 translator; `core-fragment` trusts correspondence of these Rocq transitions
 to the interpreter on such entries. The printed contract text is provenance,
 not executed. Neither correspondence, ownership/liveness, the C backend,
-nor the full language is proved. There is no observation differential test,
-solver, generalized CLI, or per-site report generator in this slice; the
-universal no-fault goal covers all selected sites together.
+nor the full language is proved. [ObservedCalls.v](ObservedCalls.v) is a
+finite differential check of interpreter results and actual and alternative
+clause outcomes on the exported Core for 20 recorded `Lexer.byte_is` and
+`Lexer.bytes_at` calls, not a proof of either premise. There is no solver,
+generalized CLI, or per-site report generator in this slice; the universal
+no-fault goal covers all selected sites together.
 
 ## Reproduce from the repository root
 

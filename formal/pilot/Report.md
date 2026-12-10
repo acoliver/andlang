@@ -56,6 +56,10 @@ has the closed status set: `proved`, `refuted`, `weak`, `vacuous`, `uncovered`,
   (the Rocq fragment models its operations), `str-length` (well-formed
   text fits in `usize`), `usize-64` (the fragment uses 64-bit `usize`;
   its goals say nothing for another width).
+  [ObservedCalls.v](ObservedCalls.v) tests `core-export` and `core-fragment`
+  together on the results and actual and alternative clause outcomes of
+  20 recorded `Lexer.byte_is` and `Lexer.bytes_at` calls; neither premise
+  is proved by this finite check.
 - Evidence with differing Core gives `not-requested` and a `reason` naming
   the unmatched artifact. An explicit ledger classification is one of
   `not-requested`, `unsupported`, or `unknown`, also with a `reason`.

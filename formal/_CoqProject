@@ -122,6 +122,7 @@ pilot/BytesAtCore.v
 pilot/BytesAtProof.v
 pilot/BytesAtAssumptions.v
 pilot/ReportAssumptions.v
+pilot/ObservedCalls.v
 theories/FlagLink.v
 theories/FlagTransfer.v
 theories/FlagTransferAssumptions.v

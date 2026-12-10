@@ -85,3 +85,27 @@ fn bytes_at_observed_calls_replay() {
         String::from_utf8_lossy(&out.stderr),
     );
 }
+
+/// Check the interpreter records and the Rocq examples generated from them.
+#[test]
+fn contract_pilot_observed_calls_are_fresh() {
+    let out = Command::new("python3")
+        .arg("-B")
+        .arg("formal/pilot/observed_calls.py")
+        .arg(compiler())
+        .arg("--check")
+        .env(
+            "ANDLANG_CACHE_DIR",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-pilot-differential-cache"),
+        )
+        .current_dir(fixtures::root())
+        .output()
+        .expect("python3 is needed to check the differential observations");
+    assert!(
+        out.status.success(),
+        "observed calls freshness check failed ({}):\n{}{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
